@@ -50,9 +50,10 @@ use oscilloscope_core::engine::{
 use oscilloscope_core::model::{ProcessState, RunModel, RunStatus, run_status};
 use oscilloscope_core::observe::{
     EventsTailer, LiveStatePoller, POLL_INTERVAL, TRANSCRIPT_TAIL_BYTES, now_rfc3339, parse_event,
-    tail_transcript_lines,
+    read_step_transcript,
 };
 use oscilloscope_core::plan::PlanTree;
+use oscilloscope_core::transcript::StepTranscript;
 
 use keys::App;
 use oscilloscope_core::supervise::{
@@ -2280,7 +2281,7 @@ fn build_tape_if_active(
     }
     let empty = serde_json::Value::Null;
     let flat = model.flatten_run_state(state.unwrap_or(&empty));
-    Some(oscilloscope_core::screens::build_tape(
+    let mut screen = oscilloscope_core::screens::build_tape(
         &render_state.rows,
         &render_state.unfolded_rows,
         &render_state.header,
@@ -2291,7 +2292,15 @@ fn build_tape_if_active(
         app.selected_path.as_deref(),
         app.tape_previews_on,
         now,
-    ))
+    );
+    let mut running = HashSet::new();
+    oscilloscope_core::record::add_transcript(&mut screen.record, now, &mut |transcript| {
+        running.insert(transcript.clone());
+        running_agent_transcript(transcript, &mut app.running_transcripts)
+    });
+    app.running_transcripts
+        .retain(|transcript, _| running.contains(transcript));
+    Some(screen)
 }
 
 /// Screen 3's own model (issue #956), built only while it's actually
@@ -2389,7 +2398,7 @@ fn build_flow_screen_if_active(
         &level,
         app.flow_timeline,
     );
-    add_running_transcripts(&mut track, now, &mut app.flow_transcripts);
+    add_running_transcripts(&mut track, now, &mut app.running_transcripts);
     let flow_selected_path = if following_live || nothing_selected {
         if !following_live
             && oscilloscope_core::level::innermost_pass(&render_state.unfolded_rows, &level)
@@ -2467,30 +2476,30 @@ fn add_running_transcripts(
 ) {
     let mut running = HashSet::new();
     oscilloscope_core::track::add_transcripts(track, now, &mut |transcript| {
-        running.insert(transcript.to_string());
+        running.insert(transcript.clone());
         running_agent_transcript(transcript, read)
     });
-    read.retain(|path, _| running.contains(path));
+    read.retain(|transcript, _| running.contains(transcript));
 }
 
 /// What the end of a running agent's transcript says, read again only
 /// once the file has grown.
 fn running_agent_transcript(
-    transcript: &str,
+    transcript: &StepTranscript,
     read: &mut keys::RunningTranscripts,
 ) -> Option<Rc<oscilloscope_core::transcript::TranscriptView>> {
-    let path = Path::new(transcript);
-    let len = std::fs::metadata(path).ok()?.len();
+    let Ok(meta) = std::fs::metadata(&transcript.path) else {
+        read.remove(transcript);
+        return None;
+    };
+    let len = meta.len();
     if let Some((read_len, view)) = read.get(transcript) {
         if *read_len == len {
             return Some(Rc::clone(view));
         }
     }
-    let lines = tail_transcript_lines(path, TRANSCRIPT_TAIL_BYTES);
-    let view = Rc::new(oscilloscope_core::transcript::build_transcript_view(
-        &lines, false,
-    ));
-    read.insert(transcript.to_string(), (len, Rc::clone(&view)));
+    let view = Rc::new(read_step_transcript(transcript, TRANSCRIPT_TAIL_BYTES));
+    read.insert(transcript.clone(), (len, Rc::clone(&view)));
     Some(view)
 }
 
@@ -2534,28 +2543,28 @@ fn build_signal_screen_if_active(
     }
     let mut running = HashSet::new();
     screen.spending.add_open_targets(&mut |transcript| {
-        running.insert(transcript.to_string());
-        running_agent_transcript(transcript, &mut app.flow_transcripts)
+        running.insert(transcript.clone());
+        running_agent_transcript(transcript, &mut app.running_transcripts)
     });
-    app.flow_transcripts
-        .retain(|path, _| running.contains(path));
+    app.running_transcripts
+        .retain(|transcript, _| running.contains(transcript));
     Some(screen)
 }
 
 /// Issue #637 (extended by #688 to screen 1, #678 to screen 0, #703
-/// to screen 3): the transcript path for whichever step is actually
+/// to screen 3): the transcript of whichever step is actually
 /// on screen right now -- the Tape's own selected step on screen 0,
 /// Flow's and Signal's own selected step on screens 2 and 1, the
 /// Store's own selected step on screen 3 -- `None` on every other
 /// screen. Tails a finished agent's own `meta.raw.transcript` too,
 /// not just a running one's `meta.live.transcript`.
-fn focused_agent_transcript_path(
+fn focused_agent_transcript(
     app: &App,
     tape_screen: Option<&oscilloscope_core::screens::TapeScreen>,
     flow_screen: Option<&oscilloscope_core::screens::FlowScreen>,
     signal_screen: Option<&oscilloscope_core::spending_screen::SpendingScreen>,
     store_screen: Option<&oscilloscope_core::data_store::DataStoreScreen>,
-) -> Option<String> {
+) -> Option<StepTranscript> {
     use oscilloscope_core::screens::{FocusDetail, Screen};
     let step = match app.screen {
         Screen::Tape => tape_screen.and_then(|t| t.selected.as_ref()),
@@ -2563,7 +2572,7 @@ fn focused_agent_transcript_path(
         Screen::Signal => signal_screen.and_then(|t| t.open_step.as_ref()),
         Screen::Store => store_screen.and_then(|t| t.step.as_ref()),
     }?;
-    match &step.detail {
+    let path = match &step.detail {
         FocusDetail::Agent {
             live: Some(live), ..
         } => live.transcript.clone(),
@@ -2578,7 +2587,12 @@ fn focused_agent_transcript_path(
             ..
         } => Some(path.clone()),
         _ => None,
-    }
+    }?;
+    Some(StepTranscript {
+        path,
+        started: step.since_ts.clone(),
+        finished: step.finished_ts.clone(),
+    })
 }
 
 /// A tail's own result, kept across calls so two tail calls in the
@@ -2592,14 +2606,14 @@ fn focused_agent_transcript_path(
 /// other observation here.
 #[derive(Default)]
 struct TranscriptTailCache {
-    path: Option<String>,
+    transcript: Option<StepTranscript>,
     len: Option<u64>,
     bound: Option<u64>,
-    view: Option<oscilloscope_core::transcript::TranscriptView>,
+    view: Option<Rc<oscilloscope_core::transcript::TranscriptView>>,
 }
 
 /// Tails the one step's transcript this frame actually needs
-/// (`focused_agent_transcript_path`), bounded to the last 64 KiB
+/// (`focused_agent_transcript`), bounded to the last 64 KiB
 /// (DESIGN.md, issue #637), or the whole file while the full-screen
 /// step is open (issue #704 rule 4, "nothing is cut": a transcript
 /// longer than 64 KiB has lines the compact pane never showed
@@ -2608,7 +2622,9 @@ struct TranscriptTailCache {
 /// switching focus to a different step (or off a screen that shows
 /// one at all) costs nothing more than this call simply returning
 /// `None` next time; no file is ever opened for a step that isn't
-/// the one on screen.
+/// the one on screen. The Tape and the Flow, just built, have read a
+/// running agent's transcript for their rows: the pane takes that view,
+/// so that both show one state of the file.
 fn tail_focused_transcript(
     app: &App,
     tape_screen: Option<&oscilloscope_core::screens::TapeScreen>,
@@ -2616,28 +2632,32 @@ fn tail_focused_transcript(
     signal_screen: Option<&oscilloscope_core::spending_screen::SpendingScreen>,
     store_screen: Option<&oscilloscope_core::data_store::DataStoreScreen>,
     cache: &mut TranscriptTailCache,
-) -> Option<oscilloscope_core::transcript::TranscriptView> {
-    let path =
-        focused_agent_transcript_path(app, tape_screen, flow_screen, signal_screen, store_screen)?;
+) -> Option<Rc<oscilloscope_core::transcript::TranscriptView>> {
+    use oscilloscope_core::screens::Screen;
+    let transcript =
+        focused_agent_transcript(app, tape_screen, flow_screen, signal_screen, store_screen)?;
     let bound = if app.tape_fullscreen_step {
         u64::MAX
     } else {
         TRANSCRIPT_TAIL_BYTES
     };
-    let len = std::fs::metadata(&path).ok().map(|m| m.len());
-    if cache.path.as_deref() == Some(path.as_str())
+    if bound == TRANSCRIPT_TAIL_BYTES && matches!(app.screen, Screen::Tape | Screen::Flow) {
+        if let Some((_, view)) = app.running_transcripts.get(&transcript) {
+            return Some(Rc::clone(view));
+        }
+    }
+    let len = std::fs::metadata(&transcript.path).ok().map(|m| m.len());
+    if cache.transcript.as_ref() == Some(&transcript)
         && cache.len == len
         && cache.bound == Some(bound)
     {
         return cache.view.clone();
     }
-    let lines = tail_transcript_lines(Path::new(&path), bound);
-    let truncated = oscilloscope_core::observe::transcript_tail_truncated(Path::new(&path), bound);
-    let view = oscilloscope_core::transcript::build_transcript_view(&lines, truncated);
-    cache.path = Some(path);
+    let view = Rc::new(read_step_transcript(&transcript, bound));
+    cache.transcript = Some(transcript);
     cache.len = len;
     cache.bound = Some(bound);
-    cache.view = Some(view.clone());
+    cache.view = Some(Rc::clone(&view));
     Some(view)
 }
 
@@ -3507,7 +3527,7 @@ fn run_tui(
                     store_screen.as_ref(),
                     flow_screen.as_ref(),
                     signal_screen.as_ref(),
-                    transcript_view.as_ref(),
+                    transcript_view.as_deref(),
                 );
             });
             last_draw = Instant::now();
@@ -5489,7 +5509,7 @@ fn run_tui_watch(
                     store_screen.as_ref(),
                     flow_screen.as_ref(),
                     signal_screen.as_ref(),
-                    transcript_view.as_ref(),
+                    transcript_view.as_deref(),
                 );
             });
             last_draw = Instant::now();
@@ -7693,7 +7713,7 @@ mod tests {
     /// screen 0, Flow's selected step on screen 2, Signal's selected
     /// step on screen 1, the Store's own selected step on screen 3.
     #[test]
-    fn focused_agent_transcript_path_is_none_off_the_overview_flow_and_signal_screens() {
+    fn focused_agent_transcript_is_none_off_the_overview_flow_and_signal_screens() {
         let plan = PlanTree::empty();
         let mut model = RunModel::new();
         let state = agent_running_state_for_transcript_path_test();
@@ -7775,51 +7795,56 @@ mod tests {
 
         let mut app = App::new(false);
         app.screen = oscilloscope_core::screens::Screen::Tape;
+        let expected = Some(StepTranscript {
+            path: "/tmp/agent-live-path-test.jsonl".to_string(),
+            started: Some("2026-01-01T00:00:00Z".to_string()),
+            finished: None,
+        });
         assert_eq!(
-            focused_agent_transcript_path(
+            focused_agent_transcript(
                 &app,
                 Some(&tape_screen),
                 Some(&flow_screen),
                 Some(&signal_screen),
                 Some(&store_screen),
             ),
-            Some("/tmp/agent-live-path-test.jsonl".to_string())
+            expected
         );
 
         app.screen = oscilloscope_core::screens::Screen::Flow;
         assert_eq!(
-            focused_agent_transcript_path(
+            focused_agent_transcript(
                 &app,
                 Some(&tape_screen),
                 Some(&flow_screen),
                 Some(&signal_screen),
                 Some(&store_screen),
             ),
-            Some("/tmp/agent-live-path-test.jsonl".to_string())
+            expected
         );
 
         app.screen = oscilloscope_core::screens::Screen::Signal;
         assert_eq!(
-            focused_agent_transcript_path(
+            focused_agent_transcript(
                 &app,
                 Some(&tape_screen),
                 Some(&flow_screen),
                 Some(&signal_screen),
                 Some(&store_screen),
             ),
-            Some("/tmp/agent-live-path-test.jsonl".to_string())
+            expected
         );
 
         app.screen = oscilloscope_core::screens::Screen::Store;
         assert_eq!(
-            focused_agent_transcript_path(
+            focused_agent_transcript(
                 &app,
                 Some(&tape_screen),
                 Some(&flow_screen),
                 Some(&signal_screen),
                 Some(&store_screen),
             ),
-            Some("/tmp/agent-live-path-test.jsonl".to_string()),
+            expected,
             "the Store's own full-screen step gets the same transcript tail"
         );
     }
@@ -7829,7 +7854,7 @@ mod tests {
     /// -level test): a step whose own `meta.live` has no `transcript`
     /// at all, or isn't an agent, never names a path to tail either.
     #[test]
-    fn focused_agent_transcript_path_is_none_for_a_finished_step_with_no_live_left() {
+    fn focused_agent_transcript_is_none_for_a_finished_step_with_no_live_left() {
         let plan = PlanTree::empty();
         let mut model = RunModel::new();
         let state = serde_json::json!({"prime": {"value": null, "meta": {"completed_at": "t"},
@@ -7864,9 +7889,153 @@ mod tests {
         let mut app = App::new(false);
         app.screen = oscilloscope_core::screens::Screen::Tape;
         assert_eq!(
-            focused_agent_transcript_path(&app, Some(&tape_screen), None, None, None),
+            focused_agent_transcript(&app, Some(&tape_screen), None, None, None),
             None
         );
+    }
+
+    /// An agent alone on the Tape, whose transcript is longer than what
+    /// osi reads of it.
+    #[test]
+    fn the_tapes_list_and_pane_have_one_view_of_a_long_transcript() {
+        const CALLS: usize = 900;
+        let dir = tempfile::tempdir().unwrap();
+        let document = dir.path().join("main.yml");
+        let effects = "name: main\neffects:\n\
+            \x20 - {type: tool, name: walk, provider: agent, params: {engine: pi, prompt: hi}}\n";
+        std::fs::write(&document, effects).unwrap();
+        let program =
+            oscilloscope_core::plan::compile(&document, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = PlanTree::from_program(&program);
+        let line = |fields: serde_json::Value| {
+            let mut line = serde_json::json!({"t": "2026-01-01T00:00:02Z"});
+            line.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            format!("{line}\n")
+        };
+        let start = |id: usize| {
+            line(
+                serde_json::json!({"type": "tool_start", "id": id, "tool": "bash", "target": "ls"}),
+            )
+        };
+        let end = |id: usize| {
+            line(serde_json::json!({"type": "tool_end", "id": id, "ok": true, "ms": 5}))
+        };
+        let finished: String = (1..CALLS).map(|id| start(id) + &end(id)).collect();
+        let transcript = dir.path().join("walk.jsonl");
+        std::fs::write(&transcript, finished + &start(CALLS)).unwrap();
+        assert!(std::fs::metadata(&transcript).unwrap().len() > TRANSCRIPT_TAIL_BYTES);
+
+        let now = "2026-01-01T00:00:03Z";
+        let created = "2026-01-01T00:00:01Z";
+        let state = serde_json::json!({"prime": {
+            "value": null, "meta": {"created_at": created, "completed_at": null},
+            "walk": {"value": null, "meta": {
+                "created_at": created, "completed_at": null, "provider": "agent",
+                "live": {"engine": "pi", "turns": 4, "tool_calls": CALLS, "updated_at": now,
+                    "transcript": transcript},
+            }},
+        }});
+        let mut model = RunModel::new();
+        let rendered = oscilloscope_core::render::build(
+            "main.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::Running,
+            0.0,
+            now,
+            &[],
+        );
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
+        app.selected_path = Some("prime.walk".to_string());
+        let mut cache = TranscriptTailCache::default();
+        let build = |app: &mut App| {
+            build_tape_if_active(app, &rendered, &plan, &model, Some(&state), now).unwrap()
+        };
+        let mut pane = |app: &App, tape: &oscilloscope_core::screens::TapeScreen| {
+            tail_focused_transcript(app, Some(tape), None, None, None, &mut cache).unwrap()
+        };
+
+        let tape = build(&mut app);
+        let agent = tape.record.lone_agent.as_ref().unwrap();
+        assert_eq!(agent.calls_made, Some(CALLS as u64));
+        assert!(agent.calls.len() < CALLS - 1);
+        assert_eq!(agent.open_calls.len(), 1);
+        // The call ends after the list has read the file.
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&transcript)
+            .unwrap();
+        file.write_all(end(CALLS).as_bytes()).unwrap();
+        let view = pane(&app, &tape);
+        assert!(view.truncated);
+        assert_eq!(view.calls.len(), agent.calls.len() + 1);
+        assert!(view.calls.last().unwrap().is_running());
+
+        let tape = build(&mut app);
+        assert!(
+            tape.record
+                .lone_agent
+                .as_ref()
+                .unwrap()
+                .open_calls
+                .is_empty()
+        );
+        assert!(!pane(&app, &tape).calls.last().unwrap().is_running());
+
+        app.tape_fullscreen_step = true;
+        let whole = pane(&app, &tape);
+        assert_eq!((whole.calls.len(), whole.truncated), (CALLS, false));
+    }
+
+    /// Another run wrote to the file after the step had finished.
+    #[test]
+    fn a_finished_agents_pane_has_none_of_a_later_runs_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("walk.jsonl");
+        let reply =
+            |t: &str, text: &str| serde_json::json!({"t": t, "type": "reply", "text": text});
+        let own = reply("2026-01-01T00:00:02Z", "Done.");
+        let later = reply("2026-01-01T00:05:00Z", "Again.");
+        std::fs::write(&transcript, format!("{own}\n{later}\n")).unwrap();
+
+        let (created, completed) = ("2026-01-01T00:00:01Z", "2026-01-01T00:00:03Z");
+        let state = serde_json::json!({"prime": {
+            "value": null, "meta": {"created_at": created, "completed_at": completed},
+            "walk": {"value": "Done.", "meta": {
+                "created_at": created, "completed_at": completed, "provider": "agent",
+                "raw": {"transcript": transcript},
+            }},
+        }});
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let rendered = oscilloscope_core::render::build(
+            "main.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::exited(false),
+            0.0,
+            completed,
+            &[],
+        );
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
+        app.selected_path = Some("prime.walk".to_string());
+        let tape =
+            build_tape_if_active(&mut app, &rendered, &plan, &model, Some(&state), completed);
+        for fullscreen in [false, true] {
+            app.tape_fullscreen_step = fullscreen;
+            let mut cache = TranscriptTailCache::default();
+            let view =
+                tail_focused_transcript(&app, tape.as_ref(), None, None, None, &mut cache).unwrap();
+            assert_eq!(view.last_reply.as_deref(), Some("Done."));
+        }
     }
 
     /// Issue #635: "it keeps at most 2,000 lines" -- pushing well

@@ -11,7 +11,7 @@ use crate::model::{
 use crate::phase::PhaseUsual;
 use crate::rail::{Ctx, EdgeStyle, Station, edge_style};
 use crate::render::{Row, RowKind};
-use crate::transcript::{TranscriptView, on_one_line};
+use crate::transcript::{StepTranscript, ToolCall, TranscriptView, on_one_line};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -85,7 +85,7 @@ impl Track {
 }
 
 /// How many of a lone agent's tool calls are listed.
-const LONE_AGENT_CALLS: usize = 8;
+pub(crate) const LONE_AGENT_CALLS: usize = 8;
 
 /// What the rows below an agent that runs alone say.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,8 +99,21 @@ pub struct LoneAgent {
     pub said: Option<String>,
     /// Its last tool calls, latest first.
     pub calls: Vec<AgentCall>,
-    transcript: Option<String>,
+    pub(crate) transcript: Option<StepTranscript>,
+    /// How many tool calls its record counts.
+    pub(crate) calls_made: Option<u64>,
     tool_open: bool,
+}
+
+impl LoneAgent {
+    /// What it is doing, but for its open tool.
+    pub(crate) fn doing_without_tool(&self) -> Vec<String> {
+        let mut doing = self.doing.clone();
+        if let (true, Some(tool)) = (self.tool_open, tool_part(&doing)) {
+            doing.remove(tool);
+        }
+        doing
+    }
 }
 
 /// One tool call of an agent.
@@ -111,6 +124,31 @@ pub struct AgentCall {
     pub time_s: Option<f64>,
     pub tool: String,
     pub target: Option<String>,
+    /// What the agent said before it, on one line.
+    pub said: Option<String>,
+}
+
+impl AgentCall {
+    pub(crate) fn new(call: &ToolCall, now: &str) -> Self {
+        AgentCall {
+            status: match call.ok {
+                Some(true) => StatusKind::Done,
+                Some(false) => StatusKind::Failed,
+                None if call.stopped => StatusKind::Cancelled,
+                None => StatusKind::Running,
+            },
+            start_ts: call.start_t.clone(),
+            time_s: if call.is_running() {
+                let start_ts = call.start_t.as_deref();
+                start_ts.and_then(|ts| crate::observe::duration_seconds(ts, now))
+            } else {
+                call.ms.map(|ms| ms as f64 / 1000.0)
+            },
+            tool: call.tool.clone(),
+            target: call.target.as_deref().and_then(on_one_line),
+            said: call.said.as_deref().and_then(on_one_line),
+        }
+    }
 }
 
 /// A running phase below its rule.
@@ -158,7 +196,7 @@ pub struct OpenRow {
     /// lane, or a branch that is a call, keeps its row.
     foldable: bool,
     /// The transcript of a running agent whose text names its open tool.
-    transcript: Option<String>,
+    transcript: Option<StepTranscript>,
     pub children: Vec<OpenRow>,
 }
 
@@ -488,7 +526,8 @@ fn take_lone_agent(opened: &mut [Opened], ctx: &TrackCtx<'_>) -> Option<LoneAgen
         .iter_mut()
         .find_map(|o| running_call(&mut o.rows))
         .filter(|row| matches!(row.doing, Doing::Call("agent", _)))?;
-    let live = ctx.flat.get(&row.path)?.live.as_ref()?;
+    let node = ctx.flat.get(&row.path)?;
+    let live = node.live.as_ref()?;
     let doing = std::mem::replace(&mut row.doing, Doing::Call("agent", agent_identity(live)));
     row.transcript = None;
     let Doing::Call(_, doing) = doing else {
@@ -500,8 +539,17 @@ fn take_lone_agent(opened: &mut [Opened], ctx: &TrackCtx<'_>) -> Option<LoneAgen
         tool_calls: tool_calls_text(live),
         said: None,
         calls: Vec::new(),
-        transcript: live.transcript.clone(),
+        transcript: transcript_of(node),
+        calls_made: live.tool_calls,
         tool_open: tool_named(live, ctx.now).is_some(),
+    })
+}
+
+fn transcript_of(node: &crate::model::NodeMeta) -> Option<StepTranscript> {
+    Some(StepTranscript {
+        path: node.live.as_ref()?.transcript.clone()?,
+        started: node.created_at.clone(),
+        finished: node.completed_at.clone(),
     })
 }
 
@@ -926,21 +974,20 @@ pub(crate) fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
     out.completed_at = node.and_then(|n| n.completed_at.clone());
     if let (true, Doing::Call("agent", _)) = (is_live(row.status.kind), &out.doing) {
         out.transcript = node
-            .and_then(|n| n.live.as_ref())
-            .filter(|live| tool_named(live, ctx.now).is_some())
-            .and_then(|live| live.transcript.clone());
+            .filter(|n| (n.live.as_ref()).is_some_and(|live| tool_named(live, ctx.now).is_some()))
+            .and_then(transcript_of);
     }
     out
 }
 
 /// Adds what only the transcripts of the running agents say: the target
 /// of each one's open tool, after the tool's name, and the last words
-/// and tool calls of one that runs alone. `view_of` reads the
-/// transcript at a path.
+/// and tool calls of one that runs alone. `view_of` reads a
+/// transcript.
 pub fn add_transcripts(
     track: &mut Track,
     now: &str,
-    view_of: &mut dyn FnMut(&str) -> Option<Rc<TranscriptView>>,
+    view_of: &mut dyn FnMut(&StepTranscript) -> Option<Rc<TranscriptView>>,
 ) {
     for row in track.opened.iter_mut().flat_map(|opened| &mut opened.rows) {
         add_open_targets(row, view_of);
@@ -948,7 +995,7 @@ pub fn add_transcripts(
     let Some(agent) = &mut track.lone_agent else {
         return;
     };
-    let Some(view) = agent.transcript.as_deref().and_then(view_of) else {
+    let Some(view) = agent.transcript.as_ref().and_then(view_of) else {
         return;
     };
     if agent.tool_open {
@@ -960,23 +1007,7 @@ pub fn add_transcripts(
         .iter()
         .rev()
         .take(LONE_AGENT_CALLS)
-        .map(|call| AgentCall {
-            status: match call.ok {
-                Some(true) => StatusKind::Done,
-                Some(false) => StatusKind::Failed,
-                None if call.stopped => StatusKind::Cancelled,
-                None => StatusKind::Running,
-            },
-            start_ts: call.start_t.clone(),
-            time_s: if call.is_running() {
-                let start_ts = call.start_t.as_deref();
-                start_ts.and_then(|ts| crate::observe::duration_seconds(ts, now))
-            } else {
-                call.ms.map(|ms| ms as f64 / 1000.0)
-            },
-            tool: call.tool.clone(),
-            target: call.target.as_deref().and_then(on_one_line),
-        })
+        .map(|call| AgentCall::new(call, now))
         .collect();
 }
 
@@ -984,12 +1015,12 @@ pub fn add_transcripts(
 /// one below it.
 pub(crate) fn add_open_targets(
     row: &mut OpenRow,
-    view_of: &mut dyn FnMut(&str) -> Option<Rc<TranscriptView>>,
+    view_of: &mut dyn FnMut(&StepTranscript) -> Option<Rc<TranscriptView>>,
 ) {
     for child in &mut row.children {
         add_open_targets(child, view_of);
     }
-    let view = row.transcript.as_deref().and_then(&mut *view_of);
+    let view = row.transcript.as_ref().and_then(&mut *view_of);
     if let (Some(view), Doing::Call(_, parts)) = (view, &mut row.doing) {
         add_open_target(parts, &view);
     }
@@ -997,10 +1028,14 @@ pub(crate) fn add_open_targets(
 
 /// The tool is the part before the context, if there is one.
 fn add_open_target(parts: &mut [String], view: &TranscriptView) {
-    let tool = parts.iter_mut().rfind(|p| !p.starts_with("ctx "));
-    if let (Some(tool), Some(target)) = (tool, view.open_target()) {
-        *tool = format!("{tool} {target}");
+    if let (Some(tool), Some(target)) = (tool_part(parts), view.open_target()) {
+        parts[tool] = format!("{} {target}", parts[tool]);
     }
+}
+
+/// Where the open tool stands in the text of an agent that has one.
+fn tool_part(parts: &[String]) -> Option<usize> {
+    parts.iter().rposition(|p| !p.starts_with("ctx "))
 }
 
 fn waiting_call(path: &str, kind: RowKind, ctx: &TrackCtx<'_>) -> Doing {
@@ -1579,8 +1614,9 @@ pub(crate) mod tests {
             |texts: &[&str]| -> Vec<String> { texts.iter().map(|t| t.to_string()).collect() };
         let without_target = texts(&["turn 4", "bash", "ctx 30k"]);
         let with_target = texts(&["turn 4", "bash task order", "ctx 30k"]);
-        let mut read = |path: &str| {
-            assert_eq!(path, "walk.jsonl");
+        let mut read = |transcript: &StepTranscript| {
+            assert_eq!(transcript.path, "walk.jsonl");
+            assert_eq!(transcript.started.as_deref(), Some(FIRST));
             view_of(&[tool_start(1, "task\n  order")])
         };
 
@@ -2208,7 +2244,7 @@ pub(crate) mod tests {
                 "updated_at": updated_at, "current_tool": {"name": "bash", "started_at": FIRST},
             })
         };
-        let mut read = |_: &str| view_of(&[tool_start(1, "task order")]);
+        let mut read = |_: &StepTranscript| view_of(&[tool_start(1, "task order")]);
         for (updated_at, second) in [
             ("2026-01-01T00:00:55Z", "bash task order"),
             ("2026-01-01T00:00:19Z", "quiet 41s"),
@@ -2278,7 +2314,7 @@ pub(crate) mod tests {
         add_transcripts(&mut alone, NOW, &mut |_| view_of(&[tool_start(1, "old")]));
         assert_eq!(alone.lone_agent.unwrap().doing, ["turn 4"]);
         let mut beside = track_of(AGENT_AND_TOOL, &agent_and_tool_state(live));
-        add_transcripts(&mut beside, NOW, &mut |path| panic!("{path} is read"));
+        add_transcripts(&mut beside, NOW, &mut |path| panic!("{path:?} is read"));
         let walk = beside.opened[0].rows.iter().find(|r| r.name == "walk");
         let turn = vec!["turn 4".to_string()];
         assert_eq!(walk.unwrap().doing, Doing::Call("agent", turn));

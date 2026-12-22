@@ -340,6 +340,17 @@ pub fn transcript_tail_truncated(path: &Path, max_bytes: u64) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.len() > max_bytes)
 }
 
+/// What the last `max_bytes` of a step's transcript say of the step.
+pub fn read_step_transcript(
+    transcript: &crate::transcript::StepTranscript,
+    max_bytes: u64,
+) -> crate::transcript::TranscriptView {
+    let path = Path::new(&transcript.path);
+    let lines = tail_transcript_lines(path, max_bytes);
+    let truncated = transcript_tail_truncated(path, max_bytes);
+    crate::transcript::step_transcript_view(&lines, truncated, transcript)
+}
+
 /// One parsed `--events` line (DESIGN.md §3). `v`/`seq` aren't carried
 /// through: osi only orders by `ts`, same as a state diff, and the
 /// tailer already delivers lines in file order.

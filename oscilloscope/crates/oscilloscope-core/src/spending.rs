@@ -12,7 +12,7 @@ use crate::phase::{PhaseStage, PhaseUsual, phase_owners, phase_stages, planned_p
 use crate::plan::{ConditionInfo, ConditionMode, LeafEffectKind, PlanEntryKind, PlanTree};
 use crate::render::{Header, Row, RowKind, row_kind_for};
 use crate::track::{OpenRow, is_live};
-use crate::transcript::TranscriptView;
+use crate::transcript::{StepTranscript, TranscriptView};
 
 /// Input used evenly over a stretch of the run, in seconds from its
 /// start.
@@ -264,7 +264,7 @@ impl Spending {
     /// tool's name, as [`crate::track::add_transcripts`] does.
     pub fn add_open_targets(
         &mut self,
-        view_of: &mut dyn FnMut(&str) -> Option<Rc<TranscriptView>>,
+        view_of: &mut dyn FnMut(&StepTranscript) -> Option<Rc<TranscriptView>>,
     ) {
         for row in self.phases.iter_mut().filter_map(|p| p.doing.as_mut()) {
             crate::track::add_open_targets(row, view_of);

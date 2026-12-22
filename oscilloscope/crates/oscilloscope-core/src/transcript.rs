@@ -24,6 +24,8 @@ pub struct ToolCall {
     pub ms: Option<u64>,
     pub lines_added: Option<u64>,
     pub lines_removed: Option<u64>,
+    /// The agent's last words between the call before this one and it.
+    pub said: Option<String>,
     /// Set once a later `tool_start`'s own `id` is not greater than
     /// this call's (a retried attempt's own ids start over at 1, same
     /// as the engine's `LiveTracker`) while this call was still
@@ -47,6 +49,15 @@ pub enum TestOutcome {
     Failed,
 }
 
+/// Where a step's transcript is, and when the step started and
+/// finished: the file can hold the lines of other runs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StepTranscript {
+    pub path: String,
+    pub started: Option<String>,
+    pub finished: Option<String>,
+}
+
 /// Everything the overview's now pane and Flow's selected pane read
 /// from one step's transcript tail: its tool calls, oldest first, and
 /// the last test command's own outcome (`docs/plugins/agent.md` names
@@ -57,11 +68,10 @@ pub struct TranscriptView {
     pub calls: Vec<ToolCall>,
     pub tests: Option<TestOutcome>,
     pub last_reply: Option<String>,
-    /// `observe::transcript_tail_truncated`'s own answer for this
-    /// read -- the Time screen's zoom pane (issue #650) dims a
-    /// leading `…` ahead of the earliest band when this is set,
-    /// since the window it tailed doesn't reach back to the
-    /// session's own start.
+    /// Whether the read began after the session did -- the Time
+    /// screen's zoom pane (issue #650) dims a leading `…` ahead of the
+    /// earliest band when this is set, since the window it tailed
+    /// doesn't reach back to the session's own start.
     pub truncated: bool,
 }
 
@@ -71,6 +81,28 @@ impl TranscriptView {
     pub fn open_target(&self) -> Option<String> {
         let open = self.calls.iter().rfind(|call| call.is_running())?;
         on_one_line(open.target.as_deref()?)
+    }
+}
+
+/// How many calls a session made, when `read` of them were read: those,
+/// unless its transcript was read only from the middle on. Then it is
+/// the number it `counted`, if it has one.
+pub fn session_call_count(read: usize, truncated: bool, counted: Option<u64>) -> Option<u64> {
+    let read = read as u64;
+    if truncated {
+        counted.map(|calls| calls.max(read))
+    } else {
+        Some(read)
+    }
+}
+
+/// The row above the calls listed: how many came earlier, `None` when
+/// their number isn't known.
+pub fn earlier_calls_text(earlier: Option<u64>) -> String {
+    match earlier {
+        Some(1) => "… 1 earlier call".to_string(),
+        Some(n) if n > 0 => format!("… {n} earlier calls"),
+        _ => "…".to_string(),
     }
 }
 
@@ -155,6 +187,28 @@ impl ToolKind {
     }
 }
 
+/// [`build_transcript_view`] of the lines written while the step ran.
+/// Its session's first line was read when an older one was.
+pub fn step_transcript_view(
+    lines: &[Value],
+    truncated: bool,
+    step: &StepTranscript,
+) -> TranscriptView {
+    let instant = |t: &Option<String>| crate::diff::parse_instant(t.as_deref()?);
+    let (started, finished) = (instant(&step.started), instant(&step.finished));
+    let mut own = Vec::new();
+    let mut read_an_older_line = false;
+    for line in lines {
+        let t = (line.get("t").and_then(Value::as_str)).and_then(crate::diff::parse_instant);
+        if t.zip(started).is_some_and(|(t, started)| t < started) {
+            read_an_older_line = true;
+        } else if t.zip(finished).is_none_or(|(t, finished)| t <= finished) {
+            own.push(line.clone());
+        }
+    }
+    build_transcript_view(&own, truncated && !read_an_older_line)
+}
+
 /// Builds a [`TranscriptView`] from already-tailed JSONL lines, in the
 /// order they appear in the tail (oldest first). An unparseable or
 /// unrecognised line, a `tool_end` whose `id` never had a matching
@@ -167,6 +221,7 @@ pub fn build_transcript_view(lines: &[Value], truncated: bool) -> TranscriptView
     let mut by_id: BTreeMap<u64, usize> = BTreeMap::new();
     let mut max_id: Option<u64> = None;
     let mut last_reply = None;
+    let mut said: Option<String> = None;
     for line in lines {
         let Some(ty) = line.get("type").and_then(Value::as_str) else {
             continue;
@@ -209,6 +264,7 @@ pub fn build_transcript_view(lines: &[Value], truncated: bool) -> TranscriptView
                     ms: None,
                     lines_added: None,
                     lines_removed: None,
+                    said: said.take(),
                     stopped: false,
                 });
                 by_id.insert(id, calls.len() - 1);
@@ -229,6 +285,7 @@ pub fn build_transcript_view(lines: &[Value], truncated: bool) -> TranscriptView
             }
             "reply" => {
                 last_reply = line.get("text").and_then(Value::as_str).map(str::to_string);
+                said.clone_from(&last_reply);
             }
             _ => {}
         }
@@ -365,6 +422,75 @@ mod tests {
         assert_eq!(view.tests, None);
     }
 
+    fn step(started: Option<&str>, finished: Option<&str>) -> StepTranscript {
+        StepTranscript {
+            path: "walk.jsonl".to_string(),
+            started: started.map(str::to_string),
+            finished: finished.map(str::to_string),
+        }
+    }
+
+    /// Three runs wrote to one file; the step is the last one's.
+    #[test]
+    fn a_steps_view_has_only_the_lines_written_since_it_started() {
+        let run = |minute: u64, target: &str| {
+            let t = |second: u64| format!("2026-01-01T00:{minute:02}:{second:02}.500000+00:00");
+            [
+                json!({"t": t(1), "type": "reply", "text": format!("Trying {target}.")}),
+                json!({"t": t(1), "type": "tool_start", "id": 1, "tool": "bash", "target": target}),
+                json!({"t": t(2), "type": "tool_end", "id": 1, "ok": true, "ms": 1000}),
+            ]
+        };
+        let mut lines = [run(1, "pytest one"), run(2, "pytest two"), run(3, "ls")].concat();
+        // The second run's call, two hours ahead of UTC: its clock reads
+        // later than the step's start, and it is older.
+        lines[4]["t"] = json!("2026-01-01T02:02:01.500000+02:00");
+        let targets = |view: &TranscriptView| -> Vec<String> {
+            view.calls.iter().filter_map(|c| c.target.clone()).collect()
+        };
+        let since = |started: &str| step(Some(started), None);
+        let own = step_transcript_view(&lines, true, &since("2026-01-01T00:03:01.5Z"));
+        assert_eq!(targets(&own), ["ls"]);
+        assert_eq!(own.last_reply.as_deref(), Some("Trying ls."));
+        assert_eq!(own.tests, None);
+        // The older lines show that its first one was read.
+        assert!(!own.truncated);
+        let none = step_transcript_view(&lines, true, &since("2026-01-01T00:04:00Z"));
+        assert_eq!((none.calls.len(), none.last_reply), (0, None));
+
+        let first = step_transcript_view(&lines, true, &since("2026-01-01T00:01:00Z"));
+        assert_eq!((first.calls.len(), first.truncated), (3, true));
+        // Without the step's start, or a line's time, nothing is older.
+        assert_eq!(step_transcript_view(&lines, true, &step(None, None)), first);
+        let untimed = [json!({"type": "reply", "text": "Hi."})];
+        let untimed = step_transcript_view(&untimed, false, &since("2026-01-01T00:03:00Z"));
+        assert_eq!(untimed.last_reply.as_deref(), Some("Hi."));
+    }
+
+    /// The step's lines, then those of a later run in the same file.
+    #[test]
+    fn a_finished_steps_view_leaves_out_the_lines_written_after_it() {
+        let lines = [
+            json!({"t": "2026-01-01T00:01:01Z", "type": "tool_start", "id": 1, "tool": "bash", "target": "ls"}),
+            json!({"t": "2026-01-01T00:01:02Z", "type": "tool_end", "id": 1, "ok": true, "ms": 1000}),
+            json!({"t": "2026-01-01T00:01:03Z", "type": "reply", "text": "Done."}),
+            json!({"t": "2026-01-01T00:02:01Z", "type": "tool_start", "id": 1, "tool": "bash", "target": "pytest"}),
+            json!({"t": "2026-01-01T00:02:02Z", "type": "tool_end", "id": 1, "ok": false, "ms": 1000}),
+            json!({"t": "2026-01-01T00:02:03Z", "type": "reply", "text": "It fails."}),
+        ];
+        let started = Some("2026-01-01T00:01:00Z");
+        // A line at the step's end is its own.
+        let ended = step(started, Some("2026-01-01T00:01:03Z"));
+        let view = step_transcript_view(&lines, false, &ended);
+        assert_eq!(view, build_transcript_view(&lines[..3], false));
+        assert_eq!(view.last_reply.as_deref(), Some("Done."));
+        // A later line doesn't show that the step's first one was read.
+        assert!(step_transcript_view(&lines, true, &ended).truncated);
+        // While the step runs, every line since its start is its own.
+        let running = step_transcript_view(&lines, false, &step(started, None));
+        assert_eq!(running, build_transcript_view(&lines, false));
+    }
+
     #[test]
     fn the_last_reply_text_is_kept() {
         let lines = vec![
@@ -373,6 +499,25 @@ mod tests {
         ];
         let view = build_transcript_view(&lines, false);
         assert_eq!(view.last_reply, Some("second".to_string()));
+    }
+
+    #[test]
+    fn a_reply_is_kept_with_the_call_after_it() {
+        let reply = |text: &str| json!({"type": "reply", "text": text});
+        let start = |id: u64| json!({"type": "tool_start", "id": id, "tool": "read"});
+        let lines = vec![
+            reply("One."),
+            reply("Two."),
+            start(1),
+            start(2),
+            reply("Three."),
+            start(3),
+            reply("Four."),
+        ];
+        let view = build_transcript_view(&lines, false);
+        let said: Vec<_> = view.calls.iter().map(|c| c.said.as_deref()).collect();
+        assert_eq!(said, [Some("Two."), None, Some("Three.")]);
+        assert_eq!(view.last_reply.as_deref(), Some("Four."));
     }
 
     #[test]

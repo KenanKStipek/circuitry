@@ -6831,12 +6831,11 @@ fn session_calls(
     live: Option<&oscilloscope_core::model::AgentLive>,
     raw_tool_calls: Option<u64>,
 ) -> Option<u64> {
-    let read = view.map_or(0, |v| v.calls.len() as u64);
-    if !view.is_some_and(|v| v.truncated) {
-        return Some(read);
-    }
-    let counted = live.and_then(|l| l.tool_calls).or(raw_tool_calls);
-    counted.map(|calls| calls.max(read))
+    oscilloscope_core::transcript::session_call_count(
+        view.map_or(0, |v| v.calls.len()),
+        view.is_some_and(|v| v.truncated),
+        live.and_then(|l| l.tool_calls).or(raw_tool_calls),
+    )
 }
 
 /// The Transcript section's own title.
@@ -6971,11 +6970,8 @@ fn agent_transcript_tail_lines(
             _ => (None, None),
         };
         let shown = (calls.len() - first) as u64;
-        let earlier = match session_calls(Some(view), live, made).map(|calls| calls - shown) {
-            Some(1) => "… 1 earlier call".to_string(),
-            Some(n) if n > 0 => format!("… {n} earlier calls"),
-            _ => "…".to_string(),
-        };
+        let earlier = session_calls(Some(view), live, made).map(|calls| calls - shown);
+        let earlier = oscilloscope_core::transcript::earlier_calls_text(earlier);
         push_line(&mut lines, earlier, dim);
     }
     lines.extend(calls.into_iter().skip(first).flatten());
@@ -12456,6 +12452,7 @@ mod golden_tests {
                 ms: None,
                 lines_added: None,
                 lines_removed: None,
+                said: None,
                 stopped: true,
             }],
             ..Default::default()
@@ -12493,6 +12490,7 @@ mod golden_tests {
                 ms: Some(2000),
                 lines_added: None,
                 lines_removed: None,
+                said: None,
                 stopped: false,
             }],
             truncated: true,
@@ -12533,6 +12531,7 @@ mod golden_tests {
             ms: Some(0),
             lines_added: None,
             lines_removed: None,
+            said: None,
             stopped: false,
         };
         let view = oscilloscope_core::transcript::TranscriptView {
@@ -17142,10 +17141,12 @@ mod tape_frame_goldens {
             "prime",
         );
         oscilloscope_core::track::add_transcripts(&mut track, RUNS_NOW, &mut |transcript| {
-            let file = std::path::Path::new(transcript).file_name()?;
-            let path = transcripts.join(file);
-            let lines = oscilloscope_core::observe::tail_transcript_lines(&path, 1 << 20);
-            let view = oscilloscope_core::transcript::build_transcript_view(&lines, false);
+            let file = std::path::Path::new(&transcript.path).file_name()?;
+            let transcript = oscilloscope_core::transcript::StepTranscript {
+                path: transcripts.join(file).to_str()?.to_string(),
+                ..transcript.clone()
+            };
+            let view = oscilloscope_core::observe::read_step_transcript(&transcript, 1 << 20);
             Some(std::rc::Rc::new(view))
         });
         let identity = oscilloscope_core::runs::RunIdentity {
@@ -17542,12 +17543,13 @@ mod tape_frame_goldens {
             true,
         );
         oscilloscope_core::track::add_transcripts(&mut track, &now, &mut |transcript| {
-            let file = std::path::Path::new(transcript).file_name()?;
+            let file = std::path::Path::new(&transcript.path).file_name()?;
             let lines = oscilloscope_core::observe::tail_transcript_lines(
                 &moment.join("transcripts").join(file),
                 oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
             );
-            let view = oscilloscope_core::transcript::build_transcript_view(&lines, false);
+            let view =
+                oscilloscope_core::transcript::step_transcript_view(&lines, false, transcript);
             Some(std::rc::Rc::new(view))
         });
         let selected = selected
@@ -17581,6 +17583,18 @@ mod tape_frame_goldens {
         size: (u16, u16),
         change: impl FnOnce(&mut App),
     ) -> ratatui::buffer::Buffer {
+        draw_lanes_tape_after(&[], which, selected, size, change)
+    }
+
+    /// [`draw_lanes_tape`] with `lines` written to the agents'
+    /// transcripts before their own.
+    fn draw_lanes_tape_after(
+        lines: &[serde_json::Value],
+        which: &str,
+        selected: Option<&str>,
+        size: (u16, u16),
+        change: impl FnOnce(&mut App),
+    ) -> ratatui::buffer::Buffer {
         let LanesMoment {
             rendered,
             plan,
@@ -17596,7 +17610,7 @@ mod tape_frame_goldens {
             .or_else(|| App::follow_target(&rendered.rows).filter(|_| !ended))
             .map(str::to_string);
         let selected = selected.as_deref();
-        let screen = oscilloscope_core::screens::build_tape(
+        let mut screen = oscilloscope_core::screens::build_tape(
             &rendered.rows,
             &rendered.unfolded_rows,
             &rendered.header,
@@ -17616,18 +17630,29 @@ mod tape_frame_goldens {
             zone: &zone,
             no_animation: true,
         };
+        let read = |of: &oscilloscope_core::transcript::StepTranscript| {
+            let file = std::path::Path::new(&of.path).file_name()?;
+            let mut read = lines.to_vec();
+            read.extend(oscilloscope_core::observe::tail_transcript_lines(
+                &dir.join("transcripts").join(file),
+                oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
+            ));
+            Some(oscilloscope_core::transcript::step_transcript_view(
+                &read, false, of,
+            ))
+        };
         let transcript = screen.selected.as_ref().and_then(|step| {
             let meta = &flat.get(&step.path)?.meta;
             let path = (meta["live"]["transcript"].as_str())
                 .or_else(|| meta["raw"]["transcript"].as_str())?;
-            let file = std::path::Path::new(path).file_name()?;
-            let lines = oscilloscope_core::observe::tail_transcript_lines(
-                &dir.join("transcripts").join(file),
-                oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
-            );
-            Some(oscilloscope_core::transcript::build_transcript_view(
-                &lines, false,
-            ))
+            read(&oscilloscope_core::transcript::StepTranscript {
+                path: path.to_string(),
+                started: step.since_ts.clone(),
+                finished: step.finished_ts.clone(),
+            })
+        });
+        oscilloscope_core::record::add_transcript(&mut screen.record, &now, &mut |of| {
+            read(of).map(std::rc::Rc::new)
         });
         let mut app = App::new(false);
         app.selected_path = selected.map(str::to_string);
@@ -17785,34 +17810,21 @@ mod tape_frame_goldens {
         }
     }
 
-    /// Compares the whole Tape with a frame, but for `allowed`: rows
-    /// and columns another part of the design draws. The rows `undrawn`
-    /// osi doesn't draw yet: the screen is drawn without their height,
-    /// so the others keep theirs.
-    fn assert_lanes_tape_frame(
-        size: &str,
-        (which, selected): (&str, Option<&str>),
-        undrawn: std::ops::Range<u16>,
-        allowed: &[(std::ops::Range<u16>, std::ops::Range<u16>)],
-    ) {
+    /// Compares the whole Tape with a frame.
+    fn assert_lanes_tape_frame(size: &str, which: &str) {
         let name = format!("tape--{which}--{size}");
         let mock = parse_mock(&name, &Theme::for_name(ThemeName::CatppuccinMocha));
-        let drawn_height = mock.height - undrawn.len() as u16;
-        let buffer = draw_lanes_tape(which, selected, (mock.width, drawn_height), |_| {});
+        let buffer = draw_lanes_tape(which, None, (mock.width, mock.height), |_| {});
         let mut wrong = Vec::new();
-        let frame_rows = (0..mock.height).filter(|y| !undrawn.contains(y));
-        for (y, frame_y) in frame_rows.enumerate() {
-            let (y, row) = (y as u16, &mock.cells[frame_y as usize]);
+        for y in 0..mock.height {
+            let row = &mock.cells[y as usize];
             let want: String = row.iter().map(|c| c.0).collect();
             let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
             // The frame files leave these rows' last blank unstyled.
-            let is_unstyled = frame_y == 0 || frame_y == mock.height - 1;
+            let is_unstyled = y == 0 || y == mock.height - 1;
             let columns = mock.width - u16::from(is_unstyled);
             let differs = (0..columns).zip(row).find_map(|(x, want)| {
-                let is_allowed = allowed
-                    .iter()
-                    .any(|(rows, columns)| rows.contains(&frame_y) && columns.contains(&x));
-                let how = cell_mismatch(&buffer[(x, y)], want).filter(|_| !is_allowed)?;
+                let how = cell_mismatch(&buffer[(x, y)], want)?;
                 Some(format!("({x},{y}): {how}"))
             });
             if let Some(how) = differs {
@@ -17848,24 +17860,58 @@ mod tape_frame_goldens {
 
     #[test]
     fn tape_build_187x61_matches_the_frame() {
-        assert_lanes_tape_frame("187x61", ("build", None), 0..0, &[]);
+        assert_lanes_tape_frame("187x61", "build");
     }
 
     #[test]
     fn tape_build_120x30_matches_the_frame() {
-        assert_lanes_tape_frame("120x30", ("build", None), 0..0, &[]);
+        assert_lanes_tape_frame("120x30", "build");
     }
 
     #[test]
     fn tape_build_80x24_matches_the_frame() {
-        assert_lanes_tape_frame("80x24", ("build", None), 0..0, &[]);
+        assert_lanes_tape_frame("80x24", "build");
     }
 
     #[test]
     fn tape_verify_187x61_matches_the_frame() {
-        // The lone agent's block (§2.1, "One agent running alone") isn't
-        // drawn: its row and calls are left out, and it is the Now row.
-        assert_lanes_tape_frame("187x61", ("verify", None), 49..53, &[(54..55, 0..118)]);
+        assert_lanes_tape_frame("187x61", "verify");
+    }
+
+    /// Finished calls of `task old N`, a hundredth of a second apart, from
+    /// `second` of the minute the `verify` agent started in.
+    fn old_task_calls(count: u64, second: u64) -> Vec<serde_json::Value> {
+        let line = |id: u64| {
+            let t = format!("2026-12-22T01:49:{second:02}.{id:02}0000+00:00");
+            [
+                serde_json::json!({"t": t, "type": "tool_start", "id": id, "tool": "bash",
+                    "target": format!("task old {id}")}),
+                serde_json::json!({"t": t, "type": "tool_end", "id": id, "ok": true, "ms": 10}),
+            ]
+        };
+        (1..=count).flat_map(line).collect()
+    }
+
+    /// Every earlier run of the document wrote to the same file.
+    #[test]
+    fn the_verify_tape_leaves_out_the_calls_of_earlier_runs() {
+        let earlier = old_task_calls(21, 2);
+        let drawn = |lines: &[serde_json::Value]| {
+            draw_lanes_tape_after(lines, "verify", None, (187, 61), |_| {})
+        };
+        assert_eq!(drawn(&earlier), drawn(&[]));
+    }
+
+    #[test]
+    fn a_low_verify_tape_keeps_the_failed_checks_row_beside_many_calls() {
+        let lines = old_task_calls(9, 15);
+        let buffer = draw_lanes_tape_after(&lines, "verify", None, (80, 24), |_| {});
+        let row = |y| (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+        let rows: Vec<String> = (0..24).map(row).collect();
+        let has = |text: &str| rows.iter().any(|row| row.contains(text));
+        assert!(has("✗ repo-b › coverage"), "{rows:#?}");
+        assert!(has("earlier calls"), "{rows:#?}");
+        assert!(has("task order --window"), "{rows:#?}");
     }
 
     /// What the detail pane of [`draw_lanes_tape`] shows, one line per
@@ -18117,7 +18163,7 @@ mod tape_frame_goldens {
 
     #[test]
     fn tape_ended_187x61_matches_the_frame() {
-        assert_lanes_tape_frame("187x61", ("ended", None), 0..0, &[]);
+        assert_lanes_tape_frame("187x61", "ended");
     }
 
     /// The blanks a frame's file leaves unstyled in the header band and
@@ -18478,12 +18524,13 @@ mod tape_frame_goldens {
             app.selected_path.as_deref(),
         );
         screen.spending.add_open_targets(&mut |transcript| {
-            let name = transcript.rsplit('/').next()?;
+            let file = std::path::Path::new(&transcript.path).file_name()?;
             let of_moment = lanes_fixture_dir().join("cof").join(which);
-            crate::running_agent_transcript(
-                of_moment.join("transcripts").join(name).to_str()?,
-                &mut Default::default(),
-            )
+            let transcript = oscilloscope_core::transcript::StepTranscript {
+                path: (of_moment.join("transcripts").join(file).to_str()?).to_string(),
+                ..transcript.clone()
+            };
+            crate::running_agent_transcript(&transcript, &mut Default::default())
         });
         let zone = frame_zone();
         let ctx = DrawCtx {

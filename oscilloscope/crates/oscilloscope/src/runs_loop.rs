@@ -917,6 +917,59 @@ mod tests {
         assert!(slot.settled);
     }
 
+    /// Runs and the Signal name the command a lone agent is in, from its
+    /// own lines: an earlier run left a command open in the same file.
+    #[test]
+    fn a_lone_agents_row_has_none_of_an_earlier_runs_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let document = dir.path().join("main.yml");
+        let effects = "name: main\neffects:\n\
+            \x20 - {type: tool, name: walk, provider: agent, params: {engine: pi, prompt: hi}}\n";
+        std::fs::write(&document, effects).unwrap();
+        let transcript = dir.path().join("walk.jsonl");
+        let start = |t: &str, target: &str| serde_json::json!({"t": t, "type": "tool_start", "id": 1, "tool": "bash", "target": target});
+        let earlier = start("2026-01-01T00:00:02Z", "task earlier");
+        std::fs::write(&transcript, format!("{earlier}\n")).unwrap();
+        let (created, now) = ("2026-01-01T00:05:00Z", "2026-01-01T00:05:03Z");
+        let state = serde_json::json!({"prime": {
+            "value": null, "meta": {"created_at": created, "completed_at": null},
+            "walk": {"value": null, "meta": {
+                "created_at": created, "completed_at": null, "provider": "agent",
+                "live": {"engine": "pi", "turns": 1, "tool_calls": 1, "updated_at": now,
+                    "current_tool": {"name": "bash", "started_at": created},
+                    "transcript": transcript},
+            }},
+        }});
+        let live_state = dir.path().join("state.live.json");
+        std::fs::write(&live_state, state.to_string()).unwrap();
+        let mut run = running(Some("a"), &live_state.to_string_lossy());
+        run.orchestration = Some(document.to_string_lossy().into_owned());
+        let mut slot = RunSlot::new(run, None, None);
+        slot.tick();
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Signal;
+
+        let mut texts = || {
+            slot.build_block(now, &[]);
+            let track = &slot.block.as_ref().unwrap().track;
+            let in_runs = track.opened[0].rows[0].doing.clone();
+            let rendered = slot.render(now);
+            let (plan, state) = (&slot.plan.tree, slot.last_state.as_ref());
+            let signal =
+                build_signal_screen_if_active(&mut app, &rendered, plan, &slot.model, state, now);
+            let phase = signal.unwrap().spending.phases.remove(0);
+            [in_runs, phase.doing.unwrap().doing]
+        };
+        let call = |tool: &str| {
+            let text = ["turn 1".to_string(), tool.to_string()];
+            oscilloscope_core::track::Doing::Call("agent", text.to_vec())
+        };
+        assert_eq!(texts(), [call("bash"), call("bash")]);
+        let own = start("2026-01-01T00:05:02Z", "task order");
+        std::fs::write(&transcript, format!("{earlier}\n{own}\n")).unwrap();
+        assert_eq!(texts(), [call("bash task order"), call("bash task order")]);
+    }
+
     struct OneProcess(String);
     impl oscilloscope_core::discovery::ProcessScanner for OneProcess {
         fn scan(&self) -> Vec<(u32, String)> {

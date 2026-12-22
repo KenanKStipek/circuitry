@@ -2344,6 +2344,41 @@ them; `/` can select one, which then has its row.
 An `http` call's result has the status first, then the request and what
 came back, since the end is what the column cuts.
 
+When the only running call is an agent with a live record
+(`Track::lone_agent`), `Record::lone_agent` has its row and its tool
+calls. `record::add_transcript` reads them from the agent's transcript,
+through the same cache as the Flow and the Signal
+(`App::running_transcripts`; Runs has one for each run). Two or
+more finished reads and searches in a row are one `CallRow::Reads`; a
+failed or stopped one keeps its own row. `RecordAgent::latest_calls`
+gives the last eight rows and the text that counts the calls without a
+row: the earlier ones, and the open ones a low list has no room for on
+Now. The phases and the agent's row come first, then the failures and
+warnings (and the steps of an opened phase and the selected one), then
+the agent's calls, then the other finished steps. `record::call_room`
+leaves the calls two rows at least, the count's and the latest call's;
+when the room is short, their first rows go into the count. When the
+phase is the agent, its turn and context are the phase row's result.
+Without a result column they take the place of the agent's tokens and
+cost, as a Now row's text does (`Columns::doing`), and what it said is
+on the Now row only. The open call is the Now row, and `↑↓` reach the
+agent on its row in the record. Between two calls, and when the
+transcript can't be read, Now has the agent itself. A stopped agent is
+not running, so it has its row and no calls.
+
+An agent's transcript can hold the lines of other runs: a resumed run
+writes to the file of the run it resumes, and nothing empties a file the
+document names. `observe::read_step_transcript`, which every screen reads
+a transcript with, leaves out the lines older than the step's start
+(`StepTranscript::started`) and, once it has finished, those later than
+its end (`StepTranscript::finished`). A retry keeps the step's start, so
+the lines of its earlier attempts stay. The Store's Files need the whole
+file, so `transcript_files::TranscriptFiles` reads it as it grows, and
+`data_store::written_files` keeps the calls between the same two times.
+On the Tape and the Flow the
+detail pane takes the view the list has just read, so both show one
+state of the file; the full-screen step reads the whole file.
+
 **A running prompt's own live figures** (issue #675, on top of #674's
 `meta.live`). `model::PromptLive::from_value` parses a streamed
 prompt's own live record -- told apart from the agent tool's
@@ -2945,11 +2980,9 @@ can that pane take the focus.
 `design/frames/` is a cell-exact golden (`tui::tape_frame_goldens`:
 symbol, fg, bg, bold and dim per cell). `design/fixtures/lanes` is
 replayed to the frames' own moments, `build`, `verify` and `ended`, with
-its ten recorded runs as history. Only the rows of a lone agent's tool
-calls in the `verify` record are left out, with the reason beside the
-call. The starting and failed rules, previews, the usual column and
-the 60-column Tape have no frame and are unit tests on
-`design/fixtures/run` and `run2`. The three states' detail
+its ten recorded runs as history. The starting and failed rules,
+previews, the usual column and the 60-column Tape have no frame and are
+unit tests on `design/fixtures/run` and `run2`. The three states' detail
 panes are built: Engine, Plan, Shape, Usual, ETA and the first step
 before the first event; Outcome, Tokens, Usual, Effects, Decision,
 Largest, the handled failure and the run's summary at the end; the

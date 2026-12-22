@@ -147,7 +147,7 @@ impl StoreSearch {
 /// What each running agent's transcript said, with the file's length
 /// when it was read.
 pub type RunningTranscripts = HashMap<
-    String,
+    oscilloscope_core::transcript::StepTranscript,
     (
         u64,
         std::rc::Rc<oscilloscope_core::transcript::TranscriptView>,
@@ -308,7 +308,7 @@ pub struct App {
     /// left it at, which nothing redraws away on its own. `None` only
     /// before the first draw.
     pub flow_level: Option<String>,
-    pub flow_transcripts: RunningTranscripts,
+    pub running_transcripts: RunningTranscripts,
     /// Issue #863: `enter`'s own target, `oscilloscope_core::level::
     /// enter_level`'s output against the currently selected station
     /// or opened row -- `None` on a step, a decision or a parallel
@@ -481,7 +481,7 @@ impl App {
             flow_land_back_armed: false,
             flow_rows: Vec::new(),
             flow_level: None,
-            flow_transcripts: Default::default(),
+            running_transcripts: Default::default(),
             flow_enter_target: None,
             flow_exit_target: None,
             flow_pass_prev: None,
