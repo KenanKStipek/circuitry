@@ -1336,8 +1336,9 @@ def record_streaming_design_fixture(cof_bin: str) -> int:
     final state never carries `meta.live` at all once a prompt
     finishes (the adapter clears it), so unlike `record_one`'s own
     fixtures this one cannot be reconstructed after the fact from a
-    completed run with `oscilloscope_core::model::truncate_state_to`
-    -- it has to be caught while genuinely still streaming.
+    completed run with `tui.rs`'s `tape_frame_goldens::
+    truncate_state_to` -- it has to be caught while genuinely still
+    streaming.
     """
     fakes_dir = DESIGN_FIXTURES_DIR / "fakes"
 

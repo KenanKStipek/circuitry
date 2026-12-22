@@ -20734,10 +20734,8 @@ mod tape_frame_goldens {
         .unwrap_or_else(|e| panic!("{path:?}: invalid JSON: {e}"))
     }
 
-    /// `ts` at or before `cutoff` (RFC3339) -- only ever used to
-    /// filter `events.jsonl` down to a cutoff, since `--events`
-    /// never goes through the state tree [`oscilloscope_core::model::
-    /// truncate_state_to`] prunes.
+    /// `ts` at or before `cutoff` (RFC3339), for the state tree
+    /// ([`truncate_state_to`]) and for `events.jsonl`.
     fn at_or_before(ts: &str, cutoff: &str) -> bool {
         oscilloscope_core::observe::duration_seconds(ts, cutoff).is_some_and(|d| d >= 0.0)
     }
@@ -23797,11 +23795,120 @@ mod tape_frame_goldens {
         (rendered, tape_screen)
     }
 
+    /// A single node of [`truncate_state_to`]'s own walk: `false` means
+    /// the caller drops this key entirely (the real engine hadn't
+    /// reached it yet by `cutoff`); a container not yet finished as a
+    /// whole keeps its own still-running shape, `value` forced back to
+    /// `Null` and `completed_at` removed, its `progress.done` (a loop's)
+    /// recomputed from whichever of its own passes had actually finished
+    /// by `cutoff` rather than the real, later figure.
+    fn truncate_node(value: &mut serde_json::Value, cutoff: &str) -> bool {
+        let Some(obj) = value.as_object_mut() else {
+            return true;
+        };
+        if !obj.contains_key("meta") {
+            // A bare container (a loop's own `iter_N`, or `prime` itself):
+            // no `created_at` of its own to check, only its children's.
+            let keys: Vec<String> = obj.keys().cloned().collect();
+            for key in keys {
+                let keep = truncate_node(obj.get_mut(&key).unwrap(), cutoff);
+                if !keep {
+                    obj.remove(&key);
+                }
+            }
+            return !obj.is_empty();
+        }
+        let created_at = obj
+            .get("meta")
+            .and_then(|m| m.get("created_at"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        if !created_at.is_some_and(|c| at_or_before(&c, cutoff)) {
+            return false;
+        }
+        let completed_at = obj
+            .get("meta")
+            .and_then(|m| m.get("completed_at"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let own_done = completed_at.is_some_and(|c| at_or_before(&c, cutoff));
+        let keys: Vec<String> = obj
+            .keys()
+            .filter(|k| k.as_str() != "value" && k.as_str() != "meta")
+            .cloned()
+            .collect();
+        for key in &keys {
+            let keep = truncate_node(obj.get_mut(key).unwrap(), cutoff);
+            if !keep {
+                obj.remove(key);
+            }
+        }
+        if !own_done {
+            let has_progress = obj.get("meta").is_some_and(|m| m.get("progress").is_some());
+            let done = keys
+                .iter()
+                .filter(|k| k.starts_with("iter_"))
+                .filter(|k| {
+                    let pass = obj.get(k.as_str()).and_then(serde_json::Value::as_object);
+                    pass.is_some_and(|p| {
+                        p.values().all(|leaf| {
+                            leaf.get("meta")
+                                .and_then(|m| m.get("completed_at"))
+                                .and_then(serde_json::Value::as_str)
+                                .is_some_and(|c| at_or_before(c, cutoff))
+                        })
+                    })
+                })
+                .count();
+            obj.insert("value".to_string(), serde_json::Value::Null);
+            let meta = obj.get_mut("meta").unwrap().as_object_mut().unwrap();
+            meta.remove("completed_at");
+            // Every one of these is only ever written once the node is
+            // actually done -- a prompt/tool/agent step not finished by
+            // `cutoff` keeps the real document's own final meta for them
+            // otherwise, reading as if it had already finished.
+            meta.remove("error");
+            meta.remove("exit_code");
+            meta.remove("branch");
+            meta.remove("tokens_sent_total");
+            meta.remove("tokens_received_total");
+            meta.remove("tokens_sent");
+            meta.remove("tokens_received");
+            if has_progress {
+                meta["progress"]["done"] = serde_json::json!(done);
+                meta.remove("completed_passes");
+            }
+        }
+        true
+    }
+
+    /// Prunes `state`'s own `prime` subtree down to what a real engine
+    /// would actually have persisted by `cutoff` (RFC3339) -- a node the
+    /// run hadn't reached by then has no entry at all, and a container
+    /// not yet finished as a whole has no `value` of its own and no
+    /// `completed_at`. A test of a run as of a past instant reads
+    /// this: `flatten_state` and a fresh `RunModel`'s own `observe` read
+    /// the result exactly as they would the real engine's own write at
+    /// that instant.
+    fn truncate_state_to(state: &serde_json::Value, cutoff: &str) -> serde_json::Value {
+        let mut state = state.clone();
+        if let Some(prime) = state.get_mut("prime") {
+            // The root itself unreached by `cutoff` (an engine still
+            // starting up, say) drops the whole tree rather than keeping
+            // it: `truncate_node`'s own `false` means exactly that for
+            // every other node, and the root is no different.
+            if !truncate_node(prime, cutoff) {
+                *prime = serde_json::Value::Object(serde_json::Map::new());
+            }
+        }
+        state
+    }
+
     fn run2_frozen_at_3_62s() -> (serde_json::Value, Vec<serde_json::Value>) {
         let run_dir = fixtures_dir().join("run2");
         let state = load_json(&run_dir.join("state.live.json"));
         let now = RUN2_FROZEN_NOW;
-        let mut state = oscilloscope_core::model::truncate_state_to(&state, now);
+        let mut state = truncate_state_to(&state, now);
         // `runtime.last_run.totals`/`completed_at` are themselves
         // only ever written as the run goes/ends; `build_header`'s
         // own token/effects-run figures read `totals` first when
