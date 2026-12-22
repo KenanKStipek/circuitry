@@ -1782,9 +1782,9 @@ finish (`RunModel::seen_cost`), which still counts a call whose node has
 left the state. It reads `Cost ≥$0.40` while a prompt, a reflector or an
 agent session is running, `Cost $1.91` otherwise, and `Cost —` while no
 call has reported a cost above zero. Below a cent it reads `Cost <$0.01`,
-or `Cost ≥<$0.01` while such a call is running. `· 90% unpriced` follows when calls
-that reported none, or zero, used 1% or more of the finished calls'
-tokens.
+or `Cost ≥<$0.01` while a prompt, a reflector or an agent session is
+running. `· 90% unpriced` follows when calls that reported none, or zero,
+used 1% or more of the finished calls' tokens.
 
 As the Totals row narrows it drops the unpriced share, then the rarer
 phases' counts, then those phases from the last, then the cached input;
