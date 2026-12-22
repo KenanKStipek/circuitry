@@ -52,7 +52,7 @@ Every node has the shape `{value, meta}`. Every `meta` has `created_at`, `comple
 | Effect | `value` | Other `meta` fields seen |
 |---|---|---|
 | root `prime` / `dynamic` | `null` → `true`; `false` when a failure was swallowed (`on_error: continue`) or failed the run | `adapter` (`"_noop"` when no prompt needs one), `model`, `tokens_sent`/`tokens_received` (always `null`), `flow` (`chain`/`tree`), `dry_run`, `labels`. On failure: `error: "<child path>: <message>"`, e.g. `"guarded.g_fail: /bin/ls failed (exit 1): ls: ..."`. |
-| `tool` (shell) | stdout, e.g. `"x\n"` | `provider`, `stdout`, `stderr`, `exit_code`, `waiting_for`, `params_rendered`, `binary`, `raw`. **When the command fails, `exit_code`, `stdout` and `stderr` are `null`.** The exit code appears only inside `error` (`"/bin/ls failed (exit 1): <stderr>"`). |
+| `tool` (shell) | stdout, e.g. `"x\n"` | `provider`, `stdout`, `stderr`, `exit_code`, `waiting_for`, `params_rendered`, `binary`, `raw`. **When the command fails, `stdout` and `stderr` are `null`.** `exit_code` has the code it exited with; in a state from an older engine it is `null` too, and the code is only inside `error` (`"/bin/ls failed (exit 1): <stderr>"`), where osi then reads it. |
 | `tool` (json) | the parsed value | the same keys; `exit_code: null`, `raw: {mode}` |
 | `tool` + failed `expect` | `null` | `error: "expect failed: value == 'yes'"`, `expect: {mode, expr, result: false}`. `stdout` and `exit_code: 0` are kept. |
 | `tool` (agent), running | `null` | `provider: "agent"`, and (issue #637, from issue #636's engine side) **`live`**: `v`, `engine`, `model`, `session_id`, `transcript` (set from the first moment), `attempt`, `phase` (`"turn"`/`"repair"`), `started_at`/`updated_at`, `turns`, `tool_calls`, `tools: {name: {calls, ms}}`, `current_tool` (`{name, started_at}` or `null`), `tokens_sent`/`tokens_received`/`cost_usd` (`null` where the CLI doesn't report one live -- Claude Code's `tokens_received`/`cost_usd`), `tokens_cached_in`/`tokens_cache_write`, `context_tokens`/`context_window`, `turn_tokens` (so far), `files_changed`/`lines_added`/`lines_removed`, `earlier_attempts` (from the second attempt on). Published at most once a second. Removed once the attempt ends, except when the run itself was interrupted (see §1.4). |
@@ -3014,10 +3014,9 @@ screen today.
 `design/frames/` is a cell-exact golden (`tui::tape_frame_goldens`:
 symbol, fg, bg, bold and dim per cell). `design/fixtures/lanes` is
 replayed to the frames' own moments, `build`, `verify` and `ended`, with
-its ten recorded runs as history. The cells of the detail pane are
-allow-listed until it is drawn as the frames have it, and so are the
-tool calls of a lone agent in the `verify` record; the calls have the
-reasons. The starting and failed rules, previews, the usual column and
+its ten recorded runs as history. Only the rows of a lone agent's tool
+calls in the `verify` record are left out, with the reason beside the
+call. The starting and failed rules, previews, the usual column and
 the 60-column Tape have no frame and are unit tests on
 `design/fixtures/run` and `run2`. The three states' detail
 panes are built: Engine, Plan, Shape, Usual, ETA and the first step
@@ -4027,6 +4026,44 @@ screen's own bindings while the full-screen step is open. Every
 screen's key bar reads this shared full-screen key bar instead of
 its own ordinary one for as long as it stays open.
 
+**What the Tape's detail pane shows** (issue #956,
+`design/tui-design.md` §2.1). `draw_tape_detail` picks the pane by what
+is selected:
+
+- A prompt, an agent or a tool: `tape_normal_detail_lines`. Its
+  description, then Status, Type, Tokens and Cached (a running prompt
+  has First token, Received and Sent there), Usual, Share, and a tool's
+  Command and Exit or the Agent block. The sections come after: Prompt
+  Sent, then Reply or, while it runs, Reply So Far.
+- A phase: `tape_phase_detail_lines`. Its description, Status, Time,
+  Usual (its usual time, the range over the past runs and `runs N of
+  M`), Tokens and Cost. A phase that is one call has that call's pane
+  with the phase's figures in it: Usual has the time, the range and the
+  runs before the call's usual tokens, Cost follows, and a running
+  prompt gets a Time row, since its Status has only what it is doing.
+- The run's start: `run_started_pane_lines`, with Name, File,
+  Description, Started and Engine.
+- A run that has ended, with nothing selected or the row its end
+  selected: `tape_ended_detail_lines`. Every handled failure has its own
+  section, with the exit code from `meta.exit_code`, or from the error's
+  text when the state has none.
+
+The pane has one of three views (`DetailView`): beside the list, beside
+it with the focus, or in place of it. Beside the list, an agent's
+Transcript has the latest calls that fit under its fields, below a row
+counting the earlier ones (`… 77 earlier calls`), and a tool's output
+its last 20 lines, below `… n earlier lines`. With the focus the
+transcript is whole, and so it is when fewer than four rows are left for
+it; the pane then opens at its end. In place of the list everything is
+whole, and an agent has Said too, its last reply: beside the list the
+calls say what it is doing. An agent's Cost has `≥` while it runs.
+
+A running prompt's pane stays at the end of its reply as it grows. The
+focus doesn't move it; once its keys have scrolled it up it stays there.
+`App::tape_detail_drawn` has the selection last drawn and whether the
+pane had the keys, so another selection starts at the top, or at the end
+of what its own pane follows.
+
 **The detail pane's own description, fields and sections** (issue
 #716, shared by the Tape's own pane, the Signal's and the Store's
 full-screen step). `PlanTree` grows `PlanEntry::description` (read
@@ -4063,7 +4100,7 @@ its elapsed time against its usual busy time from history
 itself now, from the same `header.history_step_usual` the Tokens
 line's own "usual" already reads). Once finished, an Exit field and
 `── Output ───`/`── Errors ───` sections follow, each the run's own
-last 20 lines of stdout/stderr -- neither shows before the tool
+last 20 lines of stdout/stderr, as they were printed -- neither shows before the tool
 finishes, since neither engine publishes one before then -- except
 for a running subprocess tool's own `meta.live` (issue #741,
 `model::ToolLive`), told apart from the agent tool's own `meta.live`
@@ -4097,9 +4134,8 @@ selection stays put; `esc` or `Tab` again gives focus back without
 leaving the screen. Switching screens drops the focus back to the
 list. The pane's own top and bottom borders read `↑ n above`/
 `↓ n more` once its content overflows it (`Block::title_top`/
-`title_bottom`, new to this crate); choosing another row resets the
-scroll to the top (the existing `details_scroll` reset already did
-this); a live step's growing content follows the bottom only once
+`title_bottom`, new to this crate); choosing another row starts the
+pane afresh; a live step's growing content follows the bottom only once
 the pane was already scrolled there (`App::tape_detail_bottom`,
 compared against the current scroll at the start of every draw,
 before its own clamp runs).
