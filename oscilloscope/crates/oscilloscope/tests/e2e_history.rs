@@ -503,3 +503,86 @@ fn history_pools_a_cof_run_and_an_electricity_run_of_the_same_document() {
     );
     assert_eq!(stats.same_hash_ok_count, 2);
 }
+
+/// Issue #943: the steps of a `use: path:` child that requires an
+/// input are recorded by name, never folded into `(other)`. The run's
+/// working directory holds the child, and the run's document is in its
+/// `document_dir`.
+fn use_childs_steps_are_named(engine: &str, document_dir: &str) {
+    let home = TestHome::new();
+    let history_dir = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir(work.path().join("parts")).unwrap();
+    write_doc(
+        &work.path().join("parts"),
+        "build.yml",
+        "interface:\n  inputs:\n    target: {type: string, required: true}\neffects:\n  - name: compile\n    type: tool\n    provider: shell\n    params: {command: echo, args: [\"a\"]}\n  - name: test\n    type: tool\n    provider: shell\n    params: {command: echo, args: [\"b\"]}\n",
+    );
+    let document_dir = work.path().join(document_dir);
+    std::fs::create_dir_all(&document_dir).unwrap();
+    let doc = write_doc(
+        &document_dir,
+        "main.yml",
+        "effects:\n  - name: build\n    type: use\n    path: parts/build.yml\n    inputs: {target: \"x\"}\n",
+    );
+    let config = write_doc(work.path(), "config.json", ELECTRICITY_CONFIG);
+    let child = osi_command(&home)
+        .arg("--engine")
+        .arg(engine)
+        .arg(&doc)
+        .arg(&config)
+        .arg("--out-dir")
+        .arg(work.path().join("run"))
+        .arg("--log")
+        .env("OSI_HISTORY_DIR", history_dir.path())
+        .current_dir(work.path())
+        .spawn()
+        .expect("spawn osi");
+    let (status, stdout) = wait_with_timeout_capturing_stdout(child, Duration::from_secs(30));
+    assert!(status.success(), "stdout:\n{stdout}");
+
+    let document = std::fs::canonicalize(&doc)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let records = history::read_records(history_dir.path(), &document);
+    assert_eq!(records.len(), 1, "expected one record, got {records:?}");
+    let steps: Vec<&str> = records[0].steps.keys().map(String::as_str).collect();
+    assert_eq!(steps, ["build", "build.compile", "build.test"]);
+}
+
+#[test]
+fn a_record_names_the_steps_of_a_use_child_that_requires_an_input() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    use_childs_steps_are_named("cof", ".");
+}
+
+#[test]
+fn a_record_names_the_steps_of_a_use_child_that_requires_an_input_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    use_childs_steps_are_named("electricity", ".");
+}
+
+#[test]
+fn a_record_names_the_steps_of_a_use_child_found_from_the_working_directory() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    use_childs_steps_are_named("cof", "docs");
+}
+
+#[test]
+fn a_record_names_the_steps_of_a_use_child_found_from_the_working_directory_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    use_childs_steps_are_named("electricity", "docs");
+}
