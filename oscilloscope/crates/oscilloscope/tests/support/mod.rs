@@ -1596,6 +1596,14 @@ pub fn send_bytes(master: &mut File, bytes: &[u8]) {
     master.flush().expect("flush pty master");
 }
 
+/// A run opens on its Flow: waits for that, then shows the Tape (`0`).
+#[track_caller]
+pub fn show_the_tape(master: &mut File, captured_buf: &DrainedPty) {
+    wait_for_screen_text(captured_buf, "Flow \u{b7}", Duration::from_secs(20));
+    send_bytes(master, b"0");
+    wait_for_screen_text(captured_buf, "Tape \u{b7}", Duration::from_secs(10));
+}
+
 fn open_slave(path: &Path) -> OwnedFd {
     // On Linux, a process that has called `setsid()` (no controlling
     // terminal of its own yet) and then opens a tty device *by path*

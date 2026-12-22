@@ -19,16 +19,18 @@ use crate::observe::duration_seconds;
 use crate::plan::{Flow, LeafEffectKind, PlanEntryKind, PlanTree};
 use crate::render::{Header, Row, RowKind, TokenBlock, details_for};
 
-/// Which of the four screens is on display (issue #650: all four
-/// now have a screen to show).
+/// Which of a run's four screens is on display. A run opens on its
+/// Flow, the default; below 80 columns, where only the Tape is
+/// offered, it opens on the Tape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Screen {
-    /// The home screen (issue #678's design v1, replacing the old
-    /// overview): one time axis, the Now band, a fixed-scale token
-    /// column.
-    #[default]
+    /// The record of the whole run: its phases, their steps, the Now
+    /// band.
     Tape,
     Signal,
+    /// The run's phases on one track, and what runs in the one under
+    /// way: the screen a run opens on.
+    #[default]
     Flow,
     /// What each step has stored, and the selected value whole.
     Store,
@@ -5715,6 +5717,11 @@ mod tests {
             latest_report: None,
             engine_alive: true,
         }
+    }
+
+    #[test]
+    fn the_screen_a_run_opens_on_is_its_flow() {
+        assert_eq!(Screen::default(), Screen::Flow);
     }
 
     #[test]

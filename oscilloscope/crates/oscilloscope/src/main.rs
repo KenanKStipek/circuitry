@@ -78,6 +78,9 @@ With no orchestration, on a TTY with no --log: finds the orchestrations already 
 registry, a process scan, and any state.live.json in the current directory) and shows them on one screen, Runs, with
 the runs that finished until they are dismissed and earlier ones from the history. Without a TTY, or with --log, it instead prints one line per running orchestration and exits 0.
 
+A run opens on its Flow, its phases and what runs in them, or on its Tape in a terminal narrower than 80 columns. 0 \
+shows the Tape, 1 the Signal, 2 the Flow and 3 the Store; ? lists every key.
+
 osi man [watch] shows this page or osi-watch(1) through man on a terminal, or prints its roff when piped or given --roff.";
 
 #[derive(Parser, Debug)]
@@ -3106,6 +3109,11 @@ fn run_tui(
         }
 
         if needs_rebuild {
+            // The width decides which screen there is a model to build
+            // for.
+            if let Ok(size) = terminal.size() {
+                app.fit_screen_to(size.width);
+            }
             let process = match exit_status {
                 None => ProcessState::Running,
                 // DESIGN.md §2.1 rule 7: `likely_failed` is the real
@@ -3500,7 +3508,18 @@ fn run_tui(
         if show_warnings(&mut app, history.take_warnings()) {
             needs_draw = true;
         }
-        if needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL {
+        let draw_is_due = needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL;
+        if draw_is_due
+            && terminal
+                .size()
+                .is_ok_and(|size| app.fit_screen_to(size.width))
+        {
+            // The terminal crossed 80 columns, which swapped the
+            // screen. `needs_draw` stays set, so the next frame is
+            // drawn once the rebuild above has built that screen's
+            // model, on a finished run too.
+            needs_rebuild = true;
+        } else if draw_is_due {
             let details = details_selection_path(&app).map(|p| {
                 oscilloscope_core::render::details_for(&p, &plan, &model, current_state.as_ref())
             });
@@ -4560,7 +4579,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
             None,
             false,
             true,
-            oscilloscope_core::screens::Screen::Tape,
+            oscilloscope_core::screens::Screen::default(),
         ) {
             WatchOutcome::Exited(code, _) => code,
             // `opened_from_runs` is false here, so `run_tui_watch`
@@ -5181,6 +5200,11 @@ fn run_tui_watch(
         }
 
         if needs_rebuild {
+            // The width decides which screen there is a model to build
+            // for.
+            if let Ok(size) = terminal.size() {
+                app.fit_screen_to(size.width);
+            }
             let process = if ended {
                 // DESIGN.md §2.1 rule 7: `osi watch` owns no process
                 // of its own, so `run_end`'s own `ok` stands in for a
@@ -5512,7 +5536,18 @@ fn run_tui_watch(
         if show_warnings(&mut app, history.take_warnings()) {
             needs_draw = true;
         }
-        if needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL {
+        let draw_is_due = needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL;
+        if draw_is_due
+            && terminal
+                .size()
+                .is_ok_and(|size| app.fit_screen_to(size.width))
+        {
+            // The terminal crossed 80 columns, which swapped the
+            // screen. `needs_draw` stays set, so the next frame is
+            // drawn once the rebuild above has built that screen's
+            // model, on a finished run too.
+            needs_rebuild = true;
+        } else if draw_is_due {
             let details = details_selection_path(&app).map(|p| {
                 oscilloscope_core::render::details_for(
                     &p,
@@ -6070,6 +6105,7 @@ mod tests {
     fn apply_tape_filter_jump_moves_the_selection_to_the_first_match() {
         let screen = keys::tape_screen_of_wrapup();
         let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         app.filter = Some("notify".to_string());
         apply_tape_filter_jump(&mut app, Some(&screen));
         assert_eq!(app.selected_path.as_deref(), Some("prime.wrapup.notify"));
@@ -7926,6 +7962,7 @@ mod tests {
     #[test]
     fn details_selection_path_follows_whichever_selection_changed_last() {
         let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         assert_eq!(details_selection_path(&app), None);
 
         app.select_tree_path(Some("prime.a".to_string()));

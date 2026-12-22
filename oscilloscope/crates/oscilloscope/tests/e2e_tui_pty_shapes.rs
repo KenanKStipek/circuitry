@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use support::{
     TestHome, assert_no_leftover_process, e2e_electricity_enabled, e2e_enabled, open_pty,
-    resize_pty, scripted_config, send_bytes, spawn_osi_on_pty, wait_for_screen,
+    resize_pty, scripted_config, send_bytes, show_the_tape, spawn_osi_on_pty, wait_for_screen,
     wait_for_step_start, wait_with_timeout, write_doc,
 };
 
@@ -159,7 +159,7 @@ fn check(engine: Option<&str>) {
     let config = write_doc(work.path(), "config.json", &scripted_config(&replies));
     let events_path = out_dir.path().join("events.jsonl");
 
-    let (master, slave_path) = open_pty();
+    let (mut master, slave_path) = open_pty();
     resize_pty(&slave_path, 187, 61);
     let captured_buf = support::drain_continuously(master.try_clone().expect("dup the pty master"));
 
@@ -184,6 +184,7 @@ fn check(engine: Option<&str>) {
     // never a fixed delay -- the two engines run this document at
     // very different speeds.
     let mut samples: Vec<String> = Vec::new();
+    show_the_tape(&mut master, &captured_buf);
     wait_for_step_start(
         &events_path,
         "prime.passes.iter_0.pass.settle",

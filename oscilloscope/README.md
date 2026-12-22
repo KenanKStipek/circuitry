@@ -247,9 +247,14 @@ On a TTY, `osi <doc>` and `osi watch <dir>` show the interactive terminal UI
 stdout (a pipe, a file, `CI` set), keeps the plain stream unchanged.
 
 osi has four screens, switched with `0`-`3`: the Tape (`0`, the
-default for both `osi <doc>` and `osi watch`), Signal (`1`, when the
-tokens were used and by which phase, below), Flow (`2`, the rail as control flow, below) and
-the Store (`3`, what each step has stored, below). Selection,
+record of the whole run, below), Signal (`1`, when the tokens were used
+and by which phase, below), Flow (`2`, the run's phases and what runs
+in them, below) and the Store (`3`, what each step has stored, below).
+A run opens on its Flow, with `osi <doc>`, `osi watch` and `enter` on
+Runs alike. Below 80 columns only the Tape is offered: it shows in
+place of the screen you chose, or of the Flow, and `0`-`3` do nothing.
+Once the terminal is 80 columns wide or more, that screen shows again.
+Selection,
 follow, folding, filters and collapsed rows live on `keys::App`
 outside the `screen` field, so switching never touches them; each of
 the four screens draws its own self-contained header band, status
@@ -476,9 +481,8 @@ The chart is 16 rows high in a terminal of 57 rows and up, and gets
 lower down to 6 rows at 47; it has 4 below 30. Below 40 rows Biggest
 Calls takes the ledger's place while you are on it, and the steps
 inside the lanes are left out; below 30 the phases under the chart and
-`Spent`. Below 80 columns the Signal isn't offered, bouncing back to
-the Tape on its own if the terminal shrinks below it while the Signal
-is on screen.
+`Spent`. Below 80 columns the Signal isn't offered: the Tape shows in
+its place until the terminal is wide enough again.
 
 ### Screen 2 (`flow`): the run's phases, and what runs now
 
@@ -569,7 +573,8 @@ Sizes:
    `▾ Now` are left out, a lane shows its running step only, and the
    Totals row leaves out the cached input, the phases that may still run
    and `Effects`. The timeline (`t`) keeps its rows;
-4. below 80×24: the Flow isn't offered, same floor as the Signal's.
+4. below 80 columns: the Flow isn't offered. The Tape shows in its
+   place until the terminal is wide enough again.
 
 Follow is on when the TUI starts: the Flow shows the run's own steps and
 selects the first running pass or call below the rule. `←`/`→` scroll the rows
@@ -590,7 +595,7 @@ exactly its own keys and the globals every key bar shares.
 | `←` / `→` | following a live run: scroll the rows below the rule, turning follow off; otherwise: select a phase |
 | `↑` / `↓` / `j` / `k` | select a lane or call below the rule |
 | `⏎` | show the selected container's own steps; on a step or decision, open it full-screen, and back |
-| `esc` | one level back out |
+| `esc` | one level back out; from the run's own level, back to Runs when the run was opened there |
 | `[` / `]` | the previous / next pass of a sequential loop |
 | `f` | follow the run again, at its own level (on by default) |
 | `0`-`3` | switch screens (Tape, Signal, Flow, Store) |
@@ -713,7 +718,8 @@ text, in any case, in the groups they are in, and `esc` ends the search.
 `y` uses the terminal's own OSC 52 sequence, so it works over SSH; some
 terminals need it allowed in their settings (tmux: `set-clipboard on`).
 
-Below 80 columns the Store isn't offered: osi goes back to the Tape.
+Below 80 columns the Store isn't offered: the Tape shows in its place
+until the terminal is wide enough again.
 
 `design/frames/store--build--187x61.png` shows it.
 

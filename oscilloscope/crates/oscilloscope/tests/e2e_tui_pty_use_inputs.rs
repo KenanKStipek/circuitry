@@ -15,8 +15,8 @@ use std::time::Duration;
 use support::{
     AutoKill, DrainedPty, ELECTRICITY_CONFIG, TestHome, assert_no_leftover_process,
     e2e_electricity_enabled, e2e_enabled, engine_pid_for_doc, open_pty, osi_command, resize_pty,
-    send_bytes, spawn_osi_on_pty, wait_for_registry_entries, wait_for_screen, wait_for_step_start,
-    wait_with_timeout, write_doc,
+    send_bytes, show_the_tape, spawn_osi_on_pty, wait_for_registry_entries, wait_for_screen,
+    wait_for_step_start, wait_with_timeout, write_doc,
 };
 
 const MAIN_DOC: &str = "\
@@ -50,6 +50,7 @@ fn write_documents(work: &Path) -> PathBuf {
 }
 
 fn child_steps_are_on_the_tape_and_the_flow(captured_buf: &DrainedPty, master: &mut File) {
+    show_the_tape(master, captured_buf);
     wait_for_screen(captured_buf, Duration::from_secs(30), |s| {
         s.contains("TAPE")
             && s.contains("1 Running")
@@ -147,7 +148,6 @@ fn watched_and_attached_run(engine: &str) {
             wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
                 s.contains("FLOW")
             });
-            send_bytes(&mut master, b"0");
         }
         child_steps_are_on_the_tape_and_the_flow(&captured_buf, &mut master);
         send_bytes(&mut master, b"q");

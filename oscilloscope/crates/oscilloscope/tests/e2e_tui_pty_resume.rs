@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use support::{
     ELECTRICITY_CONFIG, TestHome, assert_no_leftover_process, e2e_electricity_enabled, e2e_enabled,
-    open_pty, resize_pty, send_bytes, spawn_osi_on_pty, wait_for_screen, wait_with_timeout,
-    write_doc,
+    open_pty, resize_pty, send_bytes, show_the_tape, spawn_osi_on_pty, wait_for_screen,
+    wait_with_timeout, write_doc,
 };
 
 /// `b` fails without a file named `go`, so the first run leaves `a`
@@ -162,6 +162,7 @@ fn resumed_run_keeps_the_plans_order(engine: &str) {
         &home,
     );
 
+    show_the_tape(&mut master, &captured_buf);
     let tape = wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
         s.contains("Phase 2 of 4 · 1 Running")
             && lines_read(s, &["✓ a", "● b", "━━ Now", "● b", "c · d"])
