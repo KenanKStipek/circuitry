@@ -1937,7 +1937,7 @@ mod tests {
             ]
         };
         let steps: String = (0..600)
-            .map(|i| format!("          - {{type: tool, name: call_{i}, provider: shell, params: {{command: \"true\"}}}}\n"))
+            .map(|i| format!("          - {{type: tool, name: check_the_answer_against_its_source_{i}, provider: shell, params: {{command: \"true\"}}}}\n"))
             .collect();
         let plan = compile_doc(&format!(
             "effects:\n  - {{type: tool, name: quick, provider: shell, params: {{command: \"true\"}}}}\n  - type: loop\n    name: long\n    each: {{in: input.items, as: item}}\n    body:\n{steps}"
@@ -1945,15 +1945,15 @@ mod tests {
         let mut model = RunModel::new();
         let (start, soon, late) = (
             "2026-01-01T00:00:00Z",
-            "2026-01-01T00:00:01Z",
-            "2026-01-01T00:01:01Z",
+            "2026-01-01T00:00:01.000Z",
+            "2026-01-01T00:01:01.123457Z",
         );
         let mut events = tool(start, soon, "prime.quick".to_string(), 1).to_vec();
         for i in 0..600 {
             events.extend(tool(
                 soon,
                 late,
-                format!("prime.long.iter_0.call_{i}"),
+                format!("prime.long.iter_0.check_the_answer_against_its_source_{i}"),
                 i + 2,
             ));
         }
@@ -1970,6 +1970,10 @@ mod tests {
         assert!(
             !record.steps.contains_key("quick"),
             "the shortest step folds into (other)"
+        );
+        assert!(
+            record.steps.len() < MAX_STEPS_PER_RECORD,
+            "500 steps of this size are longer than a line may be"
         );
         let quick = record.phases["quick"];
         assert_eq!((quick.start_s, quick.end_s), (0.0, 1.0));
@@ -2006,7 +2010,7 @@ mod tests {
                 label: None,
             });
             model.observe_event(&crate::observe::Event::End {
-                ts: "2026-01-01T00:00:01Z".to_string(),
+                ts: "2026-01-01T00:00:01.000Z".to_string(),
                 id: Some(id),
                 path: path.to_string(),
                 ok: true,
@@ -2027,7 +2031,7 @@ mod tests {
             None,
             crate::model::ProcessState::Running,
             1.0,
-            "2026-01-01T00:00:01Z",
+            "2026-01-01T00:00:01.000Z",
             &[],
         )
         .header;
