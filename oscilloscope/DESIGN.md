@@ -1818,10 +1818,11 @@ or `Cost ≥<$0.01` while a prompt, a reflector or an agent session is
 running. `· 90% unpriced` follows when calls that reported none, or zero,
 used 1% or more of the finished calls' tokens.
 
-As the Totals row narrows it drops the unpriced share, then the rarer
-phases' counts, then those phases from the last, then the cached input;
-no figure loses a digit. Below 80 columns it keeps the total, the
-deviation, the effects and the time.
+As the Totals row narrows it drops the rarer phases' counts, then the
+cached input, then those phases from the last, then the effects, then
+the unpriced share; no figure loses a digit. Below 80 columns it keeps
+the total, the deviation, the effects and the time, and the effects go
+first when even those don't fit.
 
 **When it's read and written:** `history_io::HistoryHandle` resolves
 the document lazily for `osi watch` (the first live-state write that

@@ -3102,49 +3102,53 @@ fn draw_totals_row(
 ) {
     let width = area.width as usize;
     let rarer = header.history_eta_rarer.len();
-    // §3.3's drop order when the row is too narrow: the unpriced share,
-    // the rarer phases' counts, those phases one at a time from the
-    // last, then the cached input (issue #627/#780). No figure ever
-    // loses a digit to make room.
-    let mut fits = vec![
-        TotalsRowParts {
-            unpriced: true,
-            rarer_counts: true,
-            rarer,
-            cached: true,
-        },
-        TotalsRowParts {
-            unpriced: false,
-            rarer_counts: true,
-            rarer,
-            cached: true,
-        },
-    ];
-    fits.extend((0..=rarer).rev().map(|rarer| TotalsRowParts {
-        unpriced: false,
-        rarer_counts: false,
-        rarer,
+    // §3.3's drop order when the row is too narrow: the rarer phases'
+    // counts, the cached input (issue #627/#780), those phases one at a
+    // time from the last, the effects, then the unpriced share. No
+    // figure ever loses a digit to make room.
+    let whole = TotalsRowParts {
+        rarer_counts: true,
         cached: true,
+        rarer,
+        effects: true,
+        unpriced: true,
+    };
+    let without_counts = TotalsRowParts {
+        rarer_counts: false,
+        ..whole
+    };
+    let mut fits = vec![whole, without_counts];
+    fits.extend((0..=rarer).rev().map(|rarer| TotalsRowParts {
+        cached: false,
+        rarer,
+        ..without_counts
     }));
+    let without_effects = TotalsRowParts {
+        cached: false,
+        rarer: 0,
+        effects: false,
+        ..without_counts
+    };
     let narrowest = TotalsRowParts {
         unpriced: false,
-        rarer_counts: false,
-        rarer: 0,
-        cached: false,
+        ..without_effects
     };
+    fits.extend([without_effects, narrowest]);
     let row_width =
         |spans: &[Span]| -> usize { spans.iter().map(|s| s.content.chars().count()).sum() };
     let effects_planned = effects_planned_override.or(header.effects_planned);
-    let mut spans = if compact {
-        compact_totals_row_spans(header, effects_planned, gutter_color, ctx)
-    } else {
-        fits.into_iter()
-            .map(|parts| totals_row_spans(header, effects_planned, parts, gutter_color, ctx))
-            .find(|spans| row_width(spans) <= width)
-            .unwrap_or_else(|| {
-                totals_row_spans(header, effects_planned, narrowest, gutter_color, ctx)
-            })
+    let row = |parts: TotalsRowParts| {
+        if compact {
+            compact_totals_row_spans(header, effects_planned, parts, gutter_color, ctx)
+        } else {
+            totals_row_spans(header, effects_planned, parts, gutter_color, ctx)
+        }
     };
+    let mut spans = fits
+        .into_iter()
+        .map(row)
+        .find(|spans| row_width(spans) <= width)
+        .unwrap_or_else(|| row(narrowest));
     // The row's last figure fills the rest of the pane with its own
     // colour (§2.1's own blank-row convention).
     let used = row_width(&spans);
@@ -3159,12 +3163,13 @@ fn draw_totals_row(
 /// What the Totals row has room for beyond the figures it always shows.
 #[derive(Clone, Copy)]
 struct TotalsRowParts {
-    unpriced: bool,
     rarer_counts: bool,
+    cached: bool,
     /// How many of the rarer phases still ahead are named, from the
     /// first.
     rarer: usize,
-    cached: bool,
+    effects: bool,
+    unpriced: bool,
 }
 
 /// The Totals row's token figures: sent, received, and whether either
@@ -3203,6 +3208,7 @@ fn totals_row_eta_clock(
 fn compact_totals_row_spans(
     header: &oscilloscope_core::render::Header,
     effects_planned: Option<u64>,
+    parts: TotalsRowParts,
     gutter_color: Option<Color>,
     ctx: &DrawCtx,
 ) -> Vec<Span<'static>> {
@@ -3220,24 +3226,29 @@ fn compact_totals_row_spans(
         .fg(ctx.theme.text)
         .add_modifier(Modifier::BOLD);
     let faint = Style::default().fg(ctx.theme.dim);
-    let eta = totals_row_eta_clock(header, ctx);
-    vec![
+    let mut spans = vec![
         Span::styled(
             " ",
             Style::default().fg(gutter_color.unwrap_or(ctx.theme.text)),
         ),
         Span::styled("Totals ", bold),
         Span::styled(headline, if live { faint } else { bold }),
-        Span::styled(
+    ];
+    if parts.effects {
+        spans.push(Span::styled(
             format!("· {} ", totals_row_effects_text(header, effects_planned)),
             Style::default().fg(ctx.theme.text),
-        ),
-        Span::styled("· ETA ", Style::default().fg(ctx.theme.fg_muted)),
-        match eta {
-            Some(clock) => Span::styled(clock, Style::default().fg(ctx.theme.text)),
-            None => Span::styled("—", faint),
-        },
-    ]
+        ));
+    }
+    spans.push(Span::styled(
+        "· ETA ",
+        Style::default().fg(ctx.theme.fg_muted),
+    ));
+    spans.push(match totals_row_eta_clock(header, ctx) {
+        Some(clock) => Span::styled(clock, Style::default().fg(ctx.theme.text)),
+        None => Span::styled("—", faint),
+    });
+    spans
 }
 
 fn totals_row_spans(
@@ -3293,11 +3304,13 @@ fn totals_row_spans(
     } else {
         spans.push(Span::styled("  ", bold));
     }
-    spans.push(Span::styled(
-        format!("{} ", totals_row_effects_text(header, effects_planned)),
-        text,
-    ));
-    spans.push(Span::styled("Effects  ", muted));
+    if parts.effects {
+        spans.push(Span::styled(
+            format!("{} ", totals_row_effects_text(header, effects_planned)),
+            text,
+        ));
+        spans.push(Span::styled("Effects  ", muted));
+    }
     spans.push(Span::styled("ETA ", muted));
     match totals_row_eta_clock(header, ctx) {
         Some(mut eta) => {
@@ -4728,7 +4741,11 @@ mod detail_renderer_tests {
         }
     }
 
-    fn drawn_totals_row(header: &oscilloscope_core::render::Header, width: u16) -> String {
+    fn drawn_totals_row(
+        header: &oscilloscope_core::render::Header,
+        width: u16,
+        compact: bool,
+    ) -> String {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = test_zone();
         let ctx = DrawCtx {
@@ -4739,18 +4756,18 @@ mod detail_renderer_tests {
         };
         let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
         terminal
-            .draw(|f| draw_totals_row(f, f.area(), header, width < 80, None, None, &ctx))
+            .draw(|f| draw_totals_row(f, f.area(), header, compact, None, None, &ctx))
             .unwrap();
         let text = terminal.backend().to_string();
         text.trim().trim_matches('"').trim_end().to_string()
     }
 
-    /// `design/tui-design.md` §3.3: as the row narrows, the unpriced
-    /// share goes first, then the rarer phases' counts, then those
-    /// phases from the last, then the cached input; the time and every
-    /// other figure stay whole.
+    /// `design/tui-design.md` §3.3: as the row narrows, the rarer
+    /// phases' counts go first, then the cached input, then those phases
+    /// from the last, then the effects, then the unpriced share; the time
+    /// and every other figure stay whole.
     #[test]
-    fn totals_row_drops_the_etas_parts_in_order_as_it_narrows() {
+    fn totals_row_drops_its_parts_in_order_as_it_narrows() {
         let rarer =
             |name: &str, usual_s: f64, worked_runs: usize| oscilloscope_core::phase::RarerPhase {
                 name: name.to_string(),
@@ -4763,41 +4780,49 @@ mod detail_renderer_tests {
         header.history_eta_ts = Some("2026-10-08T17:49:29Z".to_string());
         header.history_eta_rarer = vec![rarer("fix", 17.0, 4), rarer("notify", 3.0, 2)];
         header.cost = Some(oscilloscope_core::render::RunCost {
-            usd: 1.91,
-            is_lower_bound: false,
-            unpriced_share: 0.9,
+            usd: 1.79,
+            is_lower_bound: true,
+            unpriced_share: 0.04,
         });
         let clock =
             oscilloscope_core::format::format_clock_time("2026-10-08T17:49:29Z", &test_zone())
                 .unwrap();
         let head = " Totals ↑24.9M (24.6 Mt cached) ↓125k · 25.0 Mt  +12% Usual  3/6 Effects  ETA ";
-        let both = ", +17s if fix runs (4 of 10), +3s if notify runs (2 of 10)";
+        let uncached = head.replace("(24.6 Mt cached) ", "");
+        let bare = uncached.replace("3/6 Effects  ", "");
+        let counts = ", +17s if fix runs (4 of 10), +3s if notify runs (2 of 10)";
+        let both = ", +17s if fix runs, +3s if notify runs";
+        let cost = "  Cost ≥$1.79 · 4% unpriced";
         let forms = [
-            format!("{head}{clock}{both}  Cost $1.91 · 90% unpriced"),
-            format!("{head}{clock}{both}  Cost $1.91"),
-            format!("{head}{clock}, +17s if fix runs, +3s if notify runs  Cost $1.91"),
-            format!("{head}{clock}, +17s if fix runs  Cost $1.91"),
-            format!("{head}{clock}  Cost $1.91"),
-            format!("{head}{clock}  Cost $1.91").replace("(24.6 Mt cached) ", ""),
+            format!("{head}{clock}{counts}{cost}"),
+            format!("{head}{clock}{both}{cost}"),
+            format!("{uncached}{clock}{both}{cost}"),
+            format!("{uncached}{clock}, +17s if fix runs{cost}"),
+            format!("{uncached}{clock}{cost}"),
+            format!("{bare}{clock}{cost}"),
+            format!("{bare}{clock}  Cost ≥$1.79"),
         ];
         for (index, form) in forms.iter().enumerate() {
             let width = form.chars().count() as u16;
-            assert_eq!(&drawn_totals_row(&header, width), form);
+            assert_eq!(&drawn_totals_row(&header, width, false), form);
             if let Some(narrower) = forms.get(index + 1) {
-                assert_eq!(&drawn_totals_row(&header, width - 1), narrower);
+                assert_eq!(&drawn_totals_row(&header, width - 1, false), narrower);
             }
         }
         assert_eq!(
-            drawn_totals_row(&header, 60),
+            drawn_totals_row(&header, 60, true),
             format!(" Totals 25.0 Mt +12% · 3/6 · ETA {clock}")
         );
+        let compact = format!(" Totals 25.0 Mt +12% · ETA {clock}");
+        let width = compact.chars().count() as u16;
+        assert_eq!(drawn_totals_row(&header, width, true), compact);
     }
 
     /// With no history there is no time, and no cost until a call
     /// reports one.
     #[test]
     fn totals_row_shows_a_dash_for_an_unknown_eta_and_cost() {
-        let text = drawn_totals_row(&totals_row_header(None), 120);
+        let text = drawn_totals_row(&totals_row_header(None), 120, false);
         assert!(text.ends_with("3/6 Effects  ETA —  Cost —"), "{text}");
     }
 
