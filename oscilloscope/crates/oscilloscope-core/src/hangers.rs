@@ -8,6 +8,7 @@
 //! `if` whose node has left the state with its `use`.
 //! [`crate::sightings`] keeps them all as they arrive.
 
+use crate::diff::parse_instant;
 use crate::level::is_under;
 use crate::model::{RunStatus, StatusKind};
 use crate::plan::{Flow, PlanEntryKind, normalize_pass_segments};
@@ -90,11 +91,15 @@ impl Hanger {
     }
 }
 
+type Instant = chrono::DateTime<chrono::FixedOffset>;
+
 /// Which phase each step of the level belongs to: itself, or for a
 /// `report` or an `if` that is no phase, the one before it.
 struct Owners<'a> {
     host: &'a str,
     by_step: HashMap<&'a str, usize>,
+    /// When each phase that has started last did.
+    starts: Vec<(Instant, usize)>,
     /// The level is one parallel section, its own only phase.
     whole: bool,
 }
@@ -110,17 +115,34 @@ impl Owners<'_> {
         self.by_step.get(&path[..end]).copied()
     }
 
-    /// The phase of what an event says at `path`. One without a name
-    /// has the path of its container, the level itself here: it comes
-    /// after the step that last started.
-    fn of_event(&self, path: &str, after: Option<&str>) -> Option<usize> {
-        if !is_under(self.host, path) {
+    /// The phase of what was said. An event without a name has the path
+    /// of its container, the level itself here: it belongs to the phase
+    /// that had started last by then. The step that started last in the
+    /// whole run tells only when it is in this level, and not in a
+    /// branch running beside it.
+    fn of_heard(&self, heard: &Heard<'_>) -> Option<usize> {
+        if !is_under(self.host, heard.path) {
             return None;
         }
-        self.of_step(path)
+        let after = heard.sighting.after.as_deref();
+        self.of_step(heard.path)
             .or_else(|| after.and_then(|step| self.of_step(step)))
+            .or_else(|| self.last_started_by(heard.sighting.at?))
             .or(Some(0))
     }
+
+    fn last_started_by(&self, at: Instant) -> Option<usize> {
+        let started = self.starts.iter().filter(|(start, _)| *start <= at);
+        started.max().map(|&(_, phase)| phase)
+    }
+}
+
+/// When a step last started: by its `start` line, whose clock is that of
+/// the other events, else by its node.
+fn started_at(row: &Row, ctx: &TrackCtx<'_>) -> Option<Instant> {
+    let node = || ctx.flat.get(&row.path)?.created_at.as_deref();
+    let ts = ctx.model.event_started_at(&row.path).or_else(node)?;
+    parse_instant(ts)
 }
 
 /// Each phase's hangers, by what it says and the step that says it.
@@ -217,6 +239,11 @@ fn find_hangers(
     let owners = Owners {
         host,
         by_step,
+        starts: phases
+            .iter()
+            .enumerate()
+            .filter_map(|(at, phase)| Some((started_at(phase, ctx)?, at)))
+            .collect(),
         whole: phases[0].path == host,
     };
     let mut hung: Vec<Hung> = phases.iter().map(|_| Hung::default()).collect();
@@ -237,7 +264,7 @@ fn find_hangers(
         let Said::Warning(message) = heard.said else {
             continue;
         };
-        let at = owners.of_event(heard.path, heard.sighting.after.as_deref());
+        let at = owners.of_heard(&heard);
         if let Some(at) = at {
             let message = message.clone();
             let times = vec![heard.sighting.ts.clone()];
@@ -252,7 +279,7 @@ fn find_hangers(
         if named && heard.path == host && !owners.whole {
             continue;
         }
-        let at = owners.of_event(heard.path, heard.sighting.after.as_deref());
+        let at = owners.of_heard(&heard);
         let Some(at) = at else {
             continue;
         };
@@ -269,7 +296,7 @@ fn find_hangers(
             for hanger in &mut phase.hangers {
                 if let Hanger::Failed { times, .. } = hanger {
                     times.sort_by_cached_key(|ts| {
-                        let at = ts.as_deref().and_then(crate::diff::parse_instant);
+                        let at = ts.as_deref().and_then(parse_instant);
                         (at.is_none(), at)
                     });
                 }
@@ -746,6 +773,59 @@ mod tests {
         assert_eq!(names, ["one", "two", "three"]);
         assert_eq!(texts(&track, "one"), ["◆ early → else", "◆ late → else"]);
         assert_eq!(texts(&track, "two"), ["▲ slow"]);
+    }
+
+    /// What has no name in one of two branches running beside each other
+    /// hangs from that branch's phase, whichever branch started a step
+    /// last: the one by then, and not one that started after.
+    #[test]
+    fn what_has_no_name_hangs_from_its_own_branchs_phase() {
+        let branch = |name: &str| {
+            let step = |n: u8| tool(&format!("{name}{n}"), "");
+            format!(
+                "      - type: dynamic\n        name: {name}\n        effects:\n          - {}\n          - {}\n          - {}\n          - {}\n",
+                step(1),
+                step(2),
+                if_of("", "false"),
+                step(3)
+            )
+        };
+        let document = format!(
+            "name: main\neffects:\n  - type: dynamic\n    name: both\n    flow: tree\n    effects:\n{}{}",
+            branch("a"),
+            branch("b")
+        );
+        let steps = |name: &str| {
+            let step = |n: u8| (format!("{name}{n}"), done(json!({})));
+            holding(running(), Value::Object((1..=3).map(step).collect()))
+        };
+        let both = holding(running(), json!({"a": steps("a"), "b": steps("b")}));
+        let state = json!({"prime": {"meta": {"created_at": AT}, "both": both}});
+        let mut model = crate::model::RunModel::new();
+        for event in [
+            at(1, start("prime.both.a.a1")),
+            at(2, start("prime.both.b.b1")),
+            at(3, start("prime.both.a.a2")),
+            at(4, start("prime.both.b.b2")),
+            at(5, report("prime.both.a", "warning", "slow")),
+            at(6, decision("prime.both.a", "else")),
+            at(7, start("prime.both.a.a3")),
+            at(8, decision("prime.both.b", "else")),
+            at(9, start("prime.both.b.b3")),
+        ] {
+            model.observe_event(&crate::observe::parse_event(&event).unwrap());
+        }
+        let plan = crate::track::tests::plan_of(&document);
+        for (branch, want) in [
+            ("a", &["▲ slow", "◆ false → else"][..]),
+            ("b", &["◆ false → else"]),
+        ] {
+            let host = format!("prime.both.{branch}");
+            let track = crate::track::tests::track_at(&host, &plan, &state, &mut model);
+            let of = |n: u8| texts(&track, &format!("{branch}{n}"));
+            assert_eq!([of(1), of(3)], [[""; 0], [""; 0]], "{branch}");
+            assert_eq!(of(2), want, "{branch}");
+        }
     }
 
     /// An `if` without a name leaves no node: its `decision` lines

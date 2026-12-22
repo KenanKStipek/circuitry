@@ -4591,7 +4591,8 @@ a running phase what it has had so far; the track draws none for it, nor for one
   `✗` is then in the warning colour. It is named as a call's row is.
 - An `if` that is no phase of its own, a `report`, and an event without a path of its own belong to the
   phase before them, or to the first. An unnamed `if` or `report` at the level itself has only the
-  level's path in its event, so the step that last started before it says which phase that is.
+  level's path in its event: it belongs to the phase of this level that had started last by then,
+  not to what a branch running beside it had started.
 - *Where a decision comes from:* the `decision` lines of `--events`, for every `if` they name. A
   named `if` they say nothing of is read from its node, `meta.branch`: a run watched from its state
   alone has only those. An unnamed `if` leaves no node, so without events it isn't there. It reads
