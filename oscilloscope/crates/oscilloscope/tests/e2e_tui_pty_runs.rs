@@ -528,18 +528,14 @@ fn background_codes(raw: &str) -> std::collections::HashSet<String> {
     codes
 }
 
-/// A document with one scripted prompt -- tokens for the Store
-/// screen's own leaf tile -- followed by a long-running tool step,
+/// A document with one scripted prompt -- a value for the Store to
+/// list -- followed by a long-running tool step,
 /// so the run stays live through this test's own navigation;
 /// document-level `adapter`/`model`, paired with [`scripted_config`]'s
 /// own replies file, the same shape `e2e_tui_pty.rs`'s own Store test
 /// uses.
 const THEME_DOC: &str = "adapter: scripted\nmodel: scripted-model\neffects:\n  - name: ask\n    type: prompt\n    template: \"hi\"\n  - name: slow\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"60\"]\n      allowed_commands: [\"sleep\"]\n";
 
-// 400 tokens, not a handful: the area diagram's own token unit (50
-// t/cell with no history) would round a tiny leaf's rect down to
-// zero width, which `fill_rect` then skips outright -- no fill for
-// this test's own background checks to find.
 const THEME_REPLIES: &str =
     "prime.ask:\n  - text: \"hi there\"\n    tokens_sent: 200\n    tokens_received: 200\n";
 
@@ -565,15 +561,15 @@ fn t_cycles_one_theme_across_runs_a_run_and_the_combined_signal() {
     osi.press(b"\r");
     osi.wait_for(&["FLOW"]);
     osi.press(b"3");
-    osi.wait_for(&["STORE", "ask · 400 t"]);
+    osi.wait_for(&["STORE", "hi there"]);
     let backgrounds = |osi: &Screen| {
         let whole = osi.captured.lock().unwrap().clone();
         background_codes(&String::from_utf8_lossy(complete_frames(&whole)))
     };
-    // `terminal` fills a tile with bright black only, which is `48;5;8`
-    // on this pty's 256 colours.
+    // A named theme paints the whole screen's background, which
+    // `terminal` leaves to the terminal: the frames after `T` hold a
+    // background the ones before it don't.
     let before = backgrounds(&osi);
-    assert!(before.iter().any(|c| c.contains("48;5;8")), "{before:?}");
     osi.press(b"T");
     osi.wait_for(&["theme: dracula"]);
     let after = backgrounds(&osi);
