@@ -10070,11 +10070,14 @@ mod tests {
         );
     }
 
-    /// The final state both engines write of a run named *run_id*.
-    fn final_state_of(run_id: &str) -> String {
+    /// The final state both engines write of a run named *run_id* that
+    /// ended with *error*.
+    fn final_state_of(run_id: &str, error: Option<&str>) -> String {
+        let error =
+            error.map(|message| serde_json::json!({"type": "ToolError", "message": message}));
         serde_json::json!({
             "_run_id": run_id,
-            "prime": {"meta": {"created_at": "2026-01-01T01:00:00Z", "error": null}},
+            "prime": {"meta": {"created_at": "2026-01-01T01:00:00Z", "error": error}},
             "runtime": {"last_run": {
                 "run_id": run_id,
                 "started_at": "2026-01-01T01:00:00Z",
@@ -10142,14 +10145,15 @@ mod tests {
 
     /// Issue #970: an engine writes `--out` after the final live state
     /// and `run_end`, so a watch that has seen the run end can find no
-    /// `state.json`, half of one, or an earlier run's.
+    /// `state.json`, half of one, or an earlier run's, here a failed one:
+    /// the exit code is the followed run's too.
     #[test]
     fn finish_watch_records_the_run_from_its_live_state_before_out_is_written() {
-        let whole = final_state_of("run-2");
+        let whole = final_state_of("run-2", None);
         for state_json in [
             None,
             Some(whole[..whole.len() / 2].to_string()),
-            Some(final_state_of("run-1")),
+            Some(final_state_of("run-1", Some("boom"))),
         ] {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(dir.path().join("state.live.json"), &whole).unwrap();
@@ -10169,10 +10173,10 @@ mod tests {
     fn finish_watch_waits_for_out_when_the_run_has_no_live_state() {
         let dir = tempfile::tempdir().unwrap();
         let state_json = dir.path().join("state.json");
-        std::fs::write(&state_json, final_state_of("run-1")).unwrap();
+        std::fs::write(&state_json, final_state_of("run-1", None)).unwrap();
         let engine = std::thread::spawn(move || {
             std::thread::sleep(POLL_INTERVAL * 2);
-            std::fs::write(&state_json, final_state_of("run-2")).unwrap();
+            std::fs::write(&state_json, final_state_of("run-2", None)).unwrap();
         });
         let (code, out, run_ids) = finish_watch_of_run_2(dir.path());
         engine.join().unwrap();
@@ -10186,7 +10190,7 @@ mod tests {
     #[test]
     fn finish_watch_with_no_run_id_leaves_an_earlier_runs_state_json_alone() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("state.json"), final_state_of("run-1")).unwrap();
+        std::fs::write(dir.path().join("state.json"), final_state_of("run-1", None)).unwrap();
         let (code, out, run_ids) = finish_watch_in(dir.path(), None, Some(ForwardSignal::Int));
         assert_eq!(run_ids, Vec::<String>::new());
         assert!(!out.ends_with("  ok\n"), "{out}");
