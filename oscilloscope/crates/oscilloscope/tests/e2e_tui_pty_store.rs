@@ -147,6 +147,13 @@ effects:
             &["with \"GIZMO\"", "create", "Files none   Calls Out 1"],
         ) && !screen.contains("fixer")
     });
+    // The row of the two sections opens during a search too.
+    send_bytes(&mut master, b"G");
+    wait_for_screen(&captured, LONG, |screen| screen.contains("❯ Files none"));
+    send_bytes(&mut master, b"\r");
+    wait_for_screen(&captured, LONG, |screen| {
+        has(screen, &["▾ Files", "shell commands can write files"])
+    });
     resize_pty(&slave_path, 120, 30);
     wait_for_screen(&captured, LONG, |screen| {
         has(screen, &["no file matches the search", "Calls Out · 1"]) && !screen.contains("fixer")
