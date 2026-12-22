@@ -15142,7 +15142,11 @@ fn draw_dialog_overlay(
                 Line::from(format!("/{buf}")),
                 Line::from("enter = apply   esc = cancel"),
             ];
-            draw_overlay(frame, area, " filter ", text, 40, 4, ctx);
+            let title = match app.screen {
+                oscilloscope_core::screens::Screen::Store => " search keys and values ",
+                _ => " filter ",
+            };
+            draw_overlay(frame, area, title, text, 40, 4, ctx);
         }
         Dialog::None => {}
     }

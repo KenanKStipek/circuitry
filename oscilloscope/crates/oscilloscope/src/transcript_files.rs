@@ -23,7 +23,9 @@ struct Read {
 
 impl TranscriptFiles {
     /// The finished `write` and `edit` calls in `transcript`, the first
-    /// one first.
+    /// one first. An earlier run's calls are among them when the document
+    /// names the transcript; `data_store::build_data_store` lists only
+    /// those from the step's own start on.
     pub fn file_calls(&mut self, transcript: &str) -> Vec<FileCall> {
         let read = self.read.entry(transcript.to_string()).or_default();
         // A transcript that can't be read leaves what was read of it.
@@ -164,5 +166,69 @@ mod tests {
         std::fs::write(&path, lines.concat()).unwrap();
         let mut read = TranscriptFiles::default();
         assert_eq!(read.file_calls(path.to_str().unwrap()), []);
+    }
+
+    /// A transcript the document names is added to by every run of it.
+    #[test]
+    fn the_store_leaves_out_what_an_earlier_run_wrote_to_the_same_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("verify.jsonl");
+        let name = path.to_str().unwrap();
+        let call = |id: u64, target: &str, minute: u32| {
+            [start(id, "write", target), end(id, true)]
+                .concat()
+                .replace("T00:00", &format!("T00:{minute:02}"))
+        };
+        let lines = [
+            call(1, "earlier.md", 1),
+            call(2, "report.md", 1),
+            // The next run counts its calls from 1 again.
+            call(1, "report.md", 5),
+        ];
+        std::fs::write(&path, lines.concat()).unwrap();
+        let state = serde_json::json!({"prime": {
+            "value": null,
+            "meta": {"created_at": "2026-01-01T00:04:59Z", "completed_at": null},
+            "verify": {"value": null, "meta": {
+                "created_at": "2026-01-01T00:05:00Z",
+                "completed_at": null,
+                "live": {"transcript": name},
+            }},
+        }});
+        let plan = oscilloscope_core::plan::PlanTree::empty();
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let now = "2026-01-01T00:05:30Z";
+        let rendered = oscilloscope_core::render::build(
+            "do.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            oscilloscope_core::model::ProcessState::Running,
+            31.0,
+            now,
+            &[],
+        );
+        let flat = oscilloscope_core::model::flatten_state(&state);
+        let mut read = TranscriptFiles::default();
+        let calls = oscilloscope_core::data_store::agent_transcripts(&flat)
+            .into_iter()
+            .map(|(step, transcript)| (step, read.file_calls(&transcript)))
+            .collect();
+        let screen = oscilloscope_core::data_store::build_data_store(
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &flat,
+            &plan,
+            &model,
+            Some(&state),
+            now,
+            &calls,
+            Default::default(),
+        );
+        assert_eq!(screen.files, ["report.md"]);
+        assert_eq!(screen.files_in_all, 1);
+        let row = &screen.lists[0].rows[screen.lists[0].state_rows];
+        assert_eq!(row.written.as_deref(), Some("2026-01-01T00:05:11Z"));
     }
 }
