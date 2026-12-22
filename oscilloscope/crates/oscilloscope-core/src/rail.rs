@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::model::{NodeMeta, StatusKind, subtree_tokens};
+use crate::model::{NodeMeta, StatusKind, subtree_span_s, subtree_tokens};
 use crate::plan::{Flow, PlanEntryKind, PlanTree, UnnamedIfDecision};
 use crate::render::{Header, LoopProgress, Row, RowKind};
 
@@ -2145,7 +2145,9 @@ pub enum BandProgress {
         figure: String,
     },
     Finished {
-        duration_s: f64,
+        /// `None` when nothing under the lane has finished: it then
+        /// shows no time at all (issue #944).
+        duration_s: Option<f64>,
         tokens: Option<u64>,
     },
     Waiting,
@@ -3084,14 +3086,16 @@ fn waiting_pass_lane(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> BandLane {
 }
 
 /// A lane's own progress (DESIGN.md §6.3g): a finished lane reads its
-/// duration and tokens, a not-yet-started one has none to show yet,
+/// duration (a loop pass's from its steps, [`subtree_span_s`]) and tokens, a not-yet-started one has none to show yet,
 /// and a running one reads its own deepest currently-live station
 /// ([`band_lane_current`]) the same way a collapsed container's
 /// headline would.
 fn band_lane_progress(row: &Row, ctx: &Ctx<'_>) -> BandProgress {
     match edge_style(row.status.kind) {
         EdgeStyle::Past => BandProgress::Finished {
-            duration_s: row.duration_s.unwrap_or(0.0),
+            duration_s: row
+                .duration_s
+                .or_else(|| subtree_span_s(&row.path, ctx.flat)),
             tokens: row_tokens(&row.path, ctx.flat, ctx.model),
         },
         EdgeStyle::Ahead => BandProgress::Waiting,

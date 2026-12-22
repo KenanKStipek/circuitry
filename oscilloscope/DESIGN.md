@@ -4634,6 +4634,10 @@ step's elapsed time -- apart (`rail::BandProgress::Active`), and the name is cut
 cells the figure leaves (`⟳ edit_e⋯ 17 of 30`, `tui::flow_band_station_text`). Every other lane
 text is cut to the same column.
 
+**A finished pass's time (issue #944).** A loop pass has no times of its own, so its lane reads the
+time from the first start to the last end of the steps under it (`model::subtree_span_s`). A pass
+whose steps give no such time shows none, never `0.0s`.
+
 **A count of passes (issue #938).** Every screen writes a number of passes with
 `format::format_pass_count`: `1 pass`, `3 passes`, `0 of 1 pass`.
 

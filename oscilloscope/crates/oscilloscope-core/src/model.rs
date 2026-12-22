@@ -1025,6 +1025,27 @@ pub fn subtree_cached_tokens(path: &str, flat: &BTreeMap<String, NodeMeta>) -> O
     any.then_some(total)
 }
 
+/// How long the steps of `path`'s own subtree took together, in
+/// seconds: from the first of them to start to the last of them to
+/// end (issue #944) -- for a loop pass, whose own node carries no
+/// times. `None` when none of them has finished.
+pub fn subtree_span_s(path: &str, flat: &BTreeMap<String, NodeMeta>) -> Option<f64> {
+    let instant = |ts: &Option<String>| {
+        ts.as_deref()
+            .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+    };
+    let first_start = subtree_entries(path, flat)
+        .filter_map(|(_, node)| instant(&node.created_at))
+        .min()?;
+    let last_end = subtree_entries(path, flat)
+        .filter_map(|(_, node)| instant(&node.completed_at))
+        .max()?;
+    let micros = (last_end - first_start).num_microseconds()?;
+    // A step skipped ahead of the first one to start has an end and no
+    // start; alone it measures nothing.
+    (micros >= 0).then_some(micros as f64 / 1_000_000.0)
+}
+
 /// The token bar's "what's in flight" line (DESIGN.md §6.3, issues
 /// #527 and #587): a prompt node counts as running from the fields
 /// every `runtime.state.prompt_sent` mode keeps, not from `meta.
@@ -5704,6 +5725,36 @@ mod tests {
             Some("prime.u_nap"),
             "the oldest id (1), not the newest (2), should have closed"
         );
+    }
+
+    /// Issue #944: a pass's own node has no times, so its span is its
+    /// steps': the first start to the last end, whatever order they
+    /// ran in and however deep they sit.
+    #[test]
+    fn subtree_span_s_reads_the_first_start_to_the_last_end() {
+        let step = |start: Option<&str>, end: Option<&str>| json!({"value": null, "meta": {"created_at": start, "completed_at": end}});
+        let state = json!({"prime": {"fan": {
+            "iter_0": {
+                "a": step(Some("2026-01-01T00:00:10Z"), Some("2026-01-01T00:00:12Z")),
+                "b": step(Some("2026-01-01T00:00:10.500000Z"), Some("2026-01-01T00:00:55Z")),
+                "c": {
+                    "value": null,
+                    "meta": {"created_at": "2026-01-01T00:00:12Z", "completed_at": "2026-01-01T00:00:20Z"},
+                    "inner": step(Some("2026-01-01T00:00:13Z"), Some("2026-01-01T00:00:19Z")),
+                },
+            },
+            "iter_1": {"a": step(Some("2026-01-01T00:00:10Z"), None)},
+            "iter_2": {
+                "a": step(None, Some("2026-01-01T00:00:09Z")),
+                "b": step(Some("2026-01-01T00:00:10Z"), None),
+            },
+            "iter_10": {"a": step(Some("2025-01-01T00:00:00Z"), Some("2027-01-01T00:00:00Z"))},
+        }}});
+        let flat = flatten_state(&state);
+        assert_eq!(subtree_span_s("prime.fan.iter_0", &flat), Some(45.0));
+        assert_eq!(subtree_span_s("prime.fan.iter_1", &flat), None);
+        assert_eq!(subtree_span_s("prime.fan.iter_2", &flat), None);
+        assert_eq!(subtree_span_s("prime.fan.iter_3", &flat), None);
     }
 
     /// The token rule (issue #527): a
