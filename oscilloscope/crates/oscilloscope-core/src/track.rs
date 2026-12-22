@@ -6,7 +6,7 @@ use crate::level::is_under;
 use crate::model::{NodeMeta, StatusKind, prompt_live_figures, subtree_span_s};
 use crate::rail::{Ctx, EdgeStyle, Station, edge_style};
 use crate::render::{Row, RowKind};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// One step of the level shown.
 #[derive(Debug, Clone, PartialEq)]
@@ -781,14 +781,62 @@ pub fn rows_wanted(rows: &[OpenRow]) -> usize {
     fixed + rooms.iter().map(Room::rows).sum::<usize>()
 }
 
+/// The lanes without a row, by the place of the lane they are in.
+type Folded = BTreeMap<Vec<usize>, BTreeSet<usize>>;
+
+/// Where each lane is that doesn't run, in the order they fold:
+/// finished ones as drawn, then waiting ones from the last back.
+fn lanes_to_fold(rows: &[OpenRow]) -> Vec<(Vec<usize>, usize)> {
+    fn walk(
+        rows: &[OpenRow],
+        at: &mut Vec<usize>,
+        done: &mut Vec<(Vec<usize>, usize)>,
+        waiting: &mut Vec<(Vec<usize>, usize)>,
+    ) {
+        if rows.iter().any(|r| r.foldable) {
+            return;
+        }
+        for (i, row) in rows.iter().enumerate() {
+            match edge_style(row.status) {
+                EdgeStyle::Past => done.push((at.clone(), i)),
+                EdgeStyle::Ahead => waiting.push((at.clone(), i)),
+                EdgeStyle::Live => {
+                    at.push(i);
+                    walk(&row.children, at, done, waiting);
+                    at.pop();
+                }
+            }
+        }
+    }
+    let (mut done, mut waiting) = (Vec::new(), Vec::new());
+    walk(rows, &mut Vec::new(), &mut done, &mut waiting);
+    done.into_iter().chain(waiting.into_iter().rev()).collect()
+}
+
 /// `rows` in `height` rows: every lane, then the running calls, then
-/// what is left over shared out among the innermost lanes.
+/// what is left over shared out among the innermost lanes. When not
+/// even the lanes fit, those that don't run fold first.
 pub fn fit_rows(rows: &[OpenRow], height: usize) -> Vec<ShownRow<'_>> {
     if height == 0 {
         return Vec::new();
     }
-    let (fixed, mut rooms) = rooms_for(rows);
-    let used = |rooms: &[Room]| fixed + rooms.iter().map(Room::rows).sum::<usize>();
+    let (mut fixed, mut rooms) = rooms_for(rows);
+    let mut folded = Folded::new();
+    let calls = |rooms: &[Room]| rooms.iter().map(Room::rows).sum::<usize>();
+    let fewest = rooms.iter().filter(|r| r.total > 0).count();
+    if fixed + fewest > height {
+        for (group, lane) in lanes_to_fold(rows) {
+            if fixed + calls(&rooms) <= height {
+                break;
+            }
+            let lanes = folded.entry(group).or_default();
+            // The row that counts them stands in for the first.
+            fixed -= usize::from(!lanes.is_empty());
+            lanes.insert(lane);
+        }
+        folded.retain(|_, lanes| lanes.len() > 1);
+    }
+    let used = |rooms: &[Room]| fixed + calls(rooms);
     while used(&rooms) > height {
         let Some(most) = rooms.iter().map(|r| r.shown).max().filter(|&n| n > 0) else {
             break;
@@ -823,20 +871,28 @@ pub fn fit_rows(rows: &[OpenRow], height: usize) -> Vec<ShownRow<'_>> {
         }
     }
     let mut out = Vec::new();
-    push_shown(rows, "", &mut Vec::new(), &rooms, &mut out);
+    push_shown(rows, "", &mut Vec::new(), &rooms, &folded, &mut out);
     if out.len() > height {
-        // Not even the lanes fit: the last row counts the others.
+        // Not even the running lanes fit: the last row counts the
+        // others, at the depth of the outermost of them.
         let hidden = out.split_off(height - 1);
-        let statuses = hidden.iter().filter_map(|r| match r.what {
-            Shown::Row(row) => Some(row.status),
-            Shown::More(_) => None,
-        });
-        out.push(ShownRow {
-            joint: "╚═ ".to_string(),
-            what: Shown::More(more_text(statuses)),
-        });
+        let mut left_out = LeftOut::default();
+        for (_, counts) in &hidden {
+            left_out.add(counts);
+        }
+        out.push(more_row(&outermost_lead(&hidden), left_out));
     }
-    out
+    out.into_iter().map(|(row, _)| row).collect()
+}
+
+/// The joints up to the outermost of `rows`, without its own.
+fn outermost_lead(rows: &[(ShownRow<'_>, LeftOut)]) -> String {
+    let joint: Vec<char> = rows
+        .iter()
+        .map(|(row, _)| row.joint.chars().collect::<Vec<_>>())
+        .min_by_key(Vec::len)
+        .unwrap_or_default();
+    joint[..joint.len().saturating_sub(3)].iter().collect()
 }
 
 fn push_shown<'a>(
@@ -844,51 +900,103 @@ fn push_shown<'a>(
     lead: &str,
     at: &mut Vec<usize>,
     rooms: &[Room],
-    out: &mut Vec<ShownRow<'a>>,
+    folded: &Folded,
+    out: &mut Vec<(ShownRow<'a>, LeftOut)>,
 ) {
     let shown = rooms
         .iter()
         .find(|r| r.path == *at)
         .map_or(rows.len(), |r| r.shown);
-    for (i, row) in rows.iter().take(shown).enumerate() {
-        let last = i + 1 == rows.len();
+    let folded_here = folded.get(at);
+    let has_row = |i: usize| i < shown && !folded_here.is_some_and(|lanes| lanes.contains(&i));
+    let mut left_out = LeftOut::default();
+    for (_, row) in rows.iter().enumerate().filter(|(i, _)| !has_row(*i)) {
+        left_out.count(row);
+    }
+    let counts_more = left_out != LeftOut::default();
+    let last_shown = (0..rows.len()).rfind(|&i| has_row(i));
+    for (i, row) in rows.iter().enumerate().filter(|(i, _)| has_row(*i)) {
+        let last = !counts_more && Some(i) == last_shown;
         let joint = if last { "╚═ " } else { "╠═ " };
-        out.push(ShownRow {
-            joint: format!("{lead}{joint}"),
-            what: Shown::Row(row),
-        });
+        let mut counts = LeftOut::default();
+        counts.count(row);
+        out.push((
+            ShownRow {
+                joint: format!("{lead}{joint}"),
+                what: Shown::Row(row),
+            },
+            counts,
+        ));
         at.push(i);
         let below = if last { "   " } else { "║  " };
-        push_shown(&row.children, &format!("{lead}{below}"), at, rooms, out);
+        let lead = format!("{lead}{below}");
+        push_shown(&row.children, &lead, at, rooms, folded, out);
         at.pop();
     }
-    if shown < rows.len() {
-        out.push(ShownRow {
-            joint: format!("{lead}╚═ "),
-            what: Shown::More(more_text(rows[shown..].iter().map(|r| r.status))),
-        });
+    if counts_more {
+        out.push(more_row(lead, left_out));
     }
 }
 
-fn more_text(statuses: impl Iterator<Item = StatusKind>) -> String {
-    let (mut running, mut done, mut waiting) = (0, 0, 0);
-    for status in statuses {
-        match edge_style(status) {
-            EdgeStyle::Live => running += 1,
-            EdgeStyle::Past => done += 1,
-            EdgeStyle::Ahead => waiting += 1,
+fn more_row(lead: &str, left_out: LeftOut) -> (ShownRow<'static>, LeftOut) {
+    let row = ShownRow {
+        joint: format!("{lead}╚═ "),
+        what: Shown::More(left_out.text()),
+    };
+    (row, left_out)
+}
+
+/// How many lanes and calls have no row: running, finished, waiting.
+#[derive(Default, PartialEq)]
+struct LeftOut {
+    lanes: [usize; 3],
+    calls: [usize; 3],
+}
+
+impl LeftOut {
+    fn count(&mut self, row: &OpenRow) {
+        let counts = match row.doing {
+            Doing::Call(..) => &mut self.calls,
+            _ => &mut self.lanes,
+        };
+        counts[match edge_style(row.status) {
+            EdgeStyle::Live => 0,
+            EdgeStyle::Past => 1,
+            EdgeStyle::Ahead => 2,
+        }] += 1;
+    }
+
+    fn add(&mut self, other: &LeftOut) {
+        for i in 0..3 {
+            self.lanes[i] += other.lanes[i];
+            self.calls[i] += other.calls[i];
         }
     }
-    let parts: Vec<String> = [
-        (running, format!("{running} more running")),
-        (done, format!("{done} more done")),
-        (waiting, format!("{waiting} waiting")),
-    ]
-    .into_iter()
-    .filter(|(n, _)| *n > 0)
-    .map(|(_, text)| text)
-    .collect();
-    format!("+ {}", parts.join(" · "))
+
+    /// `+ 1 more running · 3 more done · 2 waiting`: calls, unless
+    /// there are lanes among them, then each count says which.
+    fn text(&self) -> String {
+        let only_calls = self.lanes == [0; 3];
+        let mut parts = Vec::new();
+        for (i, (more, state)) in [("more ", "running"), ("more ", "done"), ("", "waiting")]
+            .into_iter()
+            .enumerate()
+        {
+            for (count, one, many) in [
+                (self.lanes[i], "lane ", "lanes "),
+                (self.calls[i], "call ", "calls "),
+            ] {
+                let kind = match count {
+                    0 => continue,
+                    _ if only_calls => "",
+                    1 => one,
+                    _ => many,
+                };
+                parts.push(format!("{count} {more}{kind}{state}"));
+            }
+        }
+        format!("+ {}", parts.join(" · "))
+    }
 }
 
 #[cfg(test)]
@@ -1244,9 +1352,77 @@ mod tests {
             .map(|name| lane_of(name, 0, 0, 0))
             .collect();
         assert_eq!(fitted(&rows, 4), ["╠═ a", "╠═ b", "╠═ c", "╚═ d"]);
-        assert_eq!(fitted(&rows, 3), ["╠═ a", "╠═ b", "╚═ + 2 more running"]);
-        assert_eq!(fitted(&rows, 1), ["╚═ + 4 more running"]);
+        assert_eq!(
+            fitted(&rows, 3),
+            ["╠═ a", "╠═ b", "╚═ + 2 more lanes running"]
+        );
+        assert_eq!(fitted(&rows, 1), ["╚═ + 4 more lanes running"]);
         assert!(fitted(&rows, 0).is_empty());
+    }
+
+    /// Late in a long loop the lanes that run are far down: finished
+    /// lanes give up their rows, then waiting ones, and only then do
+    /// running ones.
+    #[test]
+    fn finished_and_then_waiting_lanes_fold_before_a_running_one_does() {
+        let lane = |name: &str, status: StatusKind, calls: usize| {
+            let mut lane = lane_of(name, calls, 0, 0);
+            lane.status = status;
+            lane
+        };
+        let (done, running, waiting) = (StatusKind::Done, StatusKind::Running, StatusKind::Pending);
+        let rows = [
+            lane("a", done, 0),
+            lane("b", done, 0),
+            lane("c", running, 1),
+            lane("d", done, 0),
+            lane("e", running, 1),
+            lane("f", waiting, 0),
+            lane("g", waiting, 0),
+        ];
+        assert_eq!(fitted(&rows, 9).len(), 9);
+        assert_eq!(
+            fitted(&rows, 8),
+            [
+                "╠═ c",
+                "║  ╚═ r1",
+                "╠═ d",
+                "╠═ e",
+                "║  ╚═ r1",
+                "╠═ f",
+                "╠═ g",
+                "╚═ + 2 more lanes done",
+            ]
+        );
+        assert_eq!(
+            fitted(&rows, 6),
+            [
+                "╠═ c",
+                "║  ╚═ r1",
+                "╠═ e",
+                "║  ╚═ r1",
+                "╠═ f",
+                "╚═ + 3 more lanes done · 1 lane waiting",
+            ]
+        );
+        assert_eq!(
+            fitted(&rows, 3),
+            [
+                "╠═ c",
+                "║  ╚═ + 1 more running",
+                "╚═ + 1 more lane running · 1 more call running · 3 more lanes done · 2 lanes waiting",
+            ]
+        );
+        // What is left out of one lane alone is counted inside it.
+        let branch = row("x", running, Doing::Steps(Vec::new()), rows[2..5].to_vec());
+        assert_eq!(
+            fitted(&[branch], 3),
+            [
+                "╚═ x",
+                "   ╠═ c",
+                "   ╚═ + 1 more lane running · 2 more calls running · 1 more lane done",
+            ]
+        );
     }
 
     /// A sequential loop opens the pass that runs, with no row for the
