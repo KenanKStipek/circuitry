@@ -9,20 +9,25 @@
 //! An entry is named by its own `run_id` and carries exactly the
 //! fields `oscilloscope/design/tui-design.md` §7.2 lists: `run_id`,
 //! `orchestration`, `config`, `engine`, `pid`, `launcher`, `run_dir`,
-//! `events`, `live_state`, `started_at`. Callers never touch the file
-//! format directly: [`write_entry`], [`remove_entry`] and
-//! [`read_entries`] are the only entry points that open a file, and
-//! all three take the already-resolved registry directory -- `env` is
-//! read exactly once, by the CLI binary, the same convention
-//! `history`/`config_discovery` already follow.
+//! `events`, `live_state`, `started_at`, and once the run has ended
+//! `ended_at` and `ok` ([`RunEnd`]). Callers never touch the file
+//! format directly. [`write_entry`] writes an entry's file and
+//! [`remove_entry`] deletes it; [`read_entries`] and
+//! [`read_finished_entries`] read every entry, and the second also the
+//! first line of each finished run's events; [`settle_entry`] writes or
+//! deletes one after [`recorded_end`] has read the first line and the
+//! end of its events. They take the already-resolved registry directory,
+//! or for [`recorded_end`] the events file -- `env` is read exactly once,
+//! by the CLI binary, the same convention `history`/`config_discovery`
+//! already follow.
 //!
 //! A pid alone can be fooled by a recycled pid; [`read_entries`]
-//! prunes an entry whose pid is positively [`PidLiveness::Gone`] or
+//! settles an entry whose pid is positively [`PidLiveness::Gone`] or
 //! [`PidLiveness::Recycled`] (its command line no longer names
 //! `cof`/`electricity`), through the injectable [`Liveness`] trait --
 //! no test ever checks a fixture pid against the real machine. A
 //! [`PidLiveness::Unknown`] answer (the check couldn't tell either
-//! way) never prunes an entry on its own. `cof` is a pip console
+//! way) never settles an entry on its own. `cof` is a pip console
 //! script, so a real `cof run`'s own command line (`ps -o args=`)
 //! names the Python interpreter first and `cof` second;
 //! [`command_line_names_engine`] recognises both shapes, and the
@@ -36,7 +41,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// One running `osi`-launched or `osi watch`ed run (DESIGN.md's own
+/// One `osi`-launched or `osi watch`ed run, going or ended (DESIGN.md's own
 /// registry section; `tui-design.md` §7.2). `orchestration`/`config`
 /// are absolute paths (the caller resolves them before building this
 /// -- this module never touches the filesystem to do so).

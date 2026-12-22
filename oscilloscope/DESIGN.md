@@ -3380,6 +3380,12 @@ that was killed. *Unknown* leaves an entry alone, the same as *alive*
 latest end first, removes an entry whose run directory a later run has
 taken: the files there are the later run's.
 
+An osi from before entries had `ended_at` and `ok` reads a finished
+entry as a running one with a dead pid, and removes it when it lists the
+runs. With both versions in use, a finished run can leave Runs that way
+before it is dismissed; its history record stays, so it is then an
+earlier run.
+
 `oscilloscope_core::discovery::discover_runs` merges three sources,
 most trusted first: the registry; one `ps -axo pid=,args=` scan per
 call for `cof run`/`electricity` processes carrying `--events`/
@@ -3388,7 +3394,9 @@ process's own working directory where the platform exposes it --
 macOS does not, so there it is shown as given); and a
 `state.live.json` under the current directory, or one level of
 subdirectories, modified in the last ten seconds. A run named by more
-than one source counts once (its pid, then its `--live-state` path).
+than one source counts once: by its pid, its `--live-state` path, or its
+run id, which also finds a path shown as given and the same file's
+absolute one to be one run.
 Both the process scan and the live-state scan are pure, injectable
 (`ProcessScanner`/`ProcessCwd`), so no test ever depends on the real
 machine's own processes. Bare `osi` with no orchestration argument,
@@ -3453,7 +3461,11 @@ earlier ones, the rest of the history, latest end first
 finished ones, and the cursor stays on it: `keys::RunsState` keeps the
 selected run's key, not its row. The earlier runs have rows from 150
 columns up, or when there is nothing else to list, and `↑↓` reaches
-only runs that have rows (`runs_screen::selectable`).
+only runs that have rows (`runs_screen::selectable`). The registry keeps
+any number of finished runs, so one pass of the loop reads only the next
+few of them (`runs_loop::FINISHED_PER_PASS`), latest end first, and
+draws and answers keys before the next. The earlier runs are worked out
+again only when the history's records or the runs above them change.
 
 *What a run shows.* A head row: its name, document, time, tokens,
 difference from usual, cost, effects done of all, and its ETA or how it
