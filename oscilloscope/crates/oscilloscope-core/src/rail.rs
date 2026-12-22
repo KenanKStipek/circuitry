@@ -365,13 +365,18 @@ fn plain_station(row: &Row, ctx: &Ctx<'_>) -> Station {
 
 /// A finished `use` or other container's own station (issue #934):
 /// how long it took, and its tokens when it has any, under its name,
-/// the way a finished tool or prompt station reads.
+/// the way a finished tool or prompt station reads. When no step under
+/// it in the state has a token, the figure is the one osi kept for the
+/// steps that have left it.
 fn finished_container_headline_detail(row: &Row, ctx: &Ctx<'_>) -> (Headline, Detail) {
     let headline = row
         .duration_s
         .map(Headline::Duration)
         .unwrap_or(Headline::Blank);
     let detail = row_tokens(&row.path, ctx.flat, ctx.model)
+        .or_else(|| {
+            Some(ctx.model.kept_tokens_under(&row.path, ctx.flat)).filter(|&total| total > 0)
+        })
         .map(Detail::Tokens)
         .unwrap_or(Detail::Blank);
     (headline, detail)
@@ -3694,8 +3699,37 @@ mod tests {
         assert_eq!(quiet.detail, Detail::Blank);
 
         // A finished `use` whose own steps have left the state (one
-        // with declared `outputs:`) still reads as finished, never as
-        // a container still ahead.
+        // with declared `outputs:`) reads the same, from what osi kept
+        // of them: two prompts under it, and one beside it whose path
+        // only starts with the same text.
+        let ended = |sent: u64, received: u64| {
+            serde_json::json!({"value": "ok", "meta": {
+                "created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:01Z",
+                "error": null, "tokens_sent": sent, "tokens_received": received}})
+        };
+        let mut model = crate::model::RunModel::new();
+        model.observe(
+            &serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "phase": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null},
+                    "ask": ended(300, 50),
+                    "check": ended(20, 5)},
+                "phase_two": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null},
+                    "ask": ended(7, 7)}
+            }}),
+            &plan,
+            crate::model::ProcessState::Running,
+        );
+        let flat = flat_from(
+            serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "phase": {"value": "ok", "meta": {"created_at": "2026-01-01T00:00:00Z",
+                    "completed_at": "2026-01-01T00:01:35Z", "error": null}}
+            }}),
+        );
+        let ctx = Ctx {
+            flat: &flat,
+            model: &model,
+            ..ctx
+        };
         let rows = vec![
             Row {
                 depth: 0,
@@ -3710,6 +3744,7 @@ mod tests {
             panic!("one station: {items:?}");
         };
         assert_eq!(station.headline, Headline::Duration(95.0));
+        assert_eq!(station.detail, Detail::Tokens(375));
     }
 
     /// Issue #703's rule 4: a running, streaming prompt before its

@@ -4623,7 +4623,9 @@ decision's fork keep their ten cells.
 (`rail::finished_container_headline_detail`) reads how long it took on its second row and its
 whole subtree's tokens on its third, when it has any -- a finished tool station's duration and a
 finished prompt's tokens, for a step made of other steps. A `use` whose own steps have already
-left the state (one with declared `outputs:`) reads the same, never as a container still ahead.
+left the state (one with declared `outputs:`) reads the same, never as a container still ahead: its
+tokens are the ones osi kept for those steps (`RunModel::kept_tokens_under`), added up only when
+no step under it in the state has any, and never for a step still there.
 A sequential loop's station keeps its pass count (§6.3g).
 
 ### 6.3h A watched run's plan (issue #933)
