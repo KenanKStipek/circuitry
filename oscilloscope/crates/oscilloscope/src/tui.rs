@@ -4263,6 +4263,21 @@ fn tape_normal_detail_lines(
     .0
 }
 
+/// A step's value for its Produced section. A prompt's is its Reply,
+/// and a tool's is often what it printed, which Output has.
+fn produced_value(step: &oscilloscope_core::screens::FocusedStep) -> Option<&str> {
+    use oscilloscope_core::screens::FocusDetail;
+    let value = step.value_full.as_deref()?;
+    let is_shown = match &step.detail {
+        FocusDetail::Prompt { .. } => true,
+        FocusDetail::Tool { stdout, .. } => {
+            (stdout.as_deref()).is_some_and(|printed| printed.trim_end() == value.trim_end())
+        }
+        _ => false,
+    };
+    (!is_shown).then_some(value)
+}
+
 /// [`tape_normal_detail_lines`], plus the end of what the pane follows
 /// (an index one past its last line): the reply of a running prompt,
 /// or an agent's transcript. The pane opens with it at the bottom.
@@ -4660,19 +4675,12 @@ fn tape_normal_detail_lines_and_end(
     }
 
     // Issue #704 rule 4: the sections every screen's own selection
-    // now shares, each only when the node has data for it -- a
-    // prompt's own Produced is already the Reply block above, never
-    // repeated here.
-    if !matches!(
-        step.detail,
-        oscilloscope_core::screens::FocusDetail::Prompt { .. }
-    ) {
-        if let Some(value) = &step.value_full {
-            lines.push(Line::from(""));
-            lines.push(detail_section_rule("Produced", width, title_bold));
-            for line in tape_word_wrap(value, width.saturating_sub(1)) {
-                lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-            }
+    // now shares, each only when the node has data for it.
+    if let Some(value) = produced_value(step) {
+        lines.push(Line::from(""));
+        lines.push(detail_section_rule("Produced", width, title_bold));
+        for line in tape_word_wrap(value, width.saturating_sub(1)) {
+            lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
         }
     }
     if let Some(error) = &step.error {
@@ -19841,14 +19849,19 @@ mod golden_tests {
             http_request: None,
             http_response: None,
         };
+        screen.selected.as_mut().unwrap().value_full = Some(printed.join("\n") + "\n");
         screen.selected_detail = Some(Default::default());
-        let lines = |view| {
+        let lines_of = |screen: &oscilloscope_core::screens::TapeScreen, view| {
             let now = "2026-01-01T00:00:05Z";
-            let lines = tape_normal_detail_lines(&screen, 60, 20, None, now, false, view, &ctx);
+            let lines = tape_normal_detail_lines(screen, 60, 20, None, now, false, view, &ctx);
             let lines = lines.iter().map(|l| l.to_string().trim_end().to_string());
             lines.collect::<Vec<_>>()
         };
+        let lines = |view| lines_of(&screen, view);
         let beside = lines(DetailView::Beside);
+        for lines in [&beside, &lines(DetailView::FullScreen)] {
+            assert!(!lines.iter().any(|l| l.contains("Produced")), "{lines:#?}");
+        }
         let earlier = beside
             .iter()
             .position(|l| l == "… 6 earlier lines")
@@ -19858,6 +19871,16 @@ mod golden_tests {
         assert_eq!(whole[whole.len() - 26..], printed);
         let key = |key: &str| whole.iter().position(|l| l.contains(key)).unwrap();
         assert!(key("Type") < key("Command") && key("Command") < key("Exit"));
+        // A value of its own, such as the output parsed, is shown too.
+        let mut parsed = screen.clone();
+        parsed.selected.as_mut().unwrap().value_full = Some("{\"lines\": 26}".to_string());
+        let lines = lines_of(&parsed, DetailView::Beside);
+        for part in ["── Produced", "{\"lines\": 26}", "── Output"] {
+            assert!(
+                lines.iter().any(|l| l.starts_with(part)),
+                "{part}: {lines:#?}"
+            );
+        }
     }
 
     /// Issue #703's rules 1/2: a running or finished agent row's
@@ -28168,6 +28191,17 @@ mod tape_frame_goldens {
         for part in ["· runs 3 of 3", "Cost  —", "── Prompt Sent", "── Reply"] {
             assert!(text.contains(part), "{part:?} is missing:\n{text}");
         }
+    }
+
+    #[test]
+    fn a_finished_tools_pane_has_its_output_once() {
+        let pane = lanes_pane("ended", "prime.setup.checkout", (187, 61), false);
+        let has = |text: &str| pane.iter().filter(|row| row.contains(text)).count();
+        assert_eq!((has("── Output"), has("── Produced")), (1, 0), "{pane:#?}");
+        let first = pane.iter().position(|row| row == "repo-a at main");
+        let first = first.unwrap_or_else(|| panic!("{pane:#?}"));
+        assert_eq!(pane[first + 1], "repo-b at main");
+        assert_eq!(has("repo-a at main"), 1, "{pane:#?}");
     }
 
     #[test]

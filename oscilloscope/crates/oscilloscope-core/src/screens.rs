@@ -3829,9 +3829,11 @@ pub(crate) fn build_tape_items(
     // #908) and has a pane of its own -- the root never becomes a
     // focused step.
     let selected_path = selected_path.filter(|p| *p != "prime");
+    // A fold of quick steps has its first step's path, and the list
+    // has the step.
     let find_selected_row = |p: &str| {
         rows.iter()
-            .find(|r| r.path == p)
+            .find(|r| r.path == p && r.kind != RowKind::QuickSteps)
             .or_else(|| unfolded_rows.iter().find(|r| r.path == p))
     };
     let run_start = header.run_start_ts.as_deref();
