@@ -1345,11 +1345,16 @@ folding, filters and collapsed rows all live on `keys::App` outside the
 **The screen a run opens on.** `Screen::default` is the Flow, for
 `osi <doc>`, `osi watch` and `enter` on Runs alike. Below
 `keys::SCREENS_MIN_WIDTH` (80 columns) only the Tape is offered:
-`App::fit_screen_to` puts it on display and, when it stands in for the
-Flow, sets `App::tape_in_flows_place`. The Flow comes back once the
-terminal is wide enough, unless `0`-`3` chose a screen meanwhile. The
-event loops call it ahead of each rebuild, so the first frame has the
-right screen.
+`App::fit_screen_to` puts it on display and keeps the screen it stands
+in for in `App::screen_when_wide`: the one chosen with `0`-`3` at 80
+columns or more, or the Flow where none was. That screen shows again
+once the terminal is wide enough. While the Tape stands in, `0`-`3` do
+nothing. The swap closes a full-screen step and resets its scroll, as
+`0`-`3` do. The event loops call it ahead of each rebuild, so the first
+frame has the right screen, and again ahead of each draw: when that
+swaps the screen, the draw waits for the rebuild that follows, so the
+first frame after a resize has the swapped screen, on a finished run
+too.
 
 **`--glance`.** `osi <doc> --glance` and `osi watch <dir> --glance`
 show only the header line (`current: None` in `header_line`, so no
@@ -2757,8 +2762,8 @@ the screen's symbols.
 up, 6 from 30 and 4 below that. The steps inside lanes and the rule
 above the ledger need 40 rows; the phases under the axis and `Spent`
 need 30. Below 100 columns the usual tokens and the deviation share a
-column. Below 80 columns only the Tape is offered, and the Signal
-switches to it.
+column. Below 80 columns only the Tape is offered, and shows in the
+Signal's place (§6.3).
 
 **Not yet shipped** of §2.2: the Biggest Calls pane with its `tab`,
 and the chart's cursor and zoom (`←→`, `+/-`, `n`, `Home`, `End`).
@@ -2958,7 +2963,7 @@ columns inside the pane Files and Calls Out are always one row. A group
 opened by hand stays open, also out of a merged row. An ended run's
 phases aren't merged. A merged row's path is that of its first entry and
 a `+`; it has no reference, and `y` copies nothing from it. Below 80
-columns the Store bounces to the Tape.
+columns the Tape shows in the Store's place.
 
 **Search.** `/` opens a box, and `enter` in it applies the text
 (`App::store_search`): it has to be in a key, a value, a failed step's
@@ -4314,7 +4319,7 @@ neither does any screen about a child whose file osi doesn't find (§5).
 - **A watched run's plan, and a plan osi can't compile (issue #933).** `oscilloscope-core/src/plan.rs` unit-tests `watched_run_inputs`: a run's own string and integer inputs compile a document that requires both, a state with no `input` compiles nothing, and an `-e` entry is laid over the run's own value. `oscilloscope/src/tui.rs`'s `the_status_line_says_why_there_is_no_plan` draws the Flow with `App::plan_notice` set and checks the status line reads the notice while the header row is the same as without it. `oscilloscope/tests/e2e_tui_pty_watch_plan.rs`, on `cof` and on electricity: `osi watch --plan` started while the run has written nothing yet draws the required-input document's later step as waiting on the Tape and on the Flow; bare `osi` attached to a run that `osi <doc> -e … --log` launched does the same; a `--plan` whose required input the run never had shows the notice on the status line, with the header row ending on its clock and nothing about the plan written ahead of the TUI's alternate screen; and one `osi watch` over two runs of a document in one directory shows two loop passes on the Flow, then the second run's four, with a step the document gained between the runs drawn as waiting. `oscilloscope/src/main.rs` unit-tests the switch itself: a run whose plan can't compile followed by one whose plan can clears the notice, a `run_start` read ahead of its run's first state drops the replaced run's tree, and a `state.json` an earlier run left gives way to the watched run's plan.
 - **A finished container's station (issue #934).** `oscilloscope-core/src/rail.rs`'s `a_finished_container_station_reads_its_duration_and_tokens` covers a finished `use`, `dynamic` and `try`, one with no tokens, and a finished `use` whose own steps have left the state, its tokens included.
 - **A resumed run's steps in plan order (issue #936).** `oscilloscope-core/src/render.rs` unit-tests §2.1 rule 8 on a chain with a `finally:` step, ahead of the run's first step and after it, inside a nested container, on a tree container's branches, on the passes of a chain loop and of a tree loop, and on the steps of a `use: inline` child and of a `use: path:` one; that the state pane keeps a waiting saved node; and the rows of a run with no saved node. `oscilloscope/src/tui.rs` covers the `v` overlay of a waiting step, and `oscilloscope-core/src/history.rs` what a resumed run records, that a step it ran only part of is left out, which usual figures it counts toward, and its ETA. `oscilloscope/tests/e2e_tui_pty_resume.rs`, on `cof` and on electricity: a run whose second step failed is run again from its own state under `osi watch --plan`, and the Tape's rows and counts and the Flow's rail show the first step finished and the `finally:` step waiting, last, while the second step runs and while the third does, and the status line names the newest step this run finished or reused, never the waiting one.
-- **The screen a run opens on (issue #956).** `oscilloscope-core/src/screens.rs` pins the default screen. `oscilloscope/src/keys.rs` covers `App::fit_screen_to`: the Tape in the Flow's place below 80 columns, the Flow again once widened, a screen chosen with `0`-`3` meanwhile kept, and `esc` inside a phase of a run opened from Runs. `oscilloscope/tests/e2e_tui_pty_opening_screen.rs` runs `osi doc.yml` on both engines at 120 columns, where no frame has the Tape, and at 70, where none has the Flow until the terminal is widened to 100.
+- **The screen a run opens on (issue #956).** `oscilloscope-core/src/screens.rs` pins the default screen. `oscilloscope/src/keys.rs` covers `App::fit_screen_to`: the Tape below 80 columns, and once widened the screen chosen before with each of `0`-`3`, or the Flow with no key pressed; each of `0`-`3` doing nothing below 80 columns; and the swap closing a full-screen step and its scroll. It covers `esc` inside a phase of a run opened from Runs, too. `oscilloscope/tests/e2e_tui_pty_opening_screen.rs` runs `osi doc.yml` on both engines at 120 columns, where no frame has the Tape, and at 70, where none has the Flow until the terminal is widened to 100. It also lets a run end at 70 columns, under `osi doc.yml` and under `osi watch`: with no key sent, widening to 100 shows the Flow and narrowing back to 70 the Tape.
 
 ---
 

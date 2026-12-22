@@ -263,9 +263,10 @@ record of the whole run, below), Signal (`1`, when the tokens were used
 and by which phase, below), Flow (`2`, the run's phases and what runs
 in them, below) and the Store (`3`, what each step has stored, below).
 A run opens on its Flow, with `osi <doc>`, `osi watch` and `enter` on
-Runs alike. Below 80 columns only the Tape is offered: the run opens on
-it, and shows its Flow once the terminal is wide enough, unless you
-chose a screen with `0`-`3` meanwhile. Selection,
+Runs alike. Below 80 columns only the Tape is offered: it shows in
+place of the screen you chose, or of the Flow, and `0`-`3` do nothing.
+Once the terminal is 80 columns wide or more, that screen shows again.
+Selection,
 follow, folding, filters and collapsed rows live on `keys::App`
 outside the `screen` field, so switching never touches them; each of
 the four screens draws its own self-contained header band, status
@@ -476,8 +477,8 @@ ended, the phase that used the most.
 The chart is 16 rows high in a terminal of 40 rows and up, 6 from 30
 rows and 4 below that. Below 40 rows the steps inside the lanes are
 left out, and below 30 the phases under the chart and `Spent`. Below
-80 columns the Signal isn't offered, bouncing back to the Tape on its
-own if the terminal shrinks below it while the Signal is on screen.
+80 columns the Signal isn't offered: the Tape shows in its place until
+the terminal is wide enough again.
 
 ### Screen 2 (`flow`): the run's phases, and what runs now
 
@@ -713,7 +714,8 @@ text, in any case, in the groups they are in, and `esc` ends the search.
 `y` uses the terminal's own OSC 52 sequence, so it works over SSH; some
 terminals need it allowed in their settings (tmux: `set-clipboard on`).
 
-Below 80 columns the Store isn't offered: osi goes back to the Tape.
+Below 80 columns the Store isn't offered: the Tape shows in its place
+until the terminal is wide enough again.
 
 `design/frames/store--build--187x61.png` shows it.
 
