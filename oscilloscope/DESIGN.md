@@ -2332,6 +2332,23 @@ them; `/` can select one, which then has its row.
 An `http` call's result has the status first, then the request and what
 came back, since the end is what the column cuts.
 
+When the only running call is an agent with a live record
+(`Track::lone_agent`), `Record::lone_agent` has its row and its tool
+calls. `record::add_transcript` reads them from the agent's transcript,
+through the same cache as the Flow (`App::running_transcripts`), and
+leaves out the calls that started earlier than the agent did, since a
+resumed run writes to the file of the run it resumes. Two or more
+finished reads and searches in a row are one `CallRow::Reads`; a failed
+or stopped one keeps its own row. `RecordAgent::latest_calls` gives the
+last eight rows and the text that counts the earlier calls. The phases
+and the agent's row come first, then its calls, whose first rows go
+into that count when the room is short, then the finished steps. When
+the phase is the agent, its turn and context are the phase row's
+result. The open call is the Now row, and `↑↓` reach the agent on its
+row in the record. Between two calls, and when the transcript can't be
+read, Now has the agent itself. A stopped agent is not running, so it
+has its row and no calls.
+
 **A running prompt's own live figures** (issue #675, on top of #674's
 `meta.live`). `model::PromptLive::from_value` parses a streamed
 prompt's own live record -- told apart from the agent tool's
@@ -3014,11 +3031,9 @@ screen today.
 `design/frames/` is a cell-exact golden (`tui::tape_frame_goldens`:
 symbol, fg, bg, bold and dim per cell). `design/fixtures/lanes` is
 replayed to the frames' own moments, `build`, `verify` and `ended`, with
-its ten recorded runs as history. Only the rows of a lone agent's tool
-calls in the `verify` record are left out, with the reason beside the
-call. The starting and failed rules, previews, the usual column and
-the 60-column Tape have no frame and are unit tests on
-`design/fixtures/run` and `run2`. The three states' detail
+its ten recorded runs as history. The starting and failed rules,
+previews, the usual column and the 60-column Tape have no frame and are
+unit tests on `design/fixtures/run` and `run2`. The three states' detail
 panes are built: Engine, Plan, Shape, Usual, ETA and the first step
 before the first event; Outcome, Tokens, Usual, Effects, Decision,
 Largest, the handled failure and the run's summary at the end; the
