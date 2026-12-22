@@ -49,7 +49,7 @@ def test_every_screen_renders_at_every_size(
         for size in SIZES:
             await pilot.resize_terminal(*size)
             await pilot.pause()
-            frames.append((size, capture_frame(pilot.app).split("\n")))
+            frames.append((size, (await capture_frame(pilot)).split("\n")))
         return frames
 
     for (width, height), lines in run_app(scenario):
