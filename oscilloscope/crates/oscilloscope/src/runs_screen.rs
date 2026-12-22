@@ -922,8 +922,7 @@ fn no_runs_lines(scan_enabled: bool, ctx: &DrawCtx) -> Vec<Line<'static>> {
     lines
 }
 
-/// Runs' `?`.
-/// Help of Runs. Its Key has the symbols of what is on the screen, the
+/// Runs' `?`. Its Key has the symbols of what is on the screen, the
 /// blocks or the clock: both don't fit.
 fn draw_runs_help(frame: &mut Frame, clock: bool, ctx: &DrawCtx) {
     let area = frame.area();

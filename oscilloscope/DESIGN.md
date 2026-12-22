@@ -3381,10 +3381,14 @@ moved to the run's own start, then the phases ahead, one after the
 other at their usual times (`PhaseUsual`). A phase that did work in
 fewer than half of the last runs is not drawn; right of the Now line the
 row below names it (`+17s if fix runs (4 of 10)`), as in the ETA. A phase
-from before a resumed run's own start is not drawn. A finished run's last
-phase reaches to the run's end, and a finished run whose files are gone
-is one phase without a name. A phase's name stands on the side of the
-Now line that has room, and nowhere when neither has.
+from before a resumed run's own start is not drawn, nor is a failure. A
+finished run's last phase reaches to the run's end, and a finished run
+whose files are gone is one phase without a name. The Now line has its
+column to itself in every lane and its input: a phase's name stands on
+the side of it that has room, and nowhere when neither has, and a run
+that failed in that column says `✗ failed` right of it. A run whose start
+isn't known is listed without a lane, and `t` opens the clock only with a
+run that has one.
 
 *The axis* (`Axis`, `Window`) goes from the first start to the last ETA,
 with what stands after each run's end (`17:50:22`, `ok`), and a column is
@@ -3396,8 +3400,8 @@ Closer than the whole axis, the screen follows now, which stands at two
 thirds of it, until it is scrolled.
 
 *What gives way* (`fold`) on a smaller terminal: the chart of all runs
-down to four rows, the blank rows between the runs, the rest of that
-chart, a running run's input into one row, the finished runs to their
+down to four rows, which it keeps while the blank rows between the runs
+go, the rest of that chart, a running run's input into one row, the finished runs to their
 head rows, and last whole runs from the end of the list into `+ N more`,
 with the selected one always in view. Every run's input has the same
 scale, a round top (`round_top`) over the highest column of any of them;

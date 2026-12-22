@@ -427,9 +427,9 @@ const CHART_ROWS_MIN: usize = 4;
 /// What fits in `height` rows below the axis' heads, the heading of the
 /// chart of all runs included. The chart gives way first, down to
 /// `CHART_ROWS_MIN`, which it keeps while the blank rows between the runs
-/// go, then the rest of the chart, then a running run's
-/// input into one row, the finished runs to their head rows, and last
-/// whole runs, from the end but for the selected one.
+/// go, then the rest of the chart, then a running run's input into one
+/// row, the finished runs to their head rows, and last whole runs, from
+/// the end but for the selected one.
 pub fn fold(runs: &[LaneRows], selected: usize, height: usize) -> Fold {
     let room = height.saturating_sub(1);
     let whole: Vec<usize> = runs

@@ -218,7 +218,7 @@ Keys: `↑↓`/`j k`/`Home End`/`g G` select a run, `enter` opens it on its
 Flow, read-only like `osi watch <run_dir>`, and `esc` comes back. `x`
 dismisses the selected finished run and `X` all of them; a dismissed run is
 an earlier one from then on. `t` shows the runs on one clock and `t` again
-the blocks. `T` cycles the colour theme, `?` shows Runs' Help. `q` quits at once: the runs go on. A
+the blocks. `T` cycles the colour theme, `?` shows Runs' Help, with the symbols of the blocks or of the clock. `q` quits at once: the runs go on. A
 Ctrl-C quits with exit 130, a forwarded SIGTERM/SIGHUP with 143/129.
 
 ## The runs on one clock
