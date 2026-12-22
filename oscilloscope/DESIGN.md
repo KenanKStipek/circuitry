@@ -4034,7 +4034,11 @@ is selected:
   description, then Status, Type, Tokens and Cached (a running prompt
   has First token, Received and Sent there), Usual, Share, and a tool's
   Command and Exit or the Agent block. The sections come after: Prompt
-  Sent, then Reply or, while it runs, Reply So Far.
+  Sent, then Reply or, while it runs, Reply So Far, each in its own
+  lines (`wrap_each_line`: only a line wider than the pane wraps). A
+  tool whose value is what it printed has Output and no Produced
+  (`produced_value`). Every wrap counts terminal cells, so wide
+  characters aren't cut off.
 - A phase: `tape_phase_detail_lines`. Its description, Status, Time,
   Usual (its usual time, the range over the past runs and `runs N of
   M`), Tokens and Cost. A phase that is one call has that call's pane

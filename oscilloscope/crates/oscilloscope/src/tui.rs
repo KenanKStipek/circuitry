@@ -2699,17 +2699,17 @@ fn tape_status_glyph_word_style(kind: StatusKind, theme: &Theme) -> (char, &'sta
     }
 }
 
-/// A prompt or a reply in a detail pane, whole.
+/// A prompt or a reply in a detail pane, whole, in its own lines.
 fn detail_text_lines(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
-    tape_word_wrap(text, width.saturating_sub(1))
+    wrap_each_line(text.trim_end(), width.saturating_sub(1))
         .into_iter()
         .map(|line| tape_detail_line(vec![Span::styled(line, style)], width))
         .collect()
 }
 
-/// What a tool printed, line by line: only a line wider than the pane
-/// is wrapped.
-fn output_lines(text: &str, width: usize) -> Vec<String> {
+/// `text` line by line: only a line wider than `width` is wrapped, and
+/// it loses its indent.
+fn wrap_each_line(text: &str, width: usize) -> Vec<String> {
     let fits = |line: &str| oscilloscope_core::names::display_width(line) <= width;
     text.lines()
         .map(|line| line.trim_end().replace('\t', "    "))
@@ -2933,7 +2933,7 @@ fn tool_output_sections(
                 width,
             ));
         }
-        for line in output_lines(text, width.saturating_sub(1)) {
+        for line in wrap_each_line(text, width.saturating_sub(1)) {
             lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
         }
     };
@@ -4667,9 +4667,7 @@ fn tape_normal_detail_lines_and_end(
             oscilloscope_core::format::format_tokens(detail.reply_tokens.unwrap_or(0))
         );
         lines.push(detail_section_rule(&title, width, title_bold));
-        for line in tape_word_wrap(reply, width.saturating_sub(1)) {
-            lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-        }
+        lines.extend(detail_text_lines(reply, width, default));
         // A kept row's own Reply, once its full
         // text was too long to keep whole, shows its opening (above)
         // and closing halves with a `⋯` line of its own between them
@@ -4678,9 +4676,7 @@ fn tape_normal_detail_lines_and_end(
         // gap rather than more reply.
         if let Some(closing) = &detail.reply_closing {
             lines.push(tape_detail_line(vec![Span::styled("⋯", muted)], width));
-            for line in tape_word_wrap(closing, width.saturating_sub(1)) {
-                lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-            }
+            lines.extend(detail_text_lines(closing, width, default));
         }
     }
 
@@ -19801,6 +19797,53 @@ mod golden_tests {
         assert_eq!(app.pane, Pane::Tree);
         prompt_pane_after(&screen, &mut app, &[Tab, Tab]);
         assert_eq!(app.pane, Pane::Tree);
+    }
+
+    /// A list, code or JSON reads as it was written.
+    #[test]
+    fn a_prompt_and_its_reply_keep_their_own_lines() {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut screen = prompt_detail_tape_screen(1, 1);
+        let lines = |screen: &oscilloscope_core::screens::TapeScreen, title: &str| {
+            let (now, view) = ("2026-01-01T00:00:05Z", DetailView::Beside);
+            let lines = tape_normal_detail_lines(screen, 24, 20, None, now, false, view, &ctx);
+            let lines = lines.iter().map(|l| l.to_string().trim_end().to_string());
+            let section = lines.skip_while(|l| !l.starts_with(title)).skip(1);
+            section.collect::<Vec<_>>()
+        };
+        let detail = screen.selected_detail.as_mut().unwrap();
+        detail.prompt_sent = Some("Two things:\n\n- the plan\n- the risks\n".to_string());
+        detail.reply =
+            Some("{\n  \"plan\": [\"one\"]\n}\nA line that is wider than the pane.".into());
+        let reply = [
+            "{",
+            "  \"plan\": [\"one\"]",
+            "}",
+            "A line that is wider",
+            "than the pane.",
+        ];
+        let sent = lines(&screen, "── Prompt Sent");
+        assert_eq!(
+            sent[..5],
+            ["Two things:", "", "- the plan", "- the risks", ""]
+        );
+        assert!(sent[5].starts_with("── Reply"), "{sent:#?}");
+        assert_eq!(lines(&screen, "── Reply"), reply);
+        let detail = screen.selected_detail.as_mut().unwrap();
+        let live = oscilloscope_core::model::PromptLiveFigures {
+            streaming: true,
+            text_tail: detail.reply.take(),
+            ..Default::default()
+        };
+        detail.live = Some(Box::new(live));
+        assert_eq!(lines(&screen, "── Reply So Far"), reply);
     }
 
     #[test]
