@@ -321,6 +321,11 @@ fn plain_station(row: &Row, ctx: &Ctx<'_>) -> Station {
     let (mut headline, detail) = match row.kind {
         RowKind::Prompt => prompt_headline_detail(row, ctx),
         RowKind::Tool => tool_headline_detail(row, ctx),
+        RowKind::Use | RowKind::Dynamic | RowKind::TryFinally
+            if edge_style(row.status.kind) == EdgeStyle::Past =>
+        {
+            finished_container_headline_detail(row, ctx)
+        }
         _ => (Headline::Blank, Detail::Blank),
     };
     // Issue #863: a running prompt's own station reads its phase
@@ -356,6 +361,25 @@ fn plain_station(row: &Row, ctx: &Ctx<'_>) -> Station {
         headline,
         detail,
     }
+}
+
+/// A finished `use` or other container's own station (issue #934):
+/// how long it took, and its tokens when it has any, under its name,
+/// the way a finished tool or prompt station reads. When no step under
+/// it in the state has a token, the figure is the one osi kept for the
+/// steps that have left it.
+fn finished_container_headline_detail(row: &Row, ctx: &Ctx<'_>) -> (Headline, Detail) {
+    let headline = row
+        .duration_s
+        .map(Headline::Duration)
+        .unwrap_or(Headline::Blank);
+    let detail = row_tokens(&row.path, ctx.flat, ctx.model)
+        .or_else(|| {
+            Some(ctx.model.kept_tokens_under(&row.path, ctx.flat)).filter(|&total| total > 0)
+        })
+        .map(Detail::Tokens)
+        .unwrap_or(Detail::Blank);
+    (headline, detail)
 }
 
 /// A container's own station once it has no child to show at all
@@ -2747,7 +2771,7 @@ fn build_one_level_child(
         }
         RowKind::Use | RowKind::TryFinally | RowKind::Dynamic => {
             let next = skip_level_subtree(rows, i, depth);
-            let station = if row.has_children {
+            let station = if row.has_children || edge_style(row.status.kind) == EdgeStyle::Past {
                 plain_station(row, ctx)
             } else {
                 container_ahead_station(row, ctx)
@@ -3621,6 +3645,106 @@ mod tests {
             dim: None,
             has_children: false,
         }
+    }
+
+    fn finished_row(path: &str, kind: RowKind, has_children: bool) -> Row {
+        Row {
+            kind,
+            status: crate::model::RowStatus {
+                kind: StatusKind::Done,
+                skip_reason: None,
+                retrying: false,
+            },
+            duration_s: Some(95.0),
+            has_children,
+            ..running_row(path)
+        }
+    }
+
+    /// Issue #934: a finished `use` or other container's station reads
+    /// its own duration under its name, and its subtree's tokens when
+    /// it has any, like a finished tool or prompt station.
+    #[test]
+    fn a_finished_container_station_reads_its_duration_and_tokens() {
+        let flat = flat_from(
+            serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "phase": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z",
+                    "completed_at": "2026-01-01T00:01:35Z", "orchestration": "phase.yml"},
+                    "ask": {"value": "ok", "meta": {"created_at": "2026-01-01T00:00:00Z",
+                        "completed_at": "2026-01-01T00:00:01Z", "tokens_sent": 300, "tokens_received": 50}}},
+                "quiet": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z",
+                    "completed_at": "2026-01-01T00:00:02Z", "flow": "chain"}}
+            }}),
+        );
+        let plan = PlanTree::empty();
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let ctx = Ctx {
+            flat: &flat,
+            plan: &plan,
+            unfolded_rows: &[],
+            header: &header,
+            state: None,
+            model: &model,
+            now: "2026-01-01T00:02:00Z",
+        };
+        for kind in [RowKind::Use, RowKind::Dynamic, RowKind::TryFinally] {
+            let station = super::plain_station(&finished_row("prime.phase", kind, true), &ctx);
+            assert_eq!(station.headline, Headline::Duration(95.0), "{kind:?}");
+            assert_eq!(station.detail, Detail::Tokens(350), "{kind:?}");
+        }
+        let quiet =
+            super::plain_station(&finished_row("prime.quiet", RowKind::Dynamic, true), &ctx);
+        assert_eq!(quiet.headline, Headline::Duration(95.0));
+        assert_eq!(quiet.detail, Detail::Blank);
+
+        // A finished `use` whose own steps have left the state (one
+        // with declared `outputs:`) reads the same, from what osi kept
+        // of them: two prompts under it, and one beside it whose path
+        // only starts with the same text.
+        let ended = |sent: u64, received: u64| {
+            serde_json::json!({"value": "ok", "meta": {
+                "created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:01Z",
+                "error": null, "tokens_sent": sent, "tokens_received": received}})
+        };
+        let mut model = crate::model::RunModel::new();
+        model.observe(
+            &serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "phase": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null},
+                    "ask": ended(300, 50),
+                    "check": ended(20, 5)},
+                "phase_two": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null},
+                    "ask": ended(7, 7)}
+            }}),
+            &plan,
+            crate::model::ProcessState::Running,
+        );
+        let flat = flat_from(
+            serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "phase": {"value": "ok", "meta": {"created_at": "2026-01-01T00:00:00Z",
+                    "completed_at": "2026-01-01T00:01:35Z", "error": null}}
+            }}),
+        );
+        let ctx = Ctx {
+            flat: &flat,
+            model: &model,
+            ..ctx
+        };
+        let rows = vec![
+            Row {
+                depth: 0,
+                kind: RowKind::Root,
+                ..finished_row("prime", RowKind::Root, true)
+            },
+            finished_row("prime.phase", RowKind::Use, false),
+        ];
+        let (items, _) =
+            build_one_level_child(&rows, 1, 1, &ctx, &std::collections::BTreeSet::new());
+        let [LevelItem::Station(station)] = items.as_slice() else {
+            panic!("one station: {items:?}");
+        };
+        assert_eq!(station.headline, Headline::Duration(95.0));
+        assert_eq!(station.detail, Detail::Tokens(375));
     }
 
     /// Issue #703's rule 4: a running, streaming prompt before its

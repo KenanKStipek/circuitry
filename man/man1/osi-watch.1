@@ -19,9 +19,9 @@ Print help and exit
 .TP
 \fB\-\-plan\fR \fI<doc.yml>\fR
 Compiles this document into a plan, the same one a live \fBosi <doc>\fR run of
-it would have from the start \-\- without it, container detection (an
-\fBif\fR/loop vs. a leaf) can briefly fall back to a snapshot it hasn\*(Aqt
-seen yet instead
+it would have from the start, with the watched run\*(Aqs own inputs once a
+state of it is read \-\- without it, container detection (an \fBif\fR/loop vs.
+a leaf) can briefly fall back to a snapshot it hasn\*(Aqt seen yet instead
 .TP
 \fB\-\-config\fR \fI<config.json>\fR
 The config \fB\-\-plan\fR\*(Aqs document should be checked against \-\- the
@@ -31,8 +31,8 @@ document whose plan depends on a config\-defined
 still compiles, just without that merge
 .TP
 \fB\-e\fR \fI<key=value>\fR
-\fB\-e key=value\fR inputs \fB\-\-plan\fR\*(Aqs document needs to compile \-\-
-the same ones the watched run itself was given, if any
+\fB\-e key=value\fR inputs for \fB\-\-plan\fR\*(Aqs document, laid over the
+watched run\*(Aqs own inputs
 .TP
 \fB\-\-log\fR
 Forces the plain\-text stream even on a TTY \-\- the TUI\*(Aqs default

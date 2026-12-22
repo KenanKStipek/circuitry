@@ -2773,6 +2773,25 @@ impl RunModel {
         any.then_some(total)
     }
 
+    /// The tokens, sent and received together, of every step recorded
+    /// under the container at `path` whose own node has since left
+    /// `flat` (issue #934): a `use` with declared `outputs:` keeps no
+    /// step of its own in the state once it ends. A step still in
+    /// `flat` is never counted here, so a caller can add this to
+    /// [`subtree_tokens`] without counting one twice.
+    pub fn kept_tokens_under(&self, path: &str, flat: &BTreeMap<String, NodeMeta>) -> u64 {
+        self.step_intervals
+            .iter()
+            .filter(|iv| {
+                iv.path
+                    .strip_prefix(path)
+                    .is_some_and(|rest| rest.starts_with('.'))
+                    && !flat.contains_key(&iv.path)
+            })
+            .map(|iv| iv.tokens_sent.unwrap_or(0) + iv.tokens_received.unwrap_or(0))
+            .sum()
+    }
+
     /// The last token figures osi ever actually saw for this exact
     /// path (issue #857) -- a row whose own node has since
     /// left the state (a `use` child that declared `outputs:`)

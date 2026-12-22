@@ -431,6 +431,23 @@ fn shared_run_chrome_status_spans(
     }
 }
 
+/// A run osi couldn't compile a plan for says so on the status line
+/// of every screen (issue #933, DESIGN.md §6.3h), in place of
+/// whatever that line would otherwise read.
+fn draw_plan_notice_status_line(frame: &mut Frame, area: Rect, notice: &str, ctx: &DrawCtx) {
+    let text = oscilloscope_core::names::truncate_display_width(
+        &format!(" ▸ {notice}"),
+        area.width as usize,
+    );
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            text,
+            Style::default().fg(ctx.theme.warning),
+        ))),
+        area,
+    );
+}
+
 /// The status line (§3.2): the newest finished row, with its tokens
 /// and age -- never key instructions, which belong to the key bar.
 /// Unchanged by `follow`: issue #678's own golden frames select a
@@ -446,10 +463,15 @@ fn draw_tape_status_line(
     narrow: bool,
     dialog_open: bool,
     now_out_of_view: bool,
+    plan_notice: Option<&str>,
     ctx: &DrawCtx,
     now: &str,
 ) {
     use oscilloscope_core::screens::TapeItem;
+    if let Some(notice) = plan_notice {
+        draw_plan_notice_status_line(frame, area, notice, ctx);
+        return;
+    }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
@@ -1180,6 +1202,22 @@ mod truncate_flow_spans_tests {
         let text = text_of(&out);
         assert_eq!(text.chars().count(), rail::STATION_WIDTH);
         assert!(text.ends_with('…'), "{text:?}");
+    }
+
+    /// Issue #934: a command of two-cell characters is cut by the
+    /// cells it takes, not by how many characters it has.
+    #[test]
+    fn a_wide_character_command_is_cut_to_the_stations_cells() {
+        let command = |text: &str| vec![(text.to_string(), Style::default())];
+        // Ten characters, seventeen cells.
+        let out = truncate_flow_spans(command("ls 日本語日本語日"), rail::STATION_WIDTH);
+        assert_eq!(text_of(&out), "ls 日本語…");
+        // The fourth wide character would end one cell past the cut.
+        let out = truncate_flow_spans(command("l 日本語日本語日"), rail::STATION_WIDTH);
+        assert_eq!(text_of(&out), "l 日本語…");
+        // Exactly ten cells fits whole.
+        let fits = command("日本語日本");
+        assert_eq!(truncate_flow_spans(fits.clone(), rail::STATION_WIDTH), fits);
     }
 }
 
@@ -9281,6 +9319,7 @@ fn draw_tape(
             full_area.width < 80,
             app.dialog != Dialog::None,
             app.tape_now_out_of_view,
+            app.plan_notice.as_deref(),
             ctx,
             now,
         );
@@ -9343,6 +9382,7 @@ fn draw_tape(
         full_area.width < 80,
         app.dialog != Dialog::None,
         app.tape_now_out_of_view,
+        app.plan_notice.as_deref(),
         ctx,
         now,
     );
@@ -9399,7 +9439,15 @@ fn draw_signal(
         ])
         .split(full_area);
     draw_tape_header_band(frame, sections[0], header, "SIGNAL", now, icon_frame, ctx);
-    draw_signal_status_line(frame, sections[2], screen, header, ctx, now);
+    draw_signal_status_line(
+        frame,
+        sections[2],
+        screen,
+        header,
+        app.plan_notice.as_deref(),
+        ctx,
+        now,
+    );
     let key_bar_items = if app.tape_fullscreen_step {
         fullscreen_step_key_bar_items(full_area.width >= 80)
     } else {
@@ -9495,9 +9543,14 @@ fn draw_signal_status_line(
     area: Rect,
     screen: &oscilloscope_core::screens::SignalScreen,
     header: &oscilloscope_core::render::Header,
+    plan_notice: Option<&str>,
     ctx: &DrawCtx,
     now: &str,
 ) {
+    if let Some(notice) = plan_notice {
+        draw_plan_notice_status_line(frame, area, notice, ctx);
+        return;
+    }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
@@ -14791,9 +14844,14 @@ fn draw_store_status_line(
     area: Rect,
     screen: &oscilloscope_core::store::StoreScreen,
     header: &oscilloscope_core::render::Header,
+    plan_notice: Option<&str>,
     ctx: &DrawCtx,
     now: &str,
 ) {
+    if let Some(notice) = plan_notice {
+        draw_plan_notice_status_line(frame, area, notice, ctx);
+        return;
+    }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
@@ -15605,7 +15663,15 @@ fn draw_store(
         ])
         .split(full_area);
     draw_tape_header_band(frame, sections[0], header, "STORE", now, icon_frame, ctx);
-    draw_store_status_line(frame, sections[2], screen, header, ctx, now);
+    draw_store_status_line(
+        frame,
+        sections[2],
+        screen,
+        header,
+        app.plan_notice.as_deref(),
+        ctx,
+        now,
+    );
     let key_bar_items = if app.tape_fullscreen_step {
         fullscreen_step_key_bar_items(full_area.width >= 80)
     } else {
@@ -17152,8 +17218,9 @@ fn flow_detail_spans(
     }
 }
 
-/// One station's own three lines (DESIGN.md §2.3's ten-cell station)
-/// -- returns the headline's and detail's own trailing style, so a
+/// One station's own three lines, `width` cells wide (DESIGN.md
+/// §2.3's ten-cell station, wider on a level with room for every
+/// whole name, §6.3g) -- returns the headline's and detail's own trailing style, so a
 /// plain connector right after this station can extend it across its
 /// own blank gap on those two rows (name row connectors draw real
 /// dashes instead, never blank).
@@ -17166,6 +17233,7 @@ fn flow_paint_station(
     x: usize,
     y0: u16,
     station: &Station,
+    width: usize,
     unit: u64,
     ctx: &DrawCtx,
 ) -> (Style, Style) {
@@ -17186,7 +17254,7 @@ fn flow_paint_station(
         };
         (tape_glyph(station.row_kind, station.status), style)
     };
-    let name = truncate_label(&station.name, rail::STATION_WIDTH.saturating_sub(2));
+    let name = flow_station_name(&station.name, width.saturating_sub(2));
     flow_paint_row(
         buf,
         area,
@@ -17195,7 +17263,7 @@ fn flow_paint_station(
         x,
         y0,
         &[(format!("{glyph} {name}"), glyph_style)],
-        rail::STATION_WIDTH,
+        width,
     );
     let headline_last = flow_paint_row(
         buf,
@@ -17206,9 +17274,9 @@ fn flow_paint_station(
         y0 + 1,
         &truncate_flow_spans(
             flow_headline_spans(&station.headline, station.status, ctx),
-            rail::STATION_WIDTH,
+            width,
         ),
-        rail::STATION_WIDTH,
+        width,
     );
     let detail_last = flow_paint_row(
         buf,
@@ -17219,41 +17287,57 @@ fn flow_paint_station(
         y0 + 2,
         &truncate_flow_spans(
             flow_detail_spans(&station.detail, station.status, unit, ctx),
-            rail::STATION_WIDTH,
+            width,
         ),
-        rail::STATION_WIDTH,
+        width,
     );
     (headline_last, detail_last)
 }
 
-/// Cuts `spans`' own combined text to `max_chars`, the same
-/// character-safe, ellipsis-at-the-end truncation a station's own
-/// name already gets (`truncate_label`) -- a headline or detail row
+/// A Flow station's own name, cut to `max` cells with `⋯` only when
+/// it doesn't fit whole (issue #934).
+fn flow_station_name(name: &str, max: usize) -> String {
+    oscilloscope_core::names::truncate_display_width(name, max)
+}
+
+/// Cuts `spans`' own combined text to `max_cells` display cells, with
+/// `…` at the end once it doesn't fit whole -- a headline or detail row
 /// (`tool · <cmd>`, a queued command, a `use` path) otherwise spills
-/// past the station's own ten cells into whatever draws next, and on
-/// a fork's last lane nothing draws there to cover it back up.
-fn truncate_flow_spans(spans: Vec<(String, Style)>, max_chars: usize) -> Vec<(String, Style)> {
-    let total: usize = spans.iter().map(|(text, _)| text.chars().count()).sum();
-    if total <= max_chars {
+/// past the station's own width into whatever draws next, and on
+/// a fork's last lane nothing draws there to cover it back up. A wide
+/// character counts two cells, and one that would straddle the cut is
+/// left out.
+fn truncate_flow_spans(spans: Vec<(String, Style)>, max_cells: usize) -> Vec<(String, Style)> {
+    use oscilloscope_core::names::display_width;
+    let total: usize = spans.iter().map(|(text, _)| display_width(text)).sum();
+    if total <= max_cells {
         return spans;
     }
-    if max_chars == 0 {
+    if max_cells == 0 {
         return vec![(String::new(), Style::default())];
     }
-    let mut budget = max_chars.saturating_sub(1);
+    let mut budget = max_cells - 1;
     let mut out = Vec::new();
     for (text, style) in spans {
-        if budget == 0 {
-            break;
-        }
-        let count = text.chars().count();
-        if count <= budget {
-            budget -= count;
+        let cells = display_width(&text);
+        if cells <= budget {
+            budget -= cells;
             out.push((text, style));
-        } else {
-            out.push((text.chars().take(budget).collect(), style));
-            budget = 0;
+            continue;
         }
+        let mut cut = String::new();
+        for ch in text.chars() {
+            let width = display_width(ch.encode_utf8(&mut [0u8; 4]));
+            if width > budget {
+                break;
+            }
+            budget -= width;
+            cut.push(ch);
+        }
+        if !cut.is_empty() {
+            out.push((cut, style));
+        }
+        break;
     }
     out.push(("…".to_string(), Style::default()));
     out
@@ -17339,6 +17423,7 @@ fn flow_paint_sequence(
                     cursor,
                     y0,
                     station,
+                    rail::STATION_WIDTH,
                     unit,
                     ctx,
                 );
@@ -17784,9 +17869,14 @@ fn draw_flow_status_line(
     area: Rect,
     screen: &oscilloscope_core::screens::FlowScreen,
     header: &oscilloscope_core::render::Header,
+    plan_notice: Option<&str>,
     ctx: &DrawCtx,
     now: &str,
 ) {
+    if let Some(notice) = plan_notice {
+        draw_plan_notice_status_line(frame, area, notice, ctx);
+        return;
+    }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
@@ -18495,19 +18585,78 @@ fn flow_paint_band(
     (tail_x + 5, faint, faint)
 }
 
-fn flow_level_item_width(item: &LevelItem, app: &App, area_width: u16) -> usize {
+/// A level station's own width with its whole name showing (issue
+/// #934): the glyph, a space, the name and one blank cell next to
+/// the connector, never narrower than `rail::STATION_WIDTH`.
+fn flow_level_station_full_width(station: &Station) -> usize {
+    (oscilloscope_core::names::display_width(&station.name) + 3).max(rail::STATION_WIDTH)
+}
+
+/// The widest any one station on this level may be (issue #934):
+/// every station shows its whole name when the level's whole row
+/// fits the Flow pane that way; otherwise the longest names are cut,
+/// each to the same width, until it does, and never below
+/// `rail::STATION_WIDTH`.
+fn flow_level_station_cap(items: &[LevelItem], app: &App, area_width: u16) -> usize {
+    // The Flow pane spans the whole frame, inside its own border.
+    let room = (area_width as usize).saturating_sub(2);
+    let full_widths: Vec<usize> = items
+        .iter()
+        .filter_map(|item| match item {
+            LevelItem::Station(station) => Some(flow_level_station_full_width(station)),
+            _ => None,
+        })
+        .collect();
+    let widest = full_widths
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(rail::STATION_WIDTH);
+    let narrowest_total = flow_level_layout_capped(items, app, area_width, rail::STATION_WIDTH)
+        .last()
+        .map(|&(_, e)| e)
+        .unwrap_or(0);
+    let total_at = |cap: usize| {
+        narrowest_total
+            + full_widths
+                .iter()
+                .map(|&full| full.min(cap) - rail::STATION_WIDTH)
+                .sum::<usize>()
+    };
+    (rail::STATION_WIDTH..=widest)
+        .rev()
+        .find(|&cap| total_at(cap) <= room)
+        .unwrap_or(rail::STATION_WIDTH)
+}
+
+fn flow_level_item_width(
+    item: &LevelItem,
+    app: &App,
+    area_width: u16,
+    station_cap: usize,
+) -> usize {
     match item {
-        LevelItem::Station(_) => rail::STATION_WIDTH,
+        LevelItem::Station(station) => flow_level_station_full_width(station).min(station_cap),
         LevelItem::Fork(fork) => flow_fork_width(fork, app, area_width),
         LevelItem::Band(band) => flow_band_width(band, app, area_width),
     }
 }
 
 fn flow_level_layout(items: &[LevelItem], app: &App, area_width: u16) -> Vec<(usize, usize)> {
+    let station_cap = flow_level_station_cap(items, app, area_width);
+    flow_level_layout_capped(items, app, area_width, station_cap)
+}
+
+fn flow_level_layout_capped(
+    items: &[LevelItem],
+    app: &App,
+    area_width: u16,
+    station_cap: usize,
+) -> Vec<(usize, usize)> {
     let mut out = Vec::with_capacity(items.len());
     let mut x = 0usize;
     for (i, item) in items.iter().enumerate() {
-        let w = flow_level_item_width(item, app, area_width);
+        let w = flow_level_item_width(item, app, area_width, station_cap);
         out.push((x, x + w));
         x += w;
         let is_station = matches!(item, LevelItem::Station(_));
@@ -18544,11 +18693,13 @@ fn flow_paint_level_sequence(
     ctx: &DrawCtx,
 ) -> (usize, Style, Style) {
     let mut cursor = x;
+    let layout = flow_level_layout(items, app, area_width);
     let neutral = Style::default().fg(ctx.theme.text);
     let mut last_styles = (neutral, neutral);
     for (i, item) in items.iter().enumerate() {
         match item {
             LevelItem::Station(station) => {
+                let width = layout[i].1 - layout[i].0;
                 let (h_last, d_last) = flow_paint_station(
                     buf,
                     area,
@@ -18557,11 +18708,12 @@ fn flow_paint_level_sequence(
                     cursor,
                     y0,
                     station,
+                    width,
                     unit,
                     ctx,
                 );
                 last_styles = (h_last, d_last);
-                cursor += rail::STATION_WIDTH;
+                cursor += width;
                 if let Some(LevelItem::Station(_)) = items.get(i + 1) {
                     let style = Style::default().fg(ctx.theme.border);
                     flow_put(
@@ -19908,6 +20060,174 @@ mod flow_layout_tests {
         let visible = flow_lane_window(&fork, &app);
         assert_eq!(visible.len(), 3, "{visible:?}");
     }
+
+    /// The run level of issue #934: `Start`, eleven finished steps
+    /// with names of up to 13 characters, and `End`.
+    fn eleven_step_run_level() -> Vec<LevelItem> {
+        let edge = |name: &str| {
+            LevelItem::Station(Station {
+                path: name.to_string(),
+                selectable: false,
+                is_edge: true,
+                row_kind: RowKind::Unknown,
+                status: StatusKind::Done,
+                name: name.to_string(),
+                headline: Headline::Text("12:00:00".to_string()),
+                detail: Detail::Engine("cof 0.1.0".to_string()),
+            })
+        };
+        let names = [
+            "checkout_repo",
+            "install_deps",
+            "build_all",
+            "unit_tests",
+            "lint",
+            "package",
+            "sign_release",
+            "upload",
+            "announce",
+            "tidy_up",
+            "report",
+        ];
+        std::iter::once(edge("Start"))
+            .chain(names.iter().map(|name| {
+                LevelItem::Station(Station {
+                    path: format!("prime.{name}"),
+                    selectable: true,
+                    is_edge: false,
+                    row_kind: RowKind::Use,
+                    status: StatusKind::Done,
+                    name: name.to_string(),
+                    headline: Headline::Duration(95.0),
+                    detail: Detail::Tokens(1200),
+                })
+            }))
+            .chain(std::iter::once(edge("End")))
+            .collect()
+    }
+
+    /// The level's three station rows as drawn at `width` columns,
+    /// with the column each station starts at.
+    fn paint_level(items: &[LevelItem], width: u16) -> (Vec<String>, Vec<usize>) {
+        let theme = Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let app = App::new(false);
+        let visible = width as usize - 2;
+        let total = flow_level_total_width(items, &app, width);
+        let area = Rect::new(0, 0, total.max(visible) as u16, 3);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        flow_paint_level_sequence(
+            &mut buf,
+            area,
+            0,
+            area.width as usize,
+            items,
+            0,
+            0,
+            &app,
+            width,
+            50,
+            &ctx,
+        );
+        let rows = (0..3)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect();
+        let starts = flow_level_layout(items, &app, width)
+            .iter()
+            .map(|&(x, _)| x)
+            .collect();
+        (rows, starts)
+    }
+
+    /// Issue #934: with room for every station, each one shows its
+    /// whole name, and its second and third rows start under its glyph.
+    #[test]
+    fn a_level_with_room_for_every_station_shows_each_whole_name() {
+        let items = eleven_step_run_level();
+        let (rows, starts) = paint_level(&items, 220);
+        assert!(
+            *starts.last().unwrap() + rail::STATION_WIDTH <= 218,
+            "the whole row fits: {starts:?}"
+        );
+        for (item, &x) in items.iter().zip(&starts) {
+            let LevelItem::Station(station) = item else {
+                unreachable!()
+            };
+            let name: String = rows[0].chars().skip(x + 2).collect();
+            assert!(
+                name.starts_with(&format!("{} ", station.name)),
+                "{:?} at {x}: {name:?}",
+                station.name
+            );
+            if !station.is_edge {
+                let headline: String = rows[1].chars().skip(x).collect();
+                assert!(headline.starts_with("1m35s"), "{headline:?}");
+                let detail: String = rows[2].chars().skip(x).collect();
+                assert!(detail.starts_with("1.2 kt"), "{detail:?}");
+            }
+        }
+        assert!(
+            !rows[0].contains('…') && !rows[0].contains('⋯'),
+            "{}",
+            rows[0]
+        );
+    }
+
+    /// Issue #934: short of room, the longest names are cut with `⋯`
+    /// to one shared width, only as far as the row needs, and a name
+    /// that already fits that width stays whole.
+    #[test]
+    fn a_level_short_of_room_cuts_only_its_longest_names() {
+        let items = eleven_step_run_level();
+        let (rows, _) = paint_level(&items, 176);
+        assert!(rows[0].contains("✓ checkout⋯──"), "{}", rows[0]);
+        assert!(rows[0].contains("✓ unit_tes⋯──"), "{}", rows[0]);
+        assert!(rows[0].contains("✓ build_all──"), "{}", rows[0]);
+        assert!(rows[0].contains("✓ announce ──"), "{}", rows[0]);
+        assert!(!rows[0].contains('…'), "{}", rows[0]);
+
+        // At 160 columns the eleven steps, `Start` and `End` don't fit
+        // even at ten cells each: every station keeps its ten cells.
+        let (rows, starts) = paint_level(&items, 160);
+        let widths: Vec<usize> = starts.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(
+            widths
+                .iter()
+                .all(|&w| w == rail::STATION_WIDTH + rail::NORMAL_CONNECTOR),
+            "{widths:?}"
+        );
+        assert!(rows[0].contains("✓ checkou⋯──"), "{}", rows[0]);
+        assert!(rows[0].contains("✓ lint "), "{}", rows[0]);
+    }
+
+    /// Issue #934: a command of two-cell characters, on a station's
+    /// third row, stops inside the station.
+    #[test]
+    fn a_wide_character_command_stays_inside_its_station() {
+        let mut items = eleven_step_run_level();
+        let LevelItem::Station(station) = &mut items[1] else {
+            panic!("a station");
+        };
+        station.detail = Detail::Command("日本語日本語日本語日本語".to_string());
+        let (rows, starts) = paint_level(&items, 160);
+        let cells: Vec<char> = rows[2].chars().collect();
+        let own: String = cells[starts[1]..starts[1] + rail::STATION_WIDTH]
+            .iter()
+            .collect();
+        assert!(own.contains('日') && own.contains('…'), "{own:?}");
+        let gap = &cells[starts[1] + rail::STATION_WIDTH..starts[2]];
+        assert!(gap.iter().all(|&c| c == ' '), "{}", rows[2]);
+    }
 }
 
 /// A continuation row under a fork whose own lanes are narrower
@@ -20612,7 +20932,15 @@ fn draw_flow(
         ])
         .split(full_area);
     draw_tape_header_band(frame, sections[0], header, "FLOW", now, icon_frame, ctx);
-    draw_flow_status_line(frame, sections[2], screen, header, ctx, now);
+    draw_flow_status_line(
+        frame,
+        sections[2],
+        screen,
+        header,
+        app.plan_notice.as_deref(),
+        ctx,
+        now,
+    );
     let key_bar_items = if app.tape_fullscreen_step {
         fullscreen_step_key_bar_items(full_area.width >= 80)
     } else {
@@ -30544,6 +30872,73 @@ mod tape_frame_goldens {
             &mut app,
             &[],
         );
+    }
+
+    /// Issue #933: a run osi couldn't compile a plan for says so on
+    /// the status line, in place of what it would otherwise read,
+    /// and leaves the header row as it is.
+    #[test]
+    fn the_status_line_says_why_there_is_no_plan() {
+        let (rendered, flow_screen, now) = build_levels_flow_screen(
+            "nested",
+            17.5,
+            "prime.rounds.iter_1.round.items.iter_1.check",
+            "prime.rounds.iter_1.round.items.iter_1",
+        );
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let draw_rows = |notice: Option<&str>| {
+            let mut app = App::new(false);
+            app.follow = true;
+            app.screen = oscilloscope_core::screens::Screen::Flow;
+            app.plan_notice = notice.map(str::to_string);
+            let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+            terminal
+                .draw(|f| {
+                    draw(
+                        f,
+                        &rendered,
+                        None,
+                        &[],
+                        &mut app,
+                        None,
+                        &ctx,
+                        0,
+                        &now,
+                        None,
+                        None,
+                        Some(&flow_screen),
+                        None,
+                        None,
+                    )
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            (0..30u16)
+                .map(|y| {
+                    (0..120u16)
+                        .map(|x| buffer[(x, y)].symbol().to_string())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let plain = draw_rows(None);
+        let with_notice = draw_rows(Some(
+            "couldn't compile a plan (required input 'name' missing); running from observations only",
+        ));
+        assert!(
+            with_notice[28].starts_with(" ▸ couldn't compile a plan (required input 'name'"),
+            "{:?}",
+            with_notice[28]
+        );
+        assert_eq!(with_notice[0], plain[0]);
+        assert_ne!(with_notice[28], plain[28]);
     }
 
     #[test]
