@@ -6583,6 +6583,22 @@ fn draw_all_tile_panel(
     }
 }
 
+fn all_tape_tile_title(screen: &oscilloscope_core::screens::TapeScreen) -> String {
+    use oscilloscope_core::screens::TapeHead;
+    // Nothing is ahead of a run that has ended.
+    let counts = match (&screen.head, screen.ahead) {
+        (TapeHead::Starting | TapeHead::Normal, ahead) => {
+            format!("{} Running · {ahead} Ahead · ", screen.running)
+        }
+        (_, 0) => String::new(),
+        (_, not_reached) => format!("{not_reached} not reached · "),
+    };
+    format!(
+        "Tape · {} Done · {counts}▰ = {} t",
+        screen.done, screen.unit
+    )
+}
+
 /// A Tape tile's own content: Run Started (time and engine, not the
 /// document -- already in the band above), the finished rows (the
 /// oldest folding into `… n earlier`), the Now band, the running
@@ -6606,10 +6622,7 @@ fn draw_all_tape_tile(
     } else {
         ctx.theme.border
     };
-    let title = format!(
-        "Tape · {} Done · {} Running · {} Ahead · ▰ = {} t",
-        screen.done, screen.running, screen.ahead, screen.unit
-    );
+    let title = all_tape_tile_title(screen);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_set(ratatui::symbols::border::ROUNDED)
@@ -24340,6 +24353,21 @@ mod tape_frame_goldens {
             "expected gate › reply's own +47% deviation next to its finished row, the same \
              figure the single-run Tape's `t` view reads for it:\n{text}"
         );
+
+        assert!(all_tape_tile_title(tape).contains(" Ahead · "));
+        let mut ended = tape.clone();
+        ended.head = oscilloscope_core::screens::TapeHead::Ended {
+            ok: true,
+            duration_s: 5.1,
+            handled_failure: None,
+        };
+        (ended.done, ended.ahead, ended.unit) = (13, 2, 50);
+        assert_eq!(
+            all_tape_tile_title(&ended),
+            "Tape · 13 Done · 2 not reached · ▰ = 50 t"
+        );
+        ended.ahead = 0;
+        assert_eq!(all_tape_tile_title(&ended), "Tape · 13 Done · ▰ = 50 t");
     }
 
     /// `N/M Effects`, the same frame-counts-one-more-than-real cause
@@ -26578,7 +26606,7 @@ mod tape_frame_goldens {
             on.contains(&"› Write one sentence about cats.".to_string()),
             "{on:#?}"
         );
-        assert_eq!(on.len(), 3, "{on:#?}");
+        assert_eq!(on.len(), 4, "{on:#?}");
     }
 
     #[test]

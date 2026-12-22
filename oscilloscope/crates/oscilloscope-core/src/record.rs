@@ -454,13 +454,16 @@ fn row_steps(
         };
         let is_http = crate::screens::is_http_tool_row(row, node, ctx.plan);
         if call.is_failure() {
-            let http = crate::screens::tape_http_call_status_prefix(row, node, ctx.plan);
             let (exit, said) = failure(node);
-            (call.exit, call.result) = (exit, format!("{http}{said}"));
+            let said = match is_http {
+                true => http_result(row, node, Some(said), ctx),
+                false => said,
+            };
+            (call.exit, call.result) = (exit, said);
         } else if is_http {
-            let kept = ctx.model.kept_row_text(&row.path);
-            call.result =
-                crate::screens::http_call_text(row, node, ctx.plan, kept).unwrap_or_default();
+            let reply = node.filter(|n| !live && !n.value.is_null());
+            let reply = reply.map(|n| crate::summary::json_value_summary(n.value, 200));
+            call.result = http_result(row, node, reply, ctx);
         } else if live {
             call.result = joined(doing);
         } else {
@@ -571,6 +574,21 @@ fn failure(node: Option<&NodeMeta>) -> (Option<String>, String) {
         .and_then(|code| error.split_once(&format!("(exit {code}):")))
         .map_or(error, |(_, said)| said);
     (code.map(|code| format!("exit {code}")), first_line(said))
+}
+
+/// `404 · GET host/path · Not Found`: the status first, since the end
+/// is what the column cuts.
+fn http_result(
+    row: &Row,
+    node: Option<&NodeMeta>,
+    said: Option<String>,
+    ctx: &TrackCtx<'_>,
+) -> String {
+    let status = node.and_then(|n| n.meta.get("status_code")?.as_i64());
+    let kept = || Some(ctx.model.kept_row_text(&row.path)?.row_tail.clone());
+    let call = crate::screens::tool_http_call(&row.path, node, ctx.plan).or_else(kept);
+    let parts = [status.map(|s| s.to_string()), call, said];
+    joined(parts.into_iter().flatten().filter(|part| !part.is_empty()))
 }
 
 fn result_of(

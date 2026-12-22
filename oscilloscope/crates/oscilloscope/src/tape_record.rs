@@ -181,7 +181,15 @@ pub(crate) fn lines(
     below.extend(rows.ahead(record));
 
     let room = list.saturating_sub(below.len());
-    let mut step_room = room.saturating_sub(record.phases.len());
+    let phase_rows = record.phases.iter().map(|phase| {
+        let own = phase
+            .own_call
+            .as_ref()
+            .filter(|c| !now_paths.contains(&c.path));
+        own.map_or(1, row_height)
+    });
+    let phase_rows = phase_rows.sum::<usize>();
+    let mut step_room = room.saturating_sub(phase_rows);
     let above = loop {
         let shown =
             record::hand_out_rows(&record.phases, &app.tape_opened, rows.selected, step_room);
@@ -192,7 +200,7 @@ pub(crate) fn lines(
         };
         let all_steps = || (0..record.phases.len()).flat_map(steps);
         let handed = |s: &&RecordStep| !app.tape_opened.iter().any(|p| is_under(p, &s.path));
-        let taken = record.phases.len() + all_steps().map(row_height).sum::<usize>();
+        let taken = phase_rows + all_steps().map(row_height).sum::<usize>();
         if taken > room && step_room > 0 && all_steps().any(|s| handed(&s)) {
             step_room -= 1;
             continue;
@@ -209,6 +217,11 @@ pub(crate) fn lines(
                 (!runs_below).then(|| phase.path.clone()),
                 rows.phase_row(phase, &shown[p], !runs_below),
             ));
+            let own = phase.own_call.as_ref().filter(|_| !runs_below);
+            above.extend(
+                own.and_then(|c| c.preview.as_ref())
+                    .map(|p| (None, rows.preview(p, 2))),
+            );
             for step in steps(p) {
                 let listed = above
                     .iter()
@@ -432,8 +445,12 @@ impl Rows<'_> {
                 cells.put(x, text, self.muted());
             }
         }
-        // History has a phase's usual time, not its usual tokens.
-        let deviation = (phase.time_s.filter(|_| !live)).and_then(|s| percent(s, phase.usual_s?));
+        // History has a phase's usual time, and its usual tokens only
+        // when the phase is one call.
+        let by_time = (phase.time_s.filter(|_| !live)).and_then(|s| percent(s, phase.usual_s?));
+        let deviation = (phase.own_call.as_ref())
+            .and_then(token_deviation)
+            .or(by_time);
         let figures = (phase.time_s, phase.tokens, phase.cost);
         self.figures(&mut cells, figures, deviation, [self.text(); 3]);
         if let Some(x) = self.columns.result {
@@ -511,7 +528,7 @@ impl Rows<'_> {
             most(step.tokens.is_some_and(|n| n > 0 && n >= self.most.tokens)),
             most(step.cost.usd.is_some_and(|usd| usd >= self.most.usd)),
         ];
-        let deviation = (step.tokens).and_then(|n| percent(n as f64, step.usual_tokens? as f64));
+        let deviation = token_deviation(step);
         let figures = (step.time_s, step.tokens, step.cost);
         self.figures(&mut cells, figures, deviation, styles);
         if let Some(x) = self.columns.result {
@@ -637,6 +654,10 @@ fn usual_time(secs: f64) -> String {
     } else {
         format!("~{text}")
     }
+}
+
+fn token_deviation(step: &RecordStep) -> Option<f64> {
+    percent(step.tokens? as f64, step.usual_tokens? as f64)
 }
 
 fn percent(value: f64, usual: f64) -> Option<f64> {

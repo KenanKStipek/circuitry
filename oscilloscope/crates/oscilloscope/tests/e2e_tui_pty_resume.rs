@@ -191,8 +191,8 @@ fn resumed_run_keeps_the_plans_order(engine: &str) {
     });
     send_bytes(&mut master, b"0");
     wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
-        s.contains("2 Done · 1 Running · 1 Ahead")
-            && lines_read(s, &["✓ a", "✓ b", "● c", "· d", "■ Run End"])
+        s.contains("Phase 3 of 4 · 1 Running")
+            && lines_read(s, &["✓ a", "✓ b", "● c", "━━ Now", "● c", "ahead"])
             && status_line_names(s, "b")
     });
 

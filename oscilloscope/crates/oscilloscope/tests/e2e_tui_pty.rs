@@ -3741,7 +3741,7 @@ fn phase_rows_that_dont_fit_scroll_and_the_now_rows_stay() {
     send_bytes(&mut master, b"g");
     wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
         screen.contains("\u{2713} step0 ")
-            && !screen.contains("\u{2713} step29 ")
+            && !screen.contains("\u{2713} step28 ")
             && screen.contains("\u{2501}\u{2501} Now")
             && screen.contains("\u{25cf} slow")
     });

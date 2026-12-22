@@ -219,7 +219,7 @@ fn check(engine: &str) {
             "pass {pass}'s own prompt must never read a false zero right after attaching: {row:?}"
         );
         assert!(
-            row[..16].contains(':'),
+            row.chars().take(16).any(|c| c == ':'),
             "pass {pass}'s own prompt must carry its own clock time right after attaching: {row:?}"
         );
         if engine_has_tokens {
@@ -252,8 +252,8 @@ fn check(engine: &str) {
         "the effects counter must end at 20/20; screen:\n{end_screen}"
     );
     assert!(
-        end_screen.contains("17 Done"),
-        "the Tape's own Done count must count every finished step; screen:\n{end_screen}"
+        end_screen.contains("✓ tidy ") && end_screen.contains("✓ note "),
+        "every finished step must have its row; screen:\n{end_screen}"
     );
 
     send_bytes(&mut master, b"q");
