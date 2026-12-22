@@ -584,7 +584,14 @@ impl<'a> Builder<'a> {
     /// Whether an entry inside a failed container has the failure that
     /// ended it. A handled one ends nothing.
     fn failed_inside(step: &Step<'a>, children: &[Entry]) -> bool {
-        let ended_it = |s: &Step<'a>| s.row.status.kind == StatusKind::Failed;
+        // A pass has no node: its row's status is worked out from the
+        // leaves under it, whatever handled their failures.
+        fn ended_it(s: &Step<'_>) -> bool {
+            match s.row.kind {
+                RowKind::Pass => s.steps.iter().any(ended_it),
+                _ => s.row.status.kind == StatusKind::Failed,
+            }
+        }
         step.steps.iter().any(ended_it) && children.iter().any(|c| c.sum().failed > 0)
     }
 
@@ -1701,6 +1708,87 @@ mod tests {
         assert!(
             row.starts_with("❯✗ again | 5 B | no such key: size · ✗ 1 failed · 1 value"),
             "{row}"
+        );
+    }
+
+    const DIVISION: &str = "CEL evaluation failed for '10 / state.input.z > 0': division by zero";
+
+    /// A loop `again` that failed with `error` in its first pass,
+    /// which holds `step` as `name`.
+    fn failed_loop(body: &str, error: &str, name: &str, step: Value) -> DataStoreScreen {
+        let doc = format!(
+            "name: d\neffects:\n  - type: loop\n    name: again\n    max_passes: 2\n    while: {{mode: cel, expr: 'state.iter.index < 5'}}\n    body:\n      - {{type: prompt, name: say, template: hi}}\n{body}"
+        );
+        let state = json!({"prime": {
+            "value": false,
+            "meta": failed(&format!("prime.again: {error}")),
+            "again": {
+                "value": {"iterations": 0, "termination": {"reason": "error"}},
+                "meta": failed(error),
+                "iter_0": {"say": {"value": "hello", "meta": done()}, name: step},
+            },
+        }});
+        let opened = [
+            ("prime.again", true),
+            ("prime.again.iter_0", true),
+            ("prime.again.iter_0.both", true),
+        ];
+        screen(&plan_of(&[("d.yml", &doc)]), &state, TIME, None, &opened)
+    }
+
+    #[test]
+    fn a_failed_if_in_a_pass_is_marked_and_not_the_loop() {
+        let body = "      - type: if\n        name: check\n        if: {mode: cel, expr: '10 / state.input.z > 0'}\n        then:\n          - {type: prompt, name: after, template: hi}\n";
+        let check = json!({"value": null, "meta": failed(DIVISION)});
+        let shown = failed_loop(body, &format!("check: {DIVISION}"), "check", check);
+        assert_eq!(
+            text(&shown),
+            [
+                " ▾ again | 5 B | ✗ 1 failed · 1 value",
+                "   ▾ pass 1 | 5 B | ✗ 1 failed · 1 value",
+                "       say | 5 B | hello",
+                &format!("❯    ✗ check |  | {DIVISION}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_loop_in_a_pass_is_marked_and_not_the_loop_around_it() {
+        let body = "      - type: loop\n        name: inner\n        max_passes: 2\n        while: {mode: cel, expr: '10 / state.input.z > 0'}\n        body:\n          - {type: prompt, name: after, template: hi}\n";
+        let inner = json!({
+            "value": {"iterations": 0, "termination": {"reason": "error"}},
+            "meta": failed(DIVISION),
+        });
+        let shown = failed_loop(body, &format!("inner: {DIVISION}"), "inner", inner);
+        assert_eq!(
+            text(&shown),
+            [
+                " ▾ again | 5 B | ✗ 1 failed · 1 value",
+                "   ▾ pass 1 | 5 B | ✗ 1 failed · 1 value",
+                "       say | 5 B | hello",
+                &format!("❯    ✗ inner |  | {DIVISION}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_loop_that_failed_after_a_handled_failure_shows_its_own_error() {
+        let body = "      - type: dynamic\n        name: both\n        on_error: continue\n        effects:\n          - {type: prompt, name: ask, template: hi}\n";
+        let both = json!({
+            "value": false,
+            "meta": failed("both.ask: no reply"),
+            "ask": {"value": null, "meta": failed("no reply")},
+        });
+        let shown = failed_loop(body, DIVISION, "both", both);
+        let rows = text(&shown);
+        assert!(
+            rows[0].contains(&format!("✗ again | 5 B | {DIVISION}")),
+            "{rows:#?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("✗ both › ask |  | no reply")),
+            "{rows:#?}"
         );
     }
 
