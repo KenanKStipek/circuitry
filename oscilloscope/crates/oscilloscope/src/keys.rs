@@ -200,6 +200,8 @@ pub struct App {
     /// on once a manual scroll lands Now back in view, the same way
     /// the Tape's own selection rule already does for a row.
     pub flow_scroll: usize,
+    /// The Flow shows its timeline in place of the stations (`t`).
+    pub flow_timeline: bool,
     /// Set by the `←→` Flow key handlers alongside turning `follow`
     /// off, consumed by `tui::flow_resolve_scroll` on the very next
     /// draw: that draw may land `follow` back on if it finds Now back
@@ -445,6 +447,7 @@ impl App {
             details_source: Pane::Tree,
             screen: Screen::default(),
             flow_scroll: 0,
+            flow_timeline: false,
             flow_manual_scroll: false,
             flow_land_back_armed: false,
             flow_rows: Vec::new(),
@@ -1315,11 +1318,18 @@ impl App {
                 }
             }
             // Issue #678: `T` cycles the theme (moved from `t`,
-            // which the Tape now uses for its own token column);
-            // `t`/`p` below are no-ops on every other screen.
+            // which the Tape now uses for its own token column and the
+            // Flow for its timeline); `p` below is a no-op on every
+            // other screen.
             KeyCode::Char('T') => return Action::CycleTheme,
             KeyCode::Char('t') if self.screen == Screen::Tape => {
                 self.tape_tokens_view = !self.tape_tokens_view;
+            }
+            // Issue #941: `t` switches between the Flow's stations and
+            // its timeline. Each scrolls by cells of its own rows.
+            KeyCode::Char('t') if self.screen == Screen::Flow => {
+                self.flow_timeline = !self.flow_timeline;
+                self.flow_scroll = 0;
             }
             KeyCode::Char('p') if self.screen == Screen::Tape => {
                 self.tape_previews_on = !self.tape_previews_on;
@@ -3149,6 +3159,23 @@ mod tests {
             assert_eq!(app.selected_path, None, "{code:?}");
             assert!(app.follow, "{code:?}");
         }
+    }
+
+    /// Issue #941: `t` goes to the timeline and back, wherever the
+    /// Flow is, and leaves following and the selection as they are.
+    #[test]
+    fn t_on_the_flow_toggles_the_timeline_and_keeps_follow() {
+        let mut app = App::new(false);
+        app.screen = Screen::Flow;
+        app.flow_scroll = 20;
+        app.selected_path = Some("prime.fetch".to_string());
+        app.handle_key(key(KeyCode::Char('t')), &[], &[], true, false, &[]);
+        assert!(app.flow_timeline && app.follow);
+        assert_eq!(app.flow_scroll, 0);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.fetch"));
+        app.handle_key(key(KeyCode::Char('t')), &[], &[], true, false, &[]);
+        assert!(!app.flow_timeline && app.follow);
+        assert!(!app.tape_tokens_view);
     }
 
     #[test]

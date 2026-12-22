@@ -169,9 +169,7 @@ fn step_moments(step: &Row, ctx: &TrackCtx<'_>) -> Vec<Moment> {
             _ => None,
         };
         if let Some(handled) = handled {
-            let because = failed
-                .iter()
-                .any(|path| is_under(&row.path, path));
+            let because = failed.iter().any(|path| is_under(&row.path, path));
             if !because && row.kind != RowKind::Pass {
                 failed.push(&row.path);
                 let name = if is_leaf(row) {

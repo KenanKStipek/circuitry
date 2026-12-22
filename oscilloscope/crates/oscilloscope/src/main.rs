@@ -22,6 +22,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod exit_trace;
+mod flow_timeline;
 mod flow_track;
 mod highlight;
 mod history_io;
@@ -2426,7 +2427,7 @@ fn build_flow_screen_if_active(
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, false, plan);
     app.flow_pass_next =
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, true, plan);
-    let screen = oscilloscope_core::screens::build_flow(
+    let mut screen = oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,
         &flat,
@@ -2442,6 +2443,18 @@ fn build_flow_screen_if_active(
         &level,
         track,
     );
+    screen.timeline = app.flow_timeline.then(|| {
+        oscilloscope_core::rail::build_level_timeline(
+            &render_state.unfolded_rows,
+            &flat,
+            plan,
+            &render_state.header,
+            state,
+            model,
+            now,
+            &level,
+        )
+    });
     app.flow_followed_row = if still_running && level == root_path {
         oscilloscope_core::track::followed_row(&screen.track).map(str::to_string)
     } else {

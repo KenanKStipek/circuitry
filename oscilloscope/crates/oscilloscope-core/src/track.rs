@@ -247,7 +247,8 @@ pub(crate) fn call_name(row: &Row, ctx: &TrackCtx<'_>) -> CallName {
         parent(&row.path).and_then(|pass| Some((pass, parent(&pass.path)?)))
     {
         if pass.kind == RowKind::Pass && section.kind == RowKind::Loop {
-            let only = children(&pass.path, ctx).len() == 1 && later_steps(&row.path, ctx).is_empty();
+            let only =
+                children(&pass.path, ctx).len() == 1 && later_steps(&row.path, ctx).is_empty();
             if only {
                 name = label(section, &pass.path);
                 at = section;

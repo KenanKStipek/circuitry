@@ -15,20 +15,20 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 /// The cells a row's time takes, right-aligned after its name.
-const TIME_WIDTH: usize = 8;
+pub(crate) const TIME_WIDTH: usize = 8;
 const JOIN: &str = "── ";
 
-struct Styles {
-    text: Style,
-    muted: Style,
-    dim: Style,
-    border: Style,
-    accent: Style,
-    secondary: Style,
+pub(crate) struct Styles {
+    pub(crate) text: Style,
+    pub(crate) muted: Style,
+    pub(crate) dim: Style,
+    pub(crate) border: Style,
+    pub(crate) accent: Style,
+    pub(crate) secondary: Style,
 }
 
 impl Styles {
-    fn new(theme: &Theme, border: ratatui::style::Color) -> Self {
+    pub(crate) fn new(theme: &Theme, border: ratatui::style::Color) -> Self {
         let fg = |color| Style::default().fg(color);
         Styles {
             text: fg(theme.text),
@@ -177,7 +177,7 @@ fn starts(row: &[Stop]) -> Vec<usize> {
         .collect()
 }
 
-type Spans = Vec<(String, Style)>;
+pub(crate) type Spans = Vec<(String, Style)>;
 
 fn station_lines(row: &[Stop]) -> [Spans; 3] {
     let mut out: [Spans; 3] = Default::default();
@@ -198,7 +198,7 @@ fn station_lines(row: &[Stop]) -> [Spans; 3] {
 
 /// The cells `from..from + width` of `spans`, its last one `⋯` when
 /// more follows.
-fn window(spans: Spans, from: usize, width: usize) -> Line<'static> {
+pub(crate) fn window(spans: Spans, from: usize, width: usize) -> Line<'static> {
     let total: usize = spans.iter().map(|(t, _)| display_width(t)).sum();
     let cut = total > from + width && width > 0;
     let end = from + width - usize::from(cut);
@@ -373,8 +373,8 @@ fn scroll_rows(below: Vec<Below>, scroll: usize, width: usize) -> (Vec<Line<'sta
     (lines, max_scroll)
 }
 
-/// What the pane tells the keys: how far the rows below the rule can
-/// scroll sideways, and what they can select.
+/// What the pane, stations or timeline, tells the keys: how far its rows
+/// can scroll sideways, and what they can select.
 pub struct Drawn {
     pub max_scroll: usize,
     /// The stations drawn, `Start` among them unless it gave way. `End`

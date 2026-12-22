@@ -4506,6 +4506,7 @@ mod detail_renderer_tests {
             rail: Default::default(),
             level: "prime".to_string(),
             track: Default::default(),
+            timeline: None,
             breadcrumb: Vec::new(),
             level_neighbours: (None, None),
             unit: 0,
@@ -14585,7 +14586,14 @@ fn flow_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Lin
         .map(|(k1, d1, k2, d2)| tape_help_row(k1, d1, k2, d2, ctx, width))
         .collect();
     // Issue #714: `T` cycles the theme here too.
-    blocks.push(tape_help_row("T", "colour theme", "", "", ctx, width));
+    blocks.push(tape_help_row(
+        "t",
+        "timeline · stations",
+        "T",
+        "colour theme",
+        ctx,
+        width,
+    ));
     blocks
 }
 
@@ -17758,13 +17766,15 @@ fn flow_paint_fork(
 fn flow_key_bar_items(
     area_width: u16,
     selecting_stations: bool,
+    timeline: bool,
 ) -> Vec<(&'static str, &'static str)> {
     // DESIGN.md §6.3g: the rail's own level keys -- `enter` goes a
     // level in, `esc` a level out, `[`/`]` steps a sequential loop's
     // own pass, `↑↓` selects a lane. Issue #704 rule 3, unchanged by
     // the level: with follow off or the run ended, `←→` moves the
     // selected station instead of scrolling the rail, and the bar's
-    // own label follows whichever one actually happens.
+    // own label follows whichever one actually happens. `t` names the
+    // view it goes to.
     let mut items = vec![(
         "←→",
         if selecting_stations {
@@ -17778,12 +17788,13 @@ fn flow_key_bar_items(
     // too -- there's no Story pane left for it to change the
     // selection of.
     if area_width >= 100 {
-        items.push(("↑↓", "Lane"));
+        items.push(("↑↓", if timeline { "Call" } else { "Lane" }));
     }
     items.push(("enter", "In"));
     items.push(("esc", "Out"));
     items.push(("[/]", "Pass"));
     items.push(("f", "Follow"));
+    items.push(("t", if timeline { "Stations" } else { "Timeline" }));
     if area_width >= 80 {
         items.push(("0-3", "Screens"));
     }
@@ -19103,26 +19114,48 @@ fn draw_flow_track_pane(
     // and progress stay at full text brightness. Cut from the left
     // with `⋯`, keeping the innermost levels, once it does not fit
     // -- never a plain paragraph's own hard clip on the right.
+    // The timeline is the last of them.
+    let timeline = screen.timeline.as_ref().filter(|_| app.flow_timeline);
+    let mut breadcrumb = screen.breadcrumb.clone();
+    breadcrumb.extend(timeline.map(|_| "timeline".to_string()));
     let breadcrumb_spans = flow_breadcrumb_spans(
-        &screen.breadcrumb,
+        &breadcrumb,
         inner.width as usize,
         Style::default().fg(ctx.theme.fg_muted),
         Style::default().fg(ctx.theme.dim),
         Style::default().fg(ctx.theme.text),
     );
-    let drawn = crate::flow_track::draw_track(
-        frame,
-        Rect {
-            height: inner.height.saturating_sub(2),
-            ..inner
-        },
-        &screen.track,
-        breadcrumb_spans,
-        flow_now_text(header, now, ctx).trim_end(),
-        app.flow_scroll,
-        border_color,
-        ctx.theme,
-    );
+    let area_above_totals = Rect {
+        height: inner.height.saturating_sub(2),
+        ..inner
+    };
+    let drawn = if let Some(timeline) = timeline {
+        let following = app.follow && !nothing_to_follow;
+        crate::flow_timeline::draw_timeline(
+            frame,
+            area_above_totals,
+            timeline,
+            breadcrumb_spans,
+            &crate::flow_timeline::View {
+                scroll: app.flow_scroll,
+                selected: app.selected_path.as_deref().filter(|_| !following),
+                followed: app.flow_followed_row.as_deref(),
+            },
+            border_color,
+            ctx.theme,
+        )
+    } else {
+        crate::flow_track::draw_track(
+            frame,
+            area_above_totals,
+            &screen.track,
+            breadcrumb_spans,
+            flow_now_text(header, now, ctx).trim_end(),
+            app.flow_scroll,
+            border_color,
+            ctx.theme,
+        )
+    };
     app.flow_scroll = app.flow_scroll.min(drawn.max_scroll);
     // What `←→` and `↑↓` select next: only what is on the screen.
     app.flow_phase_stations = drawn.stations;
@@ -19207,7 +19240,7 @@ fn draw_flow(
             oscilloscope_core::screens::TapeHead::Ended { .. }
                 | oscilloscope_core::screens::TapeHead::Failed { .. }
         );
-        flow_key_bar_items(full_area.width, !app.follow || run_ended)
+        flow_key_bar_items(full_area.width, !app.follow || run_ended, app.flow_timeline)
     };
     draw_key_bar(frame, sections[3], &key_bar_items, ctx);
 
@@ -19975,6 +20008,7 @@ mod golden_tests {
             rail: Default::default(),
             level: String::new(),
             track: Default::default(),
+            timeline: None,
             breadcrumb: Vec::new(),
             level_neighbours: (None, None),
             unit: 0,
@@ -29330,7 +29364,11 @@ mod tape_frame_goldens {
             None,
         );
         let moment = dir.join("cof").join(which);
-        let state = load_json(&moment.join("state.live.json"));
+        let state = load_json(&moment.join(if which == "ended" {
+            "state.json"
+        } else {
+            "state.live.json"
+        }));
         let taken: f64 = std::fs::read_to_string(moment.join("taken-at"))
             .unwrap()
             .trim()
@@ -29346,14 +29384,19 @@ mod tape_frame_goldens {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
         let mut model = RunModel::new();
-        let story = build_story_lines(&events, &state, &plan, &mut model, false);
+        let ended = which == "ended";
+        let story = build_story_lines(&events, &state, &plan, &mut model, ended);
         let mut rendered = oscilloscope_core::render::build_folded(
             "change.yml",
             "watch",
             &plan,
             &mut model,
             Some(&state),
-            ProcessState::Running,
+            if ended {
+                ProcessState::exited(false)
+            } else {
+                ProcessState::Running
+            },
             0.0,
             &now,
             &[],
@@ -29382,7 +29425,7 @@ mod tape_frame_goldens {
         let selected = selected
             .or_else(|| oscilloscope_core::track::followed_row(&track))
             .map(str::to_string);
-        let flow_screen = oscilloscope_core::screens::build_flow(
+        let mut flow_screen = oscilloscope_core::screens::build_flow(
             &rendered.unfolded_rows,
             &rendered.rows,
             &flat,
@@ -29398,7 +29441,27 @@ mod tape_frame_goldens {
             "prime",
             track,
         );
+        flow_screen.timeline = Some(oscilloscope_core::rail::build_level_timeline(
+            &rendered.unfolded_rows,
+            &flat,
+            &plan,
+            &rendered.header,
+            Some(&state),
+            &model,
+            &now,
+            "prime",
+        ));
         (rendered, flow_screen, now)
+    }
+
+    /// The blanks between the key bar's two halves, which the frame
+    /// files leave unstyled.
+    fn key_bar_blank(text: &str) -> std::ops::Range<u16> {
+        let help = text
+            .find("? Help")
+            .expect("a key bar ends in Help and Quit");
+        let left = text[..help].trim_end().chars().count() as u16;
+        left..text[..help].chars().count() as u16
     }
 
     /// Compares the whole screen with a frame. Inside the Flow pane
@@ -29408,7 +29471,7 @@ mod tape_frame_goldens {
     /// other row keeps its place; osi draws no usual times (issue
     /// #941): right of a waiting phase the track is compared without
     /// its padding, and `of ~`/`~`/`runs` figures not at all, nor the
-    /// ETA they give. The key bar is compared without `t Timeline`.
+    /// ETA they give.
     /// Nor does it draw what issue #956 adds: a running run's cost on
     /// the Totals row, and the items that name a step on the status
     /// line, which is compared from the step's own name on.
@@ -29544,24 +29607,11 @@ mod tape_frame_goldens {
                 .map(|x| buffer[(x, y)].symbol().to_string())
                 .collect()
         };
-        let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
-        let column = |t: &str, what: &str| -> u16 {
-            let at = t
-                .find(what)
-                .unwrap_or_else(|| panic!("{name}: no {what:?} in {t:?}"));
-            t[..at].chars().count() as u16
-        };
         let edge = mock.width - 1;
         let totals = (1..pane)
             .find(|&y| want_row(y).starts_with("│ Totals "))
             .unwrap_or_else(|| panic!("{name}: no Totals row"));
         let key_bar = mock.height - 1;
-        let keys = want_row(key_bar);
-        assert_eq!(
-            words(&got_row(key_bar)),
-            words(&keys.replace("t Timeline", "")),
-            "{name}: key bar"
-        );
         assert!(got_row(totals).contains(" Cost —"), "{name}: Totals row");
         let status_line = mock.height - 2;
         // The glyph is three cells wide; the step's own name follows it,
@@ -29596,10 +29646,8 @@ mod tape_frame_goldens {
         skipped.push((totals, totals_eta_column(&want_row(totals))..edge));
         // Compared above, each from its own step's name on.
         skipped.push((status_line, 3..mock.width));
-        skipped.push((
-            key_bar,
-            column(&keys, "t Timeline")..column(&keys, "? Help"),
-        ));
+        assert_eq!(got_row(key_bar), want_row(key_bar), "{name}: key bar");
+        skipped.push((key_bar, key_bar_blank(&want_row(key_bar))));
         // The frame files leave these rows' last blank unstyled.
         skipped.extend([(0, edge..mock.width), (key_bar, edge..mock.width)]);
         // The frames' pass pane titles a pass `pass 1` and runs a key
@@ -29617,6 +29665,62 @@ mod tape_frame_goldens {
             .flat_map(|(y, columns)| columns.map(move |x| (x, y)))
             .collect();
         assert_matches_mock(buffer, &mock, name, &cells);
+    }
+
+    /// The whole screen of the finished run, but for the cost on the
+    /// Totals row (issue #956).
+    #[test]
+    fn flow_timeline_187x61_matches_the_frame() {
+        let name = "flow--timeline--187x61";
+        let failed = "prime.check.sweep.checks.iter_1.each_check.iter_3.run_check";
+        let (rendered, screen, now) = build_lanes_flow_screen("ended", Some(failed));
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let mock = parse_mock(name, &theme);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        app.flow_timeline = true;
+        app.selected_path = Some(failed.to_string());
+        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    &rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    &now,
+                    None,
+                    None,
+                    Some(&screen),
+                    None,
+                    None,
+                )
+            })
+            .unwrap();
+        let row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
+        let totals = (1..mock.height)
+            .find(|&y| row(y).starts_with("│ Totals "))
+            .unwrap();
+        let text = row(totals);
+        let cost = text[..text.find("Cost ").unwrap()].chars().count() as u16 + 5;
+        let edge = mock.width - 1;
+        let key_bar = mock.height - 1;
+        let mut allowed: Vec<(u16, u16)> = (cost..edge).map(|x| (x, totals)).collect();
+        allowed.extend(key_bar_blank(&row(key_bar)).map(|x| (x, key_bar)));
+        // The frame files leave these rows' last blank unstyled.
+        allowed.extend([(edge, 0), (edge, key_bar)]);
+        assert_matches_mock(terminal.backend().buffer(), &mock, name, &allowed);
     }
 
     #[test]
