@@ -3105,7 +3105,8 @@ fn draw_totals_row(
     // §3.3's drop order when the row is too narrow: the rarer phases'
     // counts, the cached input (issue #627/#780), those phases one at a
     // time from the last, the effects, then the unpriced share. No
-    // figure ever loses a digit to make room.
+    // figure ever loses a digit to make room: where no full form fits,
+    // the compact ones follow, with the effects and without.
     let whole = TotalsRowParts {
         rarer_counts: true,
         cached: true,
@@ -3137,18 +3138,19 @@ fn draw_totals_row(
     let row_width =
         |spans: &[Span]| -> usize { spans.iter().map(|s| s.content.chars().count()).sum() };
     let effects_planned = effects_planned_override.or(header.effects_planned);
-    let row = |parts: TotalsRowParts| {
+    let row = |(compact, parts): (bool, TotalsRowParts)| {
         if compact {
             compact_totals_row_spans(header, effects_planned, parts, gutter_color, ctx)
         } else {
             totals_row_spans(header, effects_planned, parts, gutter_color, ctx)
         }
     };
-    let mut spans = fits
-        .into_iter()
+    let full_forms = fits.into_iter().filter(|_| !compact).map(|p| (false, p));
+    let mut spans = full_forms
+        .chain([(true, whole), (true, narrowest)])
         .map(row)
         .find(|spans| row_width(spans) <= width)
-        .unwrap_or_else(|| row(narrowest));
+        .unwrap_or_else(|| row((true, narrowest)));
     // The row's last figure fills the rest of the pane with its own
     // colour (§2.1's own blank-row convention).
     let used = row_width(&spans);
@@ -4810,13 +4812,20 @@ mod detail_renderer_tests {
                 assert_eq!(&drawn_totals_row(&header, width - 1, false), narrower);
             }
         }
+        let compact = format!(" Totals 25.0 Mt +12% · 3/6 · ETA {clock}");
+        assert_eq!(drawn_totals_row(&header, 60, true), compact);
+        let bare_compact = format!(" Totals 25.0 Mt +12% · ETA {clock}");
+        let width = bare_compact.chars().count() as u16;
+        assert_eq!(drawn_totals_row(&header, width, true), bare_compact);
+
+        // A pane too narrow for every full form, such as the Signal's
+        // beside others, has the compact ones, with no figure cut.
+        let narrowest_full = forms[forms.len() - 1].chars().count() as u16;
         assert_eq!(
-            drawn_totals_row(&header, 60, true),
-            format!(" Totals 25.0 Mt +12% · 3/6 · ETA {clock}")
+            drawn_totals_row(&header, narrowest_full - 1, false),
+            compact
         );
-        let compact = format!(" Totals 25.0 Mt +12% · ETA {clock}");
-        let width = compact.chars().count() as u16;
-        assert_eq!(drawn_totals_row(&header, width, true), compact);
+        assert_eq!(drawn_totals_row(&header, width, false), bare_compact);
     }
 
     /// With no history there is no time, and no cost until a call
