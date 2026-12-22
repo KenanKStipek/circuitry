@@ -595,11 +595,17 @@ fn named_report_rows(ctx: &TrackCtx<'_>) -> Vec<Row> {
     paths.sort_unstable();
     paths.dedup();
     paths.retain(|path| !ctx.positions.contains_key(path));
-    let row = |path: &str| Row {
+    let row = |path| row_without_state(path, RowKind::Report);
+    paths.into_iter().map(row).collect()
+}
+
+/// A row for a step the tree has none for.
+fn row_without_state(path: &str, kind: RowKind) -> Row {
+    Row {
         path: path.to_string(),
         depth: path.matches('.').count(),
         label: path.rsplit('.').next().unwrap_or(path).to_string(),
-        kind: RowKind::Report,
+        kind,
         status: RowStatus {
             kind: StatusKind::Done,
             skip_reason: None,
@@ -609,8 +615,7 @@ fn named_report_rows(ctx: &TrackCtx<'_>) -> Vec<Row> {
         loop_progress: None,
         dim: None,
         has_children: false,
-    };
-    paths.into_iter().map(row).collect()
+    }
 }
 
 /// What the calls that have left the state cost.
@@ -795,6 +800,29 @@ fn step_names(row: &Row, phase: &str, own: String, ctx: &TrackCtx<'_>) -> (Vec<S
             (lanes, own)
         }
     }
+}
+
+/// The name of the failed step at `path`, as its row on the Tape has it.
+pub(crate) fn failed_step(path: &str, ctx: &TrackCtx<'_>) -> crate::flow::FailedStep {
+    let phase = path
+        .match_indices('.')
+        .nth(1)
+        .map_or(path, |(at, _)| &path[..at]);
+    let own = path.rsplit('.').next().unwrap_or(path);
+    let row = ctx.positions.get(path).map(|&at| &ctx.unfolded_rows[at]);
+    let (mut lanes, name) = match row {
+        Some(row) => step_names(row, phase, row.label.clone(), ctx),
+        None => step_names(
+            &row_without_state(path, RowKind::Tool),
+            phase,
+            own.to_string(),
+            ctx,
+        ),
+    };
+    // A pass that failed itself is the last of its own lanes.
+    let is_pass = crate::track::pass_index(path).is_some();
+    let name = is_pass.then(|| lanes.pop()).flatten().unwrap_or(name);
+    crate::flow::FailedStep { lanes, name }
 }
 
 fn first_line(text: &str) -> String {

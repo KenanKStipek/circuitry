@@ -7803,7 +7803,13 @@ fn draw_flow_story_pane(
     let content_width = inner.width.saturating_sub(1) as usize;
     let lines: Vec<Line<'static>> = screen.story[start..total]
         .iter()
-        .map(|entry| pad_line_to_width(story_entry_line(entry, ctx), content_width, ctx.theme.text))
+        .map(|entry| {
+            pad_line_to_width(
+                story_entry_line(&entry.text_in(content_width), ctx),
+                content_width,
+                ctx.theme.text,
+            )
+        })
         .collect();
     frame.render_widget(
         Paragraph::new(lines),
@@ -7833,13 +7839,12 @@ fn shorten_run_id(text: &str) -> String {
     format!("run started · {name}")
 }
 
-fn story_entry_line(entry: &oscilloscope_core::flow::StoryEntry, ctx: &DrawCtx) -> Line<'static> {
-    let text = &entry.text;
+fn story_entry_line(text: &str, ctx: &DrawCtx) -> Line<'static> {
     let (clock, rest) = match text.split_once(' ') {
         Some((clock, rest)) if clock.len() == 8 && clock.as_bytes()[2] == b':' => {
             (Some(clock), rest)
         }
-        _ => (None, text.as_str()),
+        _ => (None, text),
     };
     let mut chars = rest.chars();
     let glyph = chars.next();
@@ -15524,6 +15529,44 @@ mod tape_frame_goldens {
         blanks
     }
 
+    /// Where a Flow frame's Story names the failed check by its state
+    /// path. §2.3 has it named by its items, as the Tape's row is, so
+    /// `buffer` is checked for that name here and not against the frame.
+    fn story_failure_cells(buffer: &ratatui::buffer::Buffer, mock: &MockFrame) -> Vec<(u16, u16)> {
+        let mut cells = Vec::new();
+        for y in 0..mock.height {
+            let want: Vec<char> = mock.cells[y as usize].iter().map(|c| c.0).collect();
+            let path: Vec<char> = "✗ prime.".chars().collect();
+            let Some(at) = want.windows(path.len()).position(|w| w == path) else {
+                continue;
+            };
+            let (from, to) = (at as u16 + 2, mock.width - 1);
+            let got: String = (from..to).map(|x| buffer[(x, y)].symbol()).collect();
+            assert!(got.starts_with("repo-b › coverage  "), "row {y}: {got:?}");
+            cells.extend((from..to).map(|x| (x, y)));
+        }
+        cells
+    }
+
+    #[test]
+    fn the_flows_story_names_the_failed_check_by_its_items() {
+        for which in ["verify", "ended"] {
+            let (_, screen, _) = build_lanes_flow_screen(which, None);
+            let failures: Vec<&str> = (screen.story.iter())
+                .map(|entry| entry.text.as_str())
+                .filter(|text| text.contains('✗'))
+                .collect();
+            let [failure] = failures[..] else {
+                panic!("{which}: {failures:?}");
+            };
+            assert!(
+                failure.starts_with("17:48:47 ✗ repo-b › coverage  "),
+                "{which}: {failure}"
+            );
+            assert!(!failure.contains("prime."), "{which}: {failure}");
+        }
+    }
+
     /// Compares the whole screen with a frame.
     fn assert_lanes_frame(name: &str, (which, selected): (&str, Option<&str>)) {
         let (rendered, screen, now) = build_lanes_flow_screen(which, selected);
@@ -15566,7 +15609,9 @@ mod tape_frame_goldens {
             let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
             assert_eq!(got, want, "{name}: row {y}");
         }
-        assert_matches_mock(buffer, &mock, name, &unstyled_blanks(&mock, &theme));
+        let mut allowed = unstyled_blanks(&mock, &theme);
+        allowed.extend(story_failure_cells(buffer, &mock));
+        assert_matches_mock(buffer, &mock, name, &allowed);
     }
 
     /// The whole screen of the finished run.
@@ -15609,8 +15654,10 @@ mod tape_frame_goldens {
                 )
             })
             .unwrap();
-        let blanks = unstyled_blanks(&mock, &theme);
-        assert_matches_mock(terminal.backend().buffer(), &mock, name, &blanks);
+        let buffer = terminal.backend().buffer();
+        let mut allowed = unstyled_blanks(&mock, &theme);
+        allowed.extend(story_failure_cells(buffer, &mock));
+        assert_matches_mock(buffer, &mock, name, &allowed);
     }
 
     /// What hangs from the phases takes rows only while every running

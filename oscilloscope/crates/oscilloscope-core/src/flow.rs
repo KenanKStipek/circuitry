@@ -20,6 +20,47 @@ pub struct StoryEntry {
     /// story but never `--log`").
     pub text: String,
     pub inferred: bool,
+    /// The step a failure's `text` names.
+    pub failed: Option<FailedStep>,
+}
+
+impl StoryEntry {
+    /// `text` for a line of `width` cells: a failure whose name is
+    /// longer than that has it shortened by [`crate::record::fit_name`].
+    pub fn text_in(&self, width: usize) -> String {
+        let whole = self.failed.as_ref().map(FailedStep::whole_name);
+        let split = whole.and_then(|name| self.text.split_once(&name));
+        let (Some(failed), Some((before, after))) = (&self.failed, split) else {
+            return self.text.clone();
+        };
+        let room = width.saturating_sub(crate::names::display_width(before));
+        let (lanes, name) = crate::record::fit_name(&failed.lanes, &failed.name, room);
+        format!("{before}{lanes}{name}{after}")
+    }
+}
+
+/// A failed step's name: the items and branches it ran in, and its own
+/// name, as on the Tape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FailedStep {
+    pub lanes: Vec<String>,
+    pub name: String,
+}
+
+impl FailedStep {
+    fn whole_name(&self) -> String {
+        let parts = self.lanes.iter().chain([&self.name]);
+        parts.map(String::as_str).collect::<Vec<_>>().join(" › ")
+    }
+}
+
+/// `text` (`diff`'s `"✗ <path>  <error>"`) with `failed`'s name for the
+/// path.
+fn name_failed_step(text: &str, path: &str, failed: &FailedStep) -> String {
+    match text.strip_prefix("✗ ").and_then(|t| t.strip_prefix(path)) {
+        Some(rest) => format!("✗ {}{rest}", failed.whole_name()),
+        None => text.to_string(),
+    }
 }
 
 /// An unnamed `if`'s own inferred decision, read off the rail
@@ -62,20 +103,24 @@ fn shorten_decision_path(text: &str) -> String {
 /// and a state-sourced one's microsecond one aren't lexicographically
 /// comparable at all, and a `None` (an inferred decision whose own
 /// branch hasn't resolved a start time yet) sorts last rather than
-/// first.
+/// first. `failed_step` names the failed step at a path.
 pub fn build_story(
     story_lines: &[LogLine],
     inferred: &[InferredDecision],
+    failed_step: &dyn Fn(&str) -> FailedStep,
     zone: &dyn ClockZone,
 ) -> Vec<StoryEntry> {
     let mut keyed: Vec<(Option<String>, StoryEntry)> = story_lines
         .iter()
         .map(|l| {
             let clock = l.ts.as_deref().and_then(|ts| format_clock_time(ts, zone));
-            let body = if l.kind == LogKind::Decision {
-                shorten_decision_path(&l.text)
-            } else {
-                l.text.clone()
+            let failed = (l.path.as_deref())
+                .filter(|_| l.kind == LogKind::Failure)
+                .map(|path| (path, failed_step(path)));
+            let body = match &failed {
+                Some((path, failed)) => name_failed_step(&l.text, path, failed),
+                None if l.kind == LogKind::Decision => shorten_decision_path(&l.text),
+                None => l.text.clone(),
             };
             let text = match &clock {
                 Some(clock) => format!("{clock} {body}"),
@@ -86,6 +131,7 @@ pub fn build_story(
                 StoryEntry {
                     text,
                     inferred: false,
+                    failed: failed.map(|(_, failed)| failed),
                 },
             )
         })
@@ -107,6 +153,7 @@ pub fn build_story(
             StoryEntry {
                 text,
                 inferred: true,
+                failed: None,
             },
         ));
     }
@@ -136,6 +183,38 @@ mod tests {
         ) -> chrono::DateTime<chrono::FixedOffset> {
             utc.with_timezone(&chrono::FixedOffset::east_opt(0).unwrap())
         }
+    }
+
+    fn by_path(path: &str) -> FailedStep {
+        FailedStep {
+            lanes: Vec::new(),
+            name: path.to_string(),
+        }
+    }
+
+    /// A long name gives way to the line's width, and the lanes around
+    /// the failed step stay.
+    #[test]
+    fn a_failures_name_is_shortened_to_the_line() {
+        let line = LogLine {
+            ts: Some("2026-01-01T00:00:10Z".to_string()),
+            text: "✗ prime.edit.iter_0.files.iter_3.write  no space left".to_string(),
+            kind: LogKind::Failure,
+            path: Some("prime.edit.iter_0.files.iter_3.write".to_string()),
+        };
+        let failed = |_: &str| FailedStep {
+            lanes: vec!["repo-a".to_string()],
+            name: "src/orders/history/window.cs".to_string(),
+        };
+        let story = build_story(&[line], &[], &failed, &FixedZone);
+        assert_eq!(
+            story[0].text_in(80),
+            "00:00:10 ✗ repo-a › src/orders/history/window.cs  no space left"
+        );
+        assert_eq!(
+            story[0].text_in(40),
+            "00:00:10 ✗ repo-a › ⋯/window.cs  no space left"
+        );
     }
 
     /// Issue #635: the story merges real log lines and inferred
@@ -169,7 +248,7 @@ mod tests {
             branch: Some("then".to_string()),
             start_ts: Some("2026-01-01T00:00:07Z".to_string()),
         };
-        let entries = build_story(&real, &[inferred], &FixedZone);
+        let entries = build_story(&real, &[inferred], &by_path, &FixedZone);
         let texts: Vec<&str> = entries.iter().map(|e| e.text.as_str()).collect();
         assert_eq!(
             texts,
@@ -206,7 +285,7 @@ mod tests {
                 path: Some("prime.status".to_string()),
             },
         ];
-        let entries = build_story(&real, &[], &FixedZone);
+        let entries = build_story(&real, &[], &by_path, &FixedZone);
         let texts: Vec<&str> = entries.iter().map(|e| e.text.as_str()).collect();
         assert_eq!(texts, vec!["00:00:01 ▸ earlier", "00:00:01 ▸ later"]);
     }
@@ -220,7 +299,7 @@ mod tests {
             branch: None,
             start_ts: None,
         };
-        let entries = build_story(&[], &[inferred], &FixedZone);
+        let entries = build_story(&[], &[inferred], &by_path, &FixedZone);
         assert!(entries.is_empty());
     }
 }

@@ -3351,7 +3351,28 @@ pub fn build_flow(
     let mut story_lines_with_loops = story_lines.to_vec();
     story_lines_with_loops.extend(loop_story_lines(rows, flat, plan, model));
     let inferred_decisions = crate::rail::inferred_decisions(&rail.items, flat);
-    let story = crate::flow::build_story(&story_lines_with_loops, &inferred_decisions, zone);
+    let names = std::cell::OnceCell::new();
+    let failed_step = |path: &str| {
+        let ctx = names.get_or_init(|| {
+            let ctx = crate::rail::Ctx {
+                flat,
+                plan,
+                unfolded_rows: rows,
+                header,
+                state,
+                model,
+                now,
+            };
+            crate::track::TrackCtx::new(ctx, "prime")
+        });
+        crate::record::failed_step(path, ctx)
+    };
+    let story = crate::flow::build_story(
+        &story_lines_with_loops,
+        &inferred_decisions,
+        &failed_step,
+        zone,
+    );
     // The default pass only stands in for the selection when there
     // is none at all, or when the selection already names one of a
     // loop's own passes -- never for a selection that lands on some
