@@ -1798,9 +1798,18 @@ completed_at` rather than the live clock -- a run held open in the
 TUI after it finishes would otherwise watch its own ETA keep sliding
 forward, eventually past its own usual end.
 
-`HistoryHandle::write` is the one write path, called from all four
-endings (`finish_run`/`finish_watch`, and both `--glance` loops, which
-don't go through either finish function): a no-op unless `state`
+`HistoryHandle::write` is the one write path. Both TUI loops call it as
+soon as the run has ended and its final state is read (issue #953), so a
+run is in the history while osi stays open on its ended screen; every
+ending calls it too (`finish_run`/`finish_watch`, and both `--glance`
+loops, which don't go through either finish function), which adds
+nothing for a run already recorded. The ended run keeps the usual times
+of the runs before it: its own record counts from the next run on
+(`HistoryHandle::start_new_run`). No loop ever waits for the file's
+lock: with another process holding it, the record is kept and tried
+again on each tick (`HistoryHandle::write_waiting`), and on the way out
+osi waits for it at most two seconds, then gives up with one warning
+(`HistoryHandle::finish_writing`). `write` is a no-op unless `state`
 satisfies `model::run_ended` (so an abort with no final write, and
 `osi watch` detaching from a run still going, write nothing), and
 `build_record` itself returns `None` for a dry run, a validate-only
@@ -1816,6 +1825,14 @@ redraw inside the TUI's own raw-mode, alternate-screen loop, where a
 bare `eprintln!` would land as a stray line over the drawn frame;
 `flush_history_notices` prints anything queued once that loop (or
 `--glance`'s own rewritten-in-place line) is done.
+
+A warning (issue #940) -- a history or run registry directory that is
+group- or world-accessible, or a record that couldn't be written -- is
+queued the same way and never printed by the code that finds it. With
+the TUI up, `show_warnings` puts it on the status line of whichever
+screen is open (`App::status_notice`), each for ten seconds, ahead of a
+plan notice (§6.3h). `--log`, `--glance`, plain output, and anything
+found before the TUI has the terminal keep printing it on stderr.
 
 ### 6.3d The Time screen (issue #650, superseded by #688)
 
@@ -2360,9 +2377,18 @@ ct⋯`) the way a prompt row's own reply preview still cuts by
 character -- only once a single remaining piece still doesn't fit
 on its own does this fall back to cutting it by character too.
 Before the agent tool's very first `meta.live` write, the elapsed
-time alone; a stale leftover (`AgentLive::is_recent` false, #637's
-interrupted-run case, including one an interrupted run itself left
-behind) reads `stopped` in place of the tool and context figures.
+time alone. The agent tool writes only when something happens in the
+session, so a long model turn leaves the record untouched: past a few
+seconds the row says so right after its turn (`turn 12 · quiet 41s`,
+issue #952). `stopped`, in place of the tool and context figures, is
+only for a step that can't be running (`StatusKind::may_be_running`
+false: it ended, or the run ended or was interrupted, #637). The pane,
+the Flow's card and Selected pane, the Signal's Now pane and the All
+tiles follow the same rule, and a quiet agent still counts in the
+header's `N agents`. When an engine dies without an end line and osi
+can't tell (a watch without an events stream has no pid to check, and an
+All tile never checks one), its agent keeps reading `quiet`, never
+`stopped`.
 A finished agent's own row (`screens::tape_finished_agent_what`)
 reads its turns, tool calls and files/lines changed from
 `meta.raw`, same cut-from-the-right rule; a failed session keeps
