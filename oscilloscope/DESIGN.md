@@ -4724,7 +4724,8 @@ while it is shown, along with the track and from the same index of the rows (`tr
   phases, the lower of two alike first. `Timeline::call_rows` keeps the packed rows until the timeline is
   built again or the pane's width changes, so a redraw doesn't pack.
 - **Keys.** `↑↓` goes from a row of calls to the next and selects the call the row is named after, unless the
-  row holds the selected or followed one. `←→` selects a phase, or, while following a running run, moves
+  row holds the selected or followed one. While osi follows a lane, which has no row here, they start from
+  that lane's first call with a row (`flow_track::Drawn::followed`). `←→` selects a phase, or, while following a running run, moves
   the cut names of the calls sideways in their column; the bars stay where they are.
 
 ### 6.3h A watched run's plan (issue #933)

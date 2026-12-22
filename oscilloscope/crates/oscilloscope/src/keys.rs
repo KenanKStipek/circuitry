@@ -251,6 +251,9 @@ pub struct App {
     /// The row following selects (`track::followed_row`), at the run's
     /// own level of a running run; `None` anywhere else.
     pub flow_followed_row: Option<String>,
+    /// The call that stands for it on the timeline, as drawn
+    /// (`flow_track::Drawn::followed`).
+    pub flow_followed_call: Option<String>,
     /// `esc`'s own target, `oscilloscope_core::level::exit_level`'s
     /// output against the rail's current level -- the level that
     /// holds it, and the station or lane to select there; `None` at
@@ -460,6 +463,7 @@ impl App {
             flow_phase_stations: Vec::new(),
             flow_opened_rows: Vec::new(),
             flow_followed_row: None,
+            flow_followed_call: None,
             signal_cursor_col: None,
             signal_drawn_col: None,
             signal_window_start: None,
@@ -706,6 +710,13 @@ impl App {
     /// against the rail's own width, the only place that knows it.
     const FLOW_SCROLL_STEP: usize = 10;
 
+    /// What following selects, as `↑↓` know it: on the timeline, the
+    /// call that stands for a followed lane.
+    fn followed_on_the_flow(&self) -> Option<&str> {
+        let row = self.flow_followed_row.as_deref()?;
+        Some(self.flow_followed_call.as_deref().unwrap_or(row))
+    }
+
     /// ↑↓ on the Flow screen: moves the selection over the rows
     /// opened below the track (`self.flow_opened_rows`, refreshed
     /// every redraw against the level the rail just drew) -- never a
@@ -716,14 +727,11 @@ impl App {
         if self.flow_opened_rows.is_empty() {
             return;
         }
-        let from = if self.follow && self.flow_followed_row.is_some() {
-            &self.flow_followed_row
-        } else {
-            &self.selected_path
-        };
-        let idx = from
-            .as_deref()
-            .and_then(|p| self.flow_opened_rows.iter().position(|q| q.as_str() == p));
+        let from = self
+            .followed_on_the_flow()
+            .filter(|_| self.follow)
+            .or(self.selected_path.as_deref());
+        let idx = from.and_then(|p| self.flow_opened_rows.iter().position(|q| q.as_str() == p));
         let next = match idx {
             Some(i) => (i as i32 + delta).clamp(0, self.flow_opened_rows.len() as i32 - 1) as usize,
             None if delta >= 0 => 0,
@@ -1545,7 +1553,8 @@ impl App {
                 target.is_some() && target == self.selected_path.as_deref()
             }
             Screen::Flow => {
-                self.flow_followed_row.is_some() && self.flow_followed_row == self.selected_path
+                let followed = self.followed_on_the_flow();
+                followed.is_some() && followed == self.selected_path.as_deref()
             }
             _ => false,
         }
@@ -3072,6 +3081,26 @@ mod tests {
             app.flow_land_back_armed,
             "↑↓ arms the land-back flag so a later redraw may still apply the rule"
         );
+    }
+
+    /// On the timeline a followed lane has no row: `↓` goes on from the
+    /// call that stands for it, and `↑` back to that call follows again.
+    #[test]
+    fn flow_down_goes_on_from_the_followed_lanes_call_on_the_timeline() {
+        let mut app = App::new(false);
+        app.screen = Screen::Flow;
+        app.flow_timeline = true;
+        app.flow_opened_rows = ["a.lint", "b.lint", "b.test"]
+            .map(|call| format!("prime.check.{call}"))
+            .to_vec();
+        app.flow_followed_row = Some("prime.check.b".to_string());
+        app.flow_followed_call = Some("prime.check.b.lint".to_string());
+        app.handle_key(key(KeyCode::Down), &[], &[], true, false, &[]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.check.b.test"));
+        assert!(!app.follow);
+        app.handle_key(key(KeyCode::Up), &[], &[], true, false, &[]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.check.b.lint"));
+        assert!(app.follow);
     }
 
     /// `esc` (and `enter`, `[`, `]`) turn `follow` off deliberately,

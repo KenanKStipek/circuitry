@@ -506,6 +506,9 @@ pub struct Drawn {
     pub stations: Vec<String>,
     /// The lanes and calls that have a row, from the top.
     pub rows: Vec<String>,
+    /// The one of `rows` that stands for the followed lane on the
+    /// timeline, where a lane has no row of its own.
+    pub followed: Option<String>,
 }
 
 /// The breadcrumb, `▾ Now`, the track and the opened phase, in `area`.
@@ -637,6 +640,7 @@ pub fn draw_track(
         max_scroll,
         stations,
         rows,
+        followed: None,
     }
 }
 

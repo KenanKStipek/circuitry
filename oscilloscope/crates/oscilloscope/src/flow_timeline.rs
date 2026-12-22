@@ -8,6 +8,7 @@ use crate::theme::Theme;
 use crate::tui::{tape_glyph, tape_glyph_style};
 use oscilloscope_core::format::format_duration;
 use oscilloscope_core::hangers::Hanger;
+use oscilloscope_core::level::is_under;
 use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, pad_display_width, truncate_display_width};
 use oscilloscope_core::rail::{EdgeStyle, edge_style};
@@ -39,7 +40,7 @@ pub struct View<'a> {
     /// How far cut names are moved.
     pub scroll: usize,
     pub selected: Option<&'a str>,
-    /// What following selects.
+    /// What following selects, a lane or a call.
     pub followed: Option<&'a str>,
 }
 
@@ -322,11 +323,33 @@ fn bars_spans(row: &CallRow, calls: &[TimelineCall], styles: &Styles, theme: &Th
     out
 }
 
-/// The call `↑↓` land on in a row: the selected or the followed one when
-/// it is in it, else the one it is named after.
-fn row_call(row: &CallRow, calls: &[TimelineCall], view: &View<'_>) -> String {
+/// The first call of the followed lane that has a row, or the followed
+/// call itself.
+fn followed_call<'a>(
+    phases: &[&'a TimelinePhase],
+    rows: &[Vec<&CallRow>],
+    followed: &str,
+) -> Option<&'a str> {
+    phases.iter().zip(rows).find_map(|(phase, rows)| {
+        rows.iter()
+            .flat_map(|row| &row.bars)
+            .map(|bar| bar.call)
+            .filter(|&call| is_under(followed, &phase.calls[call].path))
+            .min()
+            .map(|call| phase.calls[call].path.as_str())
+    })
+}
+
+/// The call `↑↓` land on in a row: the selected or the `followed` one
+/// when it is in it, else the one it is named after.
+fn row_call(
+    row: &CallRow,
+    calls: &[TimelineCall],
+    selected: Option<&str>,
+    followed: Option<&str>,
+) -> String {
     let in_row = |path: &str| row.bars.iter().any(|bar| calls[bar.call].path == path);
-    [view.selected, view.followed]
+    [selected, followed]
         .into_iter()
         .flatten()
         .find(|path| in_row(path))
@@ -338,12 +361,7 @@ fn row_call(row: &CallRow, calls: &[TimelineCall], view: &View<'_>) -> String {
 /// running one is always among them.
 fn first_phase(timeline: &Timeline, view: &View<'_>, room: usize) -> usize {
     let phases = &timeline.phases;
-    let holds = |path: &str| {
-        phases.iter().position(|p| {
-            path.strip_prefix(p.path.as_str())
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-        })
-    };
+    let holds = |path: &str| phases.iter().position(|p| is_under(&p.path, path));
     let at = [view.selected, view.followed]
         .into_iter()
         .flatten()
@@ -401,6 +419,10 @@ pub fn draw_timeline(
     let packed = timeline.call_rows(scale);
     let packed = fold_call_rows(&packed[from..from + phases.len()], room - phases.len());
 
+    let followed = view
+        .followed
+        .and_then(|path| followed_call(&phases, &packed, path));
+
     let name_width = timeline
         .phases
         .iter()
@@ -429,7 +451,7 @@ pub fn draw_timeline(
             max_scroll = max_scroll.max(cut);
             spans.extend(bars_spans(row, &phase.calls, &styles, theme));
             lines.push(line(spans));
-            selectable.push(row_call(row, &phase.calls, view));
+            selectable.push(row_call(row, &phase.calls, view.selected, followed));
         }
     }
     lines.truncate(height);
@@ -438,6 +460,7 @@ pub fn draw_timeline(
         max_scroll,
         stations: timeline.phases.iter().map(|p| p.path.clone()).collect(),
         rows: selectable,
+        followed: followed.map(str::to_string),
     }
 }
 
@@ -590,6 +613,41 @@ mod tests {
         let next = Some("prime.fan.next");
         assert_eq!(rows(next, None), ["prime.fan.next", "prime.fan.other"]);
         assert_eq!(rows(None, next), ["prime.fan.next", "prime.fan.other"]);
+    }
+
+    /// A lane has no row of its own here: its first call that has one
+    /// stands for it, though a row above holds a later one.
+    #[test]
+    fn a_followed_lane_is_its_first_call_with_a_row() {
+        let mut fan = phase("fan", 0.0, 58.0);
+        fan.at_once = 3;
+        fan.calls = vec![
+            call("a.one", 0.0, 9.0),
+            call("b.one", 0.0, 9.0),
+            call("c.one", 0.0, 58.0),
+            call("b.two", 9.0, 50.0),
+            call("a.two", 9.0, 20.0),
+        ];
+        let timeline = timeline(vec![fan]);
+        let followed = |path, height| {
+            let view = View {
+                followed: Some(path),
+                ..NOTHING
+            };
+            let list = drawn(&timeline, &view, height).1;
+            (list.rows, list.followed)
+        };
+        let (rows, first) = followed("prime.fan.b", 9);
+        assert_eq!(
+            rows,
+            ["prime.fan.b.two", "prime.fan.b.one", "prime.fan.c.one"]
+        );
+        assert_eq!(first.as_deref(), Some("prime.fan.b.one"));
+        // The row of its first call has folded away.
+        let (rows, first) = followed("prime.fan.b", 6);
+        assert_eq!(rows, ["prime.fan.b.two", "prime.fan.c.one"]);
+        assert_eq!(first.as_deref(), Some("prime.fan.b.two"));
+        assert_eq!(followed("prime.other", 9).1, None);
     }
 
     #[test]

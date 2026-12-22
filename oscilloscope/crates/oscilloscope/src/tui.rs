@@ -19160,6 +19160,7 @@ fn draw_flow_track_pane(
     // What `←→` and `↑↓` select next: only what is on the screen.
     app.flow_phase_stations = drawn.stations;
     app.flow_opened_rows = drawn.rows;
+    app.flow_followed_call = drawn.followed;
     let sep_y = inner.y + inner.height.saturating_sub(2);
     frame.buffer_mut().set_string(
         inner.x,
@@ -29216,6 +29217,16 @@ mod tape_frame_goldens {
         rendered: &RenderState,
         screen: &oscilloscope_core::screens::FlowScreen,
         now: &str,
+        size: (u16, u16),
+    ) -> App {
+        flow_lists_drawn_by(App::new(false), rendered, screen, now, size)
+    }
+
+    fn flow_lists_drawn_by(
+        mut app: App,
+        rendered: &RenderState,
+        screen: &oscilloscope_core::screens::FlowScreen,
+        now: &str,
         (width, height): (u16, u16),
     ) -> App {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -29226,7 +29237,6 @@ mod tape_frame_goldens {
             zone: &zone,
             no_animation: true,
         };
-        let mut app = App::new(false);
         app.screen = oscilloscope_core::screens::Screen::Flow;
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
@@ -29246,6 +29256,27 @@ mod tape_frame_goldens {
             })
             .unwrap();
         app
+    }
+
+    /// `check` follows a lane, a pass that runs its steps one after the
+    /// other: on the timeline `↓` goes on from that pass's first call.
+    #[test]
+    fn flow_down_on_the_timeline_goes_on_from_the_followed_lane() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (rendered, screen, now) = build_lanes_flow_screen("check", None);
+        let lane = oscilloscope_core::track::followed_row(&screen.track).unwrap();
+        let mut app = App::new(false);
+        app.flow_timeline = true;
+        app.flow_followed_row = Some(lane.to_string());
+        let mut app = flow_lists_drawn_by(app, &rendered, &screen, &now, (187, 61));
+        let from = app.flow_followed_call.clone().unwrap();
+        assert!(from.starts_with(&format!("{lane}.")), "{from} in {lane}");
+        let at = app.flow_opened_rows.iter().position(|row| *row == from);
+        let next = app.flow_opened_rows[at.unwrap() + 1].clone();
+        assert!(at.unwrap() > 0, "not the first row, which `↓` starts from");
+        let down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        app.handle_key(down, &[], &[], true, false, &[]);
+        assert_eq!(app.selected_path, Some(next));
     }
 
     /// At 120×30 `Start` gives way and `build`'s two lanes only count
