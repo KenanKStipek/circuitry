@@ -1029,6 +1029,52 @@ effects:
         );
     }
 
+    /// The agent's row then says what it is at, and there is room for
+    /// the rows it would have alone.
+    #[test]
+    fn an_agent_beside_another_running_call_has_only_its_own_row() {
+        use serde_json::json;
+        let document = "name: main
+effects:
+  - name: verify
+    type: dynamic
+    flow: tree
+    effects:
+      - {name: walk, type: tool, provider: agent, params: {engine: pi, prompt: hi}}
+      - {name: serve, type: tool, provider: shell, params: {command: ls}}
+  - {name: ship, type: tool, provider: shell, description: Writes the release note., params: {command: ls}}
+";
+        let (start, now) = ("2026-01-01T17:49:14.6Z", "2026-01-01T17:49:30Z");
+        let live = json!({
+            "engine": "pi", "model": "large", "updated_at": now, "transcript": "walk.jsonl",
+            "turns": 4, "tool_calls": 2, "tools": {"bash": {"calls": 2, "ms": 1000}},
+            "current_tool": {"name": "bash", "started_at": now},
+        });
+        let state = json!({"prime": {"meta": {"created_at": start}, "verify": {
+            "value": null, "meta": {"created_at": start, "completed_at": null},
+            "walk": {"value": null, "meta": {
+                "created_at": start, "completed_at": null, "provider": "agent", "live": live,
+            }},
+            "serve": {"value": null, "meta": {
+                "created_at": start, "completed_at": null, "provider": "shell",
+            }},
+        }}});
+        let mut track = track_at(document, &state, now);
+        let transcript = walk_transcript();
+        let view = oscilloscope_core::transcript::build_transcript_view(&transcript, false);
+        let view = std::rc::Rc::new(view);
+        oscilloscope_core::track::add_transcripts(&mut track, now, &mut |_| Some(view.clone()));
+        let rows = drawn(&track, (90, 24), "▾ Now", false);
+        let below = below_the_rule(&rows, "verify");
+        assert_eq!(below.len(), 2, "{below:#?}");
+        assert!(below[0].starts_with(" ╠═ ● walk "), "{below:#?}");
+        assert!(
+            below[0].ends_with("  agent · turn 4 · bash task order"),
+            "{below:#?}"
+        );
+        assert!(below[1].starts_with(" ╚═ ● serve "), "{below:#?}");
+    }
+
     #[test]
     fn without_a_transcript_a_lone_agent_only_says_what_it_is_doing() {
         let rows = drawn(&lone_agent_track(&[]), (90, 24), "▾ Now", false);

@@ -2044,12 +2044,18 @@ mod tests {
         }
     }
 
-    /// Between two tool calls the text has no tool.
+    /// Between two tool calls the text has no tool, and the transcript
+    /// of an agent beside another call isn't read.
     #[test]
     fn an_agent_between_two_tools_names_none() {
         let live = json!({"turns": 4, "transcript": "walk.jsonl", "updated_at": NOW});
-        let mut track = track_of(AGENT, &agent_state(live));
-        add_transcripts(&mut track, NOW, &mut |_| view_of(&[tool_start(1, "old")]));
-        assert_eq!(track.lone_agent.unwrap().doing, ["turn 4"]);
+        let mut alone = track_of(AGENT, &agent_state(live.clone()));
+        add_transcripts(&mut alone, NOW, &mut |_| view_of(&[tool_start(1, "old")]));
+        assert_eq!(alone.lone_agent.unwrap().doing, ["turn 4"]);
+        let mut beside = track_of(AGENT_AND_TOOL, &agent_and_tool_state(live));
+        add_transcripts(&mut beside, NOW, &mut |path| panic!("{path} is read"));
+        let walk = beside.opened[0].rows.iter().find(|r| r.name == "walk");
+        let turn = vec!["turn 4".to_string()];
+        assert_eq!(walk.unwrap().doing, Doing::Call("agent", turn));
     }
 }
