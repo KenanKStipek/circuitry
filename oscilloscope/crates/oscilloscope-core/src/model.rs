@@ -1343,6 +1343,8 @@ pub struct RunModel {
     effects_ended: u64,
     /// [`Self::has_saved_nodes`]'s own answer, set by `observe`.
     has_saved_nodes: bool,
+    /// The run's start, when it has saved nodes.
+    resumed_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     /// The saved nodes the last state holds that this run has yet to
     /// run again ([`Self::flatten_run_state`]), set by `observe`.
     waiting_saved_nodes: BTreeSet<String>,
@@ -1521,6 +1523,8 @@ pub struct RunModel {
     /// The passes that ended once [`MAX_STEP_INTERVALS`] entries had
     /// been logged ([`Self::overflowed_passes`]).
     overflowed: BTreeMap<OverflowKey, SummedPasses>,
+    /// When the last of those ended at each path.
+    overflowed_ends: BTreeMap<String, String>,
     /// How many passes [`RunModel::step_intervals`] has dropped in
     /// total past the cap -- since their own paths are no longer
     /// kept, a caller building a history record folds this whole
@@ -1891,6 +1895,7 @@ impl RunModel {
             latest_event_ts: None,
             effects_ended: 0,
             has_saved_nodes: false,
+            resumed_at: None,
             waiting_saved_nodes: BTreeSet::new(),
             frozen_end_ts: None,
             latest_report: None,
@@ -1921,6 +1926,7 @@ impl RunModel {
             last_interval_with_tokens_index: BTreeMap::new(),
             recorded_state_intervals: BTreeSet::new(),
             overflowed: BTreeMap::new(),
+            overflowed_ends: BTreeMap::new(),
             overflowed_total_passes: 0,
             interval_offset_cache: std::cell::RefCell::new((None, Vec::new())),
             waiting_pass_names: Default::default(),
@@ -2550,10 +2556,16 @@ impl RunModel {
         *passes
     }
 
+    /// Whether a pass of this run that has ended at `path` is known from
+    /// the state alone. A resumed run's saved passes are of another.
     fn has_state_interval(&self, path: &str) -> bool {
         let from = (path.to_string(), String::new());
-        let mut recorded = self.recorded_state_intervals.range(from..);
-        recorded.next().is_some_and(|(at, _)| at == path)
+        let recorded = self.recorded_state_intervals.range(from..);
+        let mut at_path = recorded.take_while(|(at, _)| at == path);
+        at_path.any(|(_, created_at)| {
+            let times = crate::diff::parse_instant(created_at).zip(self.resumed_at);
+            times.is_none_or(|(created, run_start)| created >= run_start)
+        })
     }
 
     /// Whether a second pass has started at `path`.
@@ -2568,8 +2580,8 @@ impl RunModel {
         let first = open.filter_map(|(id, _)| Some(self.start_by_id.get(id)?.1));
         first.min().unwrap_or_else(|| {
             // Only the state says it runs, so it comes after all of them.
-            let any = self.started_at.contains_key(path) || self.has_state_interval(path);
-            u64::from(any) + self.passes_again.get(path).copied().unwrap_or(0)
+            let ended = u64::from(self.has_state_interval(path));
+            ended + self.passes_again.get(path).copied().unwrap_or(0)
         })
     }
 
@@ -2606,6 +2618,8 @@ impl RunModel {
         self.seen_cost.add(&interval);
         if self.step_intervals.len() >= MAX_STEP_INTERVALS {
             self.overflowed_total_passes += 1;
+            let (path, end_ts) = (interval.path.clone(), interval.end_ts.clone());
+            self.overflowed_ends.insert(path, end_ts);
             self.sum_overflowed(interval);
             return;
         }
@@ -3090,16 +3104,11 @@ impl RunModel {
         &self.places
     }
 
-    /// The latest end of a pass at `path`.
+    /// The end of the last pass that ended at `path`.
     pub(crate) fn last_end_ts(&self, path: &str) -> Option<&str> {
-        let first = (path.to_string(), i64::MIN, false, false);
-        let summed = self.overflowed.range(first..);
-        let summed = summed.take_while(|(key, _)| key.0 == path);
-        let last = summed.map(|(_, sum)| &*sum.interval.end_ts).max();
-        last.or_else(|| {
-            let logged = self.last_interval_index.get(path)?;
-            Some(&self.step_intervals[*logged].end_ts)
-        })
+        let summed = self.overflowed_ends.get(path);
+        let end_ts = summed.or_else(|| Some(&self.last_step_interval(path)?.end_ts));
+        end_ts.map(String::as_str)
     }
 
     /// The passes [`RunModel::step_intervals`] has no room for, summed
@@ -3289,6 +3298,9 @@ impl RunModel {
             .map(|(path, _)| path)
             .collect();
         self.has_saved_nodes = !saved.is_empty();
+        self.resumed_at = self
+            .resumed_at
+            .or(self.has_saved_nodes.then_some(run_start));
         if saved.is_empty() {
             return BTreeSet::new();
         }
@@ -6572,6 +6584,53 @@ mod tests {
             (1, "prime.other", "00:02:01", "00:02:02", None),
         ];
         assert_eq!(sums.collect::<Vec<_>>(), expected);
+        // The last end is that of the path itself, in the log or past it.
+        let last_end = |path: &str| model.last_end_ts(path).map(|ts| &ts[11..19]);
+        assert_eq!(last_end("prime.ask"), Some("00:00:01"));
+        assert_eq!(last_end("prime.all.iter_3.ask"), Some("00:01:09"));
+        assert_eq!(last_end("prime.all.iter_4.ask"), Some("00:02:01"));
+        assert_eq!(last_end("prime.all.iter_5.ask"), None);
+    }
+
+    /// How many passes ended at `path`, or had started ahead of the one
+    /// that runs.
+    #[test]
+    fn passes_known_from_the_state_alone_are_numbered_too() {
+        let state = |created: u32, completed: Option<u32>| {
+            let at = |second: u32| format!("2026-01-01T00:00:{second:02}Z");
+            json!({
+                "runtime": {"last_run": {"started_at": at(10)}},
+                "prime": {"value": null, "meta": {"created_at": at(10)},
+                    "nap": {"value": null, "meta": {
+                        "created_at": at(created), "completed_at": completed.map(at),
+                    }}},
+            })
+        };
+        let mut model = RunModel::new();
+        let mut ahead = |state: Value| {
+            model.observe(&state, &PlanTree::empty(), ProcessState::Running);
+            (
+                model.passes_ahead_of_running("prime.nap"),
+                model.ran_again("prime.nap"),
+            )
+        };
+        // The step had failed in the run this one resumes.
+        assert_eq!(ahead(state(1, Some(5))), (0, false));
+        assert_eq!(ahead(state(11, None)), (0, false));
+        ahead(state(11, Some(12)));
+        assert_eq!(ahead(state(12, None)), (1, false));
+        ahead(state(12, Some(13)));
+        assert_eq!(ahead(state(13, None)), (2, true));
+
+        // A start without an id is that of the pass that runs.
+        let mut model = RunModel::new();
+        model.observe_event(&Event::Start {
+            ts: "2026-01-01T00:00:11Z".to_string(),
+            id: None,
+            path: "prime.nap".to_string(),
+            label: None,
+        });
+        assert_eq!(model.passes_ahead_of_running("prime.nap"), 0);
     }
 
     /// Issue #872: once more than [`MAX_STEP_INTERVALS`] passes have

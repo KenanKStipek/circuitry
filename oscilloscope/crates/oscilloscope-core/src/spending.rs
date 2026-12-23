@@ -589,8 +589,8 @@ impl SpendingSource<'_> {
         let mut after =
             std::iter::successors(places[at].after, |&at| places[at].after).take_while(is_near);
         own_s <= 1.0
-            && !before.any(|at| apart_s(at) < own_s)
             && !after.any(|at| apart_s(at) <= own_s)
+            && !before.any(|at| apart_s(at) < own_s)
     }
 
     /// `times` are the pass's start and end in the run, and `node` is
