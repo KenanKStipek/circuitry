@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::model::StatusKind;
 use crate::plan::normalize_pass_segments;
 use crate::rail::pass_number;
-use crate::spending::{Call, CallKind, Spend, SpendingSource, pass_index};
+use crate::spending::{ANY_PASS, Call, CallKind, Spend, SpendingSource, pass_index};
 
 /// One prompt of a row, or the row's only call.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,11 +45,18 @@ pub struct BiggestCall {
     pub model: Option<String>,
     /// The largest first, those still running last.
     pub calls: Vec<SingleCall>,
+    /// How many more there were past the model's log, which keeps the
+    /// sum of those alone.
+    pub unlisted: u64,
 }
 
 impl BiggestCall {
+    pub fn count(&self) -> u64 {
+        self.calls.len() as u64 + self.unlisted
+    }
+
     pub fn is_shared(&self) -> bool {
-        self.calls.len() > 1
+        self.count() > 1
     }
 
     fn finished(&self) -> usize {
@@ -63,7 +70,7 @@ impl BiggestCall {
             name = format!("{name} › {step}");
         }
         if self.is_shared() {
-            name = format!("{name} ×{}", self.calls.len());
+            name = format!("{name} ×{}", self.count());
         }
         name
     }
@@ -98,37 +105,6 @@ fn cached_share<'a>(calls: impl IntoIterator<Item = &'a &'a Call>) -> Option<f64
     (sent > 0).then(|| cached as f64 / sent as f64)
 }
 
-/// How many calls at its own path started before each call, with the
-/// passes that have no call of their own, or `None` for a call whose
-/// path no other one has.
-fn earlier_at_its_path(source: &SpendingSource<'_>, calls: &[Call]) -> Vec<Option<usize>> {
-    let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (at, call) in calls.iter().enumerate() {
-        by_path.entry(&call.path).or_default().push(at);
-    }
-    let mut earlier = vec![None; calls.len()];
-    for (path, mut same) in by_path {
-        let mut others_s = source.open_starts_s(path);
-        for running in same
-            .iter()
-            .map(|&at| &calls[at])
-            .filter(|call| call.running)
-        {
-            let own = others_s.iter().position(|&s| s == running.own_start_s);
-            own.map(|own| others_s.swap_remove(own));
-        }
-        if same.len() + others_s.len() == 1 {
-            continue;
-        }
-        same.sort_by(|&a, &b| calls[a].own_start_s.total_cmp(&calls[b].own_start_s));
-        for (n, at) in same.into_iter().enumerate() {
-            let is_earlier = |start_s: &&f64| **start_s < calls[at].own_start_s;
-            earlier[at] = Some(n + others_s.iter().filter(is_earlier).count());
-        }
-    }
-    earlier
-}
-
 /// The calls of the run, the largest first.
 pub(crate) fn biggest_calls(
     source: &SpendingSource<'_>,
@@ -136,15 +112,21 @@ pub(crate) fn biggest_calls(
     owners: &BTreeMap<String, String>,
     statuses: &HashMap<&str, StatusKind>,
 ) -> Vec<BiggestCall> {
-    let earlier = earlier_at_its_path(source, calls);
-    let mut groups: Vec<Vec<(&Call, Option<usize>)>> = Vec::new();
+    // The calls at a path that several passes ran at are numbered.
+    let numbered = calls.iter().filter(|call| call.nth > 0);
+    let numbered: HashSet<&str> = numbered.map(|call| &*call.path).collect();
+    let number_of = |call: &Call| {
+        let is_numbered = numbered.contains(&*call.path) || source.model.ran_again(&call.path);
+        is_numbered.then_some(call.nth)
+    };
+    let mut groups: Vec<Vec<&Call>> = Vec::new();
     let mut group_of: HashMap<String, usize> = HashMap::new();
-    for (call, earlier) in calls.iter().zip(earlier) {
+    for call in calls {
         if call.kind == CallKind::Tool || call.path == "prime" {
             continue;
         }
-        if call.kind == CallKind::Agent {
-            groups.push(vec![(call, earlier)]);
+        if call.kind == CallKind::Agent && call.summed.is_none() {
+            groups.push(vec![call]);
             continue;
         }
         let at = *group_of
@@ -153,26 +135,29 @@ pub(crate) fn biggest_calls(
                 groups.push(Vec::new());
                 groups.len() - 1
             });
-        groups[at].push((call, earlier));
+        groups[at].push(call);
     }
     let mut single_call_loops = HashMap::new();
     let mut rows: Vec<BiggestCall> = groups
         .into_iter()
         .map(|mut group| {
-            group.sort_by_key(|(call, _)| (call.running, std::cmp::Reverse(call.tokens())));
-            let (group, earlier): (Vec<&Call>, Vec<Option<usize>>) = group.into_iter().unzip();
+            group.sort_by_key(|call| {
+                let tokens = std::cmp::Reverse(call.tokens());
+                (call.summed.is_some(), call.running, tokens)
+            });
             let first = group[0];
             let (phase, step) = name_of(source, &first.path, owners, &mut single_call_loops);
             let spend = Spend::of(group.iter().copied());
             let singles: Vec<SingleCall> = group
                 .iter()
-                .zip(earlier)
-                .map(|(&call, earlier)| {
+                .filter(|call| call.summed.is_none())
+                .map(|&call| {
+                    let number = number_of(call);
                     let mut passes = passes_of(source, &call.path);
-                    if let Some(earlier) = earlier {
-                        passes = format!("{passes} {}", pass_number(earlier as u64));
+                    if let Some(n) = number {
+                        passes = format!("{passes} {}", pass_number(n));
                     }
-                    let id = match earlier {
+                    let id = match number {
                         None | Some(0) => call.path.clone(),
                         Some(n) => format!("{}#{n}", call.path),
                     };
@@ -194,23 +179,21 @@ pub(crate) fn biggest_calls(
                 all if all.iter().any(|call| is_failed(&call)) => StatusKind::Failed,
                 _ => StatusKind::Done,
             };
-            let is_shared = singles.len() > 1;
-            let finished: Vec<u64> = group
-                .iter()
-                .filter(|call| !call.running)
-                .map(|call| call.tokens())
-                .collect();
-            let average = || finished.iter().sum::<u64>() / finished.len().max(1) as u64;
+            let unlisted = group.iter().filter_map(|call| call.summed).sum();
+            let is_shared = singles.len() as u64 + unlisted > 1;
+            let finished = || group.iter().filter(|call| !call.running);
+            let finished_count: u64 = finished().map(|call| call.count()).sum();
+            let average =
+                || finished().map(|call| call.tokens()).sum::<u64>() / finished_count.max(1);
             let turns = &first.turn_lists.sent;
             let has_first_turn = turns.len() as u64 >= first.turns;
             let context = turns
                 .last()
                 .map(|&last| (turns.first().copied().filter(|_| has_first_turn), last));
             BiggestCall {
-                id: if is_shared {
-                    format!("×{}", normalize_pass_segments(&first.path))
-                } else {
-                    singles[0].id.clone()
+                id: match singles.as_slice() {
+                    [only] if !is_shared => only.id.clone(),
+                    _ => format!("×{}", normalize_pass_segments(&first.path)),
                 },
                 kind: first.kind,
                 phase,
@@ -219,9 +202,10 @@ pub(crate) fn biggest_calls(
                 spend,
                 cached: cached_share(&group),
                 context: context.filter(|_| first.kind == CallKind::Agent),
-                each: (is_shared && !finished.is_empty()).then(average),
+                each: (is_shared && finished_count > 0).then(average),
                 model: group.iter().find_map(|call| call.model.clone()),
                 calls: singles,
+                unlisted,
             }
         })
         .collect();
@@ -242,7 +226,7 @@ fn name_of(
     let segments: Vec<&str> = path.split('.').skip(1).collect();
     let first = segments.first().copied().unwrap_or(path);
     let phase = owners.get(first).map_or(first, String::as_str);
-    let is_pass = |segment: &&str| pass_index(segment).is_some();
+    let is_pass = |segment: &&str| *segment == ANY_PASS || pass_index(segment).is_some();
     let mut step = segments.iter().rev().find(|segment| !is_pass(segment));
     if let Some(at) = segments.iter().rposition(is_pass) {
         let loop_path = format!("prime.{}", segments[..at].join("."));
@@ -279,7 +263,8 @@ pub enum CallLine {
     Call(usize),
     /// A prompt of a shared row, and whether it is the last row there.
     Prompt(usize, usize, bool),
-    /// The other prompts of a shared row, from this one on.
+    /// The other prompts of a shared row, from this one on, with those
+    /// it has no call of.
     OtherPrompts(usize, usize),
     /// The calls from this one on.
     OtherCalls(usize),
@@ -304,7 +289,7 @@ pub fn call_lines(
 
     let rows_for = |call: &BiggestCall, prompts: usize| match prompts {
         0 => 0,
-        _ => prompts + usize::from(prompts < call.calls.len()),
+        _ => prompts + usize::from((prompts as u64) < call.count()),
     };
     let mut opened = vec![0; shown];
     let mut grew = true;
@@ -329,7 +314,7 @@ pub fn call_lines(
     let mut lines = Vec::new();
     for (at, &prompts) in opened.iter().enumerate() {
         lines.push(CallLine::Call(at));
-        let all = calls[at].calls.len();
+        let all = calls[at].count() as usize;
         lines.extend((0..prompts).map(|i| CallLine::Prompt(at, i, i + 1 == all)));
         if prompts > 0 && prompts < all {
             lines.push(CallLine::OtherPrompts(at, prompts));
@@ -397,6 +382,7 @@ mod tests {
             each: None,
             model: None,
             calls,
+            unlisted: 0,
         }
     }
 
@@ -404,7 +390,7 @@ mod tests {
         let text = |line: &CallLine| match line {
             CallLine::Call(at) => calls[*at].name(),
             CallLine::Prompt(at, i, _) => format!("- {}", calls[*at].calls[*i].passes),
-            CallLine::OtherPrompts(at, from) => format!("+ {}", calls[*at].calls.len() - from),
+            CallLine::OtherPrompts(at, from) => format!("+ {}", calls[*at].count() - *from as u64),
             CallLine::OtherCalls(from) => format!("+ {} calls", calls.len() - from),
         };
         let lines = call_lines(calls, height, &HashSet::new());
@@ -423,13 +409,18 @@ mod tests {
         kind: CallKind,
         calls: &[(&str, f64, u64)],
     ) -> (Vec<BiggestCall>, Duration) {
+        let ahead = |path: &str, start_s: f64| {
+            let at_path = calls.iter().filter(|call| call.0 == path);
+            at_path.filter(|call| call.1 < start_s).count() as u64
+        };
         let calls: Vec<Call> = calls
             .iter()
             .map(|&(path, start_s, sent)| Call {
                 path: path.to_string(),
+                summed: None,
                 kind,
                 running: false,
-                own_start_s: start_s,
+                nth: ahead(path, start_s),
                 start_s,
                 end_s: 9.0,
                 sent,
@@ -594,9 +585,16 @@ mod tests {
             self.ask["tokens_sent"] = sent.into();
         }
 
-        /// The id, the pass and the tokens of every call, `None` for
-        /// the running one's.
-        fn calls(&mut self, now: u64) -> Vec<(String, String, Option<u64>)> {
+        fn end_run(&mut self, second: u64, error: &str) {
+            self.model.observe_event(&Event::RunEnd {
+                ts: at(second),
+                ok: false,
+                error: Some(error.to_string()),
+                signal: None,
+            });
+        }
+
+        fn spending(&mut self, now: u64) -> crate::spending::Spending {
             let state = serde_json::json!({
                 "input": {"files": [1, 2, 3]},
                 "prime": {
@@ -628,7 +626,13 @@ mod tests {
                 model: &self.model,
                 now: &now,
             };
-            let rows = source.build().calls;
+            source.build()
+        }
+
+        /// The id, the pass and the tokens of every call, `None` for
+        /// the running one's.
+        fn calls(&mut self, now: u64) -> Vec<(String, String, Option<u64>)> {
+            let rows = self.spending(now).calls;
             assert_eq!(rows.len(), 1);
             let singles = rows.into_iter().flat_map(|row| row.calls);
             singles
@@ -664,6 +668,108 @@ mod tests {
         assert_eq!(run.calls(14), [first, third, second]);
     }
 
+    /// Each input drawn on the chart: its start, its end and its tokens.
+    fn drawn(run: &mut UnnamedLoop, now: u64) -> Vec<(f64, f64, f64)> {
+        let spans = run.spending(now).spans;
+        let mut drawn: Vec<_> = spans.iter().map(|s| (s.start_s, s.end_s, s.new)).collect();
+        drawn.sort_by(|a, b| a.0.total_cmp(&b.0));
+        drawn
+    }
+
+    #[test]
+    fn passes_with_the_same_tokens_are_drawn_at_their_own_times() {
+        let mut run = UnnamedLoop::new("chain");
+        for (id, start) in [(1, 0), (2, 10), (3, 20)] {
+            run.start(id, start);
+            run.end(id, start + 4, 100);
+        }
+        let own = [(0.0, 4.0, 100.0), (10.0, 14.0, 100.0), (20.0, 24.0, 100.0)];
+        assert_eq!(drawn(&mut run, 24), own);
+        // The node is the running pass's until that one has ended.
+        run.start(4, 30);
+        assert_eq!(drawn(&mut run, 31), own);
+
+        // In parallel, the node can be of a pass that isn't the last to end.
+        let mut run = UnnamedLoop::new("tree");
+        run.start(1, 0);
+        run.start(2, 1);
+        run.end(2, 3, 100);
+        let of_second = run.ask.clone();
+        run.end(1, 9, 100);
+        run.ask = of_second;
+        assert_eq!(drawn(&mut run, 9), [(0.0, 9.0, 100.0), (1.0, 3.0, 100.0)]);
+    }
+
+    /// Its `end` line has the tokens of all its attempts, and those of
+    /// the model that checked it.
+    #[test]
+    fn a_call_whose_node_has_fewer_tokens_has_its_model() {
+        let mut run = UnnamedLoop::new("chain");
+        run.start(1, 0);
+        run.end(1, 4, 100);
+        run.ask["model"] = "m".into();
+        run.ask["tokens_sent"] = 60.into();
+        assert_eq!(run.spending(4).calls[0].model.as_deref(), Some("m"));
+    }
+
+    /// A start is read as soon as it is written, the state now and then.
+    #[test]
+    fn a_pass_that_isnt_in_the_state_yet_doesnt_take_the_last_ones_tokens() {
+        let mut run = UnnamedLoop::new("chain");
+        run.start(1, 0);
+        run.end(1, 4, 100);
+        let of_first = run.ask.clone();
+        run.start(2, 4);
+        run.ask = of_first;
+        let first = numbered("prime.ask", "pass 1", Some(100));
+        let second = numbered("prime.ask#1", "pass 2", None);
+        assert_eq!(run.calls(5), [first, second]);
+        assert_eq!(run.spending(5).tokens(), 100);
+    }
+
+    /// All of them are within a second of the node, which has its times
+    /// to the microsecond.
+    #[test]
+    fn of_quick_passes_the_closest_one_has_the_node() {
+        for last in 0..4 {
+            let mut run = UnnamedLoop::new("tree");
+            for id in 0..4 {
+                let at = |ms: i64| format!("2026-01-01T00:00:00.{ms:03}Z");
+                run.model.observe_event(&Event::Start {
+                    ts: at(200 * id),
+                    id: Some(id),
+                    path: ASK.to_string(),
+                    label: None,
+                });
+                run.model.observe_event(&Event::End {
+                    ts: at(200 * id + 150),
+                    id: Some(id),
+                    path: ASK.to_string(),
+                    ok: true,
+                    ms: None,
+                    error: None,
+                    tokens_sent: Some(100),
+                    tokens_received: Some(0),
+                    tokens_cached_in: None,
+                    tokens_cache_write: None,
+                    cost_usd: None,
+                });
+            }
+            let finer = |ms: i64| format!("2026-01-01T00:00:00.{ms:03}400Z");
+            run.ask = serde_json::json!({
+                "created_at": finer(200 * last),
+                "completed_at": finer(200 * last + 150),
+                "tokens_sent": 100,
+            });
+            let own = |n: i64| 0.2 * n as f64 + if n == last { 0.0004 } else { 0.0 };
+            let starts = drawn(&mut run, 1).into_iter().map(|span| span.0);
+            let apart = starts
+                .zip(0..4)
+                .map(|(start_s, n)| (start_s - own(n)).abs());
+            assert!(apart.fold(0.0, f64::max) < 1e-6, "{last}");
+        }
+    }
+
     #[test]
     fn passes_that_run_at_once_keep_their_numbers_as_others_start_and_finish() {
         let mut run = UnnamedLoop::new("tree");
@@ -697,20 +803,17 @@ mod tests {
     }
 
     #[test]
-    fn a_pass_an_interrupt_cut_off_still_counts() {
-        let mut run = UnnamedLoop::new("tree");
-        run.start(1, 0);
-        run.start(2, 1);
-        run.start(3, 2);
-        run.end(2, 4, 50);
-        run.model.observe_event(&Event::RunEnd {
-            ts: at(5),
-            ok: false,
-            error: Some("Interrupted".to_string()),
-            signal: None,
-        });
-        let second = numbered("prime.ask#1", "pass 2", Some(50));
-        assert_eq!(run.calls(5), [second]);
+    fn a_pass_the_runs_end_cut_off_still_counts_whatever_the_error_says() {
+        for error in ["Interrupted (Ctrl-C/SIGINT)", "prime: ask: exit 3"] {
+            let mut run = UnnamedLoop::new("tree");
+            run.start(1, 0);
+            run.start(2, 1);
+            run.start(3, 2);
+            run.end(2, 4, 50);
+            run.end_run(5, error);
+            let second = numbered("prime.ask#1", "pass 2", Some(50));
+            assert_eq!(run.calls(5), [second], "{error}");
+        }
     }
 
     #[test]

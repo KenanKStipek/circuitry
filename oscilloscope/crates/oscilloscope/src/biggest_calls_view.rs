@@ -152,7 +152,8 @@ impl CallsView<'_> {
             }
             CallLine::OtherPrompts(at, from) => {
                 let x = canvas.put(6, y, "╚═ ", styles.border);
-                canvas.put(x, y, &other_prompts(&calls[at].calls[from..]), styles.muted);
+                let text = other_prompts(&calls[at].calls[from..], calls[at].unlisted);
+                canvas.put(x, y, &text, styles.muted);
             }
             CallLine::OtherCalls(from) => self.draw_others(canvas, y, &calls[from..]),
         }
@@ -176,7 +177,7 @@ impl CallsView<'_> {
         let glyph_style = tape_glyph_style(RowKind::Unknown, call.status, self.theme);
         let x = canvas.put(4, y, &format!("{glyph} "), glyph_style);
         let after = if call.is_shared() {
-            format!(" ×{}", call.calls.len())
+            format!(" ×{}", call.count())
         } else {
             let passes = call.calls.first().map_or("", |only| only.passes.as_str());
             let space = if passes.is_empty() { "" } else { " " };
@@ -235,8 +236,9 @@ fn context_text(call: &BiggestCall) -> String {
     }
 }
 
-/// `+ 21 more done, 21.1 kt to 36.9 kt · 8 running`.
-fn other_prompts(others: &[SingleCall]) -> String {
+/// `+ 21 more done, 21.1 kt to 36.9 kt · 8 running`, and `· 40 later`
+/// for those of which only the sum is known.
+fn other_prompts(others: &[SingleCall], later: u64) -> String {
     let done: Vec<u64> = others
         .iter()
         .filter(|call| call.spend.running == 0)
@@ -255,6 +257,9 @@ fn other_prompts(others: &[SingleCall]) -> String {
     let running = others.len() - done.len();
     if running > 0 {
         parts.push(format!("{running} running"));
+    }
+    if later > 0 {
+        parts.push(format!("{later} later"));
     }
     format!("+ {}", parts.join(" · "))
 }
@@ -345,6 +350,7 @@ mod tests {
             each: None,
             model: Some("m".to_string()),
             calls: vec![single("prime.plan.write", spend)],
+            unlisted: 0,
         }
     }
 
@@ -427,6 +433,25 @@ mod tests {
             .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
             .collect();
         (drawn, rows.join("\n"))
+    }
+
+    #[test]
+    fn a_shared_row_counts_the_prompts_it_doesnt_list() {
+        let others = |later| other_prompts(&prompts().calls[1..], later);
+        assert_eq!(others(0), "+ 1 more done, 27.2 kt");
+        assert_eq!(others(40), "+ 1 more done, 27.2 kt · 40 later");
+        assert_eq!(other_prompts(&[], 40), "+ 40 later");
+        let calls = BiggestCall {
+            unlisted: 40,
+            ..prompts()
+        };
+        let (_, screen) = draw(150, vec![calls], None);
+        assert!(screen.contains("build › edit ×42 "), "{screen}");
+        assert!(screen.contains("╠═ "), "{screen}");
+        assert!(
+            screen.contains("╚═ + 1 more done, 27.2 kt · 40 later"),
+            "{screen}"
+        );
     }
 
     /// The words of the first row with `text`.

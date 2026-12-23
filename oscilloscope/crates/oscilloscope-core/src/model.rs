@@ -1319,13 +1319,6 @@ pub struct RunModel {
     /// quick steps by the same under-a-second rule as any other row.
     ended_ms: BTreeMap<String, Option<u64>>,
     cancelled_by_run_end: BTreeSet<String>,
-    /// Every id'd open pass's own start timestamp, by path, cancelled
-    /// by an interrupted `run_end` (issue #654) -- `cancelled_by_run_
-    /// end` alone says *that* a path had one, not when it started,
-    /// which `expand_unnamed_loop` still needs to show it as its own
-    /// row rather than letting it silently vanish once `open_by_id`
-    /// itself is cleared.
-    cancelled_pass_starts: BTreeMap<String, Vec<String>>,
     run_start: Option<(String, Option<i32>)>,
     /// `run_start`'s own `ts` (DESIGN.md §3's format table) -- the
     /// run's own start, when `--events` carried one (issue #613's "one
@@ -1350,6 +1343,8 @@ pub struct RunModel {
     effects_ended: u64,
     /// [`Self::has_saved_nodes`]'s own answer, set by `observe`.
     has_saved_nodes: bool,
+    /// The run's start, when it has saved nodes.
+    resumed_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     /// The saved nodes the last state holds that this run has yet to
     /// run again ([`Self::flatten_run_state`]), set by `observe`.
     waiting_saved_nodes: BTreeSet<String>,
@@ -1412,7 +1407,11 @@ pub struct RunModel {
     /// `Event::Start`'s own `ts`, by `id` -- `started_at` alone keeps
     /// only the latest start *per path*, which can't tell two
     /// concurrently open ids at the same (unnamed-loop) path apart.
-    start_ts_by_id: BTreeMap<i64, String>,
+    /// With it, how many passes had started at its path.
+    start_by_id: BTreeMap<i64, (String, u64)>,
+    /// How many passes started after the first one, for each path a
+    /// step ran at again.
+    passes_again: BTreeMap<String, u64>,
     /// Every concrete path that has had at least one id-paired
     /// `start` observed via events -- `observe`'s own state-based
     /// interval capture (`push_state_interval`) never pushes a new
@@ -1502,6 +1501,9 @@ pub struct RunModel {
     /// updated at every push, so it never scans the whole log on
     /// every row, every frame.
     last_interval_index: BTreeMap<String, usize>,
+    /// For each of `step_intervals`, its place among the passes at its
+    /// path.
+    places: Vec<PlaceAtPath>,
     /// `step_intervals`'s own highest index for each path, among
     /// only the intervals that carry token figures of their own
     /// (issue #857) -- [`Self::last_seen_tokens`]'s own O(1) lookup.
@@ -1518,15 +1520,11 @@ pub struct RunModel {
     /// `step_intervals` entry by `observe`'s own state-based capture
     /// -- the dedup key for that half of the log.
     recorded_state_intervals: BTreeSet<(String, String)>,
-    /// Once [`MAX_STEP_INTERVALS`] entries have been logged, a
-    /// dropped pass's own path is no longer kept (issue #649: "then
-    /// keeps only counts per minute") -- just how many of its own
-    /// start/end events fell in each clock minute, keyed by the
-    /// first 16 characters of the timestamp (`"2026-10-08T11:52"`,
-    /// true of both an RFC-3339 event timestamp and state's own
-    /// microsecond-plus-offset one), for the Time screen's events/
-    /// min strip to keep covering a run this large.
-    overflowed_minute_counts: BTreeMap<String, u32>,
+    /// The passes that ended once [`MAX_STEP_INTERVALS`] entries had
+    /// been logged ([`Self::overflowed_passes`]).
+    overflowed: BTreeMap<OverflowKey, SummedPasses>,
+    /// When the last of those ended at each path.
+    overflowed_ends: BTreeMap<String, String>,
     /// How many passes [`RunModel::step_intervals`] has dropped in
     /// total past the cap -- since their own paths are no longer
     /// kept, a caller building a history record folds this whole
@@ -1723,6 +1721,33 @@ pub struct StepInterval {
     pub tokens_cached_in: Option<u64>,
 }
 
+/// A pass among those at its path.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlaceAtPath {
+    /// How many had started there when it did.
+    pub(crate) nth: u64,
+    /// The one that was logged before it, and the one after, by their
+    /// places in [`RunModel::step_intervals`].
+    pub(crate) before: Option<usize>,
+    pub(crate) after: Option<usize>,
+}
+
+/// The passes of one step that ended in the same minute, as one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SummedPasses {
+    pub passes: u64,
+    /// Their path, with `iter_*` for each pass number.
+    pub step: String,
+    /// What they used together, from the first start in that minute to
+    /// the last end, with the path of one of them.
+    pub interval: StepInterval,
+}
+
+/// Step, minute since the epoch, and whether the passes had a price and
+/// said what they read from cache, so that a sum has either for all of
+/// its passes or for none.
+type OverflowKey = (String, i64, bool, bool);
+
 /// What the finished calls of a run cost, and how many of their tokens
 /// that covers ([`RunModel::seen_cost`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -1863,7 +1888,6 @@ impl RunModel {
             started_at: BTreeMap::new(),
             ended_ms: BTreeMap::new(),
             cancelled_by_run_end: BTreeSet::new(),
-            cancelled_pass_starts: BTreeMap::new(),
             run_start: None,
             run_start_ts: None,
             run_end: None,
@@ -1871,6 +1895,7 @@ impl RunModel {
             latest_event_ts: None,
             effects_ended: 0,
             has_saved_nodes: false,
+            resumed_at: None,
             waiting_saved_nodes: BTreeSet::new(),
             frozen_end_ts: None,
             latest_report: None,
@@ -1884,7 +1909,8 @@ impl RunModel {
             run_start_config: None,
             run_start_label: None,
             label_hint: None,
-            start_ts_by_id: BTreeMap::new(),
+            start_by_id: BTreeMap::new(),
+            passes_again: BTreeMap::new(),
             paths_with_id_events: BTreeSet::new(),
             step_intervals: Vec::new(),
             backfilled_intervals: Vec::new(),
@@ -1896,9 +1922,11 @@ impl RunModel {
             pending_state_tokens_order: VecDeque::new(),
             pending_state_tokens_noted: BTreeMap::new(),
             last_interval_index: BTreeMap::new(),
+            places: Vec::new(),
             last_interval_with_tokens_index: BTreeMap::new(),
             recorded_state_intervals: BTreeSet::new(),
-            overflowed_minute_counts: BTreeMap::new(),
+            overflowed: BTreeMap::new(),
+            overflowed_ends: BTreeMap::new(),
             overflowed_total_passes: 0,
             interval_offset_cache: std::cell::RefCell::new((None, Vec::new())),
             waiting_pass_names: Default::default(),
@@ -2004,7 +2032,7 @@ impl RunModel {
                 path,
                 label,
             } => {
-                self.started_at.insert(path.clone(), ts.clone());
+                let again = self.started_at.insert(path.clone(), ts.clone()).is_some();
                 self.last_started = Some(path.clone());
                 self.note_event_ts(ts);
                 self.ended_ms.remove(path);
@@ -2026,7 +2054,8 @@ impl RunModel {
                 match id {
                     Some(id) => {
                         self.open_by_id.insert(*id, path.clone());
-                        self.start_ts_by_id.insert(*id, ts.clone());
+                        let nth = self.count_pass(path, again);
+                        self.start_by_id.insert(*id, (ts.clone(), nth));
                         self.paths_with_id_events.insert(path.clone());
                     }
                     None => {
@@ -2053,7 +2082,7 @@ impl RunModel {
                 match id {
                     Some(id) => {
                         self.open_by_id.remove(id);
-                        if let Some(start_ts) = self.start_ts_by_id.remove(id) {
+                        if let Some((start_ts, nth)) = self.start_by_id.remove(id) {
                             // Issue #855/#857: an `end` line's own
                             // token counts, once an engine writes them, are
                             // preferred over anything a later state snapshot
@@ -2092,7 +2121,7 @@ impl RunModel {
                                         *tokens_cached_in,
                                     ),
                                 };
-                            self.push_step_interval(StepInterval {
+                            let interval = StepInterval {
                                 path: path.clone(),
                                 start_ts,
                                 end_ts: ts.clone(),
@@ -2101,7 +2130,8 @@ impl RunModel {
                                 tokens_received: final_received,
                                 cost_usd: final_cost,
                                 tokens_cached_in: final_cached_in,
-                            });
+                            };
+                            self.push_step_interval(interval, nth);
                         }
                     }
                     None => {
@@ -2149,21 +2179,6 @@ impl RunModel {
                     .as_deref()
                     .is_some_and(|e| e.starts_with("Interrupted"));
                 if interrupted {
-                    // Issue #654: an id'd open pass (every unnamed
-                    // loop's own pass gets one) still has a real
-                    // start time of its own, in `start_ts_by_id` --
-                    // captured here, before `open_by_id` itself is
-                    // cleared below, so an expanded unnamed loop can
-                    // still show this cancelled pass as its own row
-                    // instead of it simply vanishing.
-                    for (id, path) in &self.open_by_id {
-                        if let Some(start_ts) = self.start_ts_by_id.get(id) {
-                            self.cancelled_pass_starts
-                                .entry(path.clone())
-                                .or_default()
-                                .push(start_ts.clone());
-                        }
-                    }
                     for path in self.open_by_id.values() {
                         self.cancelled_by_run_end.insert(path.clone());
                     }
@@ -2530,30 +2545,44 @@ impl RunModel {
         self.ended.contains_key(path)
     }
 
-    /// Every currently open (not yet ended) id'd `start` at `path` --
-    /// an unnamed loop's own passes each get an id of their own
-    /// (DESIGN.md: "Without `--events` they can't be told apart"),
-    /// so this is every pass still running right now, its own start
-    /// timestamp. A `use`/tree-loop child reached only through events
-    /// never shows up in `flat` while it runs at all (DESIGN.md §1.4),
-    /// which is exactly when this is needed.
-    pub fn open_starts_at(&self, path: &str) -> Vec<&str> {
-        self.open_by_id
-            .iter()
-            .filter(|(_, p)| p.as_str() == path)
-            .filter_map(|(id, _)| self.start_ts_by_id.get(id).map(String::as_str))
-            .collect()
+    /// Counts a pass that starts at `path`, `again` when it isn't the
+    /// first there, and returns how many had started.
+    fn count_pass(&mut self, path: &str, again: bool) -> u64 {
+        if !again {
+            return 0;
+        }
+        let passes = self.passes_again.entry(path.to_string()).or_default();
+        *passes += 1;
+        *passes
     }
 
-    /// Every id'd pass at `path` an interrupted `run_end` cancelled
-    /// mid-flight (issue #654), its own start timestamp -- unlike
-    /// [`Self::open_starts_at`], these never get an `end` event of
-    /// their own; the run simply stopped.
-    pub fn cancelled_pass_starts_at(&self, path: &str) -> &[String] {
-        self.cancelled_pass_starts
-            .get(path)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+    /// Whether a pass of this run that has ended at `path` is known from
+    /// the state alone. A resumed run's saved passes are of another.
+    fn has_state_interval(&self, path: &str) -> bool {
+        let from = (path.to_string(), String::new());
+        let recorded = self.recorded_state_intervals.range(from..);
+        let mut at_path = recorded.take_while(|(at, _)| at == path);
+        at_path.any(|(_, created_at)| {
+            let times = crate::diff::parse_instant(created_at).zip(self.resumed_at);
+            times.is_none_or(|(created, run_start)| created >= run_start)
+        })
+    }
+
+    /// Whether a second pass has started at `path`.
+    pub(crate) fn ran_again(&self, path: &str) -> bool {
+        self.passes_again.contains_key(path)
+    }
+
+    /// How many passes had started at `path` when the first of those
+    /// that are running did.
+    pub(crate) fn passes_ahead_of_running(&self, path: &str) -> u64 {
+        let open = self.open_by_id.iter().filter(|(_, at)| *at == path);
+        let first = open.filter_map(|(id, _)| Some(self.start_by_id.get(id)?.1));
+        first.min().unwrap_or_else(|| {
+            // Only the state says it runs, so it comes after all of them.
+            let ended = u64::from(self.has_state_interval(path));
+            ended + self.passes_again.get(path).copied().unwrap_or(0)
+        })
     }
 
     /// `path`'s own latest `end` event duration, in seconds: `None`
@@ -2576,7 +2605,7 @@ impl RunModel {
     /// intervals` so `push_state_interval`'s own backfill (issue
     /// #780) can find it in one lookup, never a scan of the whole
     /// log.
-    fn push_step_interval(&mut self, interval: StepInterval) {
+    fn push_step_interval(&mut self, interval: StepInterval, nth: u64) {
         let has_tokens = interval.tokens_sent.is_some() && interval.tokens_received.is_some();
         // Issue #872: counted here, before the cap check below, so a
         // pass dropped once the log is full still grows Totals --
@@ -2589,8 +2618,9 @@ impl RunModel {
         self.seen_cost.add(&interval);
         if self.step_intervals.len() >= MAX_STEP_INTERVALS {
             self.overflowed_total_passes += 1;
-            self.bump_overflowed_minute(&interval.start_ts);
-            self.bump_overflowed_minute(&interval.end_ts);
+            let (path, end_ts) = (interval.path.clone(), interval.end_ts.clone());
+            self.overflowed_ends.insert(path, end_ts);
+            self.sum_overflowed(interval);
             return;
         }
         let unfilled = interval.tokens_sent.is_none();
@@ -2599,7 +2629,15 @@ impl RunModel {
         self.step_intervals.push(interval);
         // Always the new highest index for `path` -- `index` only
         // ever grows, one push at a time.
-        self.last_interval_index.insert(path.clone(), index);
+        let before = self.last_interval_index.insert(path.clone(), index);
+        if let Some(before) = before {
+            self.places[before].after = Some(index);
+        }
+        self.places.push(PlaceAtPath {
+            nth,
+            before,
+            after: None,
+        });
         if has_tokens {
             self.note_interval_with_tokens(&path, index);
         }
@@ -2691,12 +2729,52 @@ impl RunModel {
         Some(snapshot)
     }
 
-    /// Counts one dropped interval's own start or end event into its
-    /// clock minute (`overflowed_minute_counts`'s own key, the first
-    /// 16 characters of `ts`).
-    fn bump_overflowed_minute(&mut self, ts: &str) {
-        let minute = ts.get(..16).unwrap_or(ts).to_string();
-        *self.overflowed_minute_counts.entry(minute).or_insert(0) += 1;
+    fn sum_overflowed(&mut self, mut pass: StepInterval) {
+        let instant = |ts: &str| crate::diff::parse_instant(ts);
+        let Some(end) = instant(&pass.end_ts) else {
+            return;
+        };
+        let minute = end.timestamp().div_euclid(60);
+        let minute_start = chrono::DateTime::from_timestamp(minute * 60, 0).unwrap_or_default();
+        if instant(&pass.start_ts).is_none_or(|start| start < minute_start) {
+            pass.start_ts = minute_start.to_rfc3339();
+        }
+        let step = crate::plan::normalize_pass_segments(&pass.path);
+        let has_price = pass.cost_usd.is_some_and(|usd| usd > 0.0);
+        let key = (
+            step.clone(),
+            minute,
+            has_price,
+            pass.tokens_cached_in.is_some(),
+        );
+        let Some(sum) = self.overflowed.get_mut(&key) else {
+            let first = SummedPasses {
+                passes: 1,
+                step,
+                interval: pass,
+            };
+            self.overflowed.insert(key, first);
+            return;
+        };
+        fn add<T: std::ops::Add<Output = T>>(sum: &mut Option<T>, more: Option<T>) {
+            *sum = match (sum.take(), more) {
+                (Some(sum), Some(more)) => Some(sum + more),
+                (sum, more) => sum.or(more),
+            };
+        }
+        sum.passes += 1;
+        let all = &mut sum.interval;
+        if instant(&pass.start_ts) < instant(&all.start_ts) {
+            all.start_ts = pass.start_ts;
+        }
+        if instant(&all.end_ts) < Some(end) {
+            all.end_ts = pass.end_ts;
+        }
+        all.ok &= pass.ok;
+        add(&mut all.tokens_sent, pass.tokens_sent);
+        add(&mut all.tokens_received, pass.tokens_received);
+        add(&mut all.tokens_cached_in, pass.tokens_cached_in);
+        add(&mut all.cost_usd, pass.cost_usd);
     }
 
     /// Pushes a state-sourced interval (`observe`'s own "just finished"
@@ -2822,8 +2900,10 @@ impl RunModel {
         if self.recorded_state_intervals.contains(&key) {
             return;
         }
+        let again = self.has_state_interval(path);
+        let nth = self.count_pass(path, again);
         self.recorded_state_intervals.insert(key);
-        self.push_step_interval(StepInterval {
+        let interval = StepInterval {
             path: path.to_string(),
             start_ts: created_at.to_string(),
             end_ts: completed_at.to_string(),
@@ -2832,7 +2912,8 @@ impl RunModel {
             tokens_received,
             cost_usd,
             tokens_cached_in,
-        });
+        };
+        self.push_step_interval(interval, nth);
     }
 
     /// Records `text` for `path` (issue #864), evicting the
@@ -2861,9 +2942,8 @@ impl RunModel {
     }
 
     /// Every interval logged so far (issue #649's history record) --
-    /// at most [`MAX_STEP_INTERVALS`]; [`RunModel::overflowed_minute_counts`]
-    /// and [`RunModel::overflowed_total_passes`] cover the rest, by
-    /// clock minute and in total, with no per-path timing.
+    /// at most [`MAX_STEP_INTERVALS`]; [`RunModel::overflowed_passes`]
+    /// has the rest.
     pub fn step_intervals(&self) -> &[StepInterval] {
         &self.step_intervals
     }
@@ -3014,19 +3094,28 @@ impl RunModel {
 
     /// How many passes [`RunModel::step_intervals`] has dropped past
     /// its own cap, in total -- a caller building a history record
-    /// folds this whole count into `(other)`, since no per-path
-    /// breakdown survives the cap any more.
+    /// folds this whole count into `(other)`.
     pub fn overflowed_total_passes(&self) -> u64 {
         self.overflowed_total_passes
     }
 
-    /// Counts of dropped start/end events per clock minute, past
-    /// [`RunModel::step_intervals`]'s own cap -- the Time screen's
-    /// events/min strip's own tail for a run large enough to reach
-    /// it. Keyed by the first 16 characters of the timestamp
-    /// (`"2026-10-08T11:52"`).
-    pub fn overflowed_minute_counts(&self) -> &BTreeMap<String, u32> {
-        &self.overflowed_minute_counts
+    /// The place at its path of each of [`RunModel::step_intervals`].
+    pub(crate) fn places_at_path(&self) -> &[PlaceAtPath] {
+        &self.places
+    }
+
+    /// The end of the last pass that ended at `path`.
+    pub(crate) fn last_end_ts(&self, path: &str) -> Option<&str> {
+        let summed = self.overflowed_ends.get(path);
+        let end_ts = summed.or_else(|| Some(&self.last_step_interval(path)?.end_ts));
+        end_ts.map(String::as_str)
+    }
+
+    /// The passes [`RunModel::step_intervals`] has no room for, summed
+    /// by step and by the minute they ended in, so there are only as
+    /// many of these as the run has steps and minutes.
+    pub fn overflowed_passes(&self) -> impl Iterator<Item = &SummedPasses> {
+        self.overflowed.values()
     }
 
     /// `run_start`'s own `config` field (issue #697), when the engine
@@ -3209,6 +3298,9 @@ impl RunModel {
             .map(|(path, _)| path)
             .collect();
         self.has_saved_nodes = !saved.is_empty();
+        self.resumed_at = self
+            .resumed_at
+            .or(self.has_saved_nodes.then_some(run_start));
         if saved.is_empty() {
             return BTreeSet::new();
         }
@@ -6434,42 +6526,111 @@ mod tests {
         assert_eq!(intervals[1].end_ts, "2026-01-01T00:00:12Z");
     }
 
-    /// Past [`MAX_STEP_INTERVALS`], a dropped pass no longer keeps
-    /// its own path, only a count per clock minute of its start and
-    /// end events (issue #649: "then keeps only counts per minute") --
-    /// the Time screen's events/min strip's own tail at this scale.
+    /// Past [`MAX_STEP_INTERVALS`], passes are summed by step and minute.
     #[test]
-    fn step_intervals_past_the_cap_count_by_minute_not_by_path() {
+    fn passes_past_the_cap_are_summed_by_step_and_minute() {
         let mut model = RunModel::new();
-        for i in 0..(MAX_STEP_INTERVALS + 3) {
-            let id = i as i64 + 1;
+        let mut pass = |id: usize, path: &str, start: &str, end: &str, cost_usd: Option<f64>| {
+            let id = Some(id as i64);
             model.observe_event(&Event::Start {
-                ts: "2026-01-01T00:00:00Z".to_string(),
-                id: Some(id),
-                path: "prime.loop.nap".to_string(),
+                ts: format!("2026-01-01T{start}Z"),
+                id,
+                path: path.to_string(),
                 label: None,
             });
             model.observe_event(&Event::End {
-                ts: "2026-01-01T00:01:00Z".to_string(),
-                id: Some(id),
-                path: "prime.loop.nap".to_string(),
+                ts: format!("2026-01-01T{end}Z"),
+                id,
+                path: path.to_string(),
                 ok: true,
-                ms: Some(60_000),
+                ms: None,
                 error: None,
-                tokens_sent: None,
-                tokens_received: None,
-                tokens_cached_in: None,
+                tokens_sent: Some(100),
+                tokens_received: Some(20),
+                tokens_cached_in: Some(40),
                 tokens_cache_write: None,
-                cost_usd: None,
+                cost_usd,
             });
+        };
+        for id in 0..MAX_STEP_INTERVALS {
+            pass(id, "prime.ask", "00:00:00", "00:00:01", None);
+        }
+        let past = [
+            ("prime.all.iter_1.ask", "00:01:02", "00:01:05", None),
+            // It started in the minute before the one it ended in.
+            ("prime.all.iter_2.ask", "00:00:30", "00:01:09", None),
+            ("prime.all.iter_3.ask", "00:01:08", "00:01:09", Some(0.5)),
+            ("prime.all.iter_4.ask", "00:01:09", "00:02:01", None),
+            ("prime.other", "00:02:01", "00:02:02", None),
+        ];
+        for (n, (path, start, end, cost_usd)) in past.into_iter().enumerate() {
+            pass(MAX_STEP_INTERVALS + n, path, start, end, cost_usd);
         }
         assert_eq!(model.step_intervals().len(), MAX_STEP_INTERVALS);
-        assert_eq!(model.overflowed_total_passes(), 3);
-        let minutes = model.overflowed_minute_counts();
-        // Every dropped pass starts at :00:00 and ends at :01:00 --
-        // one bucket per minute, 3 events each (3 dropped passes).
-        assert_eq!(minutes.get("2026-01-01T00:00"), Some(&3));
-        assert_eq!(minutes.get("2026-01-01T00:01"), Some(&3));
+        assert_eq!(model.overflowed_total_passes(), 5);
+        let sums = model.overflowed_passes().map(|sum| {
+            let of = &sum.interval;
+            let (start, end) = (&of.start_ts[11..19], &of.end_ts[11..19]);
+            let tokens = (of.tokens_sent, of.tokens_received, of.tokens_cached_in);
+            assert_eq!(tokens.0, Some(sum.passes * 100));
+            assert_eq!(tokens.1, Some(sum.passes * 20));
+            assert_eq!(tokens.2, Some(sum.passes * 40));
+            (sum.passes, sum.step.as_str(), start, end, of.cost_usd)
+        });
+        let expected = [
+            (2, "prime.all.iter_*.ask", "00:01:00", "00:01:09", None),
+            (1, "prime.all.iter_*.ask", "00:01:08", "00:01:09", Some(0.5)),
+            (1, "prime.all.iter_*.ask", "00:02:00", "00:02:01", None),
+            (1, "prime.other", "00:02:01", "00:02:02", None),
+        ];
+        assert_eq!(sums.collect::<Vec<_>>(), expected);
+        // The last end is that of the path itself, in the log or past it.
+        let last_end = |path: &str| model.last_end_ts(path).map(|ts| &ts[11..19]);
+        assert_eq!(last_end("prime.ask"), Some("00:00:01"));
+        assert_eq!(last_end("prime.all.iter_3.ask"), Some("00:01:09"));
+        assert_eq!(last_end("prime.all.iter_4.ask"), Some("00:02:01"));
+        assert_eq!(last_end("prime.all.iter_5.ask"), None);
+    }
+
+    /// How many passes ended at `path`, or had started ahead of the one
+    /// that runs.
+    #[test]
+    fn passes_known_from_the_state_alone_are_numbered_too() {
+        let state = |created: u32, completed: Option<u32>| {
+            let at = |second: u32| format!("2026-01-01T00:00:{second:02}Z");
+            json!({
+                "runtime": {"last_run": {"started_at": at(10)}},
+                "prime": {"value": null, "meta": {"created_at": at(10)},
+                    "nap": {"value": null, "meta": {
+                        "created_at": at(created), "completed_at": completed.map(at),
+                    }}},
+            })
+        };
+        let mut model = RunModel::new();
+        let mut ahead = |state: Value| {
+            model.observe(&state, &PlanTree::empty(), ProcessState::Running);
+            (
+                model.passes_ahead_of_running("prime.nap"),
+                model.ran_again("prime.nap"),
+            )
+        };
+        // The step had failed in the run this one resumes.
+        assert_eq!(ahead(state(1, Some(5))), (0, false));
+        assert_eq!(ahead(state(11, None)), (0, false));
+        ahead(state(11, Some(12)));
+        assert_eq!(ahead(state(12, None)), (1, false));
+        ahead(state(12, Some(13)));
+        assert_eq!(ahead(state(13, None)), (2, true));
+
+        // A start without an id is that of the pass that runs.
+        let mut model = RunModel::new();
+        model.observe_event(&Event::Start {
+            ts: "2026-01-01T00:00:11Z".to_string(),
+            id: None,
+            path: "prime.nap".to_string(),
+            label: None,
+        });
+        assert_eq!(model.passes_ahead_of_running("prime.nap"), 0);
     }
 
     /// Issue #872: once more than [`MAX_STEP_INTERVALS`] passes have
