@@ -2517,13 +2517,18 @@ isn't known is listed without a lane, and `t` opens the clock only with a
 run that has one.
 
 *The axis* (`Axis`, `Window`) goes from the first start to the last ETA,
-with what stands after each run's end (`17:50:22`, `ok`), and a column is
-the smallest step of time at which all of it fits. Ticks follow the
+with what stands after each run's end (`17:50:22`, `ok`), and a column
+is the smallest step of time at which all of it fits. Ticks follow the
 Flow's timeline (`tick_step_s`), on whole steps of the clock in osi's
-zone. `+` goes one step closer and `-` one step back, down to the whole
-axis; `←→` scroll by an eighth of the screen, never past the axis' ends.
-Closer than the whole axis, the screen follows now, which stands at two
-thirds of it, until it is scrolled.
+zone, after that went forward or back too. Every step divides a day or
+is whole days, so a day starts on a tick, which shows its date (`Jan 2`)
+in place of `00:00:00`. A time on another day than the one left of it,
+today's for the first, has its date in front of it, unless that would
+cover the next day's. A run's end and the peak have theirs when they
+aren't today's. `+` goes one step closer and `-` one step back, down to
+the whole axis; `←→` scroll by an eighth of the screen, never past the
+axis' ends. Closer than the whole axis, the screen follows now, which
+stands at two thirds of it, until it is scrolled.
 
 *What gives way* (`fold`) on a smaller terminal: the chart of all runs
 down to four rows, which it keeps while the blank rows between the runs
@@ -3110,7 +3115,7 @@ while it is shown, along with the track and from the same index of the rows (`tr
 - **Scale.** `timeline::Scale` is linear, from the run's start to now or its end, over the cells right of the
   names: 50 cells of names from a pane 185 wide, 40 from 98, else 30. A moment's cell is its
   time divided by the time per cell, rounded down, and never past the last cell. `Scale::ticks` takes
-  the smallest listed step that is at least twelve cells.
+  the smallest listed step that is at least twelve cells, or else the fewest days that are.
 - **Phases.** Every phase has a line. When there are more phases than rows, the ones drawn include the
   selected one, else the followed or running one. Where two marks share a cell, an unhandled failure
   is drawn over a handled one, then a warning, then a decision.
