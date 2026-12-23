@@ -283,7 +283,12 @@ const EVENT_TS_PRECISION_S: f64 = 0.001;
 /// Whether an interval that started at `start_ts` came with a resumed
 /// run's saved state, rather than from the run itself.
 pub(crate) fn starts_ahead_of_run(run_start_ts: &str, start_ts: &str) -> bool {
-    duration_seconds(run_start_ts, start_ts).is_some_and(|start_s| start_s <= -EVENT_TS_PRECISION_S)
+    duration_seconds(run_start_ts, start_ts).is_some_and(is_ahead_of_run)
+}
+
+/// The same for a start `start_s` seconds after the run's.
+pub(crate) fn is_ahead_of_run(start_s: f64) -> bool {
+    start_s <= -EVENT_TS_PRECISION_S
 }
 
 /// The paths of the nodes `state` still holds from the run whose

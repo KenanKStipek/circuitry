@@ -1140,8 +1140,10 @@ Grouping every interval by display key and merging overlapping
 `[start_s, end_s]` ranges before summing is what makes a tree loop's
 concurrent passes count their overlap once, for free, whether the
 loop is named (each pass its own concrete path) or not (one path,
-several passes in sequence). Capped at 50,000 entries; past that,
-further passes only bump a per-path count with no timing.
+several passes in sequence). Capped at 50,000 entries. The passes past
+that are summed by step and by the minute they ended in
+(`RunModel::overflowed_passes`), which the Signal counts; a history
+record has only their number, under `(other)`.
 
 Tokens and cost (issue #780) always come from state, whichever
 source gave the interval its own timing: an `--events`-paired
@@ -1767,17 +1769,31 @@ price.
   and then where the run ends. An ended run has no `Ahead`, and with
   fewer than three runs to go by there are no usual figures at all.
 
-**Biggest Calls** (`biggest_calls`) has the calls by tokens: their
-share of the run, turns, context, cost, and the part of their input
-that was read again from cache. An agent has a row of its own, with its
-context from the first turn to the last. The prompts at one step of a
-loop share a row, with their count and their average. The passes of an
-unnamed loop write one path, so their calls are `pass 1` and up, in the
-order they started. Passes that run at once share one running row, which
-is the first of them to have started: it keeps its number until that
-pass finishes, and is then the next one still running. The state keeps
-one node per path, so that row's figures are those of the pass that
-wrote last. A pass that an interrupt cut off has no row, but counts.
+**A call's figures** (`SpendingSource::calls`) are its `end` line's. Its
+model, its turns and its finer times are its node's, and the state keeps
+one node per path, however often a step ran. So a node is of the pass
+with its tokens whose start and end are closest to the node's, within a
+second (`SpendingSource::is_of_pass`); the other passes at that path
+have the times of their events. The passes past the 50,000 osi keeps the
+times of ("Run history", §6.3c) count in their phase and step, their
+input is drawn in the minute they ended in, and they have no row of
+their own in the ledger.
+
+**Biggest Calls** (`biggest_calls`) has the calls by tokens: their share
+of the run, turns, context, cost, and the part of their input that was
+read again from cache. An agent has a row of its own, with its context
+from the first turn to the last. The prompts at one step of a loop share
+a row, with their count and their average. The passes of an unnamed loop
+write one path, so their calls are `pass 1` and up, in the order they
+started. Passes that run at once share one running row, which is the
+first of them to have started: it keeps its number until that pass
+finishes, and is then the next one still running. The state keeps one
+node per path, so that row's figures are those of the pass that wrote
+last. A pass that the run's end cut off has no row, but counts. Of the
+passes past the 50,000 osi keeps the times of, a row has the count and
+the tokens, and its last line says how many they are (`+ 21 more done,
+21.1 kt to 36.9 kt · 40 later`). The agents among them share a row per
+step.
 
 - **What opens** (`biggest_calls::call_lines`): rows to spare open the
   shared rows to their largest prompt and a count of the others, the
