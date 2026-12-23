@@ -2502,14 +2502,15 @@ run that has one.
 with what stands after each run's end (`17:50:22`, `ok`), and a column
 is the smallest step of time at which all of it fits. Ticks follow the
 Flow's timeline (`tick_step_s`), on whole steps of the clock in osi's
-zone. Every step divides a day or is whole days, so a day starts on a
-tick, which shows its date (`Jan 2`) in place of `00:00:00`. The first
-tick on the screen has its date before its time when it isn't today's,
-and so do a run's end and the peak. `+` goes one step closer and `-` one
-step back, down to the whole axis; `←→` scroll by an eighth of the
-screen, never past the axis' ends. Closer than the whole axis, the
-screen follows now, which stands at two thirds of it, until it is
-scrolled.
+zone, after that went forward or back too. Every step divides a day or
+is whole days, so a day starts on a tick, which shows its date (`Jan 2`)
+in place of `00:00:00`. A time on another day than the one left of it,
+today's for the first, has its date in front of it, unless that would
+cover the next day's. A run's end and the peak have theirs when they
+aren't today's. `+` goes one step closer and `-` one step back, down to
+the whole axis; `←→` scroll by an eighth of the screen, never past the
+axis' ends. Closer than the whole axis, the screen follows now, which
+stands at two thirds of it, until it is scrolled.
 
 *What gives way* (`fold`) on a smaller terminal: the chart of all runs
 down to four rows, which it keeps while the blank rows between the runs

@@ -228,8 +228,8 @@ pub struct Scale {
 }
 
 /// Each of them divides a day, so that a day starts on a tick.
-const TICK_STEPS_S: [u64; 17] = [
-    1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14_400, 28_800, 86_400,
+const TICK_STEPS_S: [u64; 18] = [
+    1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14_400, 28_800, 43_200, 86_400,
 ];
 const TICK_CELLS: f64 = 12.0;
 
@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(step(20.0 * 3600.0), 7200);
         assert_eq!(step(21.0 * 3600.0), 14400);
         // Then whole days.
-        assert_eq!(step(100.0 * 3600.0), 86_400);
+        assert_eq!(step(121.0 * 3600.0), 86_400);
         assert_eq!(step(241.0 * 3600.0), 2 * 86_400);
         let ticks = Scale::new(140.608, 133).ticks();
         let cells: Vec<usize> = ticks.iter().map(|t| t.0).collect();

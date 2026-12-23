@@ -528,7 +528,7 @@ is named after the time: `ETA 17:49:29, +17s if fix runs (4 of 10)`.
 **Timeline (`t`).** `flow--timeline--187x61`. The same run against time; `t` again goes back to the stations.
 - **Scale:** the run from its start to now, or to its end, over the whole width right of the names, linear; the first
   row states it (`1.1s per column`). Ticks are the smallest of 1, 2, 5, 10, 15, 30 s, 1, 2, 5, 10, 15, 30 min, 1, 2, 4,
-  8, 24 h that puts them at least twelve cells apart, and whole days past that.
+  8, 12, 24 h that puts them at least twelve cells apart, and whole days past that.
 - **Phases:** each has a line of its own, always: glyph, name, time, and, when calls overlapped in it, how many ran
   at once at the most and how many rows are shown for them (`8 at once · 9 rows`). On its `─` span, `◆` marks a
   decision, `✗` a failure and `▲` a warning, at the moment it happened. The words of "Decisions under their phase" stand
@@ -776,9 +776,9 @@ finished step across the runs, with the run's name in front (§3.2).
 shows overlap, gaps and the order in which the runs will end.
 
 - **One axis** for all runs, from the first start to the last ETA; the first row states the scale (`2s per column`). `┃`
-  is now, through every lane. Ticks follow the Flow timeline's rule (§2.3). A tick at midnight is its date (`Jan 2`),
-  and a time on another day than today has its date where no tick before it says so (`Jan 1 17:48:52`). Earlier runs are
-  not on it.
+  is now, through every lane. Ticks follow the Flow timeline's rule (§2.3). A tick at midnight is its date (`Jan 2`).
+  A time on another day than the one left of it has its date too (`Jan 1 08:00:00`), unless the next day's needs the
+  room, and so do a run's end and the peak when they aren't today's. Earlier runs are not on it.
 - **A lane** is a run's phases: `├ build ──┤` has run, `├╌ check ╌┤` is ahead at its usual time. A phase that did work
   in fewer than half of the last runs is named, not drawn, as in the ETA (`+17s if fix runs (4 of 10)`). The ETA
   stands at the lane's end; a finished run has `ok` or `✗ failed` there. A phase's name never sits under the Now line:

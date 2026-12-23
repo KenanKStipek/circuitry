@@ -178,17 +178,26 @@ impl Grid {
         self.from_s + cell as f64 * self.cell_s
     }
 
-    /// Each tick's cell and time, on whole steps of the clock that is
-    /// `ahead_of_utc_s` ahead of UTC.
-    pub fn ticks(&self, ahead_of_utc_s: f64) -> Vec<(usize, f64)> {
+    /// Each tick's cell and time, on whole steps of the local clock,
+    /// which is `ahead_of_utc_s` of a time ahead of UTC then.
+    pub fn ticks(&self, ahead_of_utc_s: impl Fn(f64) -> f64) -> Vec<(usize, f64)> {
         let step_s = tick_step_s(self.cell_s) as f64;
-        let first = ((self.from_s + ahead_of_utc_s) / step_s - 1e-6).ceil();
-        (0..)
-            .map(|n| (first + f64::from(n)) * step_s - ahead_of_utc_s)
-            .map(|at_s| (self.cell(at_s), at_s))
-            .take_while(|(cell, _)| *cell < self.width as i64)
-            .map(|(cell, at_s)| (cell.max(0) as usize, at_s))
-            .collect()
+        let mut ahead_s = ahead_of_utc_s(self.from_s);
+        let first = ((self.from_s + ahead_s) / step_s - 1e-6).ceil();
+        let mut ticks: Vec<(usize, f64)> = Vec::new();
+        for local_s in (0..).map(|n| (first + f64::from(n)) * step_s) {
+            // The clock can go forward or back between two ticks.
+            ahead_s = ahead_of_utc_s(local_s - ahead_s);
+            let at_s = local_s - ahead_s;
+            let cell = self.cell(at_s);
+            if cell >= self.width as i64 {
+                break;
+            }
+            if ticks.last().is_none_or(|(_, last_s)| at_s > *last_s) {
+                ticks.push((cell.max(0) as usize, at_s));
+            }
+        }
+        ticks
     }
 
     /// The input of `runs` together in each cell, as a rate per minute.
@@ -757,7 +766,7 @@ mod tests {
     fn the_ticks_are_on_whole_steps_at_least_twelve_columns_apart() {
         // 12 columns of 2 s are 24 s, so every 30 s.
         let ticks = [(10, 1020.0), (25, 1050.0), (40, 1080.0), (55, 1110.0)];
-        assert_eq!(GRID.ticks(0.0), ticks);
+        assert_eq!(GRID.ticks(|_| 0.0), ticks);
     }
 
     #[test]
@@ -768,9 +777,30 @@ mod tests {
             width: 30,
         };
         let utc = [(0, 0.0), (12, 3600.0), (24, 7200.0)];
-        assert_eq!(grid.ticks(0.0), utc);
+        assert_eq!(grid.ticks(|_| 0.0), utc);
         // 05:30 ahead of UTC.
-        assert_eq!(grid.ticks(19800.0), [(6, 1800.0), (18, 5400.0)]);
+        assert_eq!(grid.ticks(|_| 19800.0), [(6, 1800.0), (18, 5400.0)]);
+    }
+
+    #[test]
+    fn a_day_still_starts_on_a_tick_after_the_clock_went_forward_or_back() {
+        const HOUR_S: f64 = 3600.0;
+        let grid = Grid {
+            from_s: 0.0,
+            cell_s: HOUR_S,
+            width: 80,
+        };
+        let days = |ahead_of_utc_s: &dyn Fn(f64) -> f64| {
+            let ticks = grid.ticks(ahead_of_utc_s);
+            let of_day = |(_, at_s): (usize, f64)| at_s / HOUR_S;
+            ticks.into_iter().map(of_day).collect::<Vec<f64>>()
+        };
+        assert_eq!(days(&|_| 0.0), [0.0, 12.0, 24.0, 36.0, 48.0, 60.0, 72.0]);
+        // From an hour ahead of UTC to none, at 02:00 on the second day.
+        let back = |at_s: f64| if at_s < 25.0 * HOUR_S { HOUR_S } else { 0.0 };
+        assert_eq!(days(&back), [11.0, 23.0, 36.0, 48.0, 60.0, 72.0]);
+        let forward = |at_s: f64| if at_s < 25.0 * HOUR_S { 0.0 } else { HOUR_S };
+        assert_eq!(days(&forward), [0.0, 12.0, 24.0, 35.0, 47.0, 59.0, 71.0]);
     }
 
     #[test]

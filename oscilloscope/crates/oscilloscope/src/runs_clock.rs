@@ -24,6 +24,8 @@ const HEAD_ROWS: usize = 3;
 const INPUT_ROWS: usize = 2;
 const EIGHTHS: [&str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 
+type LocalTime = chrono::DateTime<chrono::FixedOffset>;
+
 /// The pane, by its own rows and columns.
 struct Canvas<'a> {
     buffer: &'a mut Buffer,
@@ -208,39 +210,23 @@ impl Clock<'_> {
         (cell < self.grid.width).then_some(self.chart + cell)
     }
 
-    fn local(&self, at_s: f64) -> Option<chrono::DateTime<chrono::FixedOffset>> {
-        let at = chrono::DateTime::from_timestamp_millis((at_s * 1000.0).round() as i64)?;
+    fn local(&self, at_s: f64) -> Option<LocalTime> {
+        let at = chrono::DateTime::from_timestamp_micros((at_s * 1e6).round() as i64)?;
         Some(self.view.ctx.zone.local(at))
+    }
+
+    fn today(&self) -> Option<chrono::NaiveDate> {
+        Some(self.local(epoch_s(self.view.now)?)?.date_naive())
     }
 
     /// `17:48:48`, or `Dec 31 17:48:48` on another day than today.
     fn clock(&self, at_s: f64) -> String {
-        let today = epoch_s(self.view.now).and_then(|now_s| self.local(now_s));
-        let is_today = |at: &chrono::DateTime<_>| {
-            today.is_none_or(|today| today.date_naive() == at.date_naive())
-        };
-        self.local(at_s).map_or_else(String::new, |at| {
-            let time = if is_today(&at) {
-                "%H:%M:%S"
-            } else {
-                "%b %-d %H:%M:%S"
-            };
-            at.format(time).to_string()
-        })
-    }
-
-    /// A tick at midnight is its date. The others are times, the first
-    /// on the screen with its date when that isn't today.
-    fn tick_label(&self, at_s: f64, is_first: bool) -> String {
         let Some(at) = self.local(at_s) else {
             return String::new();
         };
-        let time = at.format("%H:%M:%S").to_string();
-        match time.as_str() {
-            "00:00:00" => at.format("%b %-d").to_string(),
-            _ if is_first => self.clock(at_s),
-            _ => time,
-        }
+        let is_today = self.today().is_none_or(|today| today == at.date_naive());
+        let date = if is_today { "" } else { "%b %-d " };
+        at.format(&format!("{date}%H:%M:%S")).to_string()
     }
 
     /// Writes from a cell of the axis on, and not left or right of it.
@@ -298,9 +284,11 @@ impl Clock<'_> {
     }
 
     fn ticks(&self) -> Vec<(usize, f64)> {
-        let from = chrono::DateTime::from_timestamp(self.grid.from_s as i64, 0);
-        let ahead = from.map(|utc| self.view.ctx.zone.local(utc).offset().local_minus_utc());
-        self.grid.ticks(f64::from(ahead.unwrap_or(0)))
+        let ahead_of_utc_s = |at_s: f64| {
+            let at = self.local(at_s);
+            at.map_or(0.0, |at| f64::from(at.offset().local_minus_utc()))
+        };
+        self.grid.ticks(ahead_of_utc_s)
     }
 
     fn draw_axis(&self, canvas: &mut Canvas, y: usize) {
@@ -312,8 +300,9 @@ impl Clock<'_> {
         self.draw_now(canvas, y, 1);
     }
 
-    /// The time at each tick that has room for it beside the Now one and
-    /// the one before it.
+    /// The time at each tick that has room for it beside the Now one. At
+    /// midnight it is the date. A time on another day than the one left
+    /// of it has its date too, unless the next day's needs the room.
     fn draw_times(&self, canvas: &mut Canvas, y: usize) {
         let styles = &self.view.styles;
         let now = self.now.and_then(|now| self.column(now)).map(|x| {
@@ -321,15 +310,43 @@ impl Clock<'_> {
             let end = (x + text.len()).min(self.end());
             (end.saturating_sub(text.len()).max(self.chart), text)
         });
+        let ticks = self.ticks().into_iter();
+        let ticks: Vec<(usize, LocalTime)> = ticks
+            .filter_map(|(cell, at_s)| Some((self.chart + cell, self.local(at_s)?)))
+            .collect();
+        let is_midnight = |at: &LocalTime| at.time() == chrono::NaiveTime::MIN;
         let mut free_from = 0;
-        for (nth, (cell, at_s)) in self.ticks().into_iter().enumerate() {
-            let x = self.chart + cell;
-            let text = self.tick_label(at_s, nth == 0);
-            let clear =
-                |(from, now): &(usize, String)| x + text.len() < *from || x > from + now.len();
-            if x >= free_from && x + text.len() <= self.end() && now.as_ref().is_none_or(clear) {
-                canvas.put(x, y, &text, styles.muted);
+        let mut day = self.today();
+        for (nth, (x, at)) in ticks.iter().enumerate() {
+            if now
+                .as_ref()
+                .is_some_and(|(from, _)| (free_from..*x).contains(from))
+            {
+                day = self.today();
+            }
+            let next_day = ticks.get(nth + 1).filter(|(_, at)| is_midnight(at));
+            let fits = |(text, _): &(String, bool)| {
+                let end = x + text.len();
+                *x >= free_from
+                    && end <= self.end()
+                    && next_day.is_none_or(|(next, _)| end < *next)
+                    && (now.as_ref()).is_none_or(|(from, now)| end < *from || *x > from + now.len())
+            };
+            let date = at.format("%b %-d").to_string();
+            let time = at.format("%H:%M:%S").to_string();
+            let texts = if is_midnight(at) {
+                vec![(date, true)]
+            } else if day == Some(at.date_naive()) {
+                vec![(time, false)]
+            } else {
+                vec![(format!("{date} {time}"), true), (time, false)]
+            };
+            if let Some((text, has_date)) = texts.into_iter().find(fits) {
+                canvas.put(*x, y, &text, styles.muted);
                 free_from = x + text.len() + 1;
+                if has_date {
+                    day = Some(at.date_naive());
+                }
             }
         }
         if let Some((x, text)) = now {
@@ -373,8 +390,12 @@ impl Clock<'_> {
                 RunState::Ended => {
                     let ended = run.ended_at.as_deref().and_then(epoch_s);
                     let ended = ended.map(|ended_s| self.clock(ended_s));
-                    at.push(("ended ".to_string(), styles.muted));
-                    at.push((ended.unwrap_or_default(), styles.text));
+                    let ended = ended.unwrap_or_default();
+                    // The date can leave no room for the word.
+                    if "ended ".len() + ended.len() < self.chart - INDENT {
+                        at.push(("ended ".to_string(), styles.muted));
+                    }
+                    at.push((ended, styles.text));
                 }
                 RunState::Failed => {
                     let step = run.failed.iter().find(|step| !step.handled);
@@ -562,13 +583,20 @@ impl Clock<'_> {
         let clocks = runs.iter().filter_map(|run| run.clock.as_ref());
         let columns = self.grid.input(clocks);
         let peak = columns.peak();
-        let mut says = "input per minute".to_string();
-        if let Some((rate, middle_s)) = peak {
+        let rule = |says: &str| self.view.group_rule("all runs", says);
+        let peak_text = peak.map(|(rate, middle_s)| {
             let at = self.clock(self.grid.from_s + middle_s - columns.column_s / 2.0);
             let rate = format::format_tokens(rate.round() as u64);
-            says.push_str(&format!(" · peak {rate}/min at {at}"));
-        }
-        let rule = self.view.group_rule("all runs", &says);
+            format!("peak {rate}/min at {at}")
+        });
+        let rule = match peak_text {
+            None => rule("input per minute"),
+            Some(peak) => {
+                let whole = rule(&format!("input per minute · {peak}"));
+                let fits = whole.width() <= self.view.width;
+                if fits { whole } else { rule(&peak) }
+            }
+        };
         let spans = rule.spans.into_iter();
         let spans: Spans = spans.map(|s| (s.content.into_owned(), s.style)).collect();
         canvas.put_all(0, y, &spans);
@@ -602,6 +630,7 @@ mod tests {
     use crate::theme::{Theme, ThemeName};
     use crate::tui::DrawCtx;
     use oscilloscope_core::clock::{ClockPhase, RunClock};
+    use oscilloscope_core::format::ClockZone;
     use oscilloscope_core::model::{ProcessState, RunModel, StatusKind};
     use oscilloscope_core::phase::{PhaseUsual, RarerPhase};
     use oscilloscope_core::plan::PlanTree;
@@ -694,22 +723,25 @@ mod tests {
 
     /// The pane's rows `now_s` after the runs' start.
     fn rows(runs: Vec<RunBlock>, now_s: f64, cursor: usize, size: (u16, u16)) -> Vec<Vec<char>> {
-        rows_in_zone(0, runs, now_s, cursor, size)
+        rows_in_zone(&hours_ahead(0), runs, now_s, cursor, size)
+    }
+
+    fn hours_ahead(of_utc: i32) -> chrono::FixedOffset {
+        chrono::FixedOffset::east_opt(of_utc * 3600).unwrap()
     }
 
     fn rows_in_zone(
-        hours_ahead_of_utc: i32,
+        zone: &dyn ClockZone,
         runs: Vec<RunBlock>,
         now_s: f64,
         cursor: usize,
         size: (u16, u16),
     ) -> Vec<Vec<char>> {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = chrono::FixedOffset::east_opt(hours_ahead_of_utc * 3600).unwrap();
         let ctx = DrawCtx {
             theme: &theme,
             theme_banner: None,
-            zone: &zone,
+            zone,
             no_animation: true,
         };
         let state = RunsState {
@@ -747,51 +779,103 @@ mod tests {
 
     /// The times over the axis, of a run that ended 40 s after its start
     /// and one that starts `days` later.
-    fn times_over(days: f64, hours_ahead_of_utc: i32, width: u16) -> String {
+    fn times_over(days: f64, zone: &dyn ClockZone, width: u16) -> String {
         let from_s = days * 86_400.0;
         let runs = vec![run("earlier", RunState::Ended, "build"), later(from_s)];
-        let rows = rows_in_zone(hours_ahead_of_utc, runs, from_s + 60.0, 0, (width, 24));
+        let rows = rows_in_zone(zone, runs, from_s + 60.0, 0, (width, 24));
         let times = text(&rows[AXIS - 1]);
         times.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
+    /// The earlier run starts at midnight UTC on January 1st.
     #[test]
-    fn a_tick_at_midnight_is_its_date_and_so_is_the_first_one_when_it_isnt_today() {
-        // The earlier run started at midnight UTC on January 1st.
+    fn a_tick_at_midnight_is_its_date_and_a_time_on_a_new_day_has_it_too() {
+        let utc = hours_ahead(0);
         let within_a_day = "06:00:00 08:00:00 10:00:00 12:00:00 14:00:00 Now 17:01:00";
-        assert_eq!(times_over(0.5, 5, 120), within_a_day);
+        assert_eq!(times_over(0.5, &hours_ahead(5), 120), within_a_day);
         let two_days = "Jan 1 08:00:00 16:00:00 Jan 2 08:00:00 16:00:00 Jan 3 Now 04:49:00";
-        assert_eq!(times_over(2.2, 0, 150), two_days);
-        // Five hours behind UTC it was still the day before.
+        assert_eq!(times_over(2.2, &utc, 150), two_days);
+        // `Now` covers the tick at midnight after it.
         let behind = "Dec 31 20:00:00 Jan 1 04:00:00 08:00:00 12:00:00 16:00:00 20:00:00";
-        let after = "Now 23:49:00 04:00:00";
-        assert_eq!(times_over(1.2, -5, 187), format!("{behind} {after}"));
+        let after = "Now 23:49:00 Jan 2 04:00:00";
+        assert_eq!(
+            times_over(1.2, &hours_ahead(-5), 187),
+            format!("{behind} {after}")
+        );
         // Days apart, every tick is a day.
         let days = "Jan 1 Jan 2 Jan 3 Jan 4 Jan 5 Jan 6 Now 00:01:00 Jan 9 Jan 10";
-        assert_eq!(times_over(6.0, 0, 150), days);
+        assert_eq!(times_over(6.0, &utc, 150), days);
+    }
+
+    #[test]
+    fn a_date_in_front_of_the_first_time_gives_way_to_the_next_day() {
+        // Twelve columns from 22:00 to midnight.
+        let times =
+            "22:00:00 Jan 1 02:00:00 04:00:00 06:00:00 08:00:00 10:00:00 Now 11:53:48 14:00:00";
+        assert_eq!(times_over(0.62, &hours_ahead(-3), 150), times);
+    }
+
+    #[test]
+    fn days_start_at_midnight_after_the_clock_went_back() {
+        struct GoesBack;
+        impl ClockZone for GoesBack {
+            fn local(
+                &self,
+                utc: chrono::DateTime<chrono::Utc>,
+            ) -> chrono::DateTime<chrono::FixedOffset> {
+                let summer = (utc.timestamp() as f64) < START_S + 90_000.0;
+                utc.with_timezone(&hours_ahead(i32::from(summer)))
+            }
+        }
+        let days = "12:00:00 Jan 2 12:00:00 Jan 3 12:00:00 Jan 4 Now 07:13:00 Jan 5 12:00:00";
+        assert_eq!(times_over(3.3, &GoesBack, 150), days);
+    }
+
+    #[test]
+    fn a_day_long_run_at_80_columns_has_a_tick_at_noon() {
+        let (from_s, now_s) = (6.0 * 3600.0, 23.0 * 3600.0);
+        let mut run = run("eighteen character", RunState::Running, "build");
+        let clock = run.clock.as_mut().unwrap();
+        clock.start_s += from_s;
+        clock.phases[0].start_s += from_s;
+        clock.phases[0].ran_until_s = Some(START_S + now_s);
+        clock.phases[0].end_s = START_S + now_s;
+        let rows = rows(vec![run], now_s, 0, (80, 24));
+        let times = text(&rows[AXIS - 1]);
+        assert!(times.contains(" 12:00:00 "), "{times}");
     }
 
     #[test]
     fn a_run_that_ended_on_another_day_and_a_peak_there_have_their_date() {
         let mut earlier = run("earlier", RunState::Ended, "build");
+        // Less than half a millisecond ahead of the next second.
+        earlier.ended_at = Some("2026-01-01T00:00:40.999700+00:00".to_string());
         earlier.clock.as_mut().unwrap().input = vec![InputSpan {
             start_s: 0.0,
             end_s: 40.0,
             new: 600.0,
             cached: 0.0,
         }];
-        let said = |now_s: f64| {
+        let said = |now_s: f64, width: u16| {
             let runs = vec![earlier.clone(), later(now_s - 60.0)];
-            let rows = rows(runs, now_s, 0, (150, 24));
+            let rows = rows(runs, now_s, 0, (width, 24));
             let rows: Vec<String> = rows.iter().map(|row| text(row)).collect();
-            let row_with = |what: &str| rows.iter().find(|row| row.contains(what)).cloned();
-            (row_with("ended ").unwrap(), row_with("peak ").unwrap())
+            let at = |what: &str| rows.iter().position(|row| row.contains(what)).unwrap();
+            (rows[at("earlier") + 1].clone(), rows[at("peak ")].clone())
         };
-        let (ended, peak) = said(3600.0);
-        assert!(ended.contains("ended 00:00:40 "), "{ended}");
+        let (ended, peak) = said(3600.0, 150);
+        assert!(ended.contains(" ended 00:00:40 "), "{ended}");
+        assert!(peak.contains("input per minute · peak "), "{peak}");
         assert!(peak.contains("/min at 00:00:00 "), "{peak}");
-        let (ended, peak) = said(2.2 * 86_400.0);
-        assert!(ended.contains("ended Jan 1 00:00:40 "), "{ended}");
+        let two_days_s = 2.2 * 86_400.0;
+        let (ended, peak) = said(two_days_s, 150);
+        assert!(ended.contains(" ended Jan 1 00:00:40 "), "{ended}");
+        assert!(peak.contains("input per minute · peak "), "{peak}");
+        assert!(peak.contains("/min at Jan 1 00:00:00 "), "{peak}");
+        // Where they don't fit, the words in front of them go.
+        let (ended, peak) = said(two_days_s, 60);
+        assert!(ended.contains("    Jan 1 00:00:40 "), "{ended}");
+        assert!(peak.contains("all runs  peak "), "{peak}");
         assert!(peak.contains("/min at Jan 1 00:00:00 "), "{peak}");
     }
 
