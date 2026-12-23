@@ -278,7 +278,7 @@ fn resolve_interval_with_key(
 /// the run's first millisecond can read as started up to one ahead of
 /// it. A saved node (issue #936) is older than that: the run that made
 /// it had ended before this one was launched.
-const EVENT_TS_PRECISION_S: f64 = 0.001;
+pub(crate) const EVENT_TS_PRECISION_S: f64 = 0.001;
 
 /// Whether an interval that started at `start_ts` came with a resumed
 /// run's saved state, rather than from the run itself.

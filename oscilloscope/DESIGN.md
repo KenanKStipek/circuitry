@@ -1772,28 +1772,30 @@ price.
 **A call's figures** (`SpendingSource::calls`) are its `end` line's. Its
 model, its turns and its finer times are its node's, and the state keeps
 one node per path, however often a step ran. So a node is of the pass
-with its tokens whose start and end are closest to the node's, within a
-second (`SpendingSource::is_of_pass`); the other passes at that path
-have the times of their events. The passes past the 50,000 osi keeps the
-times of ("Run history", §6.3c) count in their phase and step, their
-input is drawn in the minute they ended in, and they have no row of
-their own in the ledger.
+whose start and end are closest to the node's, within a second
+(`SpendingSource::is_of_pass`); the other passes at that path have the
+times of their events. A running call has the node at its path unless
+that ended no later than the last pass there, whose `end` line osi has
+read. The passes past the 50,000 osi keeps the times of ("Run history",
+§6.3c) count in their phase and step, their input is drawn in the minute
+they ended in, and they have no row of their own in the ledger. They
+have the tokens of their `end` lines, which both engines write.
 
 **Biggest Calls** (`biggest_calls`) has the calls by tokens: their share
 of the run, turns, context, cost, and the part of their input that was
 read again from cache. An agent has a row of its own, with its context
 from the first turn to the last. The prompts at one step of a loop share
 a row, with their count and their average. The passes of an unnamed loop
-write one path, so their calls are `pass 1` and up, in the order they
-started. Passes that run at once share one running row, which is the
-first of them to have started: it keeps its number until that pass
-finishes, and is then the next one still running. The state keeps one
-node per path, so that row's figures are those of the pass that wrote
-last. A pass that the run's end cut off has no row, but counts. Of the
-passes past the 50,000 osi keeps the times of, a row has the count and
-the tokens, and its last line says how many they are (`+ 21 more done,
-21.1 kt to 36.9 kt · 40 later`). The agents among them share a row per
-step.
+write one path, so their calls are `pass 1` and up: the model counts the
+passes at each path as they start (`RunModel::count_pass`). Passes that
+run at once share one running row, which is the first of them to have
+started: it keeps its number until that pass finishes, and is then the
+next one still running. The state keeps one node per path, so that row's
+figures are those of the pass that wrote last. A pass that the run's end
+cut off has no row, but counts. Of the passes past the 50,000 osi keeps
+the times of, a row has the count and the tokens, and its last line says
+how many they are (`+ 21 more done, 21.1 kt to 36.9 kt · 40 later`). The
+agents among them share a row per step.
 
 - **What opens** (`biggest_calls::call_lines`): rows to spare open the
   shared rows to their largest prompt and a count of the others, the

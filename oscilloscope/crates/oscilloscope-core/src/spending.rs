@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::biggest_calls::{BiggestCall, biggest_calls};
 use crate::diff::parse_instant;
+use crate::history::EVENT_TS_PRECISION_S;
 use crate::model::{NodeMeta, RunModel, StatusKind, StepInterval};
 use crate::observe::duration_seconds;
 use crate::phase::{PhaseStage, PhaseUsual, phase_owners, phase_stages, planned_phases};
@@ -409,9 +410,8 @@ pub(crate) struct Call {
     pub(crate) summed: Option<u64>,
     pub(crate) kind: CallKind,
     pub(crate) running: bool,
-    /// Its own start, by which the calls at one path are numbered.
-    /// `start_s` is the node's, which can be a later pass's.
-    pub(crate) own_start_s: f64,
+    /// How many passes had started at its path when it did.
+    pub(crate) nth: u64,
     pub(crate) start_s: f64,
     pub(crate) end_s: f64,
     pub(crate) sent: u64,
@@ -537,7 +537,6 @@ type LocalTime = chrono::DateTime<chrono::FixedOffset>;
 /// A node with its start and end in the run.
 struct EndedNode<'a> {
     node: &'a NodeMeta<'a>,
-    sent: u64,
     start_s: f64,
     end_s: f64,
 }
@@ -554,16 +553,16 @@ pub struct SpendingSource<'a> {
 }
 
 impl SpendingSource<'_> {
-    /// The node at `path`, when it has ended.
+    /// The node at `path`, when it has ended and has tokens.
     fn ended_node(&self, path: &str, run_start: LocalTime) -> Option<EndedNode<'_>> {
         let node = self.flat.get(path)?;
+        crate::model::node_tokens_if_reported(node.meta).0?;
         let since_start_s = |ts: &str| {
             let since_start = parse_instant(ts)? - run_start;
             Some(since_start.num_microseconds()? as f64 / 1e6)
         };
         Some(EndedNode {
             node,
-            sent: crate::model::node_tokens_if_reported(node.meta).0?,
             start_s: since_start_s(node.created_at.as_deref()?)?,
             end_s: since_start_s(node.completed_at.as_deref()?)?,
         })
@@ -571,31 +570,27 @@ impl SpendingSource<'_> {
 
     /// Whether `node` is of the pass at `at` in
     /// [`RunModel::step_intervals`], whose starts and ends are `times`.
-    /// The state keeps one node per path, however often its step ran: it
-    /// is of the pass with its tokens and its start and end. An event's
-    /// `ts` is written just after the node's, so of the passes within a
-    /// second it is the closest one.
+    /// The state keeps one node per path, however often its step ran.
+    /// An event's `ts` is written just after the node's, so of the
+    /// passes within a second it is of the closest one.
     fn is_of_pass(&self, node: &EndedNode<'_>, at: usize, times: &[(f64, f64)]) -> bool {
-        let passes = self.model.step_intervals();
+        let places = self.model.places_at_path();
         let apart_s = |at: usize| {
-            let apart = [times[at].0 - node.start_s, times[at].1 - node.end_s];
-            let same = passes[at].tokens_sent == Some(node.sent);
-            let apart_s = apart[0].abs().max(apart[1].abs());
-            if same { apart_s } else { f64::INFINITY }
+            let (start_s, end_s) = times[at];
+            let apart_s = (start_s - node.start_s).abs();
+            apart_s.max((end_s - node.end_s).abs())
         };
         let own_s = apart_s(at);
         // Passes are logged as they end: one whose end is further away
         // than that, and those beyond it, can't be closer.
         let is_near = |at: &usize| (times[*at].1 - node.end_s).abs() <= own_s;
-        let beside = |next: &dyn Fn(usize) -> Option<usize>| {
-            std::iter::successors(next(at), |&at| next(at))
-                .take_while(is_near)
-                .map(apart_s)
-                .fold(f64::INFINITY, f64::min)
-        };
+        let mut before =
+            std::iter::successors(places[at].before, |&at| places[at].before).take_while(is_near);
+        let mut after =
+            std::iter::successors(places[at].after, |&at| places[at].after).take_while(is_near);
         own_s <= 1.0
-            && beside(&|at| self.model.beside_at_path(at).1) > own_s
-            && beside(&|at| self.model.beside_at_path(at).0) >= own_s
+            && !before.any(|at| apart_s(at) < own_s)
+            && !after.any(|at| apart_s(at) <= own_s)
     }
 
     /// `times` are the pass's start and end in the run, and `node` is
@@ -605,6 +600,7 @@ impl SpendingSource<'_> {
         run_start_ts: &str,
         interval: &StepInterval,
         times: (f64, f64),
+        nth: u64,
         node: Option<&EndedNode<'_>>,
     ) -> Option<Call> {
         if times.0.is_nan() || times.1.is_nan() {
@@ -623,7 +619,7 @@ impl SpendingSource<'_> {
             path: interval.path.clone(),
             summed: None,
             running: false,
-            own_start_s: times.0,
+            nth,
             start_s,
             end_s,
             sent,
@@ -651,13 +647,6 @@ impl SpendingSource<'_> {
             .and_then(|node| node.created_at.as_deref())
             .or_else(|| self.model.event_started_at(&row.path))?;
         let start_s = duration_seconds(run_start_ts, start_ts)?;
-        // The passes of an unnamed loop that run at once are one row. It
-        // stands for the first of them, whichever others start or finish.
-        let open = self.open_starts_s(&row.path).into_iter();
-        let own_start_s = open.min_by(f64::total_cmp).or_else(|| {
-            let started_at = self.model.event_started_at(&row.path)?;
-            duration_seconds(run_start_ts, started_at)
-        });
         let sent = figures.tokens_sent.unwrap_or(0);
         // The last turn's input was used by the time it called a tool.
         let used_by = live.and_then(|live| {
@@ -670,7 +659,10 @@ impl SpendingSource<'_> {
             path: row.path.clone(),
             summed: None,
             running: true,
-            own_start_s: own_start_s.unwrap_or(start_s),
+            // The passes of an unnamed loop that run at once are one row.
+            // It stands for the first of them, whichever others start or
+            // finish.
+            nth: self.model.passes_ahead_of_running(&row.path),
             start_s,
             end_s: duration_seconds(run_start_ts, end_ts)?,
             sent,
@@ -691,24 +683,12 @@ impl SpendingSource<'_> {
         of_header.or(self.model.run_start_ts())
     }
 
-    /// The starts of the passes at `path` that have no end: those still
-    /// running, and those the run's end cut off.
-    pub(crate) fn open_starts_s(&self, path: &str) -> Vec<f64> {
-        let Some(run_start_ts) = self.run_start_ts() else {
-            return Vec::new();
-        };
-        let cut_off = self.model.unended_pass_starts_at(path).iter();
-        let open = self.model.open_starts_at(path).into_iter();
-        open.chain(cut_off.map(String::as_str))
-            .filter_map(|start_ts| duration_seconds(run_start_ts, start_ts))
-            .collect()
-    }
-
     fn calls(&self, run_start_ts: &str) -> Vec<Call> {
         let Some(run_start) = parse_instant(run_start_ts) else {
             return Vec::new();
         };
         let passes = self.model.step_intervals();
+        let places = self.model.places_at_path();
         let times = self.model.step_interval_offsets(run_start_ts);
         let logged = passes.iter().zip(times.iter()).enumerate();
         let is_of_run = |start_s: f64| !crate::history::is_ahead_of_run(start_s);
@@ -717,7 +697,7 @@ impl SpendingSource<'_> {
             .filter_map(|(at, (pass, &own))| {
                 let node = self.ended_node(&pass.path, run_start);
                 let node = node.filter(|node| self.is_of_pass(node, at, &times));
-                self.finished_call(run_start_ts, pass, own, node.as_ref())
+                self.finished_call(run_start_ts, pass, own, places[at].nth, node.as_ref())
             })
             .collect();
         calls.extend(self.model.overflowed_passes().filter_map(|sum| {
@@ -725,21 +705,23 @@ impl SpendingSource<'_> {
             let start_s = duration_seconds(run_start_ts, &pass.start_ts)?;
             let end_s = duration_seconds(run_start_ts, &pass.end_ts)?;
             let times = is_of_run(start_s).then_some((start_s, end_s))?;
-            let mut call = self.finished_call(run_start_ts, pass, times, None)?;
-            call.summed = Some(sum.passes);
-            call.model = self.flat.get(&call.path).and_then(model_of);
-            Some(call)
+            let call = self.finished_call(run_start_ts, pass, times, 0, None)?;
+            Some(Call {
+                path: sum.step.clone(),
+                summed: Some(sum.passes),
+                model: self.flat.get(&pass.path).and_then(model_of),
+                ..call
+            })
         }));
-        // A pass can have started that the state doesn't have yet: the
-        // node at its path is that of one that has ended.
+        // A pass can have started that the state doesn't have yet. The
+        // node at its path is of an ended one when it ended no later than
+        // the last of those did.
         let is_of_an_ended_one = |path: &str| {
-            let Some(node) = self.ended_node(path, run_start) else {
-                return false;
-            };
-            let last = self.model.last_pass_at(path);
-            std::iter::successors(last, |&at| self.model.beside_at_path(at).0)
-                .take_while(|&at| times[at].1 >= node.end_s - 1.0)
-                .any(|at| self.is_of_pass(&node, at, &times))
+            let node = self.ended_node(path, run_start);
+            let last_end_ts = self.model.last_end_ts(path);
+            let last_end_s = last_end_ts.and_then(|ts| duration_seconds(run_start_ts, ts));
+            let times = node.zip(last_end_s);
+            times.is_some_and(|(node, last_s)| node.end_s < last_s + EVENT_TS_PRECISION_S)
         };
         let running = self.rows.iter().filter(|row| is_live(row.status.kind));
         calls.extend(running.filter_map(|row| {
@@ -1157,7 +1139,7 @@ mod tests {
             summed: None,
             kind,
             running,
-            own_start_s: 0.0,
+            nth: 0,
             start_s: 0.0,
             end_s: 10.0,
             sent,
@@ -1426,8 +1408,12 @@ effects:
   - type: loop
     name: edit
     each: {in: input.files, as: file}
-    body: [{type: prompt, name: ask, template: hi}, {type: prompt, name: fix, template: hi}]
+    body:
+      - {type: prompt, name: ask, template: hi}
+      - {type: tool, name: walk, provider: agent, params: {prompt: hi}}
+      - {type: tool, name: test, provider: shell, params: {command: ls}}
   - type: loop
+    flow: tree
     each: {in: input.files, as: file}
     body: [{type: prompt, name: check, template: hi}]
 ";
@@ -1454,31 +1440,39 @@ effects:
                 label: None,
             });
         };
-        let mut prompt = |id: u64, path: &str, second: u64| {
-            start(&mut model, id, path, second);
+        let end = |model: &mut RunModel, id: u64, path: &str, second: u64| {
+            let is_tool = path.ends_with(".test");
             model.observe_event(&crate::observe::Event::End {
-                ts: at(second + 1),
+                ts: at(second),
                 id: Some(id as i64),
                 path: path.to_string(),
                 ok: true,
                 ms: None,
                 error: None,
-                tokens_sent: Some(10),
-                tokens_received: Some(2),
+                tokens_sent: (!is_tool).then_some(10),
+                tokens_received: (!is_tool).then_some(2),
                 tokens_cached_in: None,
                 tokens_cache_write: None,
                 cost_usd: None,
             });
         };
-        let logged = crate::model::MAX_STEP_INTERVALS as u64;
         // 20 passes of the first loop and all of the second are past it.
-        for id in 0..logged + 40 {
-            let step = if id % 2 == 0 { "ask" } else { "fix" };
-            let second = if id < logged { 1 } else { 70 };
-            prompt(id, &format!("prime.edit.iter_{}.{step}", id / 2), second);
+        let passes = crate::model::MAX_STEP_INTERVALS as u64 / 3 + 20;
+        let mut id = 0;
+        for pass in 0..passes {
+            let second = if pass < passes - 20 { 1 } else { 70 };
+            for step in ["ask", "walk", "test"] {
+                let path = format!("prime.edit.iter_{pass}.{step}");
+                start(&mut model, id, &path, second);
+                end(&mut model, id, &path, second + 1);
+                id += 1;
+            }
         }
+        let logged = model.step_intervals().len() as u64;
+        assert_eq!(logged, crate::model::MAX_STEP_INTERVALS as u64);
         for n in 0..5 {
-            prompt(logged + 40 + n, "prime.check", 80 + 2 * n);
+            start(&mut model, id + n, "prime.check", 80 + 2 * n);
+            end(&mut model, id + n, "prime.check", 81 + 2 * n);
         }
         // The node there is of the last pass, with its end or without.
         let spending = |model: &mut RunModel, check: Value| {
@@ -1514,52 +1508,66 @@ effects:
         let ended = json!({
             "created_at": at(88), "completed_at": at(89), "tokens_sent": 10, "model": "m",
         });
-        let checks = &spending(&mut model, ended).calls[2];
-        assert_eq!(
-            (&*checks.name(), checks.model.as_deref()),
-            ("check ×5", Some("m"))
-        );
-        start(&mut model, logged + 45, "prime.check", 90);
+        let checks = |spending: &Spending| {
+            let row = spending
+                .calls
+                .iter()
+                .find(|row| row.phase == "check")
+                .unwrap();
+            let single = row
+                .calls
+                .first()
+                .map(|call| (call.id.clone(), call.passes.clone()));
+            (row.name(), row.unlisted, row.model.clone(), single)
+        };
+        let named = |name: &str| name.to_string();
+        let model_name = Some(named("m"));
+        let after_five = spending(&mut model, ended.clone());
+        let five = (named("check ×5"), 5, model_name.clone(), None);
+        assert_eq!(checks(&after_five), five);
+        // A sixth has started, which the state doesn't have yet.
+        start(&mut model, id + 5, "prime.check", 90);
+        let sixth = Some((named("prime.check#5"), named("pass 6")));
+        let lagging = spending(&mut model, ended);
+        let six = (named("check ×6"), 5, model_name, sixth.clone());
+        assert_eq!(checks(&lagging), six);
+        assert_eq!(lagging.tokens(), after_five.tokens());
+        // A seventh that starts after it and ends first leaves its number.
+        start(&mut model, id + 6, "prime.check", 91);
+        end(&mut model, id + 6, "prime.check", 92);
         let running = json!({"created_at": at(90), "adapter": "openai"});
         let spending = spending(&mut model, running);
-        let finished = logged + 45;
+        assert_eq!(checks(&spending), (named("check ×7"), 6, None, sixth));
+
         let used = |phase: &LedgerPhase| {
             let spend = &phase.row.spend;
-            (phase.row.name.clone(), spend.prompts, spend.tokens)
+            let calls = (spend.prompts, spend.agents, spend.tools);
+            (phase.row.name.clone(), calls, spend.tokens)
         };
         let phases: Vec<_> = spending.phases.iter().map(used).collect();
-        let edit = ("edit".to_string(), logged + 40, (logged + 40) * 12);
-        assert_eq!(phases, [edit, ("check".to_string(), 6, 60)]);
-        assert_eq!(spending.tokens(), finished * 12);
+        let edit = (named("edit"), (passes, passes, passes), passes * 24);
+        assert_eq!(phases, [edit, (named("check"), (7, 0, 0), 72)]);
+        assert_eq!(spending.tokens(), passes * 24 + 72);
         // Each pass in the log has a row, and the sum has none.
-        let passes = &spending.phases[0].row.children;
-        assert_eq!(passes.len() as u64, logged / 2);
+        let rows = &spending.phases[0].row.children;
+        assert_eq!(rows.len() as u64, passes - 19);
         assert!(
-            passes
-                .iter()
+            rows.iter()
                 .all(|pass| pass_index(&pass.path[11..]).is_some())
         );
         // The input past the log is in the minute it was used in.
         let drawn: f64 = spending.spans.iter().map(|span| span.new).sum();
-        assert_eq!(drawn, (finished * 10) as f64);
+        assert_eq!(drawn, (passes * 20 + 60) as f64);
         let late = spending.spans.iter().filter(|span| span.start_s >= 70.0);
-        assert_eq!(late.map(|span| span.new).sum::<f64>(), 450.0);
-
-        let calls: Vec<_> = spending
-            .calls
-            .iter()
-            .map(|row| (row.name(), row.calls.len() as u64, row.unlisted, row.each))
+        assert_eq!(late.map(|span| span.new).sum::<f64>(), 460.0);
+        // Its agents share a row of their own, and its tools have none.
+        let shared = |row: &&BiggestCall| row.phase == "edit" && row.is_shared();
+        let shared = spending.calls.iter().filter(shared);
+        let shared: Vec<_> = shared
+            .map(|row| (row.kind_text(), row.count(), row.each))
             .collect();
-        let half = logged / 2;
-        let step = |name: &str| (format!("edit › {name} ×{}", half + 20), half, 20, Some(12));
-        let check = ("check ×6".to_string(), 1, 5, Some(12));
-        assert_eq!(calls, [step("ask"), step("fix"), check]);
-        // The sixth pass at its path, after five that are summed.
-        let running = &spending.calls[2].calls[0];
-        assert_eq!(
-            (&*running.id, &*running.passes),
-            ("prime.check#5", "pass 6")
-        );
+        let prompts = (named("prompts"), passes, Some(12));
+        assert_eq!(shared, [prompts, (named("agents"), 19, Some(12))]);
     }
 
     fn lanes_spending(which: &str) -> Spending {

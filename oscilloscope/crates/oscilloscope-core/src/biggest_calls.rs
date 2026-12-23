@@ -105,40 +105,6 @@ fn cached_share<'a>(calls: impl IntoIterator<Item = &'a &'a Call>) -> Option<f64
     (sent > 0).then(|| cached as f64 / sent as f64)
 }
 
-/// How many calls at its own path started before each call, with the
-/// passes that have no call of their own and those that are summed, or
-/// `None` for a call whose path no other one has.
-fn earlier_at_its_path(source: &SpendingSource<'_>, calls: &[Call]) -> Vec<Option<usize>> {
-    let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (at, call) in calls.iter().enumerate() {
-        by_path.entry(&call.path).or_default().push(at);
-    }
-    let mut earlier = vec![None; calls.len()];
-    for (path, mut same) in by_path {
-        let mut others_s = source.open_starts_s(path);
-        for running in same
-            .iter()
-            .map(|&at| &calls[at])
-            .filter(|call| call.running)
-        {
-            let own = others_s.iter().position(|&s| s == running.own_start_s);
-            own.map(|own| others_s.swap_remove(own));
-        }
-        let count: u64 = same.iter().map(|&at| calls[at].count()).sum();
-        if count as usize + others_s.len() == 1 {
-            continue;
-        }
-        same.sort_by(|&a, &b| calls[a].own_start_s.total_cmp(&calls[b].own_start_s));
-        let mut n = 0;
-        for at in same {
-            let is_earlier = |start_s: &&f64| **start_s < calls[at].own_start_s;
-            earlier[at] = Some(n + others_s.iter().filter(is_earlier).count());
-            n += calls[at].count() as usize;
-        }
-    }
-    earlier
-}
-
 /// The calls of the run, the largest first.
 pub(crate) fn biggest_calls(
     source: &SpendingSource<'_>,
@@ -146,15 +112,21 @@ pub(crate) fn biggest_calls(
     owners: &BTreeMap<String, String>,
     statuses: &HashMap<&str, StatusKind>,
 ) -> Vec<BiggestCall> {
-    let earlier = earlier_at_its_path(source, calls);
-    let mut groups: Vec<Vec<(&Call, Option<usize>)>> = Vec::new();
+    // The calls at a path that several passes ran at are numbered.
+    let numbered = calls.iter().filter(|call| call.nth > 0);
+    let numbered: HashSet<&str> = numbered.map(|call| &*call.path).collect();
+    let number_of = |call: &Call| {
+        let is_numbered = numbered.contains(&*call.path) || source.model.ran_again(&call.path);
+        is_numbered.then_some(call.nth)
+    };
+    let mut groups: Vec<Vec<&Call>> = Vec::new();
     let mut group_of: HashMap<String, usize> = HashMap::new();
-    for (call, earlier) in calls.iter().zip(earlier) {
+    for call in calls {
         if call.kind == CallKind::Tool || call.path == "prime" {
             continue;
         }
         if call.kind == CallKind::Agent && call.summed.is_none() {
-            groups.push(vec![(call, earlier)]);
+            groups.push(vec![call]);
             continue;
         }
         let at = *group_of
@@ -163,30 +135,29 @@ pub(crate) fn biggest_calls(
                 groups.push(Vec::new());
                 groups.len() - 1
             });
-        groups[at].push((call, earlier));
+        groups[at].push(call);
     }
     let mut single_call_loops = HashMap::new();
     let mut rows: Vec<BiggestCall> = groups
         .into_iter()
         .map(|mut group| {
-            group.sort_by_key(|(call, _)| {
+            group.sort_by_key(|call| {
                 let tokens = std::cmp::Reverse(call.tokens());
                 (call.summed.is_some(), call.running, tokens)
             });
-            let (group, earlier): (Vec<&Call>, Vec<Option<usize>>) = group.into_iter().unzip();
             let first = group[0];
             let (phase, step) = name_of(source, &first.path, owners, &mut single_call_loops);
             let spend = Spend::of(group.iter().copied());
             let singles: Vec<SingleCall> = group
                 .iter()
-                .zip(earlier)
-                .filter(|(call, _)| call.summed.is_none())
-                .map(|(&call, earlier)| {
+                .filter(|call| call.summed.is_none())
+                .map(|&call| {
+                    let number = number_of(call);
                     let mut passes = passes_of(source, &call.path);
-                    if let Some(earlier) = earlier {
-                        passes = format!("{passes} {}", pass_number(earlier as u64));
+                    if let Some(n) = number {
+                        passes = format!("{passes} {}", pass_number(n));
                     }
-                    let id = match earlier {
+                    let id = match number {
                         None | Some(0) => call.path.clone(),
                         Some(n) => format!("{}#{n}", call.path),
                     };
@@ -438,6 +409,10 @@ mod tests {
         kind: CallKind,
         calls: &[(&str, f64, u64)],
     ) -> (Vec<BiggestCall>, Duration) {
+        let ahead = |path: &str, start_s: f64| {
+            let at_path = calls.iter().filter(|call| call.0 == path);
+            at_path.filter(|call| call.1 < start_s).count() as u64
+        };
         let calls: Vec<Call> = calls
             .iter()
             .map(|&(path, start_s, sent)| Call {
@@ -445,7 +420,7 @@ mod tests {
                 summed: None,
                 kind,
                 running: false,
-                own_start_s: start_s,
+                nth: ahead(path, start_s),
                 start_s,
                 end_s: 9.0,
                 sent,
@@ -725,15 +700,15 @@ mod tests {
         assert_eq!(drawn(&mut run, 9), [(0.0, 9.0, 100.0), (1.0, 3.0, 100.0)]);
     }
 
-    /// Its `end` line has the tokens of all its attempts.
+    /// Its `end` line has the tokens of all its attempts, and those of
+    /// the model that checked it.
     #[test]
-    fn a_prompt_that_was_retried_has_its_model() {
+    fn a_call_whose_node_has_fewer_tokens_has_its_model() {
         let mut run = UnnamedLoop::new("chain");
         run.start(1, 0);
         run.end(1, 4, 100);
         run.ask["model"] = "m".into();
         run.ask["tokens_sent"] = 60.into();
-        run.ask["tokens_sent_total"] = 100.into();
         assert_eq!(run.spending(4).calls[0].model.as_deref(), Some("m"));
     }
 
@@ -750,6 +725,49 @@ mod tests {
         let second = numbered("prime.ask#1", "pass 2", None);
         assert_eq!(run.calls(5), [first, second]);
         assert_eq!(run.spending(5).tokens(), 100);
+    }
+
+    /// All of them are within a second of the node, which has its times
+    /// to the microsecond.
+    #[test]
+    fn of_quick_passes_the_closest_one_has_the_node() {
+        for last in 0..4 {
+            let mut run = UnnamedLoop::new("tree");
+            for id in 0..4 {
+                let at = |ms: i64| format!("2026-01-01T00:00:00.{ms:03}Z");
+                run.model.observe_event(&Event::Start {
+                    ts: at(200 * id),
+                    id: Some(id),
+                    path: ASK.to_string(),
+                    label: None,
+                });
+                run.model.observe_event(&Event::End {
+                    ts: at(200 * id + 150),
+                    id: Some(id),
+                    path: ASK.to_string(),
+                    ok: true,
+                    ms: None,
+                    error: None,
+                    tokens_sent: Some(100),
+                    tokens_received: Some(0),
+                    tokens_cached_in: None,
+                    tokens_cache_write: None,
+                    cost_usd: None,
+                });
+            }
+            let finer = |ms: i64| format!("2026-01-01T00:00:00.{ms:03}400Z");
+            run.ask = serde_json::json!({
+                "created_at": finer(200 * last),
+                "completed_at": finer(200 * last + 150),
+                "tokens_sent": 100,
+            });
+            let own = |n: i64| 0.2 * n as f64 + if n == last { 0.0004 } else { 0.0 };
+            let starts = drawn(&mut run, 1).into_iter().map(|span| span.0);
+            let apart = starts
+                .zip(0..4)
+                .map(|(start_s, n)| (start_s - own(n)).abs());
+            assert!(apart.fold(0.0, f64::max) < 1e-6, "{last}");
+        }
     }
 
     #[test]

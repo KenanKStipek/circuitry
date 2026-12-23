@@ -1319,10 +1319,6 @@ pub struct RunModel {
     /// quick steps by the same under-a-second rule as any other row.
     ended_ms: BTreeMap<String, Option<u64>>,
     cancelled_by_run_end: BTreeSet<String>,
-    /// The starts of the passes that had no end at the run's own, by
-    /// path, whatever ended it. The Signal numbers the passes at one
-    /// path by when they started, so these count too.
-    unended_pass_starts: BTreeMap<String, Vec<String>>,
     run_start: Option<(String, Option<i32>)>,
     /// `run_start`'s own `ts` (DESIGN.md §3's format table) -- the
     /// run's own start, when `--events` carried one (issue #613's "one
@@ -1409,7 +1405,11 @@ pub struct RunModel {
     /// `Event::Start`'s own `ts`, by `id` -- `started_at` alone keeps
     /// only the latest start *per path*, which can't tell two
     /// concurrently open ids at the same (unnamed-loop) path apart.
-    start_ts_by_id: BTreeMap<i64, String>,
+    /// With it, how many passes had started at its path.
+    start_by_id: BTreeMap<i64, (String, u64)>,
+    /// How many passes started after the first one, for each path a
+    /// step ran at again.
+    passes_again: BTreeMap<String, u64>,
     /// Every concrete path that has had at least one id-paired
     /// `start` observed via events -- `observe`'s own state-based
     /// interval capture (`push_state_interval`) never pushes a new
@@ -1499,9 +1499,9 @@ pub struct RunModel {
     /// updated at every push, so it never scans the whole log on
     /// every row, every frame.
     last_interval_index: BTreeMap<String, usize>,
-    /// For each of `step_intervals`, the one logged ahead of it at its
-    /// path and the one after it.
-    beside_at_path: Vec<(Option<usize>, Option<usize>)>,
+    /// For each of `step_intervals`, its place among the passes at its
+    /// path.
+    places: Vec<PlaceAtPath>,
     /// `step_intervals`'s own highest index for each path, among
     /// only the intervals that carry token figures of their own
     /// (issue #857) -- [`Self::last_seen_tokens`]'s own O(1) lookup.
@@ -1717,12 +1717,25 @@ pub struct StepInterval {
     pub tokens_cached_in: Option<u64>,
 }
 
+/// A pass among those at its path.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlaceAtPath {
+    /// How many had started there when it did.
+    pub(crate) nth: u64,
+    /// The one that was logged before it, and the one after, by their
+    /// places in [`RunModel::step_intervals`].
+    pub(crate) before: Option<usize>,
+    pub(crate) after: Option<usize>,
+}
+
 /// The passes of one step that ended in the same minute, as one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SummedPasses {
     pub passes: u64,
+    /// Their path, with `iter_*` for each pass number.
+    pub step: String,
     /// What they used together, from the first start in that minute to
-    /// the last end. Its path has `iter_*` for each pass number.
+    /// the last end, with the path of one of them.
     pub interval: StepInterval,
 }
 
@@ -1871,7 +1884,6 @@ impl RunModel {
             started_at: BTreeMap::new(),
             ended_ms: BTreeMap::new(),
             cancelled_by_run_end: BTreeSet::new(),
-            unended_pass_starts: BTreeMap::new(),
             run_start: None,
             run_start_ts: None,
             run_end: None,
@@ -1892,7 +1904,8 @@ impl RunModel {
             run_start_config: None,
             run_start_label: None,
             label_hint: None,
-            start_ts_by_id: BTreeMap::new(),
+            start_by_id: BTreeMap::new(),
+            passes_again: BTreeMap::new(),
             paths_with_id_events: BTreeSet::new(),
             step_intervals: Vec::new(),
             backfilled_intervals: Vec::new(),
@@ -1904,7 +1917,7 @@ impl RunModel {
             pending_state_tokens_order: VecDeque::new(),
             pending_state_tokens_noted: BTreeMap::new(),
             last_interval_index: BTreeMap::new(),
-            beside_at_path: Vec::new(),
+            places: Vec::new(),
             last_interval_with_tokens_index: BTreeMap::new(),
             recorded_state_intervals: BTreeSet::new(),
             overflowed: BTreeMap::new(),
@@ -2013,7 +2026,7 @@ impl RunModel {
                 path,
                 label,
             } => {
-                self.started_at.insert(path.clone(), ts.clone());
+                let again = self.started_at.insert(path.clone(), ts.clone()).is_some();
                 self.last_started = Some(path.clone());
                 self.note_event_ts(ts);
                 self.ended_ms.remove(path);
@@ -2035,7 +2048,8 @@ impl RunModel {
                 match id {
                     Some(id) => {
                         self.open_by_id.insert(*id, path.clone());
-                        self.start_ts_by_id.insert(*id, ts.clone());
+                        let nth = self.count_pass(path, again);
+                        self.start_by_id.insert(*id, (ts.clone(), nth));
                         self.paths_with_id_events.insert(path.clone());
                     }
                     None => {
@@ -2062,7 +2076,7 @@ impl RunModel {
                 match id {
                     Some(id) => {
                         self.open_by_id.remove(id);
-                        if let Some(start_ts) = self.start_ts_by_id.remove(id) {
+                        if let Some((start_ts, nth)) = self.start_by_id.remove(id) {
                             // Issue #855/#857: an `end` line's own
                             // token counts, once an engine writes them, are
                             // preferred over anything a later state snapshot
@@ -2101,7 +2115,7 @@ impl RunModel {
                                         *tokens_cached_in,
                                     ),
                                 };
-                            self.push_step_interval(StepInterval {
+                            let interval = StepInterval {
                                 path: path.clone(),
                                 start_ts,
                                 end_ts: ts.clone(),
@@ -2110,7 +2124,8 @@ impl RunModel {
                                 tokens_received: final_received,
                                 cost_usd: final_cost,
                                 tokens_cached_in: final_cached_in,
-                            });
+                            };
+                            self.push_step_interval(interval, nth);
                         }
                     }
                     None => {
@@ -2154,12 +2169,6 @@ impl RunModel {
             } => {
                 self.run_end = Some((*ok, error.clone(), signal.clone()));
                 self.run_end_ts = Some(ts.clone());
-                for (id, path) in &self.open_by_id {
-                    if let Some(start_ts) = self.start_ts_by_id.get(id) {
-                        let starts = self.unended_pass_starts.entry(path.clone());
-                        starts.or_default().push(start_ts.clone());
-                    }
-                }
                 let interrupted = error
                     .as_deref()
                     .is_some_and(|e| e.starts_with("Interrupted"));
@@ -2530,28 +2539,38 @@ impl RunModel {
         self.ended.contains_key(path)
     }
 
-    /// Every currently open (not yet ended) id'd `start` at `path` --
-    /// an unnamed loop's own passes each get an id of their own
-    /// (DESIGN.md: "Without `--events` they can't be told apart"),
-    /// so this is every pass still running right now, its own start
-    /// timestamp. A `use`/tree-loop child reached only through events
-    /// never shows up in `flat` while it runs at all (DESIGN.md §1.4),
-    /// which is exactly when this is needed.
-    pub fn open_starts_at(&self, path: &str) -> Vec<&str> {
-        self.open_by_id
-            .iter()
-            .filter(|(_, p)| p.as_str() == path)
-            .filter_map(|(id, _)| self.start_ts_by_id.get(id).map(String::as_str))
-            .collect()
+    /// Counts a pass that starts at `path`, `again` when it isn't the
+    /// first there, and returns how many had started.
+    fn count_pass(&mut self, path: &str, again: bool) -> u64 {
+        if !again {
+            return 0;
+        }
+        let passes = self.passes_again.entry(path.to_string()).or_default();
+        *passes += 1;
+        *passes
     }
 
-    /// The start of every pass at `path` that had no end when the run
-    /// ended. Unlike those of [`Self::open_starts_at`], they get none.
-    pub fn unended_pass_starts_at(&self, path: &str) -> &[String] {
-        self.unended_pass_starts
-            .get(path)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+    fn has_state_interval(&self, path: &str) -> bool {
+        let from = (path.to_string(), String::new());
+        let mut recorded = self.recorded_state_intervals.range(from..);
+        recorded.next().is_some_and(|(at, _)| at == path)
+    }
+
+    /// Whether a second pass has started at `path`.
+    pub(crate) fn ran_again(&self, path: &str) -> bool {
+        self.passes_again.contains_key(path)
+    }
+
+    /// How many passes had started at `path` when the first of those
+    /// that are running did.
+    pub(crate) fn passes_ahead_of_running(&self, path: &str) -> u64 {
+        let open = self.open_by_id.iter().filter(|(_, at)| *at == path);
+        let first = open.filter_map(|(id, _)| Some(self.start_by_id.get(id)?.1));
+        first.min().unwrap_or_else(|| {
+            // Only the state says it runs, so it comes after all of them.
+            let any = self.started_at.contains_key(path) || self.has_state_interval(path);
+            u64::from(any) + self.passes_again.get(path).copied().unwrap_or(0)
+        })
     }
 
     /// `path`'s own latest `end` event duration, in seconds: `None`
@@ -2574,7 +2593,7 @@ impl RunModel {
     /// intervals` so `push_state_interval`'s own backfill (issue
     /// #780) can find it in one lookup, never a scan of the whole
     /// log.
-    fn push_step_interval(&mut self, interval: StepInterval) {
+    fn push_step_interval(&mut self, interval: StepInterval, nth: u64) {
         let has_tokens = interval.tokens_sent.is_some() && interval.tokens_received.is_some();
         // Issue #872: counted here, before the cap check below, so a
         // pass dropped once the log is full still grows Totals --
@@ -2596,11 +2615,15 @@ impl RunModel {
         self.step_intervals.push(interval);
         // Always the new highest index for `path` -- `index` only
         // ever grows, one push at a time.
-        let ahead = self.last_interval_index.insert(path.clone(), index);
-        if let Some(ahead) = ahead {
-            self.beside_at_path[ahead].1 = Some(index);
+        let before = self.last_interval_index.insert(path.clone(), index);
+        if let Some(before) = before {
+            self.places[before].after = Some(index);
         }
-        self.beside_at_path.push((ahead, None));
+        self.places.push(PlaceAtPath {
+            nth,
+            before,
+            after: None,
+        });
         if has_tokens {
             self.note_interval_with_tokens(&path, index);
         }
@@ -2702,10 +2725,10 @@ impl RunModel {
         if instant(&pass.start_ts).is_none_or(|start| start < minute_start) {
             pass.start_ts = minute_start.to_rfc3339();
         }
-        pass.path = crate::plan::normalize_pass_segments(&pass.path);
+        let step = crate::plan::normalize_pass_segments(&pass.path);
         let has_price = pass.cost_usd.is_some_and(|usd| usd > 0.0);
         let key = (
-            pass.path.clone(),
+            step.clone(),
             minute,
             has_price,
             pass.tokens_cached_in.is_some(),
@@ -2713,6 +2736,7 @@ impl RunModel {
         let Some(sum) = self.overflowed.get_mut(&key) else {
             let first = SummedPasses {
                 passes: 1,
+                step,
                 interval: pass,
             };
             self.overflowed.insert(key, first);
@@ -2862,8 +2886,10 @@ impl RunModel {
         if self.recorded_state_intervals.contains(&key) {
             return;
         }
+        let again = self.has_state_interval(path);
+        let nth = self.count_pass(path, again);
         self.recorded_state_intervals.insert(key);
-        self.push_step_interval(StepInterval {
+        let interval = StepInterval {
             path: path.to_string(),
             start_ts: created_at.to_string(),
             end_ts: completed_at.to_string(),
@@ -2872,7 +2898,8 @@ impl RunModel {
             tokens_received,
             cost_usd,
             tokens_cached_in,
-        });
+        };
+        self.push_step_interval(interval, nth);
     }
 
     /// Records `text` for `path` (issue #864), evicting the
@@ -3058,15 +3085,21 @@ impl RunModel {
         self.overflowed_total_passes
     }
 
-    /// The pass logged ahead of the one at `at` in
-    /// [`RunModel::step_intervals`] at the same path, and the one after.
-    pub(crate) fn beside_at_path(&self, at: usize) -> (Option<usize>, Option<usize>) {
-        self.beside_at_path[at]
+    /// The place at its path of each of [`RunModel::step_intervals`].
+    pub(crate) fn places_at_path(&self) -> &[PlaceAtPath] {
+        &self.places
     }
 
-    /// The place of the last pass logged at `path`.
-    pub(crate) fn last_pass_at(&self, path: &str) -> Option<usize> {
-        self.last_interval_index.get(path).copied()
+    /// The latest end of a pass at `path`.
+    pub(crate) fn last_end_ts(&self, path: &str) -> Option<&str> {
+        let first = (path.to_string(), i64::MIN, false, false);
+        let summed = self.overflowed.range(first..);
+        let summed = summed.take_while(|(key, _)| key.0 == path);
+        let last = summed.map(|(_, sum)| &*sum.interval.end_ts).max();
+        last.or_else(|| {
+            let logged = self.last_interval_index.get(path)?;
+            Some(&self.step_intervals[*logged].end_ts)
+        })
     }
 
     /// The passes [`RunModel::step_intervals`] has no room for, summed
@@ -6530,7 +6563,7 @@ mod tests {
             assert_eq!(tokens.0, Some(sum.passes * 100));
             assert_eq!(tokens.1, Some(sum.passes * 20));
             assert_eq!(tokens.2, Some(sum.passes * 40));
-            (sum.passes, of.path.as_str(), start, end, of.cost_usd)
+            (sum.passes, sum.step.as_str(), start, end, of.cost_usd)
         });
         let expected = [
             (2, "prime.all.iter_*.ask", "00:01:00", "00:01:09", None),
