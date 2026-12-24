@@ -107,8 +107,8 @@ Decisions" instead of citing an external project file repeatedly:
 - **Repository and releases (settled 2026-10-07).** electricity lives in the Circuitry
   repository, in `electricity/` (its own Cargo workspace), not in a repository of its own. One
   version and one tag cover both: the Cargo workspace version always equals `pyproject.toml`'s,
-  and the tag's release workflow attaches electricity's binaries and container image to the same
-  GitHub release as the Python package, **from the next release on, marked as a preview** until
+  and the tag's release workflow attaches electricity's binaries to the same GitHub release as
+  the Python package and pushes its container image, **from 0.2.0 on, marked as a preview** until
   v1 (§15, §17). Nothing is published to crates.io for now; an embedder depends on the git tag.
 - Licence: MIT, the Circuitry repository's own (§17); SurrealDB support is electricity's own
   HTTP client rather than the official `surrealdb` crate specifically to keep that MIT licence
@@ -3269,7 +3269,7 @@ electricity against a frozen `cof` snapshot.
   recent enough that the MSRV floor is realistically "whatever those require," not an
   independently chosen target.
 - **Releases.** The repository's existing tag-driven release workflow (`vX.Y.Z`: tests, version
-  check, PyPI, GitHub release) gains electricity jobs, from the next release on (Decisions, §1):
+  check, PyPI when it is turned on, GitHub release) has electricity jobs, from 0.2.0 on (Decisions, §1):
   static Linux binaries (x86_64, arm64) built against musl with `cargo-zigbuild`; a dynamically
   linked macOS arm64 binary (fully static is not possible against `libSystem`); each as a
   `.tar.gz` with a SHA-256 file; and a multi-arch container image on the GitHub Container

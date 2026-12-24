@@ -20,6 +20,10 @@ preview section for exactly what runs today. Anything it doesn't support yet is
 refused up front, with a message naming the preview marker, before any
 state is written. See [`DESIGN.md`](DESIGN.md) §4.2.
 
+Each [release](https://github.com/KenanKStipek/circuitry/releases) has `osi`
+as a single binary for macOS (Apple silicon) and Linux (x86_64 and arm64);
+[Build and test](#build-and-test) says how to build it.
+
 ```
 osi do-thing.yml config.json
 osi do-thing.yml -e key=value --engine cof --out-dir ./run

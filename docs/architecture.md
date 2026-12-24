@@ -171,7 +171,8 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) for setup, commands, and local verific
   `surrealdb-integration.yml` run the integration suite against those
   backends on push to `main` and on a pull request that touches their own
   paths; `release.yml` publishes a tagged
-  release to PyPI and GitHub Releases; `accept.yml` and `rollup.yml` handle
+  release to GitHub Releases, electricity's image to ghcr.io and, when
+  `PUBLISH_PYPI` is set, the wheel to PyPI; `accept.yml` and `rollup.yml` handle
   issue/PR bookkeeping.
 - **Docker** — `electricity/Dockerfile` builds the preview `electricity`
   container image from the release workflow's pre-built static binaries.
