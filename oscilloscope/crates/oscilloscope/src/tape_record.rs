@@ -815,7 +815,7 @@ fn token_deviation(step: &RecordStep) -> Option<f64> {
 }
 
 fn percent(value: f64, usual: f64) -> Option<f64> {
-    (usual > 0.0).then(|| (value / usual - 1.0) * 100.0)
+    (usual > 0.0).then_some((value / usual - 1.0) * 100.0)
 }
 
 #[cfg(test)]
