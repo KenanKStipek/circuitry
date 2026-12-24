@@ -643,6 +643,12 @@ pub struct NodeMeta<'a> {
 }
 
 impl<'a> NodeMeta<'a> {
+    fn created_instant(&self) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        self.created_at
+            .as_deref()
+            .and_then(crate::diff::parse_instant)
+    }
+
     fn from_object(value: &'a Value, meta: &'a Value) -> Self {
         NodeMeta {
             created_at: meta
@@ -1318,6 +1324,10 @@ pub struct RunModel {
     /// for it at all -- carry a real duration, so it can fold into
     /// quick steps by the same under-a-second rule as any other row.
     ended_ms: BTreeMap<String, Option<u64>>,
+    /// The side each named `if` took, `true` for `else`: the first
+    /// `decision` line since its own `start`, for an unnamed `if` inside
+    /// it writes its decisions under the same path.
+    took_else: BTreeMap<String, bool>,
     cancelled_by_run_end: BTreeSet<String>,
     run_start: Option<(String, Option<i32>)>,
     /// `run_start`'s own `ts` (DESIGN.md §3's format table) -- the
@@ -1887,6 +1897,7 @@ impl RunModel {
             ended: BTreeMap::new(),
             started_at: BTreeMap::new(),
             ended_ms: BTreeMap::new(),
+            took_else: BTreeMap::new(),
             cancelled_by_run_end: BTreeSet::new(),
             run_start: None,
             run_start_ts: None,
@@ -2020,6 +2031,7 @@ impl RunModel {
                 label,
             } => {
                 self.sightings.note_run_start();
+                self.took_else.clear();
                 self.run_start = Some((run_id.clone(), *pid));
                 self.run_start_ts = Some(ts.clone());
                 self.run_start_engine = engine.clone();
@@ -2036,6 +2048,7 @@ impl RunModel {
                 self.last_started = Some(path.clone());
                 self.note_event_ts(ts);
                 self.ended_ms.remove(path);
+                self.took_else.remove(path);
                 match label.as_deref().and_then(crate::names::clean_label) {
                     Some(cleaned) => {
                         self.start_labels.insert(path.clone(), cleaned);
@@ -2222,6 +2235,7 @@ impl RunModel {
             } => {
                 let after = self.last_started.as_deref();
                 self.sightings.hear_decision(path, *took_else, ts, after);
+                self.took_else.entry(path.clone()).or_insert(*took_else);
             }
             Event::Pass {
                 path,
@@ -3712,6 +3726,11 @@ impl RunModel {
         {
             return RowStatus::skipped(SkipReason::UntakenBranch);
         }
+        match self.named_if_side(path, flat, plan) {
+            Some(IfSide::NotTaken) => return RowStatus::skipped(SkipReason::UntakenBranch),
+            Some(IfSide::Undecided) => return RowStatus::new(StatusKind::Pending),
+            Some(IfSide::Taken) | None => {}
+        }
 
         // An ancestor is complete and this path never appeared: skipped,
         // with a reason taken from the nearest complete ancestor
@@ -3765,6 +3784,55 @@ impl RunModel {
         }
 
         RowStatus::new(StatusKind::Pending)
+    }
+
+    /// Where `path` stands in the named `if` it is a step of, while that
+    /// `if` runs (issue #993); `None` when it is a step of none, when the
+    /// `if` has ended (its own node names its side then, in
+    /// `meta.branch`), or when nothing tells yet.
+    ///
+    /// With events, the `if`'s own `decision` line tells, and nothing in
+    /// it runs before that. Without them, a step of the side it took
+    /// having appeared does.
+    fn named_if_side(
+        &self,
+        path: &str,
+        flat: &BTreeMap<String, NodeMeta>,
+        plan: &PlanTree,
+    ) -> Option<IfSide> {
+        let (parent, step) = path.rsplit_once('.')?;
+        let node = flat.get(parent);
+        if node.is_some_and(|node| !node.is_running()) {
+            return None;
+        }
+        let (then_paths, else_paths) = plan.named_if_sides(parent)?;
+        let has = |side: &[String], step: &str| side.iter().any(|p| last_segment(p) == step);
+        let (in_then, in_else) = (has(then_paths, step), has(else_paths, step));
+        if let Some(took_else) = self.took_else.get(parent) {
+            // A name in both branches is one path, whichever runs.
+            let taken = if *took_else { in_else } else { in_then };
+            return Some(if taken {
+                IfSide::Taken
+            } else {
+                IfSide::NotTaken
+            });
+        }
+        if self.started_at.contains_key(parent) {
+            return Some(IfSide::Undecided);
+        }
+        let other = match (in_then, in_else) {
+            (true, false) => else_paths,
+            (false, true) => then_paths,
+            _ => return None,
+        };
+        // An `if` that runs again at the same path (in an unnamed loop)
+        // still has the steps of its last time in state.
+        let since = node.and_then(NodeMeta::created_instant);
+        let appeared = other.iter().any(|p| {
+            flat.get(&format!("{parent}.{}", last_segment(p)))
+                .is_some_and(|step| since.is_none() || step.created_instant() >= since)
+        });
+        appeared.then_some(IfSide::NotTaken)
     }
 
     /// Whether `sibling` has finished one way or another — done,
@@ -3826,6 +3894,18 @@ fn first_started_passes(started: &BTreeSet<&str>) -> BTreeMap<String, u64> {
         }
     }
     first
+}
+
+/// Where a step stands in the named `if` around it.
+enum IfSide {
+    Taken,
+    NotTaken,
+    /// The `if` has started and not said yet which side it takes.
+    Undecided,
+}
+
+fn last_segment(path: &str) -> &str {
+    path.rsplit_once('.').map_or(path, |(_, name)| name)
 }
 
 fn parent_path(path: &str) -> Option<String> {
@@ -5528,6 +5608,226 @@ mod tests {
         }});
         let rows = model.observe(&state, &plan, ProcessState::Running);
         assert_eq!(rows["prime.b"].kind, StatusKind::Pending);
+    }
+
+    /// `doc` compiled, `lines` heard in order, then `state` read once.
+    fn rows_of(doc: &str, lines: &[&str], state: Value) -> BTreeMap<String, RowStatus> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("do.yml");
+        std::fs::write(&path, doc).unwrap();
+        let program = crate::plan::compile(&path, None, &indexmap::IndexMap::new())
+            .unwrap_or_else(|e| panic!("doesn't compile: {e}"));
+        let plan = PlanTree::from_program(&program);
+        let mut model = RunModel::new();
+        for line in lines {
+            let value: Value = serde_json::from_str(line).unwrap();
+            model.observe_event(&crate::observe::parse_event(&value).expect("a known event"));
+        }
+        model.observe(&state, &plan, ProcessState::Running)
+    }
+
+    /// A named `if` with two steps in `then`, and in `else` one step
+    /// beside a group.
+    const NAMED_IF: &str = r#"
+effects:
+  - type: if
+    name: gate
+    if: {mode: cel, expr: "state.input.bug == 'yes'"}
+    then:
+      - {type: tool, name: fix, provider: shell, params: {command: sleep, args: ["6"], allowed_commands: [sleep]}}
+      - {type: tool, name: check, provider: shell, params: {command: "true", args: [], allowed_commands: ["true"]}}
+    else:
+      - {type: tool, name: reply, provider: shell, params: {command: "true", args: [], allowed_commands: ["true"]}}
+      - type: dynamic
+        name: more
+        effects:
+          - {type: tool, name: tidy, provider: shell, params: {command: "true", args: [], allowed_commands: ["true"]}}
+"#;
+    const GATE_STARTS: &str =
+        r#"{"v":1,"seq":2,"ts":"2026-01-01T00:00:01Z","ev":"start","id":2,"path":"prime.gate"}"#;
+    const TOOK_THEN: &str = r#"{"v":1,"seq":3,"ts":"2026-01-01T00:00:02Z","ev":"decision","path":"prime.gate","kind":"if","mode":"cel","branch":"then"}"#;
+    const TOOK_ELSE: &str = r#"{"v":1,"seq":3,"ts":"2026-01-01T00:00:02Z","ev":"decision","path":"prime.gate","kind":"if","mode":"cel","branch":"else"}"#;
+
+    /// The run and its `if` under way, and `steps` in the `if`'s node.
+    fn gate_running(steps: Value) -> Value {
+        let mut gate = json!({"value": null, "meta": {"created_at": "2026-01-01T00:00:01Z", "completed_at": null}});
+        for (name, node) in steps.as_object().unwrap() {
+            gate[name] = node.clone();
+        }
+        json!({"prime": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null}, "gate": gate}})
+    }
+
+    fn untaken(rows: &BTreeMap<String, RowStatus>, path: &str) -> bool {
+        rows[path].kind == StatusKind::Skipped
+            && rows[path].skip_reason == Some(SkipReason::UntakenBranch)
+    }
+
+    #[test]
+    fn a_running_named_if_says_at_once_which_branch_is_not_running() {
+        let then = rows_of(NAMED_IF, &[GATE_STARTS, TOOK_THEN], gate_running(json!({})));
+        assert_eq!(then["prime.gate.fix"].kind, StatusKind::LikelyRunning);
+        assert_eq!(then["prime.gate.check"].kind, StatusKind::Pending);
+        for path in [
+            "prime.gate.reply",
+            "prime.gate.more",
+            "prime.gate.more.tidy",
+        ] {
+            assert!(untaken(&then, path), "{path}: {:?}", then[path]);
+        }
+
+        let otherwise = rows_of(NAMED_IF, &[GATE_STARTS, TOOK_ELSE], gate_running(json!({})));
+        assert_eq!(
+            otherwise["prime.gate.reply"].kind,
+            StatusKind::LikelyRunning
+        );
+        assert_eq!(otherwise["prime.gate.more.tidy"].kind, StatusKind::Pending);
+        for path in ["prime.gate.fix", "prime.gate.check"] {
+            assert!(untaken(&otherwise, path), "{path}: {:?}", otherwise[path]);
+        }
+    }
+
+    #[test]
+    fn nothing_in_a_named_if_runs_before_it_has_decided() {
+        let rows = rows_of(NAMED_IF, &[GATE_STARTS], gate_running(json!({})));
+        for path in ["prime.gate.fix", "prime.gate.reply", "prime.gate.more.tidy"] {
+            assert_eq!(rows[path].kind, StatusKind::Pending, "{path}");
+        }
+    }
+
+    #[test]
+    fn without_events_a_step_of_the_branch_taken_tells_which_is_not() {
+        let undecided = rows_of(NAMED_IF, &[], gate_running(json!({})));
+        assert_eq!(
+            undecided["prime.gate.reply"].kind,
+            StatusKind::LikelyRunning
+        );
+
+        let fix = json!({"value": null, "meta": {"created_at": "2026-01-01T00:00:02Z", "completed_at": null}});
+        let rows = rows_of(NAMED_IF, &[], gate_running(json!({"fix": fix})));
+        assert_eq!(rows["prime.gate.fix"].kind, StatusKind::Running);
+        assert!(untaken(&rows, "prime.gate.reply") && untaken(&rows, "prime.gate.more.tidy"));
+    }
+
+    #[test]
+    fn a_step_left_from_an_earlier_time_through_the_if_tells_nothing() {
+        // The `if` runs again at the same path, in an unnamed loop: `fix`
+        // is from before it started this time.
+        let old = json!({"value": "", "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:00Z"}});
+        let rows = rows_of(NAMED_IF, &[], gate_running(json!({"fix": old.clone()})));
+        assert!(!untaken(&rows, "prime.gate.reply"));
+
+        // The first time took `then`; this time it has not decided, and then takes `else`.
+        let again = [GATE_STARTS, TOOK_THEN, GATE_STARTS];
+        let rows = rows_of(NAMED_IF, &again, gate_running(json!({"fix": old.clone()})));
+        assert_eq!(rows["prime.gate.reply"].kind, StatusKind::Pending);
+        let again = [GATE_STARTS, TOOK_THEN, GATE_STARTS, TOOK_ELSE];
+        let rows = rows_of(NAMED_IF, &again, gate_running(json!({"fix": old})));
+        assert_eq!(rows["prime.gate.reply"].kind, StatusKind::LikelyRunning);
+        assert!(untaken(&rows, "prime.gate.check"));
+    }
+
+    #[test]
+    fn a_resumed_run_waits_for_its_own_decision() {
+        let resumed =
+            r#"{"v":1,"seq":1,"ts":"2026-01-02T00:00:00Z","ev":"run_start","run_id":"r2","pid":2}"#;
+        let rows = rows_of(
+            NAMED_IF,
+            &[GATE_STARTS, TOOK_THEN, resumed],
+            gate_running(json!({})),
+        );
+        assert_eq!(rows["prime.gate.reply"].kind, StatusKind::Pending);
+    }
+
+    #[test]
+    fn an_unnamed_if_inside_a_named_one_does_not_speak_for_it() {
+        // Both write their decisions at `prime.gate`: the named one's first.
+        let doc = r#"
+effects:
+  - type: if
+    name: gate
+    if: {mode: cel, expr: "true"}
+    then:
+      - type: if
+        if: {mode: cel, expr: "false"}
+        then: [{type: yield, name: a, template: x}]
+        else: [{type: tool, name: b, provider: shell, params: {command: sleep, args: ["6"], allowed_commands: [sleep]}}]
+    else:
+      - {type: tool, name: c, provider: shell, params: {command: "true", args: [], allowed_commands: ["true"]}}
+"#;
+        let rows = rows_of(
+            doc,
+            &[GATE_STARTS, TOOK_THEN, TOOK_ELSE],
+            gate_running(json!({})),
+        );
+        assert!(untaken(&rows, "prime.gate.c"), "{:?}", rows["prime.gate.c"]);
+        assert!(!untaken(&rows, "prime.gate.b"));
+    }
+
+    #[test]
+    fn a_name_in_both_branches_is_the_step_that_runs() {
+        let doc = r#"
+effects:
+  - type: if
+    name: gate
+    if: {mode: cel, expr: "true"}
+    then: [{type: tool, name: draft, provider: shell, params: {command: sleep, args: ["6"], allowed_commands: [sleep]}}]
+    else: [{type: tool, name: draft, provider: shell, params: {command: sleep, args: ["1"], allowed_commands: [sleep]}}]
+"#;
+        for took in [TOOK_THEN, TOOK_ELSE] {
+            let rows = rows_of(doc, &[GATE_STARTS, took], gate_running(json!({})));
+            assert_eq!(rows["prime.gate.draft"].kind, StatusKind::LikelyRunning);
+        }
+    }
+
+    #[test]
+    fn each_pass_of_a_loop_goes_by_its_own_decision() {
+        let doc = r#"
+effects:
+  - type: loop
+    name: all
+    each: {in: input.items, as: item}
+    body:
+      - type: if
+        name: gate
+        if: {mode: cel, expr: "state.item == 1"}
+        then: [{type: tool, name: fix, provider: shell, params: {command: sleep, args: ["6"], allowed_commands: [sleep]}}]
+        else: [{type: tool, name: reply, provider: shell, params: {command: sleep, args: ["6"], allowed_commands: [sleep]}}]
+"#;
+        let at = |line: &str, pass: u32| {
+            line.replace("prime.gate", &format!("prime.all.iter_{pass}.gate"))
+        };
+        let lines = [
+            at(GATE_STARTS, 0),
+            at(TOOK_THEN, 0),
+            at(GATE_STARTS, 1),
+            at(TOOK_ELSE, 1),
+        ];
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let running = |steps: Value| {
+            let mut node = json!({"value": null, "meta": {"created_at": "2026-01-01T00:00:01Z", "completed_at": null}});
+            node["gate"] = json!({"value": null, "meta": {"created_at": "2026-01-01T00:00:01Z", "completed_at": null}});
+            for (name, step) in steps.as_object().unwrap() {
+                node["gate"][name] = step.clone();
+            }
+            node
+        };
+        let step = json!({"value": null, "meta": {"created_at": "2026-01-01T00:00:03Z", "completed_at": null}});
+        let state = json!({"input": {"items": [1, 2]}, "prime": {"value": null, "meta": {"completed_at": null},
+            "all": {"value": null, "meta": {"completed_at": null}, "iter_0": running(json!({"fix": step})), "iter_1": running(json!({"reply": step}))}}});
+        let rows = rows_of(doc, &lines, state);
+        assert_eq!(rows["prime.all.iter_0.gate.fix"].kind, StatusKind::Running);
+        assert_eq!(
+            rows["prime.all.iter_1.gate.reply"].kind,
+            StatusKind::Running
+        );
+        for path in ["prime.all.iter_0.gate.reply", "prime.all.iter_1.gate.fix"] {
+            assert!(
+                rows.get(path)
+                    .is_none_or(|row| row.kind == StatusKind::Skipped),
+                "{path}: {:?}",
+                rows.get(path)
+            );
+        }
     }
 
     #[test]

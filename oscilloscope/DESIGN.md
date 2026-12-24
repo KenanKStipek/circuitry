@@ -159,6 +159,7 @@ Two inputs feed these rules: the plan (§5), and a sequence of observations. An 
 | `end` with `ok` | **done** |
 | `end` with an error and `on_error: fail` in the plan | **failed** |
 | `end` with an error and `on_error: skip` or `continue` | **failed (handled)** |
+| no `start`, in the branch a running named `if` did not take | **skipped** (§2.2 gives the reason) |
 | no `start`, and the run or the parent is still active | **pending** |
 | no `start`, and the parent ended | **skipped** (§2.2 gives the reason) |
 | a `start` is still open when `run_end` arrives with an interruption | **cancelled** |
@@ -168,7 +169,8 @@ Two inputs feed these rules: the plan (§5), and a sequence of observations. An 
 
 1. Node absent:
    - If an ancestor is complete, the node is **skipped**.
-   - If the parent is a running **chain**, and every earlier plan sibling is complete, the node is **likely running**. Its node may simply not have been written yet.
+   - If the node is in one branch of a running named `if`, and a step of the other branch has appeared since that `if` started, the node is **skipped**: the untaken branch (issue #993).
+   - If the parent is a running **chain**, and every earlier plan sibling is complete, the node is **likely running**. Its node may simply not have been written yet. A step of a named `if` that events say has started and not yet decided is **pending** instead: nothing in it runs before that.
    - Otherwise the node is **pending**.
 2. Node present with `completed_at: null`: **running**.
    - In the final snapshot, or once the process has exited: **cancelled** if `prime.meta.error` starts with `Interrupted`, otherwise **aborted**.
@@ -196,7 +198,7 @@ Two inputs feed these rules: the plan (§5), and a sequence of observations. An 
 
 | Reason | How to tell |
 |---|---|
-| untaken branch | from the named `if`'s `meta.branch`. An unnamed `if` with both branches naming the same effect cannot be told apart: show the merged node. |
+| untaken branch | from the named `if`'s `meta.branch`, which it has once it ends. While it runs, from its `decision` line, the first one after its `start` (an unnamed `if` inside it writes its own at the same path). An unnamed `if` with both branches naming the same effect cannot be told apart: show the merged node. |
 | not reached | an earlier chain sibling failed, and the parent has an `error` |
 | cancelled sibling | the parent is a tree with `stop_on_error`, and its `error` names another child |
 | disabled | `enabled: false` in the plan (a profile) |

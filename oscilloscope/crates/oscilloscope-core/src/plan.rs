@@ -721,6 +721,23 @@ impl PlanTree {
             .unwrap_or(&[])
     }
 
+    /// The paths the `then` and the `else` of the named `if` at `path`
+    /// contribute, or `None` when there is none.
+    pub(crate) fn named_if_sides(&self, path: &str) -> Option<(&[String], &[String])> {
+        self.match_path(path)?
+            .entries
+            .iter()
+            .find_map(|entry| match &entry.kind {
+                PlanEntryKind::If {
+                    named: true,
+                    then_paths,
+                    else_paths,
+                    ..
+                } => Some((then_paths.as_slice(), else_paths.as_slice())),
+                _ => None,
+            })
+    }
+
     /// Every unnamed `if`'s own decision, in document order (issue
     /// #635's Flow screen).
     pub fn unnamed_if_decisions(&self) -> &[UnnamedIfDecision] {
