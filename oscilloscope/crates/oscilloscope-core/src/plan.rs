@@ -721,21 +721,28 @@ impl PlanTree {
             .unwrap_or(&[])
     }
 
-    /// The paths the `then` and the `else` of the named `if` at `path`
-    /// contribute, or `None` when there is none.
-    pub(crate) fn named_if_sides(&self, path: &str) -> Option<(&[String], &[String])> {
-        self.match_path(path)?
-            .entries
-            .iter()
-            .find_map(|entry| match &entry.kind {
-                PlanEntryKind::If {
-                    named: true,
-                    then_paths,
-                    else_paths,
-                    ..
-                } => Some((then_paths.as_slice(), else_paths.as_slice())),
-                _ => None,
-            })
+    /// Whether the named `if` at `path` has a step `name` in its `then`
+    /// and in its `else`; `None` when no `if` there has one. Two `if`s of
+    /// one name, in the two branches of another, share a path.
+    pub(crate) fn named_if_branches_with(&self, path: &str, name: &str) -> Option<(bool, bool)> {
+        let has = |side: &[String]| {
+            side.iter()
+                .any(|step| step.rsplit_once('.').is_some_and(|(_, own)| own == name))
+        };
+        let (mut in_then, mut in_else) = (false, false);
+        for entry in self.match_path(path)?.entries {
+            if let PlanEntryKind::If {
+                named: true,
+                then_paths,
+                else_paths,
+                ..
+            } = &entry.kind
+            {
+                in_then |= has(then_paths);
+                in_else |= has(else_paths);
+            }
+        }
+        (in_then || in_else).then_some((in_then, in_else))
     }
 
     /// Every unnamed `if`'s own decision, in document order (issue
