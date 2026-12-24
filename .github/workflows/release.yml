@@ -8,9 +8,14 @@ name: release
 #
 # The workflow runs the full test matrix and the same lint/typecheck/smoke/
 # doc-sync/changelog/direct-reference gate ``quality.yml`` runs, refuses a
-# tag whose commit isn't on ``main``, builds the wheel + sdist, publishes to
-# PyPI via Trusted Publishing (OIDC — no secrets in this repo), and creates
-# a GitHub Release with auto-generated notes.
+# tag whose commit isn't on ``main`` or whose version has no changelog
+# section, builds every artifact, pushes electricity's container image and
+# creates a GitHub Release with that section as its notes.
+#
+# With the repository variable ``PUBLISH_PYPI`` set to ``true`` it also
+# uploads the wheel + sdist to PyPI via Trusted Publishing (OIDC — no
+# secrets in this repo), ahead of the image and the release. See
+# ``RELEASING.md``.
 #
 # ``workflow_dispatch`` runs the same pipeline with ``dry_run`` (default
 # true) skipping the PyPI upload, the image push and the GitHub Release —
@@ -123,6 +128,16 @@ jobs:
             fi
           done
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check the release notes
+        # Before anything is published: notes GitHub refuses would otherwise
+        # fail the last job, with the rest already out. A dry run from a
+        # branch can come ahead of the version's changelog section.
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]] || grep -q "^## \[${{ steps.extract.outputs.version }}\]" CHANGELOG.md; then
+            python3 scripts/release-notes.py "${{ steps.extract.outputs.version }}"
+          else
+            echo "::notice::CHANGELOG.md has no section for ${{ steps.extract.outputs.version }} yet"
+          fi
 
   gate:
     name: Full quality gate before publishing
@@ -209,13 +224,25 @@ jobs:
     # Dry runs skip this job entirely: its only purpose is the ghcr.io push,
     # and electricity-build already validates the image builds (push: false,
     # unconditionally) via rust-release-build.yml's own build-image job.
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    #
+    # The PyPI upload can be off, and a skipped job would skip this one too.
+    # It is also skipped when a job ahead of it failed, so each of those is
+    # checked here.
+    if: >-
+      ${{ !cancelled()
+      && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+      && needs.build.result == 'success'
+      && needs.electricity-build.result == 'success'
+      && needs.osi-build.result == 'success'
+      && needs.gate.result == 'success'
+      && (needs.publish-pypi.result == 'success'
+      || (needs.publish-pypi.result == 'skipped' && vars.PUBLISH_PYPI != 'true')) }}
     runs-on: ubuntu-latest
-    # Waits for both builds and for the PyPI upload: the image must not reach
-    # ghcr.io before every artifact has built (#359), and the PyPI upload (which
-    # can never be repeated for the same version) goes first, so a failed
-    # upload leaves no image behind without a release.
-    needs: [build, electricity-build, publish-pypi]
+    # The image must not reach ghcr.io before every artifact has built (#359)
+    # and the gate has passed, and the PyPI upload (which can never be repeated
+    # for the same version) goes first, so a failed upload leaves no image
+    # behind without a release.
+    needs: [build, electricity-build, osi-build, gate, publish-pypi]
     permissions:
       contents: read
       packages: write
@@ -251,9 +278,11 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    # Dry runs skip this job entirely: a PyPI upload can never be repeated
-    # for the same version, so it must never run outside a real tag release.
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    # Off until the repository variable PUBLISH_PYPI is "true": it needs a
+    # trusted publisher on PyPI (RELEASING.md). Dry runs skip this job
+    # entirely: a PyPI upload can never be repeated for the same version, so
+    # it must never run outside a real tag release.
+    if: ${{ vars.PUBLISH_PYPI == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     runs-on: ubuntu-latest
     needs: [build, electricity-build, osi-build, gate]
     environment:
@@ -283,9 +312,14 @@ jobs:
   github-release:
     name: Create GitHub Release
     # Dry runs skip this job entirely: it only exists to create the release.
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    # The image comes after every build, the gate and the PyPI upload, so its
+    # own result stands for all of them.
+    if: >-
+      ${{ !cancelled()
+      && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+      && needs.publish-image.result == 'success' }}
     runs-on: ubuntu-latest
-    needs: [publish-pypi, publish-image, verify-version, electricity-build, osi-build]
+    needs: [publish-image, verify-version]
     permissions:
       contents: write
     steps:
@@ -309,32 +343,8 @@ jobs:
           pattern: "osi-*"
           path: osi-dist/
           merge-multiple: true
-      - name: Extract changelog section
-        id: changelog
-        run: |
-          version="${{ needs.verify-version.outputs.version }}"
-          # Pull the section between "## [<version>]" and the next "## [".
-          notes_file="$(mktemp)"
-          if grep -q "^## \[$version\]" CHANGELOG.md; then
-            awk -v ver="$version" '
-              $0 ~ "^## \\[" ver "\\]" { printing=1; next }
-              printing && /^## \[/ { exit }
-              printing { print }
-            ' CHANGELOG.md > "$notes_file"
-          else
-            echo "(No CHANGELOG section for v$version yet — see commit history.)" > "$notes_file"
-          fi
-          {
-            echo ""
-            echo "---"
-            echo ""
-            image_version="${{ needs.electricity-build.outputs.version }}"
-            echo "electricity's binaries and container image (\`ghcr.io/kenankstipek/electricity:$image_version\`) are attached below as a **preview**: it runs many orchestrations and refuses, with a clear message, what it doesn't support yet — see [electricity/README.md](https://github.com/${{ github.repository }}/blob/v$version/electricity/README.md)."
-            echo "osi's (oscilloscope's) binaries are attached below as a **preview**: it watches and launches a run on either engine — see [oscilloscope/README.md](https://github.com/${{ github.repository }}/blob/v$version/oscilloscope/README.md)."
-          } >> "$notes_file"
-          {
-            echo "notes_file=$notes_file"
-          } >> "$GITHUB_OUTPUT"
+      - name: Write the release notes
+        run: python3 scripts/release-notes.py "${{ needs.verify-version.outputs.version }}" > "$RUNNER_TEMP/release-notes.md"
       - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -349,7 +359,7 @@ jobs:
           gh release create "v$version" \
             --target "$GITHUB_SHA" \
             --title "v$version" \
-            --notes-file "${{ steps.changelog.outputs.notes_file }}" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
             $prerelease_flag \
             dist/* \
             electricity-dist/* \

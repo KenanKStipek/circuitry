@@ -95,9 +95,11 @@ subset of the language:
   before the run starts; an inline or templated `use` child is checked
   when it is loaded.
 - **Versioning.** electricity shares the Python package's version and
-  release tags; from this repository's next release on, its binaries and a
-  container image are attached to the GitHub release alongside the Python
-  distributions, marked as a preview. Progress is tracked in issue #358.
+  release tags. Each [release](https://github.com/KenanKStipek/circuitry/releases)
+  has its binaries for macOS (Apple silicon) and Linux (x86_64 and arm64)
+  beside the Python wheel, marked as a preview, and the container image is
+  `ghcr.io/kenankstipek/electricity:<version>`. Progress is tracked in
+  issue #358.
 
 ## What electricity can't run yet
 

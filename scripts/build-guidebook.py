@@ -356,7 +356,8 @@ def build(out_dir: Path, *, pdf: bool, epub: bool) -> None:
             "pandoc",
             str(book),
             "--from",
-            "markdown+smart",
+            # Heading ids by GitHub's rule, which the chapters' links go by.
+            "markdown+smart+gfm_auto_identifiers",
             "--toc",
             "--toc-depth=2",
             "--top-level-division=part",

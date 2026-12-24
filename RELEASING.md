@@ -1,11 +1,12 @@
 # Releasing circuitry-cof
 
-Releases ship to PyPI as `circuitry-cof` (the import name is `circuitry`).
-The release process is fully automated by `.github/workflows/release.yml` —
+Releases ship as GitHub Releases, and to PyPI as `circuitry-cof` (the import
+name is `circuitry`) once that is [turned on](#publishing-to-pypi). The
+release process is fully automated by `.github/workflows/release.yml` —
 pushing a tag matching `v<major>.<minor>.<patch>` (with optional `rcN`
 suffix for pre-releases) triggers the workflow, which runs the test
-matrix, builds the wheel + sdist, publishes to PyPI via OIDC trusted
-publishing, and creates a GitHub Release with the changelog excerpt.
+matrix, builds the wheel + sdist, uploads them to PyPI when that is on, and
+creates a GitHub Release with the changelog excerpt.
 
 The same tag also covers `electricity/`, the preview Rust runner in this
 repository, and `oscilloscope/`, the preview `osi` TUI: the workflow builds
@@ -14,40 +15,38 @@ parallel with the Python build, and attaches them to the same GitHub
 release, marked as a **preview**. The container image
 (`ghcr.io/kenankstipek/electricity`) is pushed by a dedicated
 `publish-image` job only after the Python wheel/sdist and every
-electricity and osi archive have built and the PyPI upload has succeeded —
-nothing publishes anywhere (PyPI, ghcr.io, the GitHub release) unless
-every artifact built, and a failed PyPI upload leaves no image behind. osi
-has no container image.
+electricity and osi archive have built, the gate has passed and the PyPI
+upload, when it is on, has succeeded — nothing publishes anywhere (PyPI,
+ghcr.io, the GitHub release) unless every artifact built, and a failed PyPI
+upload leaves no image behind. osi has no container image.
 
-## After the first release
+## Publishing to PyPI
 
-The root `README.md` has no PyPI badge yet, because `circuitry-cof` isn't
-published. Once the first release lands on PyPI, add one back next to the
-CI badge: `[![PyPI version](https://img.shields.io/pypi/v/circuitry-cof.svg)](https://pypi.org/project/circuitry-cof/)`.
+0.2.0 is on GitHub only. The `publish-pypi` job is skipped until the
+repository variable `PUBLISH_PYPI` is `true`; everything else in the
+workflow runs the same either way. To turn it on, **once**:
 
-## One-time setup (per repository)
-
-PyPI trusted publishing must be configured **once**. After it's set
-up, every release publishes without storing any secret in this repo.
-
-1. Create the PyPI project (publish v0.1.0 manually the first time, OR
-   register the name first via `pypi.org` UI). Once the project exists:
-
-2. Visit <https://pypi.org/manage/project/circuitry-cof/settings/publishing/>
-   and add a "GitHub Actions" trusted publisher with:
+1. At <https://pypi.org/manage/account/publishing/>, add a pending publisher
+   for GitHub. The first upload then creates the project, and no secret is
+   ever stored in this repo.
 
    | Field | Value |
    | --- | --- |
+   | PyPI Project Name | `circuitry-cof` |
    | Owner | `KenanKStipek` |
    | Repository name | `circuitry` |
    | Workflow filename | `release.yml` |
    | Environment name | `pypi` |
 
-3. Verify the GitHub `pypi` environment exists (it's referenced by
-   `release.yml`). It will be created on the first run automatically;
-   no protection rules required.
+2. `gh variable set PUBLISH_PYPI --body true`
 
-That's it — no API tokens, no GitHub secrets needed.
+The GitHub `pypi` environment that `release.yml` names is created by the
+first run that publishes; it needs no protection rules. Once the first
+release is on PyPI, add its badge next to the CI badge in the root
+`README.md`:
+`[![PyPI version](https://img.shields.io/pypi/v/circuitry-cof.svg)](https://pypi.org/project/circuitry-cof/)`.
+
+## One-time setup (per repository)
 
 The first push to `ghcr.io/kenankstipek/electricity` creates that package
 as **private** by default; make it public once from the package's GitHub
@@ -163,8 +162,16 @@ today's date:
 - ... (the entries that were under Unreleased)
 ```
 
-The exact heading format `## [<version>] — <YYYY-MM-DD>` is what the
-release workflow extracts to populate the GitHub Release notes.
+Open the section with a few lines on what the release is about, ahead of its
+first `### ` heading. The exact heading format `## [<version>] — <YYYY-MM-DD>`
+is what `scripts/release-notes.py` takes the GitHub Release's notes from:
+
+```bash
+python scripts/release-notes.py 0.2.0   # what the release will say
+```
+
+GitHub takes at most 125,000 characters. A longer section gives way to its
+opening and a link to `CHANGELOG.md`.
 
 ### 4. Commit, tag, push
 
@@ -179,10 +186,10 @@ git push origin v0.2.0
 The workflow then:
 
 1. Runs the test matrix on Python 3.10–3.13.
-2. Verifies the tag's commit is on `main` (`git merge-base --is-ancestor`)
-   and that the tag matches `pyproject.toml`'s, `electricity/Cargo.toml`'s
+2. Verifies the tag's commit is on `main` (`git merge-base --is-ancestor`),
+   that the tag matches `pyproject.toml`'s, `electricity/Cargo.toml`'s
    **and** `oscilloscope/Cargo.toml`'s version (catches forgot-to-bump tags
-   before they ship).
+   before they ship), and that the release notes can be written.
 3. Builds wheel + sdist and, in parallel, builds electricity's and osi's
    release archives — the same reusable workflow builds both — and
    validates electricity's container image (without pushing it yet; osi
@@ -193,7 +200,8 @@ The workflow then:
    --check`, and `scripts/check-direct-references.py` on the wheel and
    sdist. Nothing publishes if any of this fails.
 5. Once every build and the gate succeed: uploads to PyPI via OIDC trusted
-   publishing, then pushes the container image to ghcr.io.
+   publishing when `PUBLISH_PYPI` is `true`, then pushes the container image
+   to ghcr.io.
 6. Creates a GitHub Release with the changelog excerpt, the Python
    artifacts, and electricity's and osi's archives/checksums, all attached.
 
@@ -211,7 +219,7 @@ Watch progress at:
 gh run watch
 ```
 
-A typical end-to-end takes 4–6 minutes.
+The test matrix takes most of an hour.
 
 ## Dry run
 
@@ -303,6 +311,7 @@ ls -la dist/   # circuitry_cof-<version>.tar.gz + .whl
 | `CHANGELOG.md` | Per-release notes; the workflow extracts from here |
 | `changelog.d/` | Per-PR changelog fragments, compiled into `CHANGELOG.md` at release |
 | `scripts/build-changelog.py` | The fragment compiler |
+| `scripts/release-notes.py` | A GitHub release's notes, from its changelog section |
 | `scripts/check-changelog.py` | CI gate: fragment required, no direct Unreleased edits |
 | `scripts/check-direct-references.py` | CI/release gate: fails on a direct-URL dependency in a built wheel or sdist |
 | `RELEASING.md` | This document |
