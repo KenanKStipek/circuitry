@@ -34,7 +34,7 @@ class EchoAdapter:
 class ConditionCountingAdapter:
     """Says `yes` to the loop's own continuation prompt for the first
     ``continue_for`` checks, then `no` — distinguishing the condition prompt
-    (which the runtime marks with "Should the loop continue?") from the
+    (which the runtime ends with what each answer does) from the
     body's own prompt so counting the checks doesn't also count passes.
     """
 
@@ -45,7 +45,7 @@ class ConditionCountingAdapter:
     def generate(
         self, *, model: str, prompt: str, timeout_seconds: int = 120
     ) -> GenerateResult:
-        if "Should the loop continue?" in prompt:
+        if "the loop runs again" in prompt:
             self.checks += 1
             return GenerateResult(text="yes" if self.checks <= self.continue_for else "no", raw={})
         return GenerateResult(text="body", raw={})

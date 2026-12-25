@@ -1481,12 +1481,16 @@ class LoopRuntime:
             template, ctx, label="while.template", escape=False
         )
 
-        # Invoke model to get yes/no decision
+        # Invoke model to get yes/no decision. The ending says what each
+        # answer does; it asks nothing. A second question there ("Should the
+        # loop continue?") made smaller models end loops whose condition was
+        # still true (#994).
         prompt = f"""Evaluate the following condition and respond with ONLY 'yes' or 'no':
 
 {rendered}
 
-Should the loop continue? Answer (yes/no):"""
+If the condition is true, answer yes: the loop runs again. If it is not true, answer no: the loop ends.
+Answer (yes/no):"""
 
         # The decision itself is this loop's own identity, not a separately
         # named sub-effect — *store* is already ``child_store``, whose own

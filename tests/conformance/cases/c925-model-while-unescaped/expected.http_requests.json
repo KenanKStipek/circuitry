@@ -10,7 +10,7 @@
       ],
       [
         "content-length",
-        "221"
+        "300"
       ],
       [
         "content-type",
@@ -21,6 +21,6 @@
         "127.0.0.1:<MOCK_PORT>"
       ]
     ],
-    "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"Evaluate the following condition and respond with ONLY 'yes' or 'no':\\n\\nIs drop \\\"users\\\" & <logs> still pending?\\n\\nShould the loop continue? Answer (yes/no):\"}]}"
+    "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"Evaluate the following condition and respond with ONLY 'yes' or 'no':\\n\\nIs drop \\\"users\\\" & <logs> still pending?\\n\\nIf the condition is true, answer yes: the loop runs again. If it is not true, answer no: the loop ends.\\nAnswer (yes/no):\"}]}"
   }
 ]

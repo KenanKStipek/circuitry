@@ -41,7 +41,11 @@ impl ConditionKind {
     fn prompt_suffix(self) -> &'static str {
         match self {
             ConditionKind::If => "Answer (yes/no):",
-            ConditionKind::While => "Should the loop continue? Answer (yes/no):",
+            ConditionKind::While => {
+                "If the condition is true, answer yes: the loop runs again. \
+                 If it is not true, answer no: the loop ends.\n\
+                 Answer (yes/no):"
+            }
         }
     }
 
@@ -704,7 +708,8 @@ mod tests {
             assert_eq!(
                 calls[0].1,
                 "Evaluate the following condition and respond with ONLY 'yes' or 'no':\n\n\
-                 more?\n\nShould the loop continue? Answer (yes/no):"
+                 more?\n\nIf the condition is true, answer yes: the loop runs again. \
+                 If it is not true, answer no: the loop ends.\nAnswer (yes/no):"
             );
         });
     }

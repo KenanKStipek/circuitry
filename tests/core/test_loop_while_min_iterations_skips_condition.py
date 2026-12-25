@@ -88,6 +88,6 @@ def test_forced_pass_makes_no_model_call_for_a_model_mode_condition() -> None:
     adapter = EchoAdapter()
     DynamicRuntime(root, adapter=adapter, model="unit-test").execute(store=Store(state))
 
-    condition_calls = [c for c in adapter.calls if "Should the loop continue?" in c]
+    condition_calls = [c for c in adapter.calls if "the loop runs again" in c]
     assert len(condition_calls) == 1
     assert state["prime"]["spin"]["value"]["iterations"] == 1
