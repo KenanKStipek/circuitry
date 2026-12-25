@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.resources
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -124,9 +125,21 @@ def eject_source(entry: dict[str, Any]) -> Path | None:
     return resolve_bundled(str(entry.get("name", "")))
 
 
-def eject_destination(entry: dict[str, Any]) -> Path:
-    """Default destination for ``entry``, relative to the current directory."""
+def eject_destination(entry: dict[str, Any], source: Path | None = None) -> Path:
+    """Default destination for ``entry``, relative to the current directory.
+
+    An entry that is ejected from somebody else's library (its file is
+    *source*) gets the name that the user sees, in that directory itself: its
+    path in the library could be ``.github/workflows/x.yml`` here, for another
+    program to run.
+    """
+    from .document_consent import is_bundled
+
     file = str(entry.get("file") or "")
+    if source is not None and not is_bundled(source.resolve()):
+        name = str(entry.get("name") or "").rpartition("/")[2]
+        name = re.sub(r"[^\w-]+", "_", name, flags=re.ASCII).strip("_-") or "orchestration"
+        return Path(name + (Path(file).suffix or ".yml"))
     return Path(file) if file else Path(f"{entry.get('name', 'orchestration')}.yml")
 
 

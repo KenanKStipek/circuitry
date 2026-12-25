@@ -217,6 +217,10 @@ def _redaction_cases() -> list[dict[str, Any]]:
     return [{"url": url, "redacted": http_conventions.redact_request_url(url)} for url in urls]
 
 
+def _of(settings: list[str]) -> list[str]:
+    return list(http_conventions.addresses_in(settings))
+
+
 def _hide_cases() -> list[dict[str, Any]]:
     """`hide_addresses`: what a text repeats of an address that somebody
     isn't to know, in the text itself or known otherwise."""
@@ -231,6 +235,16 @@ def _hide_cases() -> list[dict[str, Any]]:
         ("Your IP: 203.0.113.7. at 12:30:45, v1.2.3, 1.2.3.4.5, 01.2.3.4, 256.1.1.1, std::string, x::y, :: a::b ::ffff:1.2.3.4", []),
         ("größe 1.2.3.4ö ö1.2.3.4 K3YK3YK3Y1ö", gateway),
         ("nothing", ["http://", "://", "x", "http://?", "http://@/"]),
+        # An answer that is cut, or says it in the other of the two spellings.
+        ("not found: /K3YK3YK3", gateway),
+        ("K3YK3YK and K3YK3YK3 and k3yk3yk3y1k3yk3yk3 and K3YK3YK3ö", gateway),
+        ("no aGVsbG8+S2V5WQ==, aGVsbG8%2BS2V5WQ%3D%3D, /größe/x or /gr%C3%B6%C3%9Fe/x", ["http://h/aGVsbG8%2BS2V5WQ%3D%3D/v1", "http://h/gr%C3%B6%C3%9Fe/x", "http://h/%zz%+4%C3%"]),
+        # A plain word isn't taken out of a sentence.
+        ("ollama request failed url=http://ollama:9/x: no route to ollama or Ollama", ["postgres://u:p@db/app"]),
+        ("the db on LOCALHOST and db1 at db.test", ["postgres://u:p@db/x", "http://localhost", "http://db1", "http://db.test"]),
+        # A host and a port, without a scheme.
+        ("no proxy.corp.test, proxy2.corp.test, 12:30, a:b or c.test here", _of(["proxy.corp.test:3128", "u:p@proxy2.corp.test:80/", "12:30", "a:b", "c.test:123456", "c.test", "x c.test:80"])),
+        ("gw.corp.test:11434", []),
         ("", gateway),
     ]
     return [
@@ -468,6 +482,10 @@ def build_corpus() -> dict[str, Any]:
         "redaction_cases": _redaction_cases(),
         "scrub_cases": _scrub_cases(),
         "hide_cases": _hide_cases(),
+        "address_cases": [
+            {"text": text, "addresses": list(http_conventions.addresses_in(text))}
+            for text in ("", "a", "a:1", "1:1", "a.b-c:80/", "a:80//", "u:p@h:1", "u@h", "é:1", "h:123456", "h:", ":1", " h:1", "http://h:1", "x http://h, ws://i/j", "h:1\n")
+        ],
         "proxy_redaction_cases": _proxy_redaction_cases(),
         "proxy_cases": _proxy_cases(),
         "retry_after_cases": _retry_after_cases(),

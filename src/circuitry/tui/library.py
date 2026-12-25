@@ -20,6 +20,7 @@ Source column.
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
@@ -380,7 +381,7 @@ def detail_lines(
         lines += ["", "Example", f"  {example}"]
     if provenance is not None:
         lines += provenance_lines(entry.source, provenance)
-    lines += ["", f"Press enter to run · e to eject to ./{eject_destination(raw)}"]
+    lines += ["", f"Press enter to run · e to eject to ./{eject_destination(raw, entry.path)}"]
     return lines
 
 
@@ -1011,7 +1012,7 @@ class LibraryScreen(ViewScreen):
         if payload is None:
             self._set_status(f"No orchestration file found for {entry.qualified_name}.")
             return
-        dest = eject_destination(entry.raw)
+        dest = eject_destination(entry.raw, entry.path)
         if dest.exists():
 
             def confirmed(answer: bool | None) -> None:
@@ -1026,4 +1027,4 @@ class LibraryScreen(ViewScreen):
             self._set_status(f"Kept {dest} — nothing written.")
             return
         write_ejected(payload, dest)
-        self._set_status(f"Ejected → {dest} (cof run {dest})")
+        self._set_status(f"Ejected → {dest} (cof run {shlex.quote(str(dest))})")

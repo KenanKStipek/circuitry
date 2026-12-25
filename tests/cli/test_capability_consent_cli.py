@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from typer.testing import CliRunner
 
@@ -318,6 +319,21 @@ def test_cof_trust_document_records_consent_and_unblocks_the_run(tmp_path: Path)
     result = runner.invoke(app, ["run", str(orch), "-c", str(config), "--json"])
     assert result.exit_code == 0, result.output
     assert "runtime" in json.loads(result.stdout)
+
+
+@pytest.mark.parametrize("steps", ["effects", "steps"])
+def test_cof_trust_takes_a_json_document_for_one(tmp_path: Path, steps: str) -> None:
+    """Which `cof run-library` runs, too. A project config is JSON as well."""
+    tool = {"type": "tool", "name": "t", "provider": "shell", "params": {"command": "echo"}}
+    asset = tmp_path / "asset.json"
+    asset.write_text(json.dumps({steps: [tool]}), encoding="utf-8")
+    result = runner.invoke(app, ["trust", str(asset), "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "may use shell" in " ".join(result.output.split())
+    config = tmp_path / "circuitry.config.json"
+    config.write_text(json.dumps({"default_model": "m"}), encoding="utf-8")
+    result = runner.invoke(app, ["trust", str(config), "--yes"])
+    assert "Project config:" in result.output
 
 
 def test_cof_trust_document_declining_leaves_it_unconsented(

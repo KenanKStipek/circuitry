@@ -356,20 +356,17 @@ pub mod http_url {
     /// surrogate-escape edge cases.
     pub fn unquote(s: &str) -> String {
         let bytes = s.as_bytes();
+        let hex = |i: usize| Some((*bytes.get(i)? as char).to_digit(16)? as u8);
         let mut out = Vec::with_capacity(bytes.len());
         let mut i = 0;
         while i < bytes.len() {
-            if bytes[i] == b'%' && i + 2 < bytes.len() {
-                if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
-                    if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                        out.push(byte);
-                        i += 3;
-                        continue;
-                    }
-                }
+            if let (b'%', Some(high), Some(low)) = (bytes[i], hex(i + 1), hex(i + 2)) {
+                out.push(high * 16 + low);
+                i += 3;
+            } else {
+                out.push(bytes[i]);
+                i += 1;
             }
-            out.push(bytes[i]);
-            i += 1;
         }
         String::from_utf8_lossy(&out).into_owned()
     }

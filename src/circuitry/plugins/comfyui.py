@@ -96,7 +96,8 @@ def _validate_image_dir(
 _LIMITED_IMAGE_OUTPUT = (
     "only a document run by path may save ComfyUI's output to a local file "
     "(a limited document, a library entry or a generated plan cannot); set "
-    "params.image_output to base64 or url instead" + LIMITED_WRITE_FIX
+    "params.image_output to base64 instead, or to url where the document isn't "
+    "from a library" + LIMITED_WRITE_FIX
 )
 
 #: `image_output` values that never write a local file.

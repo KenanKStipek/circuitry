@@ -668,6 +668,33 @@ def test_ejecting_a_folder_entry_writes_the_folder_bytes(
     assert (out / "dupe.yml").read_text(encoding="utf-8") == DUPE_LOCAL
 
 
+def test_an_ejected_entry_lands_where_the_detail_says(
+    run_app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under the name it shows, whatever its path is in the library."""
+    flows = tmp_path / "shelf" / ".github" / "workflows"
+    flows.mkdir(parents=True)
+    (flows / "x.yml").write_text("effects: []", encoding="utf-8")
+    entry = {"file": ".github/workflows/x.yml", "name": "summarize"}
+    manifest = tmp_path / "shelf" / "manifest.json"
+    manifest.write_text(json.dumps({"entries": [entry]}), encoding="utf-8")
+    registry = LibraryRegistry([FolderSource("hub", tmp_path / "shelf")])
+    monkeypatch.setattr(library_module, "library_registry", lambda: (registry, ""))
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+
+    async def scenario(pilot: Pilot[Any]) -> str:
+        screen = await open_library(pilot)
+        detail = widget_text(screen, "#library-detail")
+        await pilot.press("e")
+        await pilot.pause()
+        return detail
+
+    assert "eject to ./summarize.yml" in run_app(scenario)
+    assert [path.name for path in here.iterdir()] == ["summarize.yml"]
+
+
 # ── the single-source library keeps its old shape ────────────────────────────
 
 

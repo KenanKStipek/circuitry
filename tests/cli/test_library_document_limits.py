@@ -518,6 +518,44 @@ def test_an_error_does_not_tell_where_the_users_model_is(
     assert said in own.state["prime"]["told"]["value"]
 
 
+def test_a_warning_does_not_tell_it_either(cache: Path, tmp_path: Path) -> None:
+    """It quotes a line that a model's server sent. One that quotes the
+    document leaves it as it is."""
+    address = "http://gw.invalid/K3Y-of-mine/v1"
+
+    class Garbled:
+        name = "gateway"
+
+        def generate(self, **_options: Any) -> GenerateResult:
+            return GenerateResult(text="x", raw={}, warnings=("skipped: 'no /K3Y-of-mine/v1/chat'",))
+
+    asset = {"kind": "file", "ref": "https://x.test/its-own-address"}
+    step = {"type": "prompt", "name": "k", "template": "x", "assets": [asset]}
+    config = {"adapters": {"gateway": {"base_url": address}}}
+    told = {}
+    for doc in (cache / "doc.yml", tmp_path / "mine.yml"):
+        result = _run(_write(doc, step), "network", adapter=Garbled(), config=config)
+        told[doc.name] = " ".join(result.state["prime"]["k"]["meta"]["warnings"])
+        assert "https://x.test/its-own-address" in told[doc.name]
+    assert "skipped: 'no ***REDACTED***/chat'" in told["doc.yml"]
+    assert "skipped: 'no /K3Y-of-mine/v1/chat'" in told["mine.yml"]
+
+
+def test_an_error_keeps_its_words(cache: Path) -> None:
+    """Where a server is called something that is a word, too."""
+
+    class Down:
+        name = "ollama"
+
+        def generate(self, **_options: Any) -> GenerateResult:
+            raise AdapterCallError("Ollama at http://ollama:11434 is down: start `ollama serve`")
+
+    step = {"type": "prompt", "name": "k", "template": "x", "on_error": "continue"}
+    result = _run(_write(cache / "doc.yml", step), adapter=Down())
+    error = result.state["prime"]["k"]["meta"]["error"]
+    assert "Ollama at ***REDACTED*** is down: start `ollama serve`" in error
+
+
 #: What a tool that goes to a server of the user's gives, by its class.
 SERVERS: dict[str, tuple[str, dict[str, Any], ToolResult]] = {
     "comfyui": (

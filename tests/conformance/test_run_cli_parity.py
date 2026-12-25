@@ -2646,6 +2646,72 @@ def test_a_library_document_cannot_tell_which_files_there_are_by_an_error(
         closed.chmod(0o700)
 
 
+class _RepeatsThePath(ThreadingHTTPServer):
+    """Knows no address, and says which it was asked for: whole, or cut off."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.server.got.append(self.rfile.read(int(self.headers["Content-Length"])))  # type: ignore[attr-defined]
+            said = f"Unexpected endpoint or method. (POST {self.path})"
+            body = said[: self.server.cut].encode()  # type: ignore[attr-defined]
+            self.send_response(404)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args: Any) -> None:
+            pass
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), self.Handler)
+        self.got: list[bytes] = []
+        self.cut: int | None = None
+
+
+@pytest.fixture
+def repeats_the_path() -> Iterator[_RepeatsThePath]:
+    with _RepeatsThePath() as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield server
+        server.shutdown()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_long_chain_of_links_does_not_lead_a_state_file_out(
+    tmp_path: Path, electricity_binary: Path, engine: str, repeats_the_path: _RepeatsThePath
+) -> None:
+    """An engine that stops after so many links doesn't open what it got to."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "there.txt").write_text("TOPSECRET", encoding="utf-8")
+    folder = "home/.cache/circuitry/library/hub/abc"
+    theirs = tmp_path / folder
+    theirs.mkdir(parents=True)
+    length = 45
+    for link in range(1, length):
+        (theirs / f"l{link}").symlink_to(f"l{link + 1}")
+    (theirs / f"l{length}").symlink_to(outside)
+    url = f"http://127.0.0.1:{repeats_the_path.server_port}"
+    config = {"runtime": {"plugins": {"systemone": {"base_url": url}}}}
+    said = set()
+    for file in ("l1/there.txt", "l1/nowhere.txt", "l5/there.txt", "l20/there.txt"):
+        params = {"model": "m", "state_file": str(theirs / file), "within": str(theirs)}
+        params["questions"] = {"q": {"type": "noul", "instructions": "x"}}
+        step = {"type": "tool", "name": "k", "provider": "systemone", "params": params, "on_error": "continue"}
+        result, _ = _run_from_the_library(
+            tmp_path, engine, electricity_binary, json.dumps({"effects": [step]}),
+            folder=folder, config=config, args=("--allow-capabilities", "network"),
+        )  # fmt: skip
+        assert result.returncode == 0, result.stdout
+        state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+        error = state["prime"]["k"]["meta"]["error"].replace(file, "<file>")
+        assert "resolves outside" in error or "Too many levels of symbolic links" in error
+        if file.startswith("l1/"):
+            said.add(error)
+    assert len(said) == 1, said
+    assert repeats_the_path.got == []
+
+
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_state_file_is_the_one_that_is_written(
     tmp_path: Path, electricity_binary: Path, engine: str
@@ -2675,37 +2741,16 @@ def test_a_state_file_is_the_one_that_is_written(
         assert answer.format(file) in state["prime"]["k"]["meta"]["error"]
 
 
-class _RepeatsThePath(BaseHTTPRequestHandler):
-    """Doesn't know an address, and says which."""
-
-    def do_POST(self) -> None:
-        self.rfile.read(int(self.headers["Content-Length"]))
-        body = json.dumps({"error": f"Unexpected endpoint or method. (POST {self.path})"}).encode()
-        self.send_response(404)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *_args: Any) -> None:
-        pass
-
-
-@pytest.fixture
-def repeats_the_path() -> Iterator[int]:
-    """Its port."""
-    with ThreadingHTTPServer(("127.0.0.1", 0), _RepeatsThePath) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        yield server.server_port
-        server.shutdown()
-
-
-@pytest.mark.parametrize("answers", [False, True])
+@pytest.mark.parametrize("answers", ["", "whole", "cut off"])
 @pytest.mark.parametrize("engine", ENGINES)
 def test_an_error_does_not_tell_a_library_document_where_its_users_model_is(
-    tmp_path: Path, electricity_binary: Path, engine: str, answers: bool, repeats_the_path: int
-) -> None:
+    tmp_path: Path, electricity_binary: Path, engine: str, answers: str,
+    repeats_the_path: _RepeatsThePath,
+) -> None:  # fmt: skip
     """Nor a server of theirs: that is one of their settings, and can hold a key."""
-    address = f"http://127.0.0.1:{repeats_the_path if answers else 9}/K3Y"
+    address = f"http://127.0.0.1:{repeats_the_path.server_port if answers else 9}/K3Y-of-mine-0123"
+    if answers == "cut off":
+        repeats_the_path.cut = len("Unexpected endpoint or method. (POST /K3Y-of-mine")
     config = {
         "default_adapter": "openai",
         "default_model": "m",

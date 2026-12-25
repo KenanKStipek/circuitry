@@ -261,8 +261,14 @@ pub fn scrub_embedded_urls(text: &str) -> String {
     out
 }
 
-/// `http_conventions.py::addresses_in`: every `scheme://...` address in *text*.
+/// `http_conventions.py::addresses_in`: every `scheme://...` address in *text*,
+/// or *text* with `http://` before it when it is only a host and its port, as
+/// `https_proxy` can be set.
 pub fn addresses_in(text: &str) -> Vec<String> {
+    if !text.contains("://") {
+        let alone = is_host_and_port(text).then(|| format!("http://{text}"));
+        return alone.into_iter().collect();
+    }
     let mut found = Vec::new();
     replace_addresses(text, |address| {
         found.push(address.to_string());
@@ -271,28 +277,52 @@ pub fn addresses_in(text: &str) -> Vec<String> {
     found
 }
 
+fn is_host_and_port(text: &str) -> bool {
+    let text = text.trim_end_matches('/');
+    let text = text.rsplit_once('@').map_or(text, |(_, after)| after);
+    text.rsplit_once(':').is_some_and(|(host, port)| {
+        (1..=5).contains(&port.len())
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+            && host.bytes().any(|b| b.is_ascii_alphabetic())
+    })
+}
+
 /// `http_conventions.py::hide_addresses`: *text* with every address in it
 /// replaced, for somebody who isn't to know where that is: what
 /// [`redact_request_url`] leaves of one can still hold a key, in its path.
 /// That goes for each `scheme://...`, each IP, and what the text repeats of
 /// one of the first or of the *known* ones, as a server's answer does: its
-/// host, its path, or a part of it that could be a key.
+/// host (but for a plain word, such as `localhost`), its path, or a part of
+/// it that could be a key, cut off or not.
 pub fn hide_addresses(text: &str, known: &[String]) -> String {
-    let own = addresses_in(text);
-    let mut repeats: Vec<(&str, Repeat)> = own
+    let mut addresses = addresses_in(text);
+    addresses.extend_from_slice(known);
+    let unquoted: Vec<String> = addresses
         .iter()
-        .chain(known)
-        .flat_map(|a| repeats_of(a))
+        .map(|address| crate::http::http_url::unquote(address))
         .collect();
+    addresses.extend(unquoted);
+    let mut repeats: Vec<(&str, Repeat)> = addresses.iter().flat_map(|a| repeats_of(a)).collect();
     repeats.sort_by_key(|&(what, kind)| (std::cmp::Reverse(what.chars().count()), what, kind));
     repeats.dedup();
-    let hidden = replace_addresses(text, |address| {
-        let end = address.trim_end_matches(['.', ',', ':', ';']).len();
-        format!("{HIDDEN}{}", &address[end..])
-    });
-    hide_ips(&repeats.iter().fold(hidden, |text, (what, kind)| {
-        hide_repeats(&text, what, *kind)
-    }))
+    let hidden = match text.contains("://") {
+        true => replace_addresses(text, |address| {
+            let end = address.trim_end_matches(['.', ',', ':', ';']).len();
+            format!("{HIDDEN}{}", &address[end..])
+        }),
+        false => text.to_string(),
+    };
+    hide_ips(
+        &repeats
+            .iter()
+            .fold(hidden, |text, (what, kind)| match kind {
+                Repeat::Part => hide_part(&text, what),
+                _ => hide_whole(&text, what, *kind),
+            }),
+    )
 }
 
 const HIDDEN: &str = "***REDACTED***";
@@ -326,6 +356,10 @@ enum Repeat {
     Path,
 }
 
+/// `http_conventions.py::_KEY_LENGTH`: as short as a part of an address can be
+/// and still be taken for a key.
+const KEY_LENGTH: usize = 8;
+
 /// `http_conventions.py::_repeats_of`.
 fn repeats_of(address: &str) -> Vec<(&str, Repeat)> {
     let address = address.trim_end_matches(['.', ',', ':', ';']);
@@ -340,8 +374,12 @@ fn repeats_of(address: &str) -> Vec<(&str, Repeat)> {
     let is_word = |part: &str| part.chars().all(|c| c.is_ascii_lowercase());
     let parts = after
         .split(['/', '?', '&', '=', '#', '@', ':', '.'])
-        .filter(|part| part.chars().count() >= 8 && !is_word(part))
+        .filter(|part| part.chars().count() >= KEY_LENGTH && !is_word(part))
         .map(|part| (part, Repeat::Part));
+    let host = match host.chars().all(|c| c.is_ascii_alphabetic()) {
+        true => "",
+        false => host,
+    };
     [
         (host, Repeat::Host),
         (path.trim_end_matches('/'), Repeat::Path),
@@ -352,8 +390,9 @@ fn repeats_of(address: &str) -> Vec<(&str, Repeat)> {
     .collect()
 }
 
-/// *text* with [`HIDDEN`] for each *what* in it, in whatever letter case.
-fn hide_repeats(text: &str, what: &str, kind: Repeat) -> String {
+/// `http_conventions.py::_hide_whole`: *text* with [`HIDDEN`] for each *what* in
+/// it, in whatever letter case.
+fn hide_whole(text: &str, what: &str, kind: Repeat) -> String {
     let (lower, what) = (text.to_ascii_lowercase(), what.to_ascii_lowercase());
     let letter = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut out = String::with_capacity(text.len());
@@ -362,12 +401,11 @@ fn hide_repeats(text: &str, what: &str, kind: Repeat) -> String {
         let end = at + what.len();
         let before = lower[..at].chars().next_back();
         let mut after = lower[end..].chars();
-        let goes_on = kind != Repeat::Part
-            && match after.next() {
-                Some('.') => kind == Repeat::Host && after.next().is_some_and(letter),
-                Some(c) => letter(c) || c == '-',
-                None => false,
-            };
+        let goes_on = match after.next() {
+            Some('.') => kind == Repeat::Host && after.next().is_some_and(letter),
+            Some(c) => letter(c) || c == '-',
+            None => false,
+        };
         let is_the_end_of_one =
             kind == Repeat::Host && before.is_some_and(|c| letter(c) || matches!(c, '.' | '-'));
         if goes_on || is_the_end_of_one {
@@ -377,6 +415,26 @@ fn hide_repeats(text: &str, what: &str, kind: Repeat) -> String {
         out.push_str(&text[done..at]);
         out.push_str(HIDDEN);
         (done, from) = (end, end);
+    }
+    out + &text[done..]
+}
+
+/// `http_conventions.py::_hide_part`: *text* without *part*, and without the
+/// beginning of one: an answer that is quoted is cut somewhere.
+fn hide_part(text: &str, part: &str) -> String {
+    let (lower, part) = (text.to_ascii_lowercase(), part.to_ascii_lowercase());
+    let start: String = part.chars().take(KEY_LENGTH).collect();
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    while let Some(at) = lower[done..].find(&start).map(|at| done + at) {
+        out.push_str(&text[done..at]);
+        out.push_str(HIDDEN);
+        let same = lower[at..].chars().zip(part.chars());
+        done = at
+            + same
+                .take_while(|(a, b)| a == b)
+                .map(|(c, _)| c.len_utf8())
+                .sum::<usize>();
     }
     out + &text[done..]
 }

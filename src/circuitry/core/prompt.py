@@ -35,7 +35,7 @@ from ..adapters.base import (
 from ..adapters.factory import configured_timeout_seconds
 from ..agent_live import LivePublisher
 from ..allowlist_gate import AllowlistError, allowed_adapters, require_adapter
-from ..capability_gate import without_the_users_addresses
+from ..capability_gate import as_the_document_reads_it, without_the_users_addresses
 from ..cli.redaction import redact
 from ..output import console as _console
 from ..output import live_region as _live_region
@@ -1813,12 +1813,16 @@ class PromptRuntime:
             meta["warnings"] = list(option_warnings)
         else:
             meta.pop("warnings", None)
-        self._add_warnings(meta, warnings)
+        self._add_warnings(meta, warnings, of_the_reply=True)
 
-    def _add_warnings(self, meta: dict[str, Any], warnings: list[str]) -> None:
+    def _add_warnings(
+        self, meta: dict[str, Any], warnings: list[str], *, of_the_reply: bool = False
+    ) -> None:
         for warning in warnings:
             logger.warning("prompt %r: %s", self.defn.name, warning)
-            meta.setdefault("warnings", []).append(warning)
+            # A reply's can quote what the server sent.
+            config = self.runtime_config if of_the_reply else None
+            meta.setdefault("warnings", []).append(as_the_document_reads_it(warning, config))
 
     @contextmanager
     def _live_attempt(

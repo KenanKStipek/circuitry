@@ -26,6 +26,7 @@ from typer.testing import CliRunner
 from circuitry import api
 from circuitry.cli.app import app
 from circuitry.cli.config import CircuitryConfig
+from circuitry.preflight import CheckResult
 
 runner = CliRunner()
 
@@ -390,7 +391,7 @@ def test_doctor_generate_on_a_cache_path_document_does_not_apply_its_runtime_blo
     document's own ``runtime.adapters.<x>.base_url`` (or send a real
     ``generate`` call there) any more than ``cof run`` does on the same
     path (#343) — the one surface the original fix missed."""
-    monkeypatch.setenv("CIRCUITRY_ENABLED_ADAPTERS", "")
+    monkeypatch.setenv("CIRCUITRY_ENABLED_ADAPTERS", "openai")
     monkeypatch.setenv("CIRCUITRY_ENABLED_TOOLS", "")
     monkeypatch.setenv("CIRCUITRY_ENABLED_PLUGINS", "")
     cache_dir = tmp_path / "cache"
@@ -411,8 +412,11 @@ def test_doctor_generate_on_a_cache_path_document_does_not_apply_its_runtime_blo
 
             return GenerateResult(text="ok", raw={})
 
+        def check(self) -> CheckResult:
+            return CheckResult(ok=True, missing=[])
+
     def fake_build_adapter(*, adapter_name: str, runtime: dict[str, Any]) -> FakeAdapter:
-        captured["runtime"] = runtime
+        captured.setdefault("runtime", runtime)  # The first is the one asked.
         return FakeAdapter()
 
     from circuitry.cli import doctor as doctor_module

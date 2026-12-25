@@ -384,3 +384,19 @@ def test_gen_writes_nothing_when_the_wizards_repairs_all_fail(tmp_path: Path) ->
     assert "did not validate" in result.output
     assert "1_bad_name" in result.output
     assert list(tmp_path.iterdir()) == []
+
+
+def test_gen_keeps_the_hosts_allowlists(tmp_path: Path) -> None:
+    """With retries, which it has unless told otherwise, too."""
+    captured: list[RunRequest] = []
+    config = CircuitryConfig(enabled_adapters=["ollama"], enabled_tools=[], enabled_plugins=[])
+    for retries in ("1", "3"):
+        args = ["demo", "do it", "--out", str(tmp_path / f"{retries}.yml"), "--retries", retries]
+        result, _ = _invoke(args, _fake_run(captured=captured), config)
+        assert result.exit_code == 0, result.output
+    for request in captured:
+        assert request.config is not None
+        assert request.config.enabled_adapters == ["ollama"]
+        assert request.config.enabled_tools == []
+        assert request.config.enabled_plugins == []
+    assert captured[-1].config.runtime["default_prompt_retries"] == 3

@@ -83,6 +83,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json as _json
+import logging
 import shutil
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
@@ -94,6 +95,8 @@ from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
 
 _TRANSPORTS = ("stdio", "http", "sse")
+
+logger = logging.getLogger(__name__)
 
 
 def resolve_transport(cfg: dict[str, Any]) -> str:
@@ -260,8 +263,10 @@ class McpPlugin:
             # connection failure, say) may echo the server's configured
             # URL back, userinfo included (issue #819).
             why = http_conventions.scrub_embedded_urls(str(exc))
-            if self.limited and isinstance(exc, (FileNotFoundError, PermissionError)):
-                why = "its command can't be started"  # (The error names the command.)
+            if self.limited and isinstance(exc, OSError) and exc.filename is not None:
+                # What it names is the command, or the folder to start it in.
+                logger.info("In full, which the document isn't told: %s", why)
+                why = "its command can't be started"
             raise RuntimeError(
                 f"MCP {operation} on server {server_name!r} failed: {why}"
             ) from exc

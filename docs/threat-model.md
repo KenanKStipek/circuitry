@@ -601,10 +601,12 @@ runs (a script its `shell` step starts, the prompt text a state path names, §10
 is data to it, and no part of what was approved. What a library document hands
 back to one of the user's own is data there, too: one that needs nothing is
 never asked about, so don't run its answer as a command or as steps unread.
-`cof fetch` writing a file to disk, then a
+`cof fetch` or `cof eject` writing a file to disk, then a
 later `cof run ./that-file.yml`, is a run by path (§6) and is never gated
 here, whatever the file's origin — read a fetched file before running it
-that way, or run it through `cof run-library`.
+that way, or run it through `cof run-library`. (`cof eject` puts a library's
+entry in the current folder under the name it shows, never where the library
+has it: `.github/workflows/`, say.)
 
 **The remote-library-source gate now covers every surface (#334).** It was
 wired only into `cof run`'s own resolution at first; the residual this

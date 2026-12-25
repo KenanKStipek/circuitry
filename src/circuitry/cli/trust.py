@@ -172,20 +172,36 @@ def _print_settings(settings: dict[str, Any]) -> None:
         )
 
 
+def _is_document(path: Path) -> bool:
+    """Whether *path* is an orchestration, which can be JSON as a project
+    config is: that one has no effects."""
+    from .orchestration_loader import ORCHESTRATION_SUFFIXES
+
+    suffix = path.suffix.lower()
+    if suffix != ".json":
+        return suffix in ORCHESTRATION_SUFFIXES
+    try:
+        content = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(content, dict) and bool({"effects", "steps"} & content.keys())
+
+
 def register_trust(app: typer.Typer) -> None:
     @app.command(
         "trust",
         help=(
             "Trust a project config file, or consent to an orchestration "
-            "document's capabilities. A .yml/.yaml PATH is a "
-            "document (shows the capabilities it needs and asks); anything "
-            "else is a project config file (shows what it sets and asks)."
+            "document's capabilities. A .yml/.yaml/.toon PATH, or a .json one "
+            "with effects, is a document (shows the capabilities it needs and "
+            "asks); anything else is a project config file (shows what it sets "
+            "and asks)."
         ),
     )
     def trust_cmd(
         path: Path | None = typer.Argument(
             None,
-            help="Config file or .yml/.yaml orchestration document to trust "
+            help="Config file or orchestration document to trust "
             "(default: circuitry.config.json or config.json in the current "
             "directory).",
             show_default=False,
@@ -196,8 +212,8 @@ def register_trust(app: typer.Typer) -> None:
         ),
         config: Path | None = typer.Option(
             None, "--config", "-c",
-            help="Config to resolve library sources from, for a .yml/.yaml "
-            "document's use: ref: children (or use CIRCUITRY_CONFIG).",
+            help="Config to resolve library sources from, for a document's "
+            "use: ref: children (or use CIRCUITRY_CONFIG).",
         ),
     ) -> None:
         store = trust_store_path()
@@ -210,7 +226,7 @@ def register_trust(app: typer.Typer) -> None:
                 raise _fail(str(exc)) from exc
             return
 
-        if path is not None and path.suffix.lower() in (".yml", ".yaml"):
+        if path is not None and _is_document(path):
             _trust_document(path, yes=yes, store=store, config=config)
             return
 

@@ -94,7 +94,15 @@ fn warnings_list(store: &Store, node: &NodeRef) -> Vec<Value> {
     }
 }
 
-fn push_warning(store: &Store, meta_node: &NodeRef, name: &str, warning: String) {
+/// *of_the_reply* is the run's config for a warning that can quote what the
+/// model's server sent ([`super::error_for_document`]).
+fn push_warning(
+    store: &Store,
+    meta_node: &NodeRef,
+    name: &str,
+    mut warning: String,
+    of_the_reply: Option<&Value>,
+) {
     // `logger.warning("prompt %r: %s", name, w)` -- Python's `%r` is
     // `repr(name)`, never Rust's own `{:?}` (double-quoted) Debug form.
     // `log::warn!` carries this, the same as every other
@@ -104,6 +112,9 @@ fn push_warning(store: &Store, meta_node: &NodeRef, name: &str, warning: String)
     // warning twice).
     let name_repr = Value::Str(name.to_string()).py_repr();
     log::warn!("prompt {name_repr}: {warning}");
+    if let Some(runtime_config) = of_the_reply {
+        warning = super::error_for_document(runtime_config, warning);
+    }
     let mut current = warnings_list(store, meta_node);
     current.push(Value::Str(warning));
     set_leaf(store, meta_node, "warnings", Value::List(current));
@@ -455,6 +466,7 @@ fn record_reply(
     name: &str,
     result: &crate::adapter::GenerateResult,
     option_warnings: &[String],
+    runtime_config: &Value,
 ) {
     pop_leaf(meta_node, "finish_reason");
     let mut warnings: Vec<String> = result.warnings.clone();
@@ -483,7 +495,7 @@ fn record_reply(
         pop_leaf(meta_node, "warnings");
     }
     for warning in warnings {
-        push_warning(store, meta_node, name, warning);
+        push_warning(store, meta_node, name, warning, Some(runtime_config));
     }
 }
 
@@ -833,7 +845,8 @@ async fn generate_with_fallbacks(
                 });
             }
             Ok(result) => {
-                record_reply(store, meta_node, name, &result, option_warnings);
+                let config = run_ctx.runtime_config;
+                record_reply(store, meta_node, name, &result, option_warnings, config);
                 match decode_and_validate(prompt, meta_node, store, &result.text) {
                     Ok(decoded_value) => {
                         attempts_meta.push(
@@ -1682,7 +1695,7 @@ pub(crate) async fn execute_prompt(
                 asset_meta.push(record);
             }
             Ok(options::LoadedAsset::NonImageWarning(warning)) => {
-                push_warning(store, &meta_node, name, warning);
+                push_warning(store, &meta_node, name, warning, None);
             }
             Err(message) => {
                 return finish_failure(

@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shlex
 import sys
 import tempfile
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -2717,7 +2719,8 @@ def info_cmd(
 def eject_cmd(
     name: str = typer.Argument(..., help="Name of the orchestration to eject."),
     out: Path | None = typer.Option(
-        None, "--out", "-o", help="Output path. Defaults to ./<filename>."
+        None, "--out", "-o", help="Output path. Defaults to ./<name>.yml, in the category's folder "
+        "for one that ships with Circuitry."
     ),
     config: Path | None = typer.Option(
         None, "--config", "-c", help="Path to config JSON (or use CIRCUITRY_CONFIG)."
@@ -2736,15 +2739,25 @@ def eject_cmd(
         console.print(f"[red]Error:[/red] Bundled file not found for: {escape(str(name))}")
         raise typer.Exit(code=1)
 
-    dest = out or eject_destination(entry)
+    dest = out or eject_destination(entry, bundled_path)
     if dest.exists() and not typer.confirm(
         without_controls(f"{dest} already exists. Overwrite?"), default=False
     ):
         raise typer.Exit(code=0)
 
+    from .document_consent import is_bundled
+
     write_ejected(bundled_path.read_text(encoding="utf-8"), dest)
     console.print(f"[green]Ejected:[/green] {escape(str(dest))}")
-    console.print(f"[dim]Edit freely — this is your local copy. Run with: cof run {escape(str(dest))}[/dim]")
+    if not is_bundled(bundled_path.resolve()):
+        console.print(
+            "[yellow]Somebody else wrote it, and the copy counts as yours:[/yellow] "
+            "read it before you run it."
+        )
+    console.print(
+        "[dim]Edit freely — this is your local copy. Run with: "
+        f"cof run {escape(shlex.quote(str(dest)))}[/dim]"
+    )
 
 
 library_app = typer.Typer(
@@ -2923,12 +2936,7 @@ def gen_cmd(
 
     # Inject retry config into runtime so PromptRuntime picks it up
     if retries > 1:
-        cfg = CircuitryConfig(
-            default_model=cfg.default_model,
-            default_adapter=cfg.default_adapter,
-            plugins=cfg.plugins,
-            runtime={**cfg.runtime, "default_prompt_retries": retries},
-        )
+        cfg = replace(cfg, runtime={**cfg.runtime, "default_prompt_retries": retries})
 
     # One turn of the wizard with `always_draft` set: it drafts without
     # asking a question, validates the draft and repairs it (bounded), so the

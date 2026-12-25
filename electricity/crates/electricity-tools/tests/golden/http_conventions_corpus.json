@@ -326,7 +326,7 @@
     {
       "text": "http://a http://a.b file:///a a a.b b http://, http://. http://aa aaa aa",
       "scrubbed": "http://a http://a.b file:///a a a.b b http://, http://. http://aa aaa aa",
-      "hidden": "***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** b ***REDACTED***, ***REDACTED***. ***REDACTED*** aaa ***REDACTED***"
+      "hidden": "***REDACTED*** ***REDACTED*** ***REDACTED*** a ***REDACTED*** b ***REDACTED***, ***REDACTED***. ***REDACTED*** aaa aa"
     },
     {
       "text": "",
@@ -365,7 +365,7 @@
         "http://localhost",
         "ws://u:s3cret-pw@[fe80::5]/b"
       ],
-      "hidden": "no ***REDACTED*** here, my-localhost, ***REDACTED***.; /v1 /v10 a/v1b and ***REDACTED*** x***REDACTED***x"
+      "hidden": "no localhost here, my-localhost, localhost.; /v1 /v10 a/v1b and ***REDACTED*** x***REDACTED***x"
     },
     {
       "text": "url=https://h/openai/deployments/gpt-4.1-mini/chat?api-version=2024-10-21&key=AIzaSyA1: gpt-4.1-mini AIzaSyA1 2024-10-21 deployments",
@@ -403,6 +403,63 @@
       "hidden": "nothing"
     },
     {
+      "text": "not found: /K3YK3YK3",
+      "known": [
+        "https://acme-prod.gw.test:8443/K3YK3YK3Y1/v1/",
+        "http://localhost",
+        "ws://u:s3cret-pw@[fe80::5]/b"
+      ],
+      "hidden": "not found: /***REDACTED***"
+    },
+    {
+      "text": "K3YK3YK and K3YK3YK3 and k3yk3yk3y1k3yk3yk3 and K3YK3YK3ö",
+      "known": [
+        "https://acme-prod.gw.test:8443/K3YK3YK3Y1/v1/",
+        "http://localhost",
+        "ws://u:s3cret-pw@[fe80::5]/b"
+      ],
+      "hidden": "K3YK3YK and ***REDACTED*** and ***REDACTED******REDACTED*** and ***REDACTED***ö"
+    },
+    {
+      "text": "no aGVsbG8+S2V5WQ==, aGVsbG8%2BS2V5WQ%3D%3D, /größe/x or /gr%C3%B6%C3%9Fe/x",
+      "known": [
+        "http://h/aGVsbG8%2BS2V5WQ%3D%3D/v1",
+        "http://h/gr%C3%B6%C3%9Fe/x",
+        "http://h/%zz%+4%C3%"
+      ],
+      "hidden": "no ***REDACTED***==, ***REDACTED***, ***REDACTED*** or ***REDACTED***"
+    },
+    {
+      "text": "ollama request failed url=http://ollama:9/x: no route to ollama or Ollama",
+      "known": [
+        "postgres://u:p@db/app"
+      ],
+      "hidden": "ollama request failed url=***REDACTED***: no route to ollama or Ollama"
+    },
+    {
+      "text": "the db on LOCALHOST and db1 at db.test",
+      "known": [
+        "postgres://u:p@db/x",
+        "http://localhost",
+        "http://db1",
+        "http://db.test"
+      ],
+      "hidden": "the db on LOCALHOST and ***REDACTED*** at ***REDACTED***"
+    },
+    {
+      "text": "no proxy.corp.test, proxy2.corp.test, 12:30, a:b or c.test here",
+      "known": [
+        "http://proxy.corp.test:3128",
+        "http://u:p@proxy2.corp.test:80/"
+      ],
+      "hidden": "no ***REDACTED***, ***REDACTED***, 12:30, a:b or c.test here"
+    },
+    {
+      "text": "gw.corp.test:11434",
+      "known": [],
+      "hidden": "***REDACTED***:11434"
+    },
+    {
       "text": "",
       "known": [
         "https://acme-prod.gw.test:8443/K3YK3YK3Y1/v1/",
@@ -410,6 +467,85 @@
         "ws://u:s3cret-pw@[fe80::5]/b"
       ],
       "hidden": ""
+    }
+  ],
+  "address_cases": [
+    {
+      "text": "",
+      "addresses": []
+    },
+    {
+      "text": "a",
+      "addresses": []
+    },
+    {
+      "text": "a:1",
+      "addresses": [
+        "http://a:1"
+      ]
+    },
+    {
+      "text": "1:1",
+      "addresses": []
+    },
+    {
+      "text": "a.b-c:80/",
+      "addresses": [
+        "http://a.b-c:80/"
+      ]
+    },
+    {
+      "text": "a:80//",
+      "addresses": [
+        "http://a:80//"
+      ]
+    },
+    {
+      "text": "u:p@h:1",
+      "addresses": [
+        "http://u:p@h:1"
+      ]
+    },
+    {
+      "text": "u@h",
+      "addresses": []
+    },
+    {
+      "text": "é:1",
+      "addresses": []
+    },
+    {
+      "text": "h:123456",
+      "addresses": []
+    },
+    {
+      "text": "h:",
+      "addresses": []
+    },
+    {
+      "text": ":1",
+      "addresses": []
+    },
+    {
+      "text": " h:1",
+      "addresses": []
+    },
+    {
+      "text": "http://h:1",
+      "addresses": [
+        "http://h:1"
+      ]
+    },
+    {
+      "text": "x http://h, ws://i/j",
+      "addresses": [
+        "http://h,",
+        "ws://i/j"
+      ]
+    },
+    {
+      "text": "h:1\n",
+      "addresses": []
     }
   ],
   "proxy_redaction_cases": [

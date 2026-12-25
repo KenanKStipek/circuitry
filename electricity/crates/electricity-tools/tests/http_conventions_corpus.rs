@@ -24,8 +24,8 @@
 use electricity_tools::http::http_url::urlsplit;
 use electricity_tools::http_client::resolve_proxy_checked_with_port;
 use electricity_tools::http_conventions::{
-    check_scheme, hide_addresses, redact_proxy_value, redact_request_url, scrub_embedded_urls,
-    strict_port,
+    addresses_in, check_scheme, hide_addresses, redact_proxy_value, redact_request_url,
+    scrub_embedded_urls, strict_port,
 };
 
 fn load_corpus() -> serde_json::Value {
@@ -146,5 +146,14 @@ fn proxy_cases_match_cof() {
         } else {
             panic!("case result has neither ok nor error: {case:?}");
         }
+    }
+}
+
+#[test]
+fn address_cases_match_cof() {
+    let corpus = load_corpus();
+    for case in corpus["address_cases"].as_array().unwrap() {
+        let found = serde_json::json!(addresses_in(case["text"].as_str().unwrap()));
+        assert_eq!(found, case["addresses"], "case: {case:?}");
     }
 }

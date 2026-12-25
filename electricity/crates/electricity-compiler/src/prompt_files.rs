@@ -682,15 +682,14 @@ fn universal_newlines(text: &str) -> String {
 /// CPython's error text for that case (see this module's "Known
 /// divergence").
 pub(crate) fn resolve_non_strict(path: &Path) -> io::Result<PathBuf> {
-    match real_path(path)? {
-        (resolved, false) => Ok(resolved),
-        (_, true) => Err(io::Error::other("too many levels of symbolic links")),
-    }
+    real_path(path)?.map_err(|_| io::Error::other("too many levels of symbolic links"))
 }
 
-/// `os.path.realpath`: [`resolve_non_strict`], but where links go in a circle,
-/// the path up to there and `true`.
-pub fn real_path(path: &Path) -> io::Result<(PathBuf, bool)> {
+/// `os.path.realpath`: [`resolve_non_strict`], but with the path so far as its
+/// own error where links go in a circle, or on for more than those 40 hops.
+/// What that one leads to isn't known: only a path that is `Ok` may be opened
+/// because of where it is.
+pub fn real_path(path: &Path) -> io::Result<Result<PathBuf, PathBuf>> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -715,7 +714,7 @@ pub fn real_path(path: &Path) -> io::Result<(PathBuf, bool)> {
                 link_count += 1;
                 if link_count > MAX_LINKS {
                     let rest: PathBuf = queue.iter().collect();
-                    return Ok((candidate.join(rest), true));
+                    return Ok(Err(candidate.join(rest)));
                 }
                 let target = std::fs::read_link(&candidate)?;
                 if target.is_absolute() {
@@ -731,7 +730,7 @@ pub fn real_path(path: &Path) -> io::Result<(PathBuf, bool)> {
             }
         }
     }
-    Ok((resolved, false))
+    Ok(Ok(resolved))
 }
 
 fn push_components(path: &Path, queue: &mut VecDeque<OsString>) {

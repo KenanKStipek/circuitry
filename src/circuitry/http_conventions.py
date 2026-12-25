@@ -349,9 +349,14 @@ def scrub_embedded_urls(text: str) -> str:
 
 
 def addresses_in(value: Any) -> Iterator[str]:
-    """Every ``scheme://...`` address in the text of *value*."""
+    """Every ``scheme://...`` address in the text of *value*, and with
+    ``http://`` before it each text that is only a host and its port, as
+    ``https_proxy`` can be set."""
     if isinstance(value, str):
-        yield from _EMBEDDED_URL_RE.findall(value)
+        if "://" in value:
+            yield from _EMBEDDED_URL_RE.findall(value)
+        elif _is_host_and_port(value):
+            yield f"http://{value}"
     elif isinstance(value, Mapping):
         for item in value.values():
             yield from addresses_in(item)
@@ -360,17 +365,29 @@ def addresses_in(value: Any) -> Iterator[str]:
             yield from addresses_in(item)
 
 
+def _is_host_and_port(text: str) -> bool:
+    host, _, port = text.rstrip("/").rpartition("@")[2].rpartition(":")
+    return bool(
+        re.fullmatch("[0-9]{1,5}", port)
+        and re.fullmatch("[A-Za-z0-9.-]+", host)
+        and re.search("[A-Za-z]", host)
+    )
+
+
 def hide_addresses(text: str, known: Iterable[str] = ()) -> str:
     """*text* with every address in it replaced, for somebody who isn't to know
     where that is: what :func:`redact_request_url` leaves of one can still hold
     a key, in its path. That goes for each ``scheme://...``, each IP, and what
     the text repeats of one of the first or of the *known* ones, as a server's
-    answer does: its host, its path, or a part of it that could be a key."""
-    repeats = {each for address in (*addresses_in(text), *known) for each in _repeats_of(address)}
-    text = _EMBEDDED_URL_RE.sub(_hide_address, text)
+    answer does: its host (but for a plain word, such as ``localhost``), its
+    path, or a part of it that could be a key, cut off or not."""
+    addresses = [*addresses_in(text), *known]
+    addresses += [urllib.parse.unquote(address) for address in addresses]
+    if "://" in text:
+        text = _EMBEDDED_URL_RE.sub(_hide_address, text)
+    repeats = {each for address in addresses for each in _repeats_of(address)}
     for what, kind in sorted(repeats, key=lambda each: (-len(each[0]), each)):
-        before, after = _REPEATS[kind]
-        text = re.sub(before + re.escape(what) + after, _HIDDEN, text, flags=re.ASCII | re.IGNORECASE)
+        text = _hide_part(text, what) if kind == "part" else _hide_whole(text, what, kind)
     return re.sub(r"[\w:.]+", _hide_ip, text, flags=re.ASCII)
 
 
@@ -378,7 +395,12 @@ _HIDDEN = "***REDACTED***"
 
 #: What may not stand before and after what a text repeats of an address: a
 #: host is one only as a whole, and a path may go on.
-_REPEATS = {"host": (r"(?<![\w.-])", r"(?![\w-]|\.\w)"), "path": ("", r"(?![\w-])"), "part": ("", "")}
+_AROUND = {"host": (r"(?<![\w.-])", r"(?![\w-]|\.\w)"), "path": ("", r"(?![\w-])")}
+
+#: As short as a part of an address can be and still be taken for a key.
+_KEY_LENGTH = 8
+
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
 def _hide_address(found: re.Match[str]) -> str:
@@ -393,12 +415,28 @@ def _repeats_of(address: str) -> Iterator[tuple[str, str]]:
     host = host[1:].partition("]")[0] if host.startswith("[") else host.partition(":")[0]
     path = re.split("[?#]", after[len(netloc) :], maxsplit=1)[0].rstrip("/")
     for part in re.split("[/?&=#@:.]", after):
-        if len(part) >= 8 and not re.fullmatch("[a-z]+", part):
+        if len(part) >= _KEY_LENGTH and not re.fullmatch("[a-z]+", part):
             yield part, "part"
-    if host:
+    if host and not re.fullmatch("[A-Za-z]+", host):
         yield host, "host"
     if path:
         yield path, "path"
+
+
+def _hide_whole(text: str, what: str, kind: str) -> str:
+    before, after = _AROUND[kind]
+    return re.sub(before + re.escape(what) + after, _HIDDEN, text, flags=re.ASCII | re.IGNORECASE)
+
+
+def _hide_part(text: str, part: str) -> str:
+    """*text* without *part*, and without the beginning of one: an answer that
+    is quoted is cut somewhere."""
+    lower, part = text.translate(_ASCII_LOWER), part.translate(_ASCII_LOWER)
+    shown, done = "", 0
+    while (at := lower.find(part[:_KEY_LENGTH], done)) >= 0:
+        shown += text[done:at] + _HIDDEN
+        done = at + len(os.path.commonprefix([part, lower[at : at + len(part)]]))
+    return shown + text[done:]
 
 
 def _hide_ip(found: re.Match[str]) -> str:

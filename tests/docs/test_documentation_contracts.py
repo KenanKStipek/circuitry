@@ -44,6 +44,17 @@ def test_api_reference_symbols_match_public_exports() -> None:
     assert "`build_adapter`" in api_doc
 
 
+def test_the_bundled_docs_match_docs() -> None:
+    bundled = Path("src/circuitry/bundled/docs")
+    copies = sorted(bundled.rglob("*.md"))
+    assert len(copies) > 1
+    for copy in copies:
+        source = Path("docs") / copy.relative_to(bundled)
+        assert copy.read_bytes() == source.read_bytes(), (
+            f"{copy} is out of sync with {source}: run scripts/sync-bundled-docs.py"
+        )
+
+
 def test_bundled_orchestration_reference_matches_docs() -> None:
     source = _read(ORCHESTRATION_REFERENCE_PATH)
     bundled = _read(BUNDLED_ORCHESTRATION_REFERENCE_PATH)
