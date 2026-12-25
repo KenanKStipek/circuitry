@@ -193,7 +193,12 @@ another adapter is not handed to the CLI. `claude_code` passes
 `--strict-mcp-config`, because `--tools ""` turns off only Claude Code's
 built-in tools: without it, MCP servers from the user's Claude Code config
 or a project `.mcp.json` would start and their tools would be offered to
-the model. Which binary runs is
+the model. Claude Code also acts on a prompt's text itself: it attaches a
+file that the text mentions as `@path`, with every tool off, and runs a
+command or skill that it starts with. Prompts often hold somebody else's
+text, so both adapters set `CLAUDE_CODE_DISABLE_ATTACHMENTS=1` (pi can be
+running a Claude Code of its own) and `claude_code` passes
+`--disable-slash-commands`. Which binary runs is
 `runtime.adapters.<name>.binary`, a host setting a limited document cannot
 set (see [What a document can set](guidebook/04-configuration.md#what-a-document-can-set)).
 An alias of either adapter (`runtime.adapters.<alias>.adapter`) can add
@@ -247,7 +252,11 @@ the redaction helper (below) before being stored.
 **Mitigation — state serialization.** The `runtime.effective_settings`
 snapshot embedded in run state (and surfaced via `--out`, `--json`,
 `--live-state`, and the `~/.config/circuitry/last-run.json` replay file)
-goes through a centralized redaction helper before being written. The
+goes through a centralized redaction helper before being written. A
+document's own templates can read that snapshot, and no helper can know every
+way a secret is written (an MCP server's address can hold its key in the
+path), so in the run of a limited document from a library it holds only the
+settings that such a document may set itself. The
 helper deny-lists keys matching `api_key`, `token`, `password`, `secret`,
 `bearer`, and `authorization` (case-insensitive, with snake/kebab/dot
 suffixes). A string value under a URL key (`url`, `base_url`, `api_base`,
@@ -495,8 +504,13 @@ environment variables, where API keys live). A few tools read a file only
 when their params ask for it (`from_path`), and need `fs-read` only then.
 A prompt that shows a model an image needs `fs-read` for a local one and
 `network` for a URL: whoever runs the model fetches it, so whoever answers at
-that address reads whatever the document put in it. Before the first run of a document that did not come
-from the user's own disk — a `cof run-library`/`run_shared_orchestration`
+that address reads whatever the document put in it. The same goes for a
+prompt's `params`, which reach the provider as they are and can hold messages,
+tools or servers of the document's own: anything there beyond how to answer
+needs `network`. A model that is a server's address (litellm) needs `env` and
+`network`, as that server is sent the provider's API key, and a `use: path:`
+to a file outside the folder the document came in needs `fs-read`. Before the
+first run of a document that did not come from the user's own disk — a `cof run-library`/`run_shared_orchestration`
 asset, a remote (refreshable, e.g. `github`) library source run by bare
 name (`cof run hub:entry`), or any `use: ref:` child, reached from *any*
 document, trusted or not — the capability gate works out, statically,
@@ -533,8 +547,10 @@ Consent is about *capability class*, not about what a specific call does
 with it — approving `network` for a document approves every networked tool
 it uses, not just the one the user had in mind. What a document asks the
 user's own model is not gated: a prompt can hold anything the document has
-been allowed to read, and goes to the provider the host configured. Some
-tools tell of this machine without needing consent (`system_info`,
+been allowed to read, and goes to the provider the host configured. If that
+model looks things up on the web by itself, a prompt can tell it where. `mcp`
+reaches the servers the host configured, whatever those can do; leave it out
+of `enabled_tools` where that is too much. Some tools tell of this machine without needing consent (`system_info`,
 `process_list`), as their answers can only go that same way. A `use: path:` child and a
 generated (`inline:`) plan are not independently gated — only bound to
 whatever ceiling the run already carries — because they are the enclosing
