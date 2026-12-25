@@ -182,7 +182,7 @@
           "description": "mode: decision only: a Mustache template, the yes/no question to answer (or a statement to judge). Phrase it so that yes means then, or another pass."
         },
         "state": {
-          "description": "mode: decision only: what the question is about. Any JSON value, with {from: <path>} references and templates in it like a tool's params. Never recorded in saved state."
+          "description": "mode: decision only: what the question is about. Any JSON value, with {from: <path>} references and templates in it like a tool's params. The condition's node doesn't record it."
         },
         "threshold": {
           "type": "number",

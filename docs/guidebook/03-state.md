@@ -33,7 +33,7 @@ The rule beneath the table: **the path is the full path from `prime`, one segmen
 
 ## Two reading languages, one namespace
 
-**Mustache**, inside any `template:` — a prompt's template, a tool's `params`, a `use` effect's `inputs`, a model-mode condition, an `inline` orchestration:
+**Mustache**, inside any `template:` — a prompt's template, a tool's `params`, a `use` effect's `inputs`, a model-mode condition, a decision-mode one's `question`, `state` and `criteria`, an `inline` orchestration:
 
 ```
 {{input.issue}}                          caller input
@@ -136,7 +136,7 @@ A node without `.value` is also a legal read and renders the whole node, `meta` 
   template: "Name the one GitHub label for an issue of this kind: {{prime.kind}}"
 ```
 
-**Escaping.** `{{…}}` HTML-escapes in exactly these places: a tool's `params` and `prompt`, `params_json`, a `use` effect's `inputs` and `inline` orchestration, and an asset's `ref`. Everywhere else — a prompt's `template` and `messages`, a `yield`'s `template`, a declared `prompts:` entry, a prompt file, the question of a model-mode `if`, `while` or `expect:`, a `report`'s message — it passes the value through untouched. In the escaping places, `if a < b and c:` becomes `if a &lt; b and c:`, and every double quote in a traceback becomes `&quot;`. To hand a value to a tool or a `use` child as it is, pass it with `{from: prime.draft.value}`, or triple-stache it: `{{{prime.draft.value}}}`.
+**Escaping.** `{{…}}` HTML-escapes in exactly these places: a tool's `params` and `prompt`, `params_json`, a `use` effect's `inputs` and `inline` orchestration, and an asset's `ref`. Everywhere else — a prompt's `template` and `messages`, a `yield`'s `template`, a declared `prompts:` entry, a prompt file, the question of a model-mode `if`, `while` or `expect:`, everything a decision-mode `if` or `while` sends, a `report`'s message — it passes the value through untouched. In the escaping places, `if a < b and c:` becomes `if a &lt; b and c:`, and every double quote in a traceback becomes `&quot;`. To hand a value to a tool or a `use` child as it is, pass it with `{from: prime.draft.value}`, or triple-stache it: `{{{prime.draft.value}}}`.
 
 ## Inside a loop
 

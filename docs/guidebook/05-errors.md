@@ -286,7 +286,7 @@ Warnings are advisory: deprecated spellings, type-keyword names, an unknown key 
 
 ## Dry runs
 
-`cof run … --dry-run` executes the whole orchestration without calling a model: every prompt writes `value: null` and a `meta` block with the rendered `prompt_sent`; CEL conditions evaluate for real, while model-mode ones take a fixed answer (an `if` takes `then`, a `while` stops after its minimum passes); `each` loops iterate whatever collection is already in `input`; tools are skipped. It is the fastest way to see the state graph a document will produce, and to read every rendered prompt before spending a token. The [complexity scorer](10-complexity.md) runs in a dry run too.
+`cof run … --dry-run` executes the whole orchestration without calling a model: every prompt writes `value: null` and a `meta` block with the rendered `prompt_sent`; CEL conditions evaluate for real, while model-mode and decision-mode ones take a fixed answer (an `if` takes `then`, a `while` stops after its minimum passes); `each` loops iterate whatever collection is already in `input`; tools are skipped. It is the fastest way to see the state graph a document will produce, and to read every rendered prompt before spending a token. The [complexity scorer](10-complexity.md) runs in a dry run too.
 
 ## Anti-patterns
 
