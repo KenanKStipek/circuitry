@@ -10,15 +10,15 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from ..output import ResilientConsole
 from .config import GLOBAL_CONFIG_DIR, GLOBAL_CONFIG_PATH
 from .detect import DetectionResult, detect_all
 from .registry import load_index
 
-console = Console()
+console = ResilientConsole()
 
 
 def examples_dir() -> Path:

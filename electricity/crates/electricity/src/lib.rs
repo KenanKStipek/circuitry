@@ -1223,6 +1223,14 @@ fn report_line_colors_enabled(
     true
 }
 
+/// `output.py::without_controls`: *text* so that a terminal can only show it.
+/// What a document says, a model answers or a file is called could otherwise
+/// hide a line, move the cursor or fill the clipboard.
+pub fn without_controls(text: &str) -> String {
+    let shows = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+    text.chars().filter(shows).collect()
+}
+
 /// The report console line's text -- `▸ {message}`, wrapped in
 /// `\x1b[33m...\x1b[0m` (cof's own yellow) at `level: warning` when
 /// *colors_enabled*, matching `cof run`'s own `[yellow]...[/yellow]` styling.
@@ -1232,6 +1240,7 @@ fn format_report_line(
     colors_enabled: bool,
 ) -> String {
     let warning = matches!(level, electricity_bytecode::ReportLevel::Warning);
+    let message = without_controls(message);
     if warning && colors_enabled {
         format!("\x1b[33m▸ {message}\x1b[0m")
     } else {
@@ -2963,6 +2972,13 @@ mod tests {
     fn report_line_is_plain_for_warning_when_colors_disabled() {
         let line = format_report_line(electricity_bytecode::ReportLevel::Warning, "hi", false);
         assert_eq!(line, "▸ hi");
+    }
+
+    #[test]
+    fn a_report_line_only_shows() {
+        let message = "R\u{1b}]52;c;aGk=\u{1b}\\\u{7}\u{1b}[2J\r\u{9b}31m\tx";
+        let line = format_report_line(electricity_bytecode::ReportLevel::Info, message, true);
+        assert_eq!(line, "▸ R]52;c;aGk=\\[2J31m\tx");
     }
 
     #[test]

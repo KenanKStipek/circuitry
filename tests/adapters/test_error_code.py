@@ -221,3 +221,46 @@ def test_litellm_adapter_call_error_has_no_code_without_one(
     with pytest.raises(AdapterCallError) as exc:
         litellm_mod.LiteLLMAdapter().generate(model="openai/gpt-4o-mini", prompt="x")
     assert exc.value.error_code is None
+
+
+def test_litellm_is_not_given_a_name_that_picks_where_the_key_goes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """For AWS it makes a host name of the fourth part of a name, and sends
+    the user's key there."""
+    import circuitry.adapters.litellm as litellm_mod
+
+    asked: list[str] = []
+
+    class _FakeLitellmModule:
+        @staticmethod
+        def completion(**kwargs: Any) -> Any:
+            asked.append(kwargs["model"])
+            return {}
+
+    monkeypatch.setitem(__import__("sys").modules, "litellm", _FakeLitellmModule())
+    fine = [
+        "openai/gpt-4o-mini",
+        "ft:gpt-4o-mini-2024-07-18:acme::A1b2C3",
+        "ft:gpt-4o-mini-2024-07-18:acme:my_tune:A1b2C3",
+        "ollama/hf.co/bartowski/x-GGUF:Q4_K_M",
+        "oobabooga/https://example.invalid:5000/x",
+        "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        "bedrock/arn:aws:bedrock:us-east-1:1:inference-profile/us.anthropic.claude-3-v1:0",
+        "bedrock/agentcore/arn:aws-us-gov:bedrock-agentcore:us-gov-west-1:1:runtime/a",
+        "bedrock/arn:aws:bedrock::foundation-model/x",
+    ]
+    for model in fine:
+        litellm_mod.LiteLLMAdapter().generate(model=model, prompt="x")
+    assert asked == fine
+    for end in ("/x", "?", "#", "\\x", "@y", "/x:1:inference-profile/anthropic.claude-3"):
+        for start in (
+            "bedrock/arn:aws:bedrock:",
+            "bedrock/converse/arn:aws:bedrock:",
+            "bedrock/agentcore/a:b:c:",
+            "bedrock/x:arn:aws:bedrock.",
+            "sagemaker_chat/arn:aws:bedrock:",
+        ):
+            with pytest.raises(ValueError, match="where AWS has a region"):
+                litellm_mod.LiteLLMAdapter().generate(model=f"{start}example.invalid{end}", prompt="x")
+    assert asked == fine

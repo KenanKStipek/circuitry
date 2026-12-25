@@ -92,24 +92,26 @@ def discover_profile_path(
     name: str,
     orchestration_path: Path,
     cwd: Path | None = None,
-    own_document: bool = True,
+    came_in: Path | None = None,
+    runtime: dict[str, Any] | None = None,
 ) -> Path:
     """Resolve a profile name to a file path.
 
     Orchestration-scoped ``<orch_dir>/profiles/<name>.yml`` wins over the
     project-level ``<cwd>/profiles/<name>.yml`` — the other way round for a
-    document somebody else wrote (*own_document* False), so that the profile
-    it came with can't stand in for one of the user's own. Such a one is only
-    found where :func:`profiles_beside` sees it.
+    document somebody else wrote (*came_in*, the folder it came in; *runtime*
+    has the library sources), so that the profile it came with can't stand in
+    for one of the user's own. Such a one is only found where
+    :func:`profiles_beside` sees it: the user's current folder has none of
+    their own while it is part of a library.
     """
-    folders = [
-        orchestration_path.resolve().parent,
-        (cwd or Path.cwd()).resolve(),
-    ]
-    if not own_document:
-        folders.reverse()
-        if Path(name).name != name:
-            folders.pop()
+    beside = orchestration_path.resolve().parent
+    here = (cwd or Path.cwd()).resolve()
+    folders = [beside, here]
+    if came_in is not None:
+        folders = [] if _is_library_folder(here, came_in, runtime) else [here]
+        if Path(name).name == name:
+            folders.append(beside)
 
     searched: list[Path] = []
     for folder in folders:
@@ -123,6 +125,16 @@ def discover_profile_path(
     raise ProfileNotFoundError(
         f"Profile {name!r} not found. Searched: {searched_str}"
     )
+
+
+def _is_library_folder(folder: Path, came_in: Path, runtime: dict[str, Any] | None) -> bool:
+    """Whether *folder* is inside the one that somebody else's document came
+    in, or in the library cache."""
+    from ..core.prompt_files import path_is_inside
+    from .library_sources import LibraryRegistry
+
+    registry = LibraryRegistry.from_runtime(runtime)
+    return path_is_inside(folder, came_in) or registry.is_cache_path(folder)
 
 
 def profiles_beside(orchestration_path: Path) -> list[Path]:
@@ -383,18 +395,24 @@ def load_profile(
     orchestration_path: Path,
     orch: dict[str, Any],
     cwd: Path | None = None,
-    own_document: bool = True,
+    came_in: Path | None = None,
+    runtime: dict[str, Any] | None = None,
     file_cache: dict[Path, bytes] | None = None,
 ) -> ProfileSettings:
     """Discover, parse, and validate a named profile file.
 
-    For a document somebody else wrote (*own_document* False), a profile
-    found beside it came with it, so its :data:`HOST_KEYS` don't apply;
-    ``ignored`` names the ones it has. *file_cache* is the run's own (#405):
-    the profile that applies is the one that was approved with the document.
+    For a document somebody else wrote (*came_in* and *runtime* as in
+    :func:`discover_profile_path`), a profile found beside it came with it, so
+    its :data:`HOST_KEYS` don't apply; ``ignored`` names the ones it has.
+    *file_cache* is the run's own (#405): the profile that applies is the one
+    that was approved with the document.
     """
     path = discover_profile_path(
-        name=name, orchestration_path=orchestration_path, cwd=cwd, own_document=own_document
+        name=name,
+        orchestration_path=orchestration_path,
+        cwd=cwd,
+        came_in=came_in,
+        runtime=runtime,
     )
     raw = parse_profile_document(path, name=name, file_cache=file_cache)
 
@@ -402,8 +420,7 @@ def load_profile(
     _validate_effect_paths(effects_raw, orch=orch, profile_name=name)
 
     ignored: tuple[str, ...] = ()
-    own_folder = (cwd or Path.cwd()).resolve() / "profiles"
-    if not own_document and path.parent != own_folder:
+    if came_in is not None and path.parent.parent == orchestration_path.resolve().parent:
         from ..plugins.capabilities import model_capabilities
 
         # A provider can carry a model: `litellm:oobabooga/https://…`.

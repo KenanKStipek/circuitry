@@ -1008,8 +1008,6 @@ async fn load_child<R: ParamsCtx>(
             // comment.
             let _use_child_file_cache = electricity_compiler::file_cache::enter();
             let document = electricity_compiler::load_document(&resolved).map_err(|e| e.0)?;
-            // Consent goes by the resolved path, and by these same bytes.
-            electricity_compiler::file_cache::also_as(&resolved, &identity_path);
             if validate {
                 let errors = electricity_compiler::structural_errors(&document);
                 if !errors.is_empty() {
@@ -1026,12 +1024,11 @@ async fn load_child<R: ParamsCtx>(
             )
             .map_err(|e| e.0)?;
             let approval = if library_entry {
-                library::approval_for(&identity_path, &document, Some(run_ctx.runtime_config))
+                library::approval_for(&resolved, &document, Some(run_ctx.runtime_config))
                     .map_err(|e| e.0)?
             } else if let Some(came_in) = came_in {
                 library::Approval {
-                    digest: library::file_digest(&identity_path, &document, came_in)
-                        .map_err(|e| e.0)?,
+                    digest: library::file_digest(&resolved, &document, came_in).map_err(|e| e.0)?,
                     ..Default::default()
                 }
             } else {

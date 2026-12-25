@@ -389,7 +389,7 @@ def _print_missing_state_file_error(exc: FileNotFoundError, *, json_out: bool) -
             )
         )
     else:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
 
 
 def _parse_env_vars(env_vars: list[str] | None) -> dict[str, Any]:
@@ -957,7 +957,7 @@ def _library_registry(
     try:
         return build_registry(config_path=config_path, cfg=cfg)
     except LibrarySourceError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise typer.Exit(code=1) from exc
 
 
@@ -1329,12 +1329,8 @@ def run_cmd(
         label = stashed.get("label")
         tail = stashed.get("tail", False)
         skip_preflight = stashed.get("skip_preflight", False)
-        # The stash's own value wins when it has one (`cof run` persists it;
-        # see the write below) — but a `run-library` stash deliberately never
-        # does (its one-time grant is not persisted), so this invocation's own
-        # `--allow-capabilities` still works for a `--last` replay of one,
-        # same scripted/CI escape hatch the refusal message advertises (#337).
-        allow_capabilities = stashed.get("allow_capabilities") or allow_capabilities
+        # `--allow-capabilities` stays this invocation's own: it approves one
+        # run, and what a library child does may have changed since the last.
         profile = stashed.get("profile")
         adapter = stashed.get("adapter")
         model = stashed.get("model")
@@ -1456,7 +1452,7 @@ def run_cmd(
                 remote_library_source=remote_library_source,
             )
         except typer.BadParameter as exc:
-            console.print(f"[red]Error:[/red] {exc}")
+            console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
 
     if profile and profile_from_state:
@@ -1468,7 +1464,7 @@ def run_cmd(
         try:
             recorded_state = json.loads(profile_from_state.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            console.print(f"[red]Error:[/red] Could not read {profile_from_state}: {exc}")
+            console.print(f"[red]Error:[/red] Could not read {profile_from_state}: {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
         profile_record = (
             recorded_state.get("runtime", {}).get("effective_settings", {}).get("profile")
@@ -1666,7 +1662,6 @@ def run_cmd(
             "label": label,
             "tail": tail,
             "skip_preflight": skip_preflight,
-            "allow_capabilities": allow_capabilities,
             "profile": profile,
             "profile_from_state": str(profile_from_state) if profile_from_state else None,
             "adapter": adapter,
@@ -1694,7 +1689,7 @@ def run_cmd(
             console.print(
                 "[red]Run interrupted[/red]" if result.interrupted else "[red]Run failed[/red]"
             )
-            console.print(f"[red]Error:[/red] {result.error}")
+            console.print(f"[red]Error:[/red] {escape(str(result.error))}")
             if resolved_out:
                 console.print(f"[bold]State written:[/bold] {resolved_out}")
             totals_line = _format_run_totals_line(
@@ -1777,7 +1772,7 @@ def fetch_cmd(
         if json_out:
             console.print_json(json.dumps({"ok": False, "error": str(e)}))
         else:
-            console.print(f"[red]Fetch failed:[/red] {e}")
+            console.print(f"[red]Fetch failed:[/red] {escape(str(e))}")
         raise typer.Exit(code=1) from e
 
     payload = {"ok": True, "asset": asset.metadata, "out_path": str(out)}
@@ -1952,7 +1947,7 @@ def run_library_cmd(
         if json_out:
             console.print_json(json.dumps({"ok": False, "error": str(e)}))
         else:
-            console.print(f"[red]Shared library retrieval failed:[/red] {e}")
+            console.print(f"[red]Shared library retrieval failed:[/red] {escape(str(e))}")
         raise typer.Exit(code=1) from e
 
     if not (quiet or json_out):
@@ -2076,7 +2071,7 @@ def run_library_cmd(
             console.print(
                 "[red]Run interrupted[/red]" if result.interrupted else "[red]Run failed[/red]"
             )
-            console.print(f"[red]Error:[/red] {result.error}")
+            console.print(f"[red]Error:[/red] {escape(str(result.error))}")
             if resolved_out:
                 console.print(f"[bold]State written:[/bold] {resolved_out}")
             totals_line = _format_run_totals_line(
@@ -2255,15 +2250,15 @@ def list_cmd(
         backend_parts = []
         for b in backends:
             if b in available_backends:
-                backend_parts.append(f"[green]{b}[/green]")
+                backend_parts.append(f"[green]{escape(str(b))}[/green]")
             else:
-                backend_parts.append(f"[red]{b}[/red]")
+                backend_parts.append(f"[red]{escape(str(b))}[/red]")
         backends_str = " ".join(backend_parts) if backend_parts else "—"
 
         row = [
-            entry.metadata.get("name", "?"),
-            entry.metadata.get("description", ""),
-            entry.category,
+            escape(str(entry.metadata.get("name", "?"))),
+            escape(str(entry.metadata.get("description", ""))),
+            escape(entry.category),
         ]
         if show_source:
             row.append(entry.source)
@@ -2662,7 +2657,7 @@ def info_cmd(
             profile=profile_settings,
         )
     except (ProfileError, ValueError) as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise typer.Exit(code=1) from exc
 
     if json_out:
@@ -2672,12 +2667,13 @@ def info_cmd(
 
     _print_header(f"Circuitry · {entry['name']}")
 
-    console.print(f"[bold]Description:[/bold] {entry.get('description', '—')}")
-    console.print(f"[bold]Category:[/bold] {entry.get('category', '—')}")
-    console.print(f"[bold]File:[/bold] {entry.get('file', '—')}")
+    # Whoever wrote the entry wrote these, and as text.
+    console.print(f"[bold]Description:[/bold] {escape(str(entry.get('description', '—')))}")
+    console.print(f"[bold]Category:[/bold] {escape(str(entry.get('category', '—')))}")
+    console.print(f"[bold]File:[/bold] {escape(str(entry.get('file', '—')))}")
     if show_source:
         console.print(f"[bold]Source:[/bold] {found.source}")
-    console.print(f"[bold]Backends:[/bold] {', '.join(entry.get('backends', []))}")
+    console.print(f"[bold]Backends:[/bold] {escape(', '.join(entry.get('backends', [])))}")
 
     inputs = entry.get("inputs", [])
     if inputs:
@@ -2688,14 +2684,16 @@ def info_cmd(
         input_table.add_column("Description")
         for inp in inputs:
             req = "[green]yes[/green]" if inp.get("required") else "[dim]no[/dim]"
-            input_table.add_row(inp.get("name", "?"), req, inp.get("description", ""))
+            input_table.add_row(
+                escape(str(inp.get("name", "?"))), req, escape(str(inp.get("description", "")))
+            )
         console.print(input_table)
 
     example = entry.get("example")
     if example:
         console.print()
         console.print("[bold]Example:[/bold]")
-        console.print(f"  [cyan]{example}[/cyan]")
+        console.print(f"  [cyan]{escape(str(example))}[/cyan]")
 
     _render_complexity_info(effective.complexity, effective.sources)
 
@@ -2790,7 +2788,7 @@ def library_refresh_cmd(
             failed = True
             results.append({"source": candidate.name, "status": "error", "error": str(exc)})
             if not json_out:
-                console.print(f"[red]Error:[/red] {exc}")
+                console.print(f"[red]Error:[/red] {escape(str(exc))}")
             continue
         results.append(
             {
@@ -2967,7 +2965,7 @@ def gen_cmd(
     _print_run_warnings(result.warnings)
 
     if not result.ok:
-        console.print(f"[red]Generation failed:[/red] {result.error}")
+        console.print(f"[red]Generation failed:[/red] {escape(str(result.error))}")
         raise typer.Exit(code=1)
 
     turn = Turn.from_state(result.state)
@@ -3094,7 +3092,7 @@ def wizard_cmd(
     problems = seed.problems()
     if problems:
         for problem in problems:
-            console.print(f"[red]Error:[/red] {problem}")
+            console.print(f"[red]Error:[/red] {escape(str(problem))}")
         raise typer.Exit(code=1)
 
     cfg = resolve_config(explicit_path=config)
@@ -3131,7 +3129,7 @@ def wizard_cmd(
     try:
         conversation = drive_conversation(seed, runner=_runner, respond=_respond, max_turns=max_turns)
     except CircuitryExecutionError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise typer.Exit(code=1) from exc
 
     if not conversation.can_save:
@@ -3139,7 +3137,7 @@ def wizard_cmd(
             console.print("[red]Error:[/red] No orchestration was produced.")
         else:
             errors = "; ".join(conversation.status.errors) if conversation.status else "not valid"
-            console.print(f"[red]Error:[/red] The final draft did not pass validation — {errors}")
+            console.print(f"[red]Error:[/red] The final draft did not pass validation — {escape(str(errors))}")
         raise typer.Exit(code=1)
 
     wrote = False
@@ -3147,7 +3145,7 @@ def wizard_cmd(
         try:
             path = save_to_file(conversation.draft, out)
         except InvalidDraft as exc:
-            console.print(f"[red]Error:[/red] {exc}")
+            console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
         console.print(f"[green]Wrote:[/green] {path} — check it with: cof check {path}")
         wrote = True
@@ -3156,7 +3154,7 @@ def wizard_cmd(
         try:
             saved = save_to_library(conversation.draft, seed, library_dir=default_library_dir(cfg))
         except InvalidDraft as exc:
-            console.print(f"[red]Error:[/red] {exc}")
+            console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
         console.print(f"[green]Saved:[/green] {saved.name} -> {saved.path} — run it with: cof run {saved.name}")
         wrote = True

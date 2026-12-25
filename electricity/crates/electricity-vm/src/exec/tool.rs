@@ -770,21 +770,21 @@ fn render_tool_call<R: ParamsCtx>(
     {
         reject_limited_save_to(&params)?;
     }
-    // What the params turned out to ask for, on top of the tool's own tags:
-    // a file a template named, say.
+    for (key, value) in params {
+        rendered.insert(key, value);
+    }
+    // What the tool turned out to be asked for, on top of its own tags: a file
+    // a template named, say.
     electricity_config::require_within_ceiling(
         &format!("tool '{}'", tool.provider),
         &electricity_config::tool_capabilities(
             &tool.provider,
-            Some(&params),
+            Some(&rendered),
             electricity_config::Params::Final,
         ),
         runtime_config,
     )
     .map_err(|err| err.message)?;
-    for (key, value) in params {
-        rendered.insert(key, value);
-    }
     Ok(rendered)
 }
 

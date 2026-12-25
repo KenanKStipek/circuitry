@@ -40,7 +40,7 @@ cof run issue_to_pr.yml --events agent.events.jsonl      # a JSONL stream of eff
 cof run issue_to_pr.yml --label "PR #412"               # literal text for this run's label; beats the document's own name:
 cof run issue_to_pr.yml --dry-run                       # no model calls; rendered prompts and shapes
 cof run issue_to_pr.yml --verbose                       # a start and a result line per effect, pass tags, timing
-cof run --last                                          # re-run the previous invocation
+cof run --last                                          # re-run the previous invocation, without its --allow-capabilities
 cof run issue_to_pr.yml --profile local                 # apply profiles/local.yml
 cof run issue_to_pr.yml --profile-from-state runs/local.json  # reconstruct the profile a past run recorded
 cof run triage.yml --adapter ollama --model llama3.2    # the run default, highest-priority layer

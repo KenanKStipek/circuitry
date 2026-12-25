@@ -1043,15 +1043,16 @@ class ToolRuntime:
 
                     reject_limited_get_path(params)
 
+                rendered = {**top_level, **params}
+
                 # What the params turned out to ask for, on top of the tags
                 # checked above: a file a template named, say (#275).
                 require_within_ceiling(
                     f"tool '{self.defn.provider}'",
-                    tool_capabilities(self.defn.provider, params, final=True),
+                    tool_capabilities(self.defn.provider, rendered, final=True),
                     self.runtime_config,
                 )
 
-                rendered = {**top_level, **params}
                 plugin_params = rendered
                 if prompt_file_read is not None:
                     # State records the file, never its text.

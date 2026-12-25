@@ -968,6 +968,13 @@ class UseRuntime:
             self.runtime_config,
         )
 
+    def _may_read_files(self) -> bool:
+        """Whether the enclosing document may read the user's files."""
+        from ..capability_gate import capabilities_beyond_ceiling
+        from ..plugins.capabilities import FS_READ
+
+        return not capabilities_beyond_ceiling(frozenset({FS_READ}), self.runtime_config)
+
     def _resolve_library_ref(self, ref: str) -> Path | None:
         """Resolve through the library registry, recording the pin on success.
 
@@ -982,7 +989,12 @@ class UseRuntime:
         except LibraryRefError as exc:
             raise ValueError(f"Use effect '{self.defn.name}': {exc}") from exc
 
-        if resolved is None:
+        # A link to one of the user's files isn't there for a library document
+        # that may not read those: like one that leads nowhere, or the document
+        # could tell which files the user has.
+        if resolved is None or (
+            resolved.is_outside(self._came_in()) and not self._may_read_files()
+        ):
             return None
 
         record_pin(self.runtime_config, resolved)
@@ -1183,8 +1195,6 @@ class UseRuntime:
         # child's own file, or any prompt file it references, more than
         # once for the cycle the caller built it for.
         child_orch = load_orchestration_file(resolved_path, file_cache=file_cache)
-        # Consent goes by the resolved path, and by these same bytes.
-        file_cache[Path(identity)] = file_cache[resolved_path]
         digest = self._content_digest(resolved_path, child_orch, file_cache=file_cache)
         # A path/ref child gets the same structural check `cof check` gives a
         # file named on the command line — `cof check` on the parent never
@@ -1438,7 +1448,7 @@ class UseRuntime:
         required = document_capabilities(child_orch)
         allowed = allowed_for_this_run(self.runtime_config)
         ceiling = capability_ceiling(self.runtime_config)
-        path = Path(identity)
+        path = Path(label)  # a file's, as it was opened: its suffix is its format
         is_entry = self._is_library_child(identity)
         root = library_root(path, runtime=self.runtime_config) if is_entry else self._came_in()
         installs = {LIBRARY_ROOT_KEY: str(root)} if is_entry else None
@@ -1468,7 +1478,7 @@ class UseRuntime:
             }
 
         by_file = self.defn.inline is None and self.defn.inline_document is None
-        if by_file and not is_bundled(path):
+        if by_file and not is_bundled(Path(identity)):
             digest = None
             if root is not None:
                 digest = file_digest(path, child_orch, came_in=root, file_cache=file_cache)

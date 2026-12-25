@@ -497,22 +497,28 @@ saw it coming.
 registry so the tag can't drift from it), with what it can do to the host:
 `shell` (runs an external binary with effect-supplied arguments — the
 `shell` plugin and every "subprocess wrapper" in `circuitry.plugins.factory`),
-`python_eval` (evaluates document-supplied Python, or loads a model from a
-local folder, which can hold some), `fs-write` (writes or
+`python_eval` (evaluates document-supplied Python, or loads a model or a
+vector store from a local folder, which can hold some), `fs-write` (writes or
 deletes an arbitrary local path without shelling out), `fs-read` (reads one),
 `network` (reaches a remote host: the HTTP family, a cloud/SaaS SDK, a
 DNS/ping-style probe, a download), and `env` (reads the process's
-environment variables, where API keys live). A few tools read a file only
+environment variables, where API keys live, or has one of those keys sent to an
+address of the document's choice). A few tools read a file only
 when their params ask for it (`from_path`), and need `fs-read` only then.
 A prompt that shows a model an image needs `fs-read` for a local one and
 `network` for a URL: whoever runs the model fetches it, so whoever answers at
 that address reads whatever the document put in it. The same goes for a
 prompt's `params`, which reach the provider as they are and can hold messages,
 tools or servers of the document's own: anything there beyond how to answer
-needs `network`. So does a model that is a server's address (litellm has
-such), as that server is sent the prompt, and a `use: path:`
+needs `network`. A model that is a server's address (litellm has such) needs
+`network` and `env`: that server is sent the prompt, and by some versions of
+litellm the user's key as well (`huggingface/https://...` up to 1.61). litellm
+also makes a host name out of a part of an AWS model's name, and sends AWS
+credentials there; the adapter refuses a name with anything but a region in that
+place, whoever wrote it (`adapters/litellm.py`). A `use: path:`
 to a file outside the folder the document came in
-(`library_sources.library_root`) needs `fs-read`. Before the first run of a
+(`library_sources.library_root`) needs `fs-read`, and so does a library entry
+that is a link to a file in no library. Before the first run of a
 document that did not come from the user's own disk — a
 `cof run-library`/`run_shared_orchestration` asset, a remote (refreshable, e.g.
 `github`) library source run by bare name (`cof run hub:entry`), or any
@@ -523,8 +529,8 @@ and gates it: an interactive `cof run`/`cof run-library` lists them and asks
 y/N; anything else (MCP, REST, CI, no TTY) refuses outright, naming
 `cof trust <document>` (extended by #275 to accept a `.yml`/`.yaml` path, not
 just a project config) and the `--allow-capabilities shell,network,...`
-scripted/CI escape hatch (never persisted — it approves one run, not the
-document). A yes covers the document and all that it uses, as it was: its
+scripted/CI escape hatch (never persisted, nor repeated by `cof run --last` — it
+approves one run, not the document). A yes covers the document and all that it uses, as it was: its
 prompt files, every file it names by `use: path:`, every library entry it
 names (`use: ref:`, or the older `orchestration:` when that is no file here),
 what those use in turn, and the profiles that came with it. It is recorded by a
@@ -567,12 +573,15 @@ Consent is about *capability class*, not about what a specific call does
 with it — approving `network` for a document approves every networked tool
 it uses, not just the one the user had in mind. A tool that logs in somewhere
 does there what that login may: with `postgres`, a database superuser's can read
-files and run programs on the database's own machine. What a document asks the
+files and run programs on the database's own machine, and `comfyui` runs the
+document's own workflow with every node that server has. What a document asks the
 user's own model is not gated: a prompt can hold anything the document has
 been allowed to read, and goes to the provider the host configured. If that
 model looks things up on the web by itself, a prompt can tell it where, and
 where a provider runs models by anyone (Replicate, through litellm), the
-document picks whose. `mcp`
+document picks whose. With litellm, a model's name can also be an agent of the
+user's own (`langgraph/...`, `bedrock/agent/...`), which is then given the prompt
+and may act on it. `mcp`
 reaches the servers the host configured, whatever those can do; leave it out
 of `enabled_tools` where that is too much. Some tools tell of this machine
 without needing consent (`system_info`, `process_list`), as their answers can
@@ -1079,6 +1088,17 @@ so that bound also depends on which documents the host trusts, not only on
 `enabled_tools`.
 
 ---
+
+### 17. What a run shows on the terminal
+
+A `report`, an error, a name or a library entry's description is text that a
+document, a model or a web page wrote. A terminal acts on control sequences in
+the text it is given: they can hide a line, move the cursor or, in some
+terminals, fill the clipboard.
+
+**Mitigation.** cof, its TUI, electricity and osi leave control characters out of
+what they show, but for a line break and a tab
+(`circuitry.output.without_controls`). JSON and files keep the text as it is.
 
 ## What Circuitry does NOT defend against
 

@@ -44,8 +44,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
-from rich.console import Console
 from rich.table import Table
+
+from ..output import ResilientConsole
 
 if TYPE_CHECKING:
     from ..core.compiler import apply_effect_overrides, compile_orchestration
@@ -74,7 +75,7 @@ from .effective_settings import resolve_effective_settings
 from .orchestration_loader import load_orchestration_file
 from .profiles import ProfileError, ProfileSettings, load_profile
 
-console = Console()
+console = ResilientConsole()
 
 
 def _load_compiler_chain() -> None:
@@ -120,7 +121,7 @@ def _load_compiler_chain() -> None:
         UseDefinition=UseDefinition,
         YieldDefinition=YieldDefinition,
     )
-err_console = Console(stderr=True)
+err_console = ResilientConsole(stderr=True)
 
 __all__ = ["ScoredEffect", "register_score", "score_orchestration"]
 

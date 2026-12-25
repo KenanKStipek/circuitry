@@ -17,7 +17,7 @@ user:
   structured args is still a general-purpose execution surface, and most of
   these can write arbitrary files as a side effect of running).
 * ``python_eval`` — evaluates Python source the document supplies, or that a
-  model in a local folder brings along.
+  local folder it loads brings along (a model, a vector store).
 * ``fs-write`` — writes or deletes arbitrary local paths without shelling
   out (the stdlib-only archive/filesystem plugins).
 * ``fs-read`` — reads a local file the document names. Only asked for on its
@@ -27,7 +27,8 @@ user:
   the model do there counts (:func:`prompt_capabilities`): an image by its
   URL, which is fetched and can carry anything the document knows, or tools
   of the provider's own.
-* ``env`` — reads this process's environment variables, where API keys live.
+* ``env`` — reads this process's environment variables, where API keys live,
+  or has one of those keys sent to an address that the document names.
 
 Many plugins carry more than one tag (``git`` writes to the working tree
 *and* can push over the network; ``ffmpeg`` shells out *and* writes its
@@ -93,8 +94,9 @@ PLUGIN_CAPABILITIES: dict[str, frozenset[str]] = {
     "tar": frozenset({FS_WRITE}),
     "zip": frozenset({FS_WRITE}),
     "gzip": frozenset({FS_WRITE}),
-    # Downloads a model to work with when it is given text without vectors.
-    "vector_search": frozenset({FS_WRITE, NETWORK}),
+    # Downloads a model to work with when it is given text without vectors, and
+    # runs what its store holds: chromadb before 1.0 unpickles the index.
+    "vector_search": frozenset({PYTHON_EVAL, FS_WRITE, NETWORK}),
     # Network-reaching plugins: HTTP family, cloud/SaaS SDKs, probes.
     "comfyui": frozenset({NETWORK}),
     "http": frozenset({NETWORK}),
@@ -281,6 +283,13 @@ def _loads_a_folder(
     return name.startswith(".") or os.path.isabs(name) or os.path.exists(name)
 
 
+def written_params(effect: Mapping[str, Any]) -> dict[str, Any]:
+    """What a ``tool`` effect gives its tool, as written: its ``params``, and
+    the ``model`` beside them where they have none."""
+    params = effect.get("params")
+    return {"model": effect.get("model"), **(params if isinstance(params, Mapping) else {})}
+
+
 def tool_capabilities(
     plugin_name: str, params: Any = None, *, overlaid: bool = False, final: bool = False
 ) -> frozenset[str]:
@@ -288,8 +297,8 @@ def tool_capabilities(
     *params* have it read a local file, and ``python_eval`` when they have it
     load a model from a local folder.
 
-    *params* are the document's own, before a template renders, or, when
-    *final*, the ones it is about to run with. *overlaid* says that
+    *params* are the document's own (:func:`written_params`), before a template
+    renders, or, when *final*, the ones it is about to run with. *overlaid* says that
     ``params_json`` can still change them. What can't be known counts as a
     yes, but for a page's or a model's templated name: that is looked at when
     the tool runs.
@@ -332,8 +341,10 @@ def _names_a_server(value: Any) -> bool:
 def model_capabilities(*names: Any) -> frozenset[str]:
     """What the models a document names need: ``network`` for the address of a
     server, which some litellm models are (``oobabooga/https://…``) and which
-    is then sent the prompt. *names* are texts, or lists and mappings of them."""
-    return frozenset({NETWORK}) if _names_a_server(list(names)) else frozenset()
+    is then sent the prompt, and ``env``, as litellm can send the user's key
+    along (``huggingface/https://…`` before 1.67). *names* are texts, or lists
+    and mappings of them."""
+    return frozenset({NETWORK, ENV}) if _names_a_server(list(names)) else frozenset()
 
 
 def prompt_capabilities(effect: Mapping[str, Any]) -> frozenset[str]:

@@ -113,10 +113,6 @@ impl LastRun {
         self.str_field("label")
     }
 
-    pub fn allow_capabilities(&self) -> Option<String> {
-        self.str_field("allow_capabilities")
-    }
-
     /// `LastRun.env_pairs` -- every `KEY=VALUE` string in the stashed
     /// `env_vars` list; a non-string entry is dropped, matching the
     /// reference's own tolerant read.

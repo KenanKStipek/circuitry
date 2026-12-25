@@ -3326,7 +3326,8 @@
     },
     "expect": [
       "fs-write",
-      "network"
+      "network",
+      "python_eval"
     ]
   },
   {
@@ -4792,6 +4793,177 @@
     "expect": []
   },
   {
+    "name": "tool_embed_beside_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "model": "./m"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_beside_params_1",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "model": "./m",
+            "params": {
+              "input": "x"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_beside_params_2",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "model": "./m",
+            "params": {
+              "model": "org/no-such-folder"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_embed_beside_params_3",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "model": "./m",
+            "params": {
+              "model": null
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_embed_beside_params_4",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "model": "./m",
+            "params": "{{input.p}}"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_beside_params_5",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "model": "org/no-such-folder",
+            "params": {
+              "model": "./m"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_beside_params_6",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "model": 3
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_embed_beside_params_7",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "model": [
+              "./m"
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
     "name": "tool_padded",
     "kind": "capabilities",
     "input": {
@@ -5336,6 +5508,7 @@
       }
     },
     "expect": [
+      "env",
       "network"
     ]
   },
@@ -5354,6 +5527,7 @@
       }
     },
     "expect": [
+      "env",
       "network"
     ]
   },
@@ -5375,6 +5549,7 @@
       }
     },
     "expect": [
+      "env",
       "network"
     ]
   },
@@ -5453,6 +5628,7 @@
       }
     },
     "expect": [
+      "env",
       "network"
     ]
   },
@@ -5501,6 +5677,7 @@
       }
     },
     "expect": [
+      "env",
       "network"
     ]
   },
@@ -5528,6 +5705,7 @@
       }
     },
     "expect": [
+      "env",
       "network"
     ]
   },

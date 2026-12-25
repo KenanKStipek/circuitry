@@ -84,68 +84,24 @@ def collect_use_refs(orch: dict[str, Any]) -> list[tuple[str, str]]:
     return out
 
 
-def resolve_reference(
-    kind: str,
-    value: str,
-    *,
-    parent_dir: Path | None,
-    registry: LibraryRegistry | None = None,
-    runtime: dict[str, Any] | None = None,
-    allow_library_fallback: bool = True,
-    came_in: Path | None = None,
-) -> Path | None:
-    """Resolve a `ref:` / `path:` value to an absolute file path, or None if unresolvable.
-
-    `ref:` goes through the library registry (cross-source, cache paths
-    included); `path:` keeps its filesystem-first chain with a library lookup
-    as the final fallback, unless *allow_library_fallback* is false — the
-    chain the run's own `path:` field uses (`core.use.resolve_filesystem_use_path`,
-    shared here so this walk can't drift from it; only the legacy
-    `orchestration:` field falls back to the library, and doing so there
-    makes the run treat the child as untrusted). *came_in* is the folder that
-    the document naming it came in, for a library's. An unfetched remote source
-    resolves to None here — a missing cache is preflight's error to raise,
-    not a cycle.
-    """
-    from .library_ref import LibraryRefError, build_registry, resolve_ref
-    from .use import resolve_filesystem_use_path
-
-    if registry is None:
-        registry = build_registry(runtime)
-
-    def library_lookup(ref: str) -> Path | None:
-        try:
-            resolved = resolve_ref(ref, registry=registry)
-        except LibraryRefError:
-            return None
-        return resolved.path.resolve() if resolved is not None else None
-
-    if kind == "ref":
-        return library_lookup(value)
-
-    # path / legacy orchestration: try filesystem then the library as fallback
-    resolved_on_disk = resolve_filesystem_use_path(
-        value, document_dir=parent_dir, came_in=came_in
-    )
-    if resolved_on_disk is not None:
-        return resolved_on_disk.resolve()
-
-    if not allow_library_fallback:
-        return None
-
-    return library_lookup(value)
-
-
 class Followed(NamedTuple):
     """Where one ``use`` effect leads."""
 
+    #: Links followed.
     path: Path
+    #: The same as a run opens it, by its own name when it is a link: the
+    #: suffix says what format it is in.
+    named: Path
     #: The folder that document came in when it is a library's
     #: (``cli.library_sources.library_root``); None for the user's own.
     came_in: Path | None
     #: Whether it is a library entry, a document with a consent of its own,
     #: rather than a file that the document naming it brings along.
     is_entry: bool
+    #: Whether a library's document gets at one of the user's files here: by a
+    #: path out of the folder it came in, or an entry that is a link out of
+    #: its library.
+    outside: bool
 
 
 def follow_use(
@@ -157,32 +113,51 @@ def follow_use(
     registry: LibraryRegistry | None,
     runtime: dict[str, Any] | None,
 ) -> Followed | None:
-    """:func:`resolve_reference`, and what kind of document is there: the
-    distinction ``core.use.UseRuntime._is_library_child`` makes at run time.
-    *came_in* is that of the document naming it. Without a *registry*, only
-    the files that a library's document brings along by their path."""
+    """Where a `ref:` / `path:` value leads, or None if nowhere, and what kind
+    of document is there: the distinction
+    ``core.use.UseRuntime._is_library_child`` makes at run time.
+
+    `ref:` goes through the library registry (cross-source, cache paths
+    included); `path:` keeps its filesystem-first chain, the one the run
+    itself uses (`core.use.resolve_filesystem_use_path`, shared here so this
+    walk can't drift from it), with a library lookup as the final fallback,
+    which only the legacy `orchestration:` field has in a run. An unfetched
+    remote source leads nowhere here — a missing cache is preflight's error to
+    raise, not a cycle. *came_in* is that of the document naming it. Without a
+    *registry*, only the files that a library's document brings along by their
+    path."""
     from ..cli.library_sources import library_root
+    from .library_ref import LibraryRefError, resolve_ref
+    from .prompt_files import path_is_inside
+    from .use import resolve_filesystem_use_path
 
     on_disk = None
     if kind != "ref":
-        on_disk = resolve_reference(
-            kind,
-            value,
-            parent_dir=parent_dir,
-            registry=registry,
-            allow_library_fallback=False,
-            came_in=came_in,
-        )
+        on_disk = resolve_filesystem_use_path(value, document_dir=parent_dir, came_in=came_in)
     if on_disk is not None and (
         came_in is not None or registry is None or not registry.is_cache_path(on_disk)
     ):
-        return Followed(on_disk, came_in, is_entry=False)
+        path = on_disk.resolve()
+        outside = came_in is not None and not path_is_inside(path, came_in)
+        return Followed(path, on_disk.absolute(), came_in, is_entry=False, outside=outside)
     if registry is None:
         return None
-    entry = on_disk or resolve_reference("ref", value, parent_dir=parent_dir, registry=registry)
-    if entry is None:
-        return None
-    return Followed(entry, library_root(entry, runtime=runtime), is_entry=True)
+    named, outside = on_disk, False
+    if named is None:
+        try:
+            found = resolve_ref(value, registry=registry)
+        except LibraryRefError:
+            return None
+        if found is None:
+            return None
+        named, outside = found.path, found.is_outside(came_in)
+    return Followed(
+        named.resolve(),
+        named.absolute(),
+        library_root(named, runtime=runtime),
+        is_entry=True,
+        outside=outside,
+    )
 
 
 def inline_children(orch: dict[str, Any]) -> Iterator[tuple[dict[str, Any], str, dict[str, Any]]]:
@@ -271,7 +246,9 @@ class Child(NamedTuple):
     folder: Path | None
     #: See :class:`Followed`.
     came_in: Path | None
-    is_entry: bool
+    is_entry: bool = False
+    named: Path | None = None
+    outside: bool = False
 
 
 def _start(
@@ -304,9 +281,10 @@ def iter_use_children(
 ) -> list[Child]:
     """Every orchestration statically reachable from root_orch through `use`.
 
-    The root excluded, each file once. `ref:` / `path:` children resolve
-    exactly as :func:`detect_cycles` resolves them; an unresolvable reference
-    is skipped (the run reports it). An `inline:` child is included when its
+    The root excluded, each document once for every place it is used from
+    where its own paths could lead elsewhere. `ref:` / `path:` children
+    resolve exactly as :func:`detect_cycles` resolves them; an unresolvable
+    reference is skipped (the run reports it). An `inline:` child is included when its
     unrendered text parses as YAML; what its Mustache tags render to only
     exists at run time, where `UseRuntime` checks the rendered document again.
     *came_in* is the folder that the root came in, for a library's document
@@ -316,7 +294,12 @@ def iter_use_children(
     from .library_ref import build_registry
 
     registry = build_registry(runtime)
-    seen: set[str] = {str(root_path.resolve())} if root_path is not None else set()
+    folder, came_in = _start(root_path, came_in, registry=registry, runtime=runtime)
+    # The same file or text can lead to others from another folder, and be
+    # another document under another format or as a library's.
+    seen: set[tuple[Any, ...]] = set()
+    if root_path is not None:
+        seen.add((root_path.resolve(), root_path.suffix.lower(), came_in, False))
     out: list[Child] = []
 
     def visit(orch: dict[str, Any], folder: Path | None, came_in: Path | None) -> None:
@@ -325,25 +308,39 @@ def iter_use_children(
                 kind, value, parent_dir=folder, came_in=came_in, registry=registry,
                 runtime=runtime,
             )  # fmt: skip
-            if found is None or str(found.path) in seen:
+            if found is None:
                 continue
-            seen.add(str(found.path))
-            child = load_orch(found.path, file_cache=file_cache)
-            out.append(Child(str(found.path), child, found.path, found.path.parent, *found[1:]))
+            key = (found.path, found.named.suffix.lower(), found.came_in, found.is_entry)
+            if key in seen:
+                continue
+            seen.add(key)
+            child = load_orch(found.named, file_cache=file_cache)
+            out.append(
+                Child(
+                    label=str(found.path),
+                    orch=child,
+                    path=found.path,
+                    folder=found.path.parent,
+                    came_in=found.came_in,
+                    is_entry=found.is_entry,
+                    named=found.named,
+                    outside=found.outside,
+                )
+            )
             if into_entries or not found.is_entry:
                 visit(child, found.path.parent, found.came_in)
 
         for effect, text, child in inline_children(orch):
-            if text in seen:
+            if (text, folder, came_in) in seen:
                 continue
-            seen.add(text)
+            seen.add((text, folder, came_in))
             label = f"inline '{effect.get('name') or 'use'}'"
             # Inline children have no directory of their own; nested `path:`
             # references resolve against the enclosing document's.
-            out.append(Child(label, child, None, folder, came_in, is_entry=False))
+            out.append(Child(label, child, None, folder, came_in))
             visit(child, folder, came_in)
 
-    visit(root_orch, *_start(root_path, came_in, registry=registry, runtime=runtime))
+    visit(root_orch, folder, came_in)
     return out
 
 
@@ -377,7 +374,6 @@ def iter_use_path_children(
     root_orch: dict[str, Any],
     *,
     root_path: Path | None = None,
-    runtime: dict[str, Any] | None = None,
     file_cache: dict[Path, bytes] | None = None,
 ) -> list[tuple[str, dict[str, Any], Path | None]]:
     """Every orchestration reachable from root_orch by following only
@@ -400,9 +396,8 @@ def iter_use_path_children(
     rather than walked as if trusted. An unresolvable `path:` is skipped,
     same as `iter_use_children`.
     """
-    from .library_ref import build_registry
+    from .use import resolve_filesystem_use_path
 
-    registry = build_registry(runtime)
     seen: set[str] = {str(root_path.resolve())} if root_path is not None else set()
     out: list[tuple[str, dict[str, Any], Path | None]] = []
 
@@ -410,17 +405,12 @@ def iter_use_path_children(
         for kind, value in collect_use_refs(orch):
             if kind != "path":
                 continue
-            resolved = resolve_reference(
-                kind,
-                value,
-                parent_dir=parent_dir,
-                registry=registry,
-                allow_library_fallback=False,
-            )
-            if resolved is None or str(resolved) in seen:
+            named = resolve_filesystem_use_path(value, document_dir=parent_dir)
+            resolved = named.resolve() if named is not None else None
+            if named is None or resolved is None or str(resolved) in seen:
                 continue
             seen.add(str(resolved))
-            child = _load_path_child_orch(resolved, file_cache=file_cache)
+            child = _load_path_child_orch(named, file_cache=file_cache)
             out.append((str(resolved), child, resolved.parent))
             visit(child, resolved.parent)
 
@@ -548,9 +538,7 @@ def check_use_path_children(
 
     Unlike :func:`iter_use_path_children` (#611's secrets walk, tolerant
     of an unreachable child so a child the walk can't resolve never fails
-    the root's own check on its own): that walk resolves through
-    :func:`resolve_reference` rather than calling
-    `resolve_filesystem_use_path` directly, swallows every load/compile
+    the root's own check on its own): that walk swallows every load/compile
     error as "no secrets to report" rather than naming it, never applies
     `validate: false`/a schema check of its own, and always compiles with
     the root's own trust even for a legacy `orchestration:` child that
@@ -822,10 +810,10 @@ def detect_cycles(
     registry = build_registry(runtime)
     cache: dict[str, dict[str, Any]] = {}
 
-    def load(path: Path) -> dict[str, Any]:
-        key = str(path)
+    def load(found: Followed) -> dict[str, Any]:
+        key = str(found.path)
         if key not in cache:
-            cache[key] = load_orch(path, file_cache=file_cache)
+            cache[key] = load_orch(found.named, file_cache=file_cache)
         return cache[key]
 
     # Three-color DFS: 0=unvisited, 1=on-stack, 2=done.
@@ -857,7 +845,7 @@ def detect_cycles(
                 if found is None:
                     # Unresolvable reference — not a cycle issue. Skip.
                     continue
-                child = load(found.path)
+                child = load(found)
                 cycle = visit(child, str(found.path), found.path.parent, found.came_in)
                 if cycle is not None:
                     return cycle

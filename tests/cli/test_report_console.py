@@ -3,6 +3,8 @@ line, printed on a real TTY unless ``--quiet``/``--json``/``--tail`` (#605)."""
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -147,3 +149,48 @@ def test_suppressed_under_json(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, result.stdout
     assert "▸" not in result.stdout
+
+
+#: Puts text in the clipboard and clears the screen, on terminals that let it.
+CONTROLS = "\x1b]52;c;ZWNobyBoaQ==\x1b\\\x1b[2J"
+
+
+def test_a_report_only_shows_on_the_terminal(tmp_path: Path) -> None:
+    orch = tmp_path / "orch.yml"
+    report = {"type": "report", "message": f"done{CONTROLS}"}
+    orch.write_text(yaml.dump({"effects": [report]}), encoding="utf-8")
+    result = _invoke(tmp_path, orch)
+    assert result.exit_code == 0, result.stdout
+    assert "▸ done" in result.stdout
+    assert "\x1b]" not in result.stdout
+    assert "\x1b[2J" not in result.stdout
+
+
+def test_an_error_is_shown_as_it_is(tmp_path: Path) -> None:
+    """With brackets in it, which rich takes for styles."""
+    orch = tmp_path / "orch.yml"
+    parse = {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "[/tmp/out]"}}
+    orch.write_text(yaml.dump({"effects": [parse]}), encoding="utf-8")
+    result = runner.invoke(app, ["run", str(orch)])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    shown = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+    assert "Error: prime.t: json: unknown mode '[/tmp/out]'" in shown
+
+
+@pytest.mark.parametrize("command", ["list", "info"])
+def test_what_a_library_says_of_itself_only_shows(tmp_path: Path, command: str) -> None:
+    folder = tmp_path / "shelf"
+    folder.mkdir()
+    (folder / "theirs.yml").write_text("effects: [{type: yield, name: y, template: x}]", "utf-8")
+    entry = {"name": "theirs", "file": "theirs.yml", "description": f"does it [/all]{CONTROLS}"}
+    (folder / "manifest.json").write_text(json.dumps({"entries": [entry]}), encoding="utf-8")
+    sources = [{"type": "folder", "name": "shelf", "path": str(folder)}]
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"runtime": {"library": {"sources": sources}}}), encoding="utf-8")
+    named = ["theirs"] if command == "info" else []
+    result = runner.invoke(app, [command, *named, "--config", str(config)])
+    assert result.exit_code == 0, result.output
+    assert "does it [/all]" in result.stdout
+    assert "\x1b]" not in result.stdout
+    assert "\x1b[2J" not in result.stdout

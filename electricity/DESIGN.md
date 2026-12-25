@@ -133,7 +133,8 @@ current-state subset; this bullet is the full v1 target).
 last-run.json`, not an electricity-only path of its own: every run (success or failure) writes it
 with the same keys, key order and JSON formatting `cof run`'s own `_save_last_run` does, so a
 stash either engine wrote replays on the other, and in the TUI's own Runs view. `--last` replays
-the stashed run's own arguments in full; `--resume last` resumes from that run's own `--out` file
+the stashed run's own arguments, all but `--allow-capabilities`, which approves one run and is
+never stashed; `--resume last` resumes from that run's own `--out` file
 instead (§6.8), with the same refusals and messages as the reference. §13's own rows for issue
 #760 record the few places this still diverges (a stashed setting electricity's own CLI has no
 flag for refuses the replay outright, rather than dropping it; the surrounding stdout frame for a
@@ -3031,7 +3032,8 @@ electricity's security posture mirrors Circuitry's (Decisions, §1: "same securi
   the prompt files, the path children and the profiles beside it, as `cof trust`'s does) union
   `--allow-capabilities`, or the run is refused before anything executes, with the reference's own
   `refusal_message` text and exit code. (`cof trust` counts the library entries a document names by
-  `ref:` too. electricity looks none up, so it never finds that consent, and says so.) What was
+  `ref:`, or by an `orchestration:` that is no file, too. electricity looks none up, so it never
+  finds that consent, and says so, naming the entry.) What was
   consented to then holds for everything the run does (issues #1003 and #1004): a `tool` effect with
   its final params, a prompt (`PromptOp::needs`), an image before a model is shown it, and a `use`
   child — a reflector's plan and an inline child a prompt wrote among them — are checked against it

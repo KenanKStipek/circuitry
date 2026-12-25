@@ -104,7 +104,7 @@ pub fn approval_for(
     let own = file_digest(path, document, &came_in)?;
     add(&root, &own);
     for (file, child) in iter_own_files(document, path, &came_in) {
-        add(&file, &file_digest(&file, &child, &came_in)?);
+        add(&file.path, &file_digest(&file.named, &child, &came_in)?);
     }
     let digest = match used.len() {
         1 => own,
@@ -130,8 +130,9 @@ pub fn approval_for(
 
 /// `cli/document_consent.py::file_digest`: one file of a library's document as
 /// consent sees it, its bytes, the text of each prompt file it names, and
-/// which file each `use: path:` in it leads to. *came_in* is the folder the
-/// document came in.
+/// which file each `use: path:` in it leads to. *path* is the name it is
+/// opened by, whose suffix says what format it is read as; *came_in* the folder
+/// the document came in.
 ///
 /// By name, because a link can lead somewhere else tomorrow. A prompt file
 /// counts wherever it is, so that `cof trust` and a run get the same whatever
@@ -143,13 +144,13 @@ pub fn file_digest(path: &Path, document: &Value, came_in: &Path) -> Result<Stri
         .map_err(|err| CompileError(format!("could not read {}: {err}", path.display())))?;
     let folder = folder_of(path);
     let mut leads_to: Vec<Vec<u8>> = Vec::new();
-    let format = path.extension().unwrap_or_default().to_string_lossy();
-    if !matches!(format.to_lowercase().as_str(), "yml" | "yaml") {
+    let suffix = path.extension().map(|suffix| suffix.to_string_lossy());
+    let suffix = suffix.map_or(String::new(), |suffix| {
+        format!(".{}", suffix.to_lowercase())
+    });
+    if suffix != ".yml" && suffix != ".yaml" {
         // The same bytes can say something else in another format.
-        leads_to.extend([
-            b"format".to_vec(),
-            format!(".{}", format.to_lowercase()).into(),
-        ]);
+        leads_to.extend([b"format".to_vec(), suffix.into()]);
     }
     let refs: BTreeMap<&str, &Value> = referenced_files(document).collect();
     for (name, value) in refs {
@@ -162,7 +163,7 @@ pub fn file_digest(path: &Path, document: &Value, came_in: &Path) -> Result<Stri
         .into_iter()
         .collect();
     for (name, file) in files {
-        let label = relative_label(&folder, &file);
+        let label = relative_label(&folder, &file.path);
         leads_to.extend([b"use".to_vec(), name.into(), label.into()]);
     }
     if leads_to.is_empty() {
@@ -296,10 +297,13 @@ fn gate(
 ) -> Result<Limits, String> {
     let came_in = library_root(path, runtime);
     let mut required = required_capabilities(document);
-    let mut names_an_entry = names_a_library_entry(document);
+    let mut entry = names_a_library_entry(document, Some(&folder_of(path)), Some(&came_in));
     for child in iter_use_children(document, Some(path), Some(&came_in), runtime, true) {
         required.extend(required_capabilities(&child.document));
-        names_an_entry |= names_a_library_entry(&child.document);
+        // (An `inline:` child's were looked for in the document it is in.)
+        if let (Some(file), None) = (&child.path, &entry) {
+            entry = names_a_library_entry(&child.document, file.parent(), Some(&came_in));
+        }
         if child.path.is_some_and(|file| !file.starts_with(&came_in)) {
             required.insert(electricity_config::FS_READ.to_string());
         }
@@ -319,12 +323,12 @@ fn gate(
     };
     let (label, files) = (path.display().to_string(), approval.files);
     let limits = limits_of(&label, path, digest, files, &required, runtime, allowed);
-    limits.map_err(|refusal| match names_an_entry {
-        true => format!(
-            "{refusal} It names a library entry (`ref:`), which electricity can't look up, so \
+    limits.map_err(|refusal| match entry {
+        Some(entry) => format!(
+            "{refusal} It names a library entry (`{entry}`), which electricity can't look up, so \
              a yes from `cof trust` holds for `cof run` only."
         ),
-        false => refusal,
+        None => refusal,
     })
 }
 
@@ -342,7 +346,7 @@ pub fn enforce_consent(
         return gate(path, document, runtime, allowed, true).map(Some);
     }
     for child in iter_use_children(document, Some(path), None, runtime, false) {
-        let Some(file) = child.path.filter(|_| child.is_entry) else {
+        let Some(file) = child.named.filter(|_| child.is_entry) else {
             continue;
         };
         // One that the run can't read either is the run's to report.

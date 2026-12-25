@@ -3,11 +3,12 @@ from __future__ import annotations
 import errno
 import os
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from typing import Any, TypeVar
 
 from rich.console import Console
+from rich.segment import Segment
 from rich.theme import Theme
 
 THEME = Theme(
@@ -20,6 +21,17 @@ THEME = Theme(
         "title": "bold white",
     }
 )
+
+
+#: What a terminal acts on and doesn't show, but for a line break and a tab.
+_CONTROLS = {code: None for code in (*range(0x20), *range(0x7F, 0xA0)) if chr(code) not in "\n\t"}
+
+
+def without_controls(text: str) -> str:
+    """*text* so that a terminal can only show it. What a document says, a
+    model answers or a file is called could otherwise hide a line, move the
+    cursor or fill the clipboard."""
+    return text if text.isprintable() else text.translate(_CONTROLS)
 
 
 class ResilientConsole(Console):
@@ -51,6 +63,16 @@ class ResilientConsole(Console):
     one this best-effort fallback should turn into a silent, exit-0 loss of
     output (issue #357).
     """
+
+    def _render_buffer(self, buffer: Iterable[Segment]) -> str:
+        """The text that is printed only shows (:func:`without_controls`);
+        what this console itself has to tell the terminal is marked so."""
+        if self.is_terminal:
+            buffer = [
+                each if each.control else each._replace(text=without_controls(each.text))
+                for each in buffer
+            ]
+        return super()._render_buffer(buffer)
 
     def _check_buffer(self) -> None:
         if self.quiet:

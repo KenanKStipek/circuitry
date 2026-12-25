@@ -141,6 +141,7 @@ def document_capabilities(orch: Any) -> frozenset[str]:
         model_capabilities,
         prompt_capabilities,
         tool_capabilities,
+        written_params,
     )
 
     needed: set[str] = set()
@@ -154,7 +155,7 @@ def document_capabilities(orch: Any) -> frozenset[str]:
                 needed.update(
                     tool_capabilities(
                         effect["provider"],
-                        effect.get("params"),
+                        written_params(effect),
                         overlaid=effect.get("params_json") is not None,
                     )
                 )

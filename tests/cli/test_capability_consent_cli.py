@@ -261,6 +261,27 @@ def test_cof_run_resume_still_refuses_a_ref_child_without_repeated_consent(
     assert "cof trust" in resumed.stdout
 
 
+def test_cof_run_last_does_not_repeat_the_consent_for_one_run(tmp_path: Path) -> None:
+    """What the library's document does may have changed since."""
+    helper = _shell_orch(tmp_path / "lib" / "helper.yml")
+    orch = _write_yaml(
+        tmp_path / "root.yml",
+        {"effects": [{"type": "use", "name": "u", "ref": "helper"}]},
+    )
+    sources = [{"type": "folder", "name": "local", "path": str(helper.parent)}]
+    config = _config_file(tmp_path, library={"sources": sources})
+    allow = ["--allow-capabilities", "shell"]
+    assert runner.invoke(app, ["run", str(orch), "-c", str(config), *allow]).exit_code == 0
+
+    text = helper.read_text(encoding="utf-8")
+    helper.write_text(text.replace("hi", "something else"), encoding="utf-8")
+    again = runner.invoke(app, ["run", "--last"])
+    assert again.exit_code == 1
+    assert "nobody has consented to: shell" in " ".join(again.stdout.split())
+    allowed = runner.invoke(app, ["run", "--last", *allow])
+    assert allowed.exit_code == 0, allowed.output
+
+
 def test_cof_run_a_tool_only_document_by_path_is_unaffected(tmp_path: Path) -> None:
     """#275's owner check: no use: ref:, so nothing about this changes — with
     a gated provider (`shell`, not the untagged `uuid`), so a regression that

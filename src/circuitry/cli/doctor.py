@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import typer
-from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
@@ -15,6 +14,7 @@ if TYPE_CHECKING:
     from ..core.runtime_plugins import load_plugins
     from ..plugins.factory import PLUGIN_REGISTRY, build_plugin
     from ..preflight import call_check
+from ..output import ResilientConsole
 from .config import (
     GLOBAL_CONFIG_DIR,
     GLOBAL_CONFIG_PATH,
@@ -28,7 +28,7 @@ from .detect import detect_all
 from .effective_settings import resolve_effective_settings
 from .orchestration_loader import load_orchestration_file
 
-console = Console()
+console = ResilientConsole()
 
 
 def _load_extension_registries() -> None:

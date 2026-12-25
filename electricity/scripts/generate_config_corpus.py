@@ -284,6 +284,18 @@ def capabilities_cases() -> list[dict[str, Any]]:
             cases.append(capabilities_case(f"tool_{name}_params_{number}", tool(name, params=params)))
         cases.append(capabilities_case(f"tool_{name}_params_json", tool(name, params_json="{{input.j}}")))
         cases.append(capabilities_case(f"tool_{name}_params_json_null", tool(name, params_json=None)))
+    beside: list[dict[str, Any]] = [
+        {"model": "./m"},
+        {"model": "./m", "params": {"input": "x"}},
+        {"model": "./m", "params": {"model": "org/no-such-folder"}},
+        {"model": "./m", "params": {"model": None}},
+        {"model": "./m", "params": "{{input.p}}"},
+        {"model": "org/no-such-folder", "params": {"model": "./m"}},
+        {"model": 3},
+        {"model": ["./m"]},
+    ]
+    for number, rest in enumerate(beside):
+        cases.append(capabilities_case(f"tool_embed_beside_params_{number}", tool("embed", **rest)))
     cases.append(capabilities_case("tool_padded", tool("\x1cEnv_Vars\t")))
     cases.append(capabilities_case("tool_params_no_map", tool("csv", params="{{input.p}}")))
     refs = ("https://a/{{x}}", " http://a", "HTTPS://a", "a.png", "~/{{x}}", "{{x}}", " {{x}}/a", "h{{x}}://a", "", "  ", None, 3)

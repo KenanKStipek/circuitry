@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from circuitry.cli.allowlist import document_capabilities
 from circuitry.plugins.capabilities import (
     CAPABILITIES,
     ENV,
@@ -90,7 +91,23 @@ def test_what_reads_this_machine_needs_something() -> None:
 
 def test_what_downloads_a_model_needs_the_network() -> None:
     assert capabilities_of("embed") == capabilities_of("rerank") == {NETWORK}
-    assert capabilities_of("vector_search") == {FS_WRITE, NETWORK}
+    # A vector store can hold Python for chromadb to run as it opens it.
+    assert capabilities_of("vector_search") == {PYTHON_EVAL, FS_WRITE, NETWORK}
+
+
+@pytest.mark.parametrize("name", ["embed", "rerank"])
+def test_a_model_beside_the_params_counts_like_one_in_them(name: str) -> None:
+    folder, by_name = "./m", "org/model"
+    for effect, needs in (
+        ({"model": folder}, {NETWORK, PYTHON_EVAL}),
+        ({"model": folder, "params": {"input": "x"}}, {NETWORK, PYTHON_EVAL}),
+        ({"model": by_name, "params": {"model": folder}}, {NETWORK, PYTHON_EVAL}),
+        # The tool never sees the one beside them here.
+        ({"model": folder, "params": {"model": by_name}}, {NETWORK}),
+        ({"model": by_name, "params": "{{x}}"}, {NETWORK}),
+    ):
+        doc = {"effects": [{"type": "tool", "name": "t", "provider": name, **effect}]}
+        assert document_capabilities(doc) == needs, effect
 
 
 @pytest.mark.parametrize("name", ["embed", "rerank"])

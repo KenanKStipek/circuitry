@@ -564,6 +564,12 @@ fn quote_plus_str(s: &str, safe: &str) -> String {
     quote_plus_bytes(s.as_bytes(), safe)
 }
 
+/// `urllib.parse.quote(s, safe='')`: [`quote_plus_bytes`], with a space as
+/// `%20`. (A `+` of its own comes out as `%2B`.)
+pub fn quote(s: &str) -> String {
+    quote_plus_str(s, "").replace('+', "%20")
+}
+
 /// A `doseq=True` element's own wire text: `quote_via(elt, safe)` for
 /// `bytes` (quoted directly, never stringified -- `str(b"x")` would
 /// give the `b'x'` repr form instead), `quote_via(str(elt), safe, ...)`
@@ -888,6 +894,12 @@ mod urlencode_tests {
         dict.insert(Value::Str("y".to_string()), Value::from(2i64));
         let params = pairs(vec![("a", Value::Dict(dict))]);
         assert_eq!(urlencode(&params, true).unwrap(), "a=x&a=y");
+    }
+
+    #[test]
+    fn a_quoted_name_is_one_part_of_a_path() {
+        assert_eq!(quote("gpt-4.1_a~b"), "gpt-4.1_a~b");
+        assert_eq!(quote("../a?x= b+é"), "..%2Fa%3Fx%3D%20b%2B%C3%A9");
     }
 
     #[test]

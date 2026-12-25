@@ -21,6 +21,7 @@ import os
 import shutil
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 from ..curl_support import (
     curl_error_code,
@@ -311,10 +312,9 @@ def chat_completion(
         )
 
     # ``str.format(model=...)`` substitutes the placeholder when present
-    # (Azure deployments) and is a no-op otherwise. urllib.parse.quote
-    # would be safer in principle but the model names that flow here are
-    # already constrained by the orchestration schema name pattern.
-    path = cfg.chat_completions_path.format(model=model)
+    # (Azure deployments) and is a no-op otherwise. Quoted, so that a name
+    # with a ``../`` or a ``?`` in it can't lead to another address there.
+    path = cfg.chat_completions_path.format(model=quote(model, safe=""))
     url = f"{cfg.base_url.rstrip('/')}{path}"
 
     payload: dict[str, object] = {

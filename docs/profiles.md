@@ -21,7 +21,8 @@ project-level ones with the same name.
 
 A document from a library (`cof run-library`, a remote source) is somebody
 else's, so for one of those it is the other way round: your own
-`<cwd>/profiles/<name>.yml` wins. A profile that came with such a document
+`<cwd>/profiles/<name>.yml` wins, unless that folder is itself in the library.
+A profile that came with such a document
 still applies when you have none of that name, except its `out:` and
 `persistence:`, which are ignored with a warning: where a run is saved is for
 you to say. It is part of what you approve when such a document

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from dataclasses import dataclass
 
@@ -29,6 +30,9 @@ from ..curl_support import curl_error_code, curl_failure_message, run_curl
 from ..preflight import CheckResult
 from ._retry import AdapterCallError, classify_curl_exit
 from .base import GenerateOptions, GenerateResult, ignored_options_warning
+
+#: ``owner/name``: a part of the address asked, which mustn't lead elsewhere.
+_OWNER_AND_NAME = re.compile(r"(?!\.\.?/)[\w.:-]+/(?!\.\.?$)[\w.:-]+", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -50,7 +54,7 @@ class ReplicateAdapter:
         if not api_token:
             raise RuntimeError(f"replicate: {self.api_key_env} not set.")
         target_model = (model or self.default_model).strip()
-        if "/" not in target_model:
+        if not _OWNER_AND_NAME.fullmatch(target_model):
             raise ValueError(
                 f"replicate: model must be 'owner/name' (got {target_model!r})."
             )

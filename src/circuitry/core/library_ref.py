@@ -51,6 +51,21 @@ class ResolvedRef:
     sha: str | None = None
     cache_path: str | None = None
     ambiguous_sources: list[str] = field(default_factory=list)
+    #: Whether it is a link to a file that is in no library.
+    leads_out: bool = False
+
+    def is_outside(self, came_in: Path | None) -> bool:
+        """Whether a library's document that came in the folder *came_in*
+        gets at one of the user's files by this: a link to one that is in no
+        library, nor in that folder. ``None`` for the user's own document,
+        which may."""
+        from .prompt_files import path_is_inside
+
+        return (
+            came_in is not None
+            and self.leads_out
+            and not path_is_inside(self.path.resolve(), came_in)
+        )
 
     def as_pin(self) -> dict[str, Any]:
         """The state-shaped record written to ``runtime.library_refs``."""
@@ -113,6 +128,22 @@ def resolve_ref(
         sha=sha,
         cache_path=cache_path,
         ambiguous_sources=list(resolution.ambiguous_sources),
+        leads_out=_leads_out(registry, path),
+    )
+
+
+def _leads_out(registry: LibraryRegistry, path: Path) -> bool:
+    """Whether what a source has at *path* is a link to a file that is in none
+    of the libraries. (What a remote source fetched has no links.)"""
+    from ..cli.document_consent import is_bundled
+    from .prompt_files import path_is_inside
+
+    file = path.resolve()
+    roots = [getattr(source, "root", None) for source in registry.sources]
+    return not (
+        any(root is not None and path_is_inside(file, Path(root).resolve()) for root in roots)
+        or is_bundled(file)
+        or registry.is_cache_path(file)
     )
 
 
@@ -187,7 +218,7 @@ def check_use_refs(
             if found is None or str(found.path) in visited:
                 continue
             visited.add(str(found.path))
-            walk(load_orch(found.path), found.path.parent, found.came_in)
+            walk(load_orch(found.named), found.path.parent, found.came_in)
 
     walk(orch, *_start(root_path, came_in, registry=registry, runtime=runtime))
     return problems

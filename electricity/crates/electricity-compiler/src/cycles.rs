@@ -66,13 +66,13 @@ impl Search<'_> {
         self.parent_chain.push(identity.to_string());
         let cycle = collect_use_paths(document).iter().find_map(|value| {
             let found = follow_use(value, folder, came_in, self.runtime)?;
-            let identity = found.path.to_string_lossy().to_string();
+            let identity = found.file.path.to_string_lossy().to_string();
             let child = self
                 .cache
                 .entry(identity.clone())
-                .or_insert_with(|| load_child(&found.path))
+                .or_insert_with(|| load_child(&found.file.named))
                 .clone();
-            let (folder, came_in) = (found.path.parent(), found.came_in.as_deref());
+            let (folder, came_in) = (found.file.path.parent(), found.came_in.as_deref());
             self.visit(&child, &identity, folder, came_in)
         });
         self.parent_chain.pop();

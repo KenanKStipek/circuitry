@@ -146,6 +146,18 @@ pub fn interpret_outcome(
     })
 }
 
+/// `adapters/replicate.py::_OWNER_AND_NAME`: `owner/name`, a part of the
+/// address asked, which mustn't lead elsewhere.
+fn is_owner_and_name(model: &str) -> bool {
+    let word = |part: &str| {
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte);
+        !matches!(part, "" | "." | "..") && part.bytes().all(plain)
+    };
+    model
+        .split_once('/')
+        .is_some_and(|(owner, name)| word(owner) && word(name))
+}
+
 pub struct ReplicateAdapter {
     /// `replicate`, or an alias's own name (#656).
     pub name: String,
@@ -183,7 +195,7 @@ impl Adapter for ReplicateAdapter {
             model
         };
         let target_model = electricity_value::pycompat::py_strip(raw_model);
-        if !target_model.contains('/') {
+        if !is_owner_and_name(target_model) {
             return Err(AdapterError {
                 message: format!(
                     "replicate: model must be 'owner/name' (got {}).",
@@ -272,6 +284,30 @@ mod tests {
     fn env_guard() -> &'static Mutex<()> {
         static GUARD: OnceLock<Mutex<()>> = OnceLock::new();
         GUARD.get_or_init(|| Mutex::new(()))
+    }
+
+    #[test]
+    fn a_model_is_an_owner_and_a_name() {
+        for model in ["meta/meta-llama-3-70b-instruct", "a/b.c_d:e", "a/..b"] {
+            assert!(is_owner_and_name(model), "{model}");
+        }
+        for model in [
+            "just-a-name",
+            "../deployments/me/private",
+            "../predictions",
+            "me/..",
+            "./x",
+            "me/x?y",
+            "me/x#",
+            "me/x/y",
+            "me/%2e%2e",
+            "me/",
+            "/x",
+            "me/a b",
+            "",
+        ] {
+            assert!(!is_owner_and_name(model), "{model}");
+        }
     }
 
     #[test]

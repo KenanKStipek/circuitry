@@ -582,23 +582,35 @@ def run(req: RunRequest) -> RunResult:
                 "Allowlist enforcement failed: " + "; ".join(allowlist_errors)
             )
 
-        granted = enforce_consent(
-            orch=orch,
-            orchestration_path=req.orchestration_path,
-            gate_whole_document=gate_whole_document,
-            runtime=cfg.runtime,
-            store_path=trust_store_path(),
-            allow_capabilities=req.allow_capabilities,
-            prompt=req.capability_prompt,
-            file_cache=file_cache,
-        )
         # A path inside a library source's own cache directory names the
         # exact same fetched content a library-name run would resolve to
-        # (#340's capability-consent gate above already treats it that way);
+        # (#340's capability-consent gate below treats it that way too);
         # its runtime:/plugins: block must stay limited too, or the cache
         # path is a second door around #284's path-trust rule (#343).
         document_trust_document = effective_document_trust(
             req.trust_document, req.orchestration_path, library_registry
+        )
+        # The user's own document may name libraries of its own, and the run
+        # finds what it uses there.
+        document_runtime = orch.get("runtime")
+        consent_runtime = cfg.runtime
+        if (
+            not gate_whole_document
+            and (document_trust_document or cfg.trust_orchestration_runtime)
+            and isinstance(document_runtime, dict)
+            and "library" in document_runtime
+        ):
+            consent_runtime = _merge_runtime(cfg.runtime, {"library": document_runtime["library"]})
+
+        granted = enforce_consent(
+            orch=orch,
+            orchestration_path=req.orchestration_path,
+            gate_whole_document=gate_whole_document,
+            runtime=consent_runtime,
+            store_path=trust_store_path(),
+            allow_capabilities=req.allow_capabilities,
+            prompt=req.capability_prompt,
+            file_cache=file_cache,
         )
 
         if req.profile_name and req.profile_record is not None:
@@ -615,7 +627,8 @@ def run(req: RunRequest) -> RunResult:
                 name=req.profile_name,
                 orchestration_path=req.orchestration_path,
                 orch=orch,
-                own_document=not gate_whole_document,
+                came_in=came_in,
+                runtime=cfg.runtime,
                 file_cache=file_cache,
             )
             warnings.extend(
@@ -1743,7 +1756,7 @@ def _use_path_child_secrets(
 
     by_name: dict[str, list[str]] = {}
     for label, child_orch, parent_dir in iter_use_path_children(
-        orch, root_path=orchestration_path, runtime=runtime, file_cache=file_cache
+        orch, root_path=orchestration_path, file_cache=file_cache
     ):
         try:
             child_def = compile_orchestration(

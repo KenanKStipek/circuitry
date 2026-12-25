@@ -1080,11 +1080,11 @@ for the CLI walkthrough. Each provider's capability tag
 | Capability | Providers |
 |---|---|
 | `shell` | `shell`, `agent`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ripgrep`, `pytest`, `awk`, `sed`, `pandoc`, `mediainfo`, `imagemagick`, `exiftool`, `7z`, `ping`, `traceroute`, `linter`, `ocr`, `gpg`, `diff_patch`, `pdf_render`, `ffmpeg`, `service` |
-| `python_eval` | `python_eval`; `embed` and `rerank` with a model from a local folder, which can bring Python along |
+| `python_eval` | `python_eval`; `vector_search`, whose store can hold Python that chromadb runs as it opens it; `embed` and `rerank` with a model from a local folder, which can bring Python along |
 | `fs-write` | `agent`, `fs`, `tar`, `zip`, `gzip`, `vector_search`, `gdrive`, `screenshot` |
 | `fs-read` | `pdf_extract`; `csv`, `xml`, `html_extract` and `hash` with `from_path`; `s3` when it uploads a `path`; `comfyui` with a `reference_image`; `playwright` and `screenshot` on a `file://` page, and `rss` on anything but a web address |
 | `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `postgres`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service`, `embed`, `rerank`, `vector_search` |
-| `env` | `env_vars` |
+| `env` | `env_vars`; a model that is a server's address (below) |
 
 **What the yes covers.** The document and all that it uses, as it was: its
 prompt files, the files it names by `use: path:`, the library entries it names,
@@ -1121,13 +1121,15 @@ Some things need consent that are no tool effect:
   `tools`, `mcp_servers`, ...) needs `network`, and so does an address inside
   any of them: they can have the provider open it.
 - **A `model:` that is a server's address** (litellm takes
-  `oobabooga/https://…`) needs `network`: that server is sent the prompt.
+  `oobabooga/https://…`) needs `network` and `env`: that server is sent the
+  prompt, and your API key for the service too by some versions of litellm.
 - **A `use: path:` to a file outside the folder the document came in** needs
   `fs-read`. That folder is the tree a remote source fetched, or a
   `cof run-library` asset's own directory. An entry of a `folder` source is on
   your disk already: it may name any file in that source's folder, or in the
   project around it. A library document's own folder is also where it is looked
-  for first, ahead of the folder you run it from.
+  for first, ahead of the folder you run it from. A library entry that is a link
+  to a file in none of your libraries is such a file, too.
 - **What steps written at run time may use**, the `allow_tools` of a
   `reflector` or a `use: inline:`, is asked about up front with the rest.
 

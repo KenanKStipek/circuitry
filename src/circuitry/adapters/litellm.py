@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,6 +19,23 @@ def _litellm_error_code(exc: BaseException) -> str | None:
         if isinstance(value, str) and value:
             return value
     return None
+
+
+def _check_model_name(model: str) -> None:
+    """Refuse a name that has litellm send the user's key to an address in it.
+
+    For AWS, litellm makes the host it asks out of the name's fourth part
+    (``bedrock/arn:aws:bedrock:<region>:...``). Many versions take whatever is
+    there, and 1.115 still does for ``bedrock/agentcore/...``: ``example.com/x``
+    ends the host name after ``example.com``. A document names its models, and
+    somebody else may have written it.
+    """
+    region = model.split(":")[3:4]
+    if region and not re.fullmatch(r"[\w.-]*", region[0], re.ASCII):
+        raise ValueError(
+            f"litellm: {model!r} is no model's name: where AWS has a region, it has "
+            f"{region[0]!r}, which litellm would make an address of."
+        )
 
 
 @dataclass(frozen=True)
@@ -76,6 +94,7 @@ class LiteLLMAdapter:
             ) from e
 
         model = model or self.default_model
+        _check_model_name(model)
         timeout = timeout_seconds or self.timeout
 
         # Build kwargs

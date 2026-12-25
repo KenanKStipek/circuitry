@@ -18,14 +18,18 @@ Importing this module requires the ``tui`` extra — go through
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
+from rich.segment import Segment
 from textual.app import App
 from textual.binding import Binding, BindingType
+from textual.color import Color
+from textual.filter import LineFilter
 from textual.screen import Screen
 
+from ..output import without_controls
 from .help import HelpOverlay, binding_rows
 from .inspector import StateStore
 from .screens import VIEWS, CircuitryScreen, HomeScreen, ViewScreen, ViewSpec
@@ -34,6 +38,17 @@ __all__ = ["PLANNED_VIEWS", "VIEWS", "CircuitryApp"]
 
 #: Legacy view listing kept for callers that only need names and blurbs.
 PLANNED_VIEWS: tuple[tuple[str, str], ...] = tuple((spec.name, spec.blurb) for spec in VIEWS)
+
+
+class _OnlyText(LineFilter):
+    """Every line a widget draws, as text that a terminal only shows
+    (:func:`circuitry.output.without_controls`)."""
+
+    def apply(self, segments: list[Segment], background: Color) -> list[Segment]:
+        return [
+            each if each.control else each._replace(text=without_controls(each.text))
+            for each in segments
+        ]
 
 
 class CircuitryApp(App[None]):
@@ -64,12 +79,16 @@ class CircuitryApp(App[None]):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        self._only_text = _OnlyText()
         #: State published by whatever run is in flight, read by the Runs
         #: view. Owned by the app rather than a screen because a run
         #: outlives the screen it was launched from — views replace one
         #: another, and switching away must not stop the inspector
         #: following the run.
         self.run_states = StateStore()
+
+    def get_line_filters(self) -> Sequence[LineFilter]:
+        return [self._only_text, *super().get_line_filters()]
 
     CSS = """
     CircuitryScreen #body {

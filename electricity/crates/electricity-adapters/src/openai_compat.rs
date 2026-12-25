@@ -375,7 +375,10 @@ pub async fn chat_completion(
         });
     }
 
-    let path = cfg.chat_completions_path.replace("{model}", model);
+    // Quoted, so that a name with a `../` or a `?` in it can't lead to another
+    // address there.
+    let model_in_path = electricity_value::pycompat::quote(model);
+    let path = cfg.chat_completions_path.replace("{model}", &model_in_path);
     let url = format!("{}{path}", rstrip_base_url(&cfg.base_url)?);
 
     let mut payload = build_request(model, prompt, options);

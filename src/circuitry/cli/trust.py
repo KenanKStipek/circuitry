@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import Any
 
 import typer
-from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
+from ..output import ResilientConsole
 from .config import (
     DEFAULT_CONFIG_FILENAMES,
     ConfigError,
@@ -36,7 +36,7 @@ from .config_trust import (
     remove_trust,
 )
 
-console = Console()
+console = ResilientConsole()
 
 
 def _target_path(path: Path | None) -> Path:
@@ -113,7 +113,7 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
     if missing:
         console.print(
             f"[yellow]Not found from here:[/yellow] {escape(', '.join(missing))}. A run that finds "
-            "it asks again. If a config names its library, pass that with `--config`."
+            "it asks again. With `--config`, pass a config that names its library."
         )
     if not needed:
         console.print(

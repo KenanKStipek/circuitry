@@ -183,18 +183,19 @@ def _approve(
     folder = root.parent
     came_in = library_root(path, runtime=runtime)
     registry = build_registry(runtime)
-    # Until it is worked out: only a cycle can ask, which no run gets past.
-    known[root] = Approval("a cycle", "a cycle", {})
     files: dict[Path, str] = {}
     used: list[tuple[str, ...]] = []
 
     def visit(file: Path, orch: dict[str, Any], named: Path) -> None:
         label = relative_label(folder, file)
         files[file] = (
-            _BUNDLED
+            _bundled(file)
             if nested and is_bundled(file)
             else file_digest(named, orch, came_in=came_in, file_cache=file_cache)
         )
+        if file == root:
+            # Until it is worked out, for what leads back here.
+            known[root] = Approval(_digest_of("a cycle", files[root]), "", {})
         used.append(("file", label, files[file]))
         for value, found in uses(
             orch, folder=file.parent, came_in=came_in, registry=registry, runtime=runtime
@@ -203,11 +204,11 @@ def _approve(
                 continue
             if not found.is_entry:
                 if found.path not in files:
-                    visit(found.path, load_orch(found.path, file_cache=file_cache), found.path)
+                    visit(found.path, load_orch(found.named, file_cache=file_cache), found.named)
                 continue
             entry = known.get(found.path) or _approve(
-                found.path,
-                load_orch(found.path, file_cache=file_cache),
+                found.named,
+                load_orch(found.named, file_cache=file_cache),
                 runtime=runtime,
                 file_cache=file_cache,
                 known=known,
@@ -228,8 +229,13 @@ def _approve(
     return known[root]
 
 
-#: What a bundled entry counts as inside another document's approval.
-_BUNDLED = "bundled"
+def _bundled(file: Path) -> str:
+    """What a file of Circuitry's own library counts as inside another
+    document's approval: which one it is, not what this version has in it."""
+    from ..core.prompt_compose import relative_label
+    from .registry import _curation_dir
+
+    return f"bundled {relative_label(_curation_dir().resolve(), file)}"
 
 
 def is_bundled(path: Path) -> bool:
@@ -299,7 +305,8 @@ def file_digest(
 ) -> str:
     """One file of a library's document as consent sees it: its bytes, the
     text of each prompt file it names, and which file each ``use: path:`` in
-    it leads to. *came_in* is the folder the document came in.
+    it leads to. *path* is the name it is opened by, whose suffix says what
+    format it is read as; *came_in* the folder the document came in.
 
     By name, because a link can lead somewhere else tomorrow. A prompt file
     counts wherever it is, so that ``cof trust`` and a run get the same
@@ -383,8 +390,7 @@ def required_capabilities(
         orch, root_path=root_path, came_in=came_in, runtime=runtime, file_cache=file_cache
     ):
         required |= document_capabilities(child.orch)
-        # (A library entry is always inside its own.)
-        if child.path and child.came_in and not path_is_inside(child.path, child.came_in):
+        if child.outside:
             required.add(FS_READ)
     return frozenset(required)
 
@@ -393,7 +399,7 @@ def required_capabilities(
 class RefChildRequirement:
     """One library entry that the user's own document uses, and what it needs.
 
-    *label* and *digest* identify the child itself (its own resolved path and
+    *label* and *digest* identify the child itself (its own path and
     :attr:`Approval.digest`) — consent for it is recorded independently of
     whatever document pulled it in, so the same library entry used from two
     different parents is asked about once.
@@ -438,10 +444,11 @@ def ref_child_requirements(
     for child in iter_use_children(
         orch, root_path=root_path, runtime=runtime, into_entries=False, file_cache=file_cache
     ):
-        if not child.is_entry or child.path is None:
+        if not child.is_entry or child.named is None:
             continue
+        path = child.named
         try:
-            entry = load_orchestration_file(child.path, file_cache=file_cache)
+            entry = load_orchestration_file(path, file_cache=file_cache)
         except Exception:
             # Unreadable or malformed -- the run's own load of this same
             # child (`UseRuntime._load_child_orch`) reports it properly,
@@ -450,14 +457,14 @@ def ref_child_requirements(
             continue
         out.append(
             RefChildRequirement(
-                label=child.label,
-                path=child.path,
+                label=str(path),
+                path=path,
                 digest=approval_for(
-                    child.path, entry, runtime=runtime, file_cache=file_cache
+                    path, entry, runtime=runtime, file_cache=file_cache
                 ).digest,
                 required=required_capabilities(
                     entry,
-                    root_path=child.path,
+                    root_path=path,
                     runtime=runtime,
                     of_library=True,
                     file_cache=file_cache,

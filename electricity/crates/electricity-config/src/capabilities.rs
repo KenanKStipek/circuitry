@@ -73,7 +73,7 @@ const PLUGIN_CAPABILITIES: &[(&str, &[&str])] = &[
     ("tar", &[FS_WRITE]),
     ("zip", &[FS_WRITE]),
     ("gzip", &[FS_WRITE]),
-    ("vector_search", &[FS_WRITE, NETWORK]),
+    ("vector_search", &[PYTHON_EVAL, FS_WRITE, NETWORK]),
     ("comfyui", &[NETWORK]),
     ("http", &[NETWORK]),
     ("email_smtp", &[NETWORK]),
@@ -347,6 +347,21 @@ fn loads_a_folder(name: &str, params: &Dict, stage: Params) -> bool {
     model.starts_with('.') || path.is_absolute() || path.exists()
 }
 
+/// `plugins/capabilities.py::written_params`: what a `tool` effect gives its
+/// tool, as written: its `params`, and the `model` beside them where they have
+/// none.
+fn written_params(effect: &Dict) -> Dict {
+    let model = get(effect, "model").map(|model| (Value::from("model"), model.clone()));
+    let mut params: Dict = model.into_iter().collect();
+    params.extend(
+        get(effect, "params")
+            .and_then(Value::as_dict)
+            .cloned()
+            .unwrap_or_default(),
+    );
+    params
+}
+
 /// `plugins/capabilities.py::tool_capabilities`: what one use of tool
 /// *plugin_name* needs -- its tags, `fs-read` when its *params* have it read a
 /// local file, and `python_eval` when they have it load a model from a local
@@ -406,12 +421,13 @@ fn names_a_server(value: &Value) -> bool {
 
 /// `plugins/capabilities.py::model_capabilities`: what the models a document
 /// names need -- `network` for the address of a server, which some models of
-/// `cof`'s litellm adapter are and which is then sent the prompt.
-/// electricity has no litellm, and asks the same.
+/// `cof`'s litellm adapter are and which is then sent the prompt, and `env`,
+/// as litellm can send the user's key along. electricity has no litellm, and
+/// asks the same.
 pub(crate) fn model_capabilities(names: &[Option<&Value>]) -> BTreeSet<String> {
     let mut needed = BTreeSet::new();
     if names.iter().flatten().any(|name| names_a_server(name)) {
-        needed.insert(NETWORK.to_string());
+        needed.extend([NETWORK, ENV].map(String::from));
     }
     needed
 }
@@ -490,7 +506,7 @@ fn add_effect(effect: &Dict, needed: &mut BTreeSet<String>) {
                 let overlaid = get(effect, "params_json").is_some_and(|json| !json.is_none());
                 needed.extend(tool_capabilities(
                     provider,
-                    get(effect, "params").and_then(Value::as_dict),
+                    Some(&written_params(effect)),
                     if overlaid {
                         Params::Overlaid
                     } else {
@@ -754,6 +770,33 @@ mod tests {
             capabilities_of(" Shell "),
             BTreeSet::from([SHELL.to_string()])
         );
+    }
+
+    #[test]
+    fn a_model_beside_a_tools_params_counts_like_one_in_them() {
+        for (effect, needs) in [
+            (r#""model": "./m""#, vec![NETWORK, PYTHON_EVAL]),
+            (
+                r#""model": "./m", "params": {}"#,
+                vec![NETWORK, PYTHON_EVAL],
+            ),
+            (
+                r#""model": "a/b", "params": {"model": "./m"}"#,
+                vec![NETWORK, PYTHON_EVAL],
+            ),
+            // The tool never sees the one beside them here.
+            (
+                r#""model": "./m", "params": {"model": "a/b"}"#,
+                vec![NETWORK],
+            ),
+            (r#""model": "a/b", "params": "{{x}}""#, vec![NETWORK]),
+        ] {
+            let text =
+                format!(r#"{{"effects": [{{"type": "tool", "provider": "embed", {effect}}}]}}"#);
+            let document = electricity_json::loads(&text).unwrap();
+            let needs = needs.into_iter().map(String::from).collect();
+            assert_eq!(required_capabilities(&document), needs, "{effect}");
+        }
     }
 
     /// Python's `strip` takes `\x1c` to `\x1f` off too, and so does the

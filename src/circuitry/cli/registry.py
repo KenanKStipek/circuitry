@@ -154,7 +154,8 @@ def resolve_bundled(name: str) -> Path | None:
       1. Manifest lookup (preferred): match against entry `name` (slash-delimited
          like `utilities/critique`) or filename stem.
       2. Direct slash-delimited filesystem walk: `utilities/critique` →
-         `curation/utilities/critique.yml`.
+         `curation/utilities/critique.yml`, never out of that folder: a
+         document can name anything here.
     """
     bundled_dir = _curation_dir()
     if not bundled_dir.exists():
@@ -175,7 +176,7 @@ def resolve_bundled(name: str) -> Path | None:
         slashed = name.replace("-", "_")
         for suffix in (".yml", ".yaml"):
             candidate = bundled_dir / f"{slashed}{suffix}"
-            if candidate.exists():
+            if candidate.exists() and candidate.resolve().is_relative_to(bundled_dir.resolve()):
                 return candidate
 
     return None

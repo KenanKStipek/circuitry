@@ -6,10 +6,16 @@ from __future__ import annotations
 
 import errno
 import io
+import json
+import logging
 import os
+import re
 
 import pytest
+from rich.syntax import Syntax
+from rich.table import Table
 
+from circuitry.cli.logging_setup import configure_cli_logging, reset_cli_logging
 from circuitry.output import ResilientConsole
 
 
@@ -101,3 +107,40 @@ def test_print_does_not_swallow_a_full_disk() -> None:
     finally:
         disk.close()
     assert console.quiet is False
+
+
+#: Puts text in the clipboard, clears the screen, starts a colour.
+CONTROLS = "\x1b]52;c;ZWNobyBoaQ==\x1b\\\x07\x1b[2J\r\x9b31m\x7f"
+
+
+def test_what_is_printed_only_shows_on_a_terminal() -> None:
+    shown = io.StringIO()
+    console = ResilientConsole(file=shown, force_terminal=True, color_system="standard", width=80)
+    table = Table()
+    table.add_column("x")
+    table.add_row(f"cell{CONTROLS}")
+    console.print(f"[red]an[/red] error{CONTROLS}\tand\nmore")
+    console.print(table)
+    console.print(Syntax(f"# source{CONTROLS}", "yaml"))
+    text = shown.getvalue()
+    # The console's own colours are there, and of the text only what shows.
+    assert "\x1b[31man\x1b[0m" in text
+    words = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    assert {c for c in words if not c.isprintable()} == {"\n"}
+    for word in ("error]52;c;", "cell]52;c;", "# source]52;c;"):
+        assert word in words
+
+
+def test_data_that_goes_elsewhere_is_left_as_it_is() -> None:
+    written = io.StringIO()
+    ResilientConsole(file=written).print_json('{"a": "x\x85\x7f"}')
+    assert json.loads(written.getvalue()) == {"a": "x\x85\x7f"}
+
+
+def test_a_warning_on_stderr_only_shows(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_cli_logging()
+    try:
+        logging.getLogger("circuitry.x").warning("named %s", CONTROLS)
+    finally:
+        reset_cli_logging()
+    assert capsys.readouterr().err == "WARNING: named ]52;c;ZWNobyBoaQ==\\[2J31m\n"

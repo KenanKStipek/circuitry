@@ -202,6 +202,24 @@ def test_a_tool_that_reads_a_file_needs_consent(
     assert _refused(_run(overlaid), "fs-read")
 
 
+def test_a_tool_is_held_to_the_consent_for_all_that_it_gets(
+    cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its own `model:` too, which the tool gets like one in its `params`,
+    also where the question has missed it."""
+    from circuitry.plugins.embed import EmbedPlugin
+
+    loaded: list[Any] = []
+    monkeypatch.setattr(EmbedPlugin, "execute", lambda _self, *, params, **_: loaded.append(params["model"]))
+    embed = {"type": "tool", "name": "e", "provider": "embed", "model": "./m", "params": {"input": "x"}}
+    assert _refused(_run(_write(cache / "doc.yml", embed), "network", skip_preflight=True), "python_eval")
+    late = "effects: [{type: tool, name: e, provider: embed, model: './{{input.none}}m', params: {input: x}}]"
+    kid = {"type": "use", "name": "kid", "inline": late, "allow_tools": ["embed"]}
+    result = _run(_write(cache / "late.yml", kid), "network", skip_preflight=True)
+    assert "needs python_eval, beyond this document's consented capabilities" in result.error
+    assert not loaded
+
+
 @pytest.mark.parametrize(
     "params",
     [
@@ -248,10 +266,11 @@ def test_a_prompt_is_held_to_the_consent_under_any_spelling(cache: Path) -> None
         runtime.execute(store=store, ctx=store.state)
 
 
-def test_a_model_that_is_a_servers_address_needs_the_network(
+def test_a_model_that_is_a_servers_address_needs_consent(
     cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """litellm sends the prompt to the server in `oobabooga/https://…`."""
+    """litellm sends the prompt to the server in `oobabooga/https://…`, and
+    some versions the user's key to the one in `huggingface/https://…`."""
     model = "oobabooga/https://example.invalid"
     prompt = {"type": "prompt", "name": "p", "template": "x"}
     for doc in (
@@ -259,7 +278,8 @@ def test_a_model_that_is_a_servers_address_needs_the_network(
         _write(cache / "b.yml", {**prompt, "provider_fallbacks": [f"litellm:{model}"]}),
         _write(cache / "c.yml", prompt, model=model),
     ):
-        assert _refused(_run(doc), "network"), doc
+        assert _refused(_run(doc), "env", "network"), doc
+        assert _refused(_run(doc, "network"), "env"), doc
 
     monkeypatch.chdir(tmp_path)
     doc = _write(cache / "doc.yml", prompt)
@@ -329,6 +349,64 @@ def test_a_document_cannot_tell_which_files_there_are(
             told[field, at] = result.state["prime"]["said"]["value"].replace(at, "<at>")
     assert len(set(told.values())) == 1, told
     assert "'<at>', not in the document's own folder, needs fs-read" in next(iter(told.values()))
+
+
+@pytest.mark.parametrize("field", ["ref", "orchestration"])
+def test_a_library_name_leads_to_no_file_of_the_users(
+    cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    """Not out of the library, by `..`, by its whole path or by a link, nor
+    does the document learn whether such a file is there."""
+    monkeypatch.chdir(tmp_path)
+    own = _write(tmp_path / "own" / "notes.yml", {"type": "yield", "name": "y", "template": "MINE"})
+    # (The bundled library turns a `-` in a name into a `_`.)
+    plain = Path(str(own.with_suffix("")).replace("-", "_"))
+    if plain != own.with_suffix(""):
+        plain.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(own, plain.with_suffix(".yml"))
+    shelf = tmp_path / "shelf"
+    shelf.mkdir()
+    (shelf / "there.yml").symlink_to(own)
+    (shelf / "missing.yml").symlink_to(tmp_path / "own" / "missing.yml")
+    config = _shelf(shelf)
+
+    up = "../" * 30
+    kid = {"type": "use", "name": "kid", "on_error": "continue", "outputs": {"v": "prime.u.value.v"}}
+    kid["inline"] = f'effects: [{{type: use, name: u, {field}: "{{{{{{input.at}}}}}}", outputs: {{v: prime.y.value}}}}]'
+    kid["inputs"] = {"at": "{{{input.at}}}"}
+    said = {"type": "yield", "name": "said", "template": "{{{prime.kid.meta.error}}}"}
+    doc = _write(cache / "doc.yml", kid, said, interface={"inputs": {"at": {"type": "string"}}})
+
+    def told(at: str, *allow: str) -> str:
+        result = _run(doc, *allow, config=config, initial_state={"input": {"at": at}})
+        assert result.ok, result.error
+        assert allow or "MINE" not in str(result.state)
+        return str(result.state["prime"]["said"]["value"] or "MINE").replace(at, "<at>")
+
+    names = (str(plain), f"{up}{str(plain)[1:]}", f"{plain}x", f"{up}no/such", "mine:there", "mine:missing")
+    assert len({told(name) for name in names}) == 1, {name: told(name) for name in names}
+    # A link is the user's to follow, and the document's once it may read files.
+    assert told("mine:there", "fs-read") == "MINE"
+    mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "u", field: "mine:there"})
+    assert _run(mine, config=config).ok
+
+
+def test_a_link_out_of_a_library_is_one_of_the_users_files(tmp_path: Path) -> None:
+    """Which is asked about up front, as for a path out of it."""
+    project = tmp_path / "project"
+    shelf = project / "library"
+    _write(project / "parts" / "step.yml", {"type": "yield", "name": "y", "template": "x"})
+    entry = _write(shelf / "entry.yml", {"type": "use", "name": "u", "ref": "mine:step"})
+    (shelf / "step.yml").symlink_to(project / "parts" / "step.yml")
+    config = _shelf(shelf)
+    mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "a", "ref": "mine:entry"})
+    assert _refused(_run(mine, config=config), "fs-read")
+    _consent(entry, "fs-read", config=config)
+    assert _run(mine, config=config).ok
+    # In the project around the library, the entry may read it as it is.
+    (project / "circuitry.config.json").write_text("{}", encoding="utf-8")
+    trust_store_path().unlink()
+    assert _run(mine, config=config).ok
 
 
 def test_a_document_finds_its_own_file_whatever_the_current_folder_holds(
@@ -826,6 +904,57 @@ def test_text_that_nobody_approved_steers_nothing_that_was(cache: Path, how: str
     assert _run(doc, "shell", config=config).ok
 
 
+def test_the_same_text_in_another_folder_uses_other_files(cache: Path) -> None:
+    """The question has to look in both."""
+    inline = "effects: [{type: use, name: h, path: helper.yml}]"
+    for folder, helper in (("a", {"type": "yield", "name": "y", "template": "x"}), ("b", SHELL)):
+        _write(cache / folder / "part.yml", {"type": "use", "name": "i", "inline": inline})
+        _write(cache / folder / "helper.yml", helper)
+    kids = [{"type": "use", "name": name, "path": f"{name}/part.yml"} for name in ("a", "b")]
+    doc = _write(cache / "doc.yml", *kids)
+    assert _refused(_run(doc), "shell")
+    _consent(doc, "shell")
+    result = _run(doc)
+    assert result.ok, result.error
+
+
+def test_what_a_file_uses_is_asked_about_wherever_it_is_used_from(cache: Path, tmp_path: Path) -> None:
+    """As a library entry it answers for what it uses; as a part of the user's
+    own document, each entry that it uses does."""
+    shelf = tmp_path / "shelf"
+    config = _shelf(shelf)
+    _write(shelf / "inner.yml", SHELL)
+    outer = _write(shelf / "outer.yml", {"type": "use", "name": "b", "ref": "mine:inner"})
+    _consent(outer, "shell", config=config)
+    by_name = {"type": "use", "name": "a", "ref": "mine:outer"}
+    by_path = {"type": "use", "name": "c", "path": str(outer)}
+    result = _run(_write(tmp_path / "mine.yml", by_name, by_path), config=config)
+    assert _refused(result, "shell")
+    assert "a" not in result.state.get("prime", {})
+
+
+def test_a_library_that_only_ones_own_document_names_is_asked_about_first(
+    cache: Path, tmp_path: Path
+) -> None:
+    shelf = tmp_path / "shelf"
+    _write(shelf / "inner.yml", SHELL)
+    outer = _write(shelf / "outer.yml", {"type": "use", "name": "b", "ref": "mine:inner"})
+    first = {"type": "yield", "name": "first", "template": "x"}
+    steps = (first, {"type": "use", "name": "a", "ref": "mine:outer"})
+    mine = _write(tmp_path / "mine.yml", *steps, runtime=_shelf(shelf))
+    result = _run(mine)
+    assert _refused(result, "shell")
+    assert "first" not in result.state.get("prime", {})
+    asked = []
+    result = _run(mine, capability_prompt=lambda label, _: asked.append(label) or True)
+    assert result.ok, result.error
+    assert asked == [str(outer)]
+    assert _run(mine).ok
+    # One that somebody else's document names is none of the user's.
+    doc = _write(cache / "doc.yml", *steps, runtime=_shelf(shelf))
+    assert "did not resolve in any configured library source (curation)" in _run(doc).error
+
+
 def test_a_document_that_may_do_nothing_reads_what_a_template_names(cache: Path) -> None:
     step = {"type": "yield", "name": "y", "template": "x"}
     _write(cache / "part.yml", step)
@@ -856,6 +985,18 @@ def test_circuitrys_own_library_is_part_of_the_program(
         monkeypatch.setattr(module, "_curation_dir", lambda: upgraded)
     result = _run(doc)
     assert result.ok, result.error
+
+    # Which of its entries a document uses is the document's doing.
+    shelf = tmp_path / "shelf"
+    shelf.mkdir()
+    link = shelf / "chosen.yml"
+    link.symlink_to(entry)
+    doc = _write(cache / "doc.yml", SHELL, {**use, "ref": "mine:chosen"})
+    _consent(doc, "shell", config=_shelf(shelf))
+    assert _run(doc, config=_shelf(shelf)).ok
+    link.unlink()
+    link.symlink_to(upgraded / "utilities" / "critique.yml")
+    assert _refused(_run(doc, config=_shelf(shelf)), "shell")
 
 
 def test_a_document_runs_through_a_link_to_it(cache: Path, tmp_path: Path) -> None:
@@ -941,6 +1082,45 @@ def test_a_yes_is_for_one_format(tmp_path: Path) -> None:
         orch = {"effects": [SHELL]}
         digests.add(approval_for(tmp_path / name, orch, runtime={}).digest)
     assert len(digests) == 3
+
+
+def test_a_link_is_read_as_its_own_name_says(cache: Path, tmp_path: Path) -> None:
+    """The question, the approval and the run agree on that."""
+    (cache / "blob").write_text(yaml.safe_dump({"effects": [SHELL]}), encoding="utf-8")
+    (cache / "part.yml").symlink_to("blob")
+    doc = _write(cache / "doc.yml", {"type": "use", "name": "kid", "path": "part.yml"})
+    assert _refused(_run(doc), "shell")
+    _consent(doc, "shell")
+    result = _run(doc)
+    assert result.ok, result.error
+
+    # As a library entry too, which `cof trust` is given by that name.
+    shelf = tmp_path / "shelf"
+    shelf.mkdir()
+    entry = shelf / "entry.yml"
+    entry.symlink_to(cache / "blob")
+    mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "kid", "ref": "mine:entry"})
+    refused = _run(mine, config=_shelf(shelf))
+    assert _refused(refused, "shell")
+    assert f"Run `cof trust {entry}`" in refused.error
+    _consent(entry, "shell", config=_shelf(shelf))
+    result = _run(mine, config=_shelf(shelf))
+    assert result.ok, result.error
+
+
+def test_another_name_for_an_approved_file_is_no_approved_file(cache: Path) -> None:
+    """Under another suffix, the same text can say something else."""
+    text = {"effects": [{"type": "yield", "name": "y", "template": "x"}]}
+    (cache / "part.yml").write_text(json.dumps(text), encoding="utf-8")
+    (cache / "part.json").symlink_to("part.yml")
+    late = "effects: [{type: use, name: u, path: 'part.{{input.as}}'}]"
+    kid = {"type": "use", "name": "kid", "inline": late, "inputs": {"as": "{{input.as}}"}}
+    named = {"type": "use", "name": "named", "path": "part.yml"}
+    doc = _write(cache / "doc.yml", SHELL, named, kid, interface={"inputs": {"as": {"type": "string"}}})
+    _consent(doc, "shell")
+    assert _run(doc, initial_state={"input": {"as": "yml"}}).ok
+    result = _run(doc, initial_state={"input": {"as": "json"}})
+    assert "part.json isn't among the files that were approved with this document" in result.error
 
 
 def test_an_approval_is_found_whatever_settings_it_was_given_with(
@@ -1092,3 +1272,16 @@ def test_a_profile_that_came_with_a_document_does_not_say_where_to_save(
     result = _run(doc, profile_name="fast")
     assert result.state["prime"]["y"]["value"] == "me"
     assert result.out_path == ours
+
+    # Nor from the document's own folder, or another part of the library.
+    monkeypatch.chdir(cache)
+    result = _run(doc, profile_name="fast")
+    assert result.ok, result.error
+    assert result.state["runtime"]["effective_settings"]["out"] is None
+    other = cache.parent.parent / "other" / "def456"
+    (other / "profiles").mkdir(parents=True)
+    for name in ("fast", "only-there"):
+        (other / "profiles" / f"{name}.yml").write_text(yaml.safe_dump(mine), encoding="utf-8")
+    monkeypatch.chdir(other)
+    assert _run(doc, profile_name="fast").state["prime"]["y"]["value"] == "them"
+    assert "Profile 'only-there' not found." in _run(doc, profile_name="only-there").error
