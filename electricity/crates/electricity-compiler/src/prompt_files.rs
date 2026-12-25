@@ -681,7 +681,16 @@ fn universal_newlines(text: &str) -> String {
 /// approximation of the OS's own `ELOOP`, not a byte-for-byte port of
 /// CPython's error text for that case (see this module's "Known
 /// divergence").
-pub fn resolve_non_strict(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn resolve_non_strict(path: &Path) -> io::Result<PathBuf> {
+    match real_path(path)? {
+        (resolved, false) => Ok(resolved),
+        (_, true) => Err(io::Error::other("too many levels of symbolic links")),
+    }
+}
+
+/// `os.path.realpath`: [`resolve_non_strict`], but where links go in a circle,
+/// the path up to there and `true`.
+pub fn real_path(path: &Path) -> io::Result<(PathBuf, bool)> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -705,7 +714,8 @@ pub fn resolve_non_strict(path: &Path) -> io::Result<PathBuf> {
             Ok(meta) if meta.file_type().is_symlink() => {
                 link_count += 1;
                 if link_count > MAX_LINKS {
-                    return Err(io::Error::other("too many levels of symbolic links"));
+                    let rest: PathBuf = queue.iter().collect();
+                    return Ok((candidate.join(rest), true));
                 }
                 let target = std::fs::read_link(&candidate)?;
                 if target.is_absolute() {
@@ -721,7 +731,7 @@ pub fn resolve_non_strict(path: &Path) -> io::Result<PathBuf> {
             }
         }
     }
-    Ok(resolved)
+    Ok((resolved, false))
 }
 
 fn push_components(path: &Path, queue: &mut VecDeque<OsString>) {

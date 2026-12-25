@@ -22,7 +22,7 @@ from ..core.resume import _legacy_document_sha256
 from ..core.saved_state import dumps_saved_state
 from ..core.store import build_persistence_backend
 from ..core.yaml_load import load_yaml
-from ..output import ResilientConsole, print_text
+from ..output import ResilientConsole, print_text, without_controls
 
 # The wizard host (chat's transcript, verdict, and save logic) — `cof wizard`
 # drives the exact same functions `circuitry.tui.chat.ChatScreen` does, so the
@@ -217,7 +217,7 @@ _LAST_RUN_PATH = LAST_RUN_PATH
 
 
 def _print_header(title: str) -> None:
-    console.print(Panel.fit(title, border_style="cyan"))
+    console.print(Panel.fit(escape(title), border_style="cyan"))
 
 
 def _label_override_header_line(label: str) -> str | None:
@@ -2261,7 +2261,7 @@ def list_cmd(
             escape(entry.category),
         ]
         if show_source:
-            row.append(entry.source)
+            row.append(escape(str(entry.source)))
         row.append(backends_str)
         table.add_row(*row)
 
@@ -2319,7 +2319,7 @@ def _list_models(
     table = Table(show_header=True, header_style="bold cyan")
     table.add_column("Model", style="bold")
     for model_name in names:
-        table.add_row(model_name)
+        table.add_row(escape(str(model_name)))
     console.print(table)
     console.print()
     console.print(f"[dim]Run with:[/dim] cof run <name> --adapter {escape(str(name))} --model <model>")
@@ -2379,14 +2379,14 @@ def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
                     "green" if s == "enabled" or s == "compiled-in (default-open)"
                     else "red"
                 )
-                table.add_row(n, f"[{style}]{s}[/{style}]")
+                table.add_row(escape(str(n)), f"[{style}]{s}[/{style}]")
         console.print(table)
         console.print()
 
     render_section("Adapters", adapters_compiled, cfg.enabled_adapters)
     render_section("Tool plugins", tools_compiled, cfg.enabled_tools)
     render_section("Runtime plugins", runtime_compiled, cfg.enabled_plugins)
-    console.print(f"[dim]Environment: {cfg.environment}[/dim]")
+    console.print(f"[dim]Environment: {escape(str(cfg.environment))}[/dim]")
 
 
 def _detect_backends(cfg: CircuitryConfig) -> set[str]:
@@ -2501,14 +2501,14 @@ def _render_complexity_info(
         ("Splitting", "complexity.splitting", complexity.splitting.enabled),
     ):
         state = "[green]on[/green]" if enabled else "[dim]off[/dim]"
-        switch_table.add_row(label, state, sources.get(key, "default"))
+        switch_table.add_row(label, state, escape(sources.get(key, "default")))
     console.print(switch_table)
 
     if complexity.routing.bands:
         console.print()
         bands_source = sources.get("complexity.routing.bands", "default")
         band_table = Table(
-            title=f"Routing bands (source: {bands_source})",
+            title=f"Routing bands (source: {escape(bands_source)})",
             show_header=True,
             header_style="bold cyan",
         )
@@ -2518,7 +2518,9 @@ def _render_complexity_info(
         band_table.add_column("Model")
         for index, band in enumerate(complexity.routing.bands, start=1):
             upper = "[bold]— (catch-all)[/bold]" if band.is_catch_all else f"{band.max:g}"
-            band_table.add_row(str(index), band.name or "—", upper, band.model)
+            band_table.add_row(
+                str(index), escape(str(band.name or "—")), upper, escape(str(band.model))
+            )
         console.print(band_table)
 
     console.print()
@@ -2543,7 +2545,7 @@ def _render_complexity_info(
             complexity.decomposition.on_failure,
         ),
     ):
-        decomp_table.add_row(label, value, sources.get(key, "default"))
+        decomp_table.add_row(label, escape(value), escape(sources.get(key, "default")))
     console.print(decomp_table)
 
     console.print()
@@ -2587,7 +2589,7 @@ def _render_complexity_info(
             complexity.splitting.on_failure,
         ),
     ):
-        split_table.add_row(label, value, sources.get(key, "default"))
+        split_table.add_row(label, escape(value), escape(sources.get(key, "default")))
     console.print(split_table)
 
 
@@ -2736,7 +2738,7 @@ def eject_cmd(
 
     dest = out or eject_destination(entry)
     if dest.exists() and not typer.confirm(
-        f"{dest} already exists. Overwrite?", default=False
+        without_controls(f"{dest} already exists. Overwrite?"), default=False
     ):
         raise typer.Exit(code=0)
 
@@ -2865,12 +2867,8 @@ def inspect_cmd(
     table.add_column("Field")
     table.add_column("Value")
     for k, v in summary.items():
-        table.add_row(
-            str(k),
-            json.dumps(v, ensure_ascii=False)
-            if isinstance(v, (dict, list))
-            else str(v),
-        )
+        shown = json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
+        table.add_row(escape(str(k)), escape(shown))
     console.print(table)
 
 

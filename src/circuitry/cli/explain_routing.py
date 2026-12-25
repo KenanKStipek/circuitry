@@ -73,7 +73,7 @@ def explain_line(path: str, node: Any) -> str | None:
     band = complexity.get("band")
     if isinstance(band, dict) and (band.get("name") or band.get("model")):
         band_label = band.get("name") or band.get("model")
-        routing_bit = f"band {band_label}"
+        routing_bit = f"band {escape(str(band_label))}"
     else:
         # ``band`` is only ever written when
         # ``runtime.complexity.routing.enabled`` is true (see

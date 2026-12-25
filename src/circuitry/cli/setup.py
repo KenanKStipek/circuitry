@@ -54,7 +54,7 @@ def _print_detection(result: DetectionResult) -> None:
 
     for b in result.backends:
         status = "[green]available[/green]" if b.available else "[red]not found[/red]"
-        table.add_row(b.name, status, b.detail)
+        table.add_row(escape(b.name), status, escape(str(b.detail)))
 
     console.print(table)
 

@@ -27,7 +27,10 @@ import re
 import stat
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -2644,11 +2647,65 @@ def test_a_library_document_cannot_tell_which_files_there_are_by_an_error(
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_an_error_does_not_tell_a_library_document_where_its_users_model_is(
+def test_a_state_file_is_the_one_that_is_written(
     tmp_path: Path, electricity_binary: Path, engine: str
 ) -> None:
+    """In whatever letter case, on a disk that doesn't mind. Links that go in a
+    circle lead nowhere."""
+    folder = tmp_path / "Folder"
+    folder.mkdir()
+    (folder / "state.txt").write_text("x", encoding="utf-8")
+    (folder / "circle").symlink_to("circle")
+    lower = tmp_path / "folder"
+    asked = [(folder / "circle", folder, "'{}' cannot be read: Too many levels of symbolic links")]
+    if lower.exists():
+        asked.append((lower / "state.txt", lower, "systemone server not reachable at http://127.0.0.1:9"))
+        asked.append((folder / "state.txt", lower, "'{}' resolves outside params.within"))
+    config = {"runtime": {"plugins": {"systemone": {"base_url": "http://127.0.0.1:9"}}}}
+    for file, within, answer in asked:
+        params = {"model": "m", "state_file": str(file), "within": str(within)}
+        params["questions"] = {"q": {"type": "noul", "instructions": "x"}}
+        step = {"type": "tool", "name": "k", "provider": "systemone", "params": params, "on_error": "continue"}
+        text = json.dumps({"effects": [step]})
+        result, _ = _run_from_the_library(
+            tmp_path, engine, electricity_binary, text, folder="own", config=config
+        )
+        assert result.returncode == 0, result.stdout
+        state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+        assert answer.format(file) in state["prime"]["k"]["meta"]["error"]
+
+
+class _RepeatsThePath(BaseHTTPRequestHandler):
+    """Doesn't know an address, and says which."""
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        body = json.dumps({"error": f"Unexpected endpoint or method. (POST {self.path})"}).encode()
+        self.send_response(404)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args: Any) -> None:
+        pass
+
+
+@pytest.fixture
+def repeats_the_path() -> Iterator[int]:
+    """Its port."""
+    with ThreadingHTTPServer(("127.0.0.1", 0), _RepeatsThePath) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield server.server_port
+        server.shutdown()
+
+
+@pytest.mark.parametrize("answers", [False, True])
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_error_does_not_tell_a_library_document_where_its_users_model_is(
+    tmp_path: Path, electricity_binary: Path, engine: str, answers: bool, repeats_the_path: int
+) -> None:
     """Nor a server of theirs: that is one of their settings, and can hold a key."""
-    address = "http://127.0.0.1:9/K3Y"
+    address = f"http://127.0.0.1:{repeats_the_path if answers else 9}/K3Y"
     config = {
         "default_adapter": "openai",
         "default_model": "m",
@@ -2693,6 +2750,9 @@ def test_an_error_does_not_tell_a_library_document_where_its_users_model_is(
             )  # fmt: skip
             state = json.loads((case / "out.json").read_text(encoding="utf-8"))["prime"]["k"]
             told = json.dumps(state)
+            if answers and "systemone server" not in told and "url=" not in told:
+                assert "HTTP 404" in told  # All that this tool says of an answer.
+                continue
             assert ("K3Y" in told) is (folder == "own"), (step, told)
             assert ("***REDACTED***" in told) is (folder != "own"), (step, told)
 

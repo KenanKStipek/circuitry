@@ -460,6 +460,19 @@ def test_an_unknown_server_does_not_list_them_for_a_limited_document() -> None:
     )
 
 
+def test_a_command_that_is_not_there_is_not_named_for_a_limited_document() -> None:
+    pytest.importorskip("mcp")
+    runtime = {"plugins": {"mcp": {"servers": {"mine": {"command": "/nowhere/my-server"}}}}}
+    said = {}
+    for limited in (False, True):
+        plugin = build_plugin(plugin_name="mcp", runtime=runtime, limited=limited)
+        with pytest.raises(RuntimeError) as failed:
+            plugin.execute(params={"server": "mine", "tool": "t"}, timeout_seconds=10)
+        said[limited] = str(failed.value)
+    assert "/nowhere/my-server" in said[False]
+    assert said[True] == "MCP call on server 'mine' failed: its command can't be started"
+
+
 def test_unknown_server_with_empty_config() -> None:
     with pytest.raises(ValueError, match=r"\(none\)"):
         McpPlugin().execute(params={"server": "any", "tool": "t"})

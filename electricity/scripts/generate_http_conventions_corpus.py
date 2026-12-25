@@ -217,6 +217,28 @@ def _redaction_cases() -> list[dict[str, Any]]:
     return [{"url": url, "redacted": http_conventions.redact_request_url(url)} for url in urls]
 
 
+def _hide_cases() -> list[dict[str, Any]]:
+    """`hide_addresses`: what a text repeats of an address that somebody
+    isn't to know, in the text itself or known otherwise."""
+    gateway = ["https://acme-prod.gw.test:8443/K3YK3YK3Y1/v1/", "http://localhost", "ws://u:s3cret-pw@[fe80::5]/b"]
+    cases: list[tuple[str, list[str]]] = [
+        ("url=http://h:9/K3Y/v1/chat: Unexpected endpoint. (POST /K3Y/v1/chat), /k3y/V1/CHAT, /K3Y/v1/chats", []),
+        ("Unexpected endpoint (POST /K3YK3YK3Y1/v1/messages?x=1)", gateway),
+        ("invalid key k3yk3yk3y1 for ACME-PROD at acme-prod.gw.test. or x.acme-prod.gw.test, not acme", gateway),
+        ("no localhost here, my-localhost, localhost.; /v1 /v10 a/v1b and s3cret-pw xs3cret-pwx", gateway),
+        ("url=https://h/openai/deployments/gpt-4.1-mini/chat?api-version=2024-10-21&key=AIzaSyA1: gpt-4.1-mini AIzaSyA1 2024-10-21 deployments", []),
+        ("Connect call failed ('127.0.0.1', 9), ('::1', 9, 0, 0); 10.0.0.5:8000. from FE80::1%en0, [2001:db8::1]:80", []),
+        ("Your IP: 203.0.113.7. at 12:30:45, v1.2.3, 1.2.3.4.5, 01.2.3.4, 256.1.1.1, std::string, x::y, :: a::b ::ffff:1.2.3.4", []),
+        ("größe 1.2.3.4ö ö1.2.3.4 K3YK3YK3Y1ö", gateway),
+        ("nothing", ["http://", "://", "x", "http://?", "http://@/"]),
+        ("", gateway),
+    ]
+    return [
+        {"text": text, "known": known, "hidden": http_conventions.hide_addresses(text, known)}
+        for text, known in cases
+    ]
+
+
 def _scrub_cases() -> list[dict[str, Any]]:
     """`scrub_embedded_urls`: every `scheme://...` URL found anywhere
     inside a larger piece of text, redacted in place. `hide_addresses`:
@@ -445,6 +467,7 @@ def build_corpus() -> dict[str, Any]:
         "strict_port_cases": _strict_port_cases(),
         "redaction_cases": _redaction_cases(),
         "scrub_cases": _scrub_cases(),
+        "hide_cases": _hide_cases(),
         "proxy_redaction_cases": _proxy_redaction_cases(),
         "proxy_cases": _proxy_cases(),
         "retry_after_cases": _retry_after_cases(),

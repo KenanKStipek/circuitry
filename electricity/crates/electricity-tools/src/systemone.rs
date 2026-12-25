@@ -34,7 +34,7 @@ use async_trait::async_trait;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, IntValue, Value};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const ENDPOINT_PATH: &str = "/v1/systemone";
@@ -855,9 +855,13 @@ fn read_state_file(
         )));
     }
 
-    let within = Path::new(within_text)
-        .canonicalize()
-        .unwrap_or_else(|_| Path::new(within_text).to_path_buf());
+    // (All of them the same way: `canonicalize` would also give a name the
+    // letter case that it has on disk, but only where it is there.)
+    let real_path = |path: &str| {
+        electricity_compiler::prompt_files::real_path(Path::new(path))
+            .map_or_else(|_| PathBuf::from(path), |(real, _)| real)
+    };
+    let within = real_path(within_text);
     if limited {
         let Some(confine_to) = confine_to else {
             return Err(StateFailure::Error(value_error(
@@ -865,10 +869,7 @@ fn read_state_file(
                  params.state_file",
             )));
         };
-        let root = Path::new(confine_to)
-            .canonicalize()
-            .unwrap_or_else(|_| Path::new(confine_to).to_path_buf());
-        if within != root && !within.starts_with(&root) {
+        if !within.starts_with(real_path(confine_to)) {
             return Err(StateFailure::Error(value_error(format!(
                 "systemone: params.within: {OUTSIDE_PROJECT}"
             ))));
@@ -876,16 +877,13 @@ fn read_state_file(
     }
     // Where it leads comes first: what is elsewhere gets one answer, whether it
     // is there or not, or a document could tell which files the user has.
-    let resolved = electricity_compiler::prompt_files::resolve_non_strict(Path::new(path_text));
-    let resolved = resolved
-        .ok()
-        .filter(|resolved| resolved.starts_with(&within));
-    let Some(resolved) = resolved else {
+    let resolved = real_path(path_text);
+    if !resolved.starts_with(&within) {
         return Err(StateFailure::Error(value_error(format!(
             "systemone: params.state_file {} resolves outside params.within",
             Value::Str(path_text.to_string()).py_repr()
         ))));
-    };
+    }
     let metadata = match resolved.metadata() {
         Ok(m) => m,
         Err(err) => {

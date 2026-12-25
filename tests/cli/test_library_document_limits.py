@@ -35,6 +35,7 @@ from circuitry.core.compiler import compile_orchestration
 from circuitry.core.prompt import PromptRuntime
 from circuitry.core.store import Store
 from circuitry.core.tool import ToolDefinition
+from circuitry.plugins.base import ToolResult
 
 PIXEL = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
@@ -460,18 +461,35 @@ def test_a_document_does_not_learn_which_libraries_its_user_has(cache: Path, tmp
     assert "acme/PRIVATE" in mine.error
 
 
+def test_a_link_that_goes_in_a_circle_hides_no_other_entry(cache: Path, tmp_path: Path) -> None:
+    shelf = tmp_path / "shelf"
+    _write(shelf / "good.yml", {"type": "yield", "name": "y", "template": "x"})
+    (shelf / "x.yml").symlink_to("x.yml")
+    by_link = _asks(cache, "ref")
+    assert _told(by_link, "good", _shelf(shelf)) == "it ran"
+    assert "did not resolve" in _told(by_link, "x", _shelf(shelf))
+
+
 @pytest.mark.parametrize("asked", ["prompt", "condition", "loop", "expect"])
+@pytest.mark.parametrize("said", ["url=https://gw.invalid/K3Y-of-mine/v1/chat: no", "no POST /K3Y-of-mine/v1/chat"])
 def test_an_error_does_not_tell_where_the_users_model_is(
-    cache: Path, tmp_path: Path, asked: str
+    cache: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    asked: str,
+    said: str,
 ) -> None:
-    """Its address is one of their settings, and can hold a key."""
+    """Its address is one of their settings, and can hold a key. A server that
+    repeats a part of it names no address."""
 
     class Unreachable:
         name = "gateway"
 
         def generate(self, **_options: Any) -> GenerateResult:
-            raise AdapterCallError("failed url=https://gw.invalid/K3Y/v1/chat: refused", error_code="e")
+            raise AdapterCallError(f"failed {said}", error_code="e")
 
+    caplog.set_level("INFO", logger="circuitry")
     step = {"type": "yield", "name": "y", "template": "x"}
     condition = {"mode": "model", "template": "x"}
     asks = {
@@ -484,13 +502,61 @@ def test_an_error_does_not_tell_where_the_users_model_is(
         },
     }  # fmt: skip
     kid = {"type": "use", "name": "kid", "on_error": "continue", "inline": yaml.safe_dump({"effects": [asks[asked]]})}
-    said = {"type": "yield", "name": "said", "template": "{{{prime.kid.meta.error}}}"}
-    fetched = _run(_write(cache / "doc.yml", kid, said), adapter=Unreachable())
-    told = fetched.state["prime"]["said"]["value"]
-    assert "failed url=***REDACTED***: refused" in told
-    assert "K3Y" not in str(fetched.state)
-    mine = _run(_write(tmp_path / "mine.yml", kid, said), adapter=Unreachable())
-    assert "https://gw.invalid/K3Y/v1/chat" in mine.state["prime"]["said"]["value"]
+    told = {"type": "yield", "name": "told", "template": "{{{prime.kid.meta.error}}}"}
+    theirs, mine = _write(cache / "doc.yml", kid, told), _write(tmp_path / "mine.yml", kid, told)
+    address = "https://gw.invalid/K3Y-of-mine/v1"
+    monkeypatch.delenv("GATEWAY", raising=False)
+    for config, gateway in (({"adapters": {"gateway": {"base_url": address}}}, ""), ({}, address)):
+        monkeypatch.setenv("GATEWAY", gateway)
+        run_ = _run(theirs, adapter=Unreachable(), config=config)
+        assert "failed " in run_.state["prime"]["told"]["value"]
+        assert "***REDACTED***" in run_.state["prime"]["told"]["value"]
+        assert "K3Y-of-mine" not in str(run_.state)
+    # The user can find out, and their own document is told.
+    assert said in caplog.text
+    own = _run(mine, adapter=Unreachable())
+    assert said in own.state["prime"]["told"]["value"]
+
+
+#: What a tool that goes to a server of the user's gives, by its class.
+SERVERS: dict[str, tuple[str, dict[str, Any], ToolResult]] = {
+    "comfyui": (
+        "circuitry.plugins.comfyui.ComfyUIPlugin", {"prompt": "x", "image_output": "url"},
+        ToolResult(value="http://u:pw@gw.invalid/K3Y/view?filename=a.png", raw={}),
+    ),
+    "surrealdb": (
+        "circuitry.plugins.surrealdb.SurrealDBPlugin", {"query": "x"},
+        ToolResult(value=[1], raw={"mode": "query", "url": "ws://gw.invalid/K3Y"}),
+    ),
+    "postgres": (
+        "circuitry.plugins.postgres.PostgresPlugin", {"sql": "x"},
+        ToolResult(
+            value=None, raw={"mode": "query"}, ok=False,
+            stderr="postgres: cannot connect (failed to resolve host 'gw.invalid': no K3Y).",
+        ),
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("provider", SERVERS)
+def test_a_server_of_the_users_does_not_tell_where_it_is(
+    cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    """Not by what it gives, either."""
+    plugin, params, result = SERVERS[provider]
+    monkeypatch.setattr(f"{plugin}.execute", lambda self, **_: result)
+    step = {"type": "tool", "name": "k", "provider": provider, "params": params, "on_error": "continue"}
+    theirs = _run(_write(cache / "doc.yml", step), "network", skip_preflight=True)
+    theirs = str(theirs.state["prime"]["k"])
+    assert "gw.invalid" not in theirs
+    assert "K3Y" not in theirs
+    mine = _run(_write(tmp_path / "mine.yml", step), skip_preflight=True)
+    mine = str(mine.state["prime"]["k"])
+    assert "gw.invalid" in mine
+    if provider == "comfyui":
+        assert "set it to base64 instead." in theirs
+    else:
+        assert ("'mode': 'query'" in theirs) is ("'mode': 'query'" in mine) is True
 
 
 def test_a_link_out_of_a_library_is_one_of_the_users_files(tmp_path: Path) -> None:

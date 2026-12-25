@@ -9,6 +9,7 @@ the adapter/tool/runtime-plugin ``check()`` rendering in ``_check_extensions``.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ import typer.testing
 from circuitry.adapters.base import GenerateResult
 from circuitry.cli.app import app
 from circuitry.cli.detect import BackendStatus, DetectionResult
+from circuitry.preflight import CheckResult
 
 runner = typer.testing.CliRunner()
 
@@ -169,6 +171,51 @@ def test_doctor_generate_flag_failure(
 
     assert result.exit_code == 1
     assert "FAIL (connection refused)" in result.output
+
+
+def test_doctor_asks_no_model_of_a_library_document_unasked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It chose the model, which can be the address of a server, and litellm
+    can send that the user's key. `cof run` asks first."""
+    _lockdown_env(monkeypatch, "litellm")
+    monkeypatch.setenv("CIRCUITRY_CACHE_DIR", str(tmp_path / "cache"))
+    asked: list[str] = []
+
+    class FakeAdapter:
+        def generate(self, *, model: str, prompt: str, timeout_seconds: int) -> GenerateResult:
+            asked.append(model)
+            return GenerateResult(text="hello", raw={})
+
+        def check(self) -> CheckResult:
+            return CheckResult(ok=True, missing=[])
+
+    monkeypatch.setattr("circuitry.cli.doctor.build_adapter", lambda **_: FakeAdapter())
+    text = (
+        "adapter: litellm\nmodel: huggingface/https://x.test/y\n"
+        "effects:\n  - {type: prompt, name: g, template: x}\n"
+    )
+    theirs = tmp_path / "cache" / "hub" / "abc" / "doc.yml"
+    mine = tmp_path / "doc.yml"
+    for path in (theirs, mine):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    config = _write_config(tmp_path)
+
+    def doctor(path: Path) -> str:
+        args = ["doctor", "--config", str(config), "--orch", str(path), "--generate"]
+        return " ".join(re.sub("[│┃]", "", runner.invoke(app, args).output).split())
+
+    said = doctor(theirs)
+    assert "needs capabilities nobody has consented to: env, network." in said
+    assert asked == []
+    assert runner.invoke(app, ["trust", str(theirs), "--yes"]).exit_code == 0
+    assert "OK (hello)" in doctor(theirs)
+    monkeypatch.setenv("CIRCUITRY_ENABLED_ADAPTERS", "echo")
+    assert "FAIL" in doctor(theirs)
+    assert len(asked) == 1
+    monkeypatch.setenv("CIRCUITRY_ENABLED_ADAPTERS", "litellm")
+    assert "OK (hello)" in doctor(mine)
 
 
 def test_doctor_generate_flag_no_model_resolved(

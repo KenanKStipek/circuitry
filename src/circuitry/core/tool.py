@@ -21,10 +21,13 @@ from ..adapters._retry import (
     next_backoff_delay_ms,
     status_is_retryable,
 )
-from ..capability_gate import LIBRARY_ROOT_KEY, without_the_users_addresses
+from ..capability_gate import (
+    LIBRARY_ROOT_KEY,
+    as_the_document_reads_it,
+    without_the_users_addresses,
+)
 from ..cli.redaction import redact
 from ..generated_doc import dispatch_errors
-from ..http_conventions import hide_addresses
 from ..output import console as _console
 from ..output import live_region as _live_region
 from ..plugins._subprocess import GenericSubprocessTool, ParseFailure, ProcessExitError
@@ -33,6 +36,7 @@ from ..plugins.base import ToolResult
 from ..plugins.cel import CelPlugin
 from ..plugins.ffmpeg import FfmpegPlugin
 from ..plugins.http import HttpPlugin
+from ..plugins.postgres import CANNOT_CONNECT
 from ..plugins.shell import ShellPlugin
 from ..secrets import (
     SecretError,
@@ -140,6 +144,24 @@ def _capped_raw(raw: dict[str, Any]) -> dict[str, Any]:
 
 #: Tools that go to a server which the user's settings name.
 _USERS_SERVERS = frozenset({"comfyui", "mcp", "postgres", "surrealdb", "systemone"})
+
+
+def _without_its_address(
+    defn: ToolDefinition, result: ToolResult, runtime_config: dict[str, Any]
+) -> ToolResult:
+    """*result*, as the enclosing document may read it, of a tool that goes to
+    a server of the user's."""
+    if LIBRARY_ROOT_KEY not in runtime_config:
+        return result
+    provider, raw, stderr = defn.provider.strip().lower(), result.raw, result.stderr
+    if stderr:
+        # psycopg names the host and the login, without a `://`.
+        no_connection = provider == "postgres" and stderr.startswith(CANNOT_CONNECT)
+        instead = f"{CANNOT_CONNECT}." if no_connection else None
+        stderr = as_the_document_reads_it(stderr, runtime_config, instead=instead)
+    if provider == "surrealdb":
+        raw = {key: value for key, value in raw.items() if key != "url"}
+    return dataclasses.replace(result, raw=raw, stderr=stderr)
 
 
 def _scrub_result(result: ToolResult, secrets: SecretValues) -> ToolResult:
@@ -1045,7 +1067,9 @@ class ToolRuntime:
                 if self.defn.limited and self.defn.provider.strip().lower() == "comfyui":
                     from ..plugins.comfyui import reject_limited_image_output
 
-                    reject_limited_image_output(params)
+                    reject_limited_image_output(
+                        params, of_library=LIBRARY_ROOT_KEY in self.runtime_config
+                    )
                 if self.defn.limited and self.defn.provider.strip().lower() == "s3":
                     from ..plugins.s3_tool import reject_limited_get_path
 
@@ -1278,8 +1302,8 @@ class ToolRuntime:
                             )
                 if dispatch_secrets:
                     result = _scrub_result(result, dispatch_secrets)
-                if users_server and LIBRARY_ROOT_KEY in self.runtime_config:
-                    result = dataclasses.replace(result, stderr=hide_addresses(result.stderr))
+                if users_server:
+                    result = _without_its_address(self.defn, result, self.runtime_config)
 
             except Exception as e:
                 failure = e

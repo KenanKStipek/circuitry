@@ -254,7 +254,8 @@ class FolderSource:
         for suffix in FOLDER_SUFFIXES:
             found.extend(self.path.rglob(f"*{suffix}"))
         return sorted(
-            (p for p in found if not (self._hides and self._hides(p)) and os.path.isfile(p)),
+            # (In this order: a link that goes in a circle leads nowhere.)
+            (p for p in found if os.path.isfile(p) and not (self._hides and self._hides(p))),
             key=lambda p: p.relative_to(self.path).as_posix(),
         )
 

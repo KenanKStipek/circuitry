@@ -18,11 +18,15 @@ document stays unrestricted, matching the rest of #275's scope).
 
 from __future__ import annotations
 
+import logging
+import os
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
-from .http_conventions import hide_addresses
+from .http_conventions import addresses_in, hide_addresses
+
+logger = logging.getLogger(__name__)
 
 #: ``runtime_config`` key holding the run's capability ceiling: a list of
 #: capability names, or absent entirely when no ceiling applies. Mirrors
@@ -127,18 +131,33 @@ def require_within_ceiling(
         )
 
 
+def as_the_document_reads_it(
+    said: str, runtime_config: Mapping[str, Any] | None, *, instead: str | None = None
+) -> str:
+    """What the enclosing document reads (``meta.error``) of what the user's
+    model provider said, or another server of theirs. To a library's document
+    it doesn't say where that is: that is one of the user's settings, and can
+    hold a key. *instead* is what it reads where the text is all about that.
+    (The user finds all of it in the log, with ``--verbose``.)"""
+    config = runtime_config or {}
+    if LIBRARY_ROOT_KEY not in config:
+        return said
+    settings = [config.get("adapters"), config.get("plugins"), dict(os.environ)]
+    shown = instead or hide_addresses(said, addresses_in(settings))
+    if shown != said:
+        logger.info("In full, which a library document isn't told: %s", said)
+    return shown
+
+
 @contextmanager
 def without_the_users_addresses(runtime_config: Mapping[str, Any] | None) -> Iterator[None]:
-    """For a call to the user's model provider or to another server of
-    theirs. Its error is for the enclosing document to read (``meta.error``),
-    and to a library's it doesn't say where that server is: that is one of the
-    user's settings, and can hold a key."""
+    """For a call to the user's model provider or to another server of theirs:
+    its error as :func:`as_the_document_reads_it`."""
     try:
         yield
     except Exception as exc:
-        said = str(exc)
-        shown = hide_addresses(said) if LIBRARY_ROOT_KEY in (runtime_config or {}) else said
-        if shown != said:
+        shown = as_the_document_reads_it(str(exc), runtime_config)
+        if shown != str(exc):
             exc.args = (shown,)
             if str(exc) != shown:
                 raise RuntimeError(shown) from None

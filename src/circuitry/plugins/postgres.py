@@ -68,6 +68,9 @@ DEFAULT_SSLMODE = "require"
 MODES = ("query", "execute", "transaction")
 INSECURE_SSLMODES = frozenset({"disable", "allow", "prefer"})
 
+#: How an error of this tool starts when it isn't about the SQL.
+CANNOT_CONNECT = "postgres: cannot connect"
+
 
 def _load_driver() -> Any:
     try:
@@ -329,7 +332,7 @@ class PostgresPlugin:
                 value=None,
                 raw={"mode": mode, "sqlstate": getattr(exc, "sqlstate", None), "retryable": True},
                 stdout=None,
-                stderr=f"postgres: cannot connect ({_scrub_exc(exc)}).",
+                stderr=f"{CANNOT_CONNECT} ({_scrub_exc(exc)}).",
                 exit_code=None,
                 ok=False,
             )

@@ -215,6 +215,41 @@ def test_a_name_with_brackets_in_it_is_shown_as_it_is(command: str, tmp_path: Pa
         assert "[/tmp/out]" in re.sub(r"\x1b\[[0-9;]*m", "", result.output)
 
 
+@pytest.mark.parametrize("command", ["inspect", "score", "doctor", "run", "info"])
+def test_what_a_document_calls_things_is_shown_as_it_is(command: str, tmp_path: Path) -> None:
+    """Brackets in it are no markup, which `[/x]` would end the command with."""
+    bands = [{"name": "[/band]", "max": 1, "model": "m[/one]"}, {"name": "[/rest]", "model": "m[/two]"}]
+    routing = {"enabled": True, "bands": bands}
+    complexity = {"scoring": {"enabled": True}, "routing": routing}
+    document = {
+        "model": "m[/y]",
+        "adapter": "ollama",
+        "runtime": {"complexity": complexity},
+        "effects": [{"type": "prompt", "name": "p", "template": "x"}],
+    }
+    folder = tmp_path / "shelf"
+    folder.mkdir()
+    orch = folder / "orch.yml"
+    orch.write_text(yaml.dump(document), encoding="utf-8")
+    entry = {"name": "[/entry]", "file": "orch.yml", "description": "d"}
+    (folder / "manifest.json").write_text(json.dumps({"entries": [entry]}), encoding="utf-8")
+    sources = [{"type": "folder", "name": "[/shelf]", "path": str(folder)}]
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"runtime": {"library": {"sources": sources}}}), encoding="utf-8")
+    args = {
+        "inspect": [str(orch)],
+        "score": [str(orch)],
+        "doctor": ["--orch", str(orch), "--config", str(config)],
+        "run": [str(orch), "--explain-routing", "--dry-run", "--skip-preflight"],
+        "info": ["[/entry]", "--config", str(config)],
+    }
+    result = runner.invoke(app, [command, *args[command]])
+    assert result.exception is None or isinstance(result.exception, SystemExit), result.exception
+    shown = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    wanted = {"score": "[/rest]", "info": "[/entry]"}.get(command, "m[/")
+    assert wanted in shown, shown
+
+
 def test_the_last_value_only_shows_on_the_terminal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

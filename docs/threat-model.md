@@ -560,10 +560,13 @@ first, so that one of the same name where the user happens to be is never taken
 for it, and what isn't there gets one answer, whether the user has such a file
 or not. An error that the document can read (`meta.error`) names none of the
 user's libraries or MCP servers, and leaves out where their model provider or
-another server from their settings is: that address can hold a key
-(`capability_gate.without_the_users_addresses`). What the user approved for a
-library entry on its own doesn't count for a document that uses it, or that one
-could run it with inputs of its own.
+another server from their settings is, and what a server's answer repeats of
+that: the address can hold a key (`capability_gate.as_the_document_reads_it`;
+the user finds the whole text with cof's `--verbose`). A `comfyui` image's `url`
+is such an address, so a library document can't ask for it. What the user
+approved for a library entry on its own doesn't count for a document that uses
+it, or that one could run it with inputs of its own. `cof doctor --orch <path>
+--generate`, which has the document's model say hello, needs the same consent.
 Implementation:
 [`src/circuitry/cli/document_consent.py`](../src/circuitry/cli/document_consent.py),
 [`src/circuitry/capability_gate.py`](../src/circuitry/capability_gate.py),

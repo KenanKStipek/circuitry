@@ -128,11 +128,18 @@ def static_param_errors(params: dict[str, Any], *, trusted: bool) -> list[str]:
     return errors
 
 
-def reject_limited_image_output(params: dict[str, Any]) -> None:
+def reject_limited_image_output(params: dict[str, Any], *, of_library: bool = False) -> None:
     """A limited document's ``comfyui`` effect never saves an image
     locally, whatever the fully rendered ``image_output``/``image_dir``
     (``params_json``, or a profile that switched the provider to
-    ``comfyui``); checked at dispatch."""
+    ``comfyui``); checked at dispatch. A library's (*of_library*) doesn't get
+    an image's URL either: that is where the user's ComfyUI is, and can hold a
+    login or a key."""
+    if of_library and params.get("image_output") == "url":
+        raise ValueError(
+            "ComfyUIPlugin: params['image_output']: a library document isn't told where "
+            "your ComfyUI is, as 'url' would; set it to base64 instead."
+        )
     if "image_dir" in params:
         raise ValueError(f"ComfyUIPlugin: params['image_dir']: {_LIMITED_IMAGE_OUTPUT}.")
     if _image_output_writes_locally(params.get("image_output")):

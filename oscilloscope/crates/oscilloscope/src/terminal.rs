@@ -224,12 +224,16 @@ impl<W: Write> FullScreenTerminal<W> {
     }
 
     /// Puts `text` on the clipboard of the terminal osi runs in, over
-    /// SSH as well (OSC 52); a terminal without that ignores it.
+    /// SSH as well (OSC 52); a terminal without that ignores it. It goes
+    /// there as one line without control characters: a document can call
+    /// an input anything, and a shell runs a line that is pasted into it.
     pub fn copy(&mut self, text: &str) -> io::Result<()> {
+        let mut line = oscilloscope_core::format::without_controls(text);
+        line.retain(|c| !c.is_control());
         write!(
             self.pending.borrow_mut(),
             "\x1b]52;c;{}\x07",
-            base64(text.as_bytes())
+            base64(line.as_bytes())
         )?;
         self.hand_off()
     }
@@ -452,9 +456,13 @@ mod tests {
             FullScreenTerminal::with_sink_and_fixed_size(CountingWriter::default(), 80, 24)
                 .unwrap();
         term.copy("{{input.brief}}").unwrap();
+        term.copy("{{input.\nbri\te\u{202e}f\u{1b}\r\n}}").unwrap();
         assert_eq!(
             term.sink().writes,
-            [b"\x1b]52;c;e3tpbnB1dC5icmllZn19\x07".to_vec()]
+            [
+                b"\x1b]52;c;e3tpbnB1dC5icmllZn19\x07".to_vec(),
+                b"\x1b]52;c;e3tpbnB1dC5icmllZn19\x07".to_vec()
+            ]
         );
         assert_eq!(base64(b"a"), "YQ==");
         assert_eq!(base64(b"ab"), "YWI=");

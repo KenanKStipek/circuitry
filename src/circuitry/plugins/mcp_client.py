@@ -259,9 +259,11 @@ class McpPlugin:
             # The MCP SDK's own transport exception text (an http/sse
             # connection failure, say) may echo the server's configured
             # URL back, userinfo included (issue #819).
+            why = http_conventions.scrub_embedded_urls(str(exc))
+            if self.limited and isinstance(exc, (FileNotFoundError, PermissionError)):
+                why = "its command can't be started"  # (The error names the command.)
             raise RuntimeError(
-                f"MCP {operation} on server {server_name!r} failed: "
-                f"{http_conventions.scrub_embedded_urls(str(exc))}"
+                f"MCP {operation} on server {server_name!r} failed: {why}"
             ) from exc
 
         if outcome["kind"] == "list":

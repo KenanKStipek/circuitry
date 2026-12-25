@@ -677,9 +677,12 @@ def _relative_to(root: str, item_path: str) -> str:
 
 
 def _safe_relative_name(rel: str, *, original: str | None = None) -> str:
-    """Normalise a cache-relative path, refusing anything that could escape."""
+    """Normalise a cache-relative path, refusing anything that could escape:
+    a file in a repository can be called ``..\\x.yml`` or ``C:x.yml``, and
+    Windows takes those for more than a name."""
     parts = [p for p in rel.lstrip("/").split("/") if p not in ("", ".")]
-    if not parts or any(p == ".." for p in parts):
+    escapes = os.name == "nt" and any("\\" in p or ":" in p for p in parts)
+    if not parts or escapes or any(p == ".." for p in parts):
         raise LibraryFetchError(
             f"Refusing to cache unsafe repository path: {(original or rel)!r}"
         )

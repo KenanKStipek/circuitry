@@ -83,7 +83,21 @@ fn scrub_cases_match_cof() {
         let expected = case["scrubbed"].as_str().unwrap();
         assert_eq!(scrub_embedded_urls(text), expected, "case: {case:?}");
         let expected = case["hidden"].as_str().unwrap();
-        assert_eq!(hide_addresses(text), expected, "case: {case:?}");
+        assert_eq!(hide_addresses(text, &[]), expected, "case: {case:?}");
+    }
+}
+
+#[test]
+fn hide_cases_match_cof() {
+    let corpus = load_corpus();
+    for case in corpus["hide_cases"].as_array().unwrap() {
+        let known = case["known"].as_array().unwrap();
+        let known: Vec<String> = known
+            .iter()
+            .map(|address| address.as_str().unwrap().to_string())
+            .collect();
+        let hidden = hide_addresses(case["text"].as_str().unwrap(), &known);
+        assert_eq!(hidden, case["hidden"].as_str().unwrap(), "case: {case:?}");
     }
 }
 

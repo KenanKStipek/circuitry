@@ -30,6 +30,7 @@ the real process environment, since every caller they have wants that.
 from __future__ import annotations
 
 import base64
+import contextlib
 import ipaddress
 import os
 import re
@@ -37,7 +38,7 @@ import string
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -347,26 +348,37 @@ def scrub_embedded_urls(text: str) -> str:
     return _EMBEDDED_URL_RE.sub(lambda m: redact_request_url(m.group(0)), text)
 
 
-def hide_addresses(value: Any) -> Any:
-    """*value* with every ``scheme://...`` address in its text replaced, and
-    its host wherever else the text names it, for somebody who isn't to know
-    where that is: what :func:`redact_request_url` leaves of one can still hold
-    a key, in its path."""
+def addresses_in(value: Any) -> Iterator[str]:
+    """Every ``scheme://...`` address in the text of *value*."""
     if isinstance(value, str):
-        hosts = dict.fromkeys(map(_host_of, _EMBEDDED_URL_RE.findall(value)))
-        text = _EMBEDDED_URL_RE.sub(_hide_address, value)
-        for host in filter(None, hosts):
-            word = rf"(?<![\w.-]){re.escape(host)}(?![\w-]|\.\w)"
-            text = re.sub(word, _HIDDEN, text, flags=re.ASCII | re.IGNORECASE)
-        return text
-    if isinstance(value, Mapping):
-        return {key: hide_addresses(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [hide_addresses(item) for item in value]
-    return value
+        yield from _EMBEDDED_URL_RE.findall(value)
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            yield from addresses_in(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from addresses_in(item)
+
+
+def hide_addresses(text: str, known: Iterable[str] = ()) -> str:
+    """*text* with every address in it replaced, for somebody who isn't to know
+    where that is: what :func:`redact_request_url` leaves of one can still hold
+    a key, in its path. That goes for each ``scheme://...``, each IP, and what
+    the text repeats of one of the first or of the *known* ones, as a server's
+    answer does: its host, its path, or a part of it that could be a key."""
+    repeats = {each for address in (*addresses_in(text), *known) for each in _repeats_of(address)}
+    text = _EMBEDDED_URL_RE.sub(_hide_address, text)
+    for what, kind in sorted(repeats, key=lambda each: (-len(each[0]), each)):
+        before, after = _REPEATS[kind]
+        text = re.sub(before + re.escape(what) + after, _HIDDEN, text, flags=re.ASCII | re.IGNORECASE)
+    return re.sub(r"[\w:.]+", _hide_ip, text, flags=re.ASCII)
 
 
 _HIDDEN = "***REDACTED***"
+
+#: What may not stand before and after what a text repeats of an address: a
+#: host is one only as a whole, and a path may go on.
+_REPEATS = {"host": (r"(?<![\w.-])", r"(?![\w-]|\.\w)"), "path": ("", r"(?![\w-])"), "part": ("", "")}
 
 
 def _hide_address(found: re.Match[str]) -> str:
@@ -374,10 +386,29 @@ def _hide_address(found: re.Match[str]) -> str:
     return _HIDDEN + address[len(address.rstrip(".,:;")) :]
 
 
-def _host_of(address: str) -> str:
+def _repeats_of(address: str) -> Iterator[tuple[str, str]]:
     after = address.rstrip(".,:;").partition("://")[2]
-    netloc = re.split("[/?#]", after, maxsplit=1)[0].rpartition("@")[2]
-    return netloc[1:].partition("]")[0] if netloc.startswith("[") else netloc.partition(":")[0]
+    netloc = re.split("[/?#]", after, maxsplit=1)[0]
+    host = netloc.rpartition("@")[2]
+    host = host[1:].partition("]")[0] if host.startswith("[") else host.partition(":")[0]
+    path = re.split("[?#]", after[len(netloc) :], maxsplit=1)[0].rstrip("/")
+    for part in re.split("[/?&=#@:.]", after):
+        if len(part) >= 8 and not re.fullmatch("[a-z]+", part):
+            yield part, "part"
+    if host:
+        yield host, "host"
+    if path:
+        yield path, "path"
+
+
+def _hide_ip(found: re.Match[str]) -> str:
+    word = found.group(0)
+    address = word.rstrip(".:")
+    for end in (len(address), address.rfind(":")):  # (Without a port, or with one.)
+        with contextlib.suppress(ValueError):
+            if end > 0 and ipaddress.ip_address(address[:end]):
+                return _HIDDEN + word[end:]
+    return word
 
 
 def _host_port_text(netloc: str) -> str | None:

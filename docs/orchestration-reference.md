@@ -1307,7 +1307,9 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
   override of an otherwise-safe literal, or a profile that switches the
   provider to `comfyui` after the check, is caught later, at dispatch. A
   bundled or library entry that needs a local image can be ejected (`cof
-  eject <name>`) and run by path instead. electricity doesn't implement
+  eject <name>`) and run by path instead. A document from a library only gets
+  `base64`: a `url` would tell it where your ComfyUI is, so that step fails
+  when it runs. electricity doesn't implement
   `comfyui` yet, so it refuses it with the preview marker regardless of
   this rule.
 
