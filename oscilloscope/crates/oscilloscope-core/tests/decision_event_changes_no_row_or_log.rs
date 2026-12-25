@@ -1,5 +1,7 @@
-//! Issue #628: only what hangs from the Flow's phases reads a
-//! `decision` line; the rows and the log don't. `named_if_taken`
+//! Issue #628: a finished run draws and logs the same with its
+//! `decision` lines as without them. What hangs from the Flow's phases
+//! reads them, and so do the rows while an `if` runs (issue #993), not
+//! once it has ended. `named_if_taken`
 //! predates the engines emitting it, so inserting the `decision` line
 //! either engine would now write right after `prime.gate`'s own
 //! `start` -- before the chosen branch starts, the order `--events`
@@ -107,8 +109,8 @@ fn build(dir_name: &str, events_text: &str) -> (RenderState, Vec<LogLine>) {
 
 /// A transcript with a `decision` line draws the same rows, state
 /// rows and log as the same transcript without it (issue #628) -- not
-/// just the same `RunModel::event_status`: the model keeps the line
-/// for the Flow's phases and changes nothing else.
+/// just the same `RunModel::event_status`: the run has ended, and its
+/// state says all the line does.
 #[test]
 fn a_decision_line_draws_the_same_rows_and_log_as_without_it() {
     let plain_events = load_events(FIXTURE);

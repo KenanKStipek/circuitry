@@ -159,6 +159,7 @@ Two inputs feed these rules: the plan (§5), and a sequence of observations. An 
 | `end` with `ok` | **done** |
 | `end` with an error and `on_error: fail` in the plan | **failed** |
 | `end` with an error and `on_error: skip` or `continue` | **failed (handled)** |
+| no `start`, in the branch a running named `if` did not take | **skipped** (§2.2 gives the reason) |
 | no `start`, and the run or the parent is still active | **pending** |
 | no `start`, and the parent ended | **skipped** (§2.2 gives the reason) |
 | a `start` is still open when `run_end` arrives with an interruption | **cancelled** |
@@ -168,7 +169,8 @@ Two inputs feed these rules: the plan (§5), and a sequence of observations. An 
 
 1. Node absent:
    - If an ancestor is complete, the node is **skipped**.
-   - If the parent is a running **chain**, and every earlier plan sibling is complete, the node is **likely running**. Its node may simply not have been written yet.
+   - If the node is a step of the branch a running named `if` did not take, the node is **skipped** (§2.2 says how that is known, issue #993).
+   - If the parent is a running **chain**, and every earlier plan sibling is complete, the node is **likely running**. Its node may simply not have been written yet. With events, a step of a named `if` that has started and not yet decided is **pending** instead: nothing in it runs before that.
    - Otherwise the node is **pending**.
 2. Node present with `completed_at: null`: **running**.
    - In the final snapshot, or once the process has exited: **cancelled** if `prime.meta.error` starts with `Interrupted`, otherwise **aborted**.
@@ -196,7 +198,7 @@ Two inputs feed these rules: the plan (§5), and a sequence of observations. An 
 
 | Reason | How to tell |
 |---|---|
-| untaken branch | from the named `if`'s `meta.branch`. An unnamed `if` with both branches naming the same effect cannot be told apart: show the merged node. |
+| untaken branch | from the named `if`'s `meta.branch`, which the engine writes when the `if` decides. While events say the `if` runs, from its `decision` line instead, the first one after its `start` (an unnamed `if` inside it writes its own at the same path): in an unnamed loop the node keeps the last pass's `branch` until this one has decided. Passes of an unnamed tree loop run at one path at once, so nothing tells them apart. An unnamed `if` with both branches naming the same effect cannot be told apart: show the merged node. |
 | not reached | an earlier chain sibling failed, and the parent has an `error` |
 | cancelled sibling | the parent is a tree with `stop_on_error`, and its `error` names another child |
 | disabled | `enabled: false` in the plan (a profile) |

@@ -880,7 +880,11 @@ fn lane(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
         return lane_row(row, name, Doing::Section(pass_text(row, ctx)), inner, ctx);
     }
     let present = children(&row.path, ctx);
-    let mut steps: Vec<LaneStep> = present.iter().filter_map(|r| lane_step(r, ctx)).collect();
+    let mut steps: Vec<LaneStep> = present
+        .iter()
+        .filter(|r| r.status.kind != StatusKind::Skipped)
+        .filter_map(|r| lane_step(r, ctx))
+        .collect();
     if let Some(last) = present.last() {
         for template in later_steps(&last.path, ctx) {
             let step = template.rsplit('.').next().unwrap_or(template);
@@ -1779,6 +1783,41 @@ pub(crate) mod tests {
             .map(|r| r.name.as_str())
             .collect();
         assert_eq!(lanes, ["two", "one"]);
+    }
+
+    /// A named `if` that is a branch of a parallel section has a lane:
+    /// its steps are those of the branch it took (issue #993).
+    #[test]
+    fn a_lane_leaves_out_the_branch_not_taken() {
+        let document = r#"
+name: main
+effects:
+  - type: dynamic
+    name: fan
+    flow: tree
+    effects:
+      - type: if
+        name: gate
+        if: {mode: cel, expr: "true"}
+        then: [{type: prompt, name: fix, template: x}, {type: prompt, name: check, template: x}]
+        else: [{type: prompt, name: reply, template: x}]
+      - {type: prompt, name: other, template: x}
+"#;
+        let running = json!({"created_at": FIRST, "completed_at": null});
+        let mut gate = running.clone();
+        gate["branch"] = json!("then");
+        let state = json!({"prime": {"meta": running, "fan": {"value": null, "meta": running,
+            "gate": {"value": null, "meta": gate, "fix": {"value": null, "meta": running}},
+            "other": {"value": null, "meta": running},
+        }}});
+        let track = track_of(document, &state);
+        let lane = &track.opened[0].rows[0];
+        assert_eq!(lane.name, "gate");
+        let Doing::Steps(steps) = &lane.doing else {
+            panic!("{:?}", lane.doing);
+        };
+        let steps: Vec<&str> = steps.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(steps, ["fix", "check"]);
     }
 
     fn row(name: &str, status: StatusKind, doing: Doing, children: Vec<OpenRow>) -> OpenRow {

@@ -333,6 +333,16 @@ pub enum PlanEntryKind {
     TryFinally,
 }
 
+/// [`PlanTree::named_if_step`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct IfStep {
+    pub(crate) in_then: bool,
+    pub(crate) in_else: bool,
+    /// Two `if`s of one name, in the two branches of another, share the
+    /// path: either could be the one that has it.
+    pub(crate) shared: bool,
+}
+
 /// A compiled `if`'s own condition, reduced to what a front end can
 /// show (issue #635's Flow screen: a decision row's dim second line,
 /// and the selected pane's own condition line) — never the full
@@ -719,6 +729,32 @@ impl PlanTree {
             .get(path)
             .map(Vec::as_slice)
             .unwrap_or(&[])
+    }
+
+    /// Where the named `if` at `path` has its step `name`, or `None` when
+    /// it has none.
+    pub(crate) fn named_if_step(&self, path: &str, name: &str) -> Option<IfStep> {
+        let has = |side: &[String]| {
+            side.iter()
+                .any(|step| step.rsplit_once('.').is_some_and(|(_, own)| own == name))
+        };
+        let mut found = IfStep::default();
+        let mut ifs = 0;
+        for entry in self.match_path(path)?.entries {
+            if let PlanEntryKind::If {
+                named: true,
+                then_paths,
+                else_paths,
+                ..
+            } = &entry.kind
+            {
+                ifs += 1;
+                found.in_then |= has(then_paths);
+                found.in_else |= has(else_paths);
+            }
+        }
+        found.shared = ifs > 1;
+        (found.in_then || found.in_else).then_some(found)
     }
 
     /// Every unnamed `if`'s own decision, in document order (issue
