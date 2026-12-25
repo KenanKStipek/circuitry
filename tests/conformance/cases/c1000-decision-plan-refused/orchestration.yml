@@ -1,0 +1,9 @@
+name: c1000-decision-plan-refused
+adapter: scripted
+model: test
+effects:
+  - type: reflector
+    name: plan_it
+    max_iterations: 1
+    effects:
+      - {type: prompt, name: propose_steps, template: "propose steps"}

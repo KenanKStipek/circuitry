@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1000",
+  "description": "The same checks on a `while`, which names itself.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure"
+}

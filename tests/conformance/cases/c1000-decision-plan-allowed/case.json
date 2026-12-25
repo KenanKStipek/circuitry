@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1000",
+  "description": "The same plan with `allow_tools: [systemone]` on the reflector.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

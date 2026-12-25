@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1000",
+  "description": "`template` is `mode: model`'s key: refused, not ignored.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure"
+}

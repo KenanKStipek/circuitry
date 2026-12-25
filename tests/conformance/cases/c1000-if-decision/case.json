@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1000",
+  "description": "`mode: decision` on four ifs: over the threshold, exactly on it, under it, and at the default 0.5 on an unnamed one. Pins the request (a noul question whose id is `condition`, `{{x}}` unescaped, `{from:}` typed, YAML's boolean `true:`/`false:` in `criteria` as text), what the node and the `decision` line record, and a later CEL read of `meta.probability`.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

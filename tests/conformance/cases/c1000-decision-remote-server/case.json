@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1000",
+  "description": "A server that isn't this machine is refused before a request is made, unless the host settings allow it: `allow_remote` is the tool's.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "config": "config.json"
+}

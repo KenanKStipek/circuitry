@@ -1146,12 +1146,12 @@ def _compile_decision(
     raw: dict[str, Any],
     *,
     where: str,
-    field: str,
+    field: Literal["if", "while"],
     effect_path: str,
     loop_names: frozenset[str],
 ) -> DecisionDef:
     """A condition's ``mode: decision`` (#1000). *where* names the condition in
-    an error; *field* is its key, ``if`` or ``while``."""
+    an error; *field* is its key."""
     from ..plugins.systemone import normalize_questions, question_errors
 
     for key in ("model", "question"):
@@ -1166,7 +1166,7 @@ def _compile_decision(
     )
     _check_param_leaves(
         raw["state"],
-        owner=f"{where}:",
+        owner="Conditional" if field == "if" else "Loop",
         effect_path=effect_path,
         field=f"{field}.state",
         loop_names=loop_names,

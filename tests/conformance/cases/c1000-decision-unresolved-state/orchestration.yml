@@ -1,0 +1,6 @@
+name: c1000-decision-unresolved-state
+effects:
+  - type: if
+    name: gate
+    if: {mode: decision, model: jev-latest, question: "Is it?", state: {review: {from: prime.review.value}}}
+    then: [{type: yield, name: step, template: "x"}]

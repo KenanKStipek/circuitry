@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1000",
+  "description": "`mode: decision` on a named `while` (`min_iterations: 1`: the first pass is never asked about) and on an unnamed one after it. Pins what each check asks, that the state it asks about is the last finished pass's, `meta` with the last check's probability and tokens and the totals over all of them, and one `decision` line per check.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

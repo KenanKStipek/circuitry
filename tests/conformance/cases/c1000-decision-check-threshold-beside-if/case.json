@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1000",
+  "description": "`threshold` beside `if:` has no effect in the other modes; with this one it would quietly cut at 0.5, so it is refused.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure"
+}

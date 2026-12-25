@@ -1,0 +1,6 @@
+name: c1000-decision-check-key-of-decision
+effects:
+  - type: if
+    name: gate
+    if: {mode: model, template: "Is it?", threshold: 0.7}
+    then: [{type: yield, name: step, template: "x"}]

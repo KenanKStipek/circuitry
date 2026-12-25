@@ -1,0 +1,7 @@
+name: c1000-decision-check-threshold-beside-if
+effects:
+  - type: if
+    name: gate
+    threshold: 0.9
+    if: {mode: decision, model: jev-latest, question: "Is it?", state: x}
+    then: [{type: yield, name: step, template: "x"}]

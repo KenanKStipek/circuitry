@@ -1,0 +1,6 @@
+name: c1000-decision-check-secret-in-state
+effects:
+  - type: if
+    name: gate
+    if: {mode: decision, model: jev-latest, question: "Is it?", state: {key: {secret: "env:KEY"}}}
+    then: [{type: yield, name: step, template: "x"}]

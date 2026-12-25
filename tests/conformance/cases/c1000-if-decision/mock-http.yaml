@@ -1,0 +1,36 @@
+- request:
+    method: POST
+    path: /v1/systemone
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: application/json
+    body: '{"model":"jev-1.14.0","answers":{"condition":{"type":"noul","noul":0.93}},"usage":{"input_tokens":193,"output_tokens":10}}'
+- request:
+    method: POST
+    path: /v1/systemone
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: application/json
+    body: '{"model":"jev-1.14.0","answers":{"condition":{"type":"noul","noul":0.7}},"usage":{"input_tokens":170,"output_tokens":10}}'
+- request:
+    method: POST
+    path: /v1/systemone
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: application/json
+    body: '{"model":"jev-1.14.0","answers":{"condition":{"type":"noul","noul":0.69}},"usage":{"input_tokens":169,"output_tokens":10}}'
+- request:
+    method: POST
+    path: /v1/systemone
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: application/json
+    body: '{"model":"jev-1.14.0","answers":{"condition":{"type":"noul","noul":0.5}},"usage":{"input_tokens":150,"output_tokens":10}}'

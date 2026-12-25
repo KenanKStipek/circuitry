@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1000",
+  "description": "A `{secret: ...}` can't be part of what a model is shown.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure"
+}

@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1000",
+  "description": "A `threshold` over 1 fails the check.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "error_compare": "location"
+}

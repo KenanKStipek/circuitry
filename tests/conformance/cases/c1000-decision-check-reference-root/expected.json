@@ -1,0 +1,3 @@
+{
+  "error": "Conditional 'if.state[0]' at 'prime.effects[0]': 'nowhere.x' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.nowhere.x' for caller-supplied values or 'prime.<effect>.value' for effect outputs."
+}

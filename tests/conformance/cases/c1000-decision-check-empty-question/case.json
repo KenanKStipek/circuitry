@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1000",
+  "description": "A blank `question` is no question.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure"
+}

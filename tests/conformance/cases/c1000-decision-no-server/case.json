@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1000",
+  "description": "`mode: decision` with no `runtime.plugins.systemone.base_url`: the error names the setting, as the tool's does.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "config": "config.json"
+}

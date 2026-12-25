@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "plugins": {
+      "systemone": {
+        "base_url": "https://decisions.example.com"
+      }
+    }
+  }
+}
