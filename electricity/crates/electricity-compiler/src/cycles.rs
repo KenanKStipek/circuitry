@@ -39,6 +39,7 @@ fn visit(
     document: &Value,
     identity: &str,
     parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
     color: &mut HashMap<String, u8>,
     parent_chain: &mut Vec<String>,
     cache: &mut HashMap<String, Value>,
@@ -59,7 +60,7 @@ fn visit(
 
     let result = (|| {
         for value in collect_use_paths(document) {
-            let Some(resolved) = resolve_reference(&value, parent_dir) else {
+            let Some(resolved) = resolve_reference(&value, parent_dir, came_in) else {
                 continue;
             };
             let child_identity = resolved.to_string_lossy().to_string();
@@ -73,6 +74,7 @@ fn visit(
                 &child_document,
                 &child_identity,
                 child_parent_dir.as_deref(),
+                came_in,
                 color,
                 parent_chain,
                 cache,
@@ -106,7 +108,14 @@ fn visit(
 /// so an entry document reached through a symlink still resolves a
 /// sibling reference against the symlink's own directory, the same
 /// directory the link's target's siblings are *not* necessarily in.
-pub fn detect_cycles(document: &Value, entry_path: Option<&Path>) -> Result<(), CompileError> {
+///
+/// *came_in* is the folder that a library's document came in: it finds its
+/// own files there first.
+pub fn detect_cycles(
+    document: &Value,
+    entry_path: Option<&Path>,
+    came_in: Option<&Path>,
+) -> Result<(), CompileError> {
     let root_identity = match entry_path {
         Some(path) => path
             .canonicalize()
@@ -122,6 +131,7 @@ pub fn detect_cycles(document: &Value, entry_path: Option<&Path>) -> Result<(), 
         document,
         &root_identity,
         root_parent_dir.as_deref(),
+        came_in,
         &mut color,
         &mut parent_chain,
         &mut cache,
@@ -179,7 +189,7 @@ mod tests {
     fn no_use_effects_is_fine() {
         let document = doc_with_effects(vec![]);
         let dir = tmp_dir("none");
-        assert!(detect_cycles(&document, Some(&entry_at(&dir))).is_ok());
+        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -187,7 +197,7 @@ mod tests {
     fn unresolvable_reference_is_not_a_cycle() {
         let document = doc_with_effects(vec![use_effect("sub", "does-not-exist.yaml")]);
         let dir = tmp_dir("unresolvable");
-        assert!(detect_cycles(&document, Some(&entry_at(&dir))).is_ok());
+        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -206,7 +216,7 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
-        let err = detect_cycles(&document, Some(&entry_at(&dir))).unwrap_err();
+        let err = detect_cycles(&document, Some(&entry_at(&dir)), None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         assert!(err.0.contains(" → "));
         let _ = fs::remove_dir_all(&dir);
@@ -223,7 +233,7 @@ mod tests {
         fs::write(dir.join("b.yaml"), "effects: []\n").unwrap();
 
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
-        assert!(detect_cycles(&document, Some(&entry_at(&dir))).is_ok());
+        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -233,7 +243,7 @@ mod tests {
         fs::write(dir.join("a.yaml"), "not: [valid: yaml:\n").unwrap();
 
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
-        assert!(detect_cycles(&document, Some(&entry_at(&dir))).is_ok());
+        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -251,7 +261,7 @@ mod tests {
         );
         let document = doc_with_effects(vec![Value::Dict(inline_effect)]);
         let dir = tmp_dir("inline");
-        assert!(detect_cycles(&document, Some(&entry_at(&dir))).is_ok());
+        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -266,7 +276,7 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("s", "root.yaml")]);
-        let err = detect_cycles(&document, Some(&entry)).unwrap_err();
+        let err = detect_cycles(&document, Some(&entry), None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -287,7 +297,7 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("s", "a.yaml")]);
-        let err = detect_cycles(&document, Some(&entry)).unwrap_err();
+        let err = detect_cycles(&document, Some(&entry), None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         assert!(err.0.contains(" → "));
         let _ = fs::remove_dir_all(&dir);
@@ -309,7 +319,7 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("s", "root.yaml")]);
-        let err = detect_cycles(&document, Some(&entry)).unwrap_err();
+        let err = detect_cycles(&document, Some(&entry), None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         assert!(err.0.contains(" → "));
         let _ = fs::remove_dir_all(&dir);
@@ -334,7 +344,7 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
-        let err = detect_cycles(&document, Some(&entry_at(&dir))).unwrap_err();
+        let err = detect_cycles(&document, Some(&entry_at(&dir)), None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         let _ = fs::remove_dir_all(&dir);
     }

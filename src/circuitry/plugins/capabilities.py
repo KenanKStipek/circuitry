@@ -304,11 +304,10 @@ def _names_a_server(value: Any) -> bool:
 
 
 def model_capabilities(*names: Any) -> frozenset[str]:
-    """What the models a document names need. A litellm model can be the
-    address of the server that runs it, and that server is sent the provider's
-    API key: ``env`` and ``network``. *names* are texts, or lists and mappings
-    of them."""
-    return frozenset({ENV, NETWORK}) if _names_a_server(list(names)) else frozenset()
+    """What the models a document names need: ``network`` for the address of a
+    server, which some litellm models are (``oobabooga/https://…``) and which
+    is then sent the prompt. *names* are texts, or lists and mappings of them."""
+    return frozenset({NETWORK}) if _names_a_server(list(names)) else frozenset()
 
 
 def prompt_capabilities(effect: Mapping[str, Any]) -> frozenset[str]:

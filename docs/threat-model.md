@@ -256,7 +256,8 @@ goes through a centralized redaction helper before being written. A
 document's own templates can read that snapshot, and no helper can know every
 way a secret is written (an MCP server's address can hold its key in the
 path), so in the run of a limited document from a library it holds only the
-settings that such a document may set itself. The
+settings that such a document may set itself, and of the user's profile not
+where runs are saved (`out`, `persistence`). The
 helper deny-lists keys matching `api_key`, `token`, `password`, `secret`,
 `bearer`, and `authorization` (case-insensitive, with snake/kebab/dot
 suffixes). A string value under a URL key (`url`, `base_url`, `api_base`,
@@ -507,8 +508,8 @@ A prompt that shows a model an image needs `fs-read` for a local one and
 that address reads whatever the document put in it. The same goes for a
 prompt's `params`, which reach the provider as they are and can hold messages,
 tools or servers of the document's own: anything there beyond how to answer
-needs `network`. A model that is a server's address (litellm) needs `env` and
-`network`, as that server is sent the provider's API key, and a `use: path:`
+needs `network`. So does a model that is a server's address (litellm has
+such), as that server is sent the prompt, and a `use: path:`
 to a file outside the folder the document came in
 (`library_sources.library_root`) needs `fs-read`. Before the first run of a
 document that did not come from the user's own disk — a
@@ -523,8 +524,9 @@ y/N; anything else (MCP, REST, CI, no TTY) refuses outright, naming
 just a project config) and the `--allow-capabilities shell,network,...`
 scripted/CI escape hatch (never persisted — it approves one run, not the
 document). A yes is recorded by the document's own content digest, which
-takes in its prompt files and every file it brings along by `use: path:`
-(`document_consent.approval_for`), in the same store `cof trust` keeps
+takes in its prompt files, every file it brings along by `use: path:` and the
+profiles that came with it (`document_consent.approval_for`), by the names it
+has for them, in the same store `cof trust` keeps
 project-config trust in (`~/.config/circuitry/trusted.json`, a different
 top-level key), so an edited document asks again. A `ref:` child gets its own
 entry, independent of whatever document pulled it in — including one reached
@@ -543,9 +545,12 @@ that changes. So the run doesn't rely on it. Every tool, prompt, image and
 values it runs with, whatever put it there. A file that a document names by a
 path must be one that was approved with it, unchanged: any other may use only
 what this one run was given (`--allow-capabilities`), and nothing that was
-approved. And a library entry that a library's document uses may do no more
-than that document may, or it could run something the user approved for
-themselves with inputs of its own. Implementation:
+approved. It is looked for in the document's own folder first, so that a file
+of the same name where the user happens to be is never taken for it, and what
+isn't there gets one answer, whether the user has such a file or not. And a
+library entry that a library's document uses may do no more than that document
+may, or it could run something the user approved for themselves with inputs of
+its own. Implementation:
 [`src/circuitry/cli/document_consent.py`](../src/circuitry/cli/document_consent.py),
 [`src/circuitry/capability_gate.py`](../src/circuitry/capability_gate.py),
 [`src/circuitry/plugins/capabilities.py`](../src/circuitry/plugins/capabilities.py).
@@ -559,17 +564,21 @@ with it — approving `network` for a document approves every networked tool
 it uses, not just the one the user had in mind. What a document asks the
 user's own model is not gated: a prompt can hold anything the document has
 been allowed to read, and goes to the provider the host configured. If that
-model looks things up on the web by itself, a prompt can tell it where. `mcp`
+model looks things up on the web by itself, a prompt can tell it where, and
+where a provider runs models by anyone (Replicate, through litellm), the
+document picks whose. `mcp`
 reaches the servers the host configured, whatever those can do; leave it out
 of `enabled_tools` where that is too much. Some tools tell of this machine
 without needing consent (`system_info`, `process_list`), as their answers can
 only go that same way. An entry of a `folder` source is on the user's own disk
 already, so it may read the prompt files of the project around it (§10) and
-name its documents without asking. A `use: path:` child and a
-generated (`inline:`) plan are not independently gated — only bound to
-whatever ceiling the run already carries — because they are the enclosing
-document's own content, the same reasoning that limits them from setting
-their own host settings (§6). `cof fetch` writing a file to disk, then a
+name its documents without asking. A file that a document only reaches as it
+runs (a script its `shell` step starts, the prompt text a state path names, §10)
+is data to it, and no part of what was approved. A `use: path:` child that was approved with
+the document, and a generated (`inline:`) plan, are not independently gated —
+only bound to whatever ceiling the run already carries — because they are the
+enclosing document's own content, the same reasoning that limits them from
+setting their own host settings (§6). `cof fetch` writing a file to disk, then a
 later `cof run ./that-file.yml`, is a run by path (§6) and is never gated
 here, whatever the file's origin — read a fetched file before running it
 that way, or run it through `cof run-library`.
@@ -648,12 +657,10 @@ Implementation: [`src/circuitry/core/prompt_files.py`](../src/circuitry/core/pro
 A declared prompt, a `prompt`/`yield` effect's `template`, or a message's
 `content` can name a file instead of carrying its text inline (#396). The
 file is read when the document is loaded and compiled — before any effect
-runs. Capability consent (§9) runs before that compile step and resolves
-and confines every referenced path itself, sharing the same one-read-per-
-cycle cache §9 gives both callers (#405 above) — so this is never a second
-filesystem read, only the confinement check running a second time, once
-there and once at compile. Without it, a document that can name an
-arbitrary path could otherwise read anything the host process can:
+runs. Capability consent (§9) runs before that compile step and hashes every
+referenced file, from the same one read per cycle that §9 gives both callers
+(#405 above); no document is shown that hash. Without a boundary, a document
+that can name an arbitrary path could read anything the host process can:
 credentials, another project's source, `/etc/passwd`.
 
 **Mitigation.** The path is a literal relative path (no `{{ }}` — a path

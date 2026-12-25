@@ -24,7 +24,10 @@ else's, so for one of those it is the other way round: your own
 `<cwd>/profiles/<name>.yml` wins. A profile that came with such a document
 still applies when you have none of that name, except its `out:` and
 `persistence:`, which are ignored with a warning: where a run is saved is for
-you to say.
+you to say. It is part of what you approve when such a document
+[asks for your consent](./orchestration-reference.md#effect-types), so that is
+asked again when it changes, and it is found by its plain name only, not by one
+with a `/` in it.
 
 ## Format
 

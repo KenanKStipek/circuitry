@@ -95,6 +95,16 @@ pub fn capabilities_beyond_ceiling(
     }
 }
 
+/// `circuitry.capability_gate.allow_hint`: the way past a refusal that `cof
+/// trust` can't help with, because only the run finds out what is needed.
+pub fn allow_hint(capabilities: &BTreeSet<String>) -> String {
+    let names: Vec<&str> = capabilities.iter().map(String::as_str).collect();
+    format!(
+        "To allow it for one run, pass `--allow-capabilities {}`.",
+        names.join(",")
+    )
+}
+
 /// `circuitry.capability_gate.require_within_ceiling`: `Err` unless
 /// *required* fits the run's ceiling.
 pub fn require_within_ceiling(
@@ -106,15 +116,17 @@ pub fn require_within_ceiling(
     if beyond.is_empty() {
         return Ok(());
     }
-    let comma_joined = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>().join(", ");
-    let mut consented = comma_joined(capability_ceiling(runtime_config).unwrap_or_default());
+    let comma_joined =
+        |names: &BTreeSet<String>| names.iter().cloned().collect::<Vec<_>>().join(", ");
+    let mut consented = comma_joined(&capability_ceiling(runtime_config).unwrap_or_default());
     if consented.is_empty() {
         consented = "none".to_string();
     }
     Err(CapabilityConsentError {
         message: format!(
-            "{label} needs {}, beyond this document's consented capabilities ({consented}).",
-            comma_joined(beyond)
+            "{label} needs {}, beyond this document's consented capabilities ({consented}). {}",
+            comma_joined(&beyond),
+            allow_hint(&beyond)
         ),
     })
 }
@@ -144,12 +156,13 @@ mod tests {
         };
         assert_eq!(
             refused(&[]),
-            "tool 'systemone' needs network, beyond this document's consented capabilities (none)."
+            "tool 'systemone' needs network, beyond this document's consented capabilities (none). \
+             To allow it for one run, pass `--allow-capabilities network`."
         );
         assert_eq!(
             refused(&["shell", "fs-write"]),
             "tool 'systemone' needs network, beyond this document's consented capabilities \
-             (fs-write, shell)."
+             (fs-write, shell). To allow it for one run, pass `--allow-capabilities network`."
         );
     }
 

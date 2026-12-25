@@ -61,6 +61,42 @@ pub struct ProfileSettings {
     pub raw: Value,
 }
 
+/// `cli/profiles.py::HOST_KEYS`: where a run is saved, for the host to say and
+/// not for a profile that came with somebody else's document.
+pub const HOST_KEYS: [&str; 2] = ["out", "persistence"];
+
+impl ProfileSettings {
+    /// What holds of a profile that came with somebody else's document --
+    /// `cli/profiles.py::load_profile` with *own_document* false. Its
+    /// [`HOST_KEYS`] don't apply; the ones it had are returned too. An error
+    /// when it names a server as its model.
+    pub fn from_a_library(mut self) -> Result<(Self, Vec<&'static str>), ProfileError> {
+        let empty = Dict::new();
+        let raw = self.raw.as_dict().unwrap_or(&empty);
+        let named: Vec<Option<&Value>> = std::iter::once(raw)
+            .chain(self.effects.values())
+            .flat_map(|each| ["adapter", "model", "provider"].map(|key| dict_get(each, key)))
+            .collect();
+        if !crate::capabilities::model_capabilities(&named).is_empty() {
+            return Err(ProfileError(format!(
+                "Profile {} came with the document and names a server as its model, \
+                 which is the host's to say.",
+                name_repr(&self.name)
+            )));
+        }
+        let given = |key: &&str| dict_get(raw, key).is_some_and(|value| !value.is_none());
+        let ignored: Vec<&str> = HOST_KEYS.into_iter().filter(given).collect();
+        if let Value::Dict(raw) = &mut self.raw {
+            for key in &ignored {
+                raw.shift_remove(&Value::from(*key));
+            }
+        }
+        self.out = None;
+        self.persistence = None;
+        Ok((self, ignored))
+    }
+}
+
 /// `cli/profiles.py`: the file name with exactly one trailing `.yml` or
 /// `.yaml` stripped, case-sensitive -- the string `cof run --profile
 /// <name>` would have used for the same file (DESIGN.md §6.11).

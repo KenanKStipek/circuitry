@@ -279,7 +279,7 @@ def capabilities_cases() -> list[dict[str, Any]]:
     refs = ("https://a/{{x}}", " http://a", "HTTPS://a", "a.png", "~/{{x}}", "{{x}}", " {{x}}/a", "h{{x}}://a", "", "  ", None, 3)
     for number, ref in enumerate(refs):
         cases.append(capabilities_case(f"image_{number}", image(ref)))
-    address = "huggingface/https://a/x"
+    address = "oobabooga/https://a"
     prompts: dict[str, dict[str, Any]] = {
         "answer_settings": {"params": {"temperature": 0.2, "reasoning_effort": "low", "think": False, "stop": ["a"]}},
         "answer_settings_with_an_address": {"params": {"response_format": {"type": "text", "a": "https://a"}}},

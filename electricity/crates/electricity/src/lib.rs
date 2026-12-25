@@ -1796,6 +1796,7 @@ pub async fn run_orchestration_with_config(
     let allow_errors = electricity_compiler::use_children::allowlist_denials(
         &loaded.document,
         Some(&req.orchestration_path),
+        loaded.came_in.as_deref(),
         cfg.enabled_adapters.as_deref(),
         cfg.enabled_tools.as_deref(),
     );
@@ -1831,10 +1832,28 @@ pub async fn run_orchestration_with_config(
     // (`fail!`): it has a direct Python equivalent, unlike the two
     // refusals above.
     let profile = match &req.profile_path {
-        Some(path) => match electricity_compiler::profile::load_profile(path, &loaded.document) {
-            Ok(profile) => Some(profile),
-            Err(err) => fail!(err.to_string()),
-        },
+        Some(path) => {
+            // One in the library cache came from there, whatever names it.
+            let runtime = cfg.runtime.as_ref();
+            let of_library = electricity_compiler::library::is_cached(path, runtime);
+            let profile = electricity_compiler::profile::load_profile(path, &loaded.document);
+            match profile.and_then(|profile| match of_library {
+                true => profile.from_a_library(),
+                false => Ok((profile, Vec::new())),
+            }) {
+                Ok((profile, ignored)) => {
+                    warnings.extend(ignored.iter().map(|key| {
+                        format!(
+                            "Ignored {key} from profile {}: it came with the document, and where a \
+                        run is saved is the host's to say (a profile of your own can).",
+                            Value::Str(profile.name.clone()).py_repr()
+                        )
+                    }));
+                    Some(profile)
+                }
+                Err(err) => fail!(err.to_string()),
+            }
+        }
         None => None,
     };
     if let Some(profile) = &profile {
@@ -2335,10 +2354,16 @@ pub async fn run_orchestration_with_config(
             Value::Str("name".to_string()),
             Value::Str(profile.name.clone()),
         );
-        profile_dict.insert(
-            Value::Str("content".to_string()),
-            electricity_redaction::redact(profile.raw.clone()),
-        );
+        let mut content = electricity_redaction::redact(profile.raw.clone());
+        if let (true, Value::Dict(content)) = (hides_settings, &mut content) {
+            // Where the user saves runs, with what a database is opened with.
+            for key in electricity_config::HOST_KEYS {
+                if let Some(value) = content.get_mut(&Value::from(key)) {
+                    *value = Value::from(electricity_redaction::REDACTED);
+                }
+            }
+        }
+        profile_dict.insert(Value::Str("content".to_string()), content);
         effective_settings_dict
             .insert(Value::Str("profile".to_string()), Value::Dict(profile_dict));
     }
@@ -2447,6 +2472,7 @@ pub async fn run_orchestration_with_config(
     if let Some(refusal) = electricity_compiler::use_children::first_refused_child(
         &loaded.document,
         Some(&req.orchestration_path),
+        loaded.came_in.as_deref(),
         complexity.decomposition.enabled,
         &supported,
     ) {

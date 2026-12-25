@@ -96,12 +96,13 @@ from .library_sources import LibraryRegistry, LibrarySourceError
 from .live_state import LiveStateMirror
 from .orchestration_loader import ORCHESTRATION_SUFFIXES, load_orchestration_file
 from .profiles import (
+    HOST_KEYS,
     ProfileSettings,
     load_profile,
     profile_from_record,
     validate_profile_routing_pins,
 )
-from .redaction import redact
+from .redaction import REDACTED, redact
 
 logger = logging.getLogger(__name__)
 
@@ -907,9 +908,15 @@ def run(req: RunRequest) -> RunResult:
             "sources": effective.sources,
         }
         if profile is not None:
+            content = redact(profile.raw)
+            if _hides_settings:
+                # Where the user saves runs, with what a database is opened
+                # with. Marked, so that `--profile-from-state` says why it
+                # can't use this record.
+                content.update({key: REDACTED for key in HOST_KEYS if key in content})
             state["runtime"]["effective_settings"]["profile"] = {
                 "name": profile.name,
-                "content": redact(profile.raw),
+                "content": content,
             }
         if req.shared_library_metadata is not None:
             state["runtime"]["shared_library"] = req.shared_library_metadata
@@ -927,7 +934,11 @@ def run(req: RunRequest) -> RunResult:
                 "loaded_from_persistence": loaded_from_persistence,
                 "persisted": False,
                 "run_id": run_id,
-                **persistence.describe(),
+                **(
+                    {"backend": persistence.describe().get("backend")}
+                    if _hides_settings
+                    else persistence.describe()
+                ),
             }
 
         if not req.validate_only:

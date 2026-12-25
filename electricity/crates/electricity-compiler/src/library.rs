@@ -8,10 +8,11 @@
 //! record, or given to the one run (`--allow-capabilities`), is refused.
 
 use crate::CompileError;
-use crate::digest::{document_content_digest, relative_label};
-use crate::project_root::child_confinement_root;
+use crate::digest::{prompt_file_bytes, referenced_files, relative_label};
+use crate::prompt_files::resolve_prompt_file_path;
 use crate::use_children::{
-    collect_use_paths, iter_own_files, iter_use_children, resolve_reference,
+    collect_use_paths, inline_children, iter_own_files, iter_use_children, own_files,
+    resolve_reference,
 };
 use electricity_config::required_capabilities;
 use electricity_value::{Dict, Value};
@@ -66,56 +67,129 @@ pub fn library_root(path: &Path, runtime: Option<&Value>) -> PathBuf {
 }
 
 /// `cli/document_consent.py::Approval`: what consent for one document is
-/// about, the document and every file it brings along by `use: path:`, as
-/// they are now.
+/// about, the document and all it brings along, as they are now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Approval {
     /// What the consent is recorded under.
     pub digest: String,
-    /// Those files: resolved path -> content digest. A run compares each with
-    /// what it finds when it gets there.
+    /// The files it brings along by `use: path:`: resolved path ->
+    /// [`file_digest`]. A run compares each with what it finds when it gets
+    /// there.
     pub files: BTreeMap<String, String>,
 }
 
-/// `cli/document_consent.py::approval_for`: the document's own content digest,
-/// and that of every file it brings along ([`iter_own_files`]). Such a file is
-/// the document's own content, so what was approved covers it as it was. A
-/// document that brings none keeps the digest of its own bytes.
+/// `cli/document_consent.py::approval_for`: what a yes to the document at
+/// *path* covers. That is the document itself ([`file_digest`]), every file it
+/// brings along ([`iter_own_files`]), and the profiles that came with it: all
+/// of it is the document's own content, so what was approved covers it as it
+/// was. A document that brings nothing along keeps the digest of its own
+/// bytes.
 pub fn approval_for(
     path: &Path,
     document: &Value,
     runtime: Option<&Value>,
 ) -> Result<Approval, CompileError> {
-    let root = library_root(path, runtime);
-    let own = document_content_digest(path, document, &root)?;
-    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let base = resolved.parent().unwrap_or(&resolved);
+    let came_in = library_root(path, runtime);
+    let own = file_digest(path, document, &came_in)?;
+    let folder = folder_of(path);
     let mut files = BTreeMap::new();
     let mut brought = Vec::new();
-    for (file, child) in iter_own_files(document, path) {
-        // The boundary the run gives it, so that every file it can read
-        // there is hashed here.
-        let dir = file.parent().unwrap_or(&file);
-        let boundary = child_confinement_root(dir, runtime, Some(&root));
-        let digest = document_content_digest(&file, &child, &boundary)?;
-        brought.push((relative_label(base, &file), digest.clone()));
+    for (file, child) in iter_own_files(document, path, &came_in) {
+        let digest = file_digest(&file, &child, &came_in)?;
+        brought.push((relative_label(&folder, &file), digest.clone()));
         files.insert(file.display().to_string(), digest);
+    }
+    for file in profiles_beside(&folder) {
+        // One that can't be read is none that a run can use.
+        if let Ok(data) = crate::file_cache::read_cached(&file) {
+            let digest = format!("{:x}", Sha256::digest(&data));
+            brought.push((relative_label(&folder, &file), digest));
+        }
     }
     if brought.is_empty() {
         return Ok(Approval { digest: own, files });
     }
     brought.sort();
-    let mut hasher = Sha256::new();
-    hasher.update(own.as_bytes());
-    for (label, digest) in brought {
-        hasher.update((label.len() as u64).to_be_bytes());
-        hasher.update(label.as_bytes());
-        hasher.update(digest.as_bytes());
-    }
+    let mut parts = vec![own.as_str()];
+    parts.extend(
+        brought
+            .iter()
+            .flat_map(|(label, digest)| [label.as_str(), digest]),
+    );
     Ok(Approval {
-        digest: format!("{:x}", hasher.finalize()),
+        digest: digest_of("document", parts.into_iter().map(str::as_bytes)),
         files,
     })
+}
+
+/// `cli/document_consent.py::file_digest`: one file of a library's document as
+/// consent sees it, its bytes, the text of each prompt file it names, and
+/// which file each `use: path:` in it leads to. *came_in* is the folder the
+/// document came in.
+///
+/// By name, because a link can lead somewhere else tomorrow. A prompt file
+/// counts wherever it is, so that `cof trust` and a run get the same whatever
+/// the settings and the folder either was started with; a run still refuses
+/// one outside the document's own folder. No document is shown this digest: it
+/// could tell what is in such a file.
+pub fn file_digest(path: &Path, document: &Value, came_in: &Path) -> Result<String, CompileError> {
+    let data = crate::file_cache::read_cached(path)
+        .map_err(|err| CompileError(format!("could not read {}: {err}", path.display())))?;
+    let folder = folder_of(path);
+    let mut leads_to: Vec<Vec<u8>> = Vec::new();
+    let refs: BTreeMap<&str, &Value> = referenced_files(document).collect();
+    for (name, value) in refs {
+        let file = resolve_prompt_file_path(value, "file", &folder, None);
+        if let Some(text) = file.ok().and_then(|(_, file)| prompt_file_bytes(&file)) {
+            leads_to.extend([b"prompt".to_vec(), name.into(), text]);
+        }
+    }
+    let files: BTreeSet<_> = own_files(document, Some(&folder), came_in)
+        .into_iter()
+        .collect();
+    for (name, file) in files {
+        let label = relative_label(&folder, &file);
+        leads_to.extend([b"use".to_vec(), name.into(), label.into()]);
+    }
+    if leads_to.is_empty() {
+        return Ok(format!("{:x}", Sha256::digest(&data)));
+    }
+    let parts = std::iter::once(&data).chain(&leads_to);
+    Ok(digest_of("file", parts.map(Vec::as_slice)))
+}
+
+/// `cli/document_consent.py::_digest_of`: SHA-256 of *kind* and *parts*, each
+/// behind its own length, so that nothing can move from one into the next
+/// unseen. It starts with a byte that no document can have, as they are UTF-8:
+/// this is never the digest of a document's bytes alone.
+fn digest_of<'a>(kind: &'a str, parts: impl Iterator<Item = &'a [u8]>) -> String {
+    let mut hasher = Sha256::new_with_prefix([0xff]);
+    for part in std::iter::once(kind.as_bytes()).chain(parts) {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part);
+    }
+    format!("{:x}", hasher.finalize())
+}
+
+/// The folder that the document at *path* is in, links followed.
+fn folder_of(path: &Path) -> PathBuf {
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    resolved.parent().unwrap_or(&resolved).to_path_buf()
+}
+
+/// `cli/profiles.py::profiles_beside`: every profile that came with a document
+/// in *folder*, in the folder next to it.
+fn profiles_beside(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder.join("profiles")) else {
+        return Vec::new();
+    };
+    let files = entries.flatten().map(|entry| entry.path());
+    files
+        .filter(|file| {
+            let suffix = file.extension().unwrap_or_default().to_ascii_lowercase();
+            (suffix == "yml" || suffix == "yaml") && file.is_file()
+        })
+        .collect()
 }
 
 /// What one library document may do.
@@ -154,18 +228,16 @@ impl Limits {
 
 /// `cli/document_consent.py::resolve_consent`, never asking: the limits of
 /// the library document at *path* that needs *required*, once consent for
-/// that is on record or this run was given it (*allowed*). The refusal
-/// otherwise, naming the document *label*.
+/// what it is now (*approval*) is on record or this run was given it
+/// (*allowed*). The refusal otherwise, naming the document *label*.
 pub fn limits_of(
     label: &str,
     path: &Path,
-    document: &Value,
+    approval: Approval,
     required: &BTreeSet<String>,
     runtime: Option<&Value>,
     allowed: &BTreeSet<String>,
 ) -> Result<Limits, String> {
-    // A document that can't be read again matches no record (fails closed).
-    let approval = approval_for(path, document, runtime).unwrap_or_default();
     let consented = std::env::home_dir()
         .map(|home| electricity_config::trust_store_path(&home))
         .and_then(|store| electricity_config::consented_capabilities(&approval.digest, &store))
@@ -195,10 +267,10 @@ fn gate(
 ) -> Result<Limits, String> {
     let came_in = library_root(path, runtime);
     let mut required = required_capabilities(document);
-    for (_, child) in iter_use_children(document, Some(path)) {
+    for (_, child) in iter_use_children(document, Some(path), Some(&came_in)) {
         required.extend(required_capabilities(&child));
     }
-    let own_files = iter_own_files(document, path);
+    let own_files = iter_own_files(document, path, &came_in);
     if own_files
         .iter()
         .any(|(file, _)| !file.starts_with(&came_in))
@@ -212,7 +284,9 @@ fn gate(
             came_in,
         });
     }
-    limits_of(label, path, document, &required, runtime, allowed)
+    // A document that can't be read again matches no record (fails closed).
+    let approval = approval_for(path, document, runtime).unwrap_or_default();
+    limits_of(label, path, approval, &required, runtime, allowed)
 }
 
 /// `cli/document_consent.py::enforce_consent`, called once before a run of
@@ -245,7 +319,7 @@ fn gate_entries(
     seen: &mut HashSet<PathBuf>,
 ) -> Result<(), String> {
     for value in collect_use_paths(document) {
-        let Some(file) = resolve_reference(&value, dir) else {
+        let Some(file) = resolve_reference(&value, dir, None) else {
             continue;
         };
         if !seen.insert(file.clone()) {
@@ -259,6 +333,9 @@ fn gate_entries(
         } else {
             gate_entries(&child, file.parent(), runtime, allowed, seen)?;
         }
+    }
+    for child in inline_children(document) {
+        gate_entries(&child, dir, runtime, allowed, seen)?;
     }
     Ok(())
 }

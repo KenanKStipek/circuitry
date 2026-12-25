@@ -98,6 +98,12 @@ def capabilities_beyond_ceiling(
     return required - ceiling
 
 
+def allow_hint(capabilities: frozenset[str]) -> str:
+    """The way past a refusal that ``cof trust`` can't help with, because
+    only the run finds out what is needed."""
+    return f"To allow it for one run, pass `--allow-capabilities {','.join(sorted(capabilities))}`."
+
+
 def require_within_ceiling(
     label: str, required: frozenset[str], runtime_config: Mapping[str, Any] | None
 ) -> None:
@@ -107,5 +113,6 @@ def require_within_ceiling(
         ceiling = capability_ceiling(runtime_config) or frozenset()
         raise CapabilityConsentError(
             f"{label} needs {', '.join(sorted(beyond))}, beyond this document's "
-            f"consented capabilities ({', '.join(sorted(ceiling)) or 'none'})."
+            f"consented capabilities ({', '.join(sorted(ceiling)) or 'none'}). "
+            f"{allow_hint(beyond)}"
         )

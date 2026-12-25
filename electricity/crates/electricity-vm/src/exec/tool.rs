@@ -2863,7 +2863,8 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "tool 'shell' needs shell, beyond this document's consented capabilities (network)."
+            "tool 'shell' needs shell, beyond this document's consented capabilities (network). \
+             To allow it for one run, pass `--allow-capabilities shell`."
         );
     }
 

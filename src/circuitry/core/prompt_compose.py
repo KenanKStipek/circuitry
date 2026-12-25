@@ -247,10 +247,13 @@ def document_content_digest(
     *confinement_root* is the project a ``{file: ...}`` reference inside
     *orch* must stay inside — the caller's own confinement rule (a library
     source's cached tree, say); the nearest
-    ``circuitry.config.json``/``config.json`` when omitted. Best-effort: a
-    document whose prompt-file references fail to resolve here (it will
-    fail again, loudly, moments later) just falls back to the file's own
-    bytes.
+    ``circuitry.config.json``/``config.json`` when omitted. A reference that a
+    run would refuse (:func:`prompt_file_bytes`, or a path outside that
+    project) is left out, and never keeps another file from counting.
+
+    A document can read this digest, so it tells nothing of a file outside
+    that project. What consent is recorded under is another one
+    (``cli.document_consent.approval_for``).
 
     *file_cache*, when given, is this document's and every one of its
     prompt files' single on-disk read for the whole load/consent/compile
@@ -272,31 +275,42 @@ def document_content_digest(
 
     hasher = hashlib.sha256()
     hasher.update(read_file_cached(resolved_path, file_cache))
-    try:
-        document_dir = resolved_path.resolve().parent
-        root = (
-            confinement_root
-            if confinement_root is not None
-            else default_project_root(document_dir)
-        )
-        paths = referenced_prompt_file_paths(
-            orch, document_dir=document_dir, confinement_root=root
-        )
-        for prompt_file in sorted(set(paths)):
-            data = read_file_cached(prompt_file, file_cache)
-            try:
-                label = Path(os.path.relpath(prompt_file, document_dir)).as_posix()
-            except ValueError:
-                # No relative path exists (a different Windows drive) —
-                # the absolute path is the only label left, location
-                # dependence and all.
-                label = str(prompt_file)
-            hasher.update(label.encode("utf-8"))
-            hasher.update(len(data).to_bytes(8, "big"))
-            hasher.update(data)
-    except Exception:
-        pass
+    document_dir = resolved_path.resolve().parent
+    root = confinement_root or default_project_root(document_dir)
+    paths = referenced_prompt_file_paths(
+        orch, document_dir=document_dir, confinement_root=root
+    )
+    for prompt_file in sorted(set(paths)):
+        data = prompt_file_bytes(prompt_file, file_cache)
+        if data is None:
+            continue
+        hasher.update(relative_label(document_dir, prompt_file).encode("utf-8", "surrogatepass"))
+        hasher.update(len(data).to_bytes(8, "big"))
+        hasher.update(data)
     return hasher.hexdigest()
+
+
+def relative_label(folder: Path, file: Path) -> str:
+    """*file* as seen from *folder*, wherever the two are on this disk."""
+    try:
+        return Path(os.path.relpath(file, folder)).as_posix()
+    except ValueError:
+        # No relative path exists (a different Windows drive) — the
+        # absolute path is the only label left, location dependence and all.
+        return str(file)
+
+
+def prompt_file_bytes(path: Path, file_cache: dict[Path, bytes] | None) -> bytes | None:
+    """*path*'s bytes, or ``None`` where a run would refuse it as a prompt
+    file: missing, not a regular file, unreadable or too large."""
+    from .prompt_files import MAX_PROMPT_FILE_BYTES, read_file_cached
+
+    try:
+        if path.is_file() and path.stat().st_size <= MAX_PROMPT_FILE_BYTES:
+            return read_file_cached(path, file_cache)
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def _file_ref(value: Any) -> str | None:

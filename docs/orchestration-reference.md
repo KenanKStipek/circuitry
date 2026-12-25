@@ -1086,13 +1086,15 @@ for the CLI walkthrough. Each provider's capability tag
 | `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `postgres`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service`, `embed`, `rerank` |
 | `env` | `env_vars` |
 
-**What the yes covers.** The document, its prompt files and every file it
-brings along by `use: path:`, as they were: it asks again when any of them
-changes. A file that couldn't be seen beforehand, because a template names it
+**What the yes covers.** The document, its prompt files, every file it brings
+along by `use: path:` and the profiles in its `profiles` folder, as they were:
+it asks again when any of them changes, and when a name in it leads to another
+file. A file that couldn't be seen beforehand, because a template names it
 at run time, or that changed during the run, may use nothing that was
-approved, only what this run was given with `--allow-capabilities`. And a yes
-is for that one document: a library document can't use what you approved for
-another one.
+approved, only what this run was given with `--allow-capabilities`. (That
+option is `cof run`'s and the SDK's: over MCP or REST, and in the TUI, such a
+document can't do it.) And a yes is for that one document: a library document
+can't use what you approved for another one.
 
 **What counts.** A tool's `params` are judged as written: a `from_path` that is a template, and
 any `params_json` beside one of these tools, counts as reading a file.
@@ -1111,13 +1113,13 @@ Some things need consent that are no tool effect:
   `tools`, `mcp_servers`, ...) needs `network`, and so does an address inside
   any of them: they can have the provider open it.
 - **A `model:` that is a server's address** (litellm takes
-  `huggingface/https://…`) needs `env` and `network`: that server is sent your
-  API key.
+  `oobabooga/https://…`) needs `network`: that server is sent the prompt.
 - **A `use: path:` to a file outside the folder the document came in** needs
   `fs-read`. That folder is the tree a remote source fetched, or a
   `cof run-library` asset's own directory. An entry of a `folder` source is on
   your disk already: it may name any file in that source's folder, or in the
-  project around it.
+  project around it. A library document's own folder is also where it is looked
+  for first, ahead of the folder you run it from.
 - **What steps written at run time may use**, the `allow_tools` of a
   `reflector` or a `use: inline:`, is asked about up front with the rest.
 
@@ -3335,13 +3337,12 @@ progress back to `run.json`, rather than risking losing it all again on a
 second interruption.
 
 **Safety.** `--resume` refuses to continue against a document that changed
-since the saved run — it compares content hashes, the same digest
-`document_content_digest` computes for capability consent (`cof trust`),
+since the saved run — it compares content hashes (`document_content_digest`),
 so it also catches a referenced prompt file (`{file: ...}`) changing, not
 just the orchestration YAML's own bytes — unless you pass `--force`; a
 saved state with no recorded hash at all refuses the same way, since there
 is then no way to tell whether the document changed. A state saved by a
-release before this digest became the one every surface uses still
+release before this digest existed still
 resumes without `--force` too: the hash its own, now-retired algorithm
 wrote is accepted as well, as long as the document genuinely hasn't
 changed — with that old algorithm's own blind spot: it concatenated

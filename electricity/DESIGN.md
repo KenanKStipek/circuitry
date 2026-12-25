@@ -1500,7 +1500,9 @@ for how the file itself is located:
   wrote it used — a bare name for the reference, an explicit path for electricity — and each
   engine's own `--profile` reads it back the same way it would have written it; a stash either
   engine wrote still resumes on the other for every *other* key, but `profile` itself only ever
-  round-trips through the engine that wrote it. A path that doesn't resolve to a readable file is **not** one of §6.9's enumerated
+  round-trips through the engine that wrote it. A profile in the library cache came from there,
+  whatever names it: as in the reference, its `out:` and `persistence:` don't apply, with a
+  warning, and it may not name a server as its model (`ProfileSettings::from_a_library`). A path that doesn't resolve to a readable file is **not** one of §6.9's enumerated
   pre-run usage errors: the reference's own `load_profile` runs inside the run's single
   top-level try block, *after* state/orchestration loading, the allowlist check, and capability
   consent, but still before `interface.inputs` checking (`runtime_shim.run`'s own call order) —
@@ -2954,6 +2956,7 @@ Pinned exactly by `tests/golden/prompt_schema_corpus.json` (221 cases; `electric
 | — | **A running process-backed tool's own `meta.live` publish timing** (issue #741): both engines publish at most once a second plus one trailing publish after a second of quiet, but the exact moments a mid-run `--live-state`/`--events` observer catches depend on each engine's own process-pipe scheduling (tokio's `select!` here, a reader thread on `cof run`'s own side) — never byte-for-byte reproducible between the two, the same way `--live-state`'s own write cadence already isn't (§10.5). | **Accept, documented** — no conformance case compares a mid-run snapshot at all (§12's case format only ever captures the final state), so this never affects a committed case; only the final node, with `meta.live` already removed, is compared, and that is unaffected by timing on either engine. | No — an unavoidable consequence of each side's own I/O scheduling, not a design choice. |
 | — | **The `systemone` tool's own `cof check`-time validation of `model`/`questions`** (issue #724): `plugins/systemone.py::static_param_errors` is called a second time from `core/compiler.py`, so `cof run` refuses a malformed `model`/`questions` *before the run starts*, with a compile error. The `state_file`/`within` half of that same function — a document with no file of its own, a non-literal `within`, and a limited document's `within` escaping its own project — is ported at compile time (`electricity_compiler::compile::leaves::check_systemone_confinement`, `ToolOp::limited`/`.confine_to`, mirroring `ToolOp::prompt_file`'s existing `DispatchFile`), a profile cannot switch a tool to or from `systemone` (`electricity_compiler::overrides`), and `params_json` cannot set `within` (`electricity_vm::exec::tool::reject_overlay_within`) — only `model`/`questions` remain unchecked until dispatch. | **Not ported** for `model`/`questions` alone — both are checked again, byte for byte, inside `execute()` itself, so a malformed effect still fails the same way; only the *timing* differs (at that effect's own attempt, not before the run starts) and, for a tree/chain document, an earlier effect may have already run by then. | No — accepted; a check that changes nothing an ordinary orchestration's `--out` ever shows. |
 | — | **`http`'s own `save_to`, a non-2xx response's body (issue #726): `cof run`'s own `max_bytes` cap only ever applies to the 2xx/`_save_body` path — a non-2xx response's error-excerpt body is read in full by the plugin's ordinary `except HTTPError` handler (`exc.read()`), unbounded. electricity streams every hop's body straight to a per-hop temporary file (`electricity_tools::http_client::send_to_sink`), bounded by the same `max_bytes` regardless of the eventual status, so it can read the body back for the excerpt without ever holding an unbounded amount in memory; a non-2xx body longer than `max_bytes` fails with the same "over max_bytes" text a 2xx one would, where `cof run` would instead read the whole thing. | **Keep electricity's own defensive cap** — the point of streaming at all is to bound memory regardless of status; an error body large enough to hit a default 100 MiB cap is already pathological on either engine, and the difference is only ever observable in `meta.error`'s own wording, never which status/redirect decision is made. | No — narrow; revisit only if a production document's own server sends an error body that large. |
+| — | **What a document's consent is recorded under, for a file named in the wrong letter case** (issue #1004): the digest holds the relative path of every file a library document brings along. On a filesystem that ignores case, Rust's `canonicalize` gives the name as it is on disk and Python's `resolve()` the one the document wrote. | **Accept.** `cof trust` then records a consent that electricity doesn't find: it refuses, and never runs anything unasked. Writing the name as it is fixes it. | No. |
 | — | **`check_report` doesn't repeat `cof check`'s own recursive `use: path:` child-compile walk** (issue #832): `validate()` goes on to compile every `use: path:`/legacy `use: orchestration:` child reachable from the root, recursively, the same way a run of the root would, failing the root's own check on a child that fails to resolve, parse, validate or compile (or warning, for a failure the child's own `on_error: skip`/`continue` would swallow). `check_report` stops at `cycles::detect_cycles` and never performs that walk, so a document whose only problem is such a child passes here while `cof check` rejects it. | **Accept the gap, documented, not yet ported** — `check_report` only ever needs the root document's own shape today; porting the walk means compiling every reachable child too, which touches confinement, trust and the legacy library fallback all at once. Revisit once `electricity`'s own CLI exposes a `check` command that needs to agree with `cof check` byte for byte. | No — `check_report` has no caller yet that compares against `cof check`'s own child-recursion exit code; revisit once one exists. |
 
 ## 14. Security model
@@ -3024,8 +3027,8 @@ electricity's security posture mirrors Circuitry's (Decisions, §1: "same securi
   as each is used, by `plugins/capabilities.py`'s rules, what its prompts have the model's provider
   do, what its `allow_tools` lets later steps use, plus every reachable `use` child's) must be
   covered by `trusted.json`'s `document_capabilities` entry for that file (read-only — electricity
-  never writes it; its digest, `library::approval_for`, takes in the prompt files and the path
-  children, as `cof trust`'s does) union `--allow-capabilities`, or the run is refused before
+  never writes it; its digest, `library::approval_for`, takes in the prompt files, the path
+  children and the profiles beside it, as `cof trust`'s does) union `--allow-capabilities`, or the run is refused before
   anything executes, with the reference's own `refusal_message` text and exit code. What was
   consented to then holds for everything the run does (issues #1003 and #1004): a `tool` effect with
   its final params, a prompt (`PromptOp::needs`), an image before a model is shown it, and a `use`
@@ -3035,8 +3038,8 @@ electricity's security posture mirrors Circuitry's (Decisions, §1: "same securi
   (`exec::use_::limits_of_child`); any other may use only what `--allow-capabilities` gave this run.
   Every *other* path run keeps the ceiling **`None`/unrestricted**, exactly as before. This is worth
   stating plainly rather than describing electricity as unconditionally never enforcing a capability
-  ceiling (an earlier draft of this bullet claimed exactly that) — the one condition electricity can
-  still hit is this one.
+  ceiling (an earlier draft of this bullet claimed exactly that) — a file in the library cache,
+  run or used, is the one condition that sets one.
 
 ---
 

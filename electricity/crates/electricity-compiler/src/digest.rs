@@ -12,7 +12,9 @@
 
 use crate::CompileError;
 use crate::compose::{CHILD_LISTS, dict_get, effects_or_steps, finally_list};
-use crate::prompt_files::{file_shaped, resolve_non_strict, resolve_prompt_file_path};
+use crate::prompt_files::{
+    MAX_PROMPT_FILE_BYTES, file_shaped, resolve_non_strict, resolve_prompt_file_path,
+};
 use electricity_value::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -27,15 +29,16 @@ use std::path::{Path, PathBuf};
 /// component by component, matching Python's `Path` ordering), its
 /// label, its byte length as 8 big-endian bytes, then its bytes.
 ///
-/// Reading *resolved_path* itself is not best-effort -- a caller that
-/// cannot even read the document it just compiled gets an `Err`
+/// A reference that a run would refuse ([`prompt_file_bytes`], or a path
+/// outside *confinement_root*) is left out, and never keeps another file
+/// from counting. An `Err` only where the document itself can't be read
 /// (`cli/runtime_shim.py::run`'s own treatment: "the digest is `null`
 /// if the document became unreadable between the earlier load and this
-/// hash", DESIGN.md §6.10). Everything after that first read *is*
-/// best-effort, mirroring `core/prompt_compose.py`'s own bare `except
-/// Exception: pass`: a failure resolving the document's directory or
-/// reading any one referenced prompt file silently stops adding files,
-/// leaving the digest as whatever was hashed before that point.
+/// hash", DESIGN.md §6.10).
+///
+/// A document can read this digest, so it tells nothing of a file outside
+/// *confinement_root*. What consent is recorded under is another one
+/// ([`crate::library::approval_for`]).
 pub fn document_content_digest(
     resolved_path: &Path,
     document: &Value,
@@ -46,63 +49,59 @@ pub fn document_content_digest(
     // document's bytes get in the whole load/consent/compile cycle they
     // belong to, while a cache is active on this thread -- see its own doc
     // comment.
-    let document_bytes = crate::file_cache::read_cached(resolved_path).map_err(|err| {
-        CompileError(format!("could not read {}: {err}", resolved_path.display()))
-    })?;
-
+    let unreadable =
+        |err: io::Error| CompileError(format!("could not read {}: {err}", resolved_path.display()));
+    let document_bytes = crate::file_cache::read_cached(resolved_path).map_err(unreadable)?;
     let mut hasher = Sha256::new();
     hasher.update(&document_bytes);
-    let _ = add_prompt_files(&mut hasher, resolved_path, document, confinement_root);
 
-    Ok(format!("{:x}", hasher.finalize()))
-}
-
-/// Best-effort: resolves the document's directory, finds every `{file:
-/// ...}` reference [`referenced_file_values`] turns up (silently
-/// dropping one that doesn't actually resolve -- `core/prompt_compose.
-/// py::referenced_prompt_file_paths`'s own per-reference swallow), then
-/// hashes each resolved file in sorted order, stopping -- via `?` -- at
-/// the first `io::Error` resolving the document directory or reading a
-/// file, leaving every `hasher.update` call already made in place.
-fn add_prompt_files(
-    hasher: &mut Sha256,
-    resolved_path: &Path,
-    document: &Value,
-    confinement_root: &Path,
-) -> io::Result<()> {
-    let document_dir = resolve_non_strict(resolved_path)?
-        .parent()
-        .ok_or_else(|| io::Error::other("document path has no parent"))?
-        .to_path_buf();
-
+    let resolved = resolve_non_strict(resolved_path).map_err(unreadable)?;
+    let document_dir = resolved.parent().unwrap_or(&resolved);
     let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
-    for value in referenced_file_values(document) {
-        let Some(file_value) = file_shaped(value) else {
-            continue;
-        };
-        if let Ok((_, resolved)) =
-            resolve_prompt_file_path(file_value, "file", &document_dir, confinement_root)
-        {
-            paths.insert(resolved);
+    for (_, file_value) in referenced_files(document) {
+        let root = Some(confinement_root);
+        if let Ok((_, path)) = resolve_prompt_file_path(file_value, "file", document_dir, root) {
+            paths.insert(path);
         }
     }
-
     for prompt_file in paths {
-        let data = crate::file_cache::read_cached(&prompt_file)?;
-        let label = relative_label(&document_dir, &prompt_file);
-        hasher.update(label.as_bytes());
+        let Some(data) = prompt_file_bytes(&prompt_file) else {
+            continue;
+        };
+        hasher.update(relative_label(document_dir, &prompt_file).as_bytes());
         hasher.update((data.len() as u64).to_be_bytes());
         hasher.update(&data);
     }
-    Ok(())
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// `core/prompt_compose.py::iter_referenced_prompt_file_refs`: `(path, value)`
+/// for every literal `{file: <path>}` that *document* names, *value* being
+/// that path as [`resolve_prompt_file_path`] takes it.
+pub(crate) fn referenced_files(document: &Value) -> impl Iterator<Item = (&str, &Value)> {
+    let files = referenced_file_values(document).into_iter();
+    files.filter_map(|value| {
+        let file = file_shaped(value)?;
+        Some((file.as_str()?, file))
+    })
+}
+
+/// `core/prompt_compose.py::prompt_file_bytes`: *path*'s bytes, or `None`
+/// where a run would refuse it as a prompt file: missing, not a regular
+/// file, unreadable or too large.
+pub(crate) fn prompt_file_bytes(path: &Path) -> Option<Vec<u8>> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_PROMPT_FILE_BYTES {
+        return None;
+    }
+    crate::file_cache::read_cached(path).ok()
 }
 
 /// `core/resume.py::_legacy_document_sha256` -- the pre-#407
 /// `document_hash` algorithm a state file from before that change
 /// recorded: *resolved_path*'s own bytes, then every referenced prompt
-/// file's own bytes (sorted by resolved path, swallowing a file that
-/// fails to read rather than stopping, unlike [`document_content_
-/// digest`]'s own [`add_prompt_files`]) -- no per-file label or length
+/// file's own bytes (sorted by resolved path, leaving out one that fails
+/// to read) -- no per-file label or length
 /// prefix. `--resume`'s own hash-mismatch check falls back to this when
 /// the current algorithm doesn't match a saved state's recorded hash,
 /// so a state file an older release wrote still resumes without
@@ -129,9 +128,12 @@ pub fn legacy_document_sha256(
                 let Some(file_value) = file_shaped(value) else {
                     continue;
                 };
-                if let Ok((_, resolved)) =
-                    resolve_prompt_file_path(file_value, "file", document_dir, confinement_root)
-                {
+                if let Ok((_, resolved)) = resolve_prompt_file_path(
+                    file_value,
+                    "file",
+                    document_dir,
+                    Some(confinement_root),
+                ) {
                     paths.insert(resolved);
                 }
             }

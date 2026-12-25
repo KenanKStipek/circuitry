@@ -5061,13 +5061,12 @@
           {
             "type": "prompt",
             "name": "p",
-            "model": "huggingface/https://a/x"
+            "model": "oobabooga/https://a"
           }
         ]
       }
     },
     "expect": [
-      "env",
       "network"
     ]
   },
@@ -5080,13 +5079,12 @@
           {
             "type": "prompt",
             "name": "p",
-            "provider": "litellm:huggingface/https://a/x"
+            "provider": "litellm:oobabooga/https://a"
           }
         ]
       }
     },
     "expect": [
-      "env",
       "network"
     ]
   },
@@ -5101,14 +5099,13 @@
             "name": "p",
             "provider_fallbacks": [
               "ollama",
-              "litellm:huggingface/https://a/x"
+              "litellm:oobabooga/https://a"
             ]
           }
         ]
       }
     },
     "expect": [
-      "env",
       "network"
     ]
   },
@@ -5183,11 +5180,10 @@
             "template": "a"
           }
         ],
-        "model": "huggingface/https://a/x"
+        "model": "oobabooga/https://a"
       }
     },
     "expect": [
-      "env",
       "network"
     ]
   },
@@ -5227,7 +5223,7 @@
               "bands": [
                 {
                   "max": 1,
-                  "model": "huggingface/https://a/x"
+                  "model": "oobabooga/https://a"
                 }
               ]
             }
@@ -5236,7 +5232,6 @@
       }
     },
     "expect": [
-      "env",
       "network"
     ]
   },
@@ -5256,7 +5251,7 @@
           "complexity": {
             "splitting": {
               "models": {
-                "huggingface/https://a/x": 5
+                "oobabooga/https://a": 5
               }
             }
           }
@@ -5264,7 +5259,6 @@
       }
     },
     "expect": [
-      "env",
       "network"
     ]
   },
@@ -5303,7 +5297,7 @@
             "template": "a"
           }
         ],
-        "runtime": "huggingface/https://a/x"
+        "runtime": "oobabooga/https://a"
       }
     },
     "expect": []

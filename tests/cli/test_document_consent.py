@@ -15,6 +15,7 @@ from circuitry.cli.config import trust_store_path
 from circuitry.cli.config_trust import record_trust
 from circuitry.cli.document_consent import (
     DocumentConsentError,
+    approval_for,
     consented_capabilities,
     document_digest,
     enforce_consent,
@@ -123,11 +124,9 @@ def test_ref_child_requirements_digest_matches_the_run_time_checks_for_a_prompt_
     tmp_path: Path,
 ) -> None:
     """The pre-run gate's own digest for a `ref:` child (issue #396) must be
-    exactly `core.prompt_compose.document_content_digest`'s — the same
-    function `core.use.UseRuntime`'s run-time check and `cof trust` use —
-    so consent recorded against one is found by all three."""
-    from circuitry.core.prompt_compose import document_content_digest
-
+    exactly `approval_for`'s — the same function `core.use.UseRuntime`'s
+    run-time check and `cof trust` use — so consent recorded against one is
+    found by all three."""
     folder = tmp_path / "lib"
     helper_path = _write_yaml(
         folder / "helper.yml",
@@ -147,7 +146,7 @@ def test_ref_child_requirements_digest_matches_the_run_time_checks_for_a_prompt_
 
     assert len(reqs) == 1
     expected_orch = yaml.safe_load(helper_path.read_text())
-    assert reqs[0].digest == document_content_digest(helper_path, expected_orch)
+    assert reqs[0].digest == approval_for(helper_path, expected_orch, runtime=runtime).digest
 
     # Editing only the prompt file changes the digest — consent per content
     # hash, not per orchestration-YAML hash alone.
@@ -327,14 +326,11 @@ def test_enforce_consent_gates_the_whole_document_when_fetched(tmp_path: Path) -
 def test_enforce_consent_gates_a_fetched_document_with_a_prompt_file_by_its_shared_digest(
     tmp_path: Path,
 ) -> None:
-    """The whole-document gate's digest (issue #396) is
-    `core.prompt_compose.document_content_digest`, the same function `cof
-    trust`/the run-time check use — consent recorded via `record_consent`
-    against that digest is found here, even though the document references
-    a prompt file.
+    """The whole-document gate's digest (issue #396) is `approval_for`'s, the
+    same function `cof trust`/the run-time check use — consent recorded via
+    `record_consent` against that digest is found here, even though the
+    document references a prompt file.
     """
-    from circuitry.core.prompt_compose import document_content_digest
-
     (tmp_path / "brief.md").write_text("Say hi.", encoding="utf-8")
     orch = {
         "prompts": {"brief": {"file": "brief.md"}},
@@ -344,7 +340,7 @@ def test_enforce_consent_gates_a_fetched_document_with_a_prompt_file_by_its_shar
         ],
     }
     orch_path = _write_yaml(tmp_path / "orch.yml", orch)
-    digest = document_content_digest(orch_path, orch)
+    digest = approval_for(orch_path, orch, runtime=None).digest
     record_consent(digest, frozenset({"shell"}), store_path=trust_store_path())
 
     granted = enforce_consent(

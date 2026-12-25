@@ -944,7 +944,7 @@ pub fn check_report(path: &Path, options: &CheckOptions) -> CheckReport {
         };
     }
 
-    if let Err(err) = cycles::detect_cycles(&document, Some(path)) {
+    if let Err(err) = cycles::detect_cycles(&document, Some(path), None) {
         return CheckReport {
             ok: false,
             errors: vec![err.0],
@@ -972,6 +972,9 @@ pub struct Loaded {
     pub origin: DocumentOrigin,
     pub document_dir: PathBuf,
     pub confinement_root: PathBuf,
+    /// The folder it came in, for a document from the library cache
+    /// ([`Loaded::from_the_library_cache`]); `None` for the user's own.
+    pub came_in: Option<PathBuf>,
 }
 
 impl Loaded {
@@ -998,7 +1001,8 @@ impl Loaded {
         };
         Loaded {
             origin,
-            confinement_root: came_in,
+            confinement_root: came_in.clone(),
+            came_in: Some(came_in),
             ..self
         }
     }
@@ -1024,6 +1028,7 @@ pub fn prepare_document(path: &Path, options: &CheckOptions) -> Result<Loaded, R
         origin,
         document_dir,
         confinement_root,
+        came_in: None,
     })
 }
 
@@ -1149,8 +1154,12 @@ pub fn post_state_checks(
         return Err(RunCheckError::Structural(group_errors));
     }
 
-    cycles::detect_cycles(&loaded.document, Some(&loaded.path))
-        .map_err(|err| RunCheckError::Cycle(err.0))?;
+    cycles::detect_cycles(
+        &loaded.document,
+        Some(&loaded.path),
+        loaded.came_in.as_deref(),
+    )
+    .map_err(|err| RunCheckError::Cycle(err.0))?;
 
     // `None` on any digest failure, matching Circuitry's own `except
     // OSError: document_hash = None` exactly (`cli/runtime_shim.py::run`,

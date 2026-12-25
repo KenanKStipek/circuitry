@@ -175,8 +175,18 @@ fn collect_use_inline(document: &Value) -> Vec<(String, String)> {
 /// working directory, then the parent document's own directory --
 /// `core/cycle_check.py::resolve_reference`'s own path-kind branch,
 /// minus the final library-lookup fallback (DESIGN.md §4: electricity
-/// never resolves a library reference).
-pub(crate) fn resolve_reference(value: &str, parent_dir: Option<&Path>) -> Option<PathBuf> {
+/// never resolves a library reference). A library's document (*came_in*: the
+/// folder it came in) finds what it brought along ahead of all that,
+/// whatever the working directory happens to hold
+/// (`core/use.py::resolve_filesystem_use_path`).
+pub(crate) fn resolve_reference(
+    value: &str,
+    parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(own) = own_file(value, parent_dir, came_in) {
+        return own.canonicalize().ok();
+    }
     let candidate = Path::new(value);
     if candidate.is_file() {
         return candidate.canonicalize().ok();
@@ -188,6 +198,14 @@ pub(crate) fn resolve_reference(value: &str, parent_dir: Option<&Path>) -> Optio
         }
     }
     None
+}
+
+/// The file *value* names in the folder that a library's document came in
+/// (*came_in*), seen from the document's own *dir*.
+pub fn own_file(value: &str, dir: Option<&Path>, came_in: Option<&Path>) -> Option<PathBuf> {
+    let own = dir?.join(value);
+    let is_own = own.is_file() && own.canonicalize().ok()?.starts_with(came_in?);
+    is_own.then_some(own)
 }
 
 /// Universal-newline text read, `None` for any IO/UTF-8 failure --
@@ -227,8 +245,13 @@ pub(crate) fn load_child(path: &Path) -> Value {
 /// document with no path of its own); a `path:`/`orchestration:` child
 /// of the root resolves against *entry_path*'s own (unresolved) parent
 /// directory, same as [`crate::cycles::detect_cycles`]'s own root
-/// handling and Python's `root_path.parent`.
-pub fn iter_use_path_children(document: &Value, entry_path: Option<&Path>) -> Vec<(String, Value)> {
+/// handling and Python's `root_path.parent`. *came_in* is the folder that
+/// the root came in, for a library's document.
+pub fn iter_use_path_children(
+    document: &Value,
+    entry_path: Option<&Path>,
+    came_in: Option<&Path>,
+) -> Vec<(String, Value)> {
     let mut seen: HashSet<String> = HashSet::new();
     if let Some(path) = entry_path {
         if let Ok(resolved) = path.canonicalize() {
@@ -237,18 +260,25 @@ pub fn iter_use_path_children(document: &Value, entry_path: Option<&Path>) -> Ve
     }
     let mut out = Vec::new();
     let root_parent_dir = entry_path.and_then(Path::parent).map(PathBuf::from);
-    visit(document, root_parent_dir.as_deref(), &mut seen, &mut out);
+    visit(
+        document,
+        root_parent_dir.as_deref(),
+        came_in,
+        &mut seen,
+        &mut out,
+    );
     out
 }
 
 fn visit(
     document: &Value,
     parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
     seen: &mut HashSet<String>,
     out: &mut Vec<(String, Value)>,
 ) {
     for value in collect_use_paths(document) {
-        let Some(resolved) = resolve_reference(&value, parent_dir) else {
+        let Some(resolved) = resolve_reference(&value, parent_dir, came_in) else {
             continue;
         };
         let identity = resolved.to_string_lossy().into_owned();
@@ -258,43 +288,69 @@ fn visit(
         let child = load_child(&resolved);
         let child_parent_dir = resolved.parent().map(PathBuf::from);
         out.push((identity, child.clone()));
-        visit(&child, child_parent_dir.as_deref(), seen, out);
+        visit(&child, child_parent_dir.as_deref(), came_in, seen, out);
     }
 }
 
-/// `core/cycle_check.py::iter_own_files`: every file *document* (at *path*)
-/// brings along by its path -- named in it, in another such file, or in an
-/// `inline:` child's unrendered text. Each once, the root left out.
-pub fn iter_own_files(document: &Value, path: &Path) -> Vec<(PathBuf, Value)> {
+/// `core/cycle_check.py::own_files`: `(value, file)` for each file that the
+/// library document *document* in *folder* names by its path, itself or in an
+/// `inline:` child's unrendered text. *came_in* is the folder it came in.
+pub(crate) fn own_files(
+    document: &Value,
+    folder: Option<&Path>,
+    came_in: &Path,
+) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    for value in collect_use_paths(document) {
+        if let Some(file) = resolve_reference(&value, folder, Some(came_in)) {
+            out.push((value, file));
+        }
+    }
+    for child in inline_children(document) {
+        out.extend(own_files(&child, folder, came_in));
+    }
+    out
+}
+
+/// `core/cycle_check.py::iter_own_files`: every file that the library
+/// document *document* (at *path*) brings along by its path -- one it names
+/// ([`own_files`]), or that another such file does. Each once, the root left
+/// out.
+pub fn iter_own_files(document: &Value, path: &Path, came_in: &Path) -> Vec<(PathBuf, Value)> {
     let root = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut seen = HashSet::from([root.clone()]);
     let mut out = Vec::new();
-    visit_own_files(document, root.parent(), &mut seen, &mut out);
+    visit_own_files(document, root.parent(), came_in, &mut seen, &mut out);
     out
 }
 
 fn visit_own_files(
     document: &Value,
-    parent_dir: Option<&Path>,
+    folder: Option<&Path>,
+    came_in: &Path,
     seen: &mut HashSet<PathBuf>,
     out: &mut Vec<(PathBuf, Value)>,
 ) {
-    for value in collect_use_paths(document) {
-        let Some(file) = resolve_reference(&value, parent_dir) else {
-            continue;
-        };
+    for (_, file) in own_files(document, folder, came_in) {
         if !seen.insert(file.clone()) {
             continue;
         }
         let child = load_child(&file);
         out.push((file.clone(), child.clone()));
-        visit_own_files(&child, file.parent(), seen, out);
+        visit_own_files(&child, file.parent(), came_in, seen, out);
     }
-    for (_, text) in collect_use_inline(document) {
-        if let Ok(child @ Value::Dict(_)) = electricity_yaml::load_yaml_last_key_wins(&text) {
-            visit_own_files(&child, parent_dir, seen, out);
-        }
-    }
+}
+
+/// `core/cycle_check.py::inline_children`: the document in every `inline:`
+/// child of *document* whose unrendered text parses as one.
+pub(crate) fn inline_children(document: &Value) -> impl Iterator<Item = Value> {
+    let texts = collect_use_inline(document).into_iter();
+    texts.filter_map(
+        |(_, text)| match electricity_yaml::load_yaml_last_key_wins(&text) {
+            Ok(child @ Value::Dict(_)) => Some(child),
+            _ => None,
+        },
+    )
 }
 
 /// `(label, child document)` for every `use` child statically
@@ -314,7 +370,13 @@ fn visit_own_files(
 /// `path:`/`orchestration:` reference inside one resolves against the
 /// *enclosing* document's own directory, the same *parent_dir* this
 /// call already carries, never a directory of the inline child's own.
-pub fn iter_use_children(document: &Value, entry_path: Option<&Path>) -> Vec<(String, Value)> {
+///
+/// *came_in* is the folder that the root came in, for a library's document.
+pub fn iter_use_children(
+    document: &Value,
+    entry_path: Option<&Path>,
+    came_in: Option<&Path>,
+) -> Vec<(String, Value)> {
     let mut seen: HashSet<String> = HashSet::new();
     if let Some(path) = entry_path {
         if let Ok(resolved) = path.canonicalize() {
@@ -323,18 +385,25 @@ pub fn iter_use_children(document: &Value, entry_path: Option<&Path>) -> Vec<(St
     }
     let mut out = Vec::new();
     let root_parent_dir = entry_path.and_then(Path::parent).map(PathBuf::from);
-    visit_with_inline(document, root_parent_dir.as_deref(), &mut seen, &mut out);
+    visit_with_inline(
+        document,
+        root_parent_dir.as_deref(),
+        came_in,
+        &mut seen,
+        &mut out,
+    );
     out
 }
 
 fn visit_with_inline(
     document: &Value,
     parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
     seen: &mut HashSet<String>,
     out: &mut Vec<(String, Value)>,
 ) {
     for value in collect_use_paths(document) {
-        let Some(resolved) = resolve_reference(&value, parent_dir) else {
+        let Some(resolved) = resolve_reference(&value, parent_dir, came_in) else {
             continue;
         };
         let identity = resolved.to_string_lossy().into_owned();
@@ -344,7 +413,7 @@ fn visit_with_inline(
         let child = load_child(&resolved);
         let child_parent_dir = resolved.parent().map(PathBuf::from);
         out.push((identity, child.clone()));
-        visit_with_inline(&child, child_parent_dir.as_deref(), seen, out);
+        visit_with_inline(&child, child_parent_dir.as_deref(), came_in, seen, out);
     }
     for (name, text) in collect_use_inline(document) {
         if seen.contains(&text) {
@@ -358,7 +427,7 @@ fn visit_with_inline(
         // An inline child has no directory of its own -- a nested
         // path reference inside one resolves against the enclosing
         // document's own directory (*parent_dir*, unchanged).
-        visit_with_inline(&child, parent_dir, seen, out);
+        visit_with_inline(&child, parent_dir, came_in, seen, out);
     }
 }
 
@@ -378,10 +447,11 @@ fn visit_with_inline(
 pub fn first_refused_child(
     document: &Value,
     entry_path: Option<&Path>,
+    came_in: Option<&Path>,
     decomposition_enabled: bool,
     supported: &electricity_bytecode::Supported<'_>,
 ) -> Option<String> {
-    for (label, child) in iter_use_path_children(document, entry_path) {
+    for (label, child) in iter_use_path_children(document, entry_path, came_in) {
         let child_dir = Path::new(&label)
             .parent()
             .map(PathBuf::from)
@@ -418,6 +488,7 @@ pub fn first_refused_child(
 pub fn allowlist_denials(
     document: &Value,
     entry_path: Option<&Path>,
+    came_in: Option<&Path>,
     enabled_adapters: Option<&[String]>,
     enabled_tools: Option<&[String]>,
 ) -> Vec<String> {
@@ -431,7 +502,7 @@ pub fn allowlist_denials(
     if enabled_adapters.is_none() && enabled_tools.is_none() {
         return errors;
     }
-    for (label, child) in iter_use_children(document, entry_path) {
+    for (label, child) in iter_use_children(document, entry_path, came_in) {
         errors.extend(
             electricity_config::orchestration_denials(
                 &child,
@@ -523,7 +594,7 @@ mod tests {
     #[test]
     fn no_use_effects_finds_nothing() {
         let document = doc_with_effects(vec![]);
-        assert_eq!(iter_use_path_children(&document, None), vec![]);
+        assert_eq!(iter_use_path_children(&document, None, None), vec![]);
     }
 
     #[test]
@@ -533,7 +604,7 @@ mod tests {
         let entry = dir.join("root.yaml");
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
 
-        let children = iter_use_path_children(&document, Some(&entry));
+        let children = iter_use_path_children(&document, Some(&entry), None);
         assert_eq!(children.len(), 1);
         let (label, child) = &children[0];
         assert!(label.ends_with("a.yaml"));
@@ -560,7 +631,7 @@ mod tests {
         let entry = dir.join("root.yaml");
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
 
-        let children = iter_use_path_children(&document, Some(&entry));
+        let children = iter_use_path_children(&document, Some(&entry), None);
         assert_eq!(children.len(), 2);
         assert!(children[0].0.ends_with("a.yaml"));
         assert!(children[1].0.ends_with("b.yaml"));
@@ -579,7 +650,7 @@ mod tests {
             Value::Str("effects: []".to_string()),
         );
         let document = doc_with_effects(vec![Value::Dict(inline_effect)]);
-        assert_eq!(iter_use_path_children(&document, None), vec![]);
+        assert_eq!(iter_use_path_children(&document, None, None), vec![]);
     }
 
     #[test]
@@ -598,7 +669,7 @@ mod tests {
         let entry = dir.join("root.yaml");
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
 
-        let children = iter_use_path_children(&document, Some(&entry));
+        let children = iter_use_path_children(&document, Some(&entry), None);
         assert_eq!(children.len(), 2, "a.yaml and b.yaml, each exactly once");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -617,15 +688,18 @@ mod tests {
         let document =
             doc_with_effects(vec![use_effect_with_ref("sub", "library:thing", "a.yaml")]);
 
-        assert_eq!(iter_use_path_children(&document, Some(&entry)), vec![]);
-        assert_eq!(iter_use_children(&document, Some(&entry)), vec![]);
+        assert_eq!(
+            iter_use_path_children(&document, Some(&entry), None),
+            vec![]
+        );
+        assert_eq!(iter_use_children(&document, Some(&entry), None), vec![]);
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn iter_use_children_includes_an_inline_child_parsing_as_a_mapping() {
         let document = doc_with_effects(vec![inline_use_effect("sub", "effects: []")]);
-        let children = iter_use_children(&document, None);
+        let children = iter_use_children(&document, None, None);
         assert_eq!(children.len(), 1);
         let (label, child) = &children[0];
         assert_eq!(label, "inline 'sub'");
@@ -642,7 +716,7 @@ mod tests {
     #[test]
     fn iter_use_children_skips_an_inline_child_whose_text_is_not_a_mapping() {
         let document = doc_with_effects(vec![inline_use_effect("sub", "- 1\n- 2\n")]);
-        assert_eq!(iter_use_children(&document, None), vec![]);
+        assert_eq!(iter_use_children(&document, None, None), vec![]);
     }
 
     #[test]
@@ -657,7 +731,7 @@ mod tests {
             Value::Str("effects: []".to_string()),
         );
         let document = doc_with_effects(vec![Value::Dict(inline_effect)]);
-        let children = iter_use_children(&document, None);
+        let children = iter_use_children(&document, None, None);
         assert_eq!(children.len(), 1);
         assert_eq!(children[0].0, "inline 'use'");
     }
@@ -668,7 +742,7 @@ mod tests {
             inline_use_effect("a", "effects: []"),
             inline_use_effect("b", "effects: []"),
         ]);
-        let children = iter_use_children(&document, None);
+        let children = iter_use_children(&document, None, None);
         assert_eq!(children.len(), 1, "identical inline text is visited once");
     }
 
@@ -687,7 +761,7 @@ mod tests {
             "effects:\n  - type: use\n    name: inner\n    path: nested.yaml\n",
         )]);
 
-        let children = iter_use_children(&document, Some(&entry));
+        let children = iter_use_children(&document, Some(&entry), None);
         assert_eq!(children.len(), 2);
         assert_eq!(children[0].0, "inline 'sub'");
         assert!(children[1].0.ends_with("nested.yaml"));
@@ -704,7 +778,7 @@ mod tests {
             inline_use_effect("inline_child", "effects: []"),
         ]);
 
-        let children = iter_use_children(&document, Some(&entry));
+        let children = iter_use_children(&document, Some(&entry), None);
         assert_eq!(children.len(), 2);
         assert!(children[0].0.ends_with("a.yaml"));
         assert_eq!(children[1].0, "inline 'inline_child'");
@@ -718,7 +792,7 @@ mod tests {
             "effects:\n  - type: tool\n    name: run_it\n    provider: shell\n",
         )]);
         assert_eq!(
-            allowlist_denials(&document, None, None, None),
+            allowlist_denials(&document, None, None, None, None),
             Vec::<String>::new()
         );
     }
@@ -730,7 +804,7 @@ mod tests {
             "effects:\n  - type: tool\n    name: run_it\n    provider: shell\n",
         )]);
         let enabled_tools = vec!["json".to_string()];
-        let denials = allowlist_denials(&document, None, None, Some(&enabled_tools));
+        let denials = allowlist_denials(&document, None, None, None, Some(&enabled_tools));
         assert_eq!(denials.len(), 1);
         assert!(denials[0].starts_with("use child inline 'sub': "));
         assert!(denials[0].contains("tool 'shell'"));
@@ -747,9 +821,14 @@ mod tests {
         let entry = dir.join("root.yaml");
         let document = doc_with_effects(vec![use_effect("child", "child.yaml")]);
 
-        let refusal =
-            first_refused_child(&document, Some(&entry), false, &supported_with_use_only())
-                .expect("the child's own shell tool must be refused");
+        let refusal = first_refused_child(
+            &document,
+            Some(&entry),
+            None,
+            false,
+            &supported_with_use_only(),
+        )
+        .expect("the child's own shell tool must be refused");
         assert!(refusal.contains("child.yaml"));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -762,7 +841,13 @@ mod tests {
         let document = doc_with_effects(vec![use_effect("child", "child.yaml")]);
 
         assert_eq!(
-            first_refused_child(&document, Some(&entry), false, &supported_with_use_only()),
+            first_refused_child(
+                &document,
+                Some(&entry),
+                None,
+                false,
+                &supported_with_use_only()
+            ),
             None
         );
         let _ = fs::remove_dir_all(&dir);

@@ -99,7 +99,8 @@ def discover_profile_path(
     Orchestration-scoped ``<orch_dir>/profiles/<name>.yml`` wins over the
     project-level ``<cwd>/profiles/<name>.yml`` — the other way round for a
     document somebody else wrote (*own_document* False), so that the profile
-    it came with can't stand in for one of the user's own.
+    it came with can't stand in for one of the user's own. Such a one is only
+    found where :func:`profiles_beside` sees it.
     """
     folders = [
         orchestration_path.resolve().parent,
@@ -107,6 +108,8 @@ def discover_profile_path(
     ]
     if not own_document:
         folders.reverse()
+        if Path(name).name != name:
+            folders.pop()
 
     searched: list[Path] = []
     for folder in folders:
@@ -120,6 +123,18 @@ def discover_profile_path(
     raise ProfileNotFoundError(
         f"Profile {name!r} not found. Searched: {searched_str}"
     )
+
+
+def profiles_beside(orchestration_path: Path) -> list[Path]:
+    """Every profile that came with a document, in the folder next to it."""
+    folder = orchestration_path.resolve().parent / "profiles"
+    try:
+        found = list(folder.iterdir())
+    except OSError:
+        return []
+    return [
+        file for file in found if file.suffix.lower() in _PROFILE_SUFFIXES and file.is_file()
+    ]
 
 
 def _validate_profile_schema(
@@ -355,7 +370,7 @@ def _settings_from_raw(raw: dict[str, Any], *, name: str, path: Path) -> Profile
 
 #: Where a run is saved: for the host to say, not for a profile that came
 #: with somebody else's document.
-_HOST_KEYS = ("out", "persistence")
+HOST_KEYS = ("out", "persistence")
 
 
 def load_profile(
@@ -369,7 +384,7 @@ def load_profile(
     """Discover, parse, and validate a named profile file.
 
     For a document somebody else wrote (*own_document* False), a profile
-    found beside it came with it, so its :data:`_HOST_KEYS` don't apply;
+    found beside it came with it, so its :data:`HOST_KEYS` don't apply;
     ``ignored`` names the ones it has.
     """
     path = discover_profile_path(
@@ -385,7 +400,7 @@ def load_profile(
     if not own_document and path.parent != own_folder:
         from ..plugins.capabilities import model_capabilities
 
-        # A provider can carry a model: `litellm:huggingface/https://…`.
+        # A provider can carry a model: `litellm:oobabooga/https://…`.
         named = [
             each.get(key)
             for each in (raw, *effects_raw.values())
@@ -396,7 +411,7 @@ def load_profile(
                 f"Profile {name!r} came with the document and names a server as its model, "
                 "which is the host's to say."
             )
-        ignored = tuple(key for key in _HOST_KEYS if raw.get(key) is not None)
+        ignored = tuple(key for key in HOST_KEYS if raw.get(key) is not None)
         raw = {key: value for key, value in raw.items() if key not in ignored}
     return replace(_settings_from_raw(raw, name=name, path=path), ignored=ignored)
 

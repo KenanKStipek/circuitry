@@ -129,7 +129,7 @@ def resolve_prompt_file_path(
     path_str: str,
     *,
     document_dir: Path,
-    confinement_root: Path,
+    confinement_root: Path | None,
     field: str,
 ) -> Path:
     """The resolved, confined filesystem path a ``{file: <path_str>}`` names.
@@ -140,7 +140,9 @@ def resolve_prompt_file_path(
     *confinement_root*. Raises :class:`PromptFileError`, naming *field*, for
     an absolute path, a ``{{ }}`` template tag, or a path that escapes the
     project — existence/readability is :func:`resolve_prompt_file`'s own
-    concern, once it has a path to read.
+    concern, once it has a path to read. ``None`` for *confinement_root*
+    leaves the last check out: for naming the file, never for reading it into
+    a run.
     """
     if not isinstance(path_str, str) or not path_str.strip():
         raise PromptFileError(f"{field}: 'file' must be a non-empty string path.")
@@ -159,8 +161,11 @@ def resolve_prompt_file_path(
     candidate = document_dir / raw
     try:
         resolved = candidate.resolve(strict=False)
-    except OSError as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
+        # ValueError: a NUL in the name. RuntimeError: a loop of symlinks.
         raise PromptFileError(f"{field}: could not resolve 'file' {path_str!r}: {exc}") from exc
+    if confinement_root is None:
+        return resolved
     confinement_resolved = confinement_root.resolve(strict=False)
 
     if not path_is_inside(resolved, confinement_resolved):

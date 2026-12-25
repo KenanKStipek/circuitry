@@ -65,8 +65,8 @@ pub use capabilities::{
 };
 pub use capability_gate::{
     APPROVED_FILES_KEY, CAPABILITY_ALLOW_KEY, CAPABILITY_CEILING_KEY, CapabilityConsentError,
-    allowed_for_this_run, capabilities_beyond_ceiling, capability_ceiling, is_approved_file,
-    require_within_ceiling,
+    allow_hint, allowed_for_this_run, capabilities_beyond_ceiling, capability_ceiling,
+    is_approved_file, require_within_ceiling,
 };
 pub use complexity::{
     ComplexityBand, ComplexitySettings, DecompositionSettings, RoutingSettings, SCORE_MAX,
@@ -84,7 +84,7 @@ pub use merge::merge_runtime;
 pub use parsed_stdout::{drops_parsed_stdout, parsed_stdout_errors};
 pub use persistence::persistence_enabled;
 pub use profile::{
-    ProfileError, ProfileSettings, collect_orchestration_condition_paths,
+    HOST_KEYS, ProfileError, ProfileSettings, collect_orchestration_condition_paths,
     collect_orchestration_effect_paths, condition_target_message, profile_name_from_path,
     settings_from_raw, validate_effect_paths, validate_profile_routing_pins,
 };

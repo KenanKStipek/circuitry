@@ -114,6 +114,18 @@ pub fn read_cached(path: &Path) -> io::Result<Vec<u8>> {
     })
 }
 
+/// Lets this thread's active cache answer for *other*, another name of
+/// *path*, with the bytes it already read there.
+pub fn also_as(path: &Path, other: &Path) {
+    CACHE.with(|cell| {
+        if let Some(cache) = cell.borrow_mut().as_mut() {
+            if let Some(data) = cache.get(path).cloned() {
+                cache.insert(other.to_path_buf(), data);
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

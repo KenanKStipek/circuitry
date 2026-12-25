@@ -84,6 +84,7 @@ use crate::{CancellationToken, Frame, NodeRef, RunContext, RunObserver, Store, V
 use electricity_bytecode::{
     EffectPath, ExpectCondition, OnError, Op, Program, ResumeMode, UseOp, UseSource,
 };
+use electricity_compiler::library;
 use electricity_value::pycompat::PyExc;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
@@ -694,14 +695,33 @@ fn resolve_path_child(
     raw: &str,
     orchestration_dir: &Path,
     legacy: bool,
+    runtime_config: &Value,
 ) -> Result<PathBuf, String> {
-    let candidate = PathBuf::from(raw);
-    if candidate.is_file() {
-        return Ok(candidate);
+    let came_in = library::came_in(runtime_config);
+    if let Some(own) =
+        electricity_compiler::use_children::own_file(raw, Some(orchestration_dir), came_in)
+    {
+        return Ok(own);
     }
-    let relative = orchestration_dir.join(raw);
-    if relative.is_file() {
-        return Ok(relative);
+    let candidates = [PathBuf::from(raw), orchestration_dir.join(raw)];
+    let found = candidates.into_iter().find(|path| path.is_file());
+    if came_in.is_some() {
+        // `_check_file_reach`: a file outside the folder that a library
+        // document came in is one of the user's, so before it is opened, the
+        // document needs `fs-read`. One that is nowhere gets the same answer,
+        // or the document could tell which files the user has.
+        electricity_config::require_within_ceiling(
+            &format!(
+                "use '{name}': {}, not in the document's own folder,",
+                Value::Str(raw.to_string()).py_repr()
+            ),
+            &BTreeSet::from([electricity_config::FS_READ.to_string()]),
+            runtime_config,
+        )
+        .map_err(|err| err.message)?;
+    }
+    if let Some(found) = found {
+        return Ok(found);
     }
     if legacy {
         Err(format!(
@@ -713,29 +733,6 @@ fn resolve_path_child(
             "Use effect '{name}': path '{raw}' not found (checked absolute, cwd-relative, \
              and parent-orchestration-relative)."
         ))
-    }
-}
-
-/// `core/use.py::UseRuntime._check_file_reach`: a file outside the folder
-/// that a library document came in is one of the user's, so before it is
-/// opened, the document needs `fs-read`.
-fn check_file_reach(
-    name: &str,
-    raw: &str,
-    resolved: &Path,
-    runtime_config: &Value,
-) -> Result<(), String> {
-    match electricity_compiler::library::came_in(runtime_config) {
-        Some(root) if !resolved.starts_with(root) => electricity_config::require_within_ceiling(
-            &format!(
-                "use '{name}': {}, outside the document's own folder,",
-                Value::Str(raw.to_string()).py_repr()
-            ),
-            &BTreeSet::from([electricity_config::FS_READ.to_string()]),
-            runtime_config,
-        )
-        .map_err(|err| err.message),
-        _ => Ok(()),
     }
 }
 
@@ -754,6 +751,10 @@ struct LoadedChild {
     origin: electricity_compiler::DocumentOrigin,
     /// `None` for an inline child (`meta.resolved_path` stays `null`).
     resolved_path: Option<String>,
+    /// What consent sees of it, from the bytes that *document* was read from:
+    /// all that a library entry is, or this one file of the library document
+    /// that brings it along. Empty for any other child.
+    approval: library::Approval,
     /// Whether the library is where it comes from: it is limited, and needs
     /// consent of its own.
     library_entry: bool,
@@ -774,8 +775,7 @@ fn limits_of_child(
     loaded: &LoadedChild,
     runtime_config: &Value,
 ) -> Result<Option<Value>, String> {
-    use electricity_compiler::library::{self, Limits};
-    let held_to = |limits: Limits| {
+    let held_to = |limits: library::Limits| {
         let mut config = runtime_config.as_dict().cloned().unwrap_or_default();
         limits.install(&mut config);
         Value::Dict(config)
@@ -787,7 +787,7 @@ fn limits_of_child(
         let limits = library::limits_of(
             &loaded.label,
             Path::new(&loaded.identity),
-            &loaded.document,
+            loaded.approval.clone(),
             &required,
             Some(runtime_config),
             &allowed,
@@ -795,25 +795,31 @@ fn limits_of_child(
         .map_err(|refusal| format!("use '{name}': child {refusal}"))?;
         return Ok(Some(held_to(limits)));
     }
-    let root = library::came_in(runtime_config)
-        .filter(|_| loaded.resolved_path.is_some())
-        .filter(|_| {
-            !electricity_config::is_approved_file(&loaded.identity, &loaded.digest, runtime_config)
-        });
-    let Some(root) = root else {
+    let came_in = library::came_in(runtime_config).filter(|_| {
+        let (path, digest) = (&loaded.identity, &loaded.approval.digest);
+        loaded.resolved_path.is_some()
+            && !electricity_config::is_approved_file(path, digest, runtime_config)
+    });
+    let Some(came_in) = came_in else {
         electricity_config::require_within_ceiling(&label, &required, runtime_config)
             .map_err(|err| err.message)?;
         return Ok(None);
     };
-    let config = held_to(Limits {
+    let beyond: BTreeSet<String> = required.difference(&allowed).cloned().collect();
+    if !beyond.is_empty() {
+        let names: Vec<&str> = beyond.iter().map(String::as_str).collect();
+        return Err(format!(
+            "{label} needs {}, and it isn't among the files that were approved with this \
+             document, as they were: a template named it, or it changed. {}",
+            names.join(", "),
+            electricity_config::allow_hint(&beyond)
+        ));
+    }
+    Ok(Some(held_to(library::Limits {
         ceiling: allowed,
-        came_in: root.to_path_buf(),
-        ..Limits::default()
-    });
-    let label = format!("{label}, not approved with the document as it is now,");
-    electricity_config::require_within_ceiling(&label, &required, &config)
-        .map_err(|err| err.message)?;
-    Ok(Some(config))
+        came_in: came_in.to_path_buf(),
+        ..Default::default()
+    })))
 }
 
 /// `core/use.py::UseRuntime._load_child_orch`, *validate*'s own
@@ -910,6 +916,7 @@ async fn load_child<R: ParamsCtx>(
                 document_dir,
                 origin: electricity_compiler::DocumentOrigin::Generated,
                 resolved_path: None,
+                approval: Default::default(),
                 library_entry: false,
             })
         }
@@ -952,21 +959,27 @@ async fn load_child<R: ParamsCtx>(
                 document_dir,
                 origin: electricity_compiler::DocumentOrigin::Generated,
                 resolved_path: None,
+                approval: Default::default(),
                 library_entry: false,
             })
         }
         UseSource::Path(raw) | UseSource::Orchestration(raw) => {
             let legacy = matches!(source, UseSource::Orchestration(_));
-            let resolved = resolve_path_child(name, raw, run_ctx.orchestration_dir, legacy)?;
+            let resolved = resolve_path_child(
+                name,
+                raw,
+                run_ctx.orchestration_dir,
+                legacy,
+                run_ctx.runtime_config,
+            )?;
             let identity_path =
                 std::fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
-            check_file_reach(name, raw, &identity_path, run_ctx.runtime_config)?;
             let identity = identity_path.display().to_string();
             let document_dir = identity_path
                 .parent()
                 .unwrap_or(&identity_path)
                 .to_path_buf();
-            let came_in = electricity_compiler::library::came_in(run_ctx.runtime_config);
+            let came_in = library::came_in(run_ctx.runtime_config);
             let confinement_root = electricity_compiler::project_root::child_confinement_root(
                 &document_dir,
                 Some(run_ctx.runtime_config),
@@ -977,10 +990,7 @@ async fn load_child<R: ParamsCtx>(
             // document names by a path came with it, or was asked about just
             // above as one of the user's files.
             let library_entry = came_in.is_none()
-                && electricity_compiler::library::is_cached(
-                    &identity_path,
-                    Some(run_ctx.runtime_config),
-                );
+                && library::is_cached(&identity_path, Some(run_ctx.runtime_config));
             // One on-disk read per file for this child's own
             // load/digest cycle (#405): dropped at this match arm's own
             // closing brace, well before `load_child`'s caller ever
@@ -991,6 +1001,8 @@ async fn load_child<R: ParamsCtx>(
             // `.await` -- DESIGN.md §13.
             let _use_child_file_cache = electricity_compiler::file_cache::enter();
             let document = electricity_compiler::load_document(&resolved).map_err(|e| e.0)?;
+            // Consent goes by the resolved path, and by these same bytes.
+            electricity_compiler::file_cache::also_as(&resolved, &identity_path);
             if validate {
                 let errors = electricity_compiler::structural_errors(&document);
                 if !errors.is_empty() {
@@ -1006,6 +1018,18 @@ async fn load_child<R: ParamsCtx>(
                 &confinement_root,
             )
             .map_err(|e| e.0)?;
+            let approval = if library_entry {
+                library::approval_for(&identity_path, &document, Some(run_ctx.runtime_config))
+                    .map_err(|e| e.0)?
+            } else if let Some(came_in) = came_in {
+                library::Approval {
+                    digest: library::file_digest(&identity_path, &document, came_in)
+                        .map_err(|e| e.0)?,
+                    ..Default::default()
+                }
+            } else {
+                Default::default()
+            };
             let label = resolved.display().to_string();
             // A child named by path is part of the code its caller runs, so
             // it gets its parent's trust: a prompt's `file: {from: ...}`
@@ -1031,6 +1055,7 @@ async fn load_child<R: ParamsCtx>(
                 document_dir: document_dir.clone(),
                 origin,
                 resolved_path: Some(label),
+                approval,
                 library_entry,
             })
         }

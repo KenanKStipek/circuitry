@@ -384,15 +384,15 @@ fn names_a_server(value: &Value) -> bool {
 }
 
 /// `plugins/capabilities.py::model_capabilities`: what the models a document
-/// names need. A litellm model can be the address of the server that runs
-/// it, and `cof` sends that server the provider's API key: `env` and
-/// `network`. electricity has no litellm, and asks the same.
-fn model_capabilities(names: &[Option<&Value>]) -> BTreeSet<String> {
+/// names need -- `network` for the address of a server, which some models of
+/// `cof`'s litellm adapter are and which is then sent the prompt.
+/// electricity has no litellm, and asks the same.
+pub(crate) fn model_capabilities(names: &[Option<&Value>]) -> BTreeSet<String> {
+    let mut needed = BTreeSet::new();
     if names.iter().flatten().any(|name| names_a_server(name)) {
-        BTreeSet::from([ENV.to_string(), NETWORK.to_string()])
-    } else {
-        BTreeSet::new()
+        needed.insert(NETWORK.to_string());
     }
+    needed
 }
 
 /// `plugins/capabilities.py::prompt_capabilities`: what a `prompt` effect,

@@ -166,14 +166,16 @@ fn no_file_of_its_own(field: &str) -> CompileError {
 /// The resolved, confined filesystem path a `{file: <path_str>}` names,
 /// plus *path_str* itself (every caller needs it again for a later
 /// error message) -- `core/prompt_files.py::resolve_prompt_file_path`.
+/// `None` for *confinement_root* leaves out whether it is inside: for naming
+/// the file, never for reading it into a run.
 pub(crate) fn resolve_prompt_file_path(
     file_value: &Value,
     field: &str,
     document_dir: &Path,
-    confinement_root: &Path,
+    confinement_root: Option<&Path>,
 ) -> Result<(String, PathBuf), CompileError> {
     let path_str = match file_value {
-        Value::Str(s) if !s.trim().is_empty() => s.clone(),
+        Value::Str(s) if !electricity_value::pycompat::py_strip(s).is_empty() => s.clone(),
         _ => {
             return Err(CompileError(format!(
                 "{field}: 'file' must be a non-empty string path."
@@ -202,6 +204,9 @@ pub(crate) fn resolve_prompt_file_path(
             repr_str(&path_str)
         ))
     })?;
+    let Some(confinement_root) = confinement_root else {
+        return Ok((path_str, resolved));
+    };
     let confinement_resolved = resolve_non_strict(confinement_root).map_err(|err| {
         CompileError(format!(
             "{field}: could not resolve 'file' {}: {err}",
@@ -229,7 +234,7 @@ fn resolve_prompt_file(
     confinement_root: &Path,
 ) -> Result<String, CompileError> {
     let (path_str, resolved) =
-        resolve_prompt_file_path(file_value, field, document_dir, confinement_root)?;
+        resolve_prompt_file_path(file_value, field, document_dir, Some(confinement_root))?;
 
     if !resolved.exists() {
         return Err(CompileError(format!(
