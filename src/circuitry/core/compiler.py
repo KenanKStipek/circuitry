@@ -1152,7 +1152,7 @@ def _compile_decision(
 ) -> DecisionDef:
     """A condition's ``mode: decision`` (#1000). *where* names the condition in
     an error; *field* is its key."""
-    from ..plugins.systemone import normalize_questions, question_errors
+    from ..plugins.systemone import normalize_questions
 
     for key in ("model", "question"):
         value = raw.get(key)
@@ -1178,10 +1178,11 @@ def _compile_decision(
     if raw.get("criteria") is not None:
         question["criteria"] = raw["criteria"]
     question = normalize_questions({QUESTION_ID: question})[QUESTION_ID]
-    criteria = question.get("criteria")
-    if criteria is not None and (
-        question_errors({QUESTION_ID: question}, static=True)
-        or not all(isinstance(value, str) for value in criteria.values())
+    criteria = question.get("criteria") or None
+    if criteria is not None and not (
+        isinstance(criteria, dict)
+        and set(criteria) <= {"true", "false"}
+        and all(isinstance(value, str) for value in criteria.values())
     ):
         raise ValueError(
             f"{where}: 'criteria' says what a yes and a no mean: 'true' and 'false', each a string."

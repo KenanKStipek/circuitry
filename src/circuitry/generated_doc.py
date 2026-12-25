@@ -468,13 +468,23 @@ def current_shell_allowlist(runtime_config: Mapping[str, Any] | None) -> frozens
     )
 
 
+def _is_sensitive(key: Any, rendered: Any) -> bool:
+    """Whether *key*'s value must be the author's own literal text (#772 rule
+    6): one of :data:`_SENSITIVE_SHAPE_KEYS`, or a condition's ``mode`` that
+    renders to ``decision``, which asks through a tool and so picks one just
+    as a ``provider`` does (#1000)."""
+    return key in _SENSITIVE_SHAPE_KEYS or (
+        key == "mode" and _normalize_name(rendered) == "decision"
+    )
+
+
 def _same_shape(a: Any, b: Any, *, sensitive: bool = False) -> bool:
     """Whether *a* (parsed from the unrendered template) and *b* (the
     rendered, final document) agree on structure at this node and below.
 
     A scalar is compatible with a scalar — rendering a value in is exactly
     what "only values templated in" means — unless *sensitive* says this
-    position is one of :data:`_SENSITIVE_SHAPE_KEYS` (#772 rule 6): there, a
+    position is one :func:`_is_sensitive` names (#772 rule 6): there, a
     rendered value that merely happens to equal what the author could have
     written is still generated, because a Mustache tag that renders to
     ``shell`` today can render to anything else tomorrow. A dict/list is
@@ -488,7 +498,7 @@ def _same_shape(a: Any, b: Any, *, sensitive: bool = False) -> bool:
         if set(a) != set(b):
             return False
         return all(
-            _same_shape(a[key], b[key], sensitive=key in _SENSITIVE_SHAPE_KEYS)
+            _same_shape(a[key], b[key], sensitive=_is_sensitive(key, b[key]))
             for key in a
         )
     if isinstance(a, list) or isinstance(b, list):

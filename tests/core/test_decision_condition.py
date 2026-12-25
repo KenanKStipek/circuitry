@@ -29,6 +29,7 @@ from circuitry.core.state_ns import validate_bare_input_refs
 from circuitry.core.yaml_load import load_yaml
 from circuitry.generated_doc import (
     generated_document_errors,
+    is_generated_inline,
     static_tool_providers,
     static_tool_providers_from_definitions,
 )
@@ -438,6 +439,7 @@ def _without(key: str) -> dict[str, Any]:
         ),
         ({**CONDITION, "criteria": {"yes": "It is"}}, "'criteria' says what a yes and a no mean"),
         ({**CONDITION, "criteria": {"true": ["It is"]}}, "'criteria' says what a yes and a no mean"),
+        ({**CONDITION, "criteria": {"from": "input.x"}}, "'criteria' says what a yes and a no mean"),
         ({**CONDITION, "question": "Is {{it?"}, ".question: malformed Mustache template"),
         ({**CONDITION, "state": ["{{> part}}"]}, ".state[0]: malformed Mustache template"),
         ({**CONDITION, "state": {"a": {"from": "nowhere.x"}}}, ".state.a'"),
@@ -513,6 +515,18 @@ def test_a_compiled_document_says_the_same() -> None:
     assert static_tool_providers_from_definitions(root) == {"systemone"}
     model = {**IF, "if": {"mode": "model", "template": "Is it?"}}
     assert static_tool_providers_from_definitions(compile_orchestration(orch={"effects": [model]})) == set()
+
+
+def test_a_mode_that_renders_to_decision_is_not_the_authors_own() -> None:
+    # As a tool's `provider` is: what data picked is held to what the
+    # document around it may use.
+    inline = "effects: [{type: if, if: {mode: '%s', model: m, question: q, state: x}, then: []}]"
+    rendered = load_yaml(inline % "decision")
+    assert is_generated_inline(inline % "{{input.mode}}", rendered)
+    assert not is_generated_inline(inline % "decision", rendered)
+    # Any other `mode`, a tool's among them, may be templated as before.
+    params = "effects: [{type: tool, name: t, provider: json, params: {mode: '%s'}}]"
+    assert not is_generated_inline(params % "{{input.mode}}", load_yaml(params % "parse"))
 
 
 def _ask(server: StandIn, **runtime: Any) -> Any:
