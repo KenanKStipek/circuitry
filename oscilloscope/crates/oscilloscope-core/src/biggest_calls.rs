@@ -102,7 +102,7 @@ fn cached_share<'a>(calls: impl IntoIterator<Item = &'a &'a Call>) -> Option<f64
     let known = calls.into_iter().filter(|call| call.sent > 0);
     let known = known.filter_map(|call| Some((call.cached?, call.sent)));
     let (cached, sent) = known.fold((0, 0), |sum, call| (sum.0 + call.0, sum.1 + call.1));
-    (sent > 0).then(|| cached as f64 / sent as f64)
+    (sent > 0).then_some(cached as f64 / sent as f64)
 }
 
 /// The calls of the run, the largest first.
