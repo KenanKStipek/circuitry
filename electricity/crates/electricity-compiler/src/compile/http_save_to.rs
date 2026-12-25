@@ -7,12 +7,11 @@
 //! rendered value yet).
 //!
 //! `cof check`'s own "only a document run by path may name `save_to`"
-//! refusal (`_LIMITED_SAVE_TO`) *does* have a counterpart here: the
-//! top-level document electricity runs is always trusted (DESIGN.md
-//! §11), but a `use` child compiled as [`crate::DocumentOrigin::
-//! LimitedFile`] or [`crate::DocumentOrigin::Generated`] is not -- the
-//! same `trusted` [`crate::compile::secrets::check_param_secrets`]
-//! takes.
+//! refusal (`_LIMITED_SAVE_TO`) *does* have a counterpart here: a
+//! document compiled as [`crate::DocumentOrigin::LimitedFile`] (one from
+//! the library cache, a child of a limited parent) or
+//! [`crate::DocumentOrigin::Generated`] is not trusted -- the same
+//! `trusted` [`crate::compile::secrets::check_param_secrets`] takes.
 
 use electricity_value::Value;
 

@@ -38,6 +38,7 @@
 
 use crate::config::CircuitryConfig;
 use crate::util::is_truthy;
+use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::BTreeSet;
 
@@ -83,13 +84,13 @@ pub(crate) fn format_list(items: &[String]) -> String {
 /// `provider:` override on an enabled prompt names an adapter
 /// Circuitry knows but this build cannot build.
 pub fn provider_token_to_adapter(token: &str) -> Option<String> {
-    let parsed = token.trim();
+    let parsed = py_strip(token);
     if parsed.is_empty() {
         return None;
     }
     match parsed.split_once(':') {
         Some((head, _)) => {
-            let head = head.trim();
+            let head = py_strip(head);
             if head.is_empty() {
                 None
             } else {
@@ -139,7 +140,7 @@ fn walk_effects(
             }
             "tool" => {
                 if let Some(provider) = get(effect, "provider").and_then(Value::as_str) {
-                    let provider = provider.trim();
+                    let provider = py_strip(provider);
                     if !provider.is_empty() {
                         tools.insert(provider.to_string());
                     }
@@ -176,7 +177,7 @@ pub fn walk_orchestration_refs(
     if let Some(orch) = document.as_dict() {
         if include_document_adapter {
             if let Some(top_adapter) = get(orch, "adapter").and_then(Value::as_str) {
-                let top_adapter = top_adapter.trim();
+                let top_adapter = py_strip(top_adapter);
                 if !top_adapter.is_empty() {
                     adapters.insert(top_adapter.to_string());
                 }

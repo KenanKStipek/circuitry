@@ -35,8 +35,8 @@ Decisions" instead of citing an external project file repeatedly:
   <file>`/`--resume last`. The legacy
   `electricity <config.json> <orchestration.yml> ...` form (config always the first positional,
   never discovered) keeps working as an alias. The orchestration file is always operator-chosen on
-  the command line and therefore fully trusted — no document-discovery mechanism, no
-  document-trust classification. `--config` is the one exception to "explicit only": when it's
+  the command line and therefore fully trusted — no document-discovery mechanism, and one
+  document that isn't the operator's own: a file in the library cache directory (§14). `--config` is the one exception to "explicit only": when it's
   omitted, `run` discovers a config file exactly as `cof run` does — `CIRCUITRY_CONFIG`, then a
   project config (`circuitry.config.json`/`config.json`) in the working directory gated by `cof
   trust`'s own trust store (read-only: electricity never writes it), then the global config
@@ -150,7 +150,7 @@ flag for refuses the replay outright, rather than dropping it; the surrounding s
 | MCP **server** surface (`circuitry-mcp`, `host_claude` adapter) | electricity is a runner, not an interactive agent host; `host_claude`'s `generate()` has no transport of its own — it calls back into a live MCP session that only exists inside `cof`'s server (tools-adapters-plugins §3.9). electricity registers the adapter name only to reproduce `cof`'s own "cannot be built from config" error. |
 | REST trigger / scheduler | Deployment-time concern layered over a runner, not the runner itself; nothing here precludes a caller from wrapping the CLI or library in one later. |
 | The step cache (`cache:`, `cof cache`, `--no-cache`) | Removed from Circuitry itself (#353); electricity never had it to begin with. |
-| Document discovery / untrusted-document `runtime:` filtering | The orchestration file is always operator-chosen on the command line = trusted (Decisions, above, now narrowed to the document only — `--config` gained discovery in issue #728). Every document `runtime:` key electricity reads is honored as-is; there is no notion of an untrusted document to filter against (runtime-semantics §8.6's `ORCHESTRATION_RUNTIME_KEYS` trust split collapses to "always trusted"). |
+| Document discovery / untrusted-document `runtime:` filtering | The orchestration file is always operator-chosen on the command line = trusted (Decisions, above, now narrowed to the document only — `--config` gained discovery in issue #728). Every `runtime:` key of such a document is honored as-is. The one untrusted document is one inside the library cache directory (§14, issue #1003): of its `runtime:` only `complexity` and `state` apply (runtime-semantics §8.6's `ORCHESTRATION_RUNTIME_KEYS`). |
 | Chevron's own file-based `{{> name}}` partial loading | Removed from both Circuitry and electricity (Decisions, above); it reads an arbitrary file from the process CWD by name, which is both a parity-fragile feature (no production document uses it) and a minor file-disclosure surface for no real benefit. `{{> name}}` itself is not removed — it is built, through prompt composition (issues #396/#487, §3.6 above), splicing in a declared `prompts:` entry or an effect's own rendered text instead of a file. |
 
 **Production-only surface.** electricity's only way to trust an orchestration file is for an
@@ -2693,9 +2693,8 @@ the working directory and gated by `cof trust`'s own trust store (`trusted.json`
 global config) — read-only, electricity never writes it — narrowed against the global config's
 own allowlists the same way (`_narrow_allowlists`), then the global config
 (`~/.config/circuitry/config.json`). Either way, the orchestration file stays operator-chosen and
-therefore trusted; electricity never evaluates any notion of document trust at run time
-(§1's Decisions/Non-goals: document trust and config-file discovery are separate concerns, and
-only the latter changed).
+therefore trusted, with one exception the reference makes too: a file inside the library cache
+directory is somebody else's, whatever names it (§14).
 
 **The user's private `.env`** (issue #468). Before resolving the config file, the `electricity`
 binary's own startup ports `cli/config.py::load_user_env`: it loads the private `.env` file
@@ -2741,10 +2740,10 @@ with existing deployments.
 **A document's own `runtime:` block.** The reference restricts an orchestration's own `runtime:`
 block to `ORCHESTRATION_RUNTIME_KEYS = {"complexity", "state"}` unless the whole document is
 trusted (run by path, not a bare library name) — every other `runtime.<key>` an untrusted
-document sets is dropped with a warning. electricity has no untrusted-document case at all (both
-files are operator-chosen and trusted, §1), so this restriction collapses to "always trusted":
-electricity honors **every** `runtime.<key>` a document sets, not only `complexity`/`state` (§4
-step 4's `use`-note, runtime-semantics §8.6). In practice, every production document inspected so
+document sets is dropped with a warning. electricity does the same: a document run by path is
+trusted, and **every** `runtime.<key>` it sets applies (§4 step 4's `use`-note, runtime-semantics
+§8.6), unless it lies in the library cache directory (§14) or the config sets
+`trust_orchestration_runtime`. In practice, every production document inspected so
 far that sets a `runtime:` block at all sets exactly `runtime.state.record_children: true`; the
 second key the reference's own allowlist names, `complexity`, is what a document uses to turn on
 scoring/routing/decomposition for itself (§9.7) without needing a config-file change.
@@ -2895,7 +2894,7 @@ divergence.
 | — | **Regex engine gap**: `fancy-regex`/`regex` do not cover the full Python `re` grammar (true backreference-plus-lookaround combinations, some lookbehind forms). | **Accept the gap for v1**, documented via tools-adapters-plugins §7 case 8 rather than hidden; revisit with an embedded PCRE/Oniguruma binding only if a production document's pattern actually needs it. | **No**: no production regex pattern uses lookaround or backreferences; re-scan if a future document adds one. |
 | — | **CEL crate gap**: the `cel` crate has ~820 skipped conformance cases upstream (mostly proto/extension-related) and is not independently verified against cel-python's own (non-spec-exact) behavior. | **Use `cel` behind the strict/non-strict layer, validated by a differential corpus** (§12) against cel-python on every expression the production documents actually use; keep `cel-core` as a documented fallback if a gap surfaces. | No — this is the research's own recommended mitigation, not an open call. |
 | — | **Was: the `cel` tool's own map results had no authored key order** (issue #723): the `cel` crate's own `cel::objects::Map` was backed by a plain `std::collections::HashMap`, not an insertion-ordered one the way `celtypes.MapType` (a Python `dict`) is -- a `cel` row whose own result was a multi-key map (a literal `{...}`, or a `state.` dict read straight through) could not carry its authored/insertion order into electricity's own `value` the way cof's does. | **Fixed by vendoring the `cel` crate** (`vendor/cel`, `vendor/cel/VENDORING.md`, wired in by the workspace `Cargo.toml`'s own `[patch.crates-io]`): its `Map` and the evaluator's own internal map representation (`common::types::map::DefaultMap`) are both backed by `indexmap::IndexMap` instead, so a map literal keeps its source order, a map read from `state` keeps `state`'s own order, and a map nested inside a list/map or chosen by a ternary keeps its own order too -- `electricity-cel::convert::to_json` no longer needs to sort a map's keys at all; `IndexMap`'s own equality stays order-insensitive, so CEL `==`/`in` are unaffected. | No -- electricity now matches cof exactly; closed. |
-| — | **`trust_orchestration_runtime` / untrusted-document `runtime:` filtering.** | **Collapse to "always trusted"** per the explicit-config decision (§11) — but confirm no production document's `runtime:` block relies on being *filtered* (i.e., assumes an untrusted key is silently dropped rather than applied). | **No**: no production document's `runtime:` block sets anything beyond `state.record_children`. |
+| — | **`trust_orchestration_runtime` / untrusted-document `runtime:` filtering.** | **Ported** (issue #1003): trusted by default, since a document is named by path; one from the library cache directory (§14) is filtered, unless the config or `CIRCUITRY_TRUST_ORCHESTRATION_RUNTIME` says otherwise. | **No**: no production document's `runtime:` block sets anything beyond `state.record_children`. |
 | — | **A `use` document naming `ref:`** (library lookup) rather than `path:`. | **Reject with a clear "library refs not supported; use `path:`" error** rather than attempting a partial library-resolution feature (§4 step 4) — electricity's `use` scope is filesystem-path children only (Decisions, §1). | **No**: no `use` child in the production document sets names a library `ref:` at all. |
 | — | **`host_claude` / MCP server surface.** | **Not implemented**; registered only to produce the matching "cannot build from config" error (§9.5). | No — explicitly out of scope (Decisions, §1). |
 | — | **Plugin-bridge process-sharing confused-deputy risk.** An earlier draft of §8.5 shared one process across every bridged plugin for a run; fixed to one process per plugin name (§8.5), which removes the risk at the design level. | **Already fixed** — listed here as the record of the finding, not as a remaining gap. | No. |
@@ -2964,12 +2963,16 @@ electricity's security posture mirrors Circuitry's (Decisions, §1: "same securi
 
 - **Explicit trust, no discovery.** Both the config file and the top-level orchestration file
   are operator-chosen and therefore fully trusted — no `cof trust`-equivalent prompt, no
-  implicit config search path. electricity does classify a *nested* document's own trust
-  (`DocumentOrigin`), the same distinction `cof check`/`cof run` make: a `use` child named by
-  `path:` inherits its parent's trust, where one named inline or generated at run time (a
-  reflector/decomposition plan) is never trusted, whatever its parent is — the boundary
-  `runtime.secrets`/`{secret: ...}` and `http`'s `save_to` (§13, issues #725/#726) are checked
-  against.
+  implicit config search path. The exception is a document inside the library cache directory
+  (issue #1003, the reference's own `effective_document_trust`): it is limited, however it is
+  named. Its `runtime:` sets `complexity` and `state` and nothing else, its `plugins:` only name
+  what the config lists, it can name no secret, a `{file: ...}` in it stays inside its own
+  directory, and what it can do needs consent (below). electricity classifies a *nested*
+  document's own trust too (`DocumentOrigin`), the same distinction `cof check`/`cof run` make: a
+  `use` child named by `path:` inherits its parent's trust, where one named inline or generated at
+  run time (a reflector/decomposition plan) is never trusted, whatever its parent is — the
+  boundary `runtime.secrets`/`{secret: ...}` and `http`'s `save_to` (§13, issues #725/#726) are
+  checked against.
 - **Shell allowlists + host pin, intersection semantics.** A `shell` effect's commands are
   bounded by the intersection of the document's own `allowed_commands` and the host's
   `runtime.plugins.shell.allowed_commands` pin — never their union (§8.4).
@@ -3014,9 +3017,9 @@ electricity's security posture mirrors Circuitry's (Decisions, §1: "same securi
   (Decisions, §1), but it does still resolve the one path condition: `electricity_config::
   is_cache_path` (issue #728, issue #337's own anti-bypass rule) checks whether the orchestration
   path given resolves inside the library cache directory (`CIRCUITRY_CACHE_DIR`/`XDG_CACHE_HOME`/
-  `~/.cache/circuitry/library` — electricity has no configured library source of its own, so this
-  is the only cache root there is to check against). A path run from there is gated exactly as a
-  library-sourced one would be: `required_capabilities` (the document's own tool providers, by
+  `~/.cache/circuitry/library`), or the cache directory of a `github` source in the config's
+  `runtime.library.sources` that sets its own `cache_dir`. A path run from there is gated exactly
+  as a library-sourced one would be: `required_capabilities` (the document's own tool providers, by
   `plugins/capabilities.py`'s table, plus every reachable `use` child's) must be covered by
   `trusted.json`'s `document_capabilities` entry for that file (read-only — electricity never
   writes it) union `--allow-capabilities`, or the run is refused before anything executes, with

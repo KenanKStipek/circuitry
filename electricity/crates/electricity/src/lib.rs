@@ -1630,6 +1630,20 @@ pub async fn run_orchestration_with_config(
             Ok(loaded) => loaded,
             Err(err) => fail!(err.to_string()),
         };
+    // A document inside the library cache directory is one somebody else
+    // wrote, whatever names it (#337, #343): it is limited, and it needs
+    // consent for what it can do. Any other is the user's own.
+    let in_library_cache = electricity_config::is_cache_path(
+        &req.orchestration_path,
+        &current_env_vars(),
+        std::env::home_dir().as_deref(),
+        cfg.runtime.as_ref(),
+    );
+    let loaded = if in_library_cache {
+        loaded.from_the_library_cache(cfg.trust_orchestration_runtime)
+    } else {
+        loaded
+    };
 
     // PR #441: re-seed `state["input"]` now that the
     // real document is loaded, restoring a declared `type: string`
@@ -1814,61 +1828,56 @@ pub async fn run_orchestration_with_config(
     // electricity run. An ordinary path run outside the cache
     // directory is never gated (`ceiling` stays `None`, same as
     // today).
-    let capability_ceiling: Option<std::collections::BTreeSet<String>> =
-        if electricity_config::is_cache_path(
-            &req.orchestration_path,
-            &current_env_vars(),
-            std::env::home_dir().as_deref(),
+    let capability_ceiling: Option<std::collections::BTreeSet<String>> = if in_library_cache {
+        let mut required = electricity_config::required_capabilities(&loaded.document);
+        for (_, child) in electricity_compiler::use_children::iter_use_children(
+            &loaded.document,
+            Some(&req.orchestration_path),
         ) {
-            let mut required = electricity_config::required_capabilities(&loaded.document);
-            for (_, child) in electricity_compiler::use_children::iter_use_children(
-                &loaded.document,
-                Some(&req.orchestration_path),
-            ) {
-                required.extend(electricity_config::required_capabilities(&child));
-            }
-            if required.is_empty() {
-                Some(std::collections::BTreeSet::new())
-            } else {
-                let allowed: std::collections::BTreeSet<String> =
-                    req.allow_capabilities.iter().cloned().collect();
-                // `document_content_digest`'s own byte identity, minus
-                // its `{file: ...}` prompt-reference extension (#396):
-                // a document that itself names no prompt file digests
-                // identically either way, which covers every document
-                // this gate's own conformance coverage exercises; one
-                // that does would compute a different digest here than
-                // `cof trust` recorded it under, so a past consent for
-                // it would never be found (fails closed, never open).
-                let digest = electricity_config::config_trust::config_digest(
-                    // Shared with the document load above (#405): this gate's own
-                    // digest hashes the exact same bytes `prepare_document` already
-                    // read, through the same cache, never a second, independent
-                    // read that could by then see different bytes.
-                    &electricity_compiler::file_cache::read_cached(&req.orchestration_path)
-                        .unwrap_or_default(),
-                );
-                let consented = std::env::home_dir()
-                    .map(|home| electricity_config::trust_store_path(&home))
-                    .and_then(|store_path| {
-                        electricity_config::consented_capabilities(&digest, &store_path)
-                    })
-                    .unwrap_or_default();
-                let covered: std::collections::BTreeSet<String> =
-                    consented.union(&allowed).cloned().collect();
-                let missing: std::collections::BTreeSet<String> =
-                    required.difference(&covered).cloned().collect();
-                if !missing.is_empty() {
-                    fail!(electricity_config::refusal_message(
-                        &req.orchestration_path.display().to_string(),
-                        &missing,
-                    ));
-                }
-                Some(covered)
-            }
+            required.extend(electricity_config::required_capabilities(&child));
+        }
+        if required.is_empty() {
+            Some(std::collections::BTreeSet::new())
         } else {
-            None
-        };
+            let allowed: std::collections::BTreeSet<String> =
+                req.allow_capabilities.iter().cloned().collect();
+            // `document_content_digest`'s own byte identity, minus
+            // its `{file: ...}` prompt-reference extension (#396):
+            // a document that itself names no prompt file digests
+            // identically either way, which covers every document
+            // this gate's own conformance coverage exercises; one
+            // that does would compute a different digest here than
+            // `cof trust` recorded it under, so a past consent for
+            // it would never be found (fails closed, never open).
+            let digest = electricity_config::config_trust::config_digest(
+                // Shared with the document load above (#405): this gate's own
+                // digest hashes the exact same bytes `prepare_document` already
+                // read, through the same cache, never a second, independent
+                // read that could by then see different bytes.
+                &electricity_compiler::file_cache::read_cached(&req.orchestration_path)
+                    .unwrap_or_default(),
+            );
+            let consented = std::env::home_dir()
+                .map(|home| electricity_config::trust_store_path(&home))
+                .and_then(|store_path| {
+                    electricity_config::consented_capabilities(&digest, &store_path)
+                })
+                .unwrap_or_default();
+            let covered: std::collections::BTreeSet<String> =
+                consented.union(&allowed).cloned().collect();
+            let missing: std::collections::BTreeSet<String> =
+                required.difference(&covered).cloned().collect();
+            if !missing.is_empty() {
+                fail!(electricity_config::refusal_message(
+                    &req.orchestration_path.display().to_string(),
+                    &missing,
+                ));
+            }
+            Some(covered)
+        }
+    } else {
+        None
+    };
 
     // `--profile <path>` (issue #495): loaded right after the
     // allowlist check and before effective settings (DESIGN §6.11,
@@ -1934,6 +1943,7 @@ pub async fn run_orchestration_with_config(
         document_name,
         profile.as_ref(),
         req.adapter_override.as_deref(),
+        !in_library_cache,
     ) {
         Ok(effective) => effective,
         Err(err) => fail!(err.0),

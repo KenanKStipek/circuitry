@@ -1175,8 +1175,7 @@ never reaches the check at all.
 set, a document's own `runtime.adapters.<name>.adapter` key is dropped before the merge (the
 whole key is dropped, not left behind as an empty `{}` block, when nothing else is left in that
 entry), with the warning `runtime.adapters.<name>.adapter from <document> ignored: with
-enabled_adapters set, only config defines adapter aliases` — every document electricity runs is
-trusted (this module's own doc comment, at the top of `effective_settings.rs`), so without this
+enabled_adapters set, only config defines adapter aliases` — without this
 rule a trusted document could point an allowlisted alias at an adapter the allowlist doesn't
 list. Other keys in the same block (a `base_url` override, say) still apply.
 

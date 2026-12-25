@@ -21,6 +21,7 @@
 use crate::config_trust::{self, TrustState};
 use crate::util::{get, is_truthy};
 use electricity_json::ReadError;
+use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::HashMap;
 use std::fmt;
@@ -45,11 +46,8 @@ impl fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 /// `cli/config.py::CircuitryConfig`, narrowed to the fields electricity
-/// reads: no `trust_orchestration_runtime` (every document electricity
-/// runs is named by path, so [`crate::effective_settings`] always takes
-/// the trusted branch -- see that module's own doc comment), no
-/// `project_config`/`sources` (nothing to report: there is no discovery
-/// to explain). `plugins` keeps Circuitry's own looseness -- a
+/// reads: no `project_config`/`sources` (nothing to report: there is no
+/// discovery to explain). `plugins` keeps Circuitry's own looseness -- a
 /// non-string entry is a [`crate::effective_settings`]-time error
 /// (`"Plugins must be strings."`), not dropped silently here.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +73,9 @@ pub struct CircuitryConfig {
     /// with an unhandled `TypeError`/`ValueError` rather than a
     /// friendly [`ConfigError`] -- see this module's own tests).
     pub runtime: Option<Value>,
+    /// Lets a document from the library cache set host settings, as one of
+    /// the user's own does. Off by default.
+    pub trust_orchestration_runtime: bool,
 }
 
 impl Default for CircuitryConfig {
@@ -88,6 +89,7 @@ impl Default for CircuitryConfig {
             enabled_tools: None,
             environment: "dev".to_string(),
             runtime: None,
+            trust_orchestration_runtime: false,
         }
     }
 }
@@ -193,7 +195,7 @@ fn normalize_allowlist(value: Option<&Value>, lowercase: bool) -> Option<Vec<Str
             items
                 .iter()
                 .map(Value::py_str)
-                .map(|s| s.trim().to_string())
+                .map(|s| py_strip(&s).to_string())
                 .filter(|s| !s.is_empty())
                 .map(|s| if lowercase { s.to_lowercase() } else { s })
                 .collect(),
@@ -229,6 +231,10 @@ fn config_from_dict(merged: &Dict) -> CircuitryConfig {
         enabled_tools: normalize_allowlist(get(merged, "enabled_tools"), true),
         environment,
         runtime,
+        trust_orchestration_runtime: matches!(
+            get(merged, "trust_orchestration_runtime"),
+            Some(Value::Bool(true))
+        ),
     }
 }
 
@@ -472,7 +478,7 @@ fn apply_env_vars(merged: Dict, env: &HashMap<String, String>) -> Dict {
         if let Some(raw) = env.get(env_key) {
             let items: Vec<Value> = raw
                 .split(',')
-                .map(str::trim)
+                .map(py_strip)
                 .filter(|s| !s.is_empty())
                 .map(|s| Value::Str(s.to_string()))
                 .collect();
@@ -484,6 +490,16 @@ fn apply_env_vars(merged: Dict, env: &HashMap<String, String>) -> Dict {
         result.insert(
             Value::Str("environment".to_string()),
             Value::Str(environment.clone()),
+        );
+    }
+    if let Some(trust) = env
+        .get("CIRCUITRY_TRUST_ORCHESTRATION_RUNTIME")
+        .map(|raw| py_strip(raw).to_lowercase())
+        .filter(|raw| !raw.is_empty())
+    {
+        result.insert(
+            Value::Str("trust_orchestration_runtime".to_string()),
+            Value::Bool(matches!(trust.as_str(), "1" | "true" | "yes" | "on")),
         );
     }
 
@@ -854,6 +870,30 @@ mod tests {
             cfg.enabled_tools,
             Some(vec!["json".to_string(), "shell".to_string()])
         );
+    }
+
+    #[test]
+    fn trusting_every_documents_runtime_takes_a_true_in_the_file_or_a_yes_in_the_environment() {
+        let scratch = ScratchDir::new("trust-switch");
+        let trusts = |file: &str, env: Option<&str>| {
+            let env = env.map(|value| {
+                let name = "CIRCUITRY_TRUST_ORCHESTRATION_RUNTIME";
+                (name.to_string(), value.to_string())
+            });
+            let env: HashMap<String, String> = env.into_iter().collect();
+            resolve_config(&scratch.write_config(file), &env)
+                .unwrap()
+                .trust_orchestration_runtime
+        };
+        let (on, off) = (r#"{"trust_orchestration_runtime": true}"#, "{}");
+        assert!(trusts(on, None));
+        assert!(!trusts(off, None));
+        assert!(!trusts(r#"{"trust_orchestration_runtime": "true"}"#, None));
+        assert!(!trusts(on, Some("no")));
+        assert!(trusts(on, Some("  ")));
+        for yes in ["1", " TRUE ", "yes", "On"] {
+            assert!(trusts(off, Some(yes)), "{yes:?}");
+        }
     }
 
     #[test]

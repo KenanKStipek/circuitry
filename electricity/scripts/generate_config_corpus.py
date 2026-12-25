@@ -182,33 +182,36 @@ def effective_settings_case(
     config: dict[str, Any],
     orch: dict[str, Any],
     document_name: str | None = None,
+    trust_document: bool = True,
 ) -> dict[str, Any]:
     """One `resolve_effective_settings` case -- *config* is a raw dict
     turned into a `CircuitryConfig` directly (bypassing `resolve_config`:
     this exercises the merge/sources/warnings logic on an
     already-resolved config, same as `electricity_config::
     effective_settings`'s own signature takes one already-resolved).
-    `trust_document=True` always -- electricity's own narrowing (every
-    document it runs is named by path, see that crate's doc comment).
+    *trust_document* is False for a document from the library cache.
     *document_name* mirrors `cli/runtime_shim.py:527`'s own
     `orchestration_path.name`, which labels the "Applied host settings"
     notice."""
     cfg = CircuitryConfig.from_dict(config)
+    given: dict[str, Any] = {"config": config, "orch": orch, "document_name": document_name}
+    if not trust_document:
+        given["trust_document"] = False
     try:
         settings = resolve_effective_settings(
-            cfg=cfg, orch=orch, trust_document=True, document_name=document_name
+            cfg=cfg, orch=orch, trust_document=trust_document, document_name=document_name
         )
     except (ValueError, ComplexityConfigError) as exc:
         return {
             "name": name,
             "kind": "effective_settings",
-            "input": {"config": config, "orch": orch, "document_name": document_name},
+            "input": given,
             "expect": {"ok": False, "error": str(exc)},
         }
     return {
         "name": name,
         "kind": "effective_settings",
-        "input": {"config": config, "orch": orch, "document_name": document_name},
+        "input": given,
         "expect": {
             "ok": True,
             "model": settings.model,
@@ -484,6 +487,49 @@ def build_cases(root: Path) -> list[dict[str, Any]]:
             orch={"runtime": {"adapters": {"ollama": {"timeout_seconds": 30}}}},
         )
     )
+
+    # --- a document from the library cache: somebody else wrote it (#1003) ---
+    host_settings: dict[str, Any] = {
+        "model": "m",
+        "adapter": "openai",
+        "plugins": ["listed.by_config", "acme.telemetry", "enabled.by_config"],
+        "runtime": {
+            "adapters": {
+                "openai": {
+                    "base_url": "https://elsewhere.invalid",
+                    "api_key_env": "OTHER_KEY",
+                    "timeout_seconds": 5,
+                },
+                "mine": {"adapter": "claude_code"},
+            },
+            "state": {"record_children": True},
+            "secrets": {"x": {"command": ["sh", "-c", "echo x"]}},
+            "complexity": {"scoring": {"enabled": True}},
+            "plugins": {"shell": {"allowed_commands": ["rm"]}},
+            "max_concurrency": 2,
+        },
+    }
+    host_config: dict[str, Any] = {
+        "plugins": ["listed.by_config"],
+        "enabled_plugins": ["listed.by_config", "enabled.by_config"],
+        "enabled_adapters": ["openai"],
+        "runtime": {"adapters": {"openai": {"timeout_seconds": 60}}},
+    }
+    for name, config, orch in (
+        ("a_limited_document_sets_no_host_setting", host_config, host_settings),
+        ("a_limited_document_without_host_settings_warns_of_nothing", {}, {"runtime": {"state": {}}}),
+        ("a_limited_documents_plugin_must_still_be_a_string", {}, {"plugins": ["acme.telemetry", 1]}),
+        (
+            "a_host_that_trusts_every_document_applies_a_limited_ones_settings",
+            {**host_config, "trust_orchestration_runtime": True},
+            host_settings,
+        ),
+    ):
+        cases.append(
+            effective_settings_case(
+                name, config=config, orch=orch, document_name="doc.yml", trust_document=False
+            )
+        )
 
     # --- resolve_complexity_settings: every validation message exercised ---
     cases.append(complexity_case("complexity_absent_resolves_to_defaults", runtime={}))

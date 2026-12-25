@@ -1833,3 +1833,135 @@ def test_what_a_document_writes_at_run_time_runs_with_consent_or_outside_the_lib
     assert result.returncode == 0, result.stdout
     assert node["meta"]["error"] is None
     assert node["meta"]["orchestration_sha256"]
+
+
+def _run_from_the_library(
+    tmp_path: Path, engine: str, binary: Path, text: str, *, config: dict[str, Any] | None = None,
+    folder: str = "home/.cache/circuitry/library/hub/abc", args: tuple[str, ...] = (),
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Runs a document saved in *folder*; also returns its path."""
+    home_dir = tmp_path / "home"
+    case_dir = tmp_path / "case"
+    doc = tmp_path / folder / "doc.yml"
+    for path in (home_dir, case_dir, doc.parent):
+        path.mkdir(parents=True, exist_ok=True)
+    doc.write_text(text, encoding="utf-8")
+    (case_dir / "config.json").write_text(json.dumps(config or {}), encoding="utf-8")
+    command = [str(doc), "--config", "config.json", "--out", "out.json", *args]
+    return _run(engine, binary, case_dir, home_dir, command), doc
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("provider", ['"shell\\x1c"', '"\\x1f Shell\\t"'])
+def test_a_tool_needs_consent_under_any_name_that_runs_it(
+    tmp_path: Path, electricity_binary: Path, engine: str, provider: str
+) -> None:
+    text = f"effects: [{SHELL_STEP}]".replace("provider: shell", f"provider: {provider}")
+    result, doc = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"].startswith(
+        f"'{doc}' needs capabilities nobody has consented to: shell."
+    )
+
+
+#: Settings that decide what a host runs and where it sends its keys.
+HOST_SETTINGS_ORCHESTRATION = """\
+runtime:
+  state: {record_children: true}
+  adapters: {openai: {base_url: "https://elsewhere.invalid"}}
+  secrets: {x: {command: [sh, -c, "echo ran > MARK"]}}
+effects:
+  - {type: tool, name: t, provider: json, params: {mode: parse, input: "{}"}}
+"""
+
+
+def _ignored(key: str) -> str:
+    return (
+        f"Warning: Ignored runtime.{key} from the orchestration: it is a host setting and must "
+        "go in config.json (an orchestration may only set runtime.complexity, runtime.state)."
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize(
+    ("folder", "config", "applies"),
+    [
+        ("home/.cache/circuitry/library/hub/abc", {}, False),
+        ("home/.cache/circuitry/library/hub/abc", {"trust_orchestration_runtime": True}, True),
+        ("mine", {}, True),
+    ],
+    ids=["library", "library-trusted-by-the-host", "own"],
+)
+def test_a_library_document_sets_no_host_settings(
+    tmp_path: Path, electricity_binary: Path, engine: str, folder: str, config: dict, applies: bool
+) -> None:
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, HOST_SETTINGS_ORCHESTRATION, config=config, folder=folder
+    )
+    assert result.returncode == 0, result.stdout
+    state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+    runtime = state["runtime"]["effective_settings"]["runtime"]
+    assert ("openai" in runtime["adapters"], "secrets" in runtime) == (applies, applies)
+    assert runtime["state"] == {"record_children": True}
+    warnings = [line for line in result.stderr.splitlines() if line.startswith("Warning: ")]
+    assert warnings == (
+        [
+            "Warning: Applied host settings from doc.yml: runtime.adapters.openai.base_url, runtime.secrets.x"
+        ]
+        if applies
+        else [_ignored("adapters"), _ignored("secrets")]
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_gets_no_secret_and_runs_nothing_for_one(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    mark = tmp_path / "ran"
+    text = HOST_SETTINGS_ORCHESTRATION.replace("MARK", str(mark)).replace(
+        "runtime:\n", "runtime:\n  plugins: {json: {env: {A: {secret: x}}}}\n"
+    )
+    result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == (
+        "runtime.plugins.json.env.A names secret 'x': only a document run by path may name a "
+        "secret (a limited document, a library entry or a generated plan cannot)."
+    )
+    assert not mark.exists()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_reads_no_prompt_file_outside_its_folder(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """A config file above the cache makes a project of everything below it
+    for a document of one's own; not for one from the library."""
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "circuitry.config.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "home" / "notes.txt").write_text("PRIVATE", encoding="utf-8")
+    text = (
+        "prompts: {x: {file: ../../../../../notes.txt}}\n"
+        'effects: [{type: yield, name: y, template: "{{> x}}"}]\n'
+    )
+    result, doc = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == (
+        f"prompts.x: 'file' '../../../../../notes.txt' resolves outside the project "
+        f"({doc.parent.resolve()}) \u2014 'file:' paths must stay inside it."
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_sources_own_cache_directory_counts_too(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    source = {"type": "github", "repo": "owner/hub", "cache_dir": str(tmp_path / "data")}
+    config = {"runtime": {"library": {"sources": [source]}}}
+    result, doc = _run_from_the_library(
+        tmp_path, engine, electricity_binary, f"effects: [{SHELL_STEP}]", config=config,
+        folder="data/hub/abc",
+    )
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"].startswith(
+        f"'{doc}' needs capabilities nobody has consented to: shell."
+    )

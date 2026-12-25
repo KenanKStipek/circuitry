@@ -203,9 +203,10 @@ pub enum DocumentOrigin {
         document_dir: PathBuf,
         confinement_root: PathBuf,
     },
-    /// A document with a real file of its own that is *limited*, not run
-    /// by path: a `use` child of a limited parent (a child of a trusted
-    /// parent is [`DocumentOrigin::File`]). It resolves `{file: ...}` exactly like
+    /// A document with a real file of its own that is *limited*, not the
+    /// user's own: one from the library cache directory, or a `use` child
+    /// of a limited parent (a child of a trusted parent is
+    /// [`DocumentOrigin::File`]). It resolves `{file: ...}` exactly like
     /// [`DocumentOrigin::File`]; the one difference is a prompt's
     /// `file: {from: ...}` (issue #578), whose `within` must stay inside
     /// `confinement_root` here.
@@ -300,7 +301,7 @@ impl std::error::Error for RunCheckError {}
 /// `validate`/`run` both take, plus what the pipeline needs from the
 /// *config file* itself (issue #408's Scope section): its own
 /// `runtime:` block, merged under the document's own (document wins
-/// key by key — electricity trusts every document, DESIGN.md §11).
+/// key by key).
 /// `None` — the default, and what every golden corpus case runs
 /// with, since Circuitry's own ground truth always calls
 /// `validate`/`run` with `config=None` — behaves exactly like an

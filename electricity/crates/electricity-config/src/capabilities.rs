@@ -11,12 +11,10 @@
 //! default_cache_root`) is naming the exact same fetched content a
 //! library-name run would, so it is gated exactly as if it were one.
 //!
-//! electricity has no library-source registry of its own (no
-//! `runtime.library` sources, `electricity-config/src/effective_
-//! settings.rs`'s own doc comment), so [`is_cache_path`] checks only
-//! the one cache root every `LibraryRegistry.is_cache_path` call always
-//! includes regardless of config -- never a configured source's own
-//! cache directory, since electricity has none to configure.
+//! electricity runs nothing from a library source by name, but its config
+//! file is `cof`'s, so [`is_cache_path`] looks where `LibraryRegistry.
+//! is_cache_path` does: the shared cache root, and the cache directory of
+//! every source in `runtime.library.sources` that sets its own.
 //!
 //! electricity never writes `trusted.json` -- [`consented_capabilities`]
 //! is a read-only lookup of its `document_capabilities` section
@@ -24,7 +22,9 @@
 //! electricity-side path that calls `record_consent`/prompts a user.
 
 use crate::config_trust;
+use crate::util::{get, is_truthy};
 use electricity_value::Value;
+use electricity_value::pycompat::py_strip;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -103,7 +103,9 @@ const PLUGIN_CAPABILITIES: &[(&str, &[&str])] = &[
 /// `plugins/capabilities.py::capabilities_of`: an unrecognized or
 /// untagged name needs none -- the empty set, never an error.
 pub fn capabilities_of(plugin_name: &str) -> BTreeSet<String> {
-    let normalized = plugin_name.trim().to_lowercase();
+    // As the registry reads a name before it builds the plugin: what builds
+    // `shell` has to count as `shell`.
+    let normalized = py_strip(plugin_name).to_lowercase();
     PLUGIN_CAPABILITIES
         .iter()
         .find(|(name, _)| *name == normalized)
@@ -163,14 +165,63 @@ fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
     a.file_type() == b.file_type() && a.len() == b.len()
 }
 
-/// `library_sources.py::LibraryRegistry.is_cache_path`, narrowed to the
-/// one cache root [`cache_root`] names (module doc) -- whether *path*,
-/// resolved (symlinks followed), lies inside it. Compares directory
-/// *identity* (`dev`/`ino`), not path strings, for the same reason the
-/// reference does: a case-altered or firmlinked path to the exact same
-/// cache directory must not skip the gate on a case-insensitive
-/// filesystem.
-pub fn is_cache_path(path: &Path, env: &HashMap<String, String>, home: Option<&Path>) -> bool {
+/// `github_source.py::GitHubSource.cache_dir`, for the sources in
+/// *runtime*'s `library.sources` that set a `cache_dir` of their own; every
+/// other one is under [`cache_root`]. A malformed source has none.
+fn source_cache_dirs(runtime: Option<&Value>, home: Option<&Path>) -> Vec<PathBuf> {
+    let sources = runtime
+        .and_then(Value::as_dict)
+        .and_then(|runtime| get(runtime, "library")?.as_dict())
+        .and_then(|library| get(library, "sources")?.as_list());
+    let dir = |source: &Value| {
+        let source = source.as_dict()?;
+        let text = |key: &str| {
+            let value = get(source, key).filter(|value| is_truthy(Some(value)))?;
+            Some(py_strip(&value.py_str()).to_string()).filter(|text| !text.is_empty())
+        };
+        if text("type")?.to_lowercase() != "github" {
+            return None;
+        }
+        let root = get(source, "cache_dir").filter(|value| is_truthy(Some(value)))?;
+        let repo = text("repo")?;
+        let name = text("name").or_else(|| {
+            let (_, name) = repo.trim_matches('/').split_once('/')?;
+            Some(name.to_string())
+        })?;
+        Some(expand_user(&root.py_str(), home).join(safe_dir_name(&name)))
+    };
+    sources.unwrap_or(&[]).iter().filter_map(dir).collect()
+}
+
+/// `github_source.py::_safe_dir_name`.
+fn safe_dir_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '-' | '_' | '.' => c,
+            c if c.is_alphanumeric() => c,
+            _ => '_',
+        })
+        .collect();
+    match cleaned.trim_matches('.') {
+        "" => "source".to_string(),
+        name => name.to_string(),
+    }
+}
+
+/// `library_sources.py::LibraryRegistry.is_cache_path`: whether *path*,
+/// resolved (symlinks followed), lies inside [`cache_root`] or the cache
+/// directory of a source in *runtime*, the config's own `runtime:` block.
+/// Compares directory *identity* (`dev`/`ino`), not path strings, for the
+/// same reason the reference does: a case-altered or firmlinked path to
+/// the exact same cache directory must not skip the gate on a
+/// case-insensitive filesystem.
+pub fn is_cache_path(
+    path: &Path,
+    env: &HashMap<String, String>,
+    home: Option<&Path>,
+    runtime: Option<&Value>,
+) -> bool {
     let Ok(resolved) = path.canonicalize() else {
         return false;
     };
@@ -185,16 +236,11 @@ pub fn is_cache_path(path: &Path, env: &HashMap<String, String>, home: Option<&P
     if ancestor_stats.is_empty() {
         return false;
     }
-    let Some(cache_dir) = cache_root(env, home) else {
-        return false;
-    };
-    let Ok(cache_resolved) = cache_dir.canonicalize() else {
-        return false;
-    };
-    let Ok(cache_meta) = std::fs::metadata(&cache_resolved) else {
-        return false;
-    };
-    ancestor_stats.iter().any(|st| same_file(st, &cache_meta))
+    source_cache_dirs(runtime, home)
+        .into_iter()
+        .chain(cache_root(env, home))
+        .filter_map(|cache_dir| std::fs::metadata(cache_dir).ok())
+        .any(|cache| ancestor_stats.iter().any(|dir| same_file(dir, &cache)))
 }
 
 /// `cli/document_consent.py::_read_entries`, narrowed to one digest's
@@ -247,6 +293,73 @@ mod tests {
         );
     }
 
+    /// Python's `strip` takes `\x1c` to `\x1f` off too, and so does the
+    /// registry before it builds a plugin (issue #1003).
+    #[test]
+    fn a_name_that_builds_a_plugin_has_that_plugins_capabilities() {
+        for name in ["shell\u{1c}", "\u{1f}Shell", "\u{1d} shell\t\u{1e}"] {
+            assert_eq!(capabilities_of(name), capabilities_of("shell"), "{name:?}");
+        }
+        let document = electricity_json::loads(
+            r#"{"effects": [{"type": "tool", "name": "t", "provider": "shell\u001c"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(required_capabilities(&document), capabilities_of("shell"));
+    }
+
+    #[test]
+    fn a_library_sources_own_cache_directory_is_one() {
+        let root = std::env::temp_dir().join(format!(
+            "electricity-library-source-cache-{}",
+            std::process::id()
+        ));
+        let file = |path: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+            path
+        };
+        let named = file("own/my_hub/abc/doc.yml");
+        let unnamed = file("own/repo/abc/doc.yml");
+        let beside = file("own/notes/doc.yml");
+        let runtime = electricity_json::loads(&format!(
+            r#"{{"library": {{"sources": [
+                {{"type": "curation"}},
+                {{"type": " GitHub ", "repo": "owner/repo", "cache_dir": {own}}},
+                {{"type": "github", "repo": "owner/other", "name": "my hub", "cache_dir": {own}}},
+                {{"type": "github", "cache_dir": {own}}},
+                {{"type": "folder", "name": "notes", "path": {own}, "cache_dir": {own}}}
+            ]}}}}"#,
+            own = Value::from(root.join("own").display().to_string())
+                .as_str()
+                .map(|path| format!("{path:?}"))
+                .unwrap()
+        ))
+        .unwrap();
+        let env = HashMap::from([(
+            "CIRCUITRY_CACHE_DIR".to_string(),
+            root.join("shared").display().to_string(),
+        )]);
+        let inside = |path: &Path| is_cache_path(path, &env, None, Some(&runtime));
+        assert!(inside(&named));
+        assert!(inside(&unnamed));
+        assert!(!inside(&beside), "no source keeps its files there");
+        assert!(!is_cache_path(&named, &env, None, None));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_sources_name_stays_one_directory() {
+        for (name, dir) in [
+            ("my hub", "my_hub"),
+            ("../../etc", "_.._etc"),
+            ("..", "source"),
+            ("a.b-c_d", "a.b-c_d"),
+        ] {
+            assert_eq!(safe_dir_name(name), dir);
+        }
+    }
+
     #[test]
     fn capabilities_of_can_carry_more_than_one_tag() {
         assert_eq!(
@@ -280,7 +393,7 @@ mod tests {
     #[test]
     fn is_cache_path_is_false_with_no_cache_root_resolvable() {
         let env = HashMap::new();
-        assert!(!is_cache_path(Path::new("/tmp"), &env, None));
+        assert!(!is_cache_path(Path::new("/tmp"), &env, None, None));
     }
 
     #[test]

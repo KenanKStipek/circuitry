@@ -236,6 +236,9 @@ fn config_from_corpus(value: &Value) -> CircuitryConfig {
             .unwrap_or("dev")
             .to_string(),
         runtime: get(dict, "runtime").cloned(),
+        trust_orchestration_runtime: get(dict, "trust_orchestration_runtime")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     }
 }
 
@@ -250,7 +253,15 @@ fn run_effective_settings_case(case: &Dict) {
     let orch = get(input, "orch").unwrap().clone();
     let document_name = get(input, "document_name").and_then(Value::as_str);
 
-    let result = electricity_config::effective_settings(&config, &orch, document_name);
+    let trust_document = get(input, "trust_document").and_then(Value::as_bool);
+    let result = electricity_config::effective_settings_with_profile(
+        &config,
+        &orch,
+        document_name,
+        None,
+        None,
+        trust_document.unwrap_or(true),
+    );
     let expect_ok = get(expect, "ok").and_then(Value::as_bool).unwrap();
 
     match (result, expect_ok) {

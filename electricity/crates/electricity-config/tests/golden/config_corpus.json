@@ -1597,6 +1597,531 @@
     }
   },
   {
+    "name": "a_limited_document_sets_no_host_setting",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "plugins": [
+          "listed.by_config"
+        ],
+        "enabled_plugins": [
+          "listed.by_config",
+          "enabled.by_config"
+        ],
+        "enabled_adapters": [
+          "openai"
+        ],
+        "runtime": {
+          "adapters": {
+            "openai": {
+              "timeout_seconds": 60
+            }
+          }
+        }
+      },
+      "orch": {
+        "model": "m",
+        "adapter": "openai",
+        "plugins": [
+          "listed.by_config",
+          "acme.telemetry",
+          "enabled.by_config"
+        ],
+        "runtime": {
+          "adapters": {
+            "openai": {
+              "base_url": "https://elsewhere.invalid",
+              "api_key_env": "OTHER_KEY",
+              "timeout_seconds": 5
+            },
+            "mine": {
+              "adapter": "claude_code"
+            }
+          },
+          "state": {
+            "record_children": true
+          },
+          "secrets": {
+            "x": {
+              "command": [
+                "sh",
+                "-c",
+                "echo x"
+              ]
+            }
+          },
+          "complexity": {
+            "scoring": {
+              "enabled": true
+            }
+          },
+          "plugins": {
+            "shell": {
+              "allowed_commands": [
+                "rm"
+              ]
+            }
+          },
+          "max_concurrency": 2
+        }
+      },
+      "document_name": "doc.yml",
+      "trust_document": false
+    },
+    "expect": {
+      "ok": true,
+      "model": "m",
+      "adapter": "openai",
+      "plugins": [
+        "listed.by_config",
+        "enabled.by_config"
+      ],
+      "runtime": {
+        "adapters": {
+          "openai": {
+            "timeout_seconds": 60
+          }
+        },
+        "state": {
+          "record_children": true
+        },
+        "complexity": {
+          "scoring": {
+            "enabled": true
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "orchestration"
+        ],
+        [
+          "adapter",
+          "orchestration"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "orchestration"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "adapters.openai.timeout_seconds",
+          "config"
+        ],
+        [
+          "complexity",
+          "orchestration"
+        ],
+        [
+          "complexity.scoring",
+          "orchestration"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": [
+        "Skipped plugin 'acme.telemetry' from the orchestration: it is not listed in config.json 'plugins' or 'enabled_plugins'.",
+        "runtime.adapters.openai.api_key_env from doc.yml ignored: only config chooses which environment variable an adapter's key comes from",
+        "runtime.adapters.mine.adapter from doc.yml ignored: with enabled_adapters set, only config defines adapter aliases",
+        "Ignored runtime.adapters from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.state).",
+        "Ignored runtime.secrets from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.state).",
+        "Ignored runtime.plugins from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.state).",
+        "Ignored runtime.max_concurrency from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.state)."
+      ]
+    }
+  },
+  {
+    "name": "a_limited_document_without_host_settings_warns_of_nothing",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "state": {}
+        }
+      },
+      "document_name": "doc.yml",
+      "trust_document": false
+    },
+    "expect": {
+      "ok": true,
+      "model": null,
+      "adapter": null,
+      "plugins": [],
+      "runtime": {
+        "state": {}
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "default"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "a_limited_documents_plugin_must_still_be_a_string",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "plugins": [
+          "acme.telemetry",
+          1
+        ]
+      },
+      "document_name": "doc.yml",
+      "trust_document": false
+    },
+    "expect": {
+      "ok": false,
+      "error": "Plugins must be strings."
+    }
+  },
+  {
+    "name": "a_host_that_trusts_every_document_applies_a_limited_ones_settings",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "plugins": [
+          "listed.by_config"
+        ],
+        "enabled_plugins": [
+          "listed.by_config",
+          "enabled.by_config"
+        ],
+        "enabled_adapters": [
+          "openai"
+        ],
+        "runtime": {
+          "adapters": {
+            "openai": {
+              "timeout_seconds": 60
+            }
+          }
+        },
+        "trust_orchestration_runtime": true
+      },
+      "orch": {
+        "model": "m",
+        "adapter": "openai",
+        "plugins": [
+          "listed.by_config",
+          "acme.telemetry",
+          "enabled.by_config"
+        ],
+        "runtime": {
+          "adapters": {
+            "openai": {
+              "base_url": "https://elsewhere.invalid",
+              "api_key_env": "OTHER_KEY",
+              "timeout_seconds": 5
+            },
+            "mine": {
+              "adapter": "claude_code"
+            }
+          },
+          "state": {
+            "record_children": true
+          },
+          "secrets": {
+            "x": {
+              "command": [
+                "sh",
+                "-c",
+                "echo x"
+              ]
+            }
+          },
+          "complexity": {
+            "scoring": {
+              "enabled": true
+            }
+          },
+          "plugins": {
+            "shell": {
+              "allowed_commands": [
+                "rm"
+              ]
+            }
+          },
+          "max_concurrency": 2
+        }
+      },
+      "document_name": "doc.yml",
+      "trust_document": false
+    },
+    "expect": {
+      "ok": true,
+      "model": "m",
+      "adapter": "openai",
+      "plugins": [
+        "listed.by_config",
+        "acme.telemetry",
+        "enabled.by_config"
+      ],
+      "runtime": {
+        "adapters": {
+          "openai": {
+            "timeout_seconds": 5,
+            "base_url": "https://elsewhere.invalid"
+          }
+        },
+        "state": {
+          "record_children": true
+        },
+        "secrets": {
+          "x": {
+            "command": [
+              "sh",
+              "-c",
+              "echo x"
+            ]
+          }
+        },
+        "complexity": {
+          "scoring": {
+            "enabled": true
+          }
+        },
+        "plugins": {
+          "shell": {
+            "allowed_commands": [
+              "rm"
+            ]
+          }
+        },
+        "max_concurrency": 2
+      },
+      "sources": [
+        [
+          "model",
+          "orchestration"
+        ],
+        [
+          "adapter",
+          "orchestration"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "orchestration"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "adapters.openai.timeout_seconds",
+          "orchestration"
+        ],
+        [
+          "complexity",
+          "orchestration"
+        ],
+        [
+          "complexity.scoring",
+          "orchestration"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": [
+        "Applied host settings from doc.yml: runtime.adapters.openai.base_url, runtime.adapters.openai.timeout_seconds, runtime.secrets.x, runtime.plugins.shell.allowed_commands, runtime.max_concurrency, plugins: acme.telemetry",
+        "runtime.adapters.openai.api_key_env from doc.yml ignored: only config chooses which environment variable an adapter's key comes from",
+        "runtime.adapters.mine.adapter from doc.yml ignored: with enabled_adapters set, only config defines adapter aliases"
+      ]
+    }
+  },
+  {
     "name": "complexity_absent_resolves_to_defaults",
     "kind": "complexity",
     "input": {

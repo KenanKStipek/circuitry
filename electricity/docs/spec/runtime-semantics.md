@@ -1843,9 +1843,8 @@ document change" safety check compares against (§8.5).
 A `list[str]` returned alongside `RunResult`, accumulated from (in order):
 config-resolution warnings (a skipped/untrusted project config), effective-
 settings warnings (orchestration `runtime:`/`plugins:` keys dropped for an
-untrusted document, §1 — out of electricity's current scope under its
-explicit-config-only design, but the *document*-level warnings like lint
-still apply), preflight soft-failures, image-asset warnings. **Never**
+untrusted document, §1 — in electricity, one from the library cache
+directory), preflight soft-failures, image-asset warnings. **Never**
 blocks a run; printed to **stderr** (`cli/app.py` `_print_run_warnings`) —
 deliberately, so `--json`/`--tail`/a piped stdout stay machine-readable and
 `--quiet` does not silence a warning that might matter.

@@ -54,9 +54,9 @@ fn runtime_block(document: &Value) -> Option<&Value> {
 /// deep merge -- `plugins`/`adapters` one level deeper than the rest,
 /// the shell `allowed_commands` ceiling re-intersected afterward --
 /// replacing this function's own pre-#431 shallow, top-level-only
-/// merge). Electricity trusts every document (DESIGN.md §11), so there
-/// is no untrusted-split branch to reproduce here, only the merge
-/// itself. Corpus cases never carry a `config_runtime` (Circuitry's own
+/// merge). For [`check_for_run`], which runs nothing, every document is
+/// the user's own; a real run splits off what a document from the library
+/// cache may not set (`electricity_config::effective_settings`). Corpus cases never carry a `config_runtime` (Circuitry's own
 /// ground truth always calls `validate`/`run` with `config=None`), so
 /// this reduces to the document's own `runtime:` block verbatim for
 /// every golden case -- the config-file merge is exercised by the CLI
@@ -230,7 +230,7 @@ fn strip_document_api_key_env_for_notice(
 /// `cli/effective_settings.py::orchestration_host_setting_warnings`'s
 /// trusted branch (`_applied_host_settings_notice`) -- the only branch
 /// electricity ever reaches, since both [`check_report`] and
-/// [`check_for_run`] always trust the document (DESIGN.md §11) and
+/// [`check_for_run`] always trust the document (they run nothing) and
 /// never carry a host `plugins`/`enabled_plugins` allowlist of their
 /// own (`cfg or CircuitryConfig()` with `config=None`, Circuitry's own
 /// ground truth for every golden case): the untrusted split
@@ -972,6 +972,36 @@ pub struct Loaded {
     pub origin: DocumentOrigin,
     pub document_dir: PathBuf,
     pub confinement_root: PathBuf,
+}
+
+impl Loaded {
+    /// The same document as one from the library cache directory
+    /// (`cli/runtime_shim.py::effective_document_trust`): somebody else
+    /// wrote it, so it is limited unless the config says otherwise
+    /// (*trusted*), and a `{file: ...}` in it stays inside its own
+    /// directory (`library_sources.py::confinement_root_for_document`,
+    /// where the fetched tree isn't known), never the project of a config
+    /// file somewhere above the cache.
+    pub fn from_the_library_cache(self, trusted: bool) -> Loaded {
+        let document_dir = self.document_dir.clone();
+        let confinement_root = document_dir.clone();
+        let origin = if trusted {
+            DocumentOrigin::File {
+                document_dir,
+                confinement_root,
+            }
+        } else {
+            DocumentOrigin::LimitedFile {
+                document_dir,
+                confinement_root,
+            }
+        };
+        Loaded {
+            origin,
+            confinement_root: self.document_dir.clone(),
+            ..self
+        }
+    }
 }
 
 /// Phase 1 of [`check_for_run`]'s own order (issue #431,
