@@ -70,9 +70,9 @@ Bypass dependency preflight; run even if check()s reported missing deps.
 .TP
 .B --allow-capabilities
 \fIALLOW_CAPABILITIES\fR Comma-separated capabilities
-(shell,python_eval,fs-write,network) to approve for this run without prompting
-\(em a scripted/CI escape hatch. Not persisted; see \fBcof trust\fR to approve
-a document permanently.
+(shell,python_eval,fs-write,fs-read,network,env) to approve for this run
+without prompting \(em a scripted/CI escape hatch. Not persisted; see \fBcof
+trust\fR to approve a document permanently.
 .TP
 .B --profile
 \fIPROFILE\fR Named profile to apply (profiles/<name>.yml,

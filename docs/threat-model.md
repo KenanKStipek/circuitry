@@ -298,8 +298,8 @@ signature verification today — anyone with write access to the shared
 library can publish an asset. Treat shared-library assets the same way you
 would treat any third-party orchestration: prefer fetching from a library
 you control, or read the YAML before running it. [Section 9](#9-capability-consent-for-a-document-that-is-not-the-users-own)
-covers the consent gate a `cof run-library` asset's `shell`/`python_eval`/
-`fs-write`/`network` tool effects go through before they run.
+covers the consent gate a `cof run-library` asset goes through before it can
+do anything to this machine, read anything on it or reach the network.
 
 ### 6. Host settings versus orchestration documents
 
@@ -488,9 +488,14 @@ registry so the tag can't drift from it), with what it can do to the host:
 `shell` (runs an external binary with effect-supplied arguments — the
 `shell` plugin and every "subprocess wrapper" in `circuitry.plugins.factory`),
 `python_eval` (evaluates document-supplied Python), `fs-write` (writes or
-deletes an arbitrary local path without shelling out), and `network`
-(reaches a remote host: the HTTP family, a cloud/SaaS SDK, a DNS/ping-style
-probe, a download). Before the first run of a document that did not come
+deletes an arbitrary local path without shelling out), `fs-read` (reads one),
+`network` (reaches a remote host: the HTTP family, a cloud/SaaS SDK, a
+DNS/ping-style probe, a download), and `env` (reads the process's
+environment variables, where API keys live). A few tools read a file only
+when their params ask for it (`from_path`), and need `fs-read` only then.
+A prompt that shows a model an image needs `fs-read` for a local one and
+`network` for a URL: whoever runs the model fetches it, so whoever answers at
+that address reads whatever the document put in it. Before the first run of a document that did not come
 from the user's own disk — a `cof run-library`/`run_shared_orchestration`
 asset, a remote (refreshable, e.g. `github`) library source run by bare
 name (`cof run hub:entry`), or any `use: ref:` child, reached from *any*
@@ -501,15 +506,21 @@ y/N; anything else (MCP, REST, CI, no TTY) refuses outright, naming
 `cof trust <document>` (extended by #275 to accept a `.yml`/`.yaml` path, not
 just a project config) and the `--allow-capabilities shell,network,...`
 scripted/CI escape hatch (never persisted — it approves one run, not the
-document). A yes is recorded by the document's own content digest in the
-same store `cof trust` keeps project-config trust in
+document). A yes is recorded by the document's own content digest, which
+takes in its prompt files and every file it brings along by `use: path:`
+(`document_consent.consent_digest`), in the same store `cof trust` keeps project-config trust in
 (`~/.config/circuitry/trusted.json`, a different top-level key), so an
 edited document asks again. A `ref:` child gets its own entry, independent of
 whatever document pulled it in — including one reached from a path-trusted
-document, since the child itself is still someone else's content. A plan a
-reflector or decomposition step generates inside a consented document is
-held to a ceiling: the same capability set already consented for the
-enclosing document, never its own prompt. Implementation:
+document, since the child itself is still someone else's content, and one
+named by the older `orchestration:` field, when it is no file here and the
+library resolves it. A plan a reflector or decomposition step generates
+inside a consented document is held to a ceiling: the same capability set
+already consented for the enclosing document, never its own prompt. What such
+a document lets that plan use (`allow_tools`) counts among what it needs, so
+it is asked about first. The ceiling is checked again right before a tool
+runs or an image is shown, with the final values, so a template can't turn
+one thing into another after the question was asked. Implementation:
 [`src/circuitry/cli/document_consent.py`](../src/circuitry/cli/document_consent.py),
 [`src/circuitry/capability_gate.py`](../src/circuitry/capability_gate.py),
 [`src/circuitry/plugins/capabilities.py`](../src/circuitry/plugins/capabilities.py).
@@ -520,7 +531,11 @@ none, by the same rule untagged stdlib-only plugins do) and a user-authored
 one should be read before it is trusted the way any new dependency would be.
 Consent is about *capability class*, not about what a specific call does
 with it — approving `network` for a document approves every networked tool
-it uses, not just the one the user had in mind. A `use: path:` child and a
+it uses, not just the one the user had in mind. What a document asks the
+user's own model is not gated: a prompt can hold anything the document has
+been allowed to read, and goes to the provider the host configured. Some
+tools tell of this machine without needing consent (`system_info`,
+`process_list`), as their answers can only go that same way. A `use: path:` child and a
 generated (`inline:`) plan are not independently gated — only bound to
 whatever ceiling the run already carries — because they are the enclosing
 document's own content, the same reasoning that limits them from setting
@@ -618,10 +633,13 @@ document's project*: the directory of the nearest
 `circuitry.config.json`/`config.json` at or above it, or its own directory
 when there is none. A library document (`use: ref:`, `cof run-library`)
 resolves the same way, against *its own* location rather than the parent
-document's — with one exception: a `github` source is confined to the
-cached tree at the pinned commit instead, never anywhere else on disk,
-since that cache has no project config of its own to discover. A
-folder/curation source already on disk (or a plain `path:`/`orchestration:`
+document's — with one exception: a document that was fetched is confined to
+what was fetched instead, never anywhere else on disk — a `github` source to
+the cached tree at the pinned commit, a `cof run-library` asset to its own
+directory — since neither has a project config of its own to discover, and
+one above the cache (in the home directory, say) would make a project of
+everything below it. A file such a document names by `use: path:` stays
+inside the same boundary. A folder/curation source already on disk (or a plain `path:`/`orchestration:`
 field) gets the ordinary rule above, applied to the child's own directory —
 not necessarily the whole source's tree: a source with no
 `circuitry.config.json`/`config.json` anywhere above the specific document

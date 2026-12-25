@@ -1059,10 +1059,14 @@ Not every plugin can actually be bounded by it:
 own disk — a `cof run-library`/`run_shared_orchestration` asset, a remote
 (refreshable, e.g. `github`) library source run by bare name or by the raw,
 resolved path of that source's own cache directory (#337), or any
-`use: ref:` child, reached from *any* document, trusted or not — is gated on
-an explicit yes before its tool effects may `shell`, `python_eval`,
-`fs-write` (write or delete a local path), or reach the `network`, the first
-time. A path-run document (`cof run ./my.yml`) is never asked about its own
+`use: ref:` child, reached from *any* document, trusted or not (and an
+`orchestration:` one that the library resolves, which is the same thing under
+the field's older name) — is gated on an explicit yes before it may `shell`,
+`python_eval`, `fs-write` (write or delete a local path), `fs-read` (read
+one), reach the `network`, or read the process's environment variables
+(`env`), the first time. The yes covers the document, its prompt files and
+every file it brings along by `use: path:`, as they were: it asks again when
+any of them changes. A path-run document (`cof run ./my.yml`) is never asked about its own
 effects (see [Host settings versus orchestration documents](./threat-model.md#6-host-settings-versus-orchestration-documents)
 for the parallel rule on host settings), only about a `use: ref:` child it
 pulls in — unless that path resolves inside a refreshable source's cache
@@ -1080,10 +1084,25 @@ for the CLI walkthrough. Each provider's capability tag
 | `shell` | `shell`, `agent`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ripgrep`, `pytest`, `awk`, `sed`, `pandoc`, `mediainfo`, `imagemagick`, `exiftool`, `7z`, `ping`, `traceroute`, `linter`, `ocr`, `gpg`, `diff_patch`, `pdf_render`, `ffmpeg`, `service` |
 | `python_eval` | `python_eval` |
 | `fs-write` | `agent`, `fs`, `tar`, `zip`, `gzip`, `vector_search`, `gdrive`, `screenshot` |
-| `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service` |
+| `fs-read` | `pdf_extract`; `csv`, `xml`, `html_extract` and `hash` with `from_path`; `s3` when it uploads a `path`; `playwright` and `screenshot` on a `file://` page |
+| `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `postgres`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service`, `embed`, `rerank` |
+| `env` | `env_vars` |
+
+A tool's `params` are judged as written: a `from_path` that is a template, and
+any `params_json` beside one of these tools, counts as reading a file.
+`shell`, `python_eval` and `fs-write` can read files too, so a tool with one
+of those doesn't ask for `fs-read` as well.
+
+Two more things need consent that are no tool effect. A prompt's image
+`assets` are read, or fetched by whoever runs the model: a `ref` with a URL
+needs `network`, since that URL can carry anything the document knows, a local
+path needs `fs-read`, and a `ref` that starts with a template needs both. And
+what a `reflector` or a `use: inline:` lets steps written at run time use, its
+`allow_tools`, is asked about up front with the rest. A step that turns out to
+need more than was approved is refused when it is about to run.
 
 Two `network`-only providers also save a file as a side effect, under
-params none of the four capabilities names on its own (#604) — only a
+params none of the capabilities names on its own (#604) — only a
 document run by path may use them that way, the same rule `http`'s
 `save_to` follows (#602): `comfyui`'s `image_output` (default `path`; see
 [its params reference](#comfyui-params-reference)) and `s3`'s `mode: get`
