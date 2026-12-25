@@ -1082,9 +1082,11 @@ fn run_subcommand_allows_a_shell_document_inside_the_library_cache_path_with_all
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
     let state: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(state["prime"]["ok"]["meta"]["error"], serde_json::Value::Null);
+    // Its templates can read this, so nothing of the user's settings is here.
     assert_eq!(
-        state["runtime"]["effective_settings"]["runtime"]["_capability_ceiling"],
-        serde_json::json!(["shell"])
+        state["runtime"]["effective_settings"]["runtime"],
+        serde_json::json!({})
     );
 }
 

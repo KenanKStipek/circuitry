@@ -725,7 +725,7 @@ fn check_file_reach(
     resolved: &Path,
     runtime_config: &Value,
 ) -> Result<(), String> {
-    match electricity_compiler::project_root::library_root(Some(runtime_config)) {
+    match electricity_compiler::library::came_in(runtime_config) {
         Some(root) if !resolved.starts_with(root) => electricity_config::require_within_ceiling(
             &format!(
                 "use '{name}': {}, outside the document's own folder,",
@@ -754,6 +754,66 @@ struct LoadedChild {
     origin: electricity_compiler::DocumentOrigin,
     /// `None` for an inline child (`meta.resolved_path` stays `null`).
     resolved_path: Option<String>,
+    /// Whether the library is where it comes from: it is limited, and needs
+    /// consent of its own.
+    library_entry: bool,
+}
+
+/// `core/use.py::UseRuntime._limits_of_child`: capability consent for this
+/// child, checked. Returns the `runtime_config` it runs under where that
+/// differs from this document's own (*runtime_config*).
+///
+/// An entry from the library must have been consented to by its own digest. A
+/// path or inline child, a reflector's plan among them, is this document's
+/// own content, so it may need no more than the document was consented for;
+/// but a file that wasn't approved with the document as it is now, because
+/// only a template named it or because it changed since, may do what this run
+/// was given for any document, and nothing that was approved.
+fn limits_of_child(
+    name: &str,
+    loaded: &LoadedChild,
+    runtime_config: &Value,
+) -> Result<Option<Value>, String> {
+    use electricity_compiler::library::{self, Limits};
+    let held_to = |limits: Limits| {
+        let mut config = runtime_config.as_dict().cloned().unwrap_or_default();
+        limits.install(&mut config);
+        Value::Dict(config)
+    };
+    let label = format!("use '{name}': child {}", loaded.label);
+    let required = electricity_config::required_capabilities(&loaded.document);
+    let allowed = electricity_config::allowed_for_this_run(runtime_config);
+    if loaded.library_entry {
+        let limits = library::limits_of(
+            &loaded.label,
+            Path::new(&loaded.identity),
+            &loaded.document,
+            &required,
+            Some(runtime_config),
+            &allowed,
+        )
+        .map_err(|refusal| format!("use '{name}': child {refusal}"))?;
+        return Ok(Some(held_to(limits)));
+    }
+    let root = library::came_in(runtime_config)
+        .filter(|_| loaded.resolved_path.is_some())
+        .filter(|_| {
+            !electricity_config::is_approved_file(&loaded.identity, &loaded.digest, runtime_config)
+        });
+    let Some(root) = root else {
+        electricity_config::require_within_ceiling(&label, &required, runtime_config)
+            .map_err(|err| err.message)?;
+        return Ok(None);
+    };
+    let config = held_to(Limits {
+        ceiling: allowed,
+        came_in: root.to_path_buf(),
+        ..Limits::default()
+    });
+    let label = format!("{label}, not approved with the document as it is now,");
+    electricity_config::require_within_ceiling(&label, &required, &config)
+        .map_err(|err| err.message)?;
+    Ok(Some(config))
 }
 
 /// `core/use.py::UseRuntime._load_child_orch`, *validate*'s own
@@ -850,6 +910,7 @@ async fn load_child<R: ParamsCtx>(
                 document_dir,
                 origin: electricity_compiler::DocumentOrigin::Generated,
                 resolved_path: None,
+                library_entry: false,
             })
         }
         UseSource::InlineDocument(doc) => {
@@ -891,6 +952,7 @@ async fn load_child<R: ParamsCtx>(
                 document_dir,
                 origin: electricity_compiler::DocumentOrigin::Generated,
                 resolved_path: None,
+                library_entry: false,
             })
         }
         UseSource::Path(raw) | UseSource::Orchestration(raw) => {
@@ -904,10 +966,21 @@ async fn load_child<R: ParamsCtx>(
                 .parent()
                 .unwrap_or(&identity_path)
                 .to_path_buf();
+            let came_in = electricity_compiler::library::came_in(run_ctx.runtime_config);
             let confinement_root = electricity_compiler::project_root::child_confinement_root(
                 &document_dir,
                 Some(run_ctx.runtime_config),
+                came_in,
             );
+            // `_is_library_child`: a file in the library cache that the
+            // user's own document names by its path (#337). What a library's
+            // document names by a path came with it, or was asked about just
+            // above as one of the user's files.
+            let library_entry = came_in.is_none()
+                && electricity_compiler::library::is_cached(
+                    &identity_path,
+                    Some(run_ctx.runtime_config),
+                );
             // One on-disk read per file for this child's own
             // load/digest cycle (#405): dropped at this match arm's own
             // closing brace, well before `load_child`'s caller ever
@@ -937,10 +1010,9 @@ async fn load_child<R: ParamsCtx>(
             // A child named by path is part of the code its caller runs, so
             // it gets its parent's trust: a prompt's `file: {from: ...}`
             // `within` is then free (`File`) or stays inside the child's
-            // project (`LimitedFile`), issue #578. Electricity has no
-            // library, so no child is ever limited by being resolved through
-            // one (`core/use.py` limits those).
-            let origin = if parent_trusted {
+            // project (`LimitedFile`), issue #578. One from the library is
+            // someone else's document.
+            let origin = if parent_trusted && !library_entry {
                 electricity_compiler::DocumentOrigin::File {
                     document_dir: document_dir.clone(),
                     confinement_root,
@@ -959,6 +1031,7 @@ async fn load_child<R: ParamsCtx>(
                 document_dir: document_dir.clone(),
                 origin,
                 resolved_path: Some(label),
+                library_entry,
             })
         }
     }
@@ -1170,15 +1243,8 @@ async fn attempt_once<R: ParamsCtx>(
     )
     .await
     .map_err(not_retried)?;
-    // `_check_capability_consent`: a path or inline child, a reflector's
-    // plan among them, is this document's own content, so it may need no
-    // more than the document was consented for.
-    electricity_config::require_within_ceiling(
-        &format!("use '{name}': child {}", loaded.label),
-        &electricity_config::required_capabilities(&loaded.document),
-        run_ctx.runtime_config,
-    )
-    .map_err(|err| not_retried(err.message))?;
+    let child_limits =
+        limits_of_child(name, &loaded, run_ctx.runtime_config).map_err(not_retried)?;
     *label = loaded.label.clone();
     set_leaf(
         store,
@@ -1509,7 +1575,7 @@ async fn attempt_once<R: ParamsCtx>(
         limiter: run_ctx.limiter,
         model: run_ctx.model,
         adapter: run_ctx.adapter,
-        runtime_config: run_ctx.runtime_config,
+        runtime_config: child_limits.as_ref().unwrap_or(run_ctx.runtime_config),
         dry_run: run_ctx.dry_run,
         armed: run_ctx.armed,
         adapters: run_ctx.adapters,

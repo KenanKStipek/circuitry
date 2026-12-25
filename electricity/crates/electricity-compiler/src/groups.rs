@@ -159,6 +159,7 @@ mod tests {
                 deterministic: false,
                 inputs: None,
                 assets: Vec::new(),
+                needs: Default::default(),
                 retries: None,
                 description: None,
                 group: group.map(|s| s.to_string()),

@@ -16,6 +16,16 @@ use std::fmt;
 /// `runtime_config` key holding the run's capability ceiling.
 pub const CAPABILITY_CEILING_KEY: &str = "_capability_ceiling";
 
+/// `circuitry.capability_gate.APPROVED_FILES_KEY`: the files that the
+/// enclosing library document brings along by `use: path:`, as they were
+/// approved with it (resolved path -> content digest). Set by the gate, never
+/// by a document.
+pub const APPROVED_FILES_KEY: &str = "_approved_files";
+
+/// `circuitry.capability_gate.CAPABILITY_ALLOW_KEY`: the capabilities this
+/// one run was given on its command line, whatever document asks.
+pub const CAPABILITY_ALLOW_KEY: &str = "_capability_allow";
+
 /// `circuitry.capability_gate.CapabilityConsentError` -- a document or
 /// generated plan needs a capability nobody consented to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +57,29 @@ pub fn capability_ceiling(runtime_config: &Value) -> Option<BTreeSet<String>> {
         ),
         _ => None,
     }
+}
+
+/// `circuitry.capability_gate.allowed_for_this_run`: what
+/// [`CAPABILITY_ALLOW_KEY`] holds.
+pub fn allowed_for_this_run(runtime_config: &Value) -> BTreeSet<String> {
+    runtime_config
+        .as_dict()
+        .and_then(|config| config.get(&Value::from(CAPABILITY_ALLOW_KEY))?.as_list())
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|name| name.as_str().map(str::to_string))
+        .collect()
+}
+
+/// `circuitry.capability_gate.is_approved_file`: whether the file at *path*
+/// is one that was approved with the enclosing library document, and still
+/// what it was then.
+pub fn is_approved_file(path: &str, digest: &str, runtime_config: &Value) -> bool {
+    runtime_config
+        .as_dict()
+        .and_then(|config| config.get(&Value::from(APPROVED_FILES_KEY))?.as_dict())
+        .and_then(|files| files.get(&Value::from(path))?.as_str())
+        == Some(digest)
 }
 
 /// `circuitry.capability_gate.capabilities_beyond_ceiling` --

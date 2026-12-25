@@ -2125,7 +2125,88 @@ NEEDS_CONSENT = {
         "env, network",
     ),
     "a document of the user's own": ("{type: use, name: k, path: /etc/hosts}", "fs-read"),
+    "a prompt by another spelling": (
+        '{type: use, name: k, validate: false, inline: "effects: [{type: Prompt, name: p, params: {tools: []}}]"}',
+        "network",
+    ),
+    "a step under an older name": (
+        '{type: use, name: k, validate: false, inline: "effects: [{type: dynamic, steps: [{type: use, path: /etc/hosts}]}]"}',
+        "fs-read",
+    ),
 }
+
+
+def _trust(doc: Path, tmp_path: Path) -> None:
+    """`cof trust`, which writes the approval that either engine finds."""
+    command = [sys.executable, "-m", "circuitry.cli.app", "trust", str(doc), "--yes"]
+    subprocess.run(
+        command, cwd=tmp_path / "case", env=_sandboxed_env(tmp_path / "home"), check=True,
+        capture_output=True, timeout=30,
+    )
+
+
+#: Ways to name a file that a walk of the document's text could miss.
+HIDDEN = {
+    "a step under an older name": (
+        "effects: [{type: dynamic, name: d, steps: [{type: use, name: u, path: part.yml}]}]"
+    ),
+    "a template": "effects: [{type: use, name: u, path: part.yml}]\n{{#input.none}}x{{/input.none}}",
+}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("how", HIDDEN)
+def test_a_file_nobody_saw_uses_nothing_that_was_approved(
+    tmp_path: Path, electricity_binary: Path, engine: str, how: str
+) -> None:
+    kid = json.dumps({"type": "use", "name": "kid", "validate": False, "inline": HIDDEN[how]})
+    text = f"effects: [{SHELL_STEP}, {kid}]"
+    _, doc = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    part = doc.parent / "part.yml"
+
+    def run(*args: str) -> str | None:
+        command = [str(doc), "--config", "config.json", "--out", "out.json", *args]
+        ran = _run(engine, electricity_binary, tmp_path / "case", tmp_path / "home", command)
+        return json.loads(ran.stdout)["error"] if ran.returncode else None
+
+    part.write_text(f"effects: [{SHELL_STEP}]", encoding="utf-8")
+    _trust(doc, tmp_path)
+    as_approved = run()
+    part.write_text(f"effects: [{SHELL_STEP.replace('ran', 'other')}]", encoding="utf-8")
+    refused = run()
+    if how == "a template":
+        assert as_approved == refused == (
+            "prime.kid: use 'kid' -> inline: prime.u: use 'u' -> part.yml: use 'u': child "
+            f"{part.resolve()}, not approved with the document as it is now, needs shell, "
+            "beyond this document's consented capabilities (none)."
+        )
+        assert run("--allow-capabilities", "shell") is None
+    else:
+        assert as_approved is None
+        assert refused is not None
+        assert refused.startswith(f"'{doc}' needs capabilities nobody has consented to: shell.")
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_cached_file_needs_consent_when_the_users_own_document_names_it(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    cached = tmp_path / "home" / ".cache" / "circuitry" / "library" / "hub" / "abc" / "part.yml"
+    cached.parent.mkdir(parents=True)
+    cached.write_text(f"effects: [{SHELL_STEP}]", encoding="utf-8")
+
+    def run() -> subprocess.CompletedProcess[str]:
+        text = f"effects: [{{type: use, name: kid, path: '{cached}'}}]"
+        return _run_from_the_library(tmp_path, engine, electricity_binary, text, folder="own")[0]
+
+    refused = run()
+    assert refused.returncode == 1, refused.stdout
+    assert json.loads(refused.stdout)["error"].startswith(
+        f"'{cached.resolve()}' needs capabilities nobody has consented to: shell."
+    )
+    _trust(cached, tmp_path)
+    allowed = run()
+    assert allowed.returncode == 0, allowed.stdout
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -2186,7 +2267,9 @@ def test_a_library_document_does_not_see_its_users_settings(
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-@pytest.mark.parametrize("ref", ["https://example.invalid/a?b=c#/d", "file:///etc/hosts"])
+@pytest.mark.parametrize(
+    "ref", ["https://example.invalid/a?b=c#/d", "file:///etc/hosts", "other.json#/a"]
+)
 def test_a_schema_that_leads_elsewhere_is_never_fetched(
     tmp_path: Path, electricity_binary: Path, engine: str, ref: str
 ) -> None:
@@ -2266,12 +2349,7 @@ def test_what_was_approved_covers_the_files_a_document_brings_as_they_were(
 
     refused = run()
     assert "nobody has consented to: shell." in refused.stdout
-    doc = parts.parent / "doc.yml"
-    command = [sys.executable, "-m", "circuitry.cli.app", "trust", str(doc), "--yes"]
-    subprocess.run(
-        command, cwd=tmp_path / "case", env=_sandboxed_env(tmp_path / "home"), check=True,
-        capture_output=True, timeout=30,
-    )
+    _trust(parts.parent / "doc.yml", tmp_path)
     approved = run()
     assert approved.returncode == 0, approved.stdout
     for prompt_file in (parts / "x.md", parts.parent / "y.md"):

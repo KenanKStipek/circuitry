@@ -129,6 +129,11 @@ class CurationSource:
     def __init__(self, name: str = CURATION_SOURCE_NAME) -> None:
         self.name = name
 
+    @property
+    def root(self) -> Path:
+        """The folder its entries are in."""
+        return _curation_dir()
+
     def provenance(self) -> dict[str, str]:
         """Where these entries came from, for the TUI detail pane.
 
@@ -185,6 +190,11 @@ class FolderSource:
         self.name = name
         self.path = path
         self._cache: list[Entry] | None = None
+
+    @property
+    def root(self) -> Path:
+        """The folder its entries are in."""
+        return self.path
 
     def refresh(self) -> None:
         """Drop the cached scan so the next `list_entries()` re-reads disk."""
@@ -689,11 +699,42 @@ def confinement_root_for_document(
     return default_project_root(document_dir)
 
 
-def child_confinement_root(document_dir: Path, *, runtime: dict[str, Any] | None) -> Path:
+def library_root(path: Path, *, runtime: dict[str, Any] | None) -> Path:
+    """The folder that the library document at *path* came in. A file it names
+    there is its own; any other is one of the user's.
+
+    That is the tree a remote source fetched at one commit, or the document's
+    own directory where that isn't known (a ``cof run-library`` asset). An
+    entry of a source on the user's disk came in that source's folder, or in
+    the whole project around it when that is wider, which is as far as the
+    entry's own ``{file: ...}`` may reach.
+    """
+    from ..core.prompt_files import default_project_root, path_is_inside
+
+    registry = LibraryRegistry.from_runtime(runtime)
+    document = path.resolve()
+    if not registry.is_cache_path(document):
+        for source in registry.sources:
+            root = getattr(source, "root", None)
+            if isinstance(root, Path) and path_is_inside(document, root.resolve()):
+                project = default_project_root(document.parent)
+                return project if path_is_inside(root.resolve(), project) else root.resolve()
+    return (registry.cached_tree_root(document) or document.parent).resolve()
+
+
+def child_confinement_root(
+    document_dir: Path, *, runtime: dict[str, Any] | None, came_in: Path | None = None
+) -> Path:
     """:func:`confinement_root_for_document` for a document in *document_dir*
     that a ``use`` effect named by its path. What a library fetched stays
-    inside that, however it is reached.
+    inside that, however it is reached, and what a library document brings
+    along stays inside the folder they both came in (*came_in*, its
+    :func:`library_root`).
     """
+    from ..core.prompt_files import path_is_inside
+
+    if came_in is not None and path_is_inside(document_dir, came_in):
+        return came_in
     registry = LibraryRegistry.from_runtime(runtime)
     return confinement_root_for_document(
         document_dir,

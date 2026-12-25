@@ -555,6 +555,7 @@ pub(crate) fn compile_prompt(
         deterministic,
         inputs,
         assets,
+        needs: electricity_config::prompt_capabilities(effect),
         retries,
         description,
         group,

@@ -1457,6 +1457,32 @@ pub(crate) async fn execute_prompt(
         }
     };
 
+    // What it asks of whoever runs the model, as the document wrote it: the
+    // walk that asked about it up front is not the only guard.
+    if let Err(err) = electricity_config::require_within_ceiling(
+        &format!("prompt '{name}'"),
+        &prompt.needs,
+        run_ctx.runtime_config,
+    ) {
+        return finish_failure(
+            store,
+            &meta_node,
+            &effect_node,
+            op,
+            &effect_path,
+            instance,
+            observer,
+            Value::None,
+            Vec::new(),
+            0,
+            err.message,
+            electricity_tools::PyExc::ValueError,
+            electricity_tools::ErrorCause::None,
+            false,
+            Vec::new(),
+        );
+    }
+
     // Issue #522 (M1-L2b): `_maybe_decompose` runs right here in Python
     // too (`prompt.py:617-659`) -- before the generation options, the
     // assets and the attempt chain, all of which a decomposed prompt
@@ -2284,6 +2310,7 @@ mod tests {
             deterministic: false,
             inputs: None,
             assets: Vec::new(),
+            needs: Default::default(),
             retries: None,
             description: None,
             group: None,

@@ -1047,7 +1047,7 @@ class ToolRuntime:
                 # checked above: a file a template named, say (#275).
                 require_within_ceiling(
                     f"tool '{self.defn.provider}'",
-                    tool_capabilities(self.defn.provider, params),
+                    tool_capabilities(self.defn.provider, params, final=True),
                     self.runtime_config,
                 )
 

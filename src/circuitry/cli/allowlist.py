@@ -74,6 +74,12 @@ def walk_orchestration_refs(
     return adapters, tools
 
 
+def _type_of(effect: dict[str, Any]) -> str:
+    """The type *effect* runs as: the compiler trims and lowercases it, so a
+    walk that didn't would miss what it runs."""
+    return str(effect.get("type") or "").strip().lower()
+
+
 def _walk_effects(
     effects: Any, adapters: set[str], tools: set[str]
 ) -> None:
@@ -82,7 +88,7 @@ def _walk_effects(
     for effect in effects:
         if not isinstance(effect, dict):
             continue
-        etype = effect.get("type")
+        etype = _type_of(effect)
 
         if etype == "prompt":
             primary = effect.get("provider")
@@ -143,7 +149,7 @@ def document_capabilities(orch: Any) -> frozenset[str]:
         for effect in effects if isinstance(effects, list) else ():
             if not isinstance(effect, dict):
                 continue
-            etype = effect.get("type")
+            etype = _type_of(effect)
             if etype == "tool" and isinstance(effect.get("provider"), str):
                 needed.update(
                     tool_capabilities(
@@ -162,7 +168,7 @@ def document_capabilities(orch: Any) -> frozenset[str]:
             for name in allowed if isinstance(allowed, list) else ():
                 if isinstance(name, str):
                     needed.update(capabilities_of(name))
-            for children in _CHILD_EFFECTS.get(etype, ()) if isinstance(etype, str) else ():
+            for children in _CHILD_EFFECTS.get(etype, ()):
                 walk(effect.get(children))
             if etype in ("dynamic", "reflector") and not effect.get("effects"):
                 walk(effect.get("steps"))
@@ -251,7 +257,7 @@ def _walk_effects_usages(
     for effect in effects:
         if not isinstance(effect, dict):
             continue
-        etype = effect.get("type")
+        etype = _type_of(effect)
         effect_name = effect.get("name") if isinstance(effect.get("name"), str) else None
 
         if etype == "prompt":

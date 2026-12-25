@@ -110,6 +110,20 @@ fn effect_list<'a>(effect: &'a Dict, key: &str) -> Option<&'a [Value]> {
     get(effect, key).and_then(Value::as_list)
 }
 
+/// `allowlist.py::_type_of`: the type *effect* runs as. The compiler trims
+/// and lowercases it, so a walk that didn't would miss what it runs.
+pub(crate) fn type_of(effect: &Dict) -> String {
+    let name = get(effect, "type").and_then(Value::as_str).unwrap_or("");
+    py_strip(name).to_lowercase()
+}
+
+/// `effect.get("effects") or effect.get("steps")`.
+pub(crate) fn effects_or_steps(effect: &Dict) -> Option<&Value> {
+    get(effect, "effects")
+        .filter(|effects| is_truthy(Some(effects)))
+        .or_else(|| get(effect, "steps"))
+}
+
 /// `allowlist.py::_walk_effects`.
 fn walk_effects(
     effects: Option<&Value>,
@@ -123,8 +137,7 @@ fn walk_effects(
         let Some(effect) = effect.as_dict() else {
             continue;
         };
-        let etype = get(effect, "type").and_then(Value::as_str).unwrap_or("");
-        match etype {
+        match type_of(effect).as_str() {
             "prompt" => {
                 if let Some(primary) = get(effect, "provider").and_then(Value::as_str) {
                     if let Some(name) = provider_token_to_adapter(primary) {
@@ -148,8 +161,7 @@ fn walk_effects(
                 }
             }
             "dynamic" => {
-                let children = get(effect, "effects").or_else(|| get(effect, "steps"));
-                walk_effects(children, adapters, tools);
+                walk_effects(effects_or_steps(effect), adapters, tools);
                 walk_effects(get(effect, "finally"), adapters, tools);
             }
             "if" | "conditional" => {
@@ -162,8 +174,7 @@ fn walk_effects(
                 walk_effects(get(effect, "body"), adapters, tools);
             }
             "reflector" => {
-                let children = get(effect, "effects").or_else(|| get(effect, "steps"));
-                walk_effects(children, adapters, tools);
+                walk_effects(effects_or_steps(effect), adapters, tools);
             }
             _ => {}
         }
@@ -189,10 +200,7 @@ pub fn walk_orchestration_refs(
         // `orch.get("effects") or orch.get("steps")`: Python's `or`
         // falls back on an explicit `null`/`[]` `effects`, not only an
         // absent one.
-        let effects = get(orch, "effects")
-            .filter(|v| is_truthy(Some(v)))
-            .or_else(|| get(orch, "steps"));
-        walk_effects(effects, &mut adapters, &mut tools);
+        walk_effects(effects_or_steps(orch), &mut adapters, &mut tools);
         walk_effects(get(orch, "finally"), &mut adapters, &mut tools);
     }
     (adapters, tools)

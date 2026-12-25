@@ -9,6 +9,8 @@ document saved as the user's own.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 from pathlib import Path
 from typing import Any
 
@@ -16,12 +18,21 @@ import pytest
 import yaml
 
 from circuitry.adapters.base import GenerateOptions, GenerateResult
+from circuitry.capability_gate import CapabilityConsentError, install_capability_ceiling
 from circuitry.cli.allowlist import document_capabilities
 from circuitry.cli.config import CircuitryConfig, trust_store_path
-from circuitry.cli.document_consent import document_consent_digest, record_consent
+from circuitry.cli.document_consent import (
+    document_approval,
+    record_consent,
+    required_capabilities,
+)
 from circuitry.cli.orchestration_loader import load_orchestration_file
 from circuitry.cli.runtime_shim import RunRequest, run
+from circuitry.core.compiler import compile_orchestration
+from circuitry.core.prompt import PromptRuntime
 from circuitry.core.prompt_compose import document_content_digest
+from circuitry.core.store import Store
+from circuitry.core.tool import ToolDefinition
 
 PIXEL = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
@@ -82,7 +93,7 @@ def _run(doc: Path, *allow: str, adapter: Any = None, config: Any = None, **more
 
 
 def _consent(doc: Path, *capabilities: str) -> None:
-    digest = document_consent_digest(doc, load_orchestration_file(doc), runtime={})
+    digest = document_approval(doc, load_orchestration_file(doc), runtime={}).digest
     record_consent(digest, frozenset(capabilities), store_path=trust_store_path())
 
 
@@ -209,6 +220,23 @@ def test_what_a_prompt_asks_of_whoever_runs_the_model_needs_consent(
     assert "child inline needs network, beyond" in _run(doc).error
 
 
+def test_a_prompt_is_held_to_the_consent_under_any_spelling(cache: Path) -> None:
+    """A child that skips the schema check can write `type: Prompt`, which
+    runs; and a prompt is checked again when it does."""
+    asks = {"type": " Prompt", "name": "p", "template": "x", "params": {"tools": []}}
+    child = {"type": "use", "name": "kid", "path": "child.yml", "validate": False}
+    _write(cache / "child.yml", asks)
+    assert _refused(_run(_write(cache / "doc.yml", child)), "network")
+
+    prompt = compile_orchestration(orch={"effects": [asks]}, root_name="prime").effects[0]
+    config: dict[str, Any] = {}
+    install_capability_ceiling(config, frozenset({"shell"}))
+    runtime = PromptRuntime(prompt, adapter=Model(), model="m", runtime_config=config)
+    store = Store(state={})
+    with pytest.raises(CapabilityConsentError, match="prompt 'p' needs network, beyond"):
+        runtime.execute(store=store, ctx=store.state)
+
+
 def test_a_model_that_is_a_servers_address_needs_the_key_it_is_sent(
     cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -226,7 +254,12 @@ def test_a_model_that_is_a_servers_address_needs_the_key_it_is_sent(
     doc = _write(cache / "doc.yml", prompt)
     beside = cache / "profiles" / "fast.yml"
     beside.parent.mkdir()
-    for profile in ({"model": model}, {"effects": {"p": {"model": model}}}):
+    provider = f"litellm:{model}"
+    for profile in (
+        {"model": model},
+        {"effects": {"p": {"model": model}}},
+        {"effects": {"p": {"provider": provider}}},
+    ):
         beside.write_text(yaml.safe_dump(profile), encoding="utf-8")
         assert "Profile 'fast' came with the document and names a server" in _run(
             doc, profile_name="fast"
@@ -343,6 +376,43 @@ def test_the_walk_sees_every_place_an_effect_can_be() -> None:
     assert document_capabilities({"effects": [{"type": "loop", "while": asks, "body": []}]}) == {"network"}
 
 
+def _tools_in(compiled: Any) -> set[str]:
+    """The name of every tool effect anywhere in a compiled document."""
+    if isinstance(compiled, ToolDefinition):
+        return {compiled.name}
+    if dataclasses.is_dataclass(compiled):
+        return _tools_in([getattr(compiled, f.name) for f in dataclasses.fields(compiled)])
+    if isinstance(compiled, dict):
+        return _tools_in(list(compiled.values()))
+    if isinstance(compiled, (list, tuple)):
+        return set().union(*map(_tools_in, compiled)) if compiled else set()
+    return set()
+
+
+@pytest.mark.parametrize("kind", ["dynamic", "if", "conditional", "loop", "reflector", "yield", "use"])
+def test_the_walk_reads_a_document_as_the_compiler_does(kind: str) -> None:
+    """Whatever the compiler would run, in a document no schema check saw."""
+    plan = {"type": "prompt", "name": "propose_steps", "template": "x"}
+    base = {
+        "name": "c", "if": {"mode": "cel", "expr": "true"}, "each": {"in": "input.x"}, "template": "x",
+        "inline": "x", "effects": [plan],
+    }  # fmt: skip
+    seen_somewhere = False
+    for spelling in (kind, f" {kind.title()}\t", kind.upper()):
+        for key in ("effects", "steps", "then", "else", "body", "finally", "Effects", "do"):
+            for others in (base, {k: v for k, v in base.items() if k != "effects"}):
+                effect = {**others, "type": spelling, key: [plan, TOKEN]}
+                try:
+                    compiled = compile_orchestration(orch={"effects": [effect]}, root_name="prime")
+                except (ValueError, TypeError, AttributeError):
+                    continue
+                runs = "k" in _tools_in(compiled)
+                seen_somewhere |= runs
+                asks = document_capabilities({"effects": [effect]}) == {"env"}
+                assert asks == runs, (spelling, key, effect)
+    assert seen_somewhere == (kind not in ("yield", "use"))
+
+
 # -- what was approved
 
 
@@ -380,11 +450,59 @@ def test_a_file_that_appears_after_the_consent_asks_again(cache: Path) -> None:
     assert _refused(_run(doc), "shell")
 
 
+@pytest.mark.parametrize("named_in", ["steps", "a template", "json with tabs"])
+def test_a_file_that_the_question_missed_uses_nothing_that_was_approved(
+    cache: Path, named_in: str
+) -> None:
+    """However it is hidden, what is approved for the document is only for the
+    files that were there to be seen."""
+    part = {"type": "use", "name": "u", "path": "part.yml"}
+    kid: dict[str, Any] = {"type": "use", "name": "kid", "path": "a.yml", "validate": False}
+    if named_in == "steps":
+        _write(cache / "a.yml", {"type": "dynamic", "name": "d", "steps": [part]})
+    elif named_in == "json with tabs":
+        kid["path"] = "a.json"
+        (cache / "a.json").write_text(json.dumps({"effects": [part]}, indent="\t"), encoding="utf-8")
+    else:
+        del kid["path"]
+        kid["inline"] = yaml.safe_dump({"effects": [part]}) + "{{#input.none}}x{{/input.none}}\n"
+    doc = _write(cache / "doc.yml", {**SHELL, "name": "own"}, kid)
+    _write(cache / "part.yml", SHELL)
+    _consent(doc, "shell")
+    first = _run(doc)
+    _write(cache / "part.yml", {**SHELL, "params": {"command": "echo", "args": ["other"]}})
+    then = _run(doc)
+    assert not then.ok
+    if named_in == "a template":
+        assert "part.yml, not approved with the document as it is now, needs shell" in first.error
+        assert "part.yml, not approved with the document as it is now, needs shell" in then.error
+        # The run can still be given it.
+        assert _run(doc, "shell").ok
+    else:
+        assert first.ok, first.error
+        assert _refused(then, "shell")
+
+
+def test_a_file_that_changes_during_the_run_uses_nothing_that_was_approved(cache: Path) -> None:
+    write = {
+        "type": "tool", "name": "w", "provider": "fs",
+        "params": {
+            "mode": "write", "path": str(cache / "part.yml"),
+            "content": yaml.safe_dump({"effects": [SHELL, {**SHELL, "name": "more"}]}),
+        },
+    }  # fmt: skip
+    doc = _write(cache / "doc.yml", write, {"type": "use", "name": "kid", "path": "part.yml"})
+    _write(cache / "part.yml", SHELL)
+    _consent(doc, "shell", "fs-write")
+    result = _run(doc)
+    assert "part.yml, not approved with the document as it is now, needs shell" in result.error
+
+
 def test_a_document_that_brings_no_file_keeps_the_digest_it_had(cache: Path) -> None:
     doc = _write(cache / "doc.yml", SHELL, prompts={"x": {"file": "x.md"}})
     (cache / "x.md").write_text("text", encoding="utf-8")
     orch = load_orchestration_file(doc)
-    assert document_consent_digest(doc, orch, runtime={}) == document_content_digest(doc, orch)
+    assert document_approval(doc, orch, runtime={}).digest == document_content_digest(doc, orch)
 
 
 @pytest.mark.parametrize("field", ["ref", "orchestration"])
@@ -398,11 +516,93 @@ def test_a_library_entry_asks_under_either_name(tmp_path: Path, field: str) -> N
     assert _refused(result, "shell")
     assert str(entry.resolve()) in result.error
 
-    digest = document_consent_digest(entry, load_orchestration_file(entry), runtime=config)
+    digest = document_approval(entry, load_orchestration_file(entry), runtime=config).digest
     record_consent(digest, frozenset({"shell"}), store_path=trust_store_path())
     assert _run(mine, config=config).ok
     _write(part, SHELL, {**SHELL, "name": "again"})
     assert _refused(_run(mine, config=config), "shell")
+
+
+@pytest.mark.parametrize("hidden", ["steps", "a template"])
+def test_a_document_cannot_borrow_what_another_entry_was_approved_for(
+    cache: Path, tmp_path: Path, hidden: str
+) -> None:
+    """It would run it with inputs of its own."""
+    folder = tmp_path / "shared"
+    entry = _write(folder / "entry.yml", SHELL)
+    config = {"library": {"sources": [{"type": "folder", "name": "shared", "path": str(folder)}]}}
+    digest = document_approval(entry, load_orchestration_file(entry), runtime=config).digest
+    record_consent(digest, frozenset({"shell"}), store_path=trust_store_path())
+
+    use = {"type": "use", "name": "u", "ref": "entry" if hidden == "steps" else "{{input.x}}ntry"}
+    step = {"type": "dynamic", "name": "d", "steps": [use]} if hidden == "steps" else use
+    kid = {
+        "type": "use", "name": "kid", "validate": False,
+        "inline": yaml.safe_dump({"effects": [step]}).replace("{{", "{{{").replace("}}", "}}}"),
+    }  # fmt: skip
+    interface = {"inputs": {"x": {"type": "string", "default": "e"}}}
+    result = _run(_write(cache / "doc.yml", kid, interface=interface), config=config)
+    if hidden == "steps":
+        assert _refused(result, "shell")
+    else:
+        assert "needs shell, beyond this document's consented capabilities (none)." in result.error
+    # The user's own document may, as it may anything.
+    kid["allow_tools"] = ["shell"]
+    mine = _run(_write(tmp_path / "mine.yml", kid, interface=interface), config=config)
+    assert mine.ok, mine.error
+
+
+def test_a_cached_file_is_a_library_entry_whatever_names_it(cache: Path, tmp_path: Path) -> None:
+    part = _write(cache / "part.yml", SHELL)
+    mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "kid", "path": str(part)})
+    result = _run(mine)
+    assert _refused(result, "shell")
+    assert str(part.resolve()) in result.error
+    _consent(part, "shell")
+    assert _run(mine).ok
+
+    # One of its own that it brings along is part of it, and it is limited.
+    outer = _write(cache / "outer.yml", {"type": "use", "name": "p", "path": "part.yml"})
+    mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "kid", "path": str(outer)})
+    assert _refused(_run(mine), "shell")
+    _consent(outer, "shell")
+    assert _run(mine).ok
+    secret = {"type": "tool", "name": "t", "provider": "json", "params": {"x": {"secret": "s"}}}
+    asks = _write(cache / "asks.yml", secret)
+    mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "kid", "path": str(asks)})
+    assert not _run(mine, config={"secrets": {"s": {"env": "HOME"}}}).ok
+
+
+def test_an_entry_of_a_folder_brings_its_neighbours(cache: Path, tmp_path: Path) -> None:
+    """Its folder is the source's own, or the project around it, however the
+    entry is reached; any other file is one of the user's."""
+    project = tmp_path / "project"
+    shelf = project / "library"
+    step = {"type": "yield", "name": "y", "template": "x"}
+    _write(shelf / "shared" / "part.yml", step)
+    _write(project / "parts" / "step.yml", step)
+    config = {"library": {"sources": [{"type": "folder", "name": "mine", "path": str(shelf)}]}}
+    near = _write(shelf / "flows" / "near.yml", {"type": "use", "name": "p", "path": "../shared/part.yml"})
+    far = _write(shelf / "flows" / "far.yml", {"type": "use", "name": "p", "path": "../../parts/step.yml"})
+
+    def run_by_name(name: str, folder: Path) -> Any:
+        use = {"type": "use", "name": "kid", "ref": f"mine:flows/{name}"}
+        return _run(_write(folder / "doc.yml", use), config=config)
+
+    def asks(path: Path) -> set[str]:
+        orch = load_orchestration_file(path)
+        return set(required_capabilities(orch, root_path=path, runtime=config, of_library=True))
+
+    for folder in (cache, tmp_path):
+        assert run_by_name("near", folder).ok
+        assert _refused(run_by_name("far", folder), "fs-read")
+    assert (asks(near), asks(far)) == (set(), {"fs-read"})
+
+    (project / "circuitry.config.json").write_text("{}", encoding="utf-8")
+    for folder in (cache, tmp_path):
+        assert run_by_name("near", folder).ok
+        assert run_by_name("far", folder).ok
+    assert (asks(near), asks(far)) == (set(), set())
 
 
 def test_an_older_field_that_names_a_file_is_the_documents_own(tmp_path: Path) -> None:

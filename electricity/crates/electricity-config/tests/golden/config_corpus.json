@@ -4869,10 +4869,12 @@
         ]
       }
     },
-    "expect": []
+    "expect": [
+      "network"
+    ]
   },
   {
-    "name": "prompt_a_number_by_any_name",
+    "name": "prompt_answer_settings_with_a_schema",
     "kind": "capabilities",
     "input": {
       "orch": {
@@ -4881,9 +4883,47 @@
             "type": "prompt",
             "name": "p",
             "params": {
-              "whatever": 3,
-              "other": 0.5,
-              "none": null
+              "response_format": {
+                "$schema": "http://json-schema.org/draft-07/schema#"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "prompt_a_number_nobody_knows",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "params": {
+              "enable_search": 1
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "prompt_nothing_by_any_name",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "params": {
+              "whatever": null
             }
           }
         ]
@@ -5071,6 +5111,34 @@
       "env",
       "network"
     ]
+  },
+  {
+    "name": "prompt_a_sound",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "audio",
+                "ref": "https://a/a.mp3"
+              },
+              {
+                "ref": "a.png"
+              },
+              {
+                "kind": " image",
+                "ref": "a"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": []
   },
   {
     "name": "prompt_an_image_and_tools",
@@ -6279,13 +6347,244 @@
     "expect": []
   },
   {
+    "name": "a_type_the_compiler_trims_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": " Tool\t",
+            "provider": "shell"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "a_type_the_compiler_trims_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": " Tool\t",
+            "provider": "shell"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "a_type_the_compiler_trims_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": " Tool\t",
+            "provider": "shell"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "a_container_the_compiler_trims_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "DYNAMIC",
+            "effects": [],
+            "steps": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "a_container_the_compiler_trims_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "DYNAMIC",
+            "effects": [],
+            "steps": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "a_container_the_compiler_trims_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "DYNAMIC",
+            "effects": [],
+            "steps": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "a_prompt_the_compiler_trims_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "Prompt",
+            "params": {
+              "tools": []
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "a_prompt_the_compiler_trims_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "Prompt",
+            "params": {
+              "tools": []
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "a_prompt_the_compiler_trims_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "Prompt",
+            "params": {
+              "tools": []
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "a_type_that_is_no_text_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": [
+              "tool"
+            ],
+            "provider": "shell"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "a_type_that_is_no_text_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": [
+              "tool"
+            ],
+            "provider": "shell"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "a_type_that_is_no_text_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": [
+              "tool"
+            ],
+            "provider": "shell"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
     "name": "another_type_in_effects",
     "kind": "capabilities",
     "input": {
       "orch": {
         "effects": [
           {
-            "type": "Tool",
+            "type": "tools",
             "provider": "shell"
           }
         ]
@@ -6300,7 +6599,7 @@
       "orch": {
         "steps": [
           {
-            "type": "Tool",
+            "type": "tools",
             "provider": "shell"
           }
         ]
@@ -6315,7 +6614,7 @@
       "orch": {
         "finally": [
           {
-            "type": "Tool",
+            "type": "tools",
             "provider": "shell"
           }
         ]

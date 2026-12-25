@@ -44,10 +44,10 @@ def _walk_effects(effects: Any) -> list[dict[str, Any]]:
         # Recurse into nested containers. 'finally' is only legal on dynamic
         # (and the document root, handled by each call site below), but a
         # use effect living in one is a real edge in the static use-graph.
-        for child_key in ("effects", "then", "else", "body", "finally"):
-            child = effect.get(child_key)
-            if isinstance(child, list):
-                out.extend(_walk_effects(child))
+        # 'steps' is what the compiler runs where 'effects' is missing.
+        out.extend(_walk_effects(effect.get("effects") or effect.get("steps")))
+        for child_key in ("then", "else", "body", "finally"):
+            out.extend(_walk_effects(effect.get(child_key)))
     return out
 
 
@@ -123,14 +123,13 @@ def resolve_reference(
 
 
 def load_orch(path: Path, *, file_cache: dict[Path, bytes] | None = None) -> dict[str, Any]:
-    """Parse an orchestration file, treating unreadable content as empty.
+    """Parse an orchestration file the way the run does, treating unreadable
+    content as empty.
 
-    Deliberately `yaml.safe_load`, not the run's own loader -- a `use`
-    cycle through a child with a duplicate YAML key must still be found
-    even though the run's own loader (`cli.orchestration_loader`) rejects
-    one (#415); the cycle check reads ahead of that rejection, last-value-
-    wins like plain YAML, rather than let a document hide a cycle behind a
-    parse error the run hasn't reached yet.
+    One that the run's own loader (`cli.orchestration_loader`) rejects is
+    read as plain YAML, last value wins: a `use` cycle through a child with a
+    duplicate YAML key must still be found (#415), rather than let a document
+    hide a cycle behind a parse error the run hasn't reached yet.
 
     *file_cache*, when given, is `cof check`'s own cache (#405): the same
     bytes a caller sharing it elsewhere already read for this path, not a
@@ -138,10 +137,13 @@ def load_orch(path: Path, *, file_cache: dict[Path, bytes] | None = None) -> dic
     """
     from .prompt_files import read_file_cached
 
+    as_run = _load_path_child_orch(path, file_cache=file_cache)
+    if as_run:
+        return as_run
     try:
         raw = read_file_cached(path, file_cache).decode("utf-8")
         data = yaml.safe_load(raw.replace("\r\n", "\n").replace("\r", "\n"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -176,6 +178,7 @@ def iter_use_children(
     *,
     root_path: Path | None = None,
     runtime: dict[str, Any] | None = None,
+    file_cache: dict[Path, bytes] | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """Every orchestration statically reachable from root_orch through `use`.
 
@@ -200,7 +203,7 @@ def iter_use_children(
             if resolved is None or str(resolved) in seen:
                 continue
             seen.add(str(resolved))
-            child = load_orch(resolved)
+            child = load_orch(resolved, file_cache=file_cache)
             out.append((str(resolved), child))
             visit(child, resolved.parent)
 

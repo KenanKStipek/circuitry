@@ -59,13 +59,14 @@ pub use allowlist::{
     tool_denial, walk_orchestration_refs,
 };
 pub use capabilities::{
-    ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, SHELL, cache_root, cached_tree_root,
+    ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, Params, SHELL, cache_root, cached_tree_root,
     capabilities_of, consented_capabilities, image_capabilities, is_cache_path,
     prompt_capabilities, refusal_message, required_capabilities, tool_capabilities,
 };
 pub use capability_gate::{
-    CAPABILITY_CEILING_KEY, CapabilityConsentError, capabilities_beyond_ceiling,
-    capability_ceiling, require_within_ceiling,
+    APPROVED_FILES_KEY, CAPABILITY_ALLOW_KEY, CAPABILITY_CEILING_KEY, CapabilityConsentError,
+    allowed_for_this_run, capabilities_beyond_ceiling, capability_ceiling, is_approved_file,
+    require_within_ceiling,
 };
 pub use complexity::{
     ComplexityBand, ComplexitySettings, DecompositionSettings, RoutingSettings, SCORE_MAX,

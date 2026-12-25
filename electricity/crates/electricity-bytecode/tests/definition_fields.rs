@@ -83,6 +83,7 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
     );
     add("PromptDefinition", "inputs", "effects::PromptOp::inputs");
     add("PromptDefinition", "assets", "effects::PromptOp::assets");
+    add("PromptDefinition", "needs", "effects::PromptOp::needs");
     add("PromptDefinition", "retries", "effects::PromptOp::retries");
     add("PromptDefinition", "on_error", "op::Op::on_error");
     add("PromptDefinition", "label", "op::Op::label");

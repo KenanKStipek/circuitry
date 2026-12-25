@@ -16,6 +16,7 @@ from circuitry.plugins.capabilities import (
     SHELL,
     capabilities_of,
     image_capabilities,
+    prompt_capabilities,
     tool_capabilities,
 )
 from circuitry.plugins.factory import PLUGIN_REGISTRY
@@ -118,6 +119,29 @@ def test_a_feed_or_a_picture_from_disk_is_a_file() -> None:
     assert tool_capabilities("rss", {"url": "/home/me/feed.xml"}) == {NETWORK, FS_READ}
     assert tool_capabilities("comfyui", {"prompt": "x"}) == {NETWORK}
     assert tool_capabilities("comfyui", {"reference_image": "a.png"}) == {NETWORK, FS_READ}
+
+
+@pytest.mark.parametrize("name", ["playwright", "screenshot", "rss"])
+def test_a_brace_in_the_final_address_hides_nothing(name: str) -> None:
+    page = {"url": "file:///etc/hosts#{{"}
+    assert FS_READ not in tool_capabilities(name, page)
+    assert FS_READ in tool_capabilities(name, page, final=True)
+
+
+@pytest.mark.parametrize(
+    ("effect", "needed"),
+    [
+        ({"params": {"temperature": 0.2, "top_k": 4, "stop": ["a"], "think": False}}, set()),
+        ({"params": {"response_format": {"$schema": "https://json-schema.org/draft/2020-12/schema"}}}, set()),
+        ({"params": {"response_format": {"$ref": "https://example.com/a"}}}, {NETWORK}),
+        ({"params": {"enable_search": 1}}, {NETWORK}),
+        ({"params": {"enable_search": None}}, set()),
+        ({"assets": [{"kind": "audio", "ref": "https://example.com/a.mp3"}]}, set()),
+        ({"assets": [{"kind": "image", "ref": "https://example.com/a.png"}]}, {NETWORK}),
+    ],
+)
+def test_what_a_prompt_asks_of_the_provider(effect: dict, needed: set[str]) -> None:
+    assert prompt_capabilities(effect) == needed
 
 
 def test_a_page_opened_from_disk_is_a_file() -> None:

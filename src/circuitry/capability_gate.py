@@ -27,6 +27,15 @@ from typing import Any
 #: document.
 CAPABILITY_CEILING_KEY = "_capability_ceiling"
 
+#: ``runtime_config`` key: the files that the enclosing library document
+#: brings along by ``use: path:``, as they were approved with it (resolved
+#: path -> content digest). Set by the consent gate, never by a document.
+APPROVED_FILES_KEY = "_approved_files"
+
+#: ``runtime_config`` key: the capabilities this one run was given on its
+#: command line or by its caller, whatever document asks.
+CAPABILITY_ALLOW_KEY = "_capability_allow"
+
 _UNSET = object()
 
 
@@ -35,9 +44,12 @@ class CapabilityConsentError(ValueError):
 
 
 def install_capability_ceiling(
-    runtime_config: dict[str, Any], ceiling: frozenset[str] | None
+    runtime_config: dict[str, Any],
+    ceiling: frozenset[str] | None,
+    approved_files: Mapping[str, str] | None = None,
 ) -> None:
-    """Record the run's capability ceiling. ``None`` means unrestricted —
+    """Record the run's capability ceiling, and the files approved with it.
+    ``None`` means unrestricted —
     actively removed, not left alone, so a stray ``_capability_ceiling`` a
     trusted document's own ``runtime:`` block happened to carry can never
     survive into the shared ``runtime_config`` a run actually checks against
@@ -47,8 +59,10 @@ def install_capability_ceiling(
     """
     if ceiling is None:
         runtime_config.pop(CAPABILITY_CEILING_KEY, None)
+        runtime_config.pop(APPROVED_FILES_KEY, None)
     else:
         runtime_config[CAPABILITY_CEILING_KEY] = sorted(ceiling)
+        runtime_config[APPROVED_FILES_KEY] = dict(approved_files or {})
 
 
 def capability_ceiling(runtime_config: Mapping[str, Any] | None) -> frozenset[str] | None:
@@ -57,6 +71,21 @@ def capability_ceiling(runtime_config: Mapping[str, Any] | None) -> frozenset[st
     if entry is _UNSET or entry is None:
         return None
     return frozenset(entry) if isinstance(entry, list) else None
+
+
+def allowed_for_this_run(runtime_config: Mapping[str, Any] | None) -> frozenset[str]:
+    """What :data:`CAPABILITY_ALLOW_KEY` holds."""
+    allowed = (runtime_config or {}).get(CAPABILITY_ALLOW_KEY)
+    return frozenset(allowed) if isinstance(allowed, list) else frozenset()
+
+
+def is_approved_file(
+    path: str, digest: str | None, runtime_config: Mapping[str, Any] | None
+) -> bool:
+    """Whether the file at *path* is one that was approved with the enclosing
+    library document, and still what it was then."""
+    approved = (runtime_config or {}).get(APPROVED_FILES_KEY)
+    return isinstance(approved, Mapping) and digest is not None and approved.get(path) == digest
 
 
 def capabilities_beyond_ceiling(

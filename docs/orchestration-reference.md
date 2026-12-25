@@ -1064,14 +1064,12 @@ resolved path of that source's own cache directory (#337), or any
 the field's older name) — is gated on an explicit yes before it may `shell`,
 `python_eval`, `fs-write` (write or delete a local path), `fs-read` (read
 one), reach the `network`, or read the process's environment variables
-(`env`), the first time. The yes covers the document, its prompt files and
-every file it brings along by `use: path:`, as they were: it asks again when
-any of them changes. A path-run document (`cof run ./my.yml`) is never asked about its own
-effects (see [Host settings versus orchestration documents](./threat-model.md#6-host-settings-versus-orchestration-documents)
-for the parallel rule on host settings), only about a `use: ref:` child it
-pulls in — unless that path resolves inside a refreshable source's cache
-directory, which is fetched content regardless of what string named it. The
-gate is the same on every surface — CLI, TUI, SDK, MCP, REST (#334) — see
+(`env`), the first time. A path-run document (`cof run ./my.yml`) is never
+asked about its own effects (see [Host settings versus orchestration documents](./threat-model.md#6-host-settings-versus-orchestration-documents)
+for the parallel rule on host settings), only about what it uses from a
+library: a `use: ref:` child, or a file inside a refreshable source's cache
+directory, which is fetched content regardless of what string names it, a
+`use: path:` or the command line. The gate is the same on every surface — CLI, TUI, SDK, MCP, REST (#334) — see
 [Surfaces](./guidebook/12-surfaces.md) for how each one reaches it, and a
 `cof run-library` run replayed via `cof run --last` or the TUI Runs view
 carries the same classification into the replay (#337). See [Threat Model §9](./threat-model.md#9-capability-consent-for-a-document-that-is-not-the-users-own)
@@ -1088,7 +1086,15 @@ for the CLI walkthrough. Each provider's capability tag
 | `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `postgres`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service`, `embed`, `rerank` |
 | `env` | `env_vars` |
 
-A tool's `params` are judged as written: a `from_path` that is a template, and
+**What the yes covers.** The document, its prompt files and every file it
+brings along by `use: path:`, as they were: it asks again when any of them
+changes. A file that couldn't be seen beforehand, because a template names it
+at run time, or that changed during the run, may use nothing that was
+approved, only what this run was given with `--allow-capabilities`. And a yes
+is for that one document: a library document can't use what you approved for
+another one.
+
+**What counts.** A tool's `params` are judged as written: a `from_path` that is a template, and
 any `params_json` beside one of these tools, counts as reading a file.
 `shell`, `python_eval` and `fs-write` can read files too, so a tool with one
 of those doesn't ask for `fs-read` as well.
@@ -1101,19 +1107,23 @@ Some things need consent that are no tool effect:
   with a template needs both.
 - **A prompt's `params`** go to the model's provider as they are. The ones
   that say how to answer (`temperature`, `stop`, `reasoning_effort`,
-  `response_format` and the like, or any number) need nothing. Any other key
-  (`messages`, `tools`, `mcp_servers`, ...) needs `network`: it can have the
-  provider open an address.
+  `response_format` and the like) need nothing. Any other key (`messages`,
+  `tools`, `mcp_servers`, ...) needs `network`, and so does an address inside
+  any of them: they can have the provider open it.
 - **A `model:` that is a server's address** (litellm takes
   `huggingface/https://…`) needs `env` and `network`: that server is sent your
   API key.
 - **A `use: path:` to a file outside the folder the document came in** needs
-  `fs-read`.
+  `fs-read`. That folder is the tree a remote source fetched, or a
+  `cof run-library` asset's own directory. An entry of a `folder` source is on
+  your disk already: it may name any file in that source's folder, or in the
+  project around it.
 - **What steps written at run time may use**, the `allow_tools` of a
   `reflector` or a `use: inline:`, is asked about up front with the rest.
 
-A step that turns out to need more than was approved is refused when it is
-about to run.
+All of this is checked again when a tool, a prompt, an image or a child is
+about to run, with the values it runs with. What turns out to need more than
+was approved is refused.
 
 Two `network`-only providers also save a file as a side effect, under
 params none of the capabilities names on its own (#604) — only a

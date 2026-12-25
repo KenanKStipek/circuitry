@@ -165,6 +165,7 @@ pub mod difflib;
 pub mod digest;
 pub mod file_cache;
 pub mod groups;
+pub mod library;
 pub mod lint;
 pub mod load;
 pub mod overrides;
@@ -179,7 +180,7 @@ pub mod structural;
 pub mod use_children;
 
 pub use compile::compile_document;
-pub use digest::{consent_digest, document_content_digest, legacy_document_sha256};
+pub use digest::{document_content_digest, legacy_document_sha256};
 pub use lint::lint_warnings;
 pub use load::load_document;
 pub use pipeline::{

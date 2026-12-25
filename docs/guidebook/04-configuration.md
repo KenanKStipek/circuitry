@@ -112,7 +112,7 @@ Every bundled tool plugin is tagged with what it can do — `shell`, `python_eva
 Allow it? (recorded for this document until it changes) [y/N]:
 ```
 
-A yes is recorded by the document's own content digest, in the same store `cof trust` keeps project-config trust in (`~/.config/circuitry/trusted.json`, a different top-level key) — an edited document (a changed digest) asks again, and so does one whose prompt files, or whose `use: path:` children, changed. From a script or CI, where nothing can answer a prompt, the run simply refuses, naming what to do about it:
+A yes is recorded by the document's own content digest, in the same store `cof trust` keeps project-config trust in (`~/.config/circuitry/trusted.json`, a different top-level key) — an edited document (a changed digest) asks again, and so does one whose prompt files, or whose `use: path:` children, changed. The yes is for that one document: a library document can't use what you approved for another. From a script or CI, where nothing can answer a prompt, the run simply refuses, naming what to do about it:
 
 ```bash
 cof trust path/to/fetched.yml          # review it and consent permanently

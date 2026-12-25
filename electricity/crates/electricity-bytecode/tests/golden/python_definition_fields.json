@@ -15,6 +15,7 @@
     "deterministic",
     "inputs",
     "assets",
+    "needs",
     "retries",
     "on_error",
     "description",

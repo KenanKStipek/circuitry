@@ -837,11 +837,28 @@ fn strings_at<'a>(node: &'a Value, wanted: &str, found: &mut Vec<&'a str>) {
     }
 }
 
+/// `core/schema_corners.py::_is_draft_4_or_older`: whether *schema* says it is
+/// written in a version whose keyword for its own address is `id`, not `$id`.
+fn is_draft_4_or_older(schema: &Value) -> bool {
+    schema
+        .as_dict()
+        .and_then(|dict| dict.get(&Value::from("$schema"))?.as_str())
+        .is_some_and(|version| {
+            ["draft-03", "draft-04"]
+                .iter()
+                .any(|draft| version.contains(&format!("json-schema.org/{draft}/")))
+        })
+}
+
 /// `core/schema_corners.py::outside_ref_error`: one message naming the first
 /// `$ref` in *schema* that leads to another address, or `None`. Neither
-/// engine ever fetches one; this says so in the same words. A schema that
-/// gives its parts relative `$id` values is left to the validator.
+/// engine ever fetches one; this says so in the same words. What takes a real
+/// resolver to tell is left to the validator: a relative `$ref` in a schema
+/// with an `$id`, a relative `$id`, and a version that has no `$id`.
 pub(crate) fn outside_ref_error(schema: &Value) -> Option<String> {
+    if is_draft_4_or_older(schema) {
+        return None;
+    }
     let address = |text: &str| text.split('#').next().unwrap_or("").to_string();
     let (mut ids, mut refs) = (Vec::new(), Vec::new());
     strings_at(schema, "$id", &mut ids);
@@ -852,8 +869,9 @@ pub(crate) fn outside_ref_error(schema: &Value) -> Option<String> {
     }
     let reference = refs.into_iter().find(|reference| {
         let address = address(reference);
-        has_scheme(&address)
+        !address.is_empty()
             && !ids.contains(&address)
+            && (ids.is_empty() || has_scheme(&address))
             && !address.starts_with("http://json-schema.org/")
             && !address.starts_with("https://json-schema.org/")
     })?;

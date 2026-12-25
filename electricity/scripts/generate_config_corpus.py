@@ -283,7 +283,11 @@ def capabilities_cases() -> list[dict[str, Any]]:
     prompts: dict[str, dict[str, Any]] = {
         "answer_settings": {"params": {"temperature": 0.2, "reasoning_effort": "low", "think": False, "stop": ["a"]}},
         "answer_settings_with_an_address": {"params": {"response_format": {"type": "text", "a": "https://a"}}},
-        "a_number_by_any_name": {"params": {"whatever": 3, "other": 0.5, "none": None}},
+        "answer_settings_with_a_schema": {
+            "params": {"response_format": {"$schema": "http://json-schema.org/draft-07/schema#"}}
+        },
+        "a_number_nobody_knows": {"params": {"enable_search": 1}},
+        "nothing_by_any_name": {"params": {"whatever": None}},
         "a_switch_nobody_knows": {"params": {"enable_search": True}},
         "text_nobody_knows": {"params": {"whatever": "a"}},
         "messages": {"params": {"messages": [{"role": "user", "content": "a"}]}},
@@ -293,6 +297,7 @@ def capabilities_cases() -> list[dict[str, Any]]:
         "a_model_by_its_address": {"model": address},
         "a_provider_with_an_address": {"provider": f"litellm:{address}"},
         "a_fallback_with_an_address": {"provider_fallbacks": ["ollama", f"litellm:{address}"]},
+        "a_sound": {"assets": [{"kind": "audio", "ref": "https://a/a.mp3"}, {"ref": "a.png"}, {"kind": " image", "ref": "a"}]},
         "an_image_and_tools": {"assets": [{"kind": "image", "ref": "a.png"}], "params": {"tools": [{"type": "a"}]}},
     }
     for name, rest in prompts.items():
@@ -326,7 +331,11 @@ def capabilities_cases() -> list[dict[str, Any]]:
         "reflector_allow_tools": {"type": "reflector", "effects": other, "allow_tools": ["shell", "csv", 1]},
         "use_allow_tools": {"type": "use", "inline": "{{x}}", "allow_tools": ["\x1cSHELL"]},
         "use_inline_is_a_document_of_its_own": {"type": "use", "inline": "effects: []", "effects": inner},
-        "another_type": {"type": "Tool", "provider": "shell"},
+        "a_type_the_compiler_trims": {"type": " Tool\t", "provider": "shell"},
+        "a_container_the_compiler_trims": {"type": "DYNAMIC", "effects": [], "steps": inner},
+        "a_prompt_the_compiler_trims": {"type": "Prompt", "params": {"tools": []}},
+        "a_type_that_is_no_text": {"type": ["tool"], "provider": "shell"},
+        "another_type": {"type": "tools", "provider": "shell"},
     }
     for name, effect in places.items():
         cases.extend(

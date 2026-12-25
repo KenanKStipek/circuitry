@@ -298,7 +298,7 @@ def test_enforce_consent_skips_the_whole_document_when_not_gated(tmp_path: Path)
     means its own effects are never asked about \u2014 only `ref:` children are.
     """
     orch_path = _write_yaml(tmp_path / "orch.yml", {"effects": [_tool("shell")]})
-    ceiling = enforce_consent(
+    granted = enforce_consent(
         orch={"effects": [_tool("shell")]},
         orchestration_path=orch_path,
         gate_whole_document=False,
@@ -307,7 +307,7 @@ def test_enforce_consent_skips_the_whole_document_when_not_gated(tmp_path: Path)
         allow_capabilities=None,
         prompt=None,
     )
-    assert ceiling is None
+    assert granted.ceiling is None
 
 
 def test_enforce_consent_gates_the_whole_document_when_fetched(tmp_path: Path) -> None:
@@ -347,7 +347,7 @@ def test_enforce_consent_gates_a_fetched_document_with_a_prompt_file_by_its_shar
     digest = document_content_digest(orch_path, orch)
     record_consent(digest, frozenset({"shell"}), store_path=trust_store_path())
 
-    ceiling = enforce_consent(
+    granted = enforce_consent(
         orch=orch,
         orchestration_path=orch_path,
         gate_whole_document=True,
@@ -357,7 +357,7 @@ def test_enforce_consent_gates_a_fetched_document_with_a_prompt_file_by_its_shar
         prompt=None,
     )
 
-    assert ceiling == {"shell"}
+    assert granted.ceiling == {"shell"}
 
 
 def test_enforce_consent_refuses_a_fetched_document_whose_only_shell_use_is_in_finally(
@@ -384,7 +384,7 @@ def test_enforce_consent_refuses_a_fetched_document_whose_only_shell_use_is_in_f
 
 def test_enforce_consent_returns_the_consented_set_as_ceiling(tmp_path: Path) -> None:
     orch_path = _write_yaml(tmp_path / "orch.yml", {"effects": [_tool("shell")]})
-    ceiling = enforce_consent(
+    granted = enforce_consent(
         orch={"effects": [_tool("shell")]},
         orchestration_path=orch_path,
         gate_whole_document=True,
@@ -393,7 +393,7 @@ def test_enforce_consent_returns_the_consented_set_as_ceiling(tmp_path: Path) ->
         allow_capabilities=frozenset({"shell"}),
         prompt=None,
     )
-    assert ceiling == {"shell"}
+    assert granted.ceiling == {"shell"}
 
 
 def test_enforce_consent_also_gates_a_ref_child_of_a_trusted_document(
@@ -430,7 +430,7 @@ def test_enforce_consent_passes_a_tool_only_document_run_by_path_with_no_ref(
     gating a path run would actually make this raise.
     """
     orch_path = _write_yaml(tmp_path / "orch.yml", {"effects": [_tool("shell")]})
-    ceiling = enforce_consent(
+    granted = enforce_consent(
         orch={"effects": [_tool("shell")]},
         orchestration_path=orch_path,
         gate_whole_document=False,
@@ -439,4 +439,4 @@ def test_enforce_consent_passes_a_tool_only_document_run_by_path_with_no_ref(
         allow_capabilities=None,
         prompt=None,
     )
-    assert ceiling is None
+    assert granted.ceiling is None

@@ -331,22 +331,35 @@ def _strings_at(node: Any, wanted: str) -> Iterator[str]:
             yield from _strings_at(item, wanted)
 
 
+def _is_draft_4_or_older(schema: Any) -> bool:
+    """Whether *schema* says it is written in a version whose keyword for its
+    own address is ``id``, not ``$id``."""
+    version = schema.get("$schema") if isinstance(schema, Mapping) else None
+    return isinstance(version, str) and any(
+        f"json-schema.org/draft-0{number}/" in version for number in (3, 4)
+    )
+
+
 def outside_ref_error(schema: Any) -> str | None:
     """One message naming the first `$ref` in *schema* that leads to another
     address, or ``None``.
 
     This only says it early, before a model is asked: :func:`extended_validator`
-    is what never opens one. So a schema that gives its parts relative
-    ``$id`` values, where telling them apart takes a real resolver, is left to it.
+    is what never opens one. So what takes a real resolver to tell is left to
+    it: a relative `$ref` in a schema with an ``$id``, a relative ``$id``, and
+    a version of JSON Schema that has no ``$id``.
     """
+    if _is_draft_4_or_older(schema):
+        return None
     ids = {value.split("#", 1)[0] for value in _strings_at(schema, "$id")}
     if not all(_HAS_SCHEME.match(value) for value in ids):
         return None
     for ref in _strings_at(schema, "$ref"):
         address = ref.split("#", 1)[0]
         if (
-            _HAS_SCHEME.match(address)
+            address
             and address not in ids
+            and (not ids or _HAS_SCHEME.match(address))
             and not address.startswith(_METASCHEMAS)
         ):
             return f"$ref {ref!r} is outside this schema, and schemas are never fetched"

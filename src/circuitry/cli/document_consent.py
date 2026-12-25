@@ -45,7 +45,6 @@ from ..core.cycle_check import (
     resolve_reference,
 )
 from ..core.prompt_files import path_is_inside
-from ..plugins.capabilities import FS_READ
 from .allowlist import document_capabilities
 from .config_trust import _read_raw_store
 
@@ -130,30 +129,45 @@ def record_consent(
     return entry
 
 
-def consent_digest(
+@dataclass(frozen=True)
+class Approval:
+    """What consent for one document is about: the document and every file it
+    brings along by ``use: path:``, as they are now."""
+
+    #: What the consent is recorded under.
+    digest: str
+    #: Those files: resolved path -> content digest. A run compares each with
+    #: what it finds when it gets there (:data:`circuitry.capability_gate.
+    #: APPROVED_FILES_KEY`).
+    files: dict[str, str]
+
+
+def approval_for(
     path: Path,
     orch: dict[str, Any],
     *,
     confinement_root: Path | None,
     runtime: dict[str, Any] | None,
     file_cache: dict[Path, bytes] | None = None,
-) -> str:
-    """What consent for the document at *path* is recorded under: its own
-    content digest (:func:`~circuitry.core.prompt_compose.
-    document_content_digest`), and that of every file it brings along
-    (:func:`~circuitry.core.cycle_check.iter_own_files`).
+) -> Approval:
+    """What a yes to the document at *path* covers: its own content digest
+    (:func:`~circuitry.core.prompt_compose.document_content_digest`), and that
+    of every file it brings along (:func:`~circuitry.core.cycle_check.
+    iter_own_files`).
 
     Such a file is the document's own content, so what was approved covers
     it as it was: one that changes, appears or goes away asks again. A
     document that brings none keeps the digest of its own bytes.
     """
     from ..core.prompt_compose import document_content_digest
-    from .library_sources import child_confinement_root
+    from .library_sources import child_confinement_root, library_root
 
     own = document_content_digest(
         path, orch, confinement_root=confinement_root, file_cache=file_cache
     )
     base = path.resolve().parent
+    came_in = library_root(path, runtime=runtime)
+    files: dict[str, str] = {}
     brought: list[tuple[str, str]] = []
     for file, child in iter_own_files(
         orch, root_path=path, runtime=runtime, file_cache=file_cache
@@ -164,42 +178,40 @@ def consent_digest(
             label = str(file)
         # The boundary the run gives it (`UseRuntime._confinement_root_for`),
         # so that every file it can read there is hashed here.
-        inside = confinement_root is not None and confinement_root in file.parents
         digest = document_content_digest(
             file,
             child,
-            confinement_root=(
-                confinement_root
-                if inside
-                else child_confinement_root(file.parent, runtime=runtime)
+            confinement_root=child_confinement_root(
+                file.parent, runtime=runtime, came_in=came_in
             ),
             file_cache=file_cache,
         )
+        files[str(file)] = digest
         brought.append((label, digest))
     if not brought:
-        return own
+        return Approval(digest=own, files=files)
     hasher = hashlib.sha256(own.encode("ascii"))
     for label, digest in sorted(brought):
         name = label.encode("utf-8")
         hasher.update(len(name).to_bytes(8, "big"))
         hasher.update(name)
         hasher.update(digest.encode("ascii"))
-    return hasher.hexdigest()
+    return Approval(digest=hasher.hexdigest(), files=files)
 
 
-def document_consent_digest(
+def document_approval(
     path: Path,
     orch: dict[str, Any],
     *,
     runtime: dict[str, Any] | None,
     file_cache: dict[Path, bytes] | None = None,
-) -> str:
-    """:func:`consent_digest` for a document named by its path: the one
-    ``cof trust`` records and a run of the same file looks up."""
+) -> Approval:
+    """:func:`approval_for` a document named by its path: the one ``cof
+    trust`` records and a run of the same file looks up."""
     from .library_sources import LibraryRegistry, confinement_root_for_document
 
     registry = LibraryRegistry.from_runtime(runtime)
-    return consent_digest(
+    return approval_for(
         path,
         orch,
         confinement_root=confinement_root_for_document(
@@ -213,54 +225,45 @@ def document_consent_digest(
     )
 
 
-def library_root(path: Path, runtime: dict[str, Any] | None) -> Path:
-    """The folder that the document at *path* came in, taking it to come from
-    a library: what a run installs as ``core.use.LIBRARY_ROOT_KEY``."""
-    from .library_sources import LibraryRegistry, confinement_root_for_document
-
-    registry = LibraryRegistry.from_runtime(runtime)
-    return confinement_root_for_document(
-        path,
-        path.resolve().parent,
-        library_registry=registry,
-        is_cache_path=registry.is_cache_path(path),
-        remote_library_source=True,
-    ).resolve()
-
-
 def required_capabilities(
     orch: dict[str, Any],
     *,
     root_path: Path | None,
     runtime: dict[str, Any] | None,
-    came_in: Path | None = None,
+    of_library: bool = False,
+    file_cache: dict[Path, bytes] | None = None,
 ) -> frozenset[str]:
     """Every capability *orch* and its statically reachable ``use`` children
     (``ref:``/``path:``/``inline:`` alike) need — the "compiled document
     including use children" #275's design asks for. Mirrors
     :func:`circuitry.cli.allowlist.check_allowlist`'s own traversal.
 
-    *came_in* is a library document's own folder (:func:`library_root`): a
-    ``use: path:`` to a file outside it reads one of the user's, ``fs-read``.
+    *of_library*: a library's document asks here for itself, so a ``use:
+    path:`` to a file outside the folder it came in
+    (:func:`~circuitry.cli.library_sources.library_root`) reads one of the
+    user's, ``fs-read``.
     """
+    from ..plugins.capabilities import FS_READ
+    from .library_sources import library_root
+
     required = set(document_capabilities(orch))
-    if (
-        came_in is not None
-        and root_path is not None
-        and not all(
-            path_is_inside(file, came_in)
-            for file, _child in iter_own_files(orch, root_path=root_path, runtime=runtime)
+    if of_library and root_path is not None:
+        came_in = library_root(root_path, runtime=runtime)
+        own = iter_own_files(
+            orch, root_path=root_path, runtime=runtime, file_cache=file_cache
         )
+        if not all(path_is_inside(file, came_in) for file, _child in own):
+            required.add(FS_READ)
+    for _label, child in iter_use_children(
+        orch, root_path=root_path, runtime=runtime, file_cache=file_cache
     ):
-        required.add(FS_READ)
-    for _label, child in iter_use_children(orch, root_path=root_path, runtime=runtime):
         required |= document_capabilities(child)
     return frozenset(required)
 
 
 @dataclass(frozen=True)
 class RefChildRequirement:
-    """One ``use: ref:`` child reachable from a document, and what it needs.
+    """One library entry reachable from a document, and what it needs.
 
     *label* and *digest* identify the child itself (its own resolved path and
     content hash) — consent for a ``ref:`` child is recorded independently of
@@ -279,17 +282,21 @@ def ref_child_requirements(
     *,
     root_path: Path | None,
     runtime: dict[str, Any] | None,
+    of_library: bool = False,
     file_cache: dict[Path, bytes] | None = None,
 ) -> list[RefChildRequirement]:
-    """Every ``use: ref:`` child statically reachable from *orch*, and every
-    ``orchestration:`` one that the library resolves, which is the same thing
-    under the field's older name.
+    """Every library entry statically reachable from *orch*: a ``use: ref:``
+    child, an ``orchestration:`` one that the library resolves, which is the
+    same thing under the field's older name, and a file in the library cache
+    that the user's own document names by its path (#337: the same fetched
+    content, whatever string names it).
 
     Walks ``path:``/``inline:`` edges transparently (that content is the
-    same document's own, not gated) and stops recursing at each ``ref:``
-    edge, which gets its own :class:`RefChildRequirement` computed over its
-    *own* whole reachable subtree (so a ref child that itself pulls in
-    further children is still fully covered).
+    same document's own, not gated; so is all that a library's document,
+    *of_library*, names by a path) and stops recursing at each library entry,
+    which gets its own :class:`RefChildRequirement` computed over its *own*
+    whole reachable subtree (so one that itself pulls in further children is
+    still fully covered).
 
     *file_cache*, when given, is this one pre-scan's own cache (#405): every
     child this walk loads and every digest it hashes for one, across this
@@ -301,7 +308,6 @@ def ref_child_requirements(
     this pre-scan's verdict unconditionally.
     """
     from ..core.library_ref import LibraryRefError, build_registry, resolve_ref
-    from .library_sources import child_confinement_root
     from .orchestration_loader import load_orchestration_file
 
     registry = build_registry(runtime)
@@ -310,41 +316,26 @@ def ref_child_requirements(
 
     def visit(node: dict[str, Any], parent_dir: Path | None) -> None:
         for kind, value in collect_use_refs(node):
-            # A `ref:` edge is resolved through `resolve_ref` directly, not
-            # the plain-Path `resolve_reference` helper, to also get the
-            # library pin's `cache_path` -- the confinement root a `{file:
-            # ...}` prompt source in a remote (github) ref child must stay
-            # inside, exactly the rule `core.use.UseRuntime._confinement_root_for`
-            # gives it at run time (#396); the digest the two must agree on
-            # depends on it.
-            on_disk = None
+            resolved = None
             if kind != "ref":
-                on_disk = resolve_reference(
+                resolved = resolve_reference(
                     kind,
                     value,
                     parent_dir=parent_dir,
                     registry=registry,
                     allow_library_fallback=False,
                 )
-            from_library = on_disk is None
-            resolved: Path
-            came_in: Path | None = None
-            if on_disk is not None:
-                resolved = on_disk
-                confinement_root = child_confinement_root(resolved.parent, runtime=runtime)
-            else:
+            from_library = resolved is None or (
+                not of_library and registry.is_cache_path(resolved)
+            )
+            if resolved is None:
                 try:
-                    resolved_ref = resolve_ref(value, registry=registry)
+                    entry = resolve_ref(value, registry=registry)
                 except LibraryRefError:
                     continue
-                if resolved_ref is None:
+                if entry is None:
                     continue
-                resolved = resolved_ref.path.resolve()
-                if resolved_ref.cache_path:
-                    came_in = Path(str(resolved_ref.cache_path)).resolve()
-                confinement_root = came_in or child_confinement_root(
-                    resolved.parent, runtime=runtime
-                )
+                resolved = entry.path.resolve()
             key = str(resolved)
             if key in seen:
                 continue
@@ -362,18 +353,15 @@ def ref_child_requirements(
                     RefChildRequirement(
                         label=key,
                         path=resolved,
-                        digest=consent_digest(
-                            resolved,
-                            child_orch,
-                            confinement_root=confinement_root,
-                            runtime=runtime,
-                            file_cache=file_cache,
-                        ),
+                        digest=document_approval(
+                            resolved, child_orch, runtime=runtime, file_cache=file_cache
+                        ).digest,
                         required=required_capabilities(
                             child_orch,
                             root_path=resolved,
                             runtime=runtime,
-                            came_in=came_in,
+                            of_library=True,
+                            file_cache=file_cache,
                         ),
                     )
                 )
@@ -425,7 +413,18 @@ def resolve_consent(
             f"{', '.join(sorted(required))}; nothing ran."
         )
     recorded = record_consent(digest, consented | required, store_path=store_path)
-    return frozenset(recorded.capabilities)
+    return frozenset(recorded.capabilities) | allowed_override
+
+
+@dataclass(frozen=True)
+class Granted:
+    """What one run's document may do."""
+
+    #: The capabilities it may use, or ``None`` for the user's own document,
+    #: which may use any.
+    ceiling: frozenset[str] | None
+    #: The files it brings along, as approved (:attr:`Approval.files`).
+    files: dict[str, str]
 
 
 def enforce_consent(
@@ -438,15 +437,15 @@ def enforce_consent(
     allow_capabilities: frozenset[str] | None,
     prompt: ConsentPrompt | None,
     file_cache: dict[Path, bytes] | None = None,
-) -> frozenset[str] | None:
+) -> Granted:
     """The capability consent gate for one run, called once before it starts.
 
     *gate_whole_document* is True only for a document that itself did not
     come from the user's disk — today, a ``cof fetch``/``cof run-library``
     asset (``RunRequest.shared_library_metadata is not None``); False (a
-    path-run or plain library-name document) skips straight to the ``ref:``
-    children, which are independently in scope regardless of the parent's
-    own trust.
+    path-run or plain library-name document) skips straight to the library
+    entries it uses, which are independently in scope regardless of the
+    parent's own trust.
 
     *file_cache*, when given, is this gate's own cache (#405): hashing the
     document and every ``ref:`` child here all come from the same bytes,
@@ -460,40 +459,45 @@ def enforce_consent(
     that dispatch rather than reusing this one, re-checking consent there
     too.
 
-    Returns the capability ceiling to install for this run
-    (:func:`circuitry.capability_gate.install_capability_ceiling`): the
-    whole-document consent when *gate_whole_document*, else ``None``
-    (unrestricted at top level — a path-run document's own effects are
-    never gated, per #284).
+    Returns what to install for this run (:func:`circuitry.capability_gate.
+    install_capability_ceiling`): the whole-document consent when
+    *gate_whole_document*, else no ceiling (unrestricted at top level — a
+    path-run document's own effects are never gated, per #284).
     """
-    ceiling: frozenset[str] | None = None
+    granted = Granted(ceiling=None, files={})
     if gate_whole_document:
         required = required_capabilities(
             orch,
             root_path=orchestration_path,
             runtime=runtime,
-            came_in=library_root(orchestration_path, runtime),
+            of_library=True,
+            file_cache=file_cache,
         )
         if required:
             # The document's own bytes, those of every `{file: ...}` prompt
             # source it references, and of every file it brings along: when
             # any of them changed, it is asked about again.
-            digest = document_consent_digest(
+            approval = document_approval(
                 orchestration_path, orch, runtime=runtime, file_cache=file_cache
             )
             ceiling = resolve_consent(
                 str(orchestration_path),
-                digest,
+                approval.digest,
                 required,
                 store_path=store_path,
                 allow_capabilities=allow_capabilities,
                 prompt=prompt,
             )
+            granted = Granted(ceiling=ceiling, files=approval.files)
         else:
-            ceiling = allow_capabilities or frozenset()
+            granted = Granted(ceiling=allow_capabilities or frozenset(), files={})
 
     for child in ref_child_requirements(
-        orch, root_path=orchestration_path, runtime=runtime, file_cache=file_cache
+        orch,
+        root_path=orchestration_path,
+        runtime=runtime,
+        of_library=gate_whole_document,
+        file_cache=file_cache,
     ):
         if not child.required:
             continue
@@ -506,4 +510,4 @@ def enforce_consent(
             prompt=prompt,
         )
 
-    return ceiling
+    return granted

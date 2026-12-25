@@ -74,8 +74,7 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
     from .config import resolve_config
     from .document_consent import (
         consented_capabilities,
-        document_consent_digest,
-        library_root,
+        document_approval,
         record_consent,
         required_capabilities,
     )
@@ -93,14 +92,16 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
 
     cfg = resolve_config(explicit_path=config)
     needed = required_capabilities(
-        orch, root_path=path, runtime=cfg.runtime, came_in=library_root(path, cfg.runtime)
+        orch, root_path=path, runtime=cfg.runtime, of_library=True, file_cache=file_cache
     )
     # Shared with the run's own gate and `core.use` (#396), so what is
     # trusted here is found there: the document, every `{file: ...}` prompt
     # source it references and every file it brings along, each inside the
     # tree it was fetched in rather than whatever project config happens to
     # sit above the cache directory on this machine.
-    digest = document_consent_digest(path, orch, runtime=cfg.runtime, file_cache=file_cache)
+    digest = document_approval(
+        path, orch, runtime=cfg.runtime, file_cache=file_cache
+    ).digest
     consented = consented_capabilities(digest, store_path=store)
 
     console.print(f"[bold]Orchestration:[/bold] {escape(str(path.resolve()))}")

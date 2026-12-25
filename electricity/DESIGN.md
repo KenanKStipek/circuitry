@@ -3019,20 +3019,24 @@ electricity's security posture mirrors Circuitry's (Decisions, §1: "same securi
   path given resolves inside the library cache directory (`CIRCUITRY_CACHE_DIR`/`XDG_CACHE_HOME`/
   `~/.cache/circuitry/library`), or the cache directory of a `github` source in the config's
   `runtime.library.sources` that sets its own `cache_dir`. A path run from there is gated exactly
-  as a library-sourced one would be: `required_capabilities` (the document's own tools, as each is
-  used, by `plugins/capabilities.py`'s rules, its prompts' images, what its `allow_tools` lets later
-  steps use, plus every reachable `use` child's) must be covered by `trusted.json`'s
-  `document_capabilities` entry for that file (read-only — electricity never writes it; its digest,
-  `electricity_compiler::consent_digest`, takes in the prompt files and the path children, as
-  `cof trust`'s does) union `--allow-capabilities`, or the run is refused before anything executes, with
-  the reference's own `refusal_message` text and exit code. What was consented to then holds for
-  everything the run does (issue #1003): a `tool` effect with its final params, an image before a
-  model is shown it, and a `use` child — a reflector's plan and an inline child a prompt wrote among
-  them — are checked against it before they run, and a decomposition plan before it is accepted, in
-  the reference's order and words. Every *other* path run keeps the
-  ceiling **`None`/unrestricted**, exactly as before. This is worth stating plainly rather than
-  describing electricity as unconditionally never enforcing a capability ceiling (an earlier draft
-  of this bullet claimed exactly that) — the one condition electricity can still hit is this one.
+  as a library-sourced one would be, and so is a cached file that the user's own document names by
+  `use: path:` (`electricity_compiler::library`). `required_capabilities` (the document's own tools,
+  as each is used, by `plugins/capabilities.py`'s rules, what its prompts have the model's provider
+  do, what its `allow_tools` lets later steps use, plus every reachable `use` child's) must be
+  covered by `trusted.json`'s `document_capabilities` entry for that file (read-only — electricity
+  never writes it; its digest, `library::approval_for`, takes in the prompt files and the path
+  children, as `cof trust`'s does) union `--allow-capabilities`, or the run is refused before
+  anything executes, with the reference's own `refusal_message` text and exit code. What was
+  consented to then holds for everything the run does (issues #1003 and #1004): a `tool` effect with
+  its final params, a prompt (`PromptOp::needs`), an image before a model is shown it, and a `use`
+  child — a reflector's plan and an inline child a prompt wrote among them — are checked against it
+  before they run, and a decomposition plan before it is accepted, in the reference's order and
+  words. A file named by a path must also be one that was approved with the document, unchanged
+  (`exec::use_::limits_of_child`); any other may use only what `--allow-capabilities` gave this run.
+  Every *other* path run keeps the ceiling **`None`/unrestricted**, exactly as before. This is worth
+  stating plainly rather than describing electricity as unconditionally never enforcing a capability
+  ceiling (an earlier draft of this bullet claimed exactly that) — the one condition electricity can
+  still hit is this one.
 
 ---
 

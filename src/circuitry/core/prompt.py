@@ -619,6 +619,12 @@ class PromptDefinition:
     # Non-text inputs
     assets: Sequence[AssetRefDef] | None = None
 
+    #: What the document has whoever runs the model do
+    #: (``plugins.capabilities.prompt_capabilities`` of the effect as it is
+    #: written): checked against its consent when the prompt runs. A model or
+    #: provider that the user's own profile puts here isn't in it.
+    needs: frozenset[str] = frozenset()
+
     # Reliability
     retries: RetryPolicyDef | None = None
     on_error: Literal["fail", "skip", "continue"] = "fail"
@@ -1013,6 +1019,12 @@ class PromptRuntime:
         _attempt = 0
         final_fields: dict[str, Any] = {}
         try:
+            from ..capability_gate import require_within_ceiling
+
+            require_within_ceiling(
+                f"prompt '{self.defn.name}'", self.defn.needs, self.runtime_config
+            )
+
             # Decomposition sits right at the dispatch seam: it either replaces
             # the model call entirely (the merged child result lands at this
             # effect's own path and nothing below runs), falls through to a

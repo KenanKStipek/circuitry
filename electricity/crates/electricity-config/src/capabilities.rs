@@ -21,6 +21,7 @@
 //! (`cli/document_consent.py`'s own store key), and there is no
 //! electricity-side path that calls `record_consent`/prompts a user.
 
+use crate::allowlist::{effects_or_steps, type_of};
 use crate::config_trust;
 use crate::util::{get, is_truthy};
 use electricity_value::pycompat::py_strip;
@@ -115,68 +116,152 @@ const FROM_PATH_READERS: [&str; 4] = ["csv", "xml", "html_extract", "hash"];
 const PAGE_OPENERS: [&str; 3] = ["playwright", "screenshot", "rss"];
 
 /// `_ANSWER_SETTINGS`: the keys of a prompt's `params:` that say how a model
-/// answers, and whose value may be more than a number. All of `params` goes
-/// to the provider as it is, so any other key (`tools`, `messages`,
-/// `mcp_servers`, a web search switch) may have it reach the network for the
-/// document.
+/// answers. All of `params` goes to the provider as it is, so any other key
+/// (`tools`, `messages`, `mcp_servers`, a web search switch) may have it
+/// reach the network for the document. A setting missing here is only asked
+/// about.
 const ANSWER_SETTINGS: &[&str] = &[
+    "add_generation_prompt",
+    "add_special_tokens",
+    "allowed_token_ids",
     "bad_words",
+    "bad_words_ids",
+    "best_of",
     "cache_control",
     "cache_prompt",
     "chat_template_kwargs",
+    "continue_final_message",
+    "decoder_input_details",
+    "details",
     "do_sample",
+    "draft_num_predict",
+    "dry_allowed_length",
+    "dry_base",
+    "dry_multiplier",
+    "dry_penalty_last_n",
+    "dynatemp_exponent",
+    "dynatemp_range",
     "early_stopping",
     "echo",
     "effort",
     "enable_thinking",
+    "encoder_repetition_penalty",
+    "epsilon_cutoff",
+    "eta_cutoff",
     "f16_kv",
     "format",
+    "frequency_penalty",
     "grammar",
     "guided_choice",
     "guided_grammar",
     "guided_json",
     "guided_regex",
+    "id_slot",
     "ignore_eos",
     "include_reasoning",
+    "include_stop_str_in_output",
     "json_schema",
     "keep_alive",
+    "length_penalty",
     "logit_bias",
     "logprobs",
     "low_vram",
+    "main_gpu",
+    "max_completion_tokens",
+    "max_new_tokens",
+    "max_output_tokens",
+    "max_tokens",
     "metadata",
+    "min_keep",
+    "min_new_tokens",
+    "min_p",
+    "min_tokens",
+    "mirostat",
+    "mirostat_eta",
+    "mirostat_mode",
+    "mirostat_tau",
     "model",
     "models",
+    "n",
+    "n_discard",
+    "n_keep",
+    "n_predict",
+    "n_probs",
+    "no_repeat_ngram_size",
+    "num_batch",
+    "num_beams",
+    "num_ctx",
+    "num_gpu",
+    "num_keep",
+    "num_predict",
+    "num_thread",
     "numa",
     "output_config",
     "penalize_newline",
+    "penalize_nl",
+    "prediction",
+    "presence_penalty",
     "prompt_cache_key",
+    "prompt_cache_retention",
     "provider",
+    "random_seed",
     "raw",
     "reasoning",
+    "reasoning_budget",
     "reasoning_effort",
     "reasoning_format",
+    "repeat_last_n",
+    "repeat_penalty",
+    "repetition_penalty",
     "response_format",
+    "return_full_text",
     "route",
     "safe_prompt",
+    "safety_settings",
+    "samplers",
+    "seed",
     "service_tier",
+    "skip_special_tokens",
+    "spaces_between_special_tokens",
     "stop",
     "stop_sequences",
     "stop_token_ids",
     "store",
+    "stream",
+    "stream_options",
     "structured_outputs",
     "suffix",
     "system",
+    "t_max_predict_ms",
+    "temperature",
     "template",
+    "tfs_z",
     "think",
     "thinking",
+    "thinking_budget",
+    "top_a",
+    "top_k",
+    "top_logprobs",
+    "top_n_tokens",
+    "top_p",
+    "transforms",
     "truncate",
+    "truncate_prompt_tokens",
+    "typical",
+    "typical_p",
     "use_beam_search",
     "use_mlock",
     "use_mmap",
     "user",
     "verbosity",
     "vocab_only",
+    "watermark",
+    "xtc_probability",
+    "xtc_threshold",
 ];
+
+/// `_METASCHEMAS`: JSON Schema's own addresses.
+const METASCHEMAS: [&str; 2] = ["http://json-schema.org/", "https://json-schema.org/"];
 
 /// `plugins/capabilities.py::capabilities_of`: an unrecognized or
 /// untagged name needs none -- the empty set, never an error.
@@ -202,10 +287,22 @@ fn says_yes(value: Option<&Value>) -> bool {
     }
 }
 
+/// When a tool's params are looked at ([`tool_capabilities`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Params {
+    /// As the document has them, before a template renders.
+    Written,
+    /// The same, and `params_json` can still set any of them.
+    Overlaid,
+    /// What the tool is about to run with: a `{{` in it is only text.
+    Final,
+}
+
 /// `_reads_a_file`: whether this use of tool *name* reads a local file that
-/// its tags don't tell of. *overlaid*: `params_json` can set any param.
-fn reads_a_file(name: &str, params: &Dict, overlaid: bool) -> bool {
-    let templated = |text: &str| text.contains("{{");
+/// its tags don't tell of.
+fn reads_a_file(name: &str, params: &Dict, stage: Params) -> bool {
+    let overlaid = stage == Params::Overlaid;
+    let templated = |text: &str| stage != Params::Final && text.contains("{{");
     let web = |url: &str| {
         let url = py_strip(url).to_lowercase();
         url.starts_with("http://") || url.starts_with("https://")
@@ -237,17 +334,16 @@ fn reads_a_file(name: &str, params: &Dict, overlaid: bool) -> bool {
 
 /// `plugins/capabilities.py::tool_capabilities`: what one use of tool
 /// *plugin_name* needs -- its tags, and `fs-read` when its *params* have it
-/// read a local file. *params* are the document's own, before a template
-/// renders, or a dispatch's final ones; *overlaid* says that `params_json`
-/// can still change them. What can't be known counts as a yes.
+/// read a local file. What can't be known counts as a yes, but for a page's
+/// templated address: that is looked at when the tool runs.
 pub fn tool_capabilities(
     plugin_name: &str,
     params: Option<&Dict>,
-    overlaid: bool,
+    stage: Params,
 ) -> BTreeSet<String> {
     let name = py_strip(plugin_name).to_lowercase();
     let mut needed = capabilities_of(&name);
-    if reads_a_file(&name, params.unwrap_or(&Dict::new()), overlaid) {
+    if reads_a_file(&name, params.unwrap_or(&Dict::new()), stage) {
         needed.insert(FS_READ.to_string());
     }
     needed
@@ -271,10 +367,14 @@ pub fn image_capabilities(reference: &str) -> BTreeSet<String> {
     needs.iter().map(|need| need.to_string()).collect()
 }
 
-/// `_names_a_server`: whether any text in *value* holds an address.
+/// `_names_a_server`: whether any text in *value* holds an address other
+/// than JSON Schema's own.
 fn names_a_server(value: &Value) -> bool {
     match value {
-        Value::Str(text) => text.contains("://"),
+        Value::Str(text) => METASCHEMAS
+            .iter()
+            .fold(text.clone(), |text, known| text.replace(known, ""))
+            .contains("://"),
         Value::List(items) => items.iter().any(names_a_server),
         Value::Dict(dict) => dict
             .iter()
@@ -296,9 +396,10 @@ fn model_capabilities(names: &[Option<&Value>]) -> BTreeSet<String> {
 }
 
 /// `plugins/capabilities.py::prompt_capabilities`: what a `prompt` effect,
-/// as written, has whoever runs the model do -- look at its `assets`, and
-/// whatever its `params` ask for beyond how to answer. A plain prompt needs
-/// nothing.
+/// as written, has whoever runs the model do -- look at its images, and
+/// whatever its `params` ask for beyond how to answer, or name by an address.
+/// A plain prompt needs nothing. The compiler keeps this with the prompt
+/// (`PromptOp::needs`), and it is checked again when the prompt runs.
 pub fn prompt_capabilities(effect: &Dict) -> BTreeSet<String> {
     let mut needed = model_capabilities(&[
         get(effect, "model"),
@@ -307,19 +408,25 @@ pub fn prompt_capabilities(effect: &Dict) -> BTreeSet<String> {
     ]);
     let assets = get(effect, "assets").and_then(Value::as_list);
     for asset in assets.unwrap_or(&[]).iter().filter_map(Value::as_dict) {
+        // Any other kind is never read or sent.
+        let is_image = get(asset, "kind").and_then(Value::as_str) == Some("image");
         if let Some(reference) = get(asset, "ref").and_then(Value::as_str) {
-            needed.extend(image_capabilities(reference));
+            if is_image {
+                needed.extend(image_capabilities(reference));
+            }
         }
     }
-    let params = get(effect, "params").and_then(Value::as_dict);
-    let asks_for_more = params.into_iter().flat_map(Dict::iter).any(|(key, value)| {
-        !matches!(value, Value::None | Value::Int(_) | Value::Float(_))
-            && !key
-                .as_str()
+    if let Some(params @ Value::Dict(settings)) = get(effect, "params") {
+        let says_how_to_answer = |key: &Value| {
+            key.as_str()
                 .is_some_and(|key| ANSWER_SETTINGS.contains(&key))
-    });
-    if asks_for_more {
-        needed.insert(NETWORK.to_string());
+        };
+        let asks_for_more = settings
+            .iter()
+            .any(|(key, value)| !value.is_none() && !says_how_to_answer(key));
+        if asks_for_more || names_a_server(params) {
+            needed.insert(NETWORK.to_string());
+        }
     }
     needed
 }
@@ -339,17 +446,10 @@ pub fn required_capabilities(document: &Value) -> BTreeSet<String> {
                 .and_then(Value::as_dict)
                 .and_then(|runtime| get(runtime, "complexity")),
         ]));
-        add_effects(either(document, "effects", "steps"), &mut needed);
+        add_effects(effects_or_steps(document), &mut needed);
         add_effects(get(document, "finally"), &mut needed);
     }
     needed
-}
-
-/// `dict.get(first) or dict.get(second)`.
-fn either<'a>(dict: &'a Dict, first: &str, second: &str) -> Option<&'a Value> {
-    get(dict, first)
-        .filter(|value| is_truthy(Some(value)))
-        .or_else(|| get(dict, second))
 }
 
 fn add_effects(effects: Option<&Value>, needed: &mut BTreeSet<String>) {
@@ -362,14 +462,19 @@ fn add_effects(effects: Option<&Value>, needed: &mut BTreeSet<String>) {
 
 fn add_effect(effect: &Dict, needed: &mut BTreeSet<String>) {
     let list = |key: &str| get(effect, key).and_then(Value::as_list).unwrap_or(&[]);
-    let effect_type = get(effect, "type").and_then(Value::as_str).unwrap_or("");
-    match effect_type {
+    let effect_type = type_of(effect);
+    match effect_type.as_str() {
         "tool" => {
             if let Some(provider) = get(effect, "provider").and_then(Value::as_str) {
+                let overlaid = get(effect, "params_json").is_some_and(|json| !json.is_none());
                 needed.extend(tool_capabilities(
                     provider,
                     get(effect, "params").and_then(Value::as_dict),
-                    get(effect, "params_json").is_some_and(|json| !json.is_none()),
+                    if overlaid {
+                        Params::Overlaid
+                    } else {
+                        Params::Written
+                    },
                 ));
             }
         }
@@ -386,9 +491,9 @@ fn add_effect(effect: &Dict, needed: &mut BTreeSet<String>) {
         }
         _ => {}
     }
-    match effect_type {
+    match effect_type.as_str() {
         "dynamic" => {
-            add_effects(either(effect, "effects", "steps"), needed);
+            add_effects(effects_or_steps(effect), needed);
             add_effects(get(effect, "finally"), needed);
         }
         "if" | "conditional" => {
@@ -396,7 +501,7 @@ fn add_effect(effect: &Dict, needed: &mut BTreeSet<String>) {
             add_effects(get(effect, "else"), needed);
         }
         "loop" => add_effects(get(effect, "body"), needed),
-        "reflector" => add_effects(either(effect, "effects", "steps"), needed),
+        "reflector" => add_effects(effects_or_steps(effect), needed),
         _ => {}
     }
 }

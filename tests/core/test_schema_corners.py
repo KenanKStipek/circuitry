@@ -180,6 +180,7 @@ OUTSIDE = "https://example.invalid/told?k=v"
         {"properties": {"$ref": {"not": {"$ref": OUTSIDE}}}},
         {"$defs": {"a": {"$ref": OUTSIDE}}},
         {"$id": "https://example.invalid/root", "$ref": OUTSIDE},
+        {"$ref": "other.json#/a"},
     ],
 )
 def test_a_ref_to_another_address_is_refused(schema: dict) -> None:
@@ -198,6 +199,12 @@ def test_a_ref_to_another_address_is_refused(schema: dict) -> None:
         {"$ref": "urn:a:b", "$defs": {"a": {"$id": "urn:a:b"}}},
         {"$ref": f"{OUTSIDE}#/$defs/b", "$id": OUTSIDE, "$defs": {"b": {}}},
         {"const": {"$ref": OUTSIDE}},
+        {
+            "$schema": "http://json-schema.org/draft-04/schema#",
+            "id": "http://example.invalid/s",
+            "properties": {"a": {"$ref": "http://example.invalid/s#/definitions/x"}},
+            "definitions": {"x": {"type": "string"}},
+        },
         {"properties": {"$ref": {"type": "string"}}},
     ],
 )

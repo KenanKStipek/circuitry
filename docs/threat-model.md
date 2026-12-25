@@ -509,11 +509,13 @@ prompt's `params`, which reach the provider as they are and can hold messages,
 tools or servers of the document's own: anything there beyond how to answer
 needs `network`. A model that is a server's address (litellm) needs `env` and
 `network`, as that server is sent the provider's API key, and a `use: path:`
-to a file outside the folder the document came in needs `fs-read`. Before the
-first run of a document that did not come from the user's own disk — a `cof run-library`/`run_shared_orchestration`
-asset, a remote (refreshable, e.g. `github`) library source run by bare
-name (`cof run hub:entry`), or any `use: ref:` child, reached from *any*
-document, trusted or not — the capability gate works out, statically,
+to a file outside the folder the document came in
+(`library_sources.library_root`) needs `fs-read`. Before the first run of a
+document that did not come from the user's own disk — a
+`cof run-library`/`run_shared_orchestration` asset, a remote (refreshable, e.g.
+`github`) library source run by bare name (`cof run hub:entry`), or any
+`use: ref:` child, reached from *any* document, trusted or not — the
+capability gate works out, statically,
 every capability the compiled document and its reachable `use` children need,
 and gates it: an interactive `cof run`/`cof run-library` lists them and asks
 y/N; anything else (MCP, REST, CI, no TTY) refuses outright, naming
@@ -522,19 +524,28 @@ just a project config) and the `--allow-capabilities shell,network,...`
 scripted/CI escape hatch (never persisted — it approves one run, not the
 document). A yes is recorded by the document's own content digest, which
 takes in its prompt files and every file it brings along by `use: path:`
-(`document_consent.consent_digest`), in the same store `cof trust` keeps project-config trust in
-(`~/.config/circuitry/trusted.json`, a different top-level key), so an
-edited document asks again. A `ref:` child gets its own entry, independent of
-whatever document pulled it in — including one reached from a path-trusted
-document, since the child itself is still someone else's content, and one
-named by the older `orchestration:` field, when it is no file here and the
-library resolves it. A plan a reflector or decomposition step generates
-inside a consented document is held to a ceiling: the same capability set
-already consented for the enclosing document, never its own prompt. What such
-a document lets that plan use (`allow_tools`) counts among what it needs, so
-it is asked about first. The ceiling is checked again right before a tool
-runs or an image is shown, with the final values, so a template can't turn
-one thing into another after the question was asked. Implementation:
+(`document_consent.approval_for`), in the same store `cof trust` keeps
+project-config trust in (`~/.config/circuitry/trusted.json`, a different
+top-level key), so an edited document asks again. A `ref:` child gets its own
+entry, independent of whatever document pulled it in — including one reached
+from a path-trusted document, since the child itself is still someone else's
+content, and one named by the older `orchestration:` field, when it is no file
+here and the library resolves it. A plan a reflector or decomposition step
+generates inside a consented document is held to a ceiling: the same
+capability set already consented for the enclosing document, never its own
+prompt. What such a document lets that plan use (`allow_tools`) counts among
+what it needs, so it is asked about first.
+
+The question comes from reading the document's text, and that text can hide
+things from a reader: a child that skips the schema check, a template, a file
+that changes. So the run doesn't rely on it. Every tool, prompt, image and
+`use` child is checked against the ceiling when it is about to run, with the
+values it runs with, whatever put it there. A file that a document names by a
+path must be one that was approved with it, unchanged: any other may use only
+what this one run was given (`--allow-capabilities`), and nothing that was
+approved. And a library entry that a library's document uses may do no more
+than that document may, or it could run something the user approved for
+themselves with inputs of its own. Implementation:
 [`src/circuitry/cli/document_consent.py`](../src/circuitry/cli/document_consent.py),
 [`src/circuitry/capability_gate.py`](../src/circuitry/capability_gate.py),
 [`src/circuitry/plugins/capabilities.py`](../src/circuitry/plugins/capabilities.py).
@@ -550,8 +561,11 @@ user's own model is not gated: a prompt can hold anything the document has
 been allowed to read, and goes to the provider the host configured. If that
 model looks things up on the web by itself, a prompt can tell it where. `mcp`
 reaches the servers the host configured, whatever those can do; leave it out
-of `enabled_tools` where that is too much. Some tools tell of this machine without needing consent (`system_info`,
-`process_list`), as their answers can only go that same way. A `use: path:` child and a
+of `enabled_tools` where that is too much. Some tools tell of this machine
+without needing consent (`system_info`, `process_list`), as their answers can
+only go that same way. An entry of a `folder` source is on the user's own disk
+already, so it may read the prompt files of the project around it (§10) and
+name its documents without asking. A `use: path:` child and a
 generated (`inline:`) plan are not independently gated — only bound to
 whatever ceiling the run already carries — because they are the enclosing
 document's own content, the same reasoning that limits them from setting
@@ -599,6 +613,8 @@ way regardless of which string named it: a path inside any configured
 refreshable source's cache directory
 (`LibraryRegistry.is_cache_path`) gets the whole-document gate, on every
 surface, since that check runs once centrally rather than per-surface. A
+`use: path:` that the user's own document points into such a directory names a
+library entry too: it is limited, and asked about by its own digest. A
 `cof fetch -o file.yml` copy (a *different*, filesystem-backed "shared
 library", see `circuitry.cli.shared_library`) stays an ordinary run by path
 as documented above — its destination is the caller's own `-o` choice, not

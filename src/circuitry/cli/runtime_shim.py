@@ -22,7 +22,11 @@ from ..adapters.factory import (
     is_known_adapter,
 )
 from ..allowlist_gate import AllowlistError, install_allowlists, require_adapter
-from ..capability_gate import install_capability_ceiling
+from ..capability_gate import (
+    APPROVED_FILES_KEY,
+    CAPABILITY_ALLOW_KEY,
+    install_capability_ceiling,
+)
 from ..core.cancellation import RunCancelledBySignal, get_token
 from ..core.compiler import (
     apply_effect_overrides,
@@ -570,7 +574,7 @@ def run(req: RunRequest) -> RunResult:
             or req.remote_library_source
             or document_is_cache_path
         )
-        capability_ceiling = enforce_consent(
+        granted = enforce_consent(
             orch=orch,
             orchestration_path=req.orchestration_path,
             gate_whole_document=gate_whole_document,
@@ -723,7 +727,7 @@ def run(req: RunRequest) -> RunResult:
         # The ceiling a generated plan (reflector/decompose) inside this
         # document may not exceed (#275 rule 4) — `None` (a path-run or
         # plain library-name document) leaves it unrestricted.
-        install_capability_ceiling(runtime_config, capability_ceiling)
+        install_capability_ceiling(runtime_config, granted.ceiling, granted.files)
         # So a `use: ref:` child only known once a Mustache tag renders
         # (unreachable to the static walk above) still honors this run's
         # own `--allow-capabilities` when `UseRuntime` re-checks it. Always
@@ -732,7 +736,7 @@ def run(req: RunRequest) -> RunResult:
         # `runtime:` block happened to carry must never survive into the
         # shared runtime_config and widen what a `use: ref:` child is
         # allowed without the user's own `--allow-capabilities` (#275).
-        runtime_config["_capability_allow"] = (
+        runtime_config[CAPABILITY_ALLOW_KEY] = (
             sorted(req.allow_capabilities) if req.allow_capabilities else []
         )
         # A run always starts at the top of its own call stack and at
@@ -891,7 +895,7 @@ def run(req: RunRequest) -> RunResult:
         _snapshot_runtime = {
             k: v
             for k, v in effective.runtime.items()
-            if k != _CONCURRENCY_LIMITER_KEY
+            if k not in (_CONCURRENCY_LIMITER_KEY, APPROVED_FILES_KEY)
             and (not _hides_settings or k in ORCHESTRATION_RUNTIME_KEYS)
         }
         state["runtime"]["effective_settings"] = {
@@ -954,7 +958,7 @@ def run(req: RunRequest) -> RunResult:
             )
         from ..core.prompt_compose import EFFECT_NAMES_RUNTIME_KEY as _EFFECT_NAMES_KEY
         from ..core.prompt_compose import RUNTIME_CONFIG_KEY as _PROMPTS_KEY
-        from .library_sources import confinement_root_for_document
+        from .library_sources import confinement_root_for_document, library_root
 
         _document_dir = req.orchestration_path.resolve().parent
         _confinement_root = confinement_root_for_document(
@@ -967,7 +971,9 @@ def run(req: RunRequest) -> RunResult:
         if gate_whole_document:
             from ..core.use import LIBRARY_ROOT_KEY
 
-            runtime_config[LIBRARY_ROOT_KEY] = str(_confinement_root)
+            runtime_config[LIBRARY_ROOT_KEY] = str(
+                library_root(req.orchestration_path, runtime=cfg.runtime)
+            )
         root_def = compile_orchestration(
             orch=orch,
             root_name="prime",

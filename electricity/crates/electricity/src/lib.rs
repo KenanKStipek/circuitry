@@ -554,8 +554,7 @@ fn build_runtime_config(
     cfg: &CircuitryConfig,
     orchestration_dir: &str,
     allow_capabilities: &[String],
-    capability_ceiling: Option<&std::collections::BTreeSet<String>>,
-    library_root: Option<&std::path::Path>,
+    limits: Option<&electricity_compiler::library::Limits>,
 ) -> Value {
     let mut dict = effective_runtime
         .and_then(Value::as_dict)
@@ -568,8 +567,7 @@ fn build_runtime_config(
     // installed, matching cof's own one-step strip (`cli/runtime_shim.
     // py::run`). Without this, a user-supplied `_capability_ceiling`
     // would survive untouched whenever this run has no real ceiling to
-    // install (the `if let Some(ceiling) = capability_ceiling` arm
-    // below is skipped), and `effective_settings.runtime` would show it.
+    // install, and `effective_settings.runtime` would show it.
     dict.retain(|k, _| !matches!(k, Value::Str(s) if s.starts_with('_')));
     dict.insert(
         Value::Str("_orchestration_dir".to_string()),
@@ -604,25 +602,12 @@ fn build_runtime_config(
                 .collect(),
         ),
     );
-    // `capability_gate.py::install_capability_ceiling`: a document run
-    // outside the library cache directory has no ceiling at all
-    // (`None`, the key popped/never written -- matches this function's
-    // own pre-#728 behavior exactly, unchanged); one run from inside it
-    // gets the consented set actually installed, sorted, even when
-    // that set is empty (a document needing no capability still gets
-    // `_capability_ceiling: []`, not an absent key, once the gate
-    // itself applies).
-    if let Some(ceiling) = capability_ceiling {
-        dict.insert(
-            Value::Str("_capability_ceiling".to_string()),
-            Value::List(ceiling.iter().cloned().map(Value::Str).collect()),
-        );
-    }
-    if let Some(root) = library_root {
-        dict.insert(
-            Value::from(electricity_compiler::project_root::LIBRARY_ROOT_KEY),
-            Value::Str(root.display().to_string()),
-        );
+    // `capability_gate.py::install_capability_ceiling`: the user's own
+    // document has no ceiling at all (no such key); one from the library
+    // cache gets the consented set, even an empty one, with the files that
+    // were approved with it and the folder it came in.
+    if let Some(limits) = limits {
+        limits.install(&mut dict);
     }
     Value::Dict(dict)
 }
@@ -1640,17 +1625,11 @@ pub async fn run_orchestration_with_config(
     // A document inside the library cache directory is one somebody else
     // wrote, whatever names it (#337, #343): it is limited, and it needs
     // consent for what it can do. Any other is the user's own.
-    let (env, home) = (current_env_vars(), std::env::home_dir());
     let runtime = cfg.runtime.as_ref();
     let in_library_cache =
-        electricity_config::is_cache_path(&req.orchestration_path, &env, home.as_deref(), runtime);
+        electricity_compiler::library::is_cached(&req.orchestration_path, runtime);
     let loaded = if in_library_cache {
-        let came_in = electricity_config::cached_tree_root(
-            &req.orchestration_path,
-            &env,
-            home.as_deref(),
-            runtime,
-        );
+        let came_in = electricity_compiler::library::library_root(&req.orchestration_path, runtime);
         loaded.from_the_library_cache(cfg.trust_orchestration_runtime, came_in)
     } else {
         loaded
@@ -1827,68 +1806,21 @@ pub async fn run_orchestration_with_config(
         ));
     }
 
-    // Capability consent for a document inside the library cache
-    // directory (issue #337, ported for #728): naming that path
-    // directly must not dodge the same gate a library-name run would
-    // hit. `cli/document_consent.py::enforce_consent`'s own
-    // `gate_whole_document` is also true for a `cof fetch`/`cof
-    // run-library` asset and a remote library-source run by bare
-    // name -- neither has an electricity equivalent (every electricity
-    // run names a document by path), so [`electricity_config::
-    // is_cache_path`] is the only condition that can ever gate a
-    // electricity run. An ordinary path run outside the cache
-    // directory is never gated (`ceiling` stays `None`, same as
-    // today).
-    let capability_ceiling: Option<std::collections::BTreeSet<String>> = if in_library_cache {
-        let mut required = electricity_config::required_capabilities(&loaded.document);
-        for (_, child) in electricity_compiler::use_children::iter_use_children(
-            &loaded.document,
-            Some(&req.orchestration_path),
-        ) {
-            required.extend(electricity_config::required_capabilities(&child));
-        }
-        // A file outside the folder it was fetched in is one of the user's
-        // (`cli/document_consent.py::required_capabilities`).
-        if electricity_compiler::use_children::iter_own_files(&loaded.document, &loaded.path)
-            .iter()
-            .any(|(file, _)| !file.starts_with(&loaded.confinement_root))
-        {
-            required.insert(electricity_config::FS_READ.to_string());
-        }
-        let allowed: std::collections::BTreeSet<String> =
-            req.allow_capabilities.iter().cloned().collect();
-        if required.is_empty() {
-            Some(allowed)
-        } else {
-            // The digest `cof trust` records a consent under. A document that
-            // can't be read again matches none (fails closed).
-            let digest = electricity_compiler::consent_digest(
-                &loaded.path,
-                &loaded.document,
-                &loaded.confinement_root,
-                cfg.runtime.as_ref(),
-            )
-            .unwrap_or_default();
-            let consented = std::env::home_dir()
-                .map(|home| electricity_config::trust_store_path(&home))
-                .and_then(|store_path| {
-                    electricity_config::consented_capabilities(&digest, &store_path)
-                })
-                .unwrap_or_default();
-            let covered: std::collections::BTreeSet<String> =
-                consented.union(&allowed).cloned().collect();
-            let missing: std::collections::BTreeSet<String> =
-                required.difference(&covered).cloned().collect();
-            if !missing.is_empty() {
-                fail!(electricity_config::refusal_message(
-                    &req.orchestration_path.display().to_string(),
-                    &missing,
-                ));
-            }
-            Some(covered)
-        }
-    } else {
-        None
+    // Capability consent (issue #337, ported for #728): for a document inside
+    // the library cache directory, which is what a library-name run would
+    // reach, and for any such file that the user's own document names by its
+    // path. A `cof run-library` asset and a library name have no electricity
+    // equivalent: every run and every child here is named by path.
+    let allowed: std::collections::BTreeSet<String> =
+        req.allow_capabilities.iter().cloned().collect();
+    let limits = match electricity_compiler::library::enforce_consent(
+        &req.orchestration_path,
+        &loaded.document,
+        cfg.runtime.as_ref(),
+        &allowed,
+    ) {
+        Ok(limits) => limits,
+        Err(refusal) => fail!(refusal),
     };
 
     // `--profile <path>` (issue #495): loaded right after the
@@ -2185,8 +2117,7 @@ pub async fn run_orchestration_with_config(
         &cfg,
         &orchestration_dir,
         &req.allow_capabilities,
-        capability_ceiling.as_ref(),
-        in_library_cache.then_some(loaded.confinement_root.as_path()),
+        limits.as_ref(),
     );
 
     // Step 12 (part 1): `state.setdefault("runtime", {})` -- Python's
@@ -2333,20 +2264,25 @@ pub async fn run_orchestration_with_config(
             .sources
             .insert("out".to_string(), "cli".to_string());
     }
-    // A document's templates can read `runtime`, and the host's settings hold
-    // more than redaction can know: a limited one from a library finds only
-    // the keys it may set (`cli/runtime_shim.py`, `_hides_settings`).
+    // What the gate keeps for the run itself is no setting. And a document's
+    // templates can read `runtime`, where the host's settings hold more than
+    // redaction can know: a limited one from a library finds only the keys it
+    // may set (`cli/runtime_shim.py`, `_hides_settings`).
     let hides_settings = in_library_cache && !cfg.trust_orchestration_runtime;
-    let recorded_runtime = match runtime_config_value.as_dict() {
-        Some(runtime) if hides_settings => Value::Dict(
-            runtime
-                .iter()
-                .filter(|(key, _)| matches!(key.as_str(), Some("complexity" | "state")))
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
-        ),
-        _ => runtime_config_value.clone(),
+    let is_recorded = |key: &Value| match key.as_str() {
+        Some(electricity_config::APPROVED_FILES_KEY)
+        | Some(electricity_compiler::library::LIBRARY_ROOT_KEY) => false,
+        Some("complexity" | "state") => true,
+        _ => !hides_settings,
     };
+    let recorded_runtime = runtime_config_value.as_dict().map(|runtime| {
+        let kept = runtime.iter().filter(|(key, _)| is_recorded(key));
+        Value::Dict(
+            kept.map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        )
+    });
+    let recorded_runtime = recorded_runtime.unwrap_or_else(|| runtime_config_value.clone());
     let redacted_runtime = electricity_redaction::redact(recorded_runtime);
     let mut effective_settings_dict = Dict::new();
     effective_settings_dict.insert(
@@ -3090,6 +3026,7 @@ mod tests {
             deterministic: false,
             inputs: None,
             assets: Vec::new(),
+            needs: Default::default(),
             retries: None,
             description: None,
             group: None,

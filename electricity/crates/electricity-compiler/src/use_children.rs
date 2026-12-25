@@ -37,26 +37,16 @@
 //! static prediction the real per-child runtime check still has the
 //! final word over.
 //!
-//! **A fresh, self-contained walk, not a reuse of [`crate::cycles`]'s
-//! own private helpers.** `crate::cycles::detect_cycles` already loads
-//! every literal child for its own three-color DFS, but keeps every
-//! helper that does so private to that file; making them `pub(crate)`
-//! would mean editing a file this module otherwise has no need to
-//! touch, so this module duplicates the walk instead. The
-//! read/parse behaviour below is intentionally identical: absolute
-//! path, then the working directory, then the parent document's own
-//! directory; an unreadable or unparseable child counts as an empty
-//! document (`{}`), never a hard error -- the same divergences
-//! `cycles.rs`'s own doc comment already notes (non-UTF-8 content
-//! treated as unreadable rather than raising) apply here too.
+//! [`crate::cycles::detect_cycles`] walks the same children with the
+//! helpers here: absolute path, then the working directory, then the parent
+//! document's own directory; a child is read the way the run reads it, and
+//! an unreadable or unparseable one counts as an empty document (`{}`),
+//! never a hard error.
 
 use electricity_value::{Dict, Value};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// `core/cycle_check.py::_walk_effects`'s own child-container keys.
-const CHILD_LISTS: [&str; 5] = ["effects", "then", "else", "body", "finally"];
 
 fn dict_get<'a>(document: &'a Value, key: &str) -> Option<&'a Value> {
     document.as_dict()?.get(&Value::Str(key.to_string()))
@@ -87,10 +77,17 @@ fn walk_effects<'a>(effects: &'a Value, out: &mut Vec<&'a Dict>) {
             continue;
         };
         out.push(dict);
-        for field in CHILD_LISTS {
-            if let Some(child @ Value::List(_)) = dict.get(&Value::Str(field.to_string())) {
-                walk_effects(child, out);
-            }
+        // `steps` is what the compiler runs where `effects` is missing.
+        let effects = dict_get(effect, "effects").filter(|effects| is_truthy(effects));
+        let children = [
+            effects.or_else(|| dict_get(effect, "steps")),
+            dict_get(effect, "then"),
+            dict_get(effect, "else"),
+            dict_get(effect, "body"),
+            dict_get(effect, "finally"),
+        ];
+        for child in children.into_iter().flatten() {
+            walk_effects(child, out);
         }
     }
 }
@@ -141,7 +138,7 @@ fn trimmed_str_field<'a>(effect: &'a Dict, field: &str) -> Option<&'a str> {
 /// priority over `path:`/`orchestration:` on the same effect and, since
 /// this walk never resolves one (this module's own doc comment),
 /// contributes no child at all rather than falling through to `path:`.
-fn collect_use_paths(document: &Value) -> Vec<String> {
+pub(crate) fn collect_use_paths(document: &Value) -> Vec<String> {
     use_effect_dicts(document)
         .into_iter()
         .filter_map(|effect| {
@@ -179,7 +176,7 @@ fn collect_use_inline(document: &Value) -> Vec<(String, String)> {
 /// `core/cycle_check.py::resolve_reference`'s own path-kind branch,
 /// minus the final library-lookup fallback (DESIGN.md §4: electricity
 /// never resolves a library reference).
-fn resolve_reference(value: &str, parent_dir: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn resolve_reference(value: &str, parent_dir: Option<&Path>) -> Option<PathBuf> {
     let candidate = Path::new(value);
     if candidate.is_file() {
         return candidate.canonicalize().ok();
@@ -201,11 +198,15 @@ fn read_text_universal_newlines(path: &Path) -> Option<String> {
     Some(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
-/// Parses *path* as YAML, treating any read/parse failure or a
-/// non-mapping root as an empty document -- `core/cycle_check.py::
-/// load_orch`.
-fn load_child(path: &Path) -> Value {
+/// Parses *path* the way the run does ([`crate::load_document`]), treating
+/// any read/parse failure or a non-mapping root as an empty document. One the
+/// run rejects is read as plain YAML, last value wins, so that a `use` cycle
+/// can't hide behind a duplicate key -- `core/cycle_check.py::load_orch`.
+pub(crate) fn load_child(path: &Path) -> Value {
     let empty = || Value::Dict(Dict::new());
+    if let Ok(document) = crate::load_document(path) {
+        return document;
+    }
     let Some(text) = read_text_universal_newlines(path) else {
         return empty();
     };

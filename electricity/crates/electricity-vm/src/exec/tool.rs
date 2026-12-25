@@ -774,7 +774,11 @@ fn render_tool_call<R: ParamsCtx>(
     // a file a template named, say.
     electricity_config::require_within_ceiling(
         &format!("tool '{}'", tool.provider),
-        &electricity_config::tool_capabilities(&tool.provider, Some(&params), false),
+        &electricity_config::tool_capabilities(
+            &tool.provider,
+            Some(&params),
+            electricity_config::Params::Final,
+        ),
         runtime_config,
     )
     .map_err(|err| err.message)?;

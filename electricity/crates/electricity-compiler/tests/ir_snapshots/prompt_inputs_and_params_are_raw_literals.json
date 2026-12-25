@@ -50,6 +50,9 @@
                         ]
                       ]
                     },
+                    "needs": [
+                      "network"
+                    ],
                     "prompt_type": "Text",
                     "provider": null,
                     "provider_fallbacks": [],

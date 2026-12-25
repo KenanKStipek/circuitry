@@ -5,7 +5,6 @@
 //! directory itself.
 
 use electricity_value::Value;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Mirrors `circuitry.cli.config.DEFAULT_CONFIG_FILENAMES` (duplicated
@@ -39,34 +38,24 @@ pub fn default_project_root(document_dir: &Path) -> PathBuf {
     }
 }
 
-/// `core/use.py::LIBRARY_ROOT_KEY`: the `runtime_config` key for the folder
-/// of a run's own document when that came from the library cache. Set by the
-/// run, never by a document.
-pub const LIBRARY_ROOT_KEY: &str = "_library_root";
-
-/// The folder under [`LIBRARY_ROOT_KEY`], if this run's document has one.
-pub fn library_root(runtime: Option<&Value>) -> Option<&Path> {
-    let runtime = runtime.and_then(Value::as_dict)?;
-    let root = runtime.get(&Value::from(LIBRARY_ROOT_KEY))?;
-    root.as_str().map(Path::new)
-}
-
 /// `core/use.py::UseRuntime._confinement_root_for`: the project of a
 /// document in *document_dir* that a `use` effect named by its path. What a
-/// library document brings along stays inside the folder that was fetched,
-/// and any other file in the cache inside its own; never the project of a
-/// config file somewhere above the cache. *runtime* is the run's own
-/// `runtime:` block, for where the cache is.
-pub fn child_confinement_root(document_dir: &Path, runtime: Option<&Value>) -> PathBuf {
-    if let Some(root) = library_root(runtime).filter(|root| document_dir.starts_with(root)) {
+/// library document brings along stays inside the folder they both came in
+/// (*came_in*, its [`crate::library::library_root`]), and any other file in
+/// the cache inside the tree it was fetched in; never the project of a config
+/// file somewhere above the cache. *runtime* is the run's own `runtime:`
+/// block, for where the cache is.
+pub fn child_confinement_root(
+    document_dir: &Path,
+    runtime: Option<&Value>,
+    came_in: Option<&Path>,
+) -> PathBuf {
+    if let Some(root) = came_in.filter(|root| document_dir.starts_with(root)) {
         return root.to_path_buf();
     }
-    let env: HashMap<String, String> = std::env::vars_os()
-        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-        .collect();
-    let home = std::env::home_dir();
-    if electricity_config::is_cache_path(document_dir, &env, home.as_deref(), runtime) {
-        document_dir.to_path_buf()
+    if crate::library::is_cached(document_dir, runtime) {
+        crate::library::cached_tree_root(document_dir, runtime)
+            .unwrap_or_else(|| document_dir.to_path_buf())
     } else {
         default_project_root(document_dir)
     }
