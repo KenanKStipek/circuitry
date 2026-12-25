@@ -238,6 +238,12 @@ def _delta_from_sse_shape(delta: Any, *, has_schema: bool = False) -> AgentCliDe
     return None
 
 
+#: Set for a one-completion call. Claude Code otherwise reads a file that the
+#: prompt mentions as ``@path`` and attaches it, even with every tool off and
+#: whoever wrote that text (#1004). ``pi`` hands it to a Claude Code it runs.
+TEXT_ONLY_ENV: Mapping[str, str] = {"CLAUDE_CODE_DISABLE_ATTACHMENTS": "1"}
+
+
 def child_env(
     unset_env: Sequence[str] = DEFAULT_UNSET_ENV,
     *,
@@ -319,7 +325,9 @@ def claude_command(
     adds ``--json-schema`` as :func:`claude_json_schema` sends it (the answer
     then arrives as ``structured_output``; pass the same schema to
     :func:`parse_claude_output`). ``tools=False`` adds ``--tools ""``, which
-    turns off only Claude Code's built-in tools. ``strict_mcp=True`` adds
+    turns off only Claude Code's built-in tools, and
+    ``--disable-slash-commands``, so that a prompt that starts with ``/``
+    runs no skill or command of the user's. ``strict_mcp=True`` adds
     ``--strict-mcp-config``: with no ``--mcp-config`` no MCP server starts,
     neither the user's nor a project ``.mcp.json``. ``session_id`` resumes
     that session (``--resume``); without one, ``persist_session=False`` adds
@@ -337,7 +345,7 @@ def claude_command(
     else:
         cmd = [binary, "-p", "--output-format", "json"]
     if not tools:
-        cmd += ["--tools", ""]
+        cmd += ["--tools", "", "--disable-slash-commands"]
     if strict_mcp:
         cmd.append("--strict-mcp-config")
     if session_id:

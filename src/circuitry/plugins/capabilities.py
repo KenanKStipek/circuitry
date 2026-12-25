@@ -22,9 +22,10 @@ user:
 * ``fs-read`` — reads a local file the document names. Only asked for on its
   own: ``shell``, ``python_eval`` and ``fs-write`` can read one too.
 * ``network`` — reaches a remote host: an HTTP(S) API, a cloud/SaaS SDK, a
-  DNS/whois/ping-style probe, or a download. An image a prompt shows a model
-  by its URL counts (:func:`image_capabilities`): whoever runs the model
-  fetches it, and the URL can carry anything the document knows.
+  DNS/whois/ping-style probe, or a download. What a prompt has whoever runs
+  the model do there counts (:func:`prompt_capabilities`): an image by its
+  URL, which is fetched and can carry anything the document knows, or tools
+  of the provider's own.
 * ``env`` — reads this process's environment variables, where API keys live.
 
 Many plugins carry more than one tag (``git`` writes to the working tree
@@ -159,8 +160,35 @@ NO_CAPABILITIES: frozenset[str] = frozenset(
 #: Tools that read a local file only when their ``from_path`` says so.
 _FROM_PATH_READERS = frozenset({"csv", "xml", "html_extract", "hash"})
 
-#: Tools that open a web page, or a local file named as ``file://``.
-_PAGE_OPENERS = frozenset({"playwright", "screenshot"})
+#: Tools that open what their ``url`` names: a web page, or a local file
+#: (``file://``; a plain path for ``rss``).
+_PAGE_OPENERS = frozenset({"playwright", "screenshot", "rss"})
+
+#: The keys of a prompt's ``params:`` that say how a model answers, and whose
+#: value may be more than a number. All of ``params`` goes to the provider as
+#: it is, so any other key (``tools``, ``messages``, ``mcp_servers``, a web
+#: search switch) may have it reach the network for the document.
+_ANSWER_SETTINGS = frozenset(
+    {
+        # when to stop, and which tokens to pick
+        "stop", "stop_sequences", "stop_token_ids", "logit_bias", "bad_words",
+        "logprobs", "echo", "ignore_eos", "early_stopping", "do_sample",
+        "use_beam_search", "penalize_newline", "safe_prompt", "truncate",
+        # how much to think
+        "reasoning", "reasoning_effort", "reasoning_format", "include_reasoning",
+        "thinking", "think", "enable_thinking", "effort", "verbosity",
+        # the form of the answer
+        "response_format", "format", "output_config", "grammar", "json_schema",
+        "guided_json", "guided_regex", "guided_choice", "guided_grammar",
+        "structured_outputs", "chat_template_kwargs", "system", "suffix",
+        "template", "raw",
+        # which model, and how it is served
+        "model", "models", "provider", "route", "service_tier", "keep_alive",
+        "store", "user", "metadata", "cache_control", "cache_prompt",
+        "prompt_cache_key", "numa", "use_mmap", "use_mlock", "low_vram",
+        "vocab_only", "f16_kv",
+    }
+)  # fmt: skip
 
 
 def capabilities_of(plugin_name: str) -> frozenset[str]:
@@ -191,6 +219,8 @@ def _reads_a_file(plugin_name: str, params: Mapping[str, Any], *, overlaid: bool
         mode = params.get("mode") or "list"
         puts = not isinstance(mode, str) or _is_templated(mode) or mode.lower() == "put"
         return puts and params.get("path") is not None
+    if plugin_name == "comfyui":
+        return overlaid or bool(params.get("reference_image"))
     if plugin_name in _PAGE_OPENERS:
         # What a template renders to is checked when the tool runs: asking
         # for this up front would ask it of every page a user names.
@@ -232,3 +262,43 @@ def image_capabilities(ref: Any) -> frozenset[str]:
     if ref.strip().startswith("{{"):
         return frozenset({FS_READ, NETWORK})
     return frozenset({FS_READ})
+
+
+def _names_a_server(value: Any) -> bool:
+    """Whether any text in *value* holds an address (``://``)."""
+    if isinstance(value, str):
+        return "://" in value
+    if isinstance(value, Mapping):
+        return any(_names_a_server(key) or _names_a_server(item) for key, item in value.items())
+    return isinstance(value, list) and any(_names_a_server(item) for item in value)
+
+
+def model_capabilities(*names: Any) -> frozenset[str]:
+    """What the models a document names need. A litellm model can be the
+    address of the server that runs it, and that server is sent the provider's
+    API key: ``env`` and ``network``. *names* are texts, or lists and mappings
+    of them."""
+    return frozenset({ENV, NETWORK}) if _names_a_server(list(names)) else frozenset()
+
+
+def prompt_capabilities(effect: Mapping[str, Any]) -> frozenset[str]:
+    """What a ``prompt`` effect, as written, has whoever runs the model do:
+    look at its ``assets``, and whatever its ``params`` ask for beyond how to
+    answer. A plain prompt needs nothing."""
+    needed = set(
+        model_capabilities(
+            effect.get("model"), effect.get("provider"), effect.get("provider_fallbacks")
+        )
+    )
+    assets = effect.get("assets")
+    for asset in assets if isinstance(assets, list) else ():
+        if isinstance(asset, Mapping):
+            needed |= image_capabilities(asset.get("ref"))
+    params = effect.get("params")
+    for key, value in params.items() if isinstance(params, Mapping) else ():
+        a_number = value is None or (
+            isinstance(value, (int, float)) and not isinstance(value, bool)
+        )
+        if not a_number and key not in _ANSWER_SETTINGS:
+            needed.add(NETWORK)
+    return frozenset(needed)

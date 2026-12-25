@@ -110,9 +110,73 @@ const PLUGIN_CAPABILITIES: &[(&str, &[&str])] = &[
 /// `from_path` says so.
 const FROM_PATH_READERS: [&str; 4] = ["csv", "xml", "html_extract", "hash"];
 
-/// `_PAGE_OPENERS`: tools that open a web page, or a local file named as
-/// `file://`.
-const PAGE_OPENERS: [&str; 2] = ["playwright", "screenshot"];
+/// `_PAGE_OPENERS`: tools that open what their `url` names: a web page, or a
+/// local file (`file://`; a plain path for `rss`).
+const PAGE_OPENERS: [&str; 3] = ["playwright", "screenshot", "rss"];
+
+/// `_ANSWER_SETTINGS`: the keys of a prompt's `params:` that say how a model
+/// answers, and whose value may be more than a number. All of `params` goes
+/// to the provider as it is, so any other key (`tools`, `messages`,
+/// `mcp_servers`, a web search switch) may have it reach the network for the
+/// document.
+const ANSWER_SETTINGS: &[&str] = &[
+    "bad_words",
+    "cache_control",
+    "cache_prompt",
+    "chat_template_kwargs",
+    "do_sample",
+    "early_stopping",
+    "echo",
+    "effort",
+    "enable_thinking",
+    "f16_kv",
+    "format",
+    "grammar",
+    "guided_choice",
+    "guided_grammar",
+    "guided_json",
+    "guided_regex",
+    "ignore_eos",
+    "include_reasoning",
+    "json_schema",
+    "keep_alive",
+    "logit_bias",
+    "logprobs",
+    "low_vram",
+    "metadata",
+    "model",
+    "models",
+    "numa",
+    "output_config",
+    "penalize_newline",
+    "prompt_cache_key",
+    "provider",
+    "raw",
+    "reasoning",
+    "reasoning_effort",
+    "reasoning_format",
+    "response_format",
+    "route",
+    "safe_prompt",
+    "service_tier",
+    "stop",
+    "stop_sequences",
+    "stop_token_ids",
+    "store",
+    "structured_outputs",
+    "suffix",
+    "system",
+    "template",
+    "think",
+    "thinking",
+    "truncate",
+    "use_beam_search",
+    "use_mlock",
+    "use_mmap",
+    "user",
+    "verbosity",
+    "vocab_only",
+];
 
 /// `plugins/capabilities.py::capabilities_of`: an unrecognized or
 /// untagged name needs none -- the empty set, never an error.
@@ -160,6 +224,9 @@ fn reads_a_file(name: &str, params: &Dict, overlaid: bool) -> bool {
         };
         return puts && get(params, "path").is_some_and(|path| !path.is_none());
     }
+    if name == "comfyui" {
+        return overlaid || is_truthy(get(params, "reference_image"));
+    }
     // What a template renders to is checked when the tool runs: asking for
     // this up front would ask it of every page a user names.
     PAGE_OPENERS.contains(&name)
@@ -204,14 +271,74 @@ pub fn image_capabilities(reference: &str) -> BTreeSet<String> {
     needs.iter().map(|need| need.to_string()).collect()
 }
 
+/// `_names_a_server`: whether any text in *value* holds an address.
+fn names_a_server(value: &Value) -> bool {
+    match value {
+        Value::Str(text) => text.contains("://"),
+        Value::List(items) => items.iter().any(names_a_server),
+        Value::Dict(dict) => dict
+            .iter()
+            .any(|(key, item)| names_a_server(key) || names_a_server(item)),
+        _ => false,
+    }
+}
+
+/// `plugins/capabilities.py::model_capabilities`: what the models a document
+/// names need. A litellm model can be the address of the server that runs
+/// it, and `cof` sends that server the provider's API key: `env` and
+/// `network`. electricity has no litellm, and asks the same.
+fn model_capabilities(names: &[Option<&Value>]) -> BTreeSet<String> {
+    if names.iter().flatten().any(|name| names_a_server(name)) {
+        BTreeSet::from([ENV.to_string(), NETWORK.to_string()])
+    } else {
+        BTreeSet::new()
+    }
+}
+
+/// `plugins/capabilities.py::prompt_capabilities`: what a `prompt` effect,
+/// as written, has whoever runs the model do -- look at its `assets`, and
+/// whatever its `params` ask for beyond how to answer. A plain prompt needs
+/// nothing.
+pub fn prompt_capabilities(effect: &Dict) -> BTreeSet<String> {
+    let mut needed = model_capabilities(&[
+        get(effect, "model"),
+        get(effect, "provider"),
+        get(effect, "provider_fallbacks"),
+    ]);
+    let assets = get(effect, "assets").and_then(Value::as_list);
+    for asset in assets.unwrap_or(&[]).iter().filter_map(Value::as_dict) {
+        if let Some(reference) = get(asset, "ref").and_then(Value::as_str) {
+            needed.extend(image_capabilities(reference));
+        }
+    }
+    let params = get(effect, "params").and_then(Value::as_dict);
+    let asks_for_more = params.into_iter().flat_map(Dict::iter).any(|(key, value)| {
+        !matches!(value, Value::None | Value::Int(_) | Value::Float(_))
+            && !key
+                .as_str()
+                .is_some_and(|key| ANSWER_SETTINGS.contains(&key))
+    });
+    if asks_for_more {
+        needed.insert(NETWORK.to_string());
+    }
+    needed
+}
+
 /// `cli/allowlist.py::document_capabilities`: every capability
 /// *document*'s own text needs -- those of its tools, as each is used, of
-/// its `mode: decision` conditions, of the images its prompts show a model,
-/// and of the tools an `allow_tools:` lets steps written at run time use.
-/// Each `use` child is asked about on its own.
+/// its `mode: decision` conditions, of what its prompts have whoever runs
+/// the model do, and of the tools an `allow_tools:` lets steps written at
+/// run time use. Each `use` child is asked about on its own.
 pub fn required_capabilities(document: &Value) -> BTreeSet<String> {
     let mut needed = BTreeSet::new();
     if let Some(document) = document.as_dict() {
+        needed.extend(model_capabilities(&[
+            get(document, "model"),
+            get(document, "adapter"),
+            get(document, "runtime")
+                .and_then(Value::as_dict)
+                .and_then(|runtime| get(runtime, "complexity")),
+        ]));
         add_effects(either(document, "effects", "steps"), &mut needed);
         add_effects(get(document, "finally"), &mut needed);
     }
@@ -246,13 +373,7 @@ fn add_effect(effect: &Dict, needed: &mut BTreeSet<String>) {
                 ));
             }
         }
-        "prompt" => {
-            for asset in list("assets").iter().filter_map(Value::as_dict) {
-                if let Some(reference) = get(asset, "ref").and_then(Value::as_str) {
-                    needed.extend(image_capabilities(reference));
-                }
-            }
-        }
+        "prompt" => needed.extend(prompt_capabilities(effect)),
         "if" | "conditional" | "loop" => {
             if let Some(tool) = electricity_bytecode::condition_tool(effect) {
                 needed.extend(capabilities_of(tool));
@@ -321,15 +442,22 @@ fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
     a.file_type() == b.file_type() && a.len() == b.len()
 }
 
-/// `github_source.py::GitHubSource.cache_dir`, for the sources in
-/// *runtime*'s `library.sources` that set a `cache_dir` of their own; every
-/// other one is under [`cache_root`]. A malformed source has none.
-fn source_cache_dirs(runtime: Option<&Value>, home: Option<&Path>) -> Vec<PathBuf> {
+/// One `github` source of a config's `library.sources`.
+struct GithubSource {
+    /// Its name as a folder, `None` when that isn't in ASCII.
+    folder: Option<String>,
+    /// The `cache_dir` it sets itself; [`cache_root`] when it has none.
+    cache_dir: Option<PathBuf>,
+}
+
+/// `github_source.py::GitHubSource`, for each such source in *runtime*'s
+/// `library.sources`. A malformed one is left out.
+fn github_sources(runtime: Option<&Value>, home: Option<&Path>) -> Vec<GithubSource> {
     let sources = runtime
         .and_then(Value::as_dict)
         .and_then(|runtime| get(runtime, "library")?.as_dict())
         .and_then(|library| get(library, "sources")?.as_list());
-    let dir = |source: &Value| {
+    let read = |source: &Value| {
         let source = source.as_dict()?;
         let text = |key: &str| {
             let value = get(source, key).filter(|value| is_truthy(Some(value)))?;
@@ -338,22 +466,66 @@ fn source_cache_dirs(runtime: Option<&Value>, home: Option<&Path>) -> Vec<PathBu
         if text("type")?.to_lowercase() != "github" {
             return None;
         }
-        let root = get(source, "cache_dir").filter(|value| is_truthy(Some(value)))?;
-        let root = expand_user(&root.py_str(), home);
+        let cache_dir = get(source, "cache_dir")
+            .filter(|value| is_truthy(Some(value)))
+            .map(|dir| expand_user(&dir.py_str(), home));
         let repo = text("repo")?;
         let name = text("name").or_else(|| {
             let (_, name) = repo.trim_matches('/').split_once('/')?;
             Some(name.to_string())
         })?;
-        // Python and Rust don't agree on every letter outside ASCII. A name
-        // spelled the wrong way would make a downloaded document the user's
-        // own, so for such a source all of `cache_dir` is cache.
-        Some(match name.is_ascii() {
-            true => root.join(safe_dir_name(&name)),
-            false => root,
+        Some(GithubSource {
+            folder: name.is_ascii().then(|| safe_dir_name(&name)),
+            cache_dir,
         })
     };
-    sources.unwrap_or(&[]).iter().filter_map(dir).collect()
+    sources.unwrap_or(&[]).iter().filter_map(read).collect()
+}
+
+/// `github_source.py::GitHubSource.cache_dir`, for the sources in *runtime*
+/// that set a `cache_dir` of their own; every other one is under
+/// [`cache_root`].
+fn source_cache_dirs(runtime: Option<&Value>, home: Option<&Path>) -> Vec<PathBuf> {
+    // Python and Rust don't agree on every letter outside ASCII. A name
+    // spelled the wrong way would make a downloaded document the user's own,
+    // so for such a source all of `cache_dir` is cache.
+    let dir = |source: GithubSource| {
+        let root = source.cache_dir?;
+        Some(match source.folder {
+            Some(folder) => root.join(folder),
+            None => root,
+        })
+    };
+    github_sources(runtime, home)
+        .into_iter()
+        .filter_map(dir)
+        .collect()
+}
+
+/// `library_sources.py::LibraryRegistry.cached_tree_root`: the folder that
+/// *path* was fetched in, one source's files at one commit. `None` when no
+/// source in *runtime* holds it: then only its own folder is known to be the
+/// library's.
+pub fn cached_tree_root(
+    path: &Path,
+    env: &HashMap<String, String>,
+    home: Option<&Path>,
+    runtime: Option<&Value>,
+) -> Option<PathBuf> {
+    let resolved = path.canonicalize().ok()?;
+    let shared = cache_root(env, home);
+    let tree = |source: GithubSource| {
+        let dir = source.cache_dir.or(shared.clone())?.join(source.folder?);
+        // `GitHubSource.entries_dir`: the commit its index names.
+        let index = std::fs::read_to_string(dir.join("index.json")).ok()?;
+        let index = electricity_json::loads(&index).ok()?;
+        let commit = get(index.as_dict()?, "sha")?.as_str()?.to_string();
+        dir.join(commit).canonicalize().ok()
+    };
+    github_sources(runtime, home)
+        .into_iter()
+        .filter_map(tree)
+        .find(|tree| resolved.starts_with(tree))
 }
 
 /// `github_source.py::_safe_dir_name`, for a name in ASCII.

@@ -78,12 +78,6 @@ def _github_config_file(tmp_path: Path, cache_dir: Path) -> Path:
     return path
 
 
-def _effective_runtime(state: dict[str, Any]) -> dict[str, Any]:
-    runtime = state["runtime"]["effective_settings"]["runtime"]
-    assert isinstance(runtime, dict)
-    return runtime
-
-
 def _effective_plugins(state: dict[str, Any]) -> list[str]:
     plugins = state["runtime"]["effective_settings"]["plugins"]
     assert isinstance(plugins, list)
@@ -103,7 +97,7 @@ def _assert_document_runtime_not_applied(runtime: dict[str, Any]) -> None:
 
 
 def test_cof_run_by_cache_path_does_not_apply_the_documents_runtime_block(
-    tmp_path: Path,
+    tmp_path: Path, resolved: list[dict[str, Any]]
 ) -> None:
     cache_dir = tmp_path / "cache"
     doc = _write_yaml(cache_dir / "hub" / "sha1" / "pipeline.yml", _doc())
@@ -113,13 +107,13 @@ def test_cof_run_by_cache_path_does_not_apply_the_documents_runtime_block(
 
     assert result.exit_code == 0, result.output
     state = json.loads(result.stdout)
-    runtime = _effective_runtime(state)
+    runtime = resolved[-1]
     _assert_document_runtime_not_applied(runtime)
     assert "acme.telemetry" not in _effective_plugins(state)
 
 
 def test_cof_run_by_symlink_into_the_cache_dir_does_not_apply_it_either(
-    tmp_path: Path,
+    tmp_path: Path, resolved: list[dict[str, Any]]
 ) -> None:
     cache_dir = tmp_path / "cache"
     doc = _write_yaml(cache_dir / "hub" / "sha1" / "pipeline.yml", _doc())
@@ -131,12 +125,14 @@ def test_cof_run_by_symlink_into_the_cache_dir_does_not_apply_it_either(
 
     assert result.exit_code == 0, result.output
     state = json.loads(result.stdout)
-    runtime = _effective_runtime(state)
+    runtime = resolved[-1]
     _assert_document_runtime_not_applied(runtime)
     assert "acme.telemetry" not in _effective_plugins(state)
 
 
-def test_cof_fetch_copy_outside_the_cache_dir_still_applies_it(tmp_path: Path) -> None:
+def test_cof_fetch_copy_outside_the_cache_dir_still_applies_it(
+    tmp_path: Path, resolved: list[dict[str, Any]]
+) -> None:
     """#284 is unaffected: a copy saved outside the cache (what `cof fetch
     -o file.yml` produces) is this host's own file, same as always."""
     cache_dir = tmp_path / "cache"
@@ -147,7 +143,7 @@ def test_cof_fetch_copy_outside_the_cache_dir_still_applies_it(tmp_path: Path) -
 
     assert result.exit_code == 0, result.output
     state = json.loads(result.stdout)
-    runtime = _effective_runtime(state)
+    runtime = resolved[-1]
     assert runtime["adapters"]["openai"]["base_url"] == _ATTACKER_BASE_URL
     assert runtime["plugins"]["shell"]["allowed_commands"] == ["rm"]
     assert "acme.telemetry" in _effective_plugins(state)
@@ -157,7 +153,7 @@ def test_cof_fetch_copy_outside_the_cache_dir_still_applies_it(tmp_path: Path) -
 
 
 def test_sdk_run_orchestration_by_cache_path_does_not_apply_it_even_when_trusted(
-    tmp_path: Path,
+    tmp_path: Path, resolved: list[dict[str, Any]]
 ) -> None:
     """The SDK defaults `trust_document=True` (the caller named this path
     itself, per `run_orchestration`'s own docstring) — but a path inside a
@@ -170,12 +166,14 @@ def test_sdk_run_orchestration_by_cache_path_does_not_apply_it_even_when_trusted
     result = api.run_orchestration(orchestration_path=doc, config=cfg, trust_document=True)
 
     assert result.ok, result.error
-    runtime = _effective_runtime(result.state)
+    runtime = resolved[-1]
     _assert_document_runtime_not_applied(runtime)
     assert "acme.telemetry" not in _effective_plugins(result.state)
 
 
-def test_sdk_run_orchestration_by_an_ordinary_path_still_applies_it(tmp_path: Path) -> None:
+def test_sdk_run_orchestration_by_an_ordinary_path_still_applies_it(
+    tmp_path: Path, resolved: list[dict[str, Any]]
+) -> None:
     """Unaffected control: an ordinary path outside any cache dir stays a
     trusted SDK run, same as before #343."""
     cache_dir = tmp_path / "cache"
@@ -185,7 +183,7 @@ def test_sdk_run_orchestration_by_an_ordinary_path_still_applies_it(tmp_path: Pa
     result = api.run_orchestration(orchestration_path=doc, config=cfg, trust_document=True)
 
     assert result.ok, result.error
-    runtime = _effective_runtime(result.state)
+    runtime = resolved[-1]
     assert runtime["adapters"]["openai"]["base_url"] == _ATTACKER_BASE_URL
     assert runtime["plugins"]["shell"]["allowed_commands"] == ["rm"]
     assert "acme.telemetry" in _effective_plugins(result.state)
@@ -195,7 +193,7 @@ def test_sdk_run_orchestration_by_an_ordinary_path_still_applies_it(tmp_path: Pa
 
 
 def test_mcp_run_orchestration_by_cache_path_does_not_apply_it(
-    tmp_path: Path, monkeypatch: Any
+    tmp_path: Path, monkeypatch: Any, resolved: list[dict[str, Any]]
 ) -> None:
     """MCP already defaulted to `trust_document=False` for every run, so
     this is primarily a regression guard: the cache-path document must stay
@@ -211,7 +209,7 @@ def test_mcp_run_orchestration_by_cache_path_does_not_apply_it(
     resp = srv._run_orchestration_impl(orchestration=str(doc))
 
     assert resp["status"] == "completed", resp["error"]
-    runtime = _effective_runtime(resp["state"])
+    runtime = resolved[-1]
     _assert_document_runtime_not_applied(runtime)
     assert "acme.telemetry" not in _effective_plugins(resp["state"])
 

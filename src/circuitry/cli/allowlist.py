@@ -123,16 +123,17 @@ def _add_condition_tool(effect: dict[str, Any], tools: set[str]) -> None:
 
 def document_capabilities(orch: Any) -> frozenset[str]:
     """Every capability *orch*'s own text needs (#275): those of its tools,
-    as each is used, of its ``mode: decision`` conditions, of the images its
-    prompts show a model, and of the tools an ``allow_tools:`` lets steps
-    written at run time use.
+    as each is used, of its ``mode: decision`` conditions, of what its prompts
+    have whoever runs the model do, and of the tools an ``allow_tools:`` lets
+    steps written at run time use.
 
     Walks as :func:`walk_orchestration_refs` does, and like it stays inside
     the document: each ``use`` child is asked about on its own.
     """
     from ..plugins.capabilities import (
         capabilities_of,
-        image_capabilities,
+        model_capabilities,
+        prompt_capabilities,
         tool_capabilities,
     )
 
@@ -152,10 +153,7 @@ def document_capabilities(orch: Any) -> frozenset[str]:
                     )
                 )
             elif etype == "prompt":
-                assets = effect.get("assets")
-                for asset in assets if isinstance(assets, list) else ():
-                    if isinstance(asset, dict):
-                        needed.update(image_capabilities(asset.get("ref")))
+                needed.update(prompt_capabilities(effect))
             elif etype in ("if", "conditional", "loop"):
                 asks_through = condition_tool(effect)
                 if asks_through is not None:
@@ -170,6 +168,14 @@ def document_capabilities(orch: Any) -> frozenset[str]:
                 walk(effect.get("steps"))
 
     if isinstance(orch, dict):
+        runtime = orch.get("runtime")
+        needed.update(
+            model_capabilities(
+                orch.get("model"),
+                orch.get("adapter"),
+                runtime.get("complexity") if isinstance(runtime, dict) else None,
+            )
+        )
         walk(orch.get("effects") or orch.get("steps"))
         walk(orch.get("finally"))
     return frozenset(needed)

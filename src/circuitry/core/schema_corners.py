@@ -17,6 +17,9 @@ reproducing an accident of the Python library or its own imitation of it
   whether a CEL expression has compiled yet in this process — `cel-python`
   raises the recursion limit itself — so relying on it is itself the kind
   of accident this module replaces).
+* A `$ref` stays inside the schema. `jsonschema` by itself opens any other
+  address, a ``file:`` one too, so whoever wrote a document's schema had
+  this process read a local file or call a server of their choice (#1004).
 
 Used wherever a document embeds a JSON Schema: a ``prompt`` effect's
 ``schema:``, the ``cel`` tool's ``params.schema``, and the ``agent`` tool's
@@ -25,7 +28,8 @@ Used wherever a document embeds a JSON Schema: a ``prompt`` effect's
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 from urllib.parse import unquote
 
@@ -298,16 +302,70 @@ def ref_chain_error(schema: Any, *, limit: int = MAX_REF_CHAIN_HOPS) -> str | No
     return None
 
 
+#: An absolute URI: a scheme, then a colon.
+_HAS_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+
+#: JSON Schema's own metaschemas, which a validator knows without fetching.
+_METASCHEMAS = ("http://json-schema.org/", "https://json-schema.org/")
+
+
+def _strings_at(node: Any, wanted: str) -> Iterator[str]:
+    """Each string under the keyword *wanted* anywhere in the schema *node*,
+    in document order, read the way
+    :func:`_multiple_of_well_formedness_error` reads one."""
+    if isinstance(node, Mapping):
+        value = node.get(wanted)
+        if isinstance(value, str):
+            yield value
+        for key, value in node.items():
+            if key in _LITERAL_DATA_KEYS:
+                continue
+            if key in _NAME_MAP_SCHEMA_KEYS:
+                if isinstance(value, Mapping):
+                    for subschema in value.values():
+                        yield from _strings_at(subschema, wanted)
+                continue
+            yield from _strings_at(value, wanted)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _strings_at(item, wanted)
+
+
+def outside_ref_error(schema: Any) -> str | None:
+    """One message naming the first `$ref` in *schema* that leads to another
+    address, or ``None``.
+
+    This only says it early, before a model is asked: :func:`extended_validator`
+    is what never opens one. So a schema that gives its parts relative
+    ``$id`` values, where telling them apart takes a real resolver, is left to it.
+    """
+    ids = {value.split("#", 1)[0] for value in _strings_at(schema, "$id")}
+    if not all(_HAS_SCHEME.match(value) for value in ids):
+        return None
+    for ref in _strings_at(schema, "$ref"):
+        address = ref.split("#", 1)[0]
+        if (
+            _HAS_SCHEME.match(address)
+            and address not in ids
+            and not address.startswith(_METASCHEMAS)
+        ):
+            return f"$ref {ref!r} is outside this schema, and schemas are never fetched"
+    return None
+
+
 def schema_well_formedness_error(schema: Mapping[str, Any]) -> str | None:
     """``None`` if *schema* is a well-formed JSON Schema, else one message
-    naming why — this module's own text for a `multipleOf`/`$ref`-chain
-    corner, `jsonschema`'s own ``SchemaError`` text for anything else."""
+    naming why — this module's own text for a `multipleOf`/`$ref` corner,
+    `jsonschema`'s own ``SchemaError`` text for anything else."""
     import jsonschema  # type: ignore[import-untyped]
 
     found = _multiple_of_well_formedness_error(schema)
     if found is not None:
         return found
     found = ref_chain_error(schema)
+    if found is not None:
+        return found
+    found = outside_ref_error(schema)
     if found is not None:
         return found
     try:
@@ -468,5 +526,11 @@ def extended_validator_class(schema: Mapping[str, Any]) -> Any:
 
 def extended_validator(schema: Mapping[str, Any]) -> Any:
     """A validator instance for *schema*, built from
-    :func:`extended_validator_class`."""
-    return extended_validator_class(schema)(schema)
+    :func:`extended_validator_class`.
+
+    Its registry holds JSON Schema's own metaschemas and fetches nothing: a
+    `$ref` to anywhere else raises as unresolvable. `jsonschema`'s default one
+    opens the address."""
+    import referencing
+
+    return extended_validator_class(schema)(schema, registry=referencing.Registry())

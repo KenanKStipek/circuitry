@@ -75,6 +75,7 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
     from .document_consent import (
         consented_capabilities,
         document_consent_digest,
+        library_root,
         record_consent,
         required_capabilities,
     )
@@ -91,7 +92,9 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
         raise _fail(str(exc)) from exc
 
     cfg = resolve_config(explicit_path=config)
-    needed = required_capabilities(orch, root_path=path, runtime=cfg.runtime)
+    needed = required_capabilities(
+        orch, root_path=path, runtime=cfg.runtime, came_in=library_root(path, cfg.runtime)
+    )
     # Shared with the run's own gate and `core.use` (#396), so what is
     # trusted here is found there: the document, every `{file: ...}` prompt
     # source it references and every file it brings along, each inside the

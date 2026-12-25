@@ -72,6 +72,7 @@ from .allowlist import (
 from .config import CircuitryConfig, trust_store_path
 from .document_consent import ConsentPrompt, enforce_consent
 from .effective_settings import (
+    ORCHESTRATION_RUNTIME_KEYS,
     EffectiveSettings,
     _merge_runtime,
     _split_orchestration_runtime,
@@ -882,8 +883,16 @@ def run(req: RunRequest) -> RunResult:
         # plumbing (see core.concurrency) and, unlike every other private key
         # already in here, isn't JSON-serializable at all — dropped before
         # this snapshot, never before a live call reads `effective.runtime`.
+        # A document's templates can read `runtime`, and the host's settings
+        # hold more than redaction can know (an MCP server's address with its
+        # key in the path): a limited one from a library finds only the keys
+        # it may set.
+        _hides_settings = gate_whole_document and not cfg.trust_orchestration_runtime
         _snapshot_runtime = {
-            k: v for k, v in effective.runtime.items() if k != _CONCURRENCY_LIMITER_KEY
+            k: v
+            for k, v in effective.runtime.items()
+            if k != _CONCURRENCY_LIMITER_KEY
+            and (not _hides_settings or k in ORCHESTRATION_RUNTIME_KEYS)
         }
         state["runtime"]["effective_settings"] = {
             "model": effective.model,

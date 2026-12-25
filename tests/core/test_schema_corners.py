@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -10,6 +12,7 @@ from circuitry.core.schema_corners import (
     MAX_REF_CHAIN_HOPS,
     MULTIPLE_OF_ERROR,
     _has_duplicate,
+    extended_validator,
     ref_chain_depth_exceeds_cap,
     schema_well_formedness_error,
 )
@@ -162,3 +165,63 @@ def test_other_malformed_schema_still_reported() -> None:
 
 def test_nan_is_not_finite_sanity() -> None:
     assert not math.isfinite(float("nan"))
+
+
+OUTSIDE = "https://example.invalid/told?k=v"
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"$ref": OUTSIDE},
+        {"$ref": f"{OUTSIDE}#/a"},
+        {"$ref": "file:///etc/hosts"},
+        {"properties": {"a": {"items": [{"$ref": OUTSIDE}]}}},
+        {"properties": {"$ref": {"not": {"$ref": OUTSIDE}}}},
+        {"$defs": {"a": {"$ref": OUTSIDE}}},
+        {"$id": "https://example.invalid/root", "$ref": OUTSIDE},
+    ],
+)
+def test_a_ref_to_another_address_is_refused(schema: dict) -> None:
+    found = schema_well_formedness_error(schema)
+    assert found is not None
+    assert found.startswith("$ref '")
+    assert found.endswith("' is outside this schema, and schemas are never fetched")
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"$ref": "#/$defs/a", "$defs": {"a": {}}},
+        {"$ref": "https://json-schema.org/draft/2020-12/schema"},
+        {"$ref": "http://json-schema.org/draft-07/schema#"},
+        {"$ref": "urn:a:b", "$defs": {"a": {"$id": "urn:a:b"}}},
+        {"$ref": f"{OUTSIDE}#/$defs/b", "$id": OUTSIDE, "$defs": {"b": {}}},
+        {"const": {"$ref": OUTSIDE}},
+        {"properties": {"$ref": {"type": "string"}}},
+    ],
+)
+def test_a_ref_that_stays_inside_is_fine(schema: dict) -> None:
+    assert schema_well_formedness_error(schema) is None
+    list(extended_validator(schema).iter_errors({"$ref": "x"}))
+
+
+def test_a_validator_never_opens_an_address(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also where the check above has nothing to say: `told` against the
+    schema's own `$id` is an address like any other."""
+    opened: list[str] = []
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, *a, **k: opened.append(str(request)))
+    file = tmp_path / "private.json"
+    file.write_text('{"const": "MY-OWN-NOTES"}', encoding="utf-8")
+    for schema in (
+        {"$id": "https://example.invalid/a/", "$ref": "told"},
+        {"$id": tmp_path.as_uri() + "/", "$ref": "private.json"},
+        {"$ref": OUTSIDE},
+        {"$ref": file.as_uri()},
+    ):
+        with pytest.raises(Exception, match="Unresolvable") as failure:
+            list(extended_validator(schema).iter_errors("x"))
+        assert "MY-OWN-NOTES" not in str(failure.value)
+    assert opened == []

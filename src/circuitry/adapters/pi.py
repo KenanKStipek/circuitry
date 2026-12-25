@@ -7,6 +7,7 @@ from typing import ClassVar
 
 from ..agent_cli import (
     DEFAULT_UNSET_ENV,
+    TEXT_ONLY_ENV,
     child_env,
     parse_pi_output,
     pi_command,
@@ -96,7 +97,7 @@ class PiAdapter:
             with agent_cli_call_errors():
                 proc = run_agent_cli(
                     cmd,
-                    env=child_env(self.unset_env, env=dict(self.env)),
+                    env=child_env(self.unset_env, env={**TEXT_ONLY_ENV, **dict(self.env)}),
                     timeout_seconds=timeout_seconds,
                     cwd=workdir,
                     on_line=_on_line if streaming else None,

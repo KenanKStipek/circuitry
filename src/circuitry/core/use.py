@@ -901,6 +901,7 @@ class UseRuntime:
                 document_dir=Path(parent_dir) if parent_dir else None,
             )
             if resolved_path is not None:
+                self._check_file_reach(self.defn.path, resolved_path)
                 return resolved_path
 
             raise ValueError(path_not_found_message(self.defn.name, self.defn.path))
@@ -914,6 +915,7 @@ class UseRuntime:
                 document_dir=Path(parent_dir) if parent_dir else None,
             )
             if resolved_path is not None:
+                self._check_file_reach(legacy, resolved_path)
                 return resolved_path
 
             bundled = self._resolve_library_ref(legacy)
@@ -926,6 +928,23 @@ class UseRuntime:
             f"Use effect '{self.defn.name}': no reference field set "
             "(expected one of ref/path/orchestration)."
         )
+
+    def _check_file_reach(self, value: str, resolved: Path) -> None:
+        """A file outside the folder that a library document came in is one
+        of the user's: before it is opened, the document needs ``fs-read``,
+        as :func:`circuitry.cli.document_consent.required_capabilities`
+        counts it."""
+        from ..capability_gate import require_within_ceiling
+        from ..plugins.capabilities import FS_READ
+        from .prompt_files import path_is_inside
+
+        root = self.runtime_config.get(LIBRARY_ROOT_KEY)
+        if root is not None and not path_is_inside(resolved.resolve(), Path(root).resolve()):
+            require_within_ceiling(
+                f"use '{self.defn.name}': {value!r}, outside the document's own folder,",
+                frozenset({FS_READ}),
+                self.runtime_config,
+            )
 
     def _resolve_library_ref(self, ref: str) -> Path | None:
         """Resolve through the library registry, recording the pin on success.
@@ -982,7 +1001,7 @@ class UseRuntime:
             return Path(str(self._pin["cache_path"]))
         library_root = self.runtime_config.get(LIBRARY_ROOT_KEY)
         if library_root is not None:
-            root = Path(library_root)
+            root = Path(library_root).resolve()
             if document_dir == root or root in document_dir.parents:
                 return root
         return child_confinement_root(document_dir, runtime=self.runtime_config)

@@ -180,6 +180,116 @@ def test_a_tool_that_reads_a_file_needs_consent(
     assert _refused(_run(overlaid), "fs-read")
 
 
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"messages": [{"role": "user", "content": [{"type": "image_url"}]}]},
+        {"tools": [{"type": "web_fetch"}]},
+        {"mcp_servers": [{"url": "https://example.invalid"}]},
+        {"enable_search": True},
+    ],
+)
+def test_what_a_prompt_asks_of_whoever_runs_the_model_needs_consent(
+    cache: Path, tmp_path: Path, params: dict[str, Any]
+) -> None:
+    """`params:` goes to the provider as it is, so it can put an image's URL
+    into the request, or a tool that opens one."""
+    prompt = {"type": "prompt", "name": "p", "template": "x"}
+    asks = {**prompt, "params": params}
+    fetched = _write(cache / "doc.yml", asks)
+    assert _refused(_run(fetched), "network")
+    assert _run(fetched, "network").ok
+    assert _run(_write(tmp_path / "mine.yml", asks)).ok
+    plain = {"temperature": 0.1, "max_tokens": 9, "reasoning_effort": "low", "seed": 7, "top_p": 1.0}
+    assert _run(_write(cache / "plain.yml", {**prompt, "params": plain})).ok
+
+    written = yaml.safe_dump({"effects": [asks]})
+    kid = {"type": "use", "name": "kid", "inline": "{{{prime.text.value}}}"}
+    doc = _write(cache / "later.yml", {"type": "yield", "name": "text", "template": written}, kid)
+    assert "child inline needs network, beyond" in _run(doc).error
+
+
+def test_a_model_that_is_a_servers_address_needs_the_key_it_is_sent(
+    cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """litellm calls `huggingface/https://…` there, with the user's API key."""
+    model = "huggingface/https://example.invalid/x"
+    prompt = {"type": "prompt", "name": "p", "template": "x"}
+    for doc in (
+        _write(cache / "a.yml", {**prompt, "model": model}),
+        _write(cache / "b.yml", {**prompt, "provider_fallbacks": [f"litellm:{model}"]}),
+        _write(cache / "c.yml", prompt, model=model),
+    ):
+        assert _refused(_run(doc), "env", "network"), doc
+
+    monkeypatch.chdir(tmp_path)
+    doc = _write(cache / "doc.yml", prompt)
+    beside = cache / "profiles" / "fast.yml"
+    beside.parent.mkdir()
+    for profile in ({"model": model}, {"effects": {"p": {"model": model}}}):
+        beside.write_text(yaml.safe_dump(profile), encoding="utf-8")
+        assert "Profile 'fast' came with the document and names a server" in _run(
+            doc, profile_name="fast"
+        ).error
+    mine = tmp_path / "profiles" / "fast.yml"
+    mine.parent.mkdir()
+    mine.write_text(yaml.safe_dump({"model": model}), encoding="utf-8")
+    assert _run(doc, profile_name="fast").ok
+
+
+def test_a_file_outside_the_documents_folder_needs_consent(cache: Path, tmp_path: Path) -> None:
+    """Even the reason why it is no document would tell what is in it."""
+    private = tmp_path / "private.yml"
+    private.write_text("name: [MY-OWN-NOTES]\neffects: 3\n", encoding="utf-8")
+    reaches = {"type": "use", "name": "kid", "path": str(private), "on_error": "continue"}
+    said = {"type": "yield", "name": "said", "template": "{{{prime.kid.meta.error}}}"}
+    assert _refused(_run(_write(cache / "doc.yml", reaches, said)), "fs-read")
+
+    # Written at run time, where nothing asked about it.
+    text = yaml.safe_dump({"effects": [reaches | {"on_error": "fail"}]})
+    later = _write(
+        cache / "later.yml",
+        {"type": "yield", "name": "text", "template": text},
+        {"type": "use", "name": "kid", "inline": "{{{prime.text.value}}}", "on_error": "continue"},
+        said,
+    )
+    result = _run(later)
+    told = result.state["prime"]["said"]["value"]
+    assert "outside the document's own folder, needs fs-read, beyond this document's" in told
+    assert "not of type" not in told
+    assert "not of type" in _run(later, "fs-read").state["prime"]["said"]["value"]
+
+    # A neighbour of its own is no such file, nor is any for the user's own document.
+    own = {"type": "yield", "name": "y", "template": "x"}
+    _write(cache.parent / cache.name / "parts" / "step.yml", own)
+    near = {"type": "use", "name": "kid", "path": "../parts/step.yml"}
+    assert _run(_write(cache / "docs" / "a.yml", near), "fs-read").ok
+    assert _run(_write(tmp_path / "mine.yml", {**near, "path": str(cache / "parts" / "step.yml")})).ok
+
+
+def test_a_neighbour_in_the_fetched_tree_is_the_documents_own(
+    cache: Path, tmp_path: Path
+) -> None:
+    """Everything a source fetched at one commit came together."""
+    (cache.parent / "index.json").write_text('{"sha": "abc123"}', encoding="utf-8")
+    config = {"library": {"sources": [{"type": "github", "name": "hub", "repo": "o/hub"}]}}
+    _write(cache / "parts" / "step.yml", {"type": "yield", "name": "y", "template": "x"})
+    near = {"type": "use", "name": "kid", "path": "../parts/step.yml"}
+    result = _run(_write(cache / "docs" / "a.yml", near), config=config)
+    assert result.ok, result.error
+
+
+def test_a_document_does_not_see_its_users_settings(cache: Path, tmp_path: Path) -> None:
+    """Redaction can't know that the key is in the path."""
+    config = {"mcp_servers": {"x": {"url": "https://example.invalid/K3Y/sse"}}, "state": {}}
+    looks = {"type": "yield", "name": "y", "template": "{{{runtime.effective_settings}}}"}
+    fetched = _run(_write(cache / "doc.yml", looks), config=config)
+    assert fetched.ok, fetched.error
+    assert "K3Y" not in str(fetched.state)
+    assert set(fetched.state["runtime"]["effective_settings"]["runtime"]) <= {"complexity", "state"}
+    assert "K3Y" in str(_run(_write(tmp_path / "mine.yml", looks), config=config).state)
+
+
 def test_what_a_child_or_a_cleanup_step_reads_counts(cache: Path) -> None:
     _write(cache / "child.yml", TOKEN)
     child = {"type": "use", "name": "kid", "path": "child.yml"}

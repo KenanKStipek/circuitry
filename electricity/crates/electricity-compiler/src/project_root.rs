@@ -44,6 +44,13 @@ pub fn default_project_root(document_dir: &Path) -> PathBuf {
 /// run, never by a document.
 pub const LIBRARY_ROOT_KEY: &str = "_library_root";
 
+/// The folder under [`LIBRARY_ROOT_KEY`], if this run's document has one.
+pub fn library_root(runtime: Option<&Value>) -> Option<&Path> {
+    let runtime = runtime.and_then(Value::as_dict)?;
+    let root = runtime.get(&Value::from(LIBRARY_ROOT_KEY))?;
+    root.as_str().map(Path::new)
+}
+
 /// `core/use.py::UseRuntime._confinement_root_for`: the project of a
 /// document in *document_dir* that a `use` effect named by its path. What a
 /// library document brings along stays inside the folder that was fetched,
@@ -51,11 +58,7 @@ pub const LIBRARY_ROOT_KEY: &str = "_library_root";
 /// config file somewhere above the cache. *runtime* is the run's own
 /// `runtime:` block, for where the cache is.
 pub fn child_confinement_root(document_dir: &Path, runtime: Option<&Value>) -> PathBuf {
-    let library_root = runtime
-        .and_then(Value::as_dict)
-        .and_then(|runtime| runtime.get(&Value::from(LIBRARY_ROOT_KEY))?.as_str())
-        .map(Path::new);
-    if let Some(root) = library_root.filter(|root| document_dir.starts_with(root)) {
+    if let Some(root) = library_root(runtime).filter(|root| document_dir.starts_with(root)) {
         return root.to_path_buf();
     }
     let env: HashMap<String, String> = std::env::vars_os()

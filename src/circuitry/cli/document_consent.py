@@ -44,6 +44,8 @@ from ..core.cycle_check import (
     iter_use_children,
     resolve_reference,
 )
+from ..core.prompt_files import path_is_inside
+from ..plugins.capabilities import FS_READ
 from .allowlist import document_capabilities
 from .config_trust import _read_raw_store
 
@@ -211,15 +213,46 @@ def document_consent_digest(
     )
 
 
+def library_root(path: Path, runtime: dict[str, Any] | None) -> Path:
+    """The folder that the document at *path* came in, taking it to come from
+    a library: what a run installs as ``core.use.LIBRARY_ROOT_KEY``."""
+    from .library_sources import LibraryRegistry, confinement_root_for_document
+
+    registry = LibraryRegistry.from_runtime(runtime)
+    return confinement_root_for_document(
+        path,
+        path.resolve().parent,
+        library_registry=registry,
+        is_cache_path=registry.is_cache_path(path),
+        remote_library_source=True,
+    ).resolve()
+
+
 def required_capabilities(
-    orch: dict[str, Any], *, root_path: Path | None, runtime: dict[str, Any] | None
+    orch: dict[str, Any],
+    *,
+    root_path: Path | None,
+    runtime: dict[str, Any] | None,
+    came_in: Path | None = None,
 ) -> frozenset[str]:
     """Every capability *orch* and its statically reachable ``use`` children
     (``ref:``/``path:``/``inline:`` alike) need — the "compiled document
     including use children" #275's design asks for. Mirrors
     :func:`circuitry.cli.allowlist.check_allowlist`'s own traversal.
+
+    *came_in* is a library document's own folder (:func:`library_root`): a
+    ``use: path:`` to a file outside it reads one of the user's, ``fs-read``.
     """
     required = set(document_capabilities(orch))
+    if (
+        came_in is not None
+        and root_path is not None
+        and not all(
+            path_is_inside(file, came_in)
+            for file, _child in iter_own_files(orch, root_path=root_path, runtime=runtime)
+        )
+    ):
+        required.add(FS_READ)
     for _label, child in iter_use_children(orch, root_path=root_path, runtime=runtime):
         required |= document_capabilities(child)
     return frozenset(required)
@@ -295,6 +328,7 @@ def ref_child_requirements(
                 )
             from_library = on_disk is None
             resolved: Path
+            came_in: Path | None = None
             if on_disk is not None:
                 resolved = on_disk
                 confinement_root = child_confinement_root(resolved.parent, runtime=runtime)
@@ -306,10 +340,10 @@ def ref_child_requirements(
                 if resolved_ref is None:
                     continue
                 resolved = resolved_ref.path.resolve()
-                confinement_root = (
-                    Path(str(resolved_ref.cache_path))
-                    if resolved_ref.cache_path
-                    else child_confinement_root(resolved.parent, runtime=runtime)
+                if resolved_ref.cache_path:
+                    came_in = Path(str(resolved_ref.cache_path)).resolve()
+                confinement_root = came_in or child_confinement_root(
+                    resolved.parent, runtime=runtime
                 )
             key = str(resolved)
             if key in seen:
@@ -336,7 +370,10 @@ def ref_child_requirements(
                             file_cache=file_cache,
                         ),
                         required=required_capabilities(
-                            child_orch, root_path=resolved, runtime=runtime
+                            child_orch,
+                            root_path=resolved,
+                            runtime=runtime,
+                            came_in=came_in,
                         ),
                     )
                 )
@@ -431,7 +468,12 @@ def enforce_consent(
     """
     ceiling: frozenset[str] | None = None
     if gate_whole_document:
-        required = required_capabilities(orch, root_path=orchestration_path, runtime=runtime)
+        required = required_capabilities(
+            orch,
+            root_path=orchestration_path,
+            runtime=runtime,
+            came_in=library_root(orchestration_path, runtime),
+        )
         if required:
             # The document's own bytes, those of every `{file: ...}` prompt
             # source it references, and of every file it brings along: when

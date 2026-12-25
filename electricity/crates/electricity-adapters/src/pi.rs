@@ -19,7 +19,7 @@ use crate::config::{
 use async_trait::async_trait;
 use electricity_tools::agent_cli::{
     DEFAULT_UNSET_ENV, PiCommandOpts, TempDirGuard, parse_pi_output, pi_command, pi_stream_delta,
-    run_agent_cli,
+    run_agent_cli, text_only_env,
 };
 use electricity_value::Value;
 use electricity_vm::adapter::{
@@ -103,7 +103,7 @@ impl Adapter for PiAdapter {
         let proc = run_agent_cli(
             &cmd,
             &self.unset_env,
-            self.env.as_slice(),
+            &text_only_env(self.env.as_slice()),
             f64::from(call.timeout_seconds),
             Vec::new(),
             Some(workdir.path().to_path_buf()),

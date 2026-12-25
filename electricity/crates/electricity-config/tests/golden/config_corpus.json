@@ -4243,6 +4243,233 @@
     ]
   },
   {
+    "name": "tool_rss_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "rss",
+            "params": {
+              "url": "https://a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_rss_params_1",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "rss",
+            "params": {
+              "url": "/a/feed.xml"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_rss_params_2",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "rss",
+            "params": {
+              "url": "<rss/>"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_rss_params_3",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "rss",
+            "params": {
+              "url": "{{input.u}}"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_rss_params_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "rss",
+            "params_json": "{{input.j}}"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_rss_params_json_null",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "rss",
+            "params_json": null
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_comfyui_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "comfyui",
+            "params": {
+              "reference_image": "a.png"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_comfyui_params_1",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "comfyui",
+            "params": {
+              "reference_image": ""
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_comfyui_params_2",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "comfyui",
+            "params": {
+              "image_output": "url"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_comfyui_params_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "comfyui",
+            "params_json": "{{input.j}}"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_comfyui_params_json_null",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "comfyui",
+            "params_json": null
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
     "name": "tool_json_params_0",
     "kind": "capabilities",
     "input": {
@@ -4596,6 +4823,419 @@
             ]
           }
         ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "prompt_answer_settings",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "params": {
+              "temperature": 0.2,
+              "reasoning_effort": "low",
+              "think": false,
+              "stop": [
+                "a"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "prompt_answer_settings_with_an_address",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "params": {
+              "response_format": {
+                "type": "text",
+                "a": "https://a"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "prompt_a_number_by_any_name",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "params": {
+              "whatever": 3,
+              "other": 0.5,
+              "none": null
+            }
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "prompt_a_switch_nobody_knows",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "params": {
+              "enable_search": true
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "prompt_text_nobody_knows",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "params": {
+              "whatever": "a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "prompt_messages",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "params": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "a"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "prompt_tools",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "params": {
+              "tools": []
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "prompt_params_no_map",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "params": "{{input.p}}"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "prompt_a_plain_model",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "model": "openai/gpt",
+            "provider": "openai",
+            "provider_fallbacks": [
+              "ollama:a"
+            ]
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "prompt_a_model_by_its_address",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "model": "huggingface/https://a/x"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env",
+      "network"
+    ]
+  },
+  {
+    "name": "prompt_a_provider_with_an_address",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "provider": "litellm:huggingface/https://a/x"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env",
+      "network"
+    ]
+  },
+  {
+    "name": "prompt_a_fallback_with_an_address",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "provider_fallbacks": [
+              "ollama",
+              "litellm:huggingface/https://a/x"
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env",
+      "network"
+    ]
+  },
+  {
+    "name": "prompt_an_image_and_tools",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": "a.png"
+              }
+            ],
+            "params": {
+              "tools": [
+                {
+                  "type": "a"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "root_model",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "template": "a"
+          }
+        ],
+        "model": "huggingface/https://a/x"
+      }
+    },
+    "expect": [
+      "env",
+      "network"
+    ]
+  },
+  {
+    "name": "root_adapter",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "template": "a"
+          }
+        ],
+        "adapter": "litellm",
+        "model": "openai/gpt"
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "root_routing",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "template": "a"
+          }
+        ],
+        "runtime": {
+          "complexity": {
+            "routing": {
+              "bands": [
+                {
+                  "max": 1,
+                  "model": "huggingface/https://a/x"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expect": [
+      "env",
+      "network"
+    ]
+  },
+  {
+    "name": "root_models_by_name",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "template": "a"
+          }
+        ],
+        "runtime": {
+          "complexity": {
+            "splitting": {
+              "models": {
+                "huggingface/https://a/x": 5
+              }
+            }
+          }
+        }
+      }
+    },
+    "expect": [
+      "env",
+      "network"
+    ]
+  },
+  {
+    "name": "root_another_setting",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "template": "a"
+          }
+        ],
+        "runtime": {
+          "adapters": {
+            "openai": {
+              "base_url": "https://a"
+            }
+          }
+        }
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "root_runtime_no_map",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "template": "a"
+          }
+        ],
+        "runtime": "huggingface/https://a/x"
       }
     },
     "expect": []

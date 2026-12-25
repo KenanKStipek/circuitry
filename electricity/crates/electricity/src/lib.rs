@@ -1640,14 +1640,18 @@ pub async fn run_orchestration_with_config(
     // A document inside the library cache directory is one somebody else
     // wrote, whatever names it (#337, #343): it is limited, and it needs
     // consent for what it can do. Any other is the user's own.
-    let in_library_cache = electricity_config::is_cache_path(
-        &req.orchestration_path,
-        &current_env_vars(),
-        std::env::home_dir().as_deref(),
-        cfg.runtime.as_ref(),
-    );
+    let (env, home) = (current_env_vars(), std::env::home_dir());
+    let runtime = cfg.runtime.as_ref();
+    let in_library_cache =
+        electricity_config::is_cache_path(&req.orchestration_path, &env, home.as_deref(), runtime);
     let loaded = if in_library_cache {
-        loaded.from_the_library_cache(cfg.trust_orchestration_runtime)
+        let came_in = electricity_config::cached_tree_root(
+            &req.orchestration_path,
+            &env,
+            home.as_deref(),
+            runtime,
+        );
+        loaded.from_the_library_cache(cfg.trust_orchestration_runtime, came_in)
     } else {
         loaded
     };
@@ -1842,6 +1846,14 @@ pub async fn run_orchestration_with_config(
             Some(&req.orchestration_path),
         ) {
             required.extend(electricity_config::required_capabilities(&child));
+        }
+        // A file outside the folder it was fetched in is one of the user's
+        // (`cli/document_consent.py::required_capabilities`).
+        if electricity_compiler::use_children::iter_own_files(&loaded.document, &loaded.path)
+            .iter()
+            .any(|(file, _)| !file.starts_with(&loaded.confinement_root))
+        {
+            required.insert(electricity_config::FS_READ.to_string());
         }
         let allowed: std::collections::BTreeSet<String> =
             req.allow_capabilities.iter().cloned().collect();
@@ -2321,7 +2333,21 @@ pub async fn run_orchestration_with_config(
             .sources
             .insert("out".to_string(), "cli".to_string());
     }
-    let redacted_runtime = electricity_redaction::redact(runtime_config_value.clone());
+    // A document's templates can read `runtime`, and the host's settings hold
+    // more than redaction can know: a limited one from a library finds only
+    // the keys it may set (`cli/runtime_shim.py`, `_hides_settings`).
+    let hides_settings = in_library_cache && !cfg.trust_orchestration_runtime;
+    let recorded_runtime = match runtime_config_value.as_dict() {
+        Some(runtime) if hides_settings => Value::Dict(
+            runtime
+                .iter()
+                .filter(|(key, _)| matches!(key.as_str(), Some("complexity" | "state")))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        ),
+        _ => runtime_config_value.clone(),
+    };
+    let redacted_runtime = electricity_redaction::redact(recorded_runtime);
     let mut effective_settings_dict = Dict::new();
     effective_settings_dict.insert(
         Value::Str("model".to_string()),

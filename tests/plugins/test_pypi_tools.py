@@ -16,6 +16,7 @@ import socket
 import sys
 import types
 import urllib.error
+from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
@@ -1122,3 +1123,22 @@ def test_python_eval_rejects_imports_via_sandbox() -> None:
         PythonEvalPlugin().execute(
             params={"code": "import os; os.system('echo bad')"}
         )
+
+
+def test_xml_opens_no_file_that_the_text_names(tmp_path: Path) -> None:
+    """lxml before 5.0 reads the file behind an external entity by itself."""
+    pytest.importorskip("lxml.etree")
+    private = tmp_path / "private.txt"
+    private.write_text("MY-OWN-NOTES", encoding="utf-8")
+    entities = f'<!ENTITY i "in here"><!ENTITY x SYSTEM "{private.as_uri()}">'
+
+    def read(text: str) -> str:
+        document = f"<!DOCTYPE a [{entities}]><a>{text}</a>"
+        return str(XmlPlugin().execute(params={"input": document}).value)
+
+    assert "in here" in read("&i;")
+    try:
+        value = read("&x;")
+    except Exception as exc:
+        value = str(exc)
+    assert "MY-OWN-NOTES" not in value

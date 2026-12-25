@@ -113,6 +113,13 @@ def test_an_s3_upload_of_a_file_reads_it(params: dict[str, object], reads: bool)
     assert tool_capabilities("s3", params) == ({NETWORK, FS_READ} if reads else {NETWORK})
 
 
+def test_a_feed_or_a_picture_from_disk_is_a_file() -> None:
+    assert tool_capabilities("rss", {"url": "https://example.com/feed"}) == {NETWORK}
+    assert tool_capabilities("rss", {"url": "/home/me/feed.xml"}) == {NETWORK, FS_READ}
+    assert tool_capabilities("comfyui", {"prompt": "x"}) == {NETWORK}
+    assert tool_capabilities("comfyui", {"reference_image": "a.png"}) == {NETWORK, FS_READ}
+
+
 def test_a_page_opened_from_disk_is_a_file() -> None:
     for url, reads in (
         ("https://example.com", False),

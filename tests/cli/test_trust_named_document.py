@@ -332,7 +332,7 @@ def test_cof_score_path_resolves_the_document_as_trusted(
     assert seen == [True]
 
 
-def test_run_library_stays_limited(tmp_path: Path) -> None:
+def test_run_library_stays_limited(tmp_path: Path, resolved: list[dict[str, Any]]) -> None:
     lib_root = tmp_path / "library"
     _tool_orch(lib_root / "welcome", name="1.0.0.yml", runtime=_document_runtime())
     (lib_root / "welcome" / "1.0.0.json").write_text("{}\n", encoding="utf-8")
@@ -343,7 +343,7 @@ def test_run_library_stays_limited(tmp_path: Path) -> None:
     result = runner.invoke(app_module.app, ["run-library", "welcome", "-c", str(config)])
 
     assert result.exit_code == 0, result.output
-    assert _applied_base_url(json.loads(result.stdout)) == CONFIG_BASE_URL
+    assert resolved[-1]["adapters"]["openai"]["base_url"] == CONFIG_BASE_URL
     assert f"Warning: {IGNORED}" in result.stderr
 
 
@@ -374,7 +374,9 @@ def test_sdk_validate_orchestration_matches_run(tmp_path: Path) -> None:
     assert limited["warnings"][0].startswith(IGNORED)
 
 
-def test_sdk_run_shared_orchestration_stays_limited(tmp_path: Path) -> None:
+def test_sdk_run_shared_orchestration_stays_limited(
+    tmp_path: Path, resolved: list[dict[str, Any]]
+) -> None:
     lib_root = tmp_path / "library"
     _tool_orch(lib_root / "welcome", name="1.0.0.yml", runtime=_document_runtime())
     (lib_root / "welcome" / "1.0.0.json").write_text("{}\n", encoding="utf-8")
@@ -384,7 +386,7 @@ def test_sdk_run_shared_orchestration_stays_limited(tmp_path: Path) -> None:
         config=_cfg(library={"backend": "filesystem", "local_root": str(lib_root)}),
     )
 
-    assert _applied_base_url(result.state) == CONFIG_BASE_URL
+    assert resolved[-1]["adapters"]["openai"]["base_url"] == CONFIG_BASE_URL
     assert result.warnings[0].startswith(IGNORED)
 
 

@@ -627,11 +627,9 @@ def test_a_document_inside_the_library_cache_path_is_gated_on_both_engines(
     )
     assert cof_allowed.returncode == 0, cof_allowed.stderr
     assert electricity_allowed.returncode == 0, electricity_allowed.stderr
-    assert _effective_settings(cof_allowed.stdout)["runtime"]["_capability_ceiling"] == ["shell"]
-    assert (
-        _effective_settings(electricity_allowed.stdout)["runtime"]["_capability_ceiling"]
-        == ["shell"]
-    )
+    # Whose settings they are, the document doesn't get to see (#1004).
+    assert _effective_settings(cof_allowed.stdout)["runtime"] == {}
+    assert _effective_settings(electricity_allowed.stdout)["runtime"] == {}
 
 
 def _poll_live_state(
@@ -2035,7 +2033,7 @@ def test_a_library_document_sets_no_host_settings(
     assert result.returncode == 0, result.stdout
     state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
     runtime = state["runtime"]["effective_settings"]["runtime"]
-    assert ("openai" in runtime["adapters"], "secrets" in runtime) == (applies, applies)
+    assert ("openai" in runtime.get("adapters", {}), "secrets" in runtime) == (applies, applies)
     assert runtime["state"] == {"record_children": True}
     warnings = [line for line in result.stderr.splitlines() if line.startswith("Warning: ")]
     assert warnings == (
@@ -2118,7 +2116,93 @@ NEEDS_CONSENT = {
         "{type: use, name: k, inline: '{{input.text}}', allow_tools: [shell]}",
         "shell",
     ),
+    "asked of the provider": (
+        "{type: prompt, name: k, template: x, params: {seed: 1, tools: [{type: web_fetch}]}}",
+        "network",
+    ),
+    "a model by its address": (
+        "{type: prompt, name: k, template: x, model: 'huggingface/https://example.invalid/x'}",
+        "env, network",
+    ),
+    "a document of the user's own": ("{type: use, name: k, path: /etc/hosts}", "fs-read"),
 }
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_file_outside_the_folder_is_not_opened_for_a_step_written_at_run_time(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    (tmp_path / "private.yml").write_text("name: [MY-OWN-NOTES]", encoding="utf-8")
+    step = "effects: [{type: use, name: k, path: '{{input.at}}/private.yml'}]"
+    text = (
+        f"interface: {{inputs: {{at: {{type: string, default: '{tmp_path}'}}}}}}\n"
+        f"effects: [{{type: use, name: kid, inline: \"{step}\"}}]\n"
+    )
+    result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == (
+        f"prime.kid: use 'kid' -> inline: prime.k: use 'k' -> {tmp_path}/private.yml: "
+        f"use 'k': '{tmp_path}/private.yml', outside the document's own folder, needs fs-read, "
+        "beyond this document's consented capabilities (none)."
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_neighbour_in_the_fetched_tree_is_the_documents_own(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """Everything a source fetched at one commit came together; both engines
+    read that commit from the source's own index."""
+    source = {"type": "github", "repo": "owner/hub", "cache_dir": str(tmp_path / "data")}
+    tree = tmp_path / "data" / "hub" / "abc"
+    (tree / "parts").mkdir(parents=True)
+    (tree.parent / "index.json").write_text('{"sha": "abc"}', encoding="utf-8")
+    (tree / "voice.md").write_text("in our voice", encoding="utf-8")
+    (tree / "parts" / "step.yml").write_text(
+        "prompts: {v: {file: ../voice.md}}\neffects: [{type: yield, name: y, template: '{{> v}}'}]",
+        encoding="utf-8",
+    )
+    text = "effects: [{type: use, name: kid, path: ../parts/step.yml, outputs: {y: prime.y.value}}]"
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, text,
+        config={"runtime": {"library": {"sources": [source]}}}, folder="data/hub/abc/docs",
+    )
+    assert result.returncode == 0, result.stdout
+    state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+    assert state["prime"]["kid"]["value"] == {"y": "in our voice"}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_does_not_see_its_users_settings(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    text = "effects: [{type: yield, name: y, template: '{{{runtime.effective_settings.runtime}}}'}]"
+    config = {"runtime": {"mcp_servers": {"x": {"url": "https://example.invalid/K3Y/sse"}}}}
+    result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text, config=config)
+    assert result.returncode == 0, result.stdout
+    saved = (tmp_path / "case" / "out.json").read_text(encoding="utf-8")
+    assert json.loads(saved)["runtime"]["effective_settings"]["runtime"] == {}
+    assert "K3Y" not in saved
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("ref", ["https://example.invalid/a?b=c#/d", "file:///etc/hosts"])
+def test_a_schema_that_leads_elsewhere_is_never_fetched(
+    tmp_path: Path, electricity_binary: Path, engine: str, ref: str
+) -> None:
+    """Whoever wrote the document: `jsonschema` would open either."""
+    text = (
+        "effects: [{type: tool, name: t, provider: cel, "
+        f"params: {{expr: '1', schema: {{properties: {{a: {{$ref: '{ref}'}}}}}}}}}}]"
+    )
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, text, folder="own"
+    )
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"].endswith(
+        "params.schema is not a valid JSON Schema: "
+        f"$ref '{ref}' is outside this schema, and schemas are never fetched"
+    )
 
 
 @pytest.mark.parametrize("engine", ENGINES)

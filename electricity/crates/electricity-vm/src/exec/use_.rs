@@ -716,6 +716,29 @@ fn resolve_path_child(
     }
 }
 
+/// `core/use.py::UseRuntime._check_file_reach`: a file outside the folder
+/// that a library document came in is one of the user's, so before it is
+/// opened, the document needs `fs-read`.
+fn check_file_reach(
+    name: &str,
+    raw: &str,
+    resolved: &Path,
+    runtime_config: &Value,
+) -> Result<(), String> {
+    match electricity_compiler::project_root::library_root(Some(runtime_config)) {
+        Some(root) if !resolved.starts_with(root) => electricity_config::require_within_ceiling(
+            &format!(
+                "use '{name}': {}, outside the document's own folder,",
+                Value::Str(raw.to_string()).py_repr()
+            ),
+            &BTreeSet::from([electricity_config::FS_READ.to_string()]),
+            runtime_config,
+        )
+        .map_err(|err| err.message),
+        _ => Ok(()),
+    }
+}
+
 /// A loaded, validated, parsed child document, ready to compile --
 /// [`load_child`]'s own result.
 struct LoadedChild {
@@ -875,6 +898,7 @@ async fn load_child<R: ParamsCtx>(
             let resolved = resolve_path_child(name, raw, run_ctx.orchestration_dir, legacy)?;
             let identity_path =
                 std::fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
+            check_file_reach(name, raw, &identity_path, run_ctx.runtime_config)?;
             let identity = identity_path.display().to_string();
             let document_dir = identity_path
                 .parent()

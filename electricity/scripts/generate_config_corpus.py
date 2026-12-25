@@ -265,6 +265,8 @@ def capabilities_cases() -> list[dict[str, Any]]:
         ],
         "playwright": [{"url": "https://a"}, {"url": " HTTP://a"}, {"url": "file:///a"}, {"url": "{{input.u}}"}],
         "screenshot": [{"url": "file:///a"}, {"url": 1}],
+        "rss": [{"url": "https://a"}, {"url": "/a/feed.xml"}, {"url": "<rss/>"}, {"url": "{{input.u}}"}],
+        "comfyui": [{"reference_image": "a.png"}, {"reference_image": ""}, {"image_output": "url"}],
         "json": [{"from_path": True}],
     }
     for name, all_params in uses.items():
@@ -277,6 +279,35 @@ def capabilities_cases() -> list[dict[str, Any]]:
     refs = ("https://a/{{x}}", " http://a", "HTTPS://a", "a.png", "~/{{x}}", "{{x}}", " {{x}}/a", "h{{x}}://a", "", "  ", None, 3)
     for number, ref in enumerate(refs):
         cases.append(capabilities_case(f"image_{number}", image(ref)))
+    address = "huggingface/https://a/x"
+    prompts: dict[str, dict[str, Any]] = {
+        "answer_settings": {"params": {"temperature": 0.2, "reasoning_effort": "low", "think": False, "stop": ["a"]}},
+        "answer_settings_with_an_address": {"params": {"response_format": {"type": "text", "a": "https://a"}}},
+        "a_number_by_any_name": {"params": {"whatever": 3, "other": 0.5, "none": None}},
+        "a_switch_nobody_knows": {"params": {"enable_search": True}},
+        "text_nobody_knows": {"params": {"whatever": "a"}},
+        "messages": {"params": {"messages": [{"role": "user", "content": "a"}]}},
+        "tools": {"params": {"tools": []}},
+        "params_no_map": {"params": "{{input.p}}"},
+        "a_plain_model": {"model": "openai/gpt", "provider": "openai", "provider_fallbacks": ["ollama:a"]},
+        "a_model_by_its_address": {"model": address},
+        "a_provider_with_an_address": {"provider": f"litellm:{address}"},
+        "a_fallback_with_an_address": {"provider_fallbacks": ["ollama", f"litellm:{address}"]},
+        "an_image_and_tools": {"assets": [{"kind": "image", "ref": "a.png"}], "params": {"tools": [{"type": "a"}]}},
+    }
+    for name, rest in prompts.items():
+        cases.append(capabilities_case(f"prompt_{name}", {"effects": [{"type": "prompt", "name": "p", **rest}]}))
+    plain = {"effects": [{"type": "prompt", "name": "p", "template": "a"}]}
+    roots: dict[str, dict[str, Any]] = {
+        "model": {"model": address},
+        "adapter": {"adapter": "litellm", "model": "openai/gpt"},
+        "routing": {"runtime": {"complexity": {"routing": {"bands": [{"max": 1, "model": address}]}}}},
+        "models_by_name": {"runtime": {"complexity": {"splitting": {"models": {address: 5}}}}},
+        "another_setting": {"runtime": {"adapters": {"openai": {"base_url": "https://a"}}}},
+        "runtime_no_map": {"runtime": address},
+    }
+    for name, rest in roots.items():
+        cases.append(capabilities_case(f"root_{name}", {**plain, **rest}))
     inner = tool("env_vars")["effects"]
     other = tool("json")["effects"]
     asks = {"mode": " Decision ", "model": "m", "question": "q", "state": "x"}

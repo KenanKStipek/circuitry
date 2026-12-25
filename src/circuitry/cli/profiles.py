@@ -28,6 +28,7 @@ from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
+from ..plugins.capabilities import model_capabilities
 from .complexity_config import RoutingSettings, band_named
 from .redaction import REDACTED
 
@@ -383,6 +384,12 @@ def load_profile(
     ignored: tuple[str, ...] = ()
     own_folder = (cwd or Path.cwd()).resolve() / "profiles"
     if not own_document and path.parent != own_folder:
+        models = [raw.get("model"), *(o.get("model") for o in effects_raw.values())]
+        if model_capabilities(models):
+            raise ValueError(
+                f"Profile {name!r} came with the document and names a server as its model, "
+                "which is the host's to say."
+            )
         ignored = tuple(key for key in _HOST_KEYS if raw.get(key) is not None)
         raw = {key: value for key, value in raw.items() if key not in ignored}
     return replace(_settings_from_raw(raw, name=name, path=path), ignored=ignored)

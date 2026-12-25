@@ -978,13 +978,14 @@ impl Loaded {
     /// The same document as one from the library cache directory
     /// (`cli/runtime_shim.py::effective_document_trust`): somebody else
     /// wrote it, so it is limited unless the config says otherwise
-    /// (*trusted*), and a `{file: ...}` in it stays inside its own
-    /// directory (`library_sources.py::confinement_root_for_document`,
-    /// where the fetched tree isn't known), never the project of a config
-    /// file somewhere above the cache.
-    pub fn from_the_library_cache(self, trusted: bool) -> Loaded {
+    /// (*trusted*), and a `{file: ...}` in it stays inside the folder it was
+    /// fetched in (*came_in*, its own directory when that isn't known), as
+    /// `library_sources.py::confinement_root_for_document` has it, never the
+    /// project of a config file somewhere above the cache.
+    pub fn from_the_library_cache(self, trusted: bool, came_in: Option<PathBuf>) -> Loaded {
         let document_dir = self.document_dir.clone();
-        let confinement_root = document_dir.clone();
+        let confinement_root = came_in.unwrap_or_else(|| document_dir.clone());
+        let loaded_root = confinement_root.clone();
         let origin = if trusted {
             DocumentOrigin::File {
                 document_dir,
@@ -998,7 +999,7 @@ impl Loaded {
         };
         Loaded {
             origin,
-            confinement_root: self.document_dir.clone(),
+            confinement_root: loaded_root,
             ..self
         }
     }

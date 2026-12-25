@@ -998,6 +998,10 @@ fn schema_well_formedness_error_impl(schema: &electricity_value::Value) -> Optio
         return Some(engine::ref_chain_error_message());
     }
 
+    if let Some(message) = engine::outside_ref_error(schema) {
+        return Some(message);
+    }
+
     if let Some(message) = engine::find_invalid_pattern(schema) {
         return Some(message);
     }
