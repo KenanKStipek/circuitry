@@ -249,6 +249,15 @@ def test_consent_covers_the_files_a_document_brings_as_they_were(cache: Path) ->
     note.write_text("one", encoding="utf-8")
     assert _run(doc).ok
 
+    # One that it shares with the document counts as well.
+    shared = cache / "shared.md"
+    shared.write_text("one", encoding="utf-8")
+    _write(step, SHELL, prompts={"x": {"file": "../shared.md"}})
+    _consent(doc, "shell")
+    assert _run(doc).ok
+    shared.write_text("two", encoding="utf-8")
+    assert _refused(_run(doc), "shell")
+
     _write(step, SHELL, {**SHELL, "name": "again"}, prompts={"x": {"file": "x.md"}})
     assert _refused(_run(doc), "shell")
 
@@ -311,6 +320,23 @@ def test_a_child_reads_no_file_outside_what_was_fetched(cache: Path, tmp_path: P
 
     _write(home / "own" / "child.yml", reads, prompts={"x": {"file": "../notes.md"}})
     assert _run(_write(home / "own" / "doc.yml", child)).ok
+
+
+def test_neither_does_one_that_came_with_a_shared_asset(tmp_path: Path) -> None:
+    """`cof run-library` runs those from the shared library's own folder,
+    which is no cache directory."""
+    (tmp_path / "circuitry.config.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "notes.md").write_text("MY-OWN-NOTES", encoding="utf-8")
+    asset = tmp_path / "shared" / "welcome"
+    reads = {"type": "yield", "name": "y", "template": "{{> x}}"}
+    child = {"type": "use", "name": "kid", "path": "child.yml"}
+    notes = {"x": {"file": "../../notes.md"}}
+    _write(asset / "child.yml", reads, prompts=notes)
+    for doc in (_write(asset / "a.yml", child), _write(asset / "b.yml", reads, prompts=notes)):
+        result = _run(doc, shared_library_metadata={"id": "welcome"})
+        assert not result.ok
+        assert f"resolves outside the project ({asset.resolve()})" in result.error
+        assert _run(doc).ok
 
 
 def test_a_profile_that_came_with_a_document_does_not_say_where_to_save(

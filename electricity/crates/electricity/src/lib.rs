@@ -555,6 +555,7 @@ fn build_runtime_config(
     orchestration_dir: &str,
     allow_capabilities: &[String],
     capability_ceiling: Option<&std::collections::BTreeSet<String>>,
+    library_root: Option<&std::path::Path>,
 ) -> Value {
     let mut dict = effective_runtime
         .and_then(Value::as_dict)
@@ -615,6 +616,12 @@ fn build_runtime_config(
         dict.insert(
             Value::Str("_capability_ceiling".to_string()),
             Value::List(ceiling.iter().cloned().map(Value::Str).collect()),
+        );
+    }
+    if let Some(root) = library_root {
+        dict.insert(
+            Value::from(electricity_compiler::project_root::LIBRARY_ROOT_KEY),
+            Value::Str(root.display().to_string()),
         );
     }
     Value::Dict(dict)
@@ -2167,6 +2174,7 @@ pub async fn run_orchestration_with_config(
         &orchestration_dir,
         &req.allow_capabilities,
         capability_ceiling.as_ref(),
+        in_library_cache.then_some(loaded.confinement_root.as_path()),
     );
 
     // Step 12 (part 1): `state.setdefault("runtime", {})` -- Python's

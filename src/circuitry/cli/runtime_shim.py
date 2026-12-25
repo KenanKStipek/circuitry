@@ -850,7 +850,7 @@ def run(req: RunRequest) -> RunResult:
                     req.orchestration_path.resolve().parent,
                     library_registry=library_registry,
                     is_cache_path=document_is_cache_path,
-                    remote_library_source=req.remote_library_source,
+                    remote_library_source=gate_whole_document,
                 ),
                 file_cache=file_cache,
             )
@@ -953,8 +953,12 @@ def run(req: RunRequest) -> RunResult:
             _document_dir,
             library_registry=library_registry,
             is_cache_path=document_is_cache_path,
-            remote_library_source=req.remote_library_source,
+            remote_library_source=gate_whole_document,
         )
+        if gate_whole_document:
+            from ..core.use import LIBRARY_ROOT_KEY
+
+            runtime_config[LIBRARY_ROOT_KEY] = str(_confinement_root)
         root_def = compile_orchestration(
             orch=orch,
             root_name="prime",

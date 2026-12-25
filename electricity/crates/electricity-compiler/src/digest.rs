@@ -76,8 +76,14 @@ pub fn consent_digest(
     let base = resolved.parent().unwrap_or(&resolved);
     let mut brought = Vec::new();
     for (file, child) in crate::use_children::iter_own_files(document, path) {
+        // The boundary the run gives it, so that every file it can read
+        // there is hashed here.
         let dir = file.parent().unwrap_or(&file);
-        let root = crate::project_root::child_confinement_root(dir, runtime);
+        let root = if dir.starts_with(confinement_root) {
+            confinement_root.to_path_buf()
+        } else {
+            crate::project_root::child_confinement_root(dir, runtime)
+        };
         let digest = document_content_digest(&file, &child, &root)?;
         brought.push((relative_label(base, &file), digest));
     }

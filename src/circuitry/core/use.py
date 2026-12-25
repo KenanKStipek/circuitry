@@ -737,6 +737,12 @@ def orchestration_not_found_message(name: str, value: str) -> str:
     )
 
 
+#: ``runtime_config`` key: the folder a document from a library was fetched in,
+#: which the files it names by path stay inside too. Set by the run for its own
+#: document and here for a ``use: ref:`` child, never by a document.
+LIBRARY_ROOT_KEY = "_library_root"
+
+
 @dataclass(frozen=True)
 class UseDefinition:
     name: str
@@ -974,6 +980,11 @@ class UseRuntime:
 
         if self._pin is not None and self._pin.get("cache_path"):
             return Path(str(self._pin["cache_path"]))
+        library_root = self.runtime_config.get(LIBRARY_ROOT_KEY)
+        if library_root is not None:
+            root = Path(library_root)
+            if document_dir == root or root in document_dir.parents:
+                return root
         return child_confinement_root(document_dir, runtime=self.runtime_config)
 
     def _content_digest(
@@ -1757,6 +1768,8 @@ class UseRuntime:
                         child_document_dir = Path(identity).parent
                         child_runtime_config["_orchestration_dir"] = str(child_document_dir)
                         child_confinement_root = self._confinement_root_for(child_document_dir)
+                        if self._pin is not None and self._pin.get("cache_path"):
+                            child_runtime_config[LIBRARY_ROOT_KEY] = str(child_confinement_root)
 
                     # A child the caller names by path is part of the code the
                     # caller runs, so it gets its parent's trust; a library

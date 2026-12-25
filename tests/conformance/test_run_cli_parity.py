@@ -2170,9 +2170,10 @@ def test_what_was_approved_covers_the_files_a_document_brings_as_they_were(
     """`cof trust` writes the approval, either engine finds it."""
     parts = tmp_path / "home/.cache/circuitry/library/hub/abc/parts"
     parts.mkdir(parents=True)
-    step = f"prompts: {{x: {{file: x.md}}}}\neffects: [{SHELL_STEP}]\n"
+    step = f"prompts: {{x: {{file: x.md}}, y: {{file: ../y.md}}}}\neffects: [{SHELL_STEP}]\n"
     (parts / "step.yml").write_text(step, encoding="utf-8")
     (parts / "x.md").write_text("one", encoding="utf-8")
+    (parts.parent / "y.md").write_text("one", encoding="utf-8")
     inline = "effects: [{type: use, name: kid, path: parts/step.yml}]"
     text = f"effects: [{{type: use, name: outer, inline: '{inline}'}}]\n"
 
@@ -2189,10 +2190,11 @@ def test_what_was_approved_covers_the_files_a_document_brings_as_they_were(
     )
     approved = run()
     assert approved.returncode == 0, approved.stdout
-    (parts / "x.md").write_text("two", encoding="utf-8")
-    assert "nobody has consented to: shell." in run().stdout
-    (parts / "x.md").write_text("one", encoding="utf-8")
-    assert run().returncode == 0
+    for prompt_file in (parts / "x.md", parts.parent / "y.md"):
+        prompt_file.write_text("two", encoding="utf-8")
+        assert "nobody has consented to: shell." in run().stdout
+        prompt_file.write_text("one", encoding="utf-8")
+        assert run().returncode == 0
     (parts / "step.yml").write_text(step + "description: other\n", encoding="utf-8")
     assert "nobody has consented to: shell." in run().stdout
 

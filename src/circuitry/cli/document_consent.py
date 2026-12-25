@@ -160,10 +160,17 @@ def consent_digest(
             label = Path(os.path.relpath(file, base)).as_posix()
         except ValueError:  # another drive (Windows)
             label = str(file)
+        # The boundary the run gives it (`UseRuntime._confinement_root_for`),
+        # so that every file it can read there is hashed here.
+        inside = confinement_root is not None and confinement_root in file.parents
         digest = document_content_digest(
             file,
             child,
-            confinement_root=child_confinement_root(file.parent, runtime=runtime),
+            confinement_root=(
+                confinement_root
+                if inside
+                else child_confinement_root(file.parent, runtime=runtime)
+            ),
             file_cache=file_cache,
         )
         brought.append((label, digest))
