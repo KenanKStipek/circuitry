@@ -8,6 +8,7 @@ probabilities a test lines up; nothing reaches the network.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,6 +37,7 @@ from circuitry.generated_doc import (
 from circuitry.plugins.capabilities import NETWORK
 
 STATE_MARKER = "UNIQUE-STATE-TEXT-91c4"
+KEY = "UNIQUE-KEY-TEXT-5d02"
 
 
 class StandIn:
@@ -44,15 +46,20 @@ class StandIn:
 
     def __init__(self) -> None:
         self.asked: list[dict[str, Any]] = []
+        self.keys: list[str | None] = []
         self.replies: list[Any] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
-                outer.asked.append(json.loads(body))
+                asked = json.loads(body)
+                outer.asked.append(asked)
+                outer.keys.append(self.headers.get("Authorization"))
                 reply = outer.replies.pop(0)
-                status, answer = reply if isinstance(reply, tuple) else (200, _answer(reply))
+                status, answer = (
+                    reply if isinstance(reply, tuple) else (200, _answer(reply, *asked["questions"]))
+                )
                 payload = json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(payload)))
@@ -77,10 +84,10 @@ class StandIn:
         self._thread.join(timeout=5)
 
 
-def _answer(probability: float) -> dict[str, Any]:
+def _answer(probability: float, question: str) -> dict[str, Any]:
     return {
         "model": "jev-1.14.0",
-        "answers": {"condition": {"type": "noul", "noul": probability}},
+        "answers": {question: {"type": "noul", "noul": probability}},
         "usage": {"input_tokens": 100, "output_tokens": 10},
     }
 
@@ -218,6 +225,36 @@ def test_what_is_asked_and_what_is_recorded(server: StandIn, tmp_path: Path) -> 
     assert STATE_MARKER not in (tmp_path / "events.jsonl").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("repeats", [False, True])
+def test_a_failed_question_leaves_the_key_nowhere_and_the_state_only_in_the_servers_own_words(
+    server: StandIn,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    repeats: bool,
+) -> None:
+    monkeypatch.setenv("DECISION_TEST_KEY", KEY)
+    runtime = server.runtime
+    runtime["plugins"]["systemone"]["api_key_env"] = "DECISION_TEST_KEY"
+    said = f"no such model: Bearer {KEY}, {STATE_MARKER}" if repeats else "no such model"
+    server.replies = [(422, {"error": said})]
+    with caplog.at_level(logging.DEBUG):
+        result = _run(tmp_path, _gate(extra="on_error: continue"), runtime)
+    assert result.ok, result.error
+    assert server.keys == [f"Bearer {KEY}"]
+    assert "no such model" in result.state["prime"]["gate"]["meta"]["error"]
+    del result.state["prime"]["review"]
+    written = {
+        "state": json.dumps(result.state),
+        "events": (tmp_path / "events.jsonl").read_text(encoding="utf-8"),
+        "log": caplog.text,
+    }
+    for where, text in written.items():
+        assert "no such model" in text, where
+        assert KEY not in text, where
+        assert (STATE_MARKER in text) is repeats, where
+
+
 def test_a_later_step_can_read_the_probability(server: StandIn, tmp_path: Path) -> None:
     server.replies = [0.5]
     text = _gate("threshold: 0.7") + """
@@ -286,6 +323,52 @@ def test_a_loop_runs_again_while_the_model_says_so(
             "tokens_received_total": 30,
         }
         assert {key: fix["meta"][key] for key in recorded} == recorded
+
+
+STEERED = """
+effects:
+  - type: loop
+    name: fix
+    min_iterations: 1
+    max_iterations: 5
+    while: {condition}
+    body:
+      - {{type: yield, name: patch, template: "patch {{{{iter.index}}}}"}}
+      - {{type: yield, name: review, template: "add a test to {{{{prime.patch.value}}}}"}}
+{more}
+"""
+
+
+def test_it_steers_as_the_tool_and_an_expression_do(server: StandIn, tmp_path: Path) -> None:
+    """The two documents #1000 opens with, one of them the longer way round."""
+    model = 'model: jev-latest, state: {from: prime.review.value}'
+    question = "Does this review ask for a change?"
+    tool = STEERED.format(
+        condition='{mode: cel, expr: "state.prime.verdict.value.changes.noul >= 0.7"}',
+        more=f"""      - type: tool
+        name: verdict
+        provider: systemone
+        params: {{{model}, questions: {{changes: {{type: noul, instructions: "{question}"}}}}}}""",
+    )
+    condition = STEERED.format(
+        condition=f'{{mode: decision, {model}, question: "{question}", threshold: 0.7}}', more=""
+    )
+    seen = []
+    for text in (tool, condition):
+        server.replies, server.asked = [0.9, 0.7, 0.69], []
+        result = _run(tmp_path, text, server.runtime)
+        assert result.ok, result.error
+        fix = result.state["prime"]["fix"]
+        passes = [fix[f"iter_{n}"] for n in range(fix["value"]["iterations"])]
+        seen.append(
+            (
+                [(one["patch"]["value"], one["review"]["value"]) for one in passes],
+                [(asked["model"], asked["state"]) for asked in server.asked],
+                [list(asked["questions"].values()) for asked in server.asked],
+            )
+        )
+    assert seen[0] == seen[1]
+    assert len(seen[0][0]) == 3
 
 
 def test_criteria_and_templates_reach_the_model_as_written(
@@ -440,6 +523,10 @@ def _without(key: str) -> dict[str, Any]:
         ({**CONDITION, "criteria": {"yes": "It is"}}, "'criteria' says what a yes and a no mean"),
         ({**CONDITION, "criteria": {"true": ["It is"]}}, "'criteria' says what a yes and a no mean"),
         ({**CONDITION, "criteria": {"from": "input.x"}}, "'criteria' says what a yes and a no mean"),
+        *(
+            ({**CONDITION, "threshold": threshold}, "'threshold' is a number from 0 to 1.")
+            for threshold in (float("nan"), float("inf"), -0.1, 1.5, True, "0.7", "high", "", [0.9])
+        ),
         ({**CONDITION, "question": "Is {{it?"}, ".question: malformed Mustache template"),
         ({**CONDITION, "state": ["{{> part}}"]}, ".state[0]: malformed Mustache template"),
         ({**CONDITION, "state": {"a": {"from": "nowhere.x"}}}, ".state.a'"),

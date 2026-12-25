@@ -1957,6 +1957,15 @@ decision_doc(
     "{mode: decision, model: m, question: q, state: x, criteria: []}",
     loop=True,
 )
+for name, threshold in {
+    "at_its_ends": "1", "nan": ".nan", "inf": ".inf", "over_one": "1.01", "below_zero": "-1",
+    "text": "'0.7'", "boolean": "true", "list": "[0.9]",
+}.items():
+    decision_doc(
+        f"while_decision_threshold_{name}",
+        f"{{mode: decision, model: m, question: q, state: x, threshold: {threshold}}}",
+        loop=True,
+    )
 decision_doc("if_decision_blank_model", "{mode: decision, model: ' ', question: q, state: x}")
 decision_doc("if_decision_null_state", "{mode: decision, model: m, question: q, state: null}")
 decision_doc(

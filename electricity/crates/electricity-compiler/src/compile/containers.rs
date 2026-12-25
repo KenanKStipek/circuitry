@@ -722,15 +722,30 @@ fn compile_decision(
         .filter(|criteria| crate::state_ns::is_truthy(criteria))
         .map(|criteria| compile_criteria(criteria, &where_, effect_path, field))
         .transpose()?;
+    let threshold = match get("threshold").filter(|threshold| !threshold.is_none()) {
+        None => DEFAULT_THRESHOLD,
+        Some(threshold) => from_zero_to_one(threshold).ok_or_else(|| {
+            CompileError(format!("{where_}: 'threshold' is a number from 0 to 1."))
+        })?,
+    };
     Ok(DecisionDef {
         model: py_strip(model).to_string(),
         question,
         state,
         criteria,
-        threshold: get("threshold")
-            .filter(|threshold| !threshold.is_none())
-            .map_or(DEFAULT_THRESHOLD, py_float),
+        threshold,
     })
+}
+
+/// The schema asks for this too, but `.nan` passes its range, and a `use`
+/// with `validate: false` never meets it.
+fn from_zero_to_one(value: &Value) -> Option<f64> {
+    let number = match value {
+        Value::Int(number) => number.to_f64(),
+        Value::Float(number) => *number,
+        _ => return None,
+    };
+    (0.0..=1.0).contains(&number).then_some(number)
 }
 
 /// A `mode: decision` condition's `criteria`: `true` and `false`, each a

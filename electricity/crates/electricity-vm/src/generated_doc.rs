@@ -677,17 +677,14 @@ fn same_shape(a: &Value, b: &Value, sensitive: bool) -> bool {
     match (a.as_dict(), b.as_dict()) {
         (Some(_), None) | (None, Some(_)) => return false,
         (Some(a_dict), Some(b_dict)) => {
-            let a_keys: BTreeSet<&str> = a_dict.keys().filter_map(Value::as_str).collect();
-            let b_keys: BTreeSet<&str> = b_dict.keys().filter_map(Value::as_str).collect();
-            if a_dict.len() != a_keys.len() || b_dict.len() != b_keys.len() || a_keys != b_keys {
-                return false;
-            }
-            return a_dict.iter().all(|(key, a_value)| {
-                b_dict.get(key).is_some_and(|b_value| {
-                    let sensitive = key.as_str().is_some_and(|key| is_sensitive(key, b_value));
-                    same_shape(a_value, b_value, sensitive)
-                })
-            });
+            // Keys of any type: YAML reads an unquoted `true:` as a boolean.
+            return a_dict.len() == b_dict.len()
+                && a_dict.iter().all(|(key, a_value)| {
+                    b_dict.get(key).is_some_and(|b_value| {
+                        let sensitive = key.as_str().is_some_and(|key| is_sensitive(key, b_value));
+                        same_shape(a_value, b_value, sensitive)
+                    })
+                });
         }
         (None, None) => {}
     }
@@ -1215,6 +1212,26 @@ mod tests {
         // Written out, it is the author's own.
         let literal = condition("decision");
         assert!(!is_generated_inline(&literal, &parse(&literal)));
+    }
+
+    #[test]
+    fn a_literal_child_with_keys_that_are_not_text_is_the_authors_own() {
+        let criteria = |text: &str| {
+            format!(
+                "effects:\n  - {{type: if, name: gate, if: {{mode: decision, criteria: {text}}}, then: []}}\n"
+            )
+        };
+        let raw = criteria("{true: '{{input.a}}', false: b, 1.5: c}");
+        let rendered = |text: &str| parse(&criteria(text));
+        assert!(!is_generated_inline(
+            &raw,
+            &rendered("{true: a, false: b, 1.5: c}")
+        ));
+        assert!(is_generated_inline(
+            &raw,
+            &rendered("{true: a, false: b, 2.5: c}")
+        ));
+        assert!(is_generated_inline(&raw, &rendered("{true: a, false: b}")));
     }
 
     #[test]

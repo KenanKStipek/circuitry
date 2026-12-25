@@ -1,0 +1,24 @@
+prime.fix.iter_0.patch:
+- text: "handle hours"
+  tokens_sent: 40
+  tokens_received: 8
+prime.fix.iter_0.review:
+- text: "Add a test for 90m."
+  tokens_sent: 40
+  tokens_received: 8
+prime.fix.iter_1.patch:
+- text: "handle hours, with a test"
+  tokens_sent: 40
+  tokens_received: 8
+prime.fix.iter_1.review:
+- text: "Rename the helper."
+  tokens_sent: 40
+  tokens_received: 8
+prime.fix.iter_2.patch:
+- text: "handle hours, with a test, renamed"
+  tokens_sent: 40
+  tokens_received: 8
+prime.fix.iter_2.review:
+- text: "Looks good."
+  tokens_sent: 40
+  tokens_received: 8

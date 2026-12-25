@@ -203,7 +203,7 @@ the host settings, the limits, the checks on the answer and the error texts
 are this page's. The question's id in the request is `condition`. A condition
 asks once: it has no `retries`, and a failed call goes to its `on_error`. It
 waits as long as the run's model calls do (their adapter's `timeout_seconds`, or
-120 seconds), whatever `runtime.tools.timeout_seconds` says.
+120 seconds when it makes none), whatever `runtime.tools.timeout_seconds` says.
 
 What the node records is `meta.probability`, `meta.threshold`, `meta.model` and
 the tokens; the `decision` line of `--events` has the first two. It doesn't

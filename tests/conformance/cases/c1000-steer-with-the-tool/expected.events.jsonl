@@ -1,0 +1,27 @@
+{"v":1,"seq":0,"ts":"2026-12-25T03:59:56.177Z","ev":"run_start","run_id":"c13e855f-d32a-45ba-bdf9-a4b4cba348b8","orchestration":"orchestration.yml","label":"c1000-steer-with-the-tool","config":"materialized-config.json","engine":"cof 0.2.0","pid":71029}
+{"v":1,"seq":1,"ts":"2026-12-25T03:59:56.178Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-25T03:59:56.178Z","ev":"start","id":1,"path":"prime.fix"}
+{"v":1,"seq":3,"ts":"2026-12-25T03:59:56.179Z","ev":"start","id":2,"path":"prime.fix.iter_0.patch"}
+{"v":1,"seq":4,"ts":"2026-12-25T03:59:56.191Z","ev":"end","id":2,"path":"prime.fix.iter_0.patch","ok":true,"ms":12,"tokens_sent":40,"tokens_received":8}
+{"v":1,"seq":5,"ts":"2026-12-25T03:59:56.191Z","ev":"start","id":3,"path":"prime.fix.iter_0.review"}
+{"v":1,"seq":6,"ts":"2026-12-25T03:59:56.191Z","ev":"end","id":3,"path":"prime.fix.iter_0.review","ok":true,"ms":1,"tokens_sent":40,"tokens_received":8}
+{"v":1,"seq":7,"ts":"2026-12-25T03:59:56.192Z","ev":"start","id":4,"path":"prime.fix.iter_0.verdict"}
+{"v":1,"seq":8,"ts":"2026-12-25T03:59:56.198Z","ev":"end","id":4,"path":"prime.fix.iter_0.verdict","ok":true,"ms":7,"tokens_sent":193,"tokens_received":10}
+{"v":1,"seq":9,"ts":"2026-12-25T03:59:56.199Z","ev":"decision","path":"prime.fix","kind":"while","mode":"cel","continue":true,"iteration":1,"values":{"state.prime.verdict.value.changes.noul":0.93}}
+{"v":1,"seq":10,"ts":"2026-12-25T03:59:56.199Z","ev":"start","id":5,"path":"prime.fix.iter_1.patch"}
+{"v":1,"seq":11,"ts":"2026-12-25T03:59:56.202Z","ev":"end","id":5,"path":"prime.fix.iter_1.patch","ok":true,"ms":3,"tokens_sent":40,"tokens_received":8}
+{"v":1,"seq":12,"ts":"2026-12-25T03:59:56.202Z","ev":"start","id":6,"path":"prime.fix.iter_1.review"}
+{"v":1,"seq":13,"ts":"2026-12-25T03:59:56.202Z","ev":"end","id":6,"path":"prime.fix.iter_1.review","ok":true,"ms":0,"tokens_sent":40,"tokens_received":8}
+{"v":1,"seq":14,"ts":"2026-12-25T03:59:56.202Z","ev":"start","id":7,"path":"prime.fix.iter_1.verdict"}
+{"v":1,"seq":15,"ts":"2026-12-25T03:59:56.211Z","ev":"end","id":7,"path":"prime.fix.iter_1.verdict","ok":true,"ms":9,"tokens_sent":170,"tokens_received":10}
+{"v":1,"seq":16,"ts":"2026-12-25T03:59:56.211Z","ev":"decision","path":"prime.fix","kind":"while","mode":"cel","continue":true,"iteration":2,"values":{"state.prime.verdict.value.changes.noul":0.7}}
+{"v":1,"seq":17,"ts":"2026-12-25T03:59:56.212Z","ev":"start","id":8,"path":"prime.fix.iter_2.patch"}
+{"v":1,"seq":18,"ts":"2026-12-25T03:59:56.213Z","ev":"end","id":8,"path":"prime.fix.iter_2.patch","ok":true,"ms":2,"tokens_sent":40,"tokens_received":8}
+{"v":1,"seq":19,"ts":"2026-12-25T03:59:56.213Z","ev":"start","id":9,"path":"prime.fix.iter_2.review"}
+{"v":1,"seq":20,"ts":"2026-12-25T03:59:56.215Z","ev":"end","id":9,"path":"prime.fix.iter_2.review","ok":true,"ms":2,"tokens_sent":40,"tokens_received":8}
+{"v":1,"seq":21,"ts":"2026-12-25T03:59:56.215Z","ev":"start","id":10,"path":"prime.fix.iter_2.verdict"}
+{"v":1,"seq":22,"ts":"2026-12-25T03:59:56.217Z","ev":"end","id":10,"path":"prime.fix.iter_2.verdict","ok":true,"ms":2,"tokens_sent":104,"tokens_received":10}
+{"v":1,"seq":23,"ts":"2026-12-25T03:59:56.218Z","ev":"decision","path":"prime.fix","kind":"while","mode":"cel","continue":false,"iteration":3,"values":{"state.prime.verdict.value.changes.noul":0.04}}
+{"v":1,"seq":24,"ts":"2026-12-25T03:59:56.218Z","ev":"end","id":1,"path":"prime.fix","ok":true,"ms":40}
+{"v":1,"seq":25,"ts":"2026-12-25T03:59:56.218Z","ev":"end","id":0,"path":"prime","ok":true,"ms":40}
+{"v":1,"seq":26,"ts":"2026-12-25T03:59:56.218Z","ev":"run_end","ok":true}

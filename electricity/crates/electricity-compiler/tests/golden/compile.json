@@ -9691,6 +9691,289 @@
     }
   },
   {
+    "name": "while_decision_threshold_at_its_ends",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: 1}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": true,
+      "errors": [],
+      "warnings": []
+    },
+    "run_error": null,
+    "definition": {
+      "name": "prime",
+      "effects": [
+        {
+          "name": "fix",
+          "body": [
+            {
+              "name": "step",
+              "template": "x",
+              "inputs": null,
+              "on_error": "fail",
+              "description": null,
+              "enabled": true,
+              "label": null
+            }
+          ],
+          "while_def": {
+            "mode": "decision",
+            "template": null,
+            "expr": null,
+            "decision": {
+              "model": "m",
+              "question": "q",
+              "state": "x",
+              "criteria": null,
+              "threshold": 1.0
+            },
+            "strict": false
+          },
+          "each_def": null,
+          "max_iterations": null,
+          "min_iterations": 0,
+          "on_error": "fail",
+          "collect": null,
+          "flow": "chain",
+          "max_concurrency": null,
+          "enabled": true,
+          "labels": null,
+          "label": null
+        }
+      ],
+      "flow": "chain",
+      "finally_effects": [],
+      "max_concurrency": null,
+      "stop_on_error": false,
+      "on_error": "fail",
+      "resume": "continue",
+      "labels": null,
+      "enabled": true,
+      "prompts": {},
+      "effect_names": [
+        "fix",
+        "step"
+      ],
+      "label": null
+    },
+    "definition_error": null,
+    "digest": "2124cd8ff58b10faabe922d4d5c1d8c49e54dcb9d11212c1db206c1d7130d1d4",
+    "comparison": {
+      "validate_errors": [],
+      "run_error": null
+    }
+  },
+  {
+    "name": "while_decision_threshold_nan",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: .nan}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1."
+      ],
+      "warnings": []
+    },
+    "run_error": "Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "3a60804252f887a114be9d1a84c3da5ec84beead76de46b7fecb1d012b87ff37",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_inf",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: .inf}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.threshold: inf is greater than the maximum of 1"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.threshold: inf is greater than the maximum of 1",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "7bb59c477a87bfd88ca045e4974f16114f99e9c8ad9b6f221ce863d2c9ffbffd",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_over_one",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: 1.01}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.threshold: 1.01 is greater than the maximum of 1"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.threshold: 1.01 is greater than the maximum of 1",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "c9faf6a2bf45c026801b10b2292cedfe6a2cc594d2850014ffad0e781b32cb74",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_below_zero",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: -1}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.threshold: -1 is less than the minimum of 0"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.threshold: -1 is less than the minimum of 0",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "cd035bc20405d645bb62418d690cf6e56388af283e98ce0dab624e2dc1097755",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_text",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: '0.7'}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.threshold: '0.7' is not of type 'number'"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.threshold: '0.7' is not of type 'number'",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "1922312497e48c3346c8f60d71b92efcefd7020a8204938b6a28e07754caa9c3",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_boolean",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: true}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.threshold: True is not of type 'number'"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.threshold: True is not of type 'number'",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "77dc9542fd3361cd2123bac34bcfc59b3bb20a5db7b5525ccfd958c8d254f217",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_list",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: [0.9]}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.threshold: value is not of type 'number'"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.threshold: value is not of type 'number'",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "912a8c09cd16aad1cd3fcbfa14d30d938f613897cbb80c28293c336435ff96c6",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
     "name": "if_decision_blank_model",
     "files": {
       "doc.yml": "effects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: ' ', question: q, state: x}\n    then: []\n"

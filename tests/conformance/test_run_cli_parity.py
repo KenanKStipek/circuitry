@@ -32,6 +32,7 @@ from typing import Any
 import pytest
 
 from . import harness
+from .mock_http import MockHttpServer
 
 #: A trivial, adapter-free document both engines already run identically.
 ORCHESTRATION = (
@@ -1738,3 +1739,133 @@ def test_last_refuses_a_stashed_setting_electricity_cannot_replay(
     assert result.stdout.startswith("Error: the last run used ")
     assert expected_setting in result.stdout, result.stdout
     assert not (case_dir / "out.json").exists()
+
+
+# --- issue #1000: a `mode: decision` condition, over runs and consent ---
+
+DECISION_CONDITION = "{mode: decision, model: jev-latest, question: 'Is it?', state: x}"
+
+#: An `if` whose branch can't finish until `input.text` is JSON, then a loop.
+RESUMED_DECISIONS_ORCHESTRATION = f"""\
+name: resumed-decisions
+interface: {{inputs: {{text: {{type: string}}}}}}
+effects:
+  - type: if
+    name: gate
+    if: {DECISION_CONDITION}
+    then:
+      - {{type: yield, name: kept, template: "{{{{input.text}}}}"}}
+      - {{type: tool, name: parse, provider: json, params: {{mode: parse, input: "{{{{{{input.text}}}}}}"}}}}
+  - type: loop
+    name: fix
+    max_iterations: 5
+    while: {{mode: decision, model: jev-latest, question: "Again?", state: "{{{{iter.count}}}} done", threshold: 0.7}}
+    body: [{{type: yield, name: step, template: "pass {{{{iter.index}}}}"}}]
+"""
+
+
+def _decision_server(tmp_path: Path, *answers: float | None) -> MockHttpServer:
+    """Gives each question the next of *answers*: a probability, or a 500 for `None`."""
+    fixture = [
+        {
+            "request": {"method": "POST", "path": "/v1/systemone"},
+            "response": {
+                "status": 500 if answer is None else 200,
+                "headers": {"Content-Type": "application/json"},
+                "body": json.dumps(
+                    {
+                        "model": "jev-1",
+                        "answers": {"condition": {"type": "noul", "noul": answer}},
+                        "usage": {"input_tokens": 3, "output_tokens": 1},
+                    }
+                ),
+            },
+        }
+        for answer in answers
+    ]
+    path = tmp_path / "mock-http.yaml"
+    path.write_text(json.dumps(fixture), encoding="utf-8")
+    return MockHttpServer(path)
+
+
+def _decision_config(server: MockHttpServer) -> str:
+    url = f"http://127.0.0.1:{server.port}"
+    return json.dumps({"runtime": {"plugins": {"systemone": {"base_url": url}}}})
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_resumed_run_asks_a_decision_model_again_only_where_it_had_not_finished(
+    tmp_path: Path, electricity_binary: Path, engine: str,
+) -> None:
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    case_dir = tmp_path / "case"
+    _write_case(case_dir, RESUMED_DECISIONS_ORCHESTRATION)
+
+    def run(server: MockHttpServer, text: str, out: str, *resumed: str) -> tuple[int, dict]:
+        result = _run(
+            engine, electricity_binary, case_dir, home_dir,
+            ["orchestration.yml", "--config", "config.json", "-e", f"text={text}", "--out", out, *resumed],
+        )
+        asked = [json.loads(request.to_json()["body"])["state"] for request in server.requests]
+        state = json.loads((case_dir / out).read_text(encoding="utf-8"))
+        return result.returncode, {"asked": asked, **state["prime"]}
+
+    with _decision_server(tmp_path, 0.9, 0.9, 0.9, None, 0.8, 0.2) as server:
+        (case_dir / "config.json").write_text(_decision_config(server), encoding="utf-8")
+        code, prime = run(server, "not JSON", "1.json")
+        assert (code, prime["asked"]) == (1, ["x"])
+
+        # The branch didn't finish, so its condition is asked again; it picks
+        # the same branch, which goes on where it stopped.
+        resume = ("--resume", "last", "--force", "--state")
+        code, prime = run(server, '"JSON"', "2.json", *resume, "1.json")
+        assert (code, prime["asked"]) == (1, ["x", "x", "0 done", "1 done"])
+        assert prime["gate"]["kept"]["value"] == "not JSON"
+        assert prime["gate"]["parse"]["value"] == "JSON"
+        assert "systemone HTTP 500" in prime["fix"]["meta"]["error"]
+
+        # A finished `if` isn't asked about again, nor is a finished pass.
+        code, prime = run(server, '"JSON"', "3.json", *resume, "2.json")
+        assert (code, prime["asked"][4:]) == (0, ["1 done", "2 done"])
+        assert prime["fix"]["value"]["iterations"] == 2
+        assert prime["fix"]["meta"]["probability"] == 0.2
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize(
+    "effect",
+    [
+        f"{{type: if, name: gate, if: {DECISION_CONDITION}, then: [{{type: yield, name: step, template: x}}]}}",
+        f"{{type: loop, name: gate, max_iterations: 1, while: {DECISION_CONDITION}, body: [{{type: yield, name: step, template: x}}]}}",
+        "{type: tool, name: gate, provider: systemone, params: {model: jev-latest, state: x, questions: {condition: {type: noul, instructions: 'Is it?'}}}}",
+    ],
+    ids=["if", "while", "tool"],
+)
+def test_a_library_document_needs_the_same_consent_for_a_decision_condition_as_for_its_tool(
+    tmp_path: Path, electricity_binary: Path, engine: str, effect: str,
+) -> None:
+    home_dir = tmp_path / "home"
+    library_dir = home_dir / ".cache" / "circuitry" / "library" / "src"
+    library_dir.mkdir(parents=True)
+    doc = library_dir / "doc.yml"
+    doc.write_text(f"effects:\n  - {effect}\n", encoding="utf-8")
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+
+    with _decision_server(tmp_path, 0.9) as server:
+        (case_dir / "config.json").write_text(_decision_config(server), encoding="utf-8")
+        args = [str(doc), "--config", "config.json"]
+        refused = _run(engine, electricity_binary, case_dir, home_dir, args)
+        assert refused.returncode == 1, refused.stderr
+        assert json.loads(refused.stdout)["error"] == (
+            f"'{doc}' needs capabilities nobody has consented to: network. Run "
+            f"`cof trust {doc}` to review and approve it, or pass "
+            "`--allow-capabilities network` for a scripted/CI run."
+        )
+        assert server.requests == []
+
+        args += ["--allow-capabilities", "network"]
+        allowed = _run(engine, electricity_binary, case_dir, home_dir, args)
+        assert allowed.returncode == 0, allowed.stdout + allowed.stderr
+        assert len(server.requests) == 1

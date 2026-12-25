@@ -221,6 +221,15 @@ mod tests {
     struct FakeSystemOne {
         calls: Calls,
         ok: bool,
+        /// Cancels the run once it is asked, and then never answers.
+        cancels: Option<CancellationToken>,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Cancelled {
+        Never,
+        BeforeItAsks,
+        WhileItAsks,
     }
 
     #[async_trait(?Send)]
@@ -235,6 +244,10 @@ mod tests {
             call: &ToolCall<'_>,
         ) -> Result<ToolResult, ToolError> {
             self.calls.borrow_mut().push((params, call.timeout_seconds));
+            if let Some(token) = &self.cancels {
+                token.request(2);
+                std::future::pending::<()>().await;
+            }
             let mut result = ToolResult::new(
                 json(r#"{"condition": {"type": "noul", "noul": 0.7}}"#),
                 json(r#"{"model": "jev-1.14.0"}"#),
@@ -289,12 +302,14 @@ mod tests {
         calls: Vec<(Value, u32)>,
     }
 
-    async fn ask(runtime_config: Value, frame: &Frame, ok: bool, cancelled: bool) -> Asked {
+    async fn ask(runtime_config: Value, frame: &Frame, ok: bool, cancelled: Cancelled) -> Asked {
         let calls = Calls::default();
+        let token = CancellationToken::new();
         let mut registry = ToolRegistry::new();
         registry.register(Box::new(FakeSystemOne {
             calls: calls.clone(),
             ok,
+            cancels: (cancelled == Cancelled::WhileItAsks).then(|| token.clone()),
         }));
         let limiter = Limiter::new();
         let complexity = ComplexitySettings::default();
@@ -321,8 +336,7 @@ mod tests {
             effect_names: &effect_names,
             supported: electricity_bytecode::Supported::m0(&[]),
         };
-        let token = CancellationToken::new();
-        if cancelled {
+        if cancelled == Cancelled::BeforeItAsks {
             token.request(2);
         }
         let answer = ask_decision(
@@ -360,7 +374,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_asks_one_unescaped_noul_question_with_the_conditions_own_timeout() {
-        let asked = ask(Value::None, &Frame::root(), true, false).await;
+        let asked = ask(Value::None, &Frame::root(), true, Cancelled::Never).await;
         let expected = json(
             r#"{"model": "jev-latest", "state": {"typed": [1, 2.5], "text": "a < b"},
                 "questions": {"condition": {"type": "noul", "instructions": "Is a < b it?",
@@ -382,7 +396,7 @@ mod tests {
     async fn a_tool_allowlist_without_systemone_refuses_the_question() {
         let config = json(r#"{"_allowlists": {"tools": ["json"]}}"#);
         assert_eq!(
-            refusal(ask(config, &Frame::root(), true, false).await),
+            refusal(ask(config, &Frame::root(), true, Cancelled::Never).await),
             (
                 PyExc::AllowlistError,
                 "tool 'systemone' not in enabled_tools allowlist (enabled: ['json'])".to_string()
@@ -394,7 +408,7 @@ mod tests {
     async fn a_capability_ceiling_without_network_refuses_the_question() {
         let config = json(r#"{"_capability_ceiling": ["shell"]}"#);
         assert_eq!(
-            refusal(ask(config, &Frame::root(), true, false).await),
+            refusal(ask(config, &Frame::root(), true, Cancelled::Never).await),
             (
                 PyExc::CapabilityConsentError,
                 "tool 'systemone' needs network, beyond this document's consented \
@@ -406,20 +420,33 @@ mod tests {
 
     #[tokio::test]
     async fn a_generated_document_asks_only_when_it_may_use_systemone() {
-        let (py_class, message) =
-            refusal(ask(Value::None, &generated_frame(&["json"]), true, false).await);
+        let (py_class, message) = refusal(
+            ask(
+                Value::None,
+                &generated_frame(&["json"]),
+                true,
+                Cancelled::Never,
+            )
+            .await,
+        );
         assert_eq!(py_class, PyExc::ValueError);
         assert!(
             message.contains("generated effect 'gate' uses tool provider 'systemone'"),
             "{message}"
         );
-        let allowed = ask(Value::None, &generated_frame(&["systemone"]), true, false).await;
+        let allowed = ask(
+            Value::None,
+            &generated_frame(&["systemone"]),
+            true,
+            Cancelled::Never,
+        )
+        .await;
         assert!(allowed.answer.unwrap().is_ok());
     }
 
     #[tokio::test]
     async fn a_failed_result_without_a_text_says_there_was_no_answer() {
-        let err = ask(Value::None, &Frame::root(), false, false)
+        let err = ask(Value::None, &Frame::root(), false, Cancelled::Never)
             .await
             .answer
             .unwrap()
@@ -430,8 +457,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_cancelled_run_asks_nothing() {
-        let asked = ask(Value::None, &Frame::root(), true, true).await;
+        let asked = ask(Value::None, &Frame::root(), true, Cancelled::BeforeItAsks).await;
         assert!(asked.calls.is_empty());
+        assert!(matches!(asked.answer, Err(VmError::Cancelled)));
+    }
+
+    #[tokio::test]
+    async fn a_run_cancelled_while_it_asks_does_not_wait_for_the_answer() {
+        let frame = Frame::root();
+        let asking = ask(Value::None, &frame, true, Cancelled::WhileItAsks);
+        let asked = tokio::time::timeout(std::time::Duration::from_secs(10), asking)
+            .await
+            .expect("it waited for the answer");
+        assert_eq!(asked.calls.len(), 1);
         assert!(matches!(asked.answer, Err(VmError::Cancelled)));
     }
 }

@@ -1189,12 +1189,22 @@ def _compile_decision(
         )
     _check_templates(criteria, effect_path=effect_path, field=f"{field}.criteria")
     threshold = raw.get("threshold")
+    if threshold is None:
+        threshold = DEFAULT_THRESHOLD
+    elif (
+        isinstance(threshold, bool)
+        or not isinstance(threshold, (int, float))
+        or not 0 <= threshold <= 1
+    ):
+        # The schema says so too, but `.nan` passes its range, and a `use`
+        # with `validate: false` never meets it.
+        raise ValueError(f"{where}: 'threshold' is a number from 0 to 1.")
     return DecisionDef(
         model=raw["model"].strip(),
         question=raw["question"],
         state=raw["state"],
         criteria=criteria,
-        threshold=DEFAULT_THRESHOLD if threshold is None else float(threshold),
+        threshold=float(threshold),
     )
 
 
