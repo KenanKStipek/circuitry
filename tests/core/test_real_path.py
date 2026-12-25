@@ -8,7 +8,13 @@ from pathlib import Path
 import pytest
 from link_support import forbid_reading
 
-from circuitry.core.prompt_files import NotFollowed, followed, leads_into, real_path
+from circuitry.core.prompt_files import (
+    NotFollowed,
+    followed,
+    in_its_folder,
+    leads_into,
+    real_path,
+)
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Windows follows links itself")
 
@@ -76,3 +82,25 @@ def test_it_follows_forty_links(folder: Path) -> None:
     assert leads_into(folder / "l40", folder)
     with pytest.raises(NotFollowed):
         real_path(folder / "l41")
+
+
+def test_a_path_that_comes_back_through_another_folder_does_not_lead_into_its_own(folder: Path) -> None:
+    """The system follows it only where that other one is there."""
+    (folder / "a" / "b").mkdir(parents=True)
+    (folder / "back").symlink_to("../other/../folder/a")
+    (folder / "straight").symlink_to("../folder/a")
+    for path in ("a/b/x", "a/../a/b", "../folder/a", "a/b/../../../folder", "straight/b", "none/../a"):
+        assert leads_into(folder / path, folder), path
+    for path in ("../other/../folder/a", "back", "back/b", "a/../../other/x/../../folder/a"):
+        assert real_path(folder / path).is_relative_to(folder), path
+        assert not leads_into(folder / path, folder), path
+    several = (folder, folder.parent / "other")
+    assert real_path(folder / "back" / "b", only_in=several) == folder / "a" / "b"
+
+
+def test_the_folder_of_an_entry_is_followed_but_not_the_entry(folder: Path) -> None:
+    (folder / "sub").symlink_to("a/b")
+    for path in ("link", "sub/x.yml", "../other/../folder/link"):
+        name = Path(path).name
+        parent = folder / "a" / "b" if path.startswith("sub") else folder
+        assert in_its_folder(folder / path) == parent / name, path

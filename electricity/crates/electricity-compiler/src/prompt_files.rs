@@ -661,6 +661,21 @@ const MAX_LINKS: usize = 40;
 /// followed, whether there is anything or not -- `fs::canonicalize` needs all of
 /// it to exist. To check where a file is, and then to open that.
 pub fn real_path(path: &Path) -> Result<PathBuf, NotFollowed> {
+    follow(path, None)
+}
+
+/// `core/prompt_files.py::leads_into`: whether *path*, followed to its end, is
+/// in the folder *root*, which is already resolved, and doesn't get there
+/// through another one.
+pub fn leads_into(path: &Path, root: &Path) -> bool {
+    follow(path, Some(root)).is_ok_and(|real| path_is_inside(&real, root))
+}
+
+/// [`real_path`]. *only_in*: the folder that a path somebody else wrote may
+/// lead into. It stops at a `..` out of any other, unless that is above it:
+/// `../there/../lib/x.yml` is a file only where `there` is a folder, so what is
+/// found by it would tell.
+fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowed> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -677,8 +692,17 @@ pub fn real_path(path: &Path) -> Result<PathBuf, NotFollowed> {
     let mut resolved = PathBuf::from("/");
     let mut links = 0;
 
+    let is_around =
+        |folder: &Path, root: &Path| path_is_inside(folder, root) || path_is_inside(root, folder);
+
     while let Some(part) = queue.pop_front() {
         if part == ".." {
+            if only_in.is_some_and(|root| !is_around(&resolved, root)) {
+                return Err(NotFollowed {
+                    so_far: resolved.join(part).join(queue.iter().collect::<PathBuf>()),
+                    why: io::Error::other("it leads through another folder"),
+                });
+            }
             resolved.pop();
             continue;
         }
@@ -715,8 +739,8 @@ pub fn followed(path: &Path) -> PathBuf {
 }
 
 /// [`real_path`] of *path*, which has to be inside *root*. One that has left it
-/// on the way comes back as it is then, so that it gets the same answer whether
-/// what is there is a link or not.
+/// when a link can't be followed comes back as it is then, so that a path to a
+/// file of the user's gets the same answer whether that is a link or not.
 fn followed_in(root: Option<&Path>, path: &Path) -> Result<PathBuf, NotFollowed> {
     real_path(path).or_else(|stopped| match root {
         Some(root) if !path_is_inside(&stopped.so_far, root) => Ok(stopped.so_far),
@@ -1150,6 +1174,24 @@ mod tests {
         assert_eq!(followed_in(Some(&inside), &first).unwrap(), outside);
         assert!(followed_in(None, &first).is_err());
         assert!(followed_in(Some(&dir), &first).is_err());
+    }
+
+    /// Through another folder, the system follows a path only where that one
+    /// is there: such a path doesn't lead into its own.
+    #[cfg(unix)]
+    #[test]
+    fn leads_into_goes_through_no_other_folder() {
+        let dir = temp_dir("leads-into");
+        let own = dir.join("own");
+        fs::create_dir(&own).unwrap();
+        std::os::unix::fs::symlink("../other/../own/a", own.join("back")).unwrap();
+        for path in ["a", "a/../b", "../own/a", "a/b/../../../own"] {
+            assert!(leads_into(&own.join(path), &own), "{path}");
+        }
+        for path in ["../other/../own/a", "back", "../../a"] {
+            assert!(!leads_into(&own.join(path), &own), "{path}");
+        }
+        assert_eq!(real_path(&own.join("back")).unwrap(), own.join("a"));
     }
 
     /// macOS opens what is behind a link that it lets nobody read.

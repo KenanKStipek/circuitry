@@ -516,16 +516,22 @@ class LibraryRegistry:
     def leads_out(self, path: Path) -> bool:
         """Whether what a source has at *path* is a link to a file that is in
         none of the libraries. (What a remote source fetched has no links.)"""
-        from ..core.prompt_files import NotFollowed, path_is_inside, real_path
+        from ..core.prompt_files import (
+            NotFollowed,
+            in_its_folder,
+            path_is_inside,
+            real_path,
+        )
         from .document_consent import is_bundled
 
+        folders = [getattr(source, "root", None) for source in self.sources]
+        roots = [Path(folder).resolve() for folder in folders if folder is not None]
         try:
-            file = real_path(path)
+            file = real_path(in_its_folder(path), only_in=roots)
         except NotFollowed:
             return True
-        roots = [getattr(source, "root", None) for source in self.sources]
         return not (
-            any(root is not None and path_is_inside(file, Path(root).resolve()) for root in roots)
+            any(path_is_inside(file, root) for root in roots)
             or is_bundled(file)
             or self.is_cache_path(file)
         )
@@ -535,10 +541,10 @@ class LibraryRegistry:
         and may not read the user's files. A link to one of those isn't there,
         whether it leads anywhere or not: or the document could tell which
         files the user has, by the entry that it gets."""
-        from ..core.prompt_files import leads_into
+        from ..core.prompt_files import in_its_folder, leads_into
 
         def hides(path: Path) -> bool:
-            return self.leads_out(path) and not leads_into(path, came_in)
+            return self.leads_out(path) and not leads_into(in_its_folder(path), came_in)
 
         return LibraryRegistry(
             [

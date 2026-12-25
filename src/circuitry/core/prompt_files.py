@@ -36,7 +36,7 @@ import hashlib
 import os
 import re
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -119,10 +119,15 @@ class NotFollowed(RuntimeError):
 _MAX_LINKS = 40
 
 
-def real_path(path: str | os.PathLike[str]) -> Path:
+def real_path(path: str | os.PathLike[str], *, only_in: Collection[Path] = ()) -> Path:
     """Where *path* leads, with every link in it followed, whether there is
     anything or not. To check where a file is, and then to open that. Raises
     :class:`NotFollowed` where a link can't be.
+
+    *only_in*: the folders that a path somebody else wrote may lead into. It
+    stops at a ``..`` out of any other, unless that is above one of them:
+    ``../there/../lib/x.yml`` is a file only where ``there`` is a folder, so
+    what is found by it would tell.
 
     ``Path.resolve`` won't do for it. Where links go in a circle, Python before
     3.13 returns what it hasn't followed: ``circle/../link`` comes out as
@@ -138,6 +143,8 @@ def real_path(path: str | os.PathLike[str]) -> Path:
     while names:
         name = names.popleft()
         if name == "..":
+            if only_in and not any(_is_around(Path(real), root) for root in only_in):
+                raise NotFollowed(Path(real, name, *names), "it leads through another folder")
             real = os.path.dirname(real)
             continue
         here = os.path.join(real, name)
@@ -167,11 +174,21 @@ def followed(path: str | os.PathLike[str]) -> Path:
 
 def leads_into(path: str | os.PathLike[str], root: Path) -> bool:
     """Whether *path*, followed to its end, is in the folder *root*, which is
-    already resolved."""
+    already resolved, and doesn't get there through another one."""
     try:
-        return path_is_inside(real_path(path), root)
+        return path_is_inside(real_path(path, only_in=(root,)), root)
     except NotFollowed:
         return False
+
+
+def in_its_folder(entry: Path) -> Path:
+    """*entry* with the folder it is in followed, but not itself: how the user
+    wrote that folder in their settings is no concern of the library's."""
+    return followed(entry.parent) / entry.name
+
+
+def _is_around(folder: Path, root: Path) -> bool:
+    return path_is_inside(folder, root) or path_is_inside(root, folder)
 
 
 def _names_in(path: str | os.PathLike[str]) -> list[str]:
@@ -251,8 +268,9 @@ def resolve_prompt_file_path(
 
 def _followed_in(root: Path | None, path: str | os.PathLike[str]) -> Path:
     """:func:`real_path` of *path*, which has to be inside *root*. One that has
-    left it on the way comes back as it is then, so that it gets the same answer
-    whether what is there is a link or not."""
+    left it when a link can't be followed comes back as it is then, so that a
+    path to a file of the user's gets the same answer whether that is a link or
+    not."""
     try:
         return real_path(path)
     except NotFollowed as exc:

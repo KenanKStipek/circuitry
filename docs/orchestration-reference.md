@@ -1123,8 +1123,8 @@ Some things need consent that are no tool effect:
 - **A `model:` that is a server's address** (litellm takes
   `oobabooga/https://…`) needs `network` and `env`: that server is sent the
   prompt, and your API key for the service too by some versions of litellm.
-- **A `use: path:` to a file outside the folder the document came in** needs
-  `fs-read`. That folder is the tree a remote source fetched, or a
+- **A `use: path:` to a file outside the folder the document came in**, or back
+  into it by way of another one, needs `fs-read`. That folder is the tree a remote source fetched, or a
   `cof run-library` asset's own directory. An entry of a `folder` source is on
   your disk already: it may name any file in that source's folder, or in the
   project around it. A library document's own folder is also where it is looked

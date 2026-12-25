@@ -45,6 +45,7 @@
 //! never a hard error.
 
 use crate::library;
+use crate::prompt_files::leads_into;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::HashSet;
@@ -224,7 +225,7 @@ pub(crate) fn resolve_reference(
 /// (*came_in*), seen from the document's own *dir*.
 pub fn own_file(value: &str, dir: Option<&Path>, came_in: Option<&Path>) -> Option<PathBuf> {
     let own = dir?.join(python_path(value));
-    let is_own = own.is_file() && own.canonicalize().ok()?.starts_with(came_in?);
+    let is_own = own.is_file() && leads_into(&own, came_in?);
     is_own.then_some(own)
 }
 
@@ -244,6 +245,8 @@ pub(crate) struct Followed {
     /// Whether it is a library's document that the user's own one names,
     /// rather than a file that the document naming it brings along.
     pub(crate) is_entry: bool,
+    /// Whether a library's document gets at one of the user's files by it.
+    pub(crate) outside: bool,
 }
 
 /// `core/cycle_check.py::follow_use`: [`resolve_reference`], and what kind of
@@ -256,6 +259,7 @@ pub(crate) fn follow_use(
     runtime: Option<&Value>,
 ) -> Option<Followed> {
     let file = resolve_reference(value, folder, came_in)?;
+    let outside = came_in.is_some_and(|root| !leads_into(&file.named, root));
     let is_entry = came_in.is_none() && library::is_cached(&file.path, runtime);
     let came_in = match is_entry {
         true => Some(library::library_root(&file.path, runtime)),
@@ -265,6 +269,7 @@ pub(crate) fn follow_use(
         file,
         came_in,
         is_entry,
+        outside,
     })
 }
 
@@ -318,6 +323,8 @@ pub struct Child {
     pub came_in: Option<PathBuf>,
     /// Whether it is a library's document that the user's own one names.
     pub is_entry: bool,
+    /// See [`Followed`].
+    pub outside: bool,
 }
 
 /// `(label, child document)` for every literal `path:`/`orchestration:`
@@ -426,6 +433,7 @@ impl Walk<'_> {
                 named: Some(found.file.named),
                 came_in: came_in.clone(),
                 is_entry: found.is_entry,
+                outside: found.outside,
             });
             if self.into_entries || !found.is_entry {
                 self.visit(&child, folder.as_deref(), came_in.as_deref(), seen, out);
@@ -453,6 +461,7 @@ impl Walk<'_> {
                 named: None,
                 came_in: came_in.map(Path::to_path_buf),
                 is_entry: false,
+                outside: false,
             });
             // An inline child has no directory of its own -- a nested
             // path reference inside one resolves against the enclosing

@@ -558,7 +558,9 @@ such a file.) It runs where everything the document may do was given to this one
 run (`--allow-capabilities`). A file is looked for in the document's own folder
 first, so that one of the same name where the user happens to be is never taken
 for it, and what isn't there gets one answer, whether the user has such a file
-or not. An error that the document can read (`meta.error`) names none of the
+or not. A path that comes back to that folder by way of another one
+(`../notes/../<its folder>/x.yml`) doesn't lead to a file of its own: the system
+follows it only where `notes` is there. An error that the document can read (`meta.error`) names none of the
 user's libraries or MCP servers, and leaves out where their model provider or
 another server from their settings is, and what a server's answer repeats of
 that: the address can hold a key (`capability_gate.as_the_document_reads_it`;

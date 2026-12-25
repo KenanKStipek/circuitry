@@ -471,6 +471,30 @@ def test_links_that_cannot_be_followed_do_not_open_the_users_files(
     assert _refused(run_entry("sibling"), "fs-read")
 
 
+def test_a_link_in_a_library_tells_no_folder(cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One that comes back to the library through a folder of the user's leads
+    somewhere only where that folder is there."""
+    shelf = tmp_path / "shelf"
+    _write(shelf / "child.yml", {"type": "yield", "name": "y", "template": "x"})
+    for name in ("there", "nowhere"):
+        (shelf / f"by_{name}.yml").symlink_to(f"../{name}/../shelf/child.yml")
+    (shelf / "straight.yml").symlink_to("../shelf/child.yml")
+    (tmp_path / "there").mkdir()
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+    asks = _asks(cache, "ref")
+    # However the user wrote where their library is.
+    for folder in (shelf, Path("../shelf"), tmp_path / "work" / ".." / "shelf"):
+        config = _shelf(folder)
+        said = {_told(asks, f"mine:by_{name}", config) for name in ("there", "nowhere")}
+        assert len(said) == 1 and "did not resolve in any configured library source" in said.pop()
+        for name in ("child", "straight"):
+            assert _told(asks, f"mine:{name}", config) == "it ran"
+        # The user's own document may use it all the same.
+        mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "u", "ref": "mine:by_there"})
+        assert _run(mine, config=config).ok
+
+
 @pytest.mark.parametrize("field", ["path", "orchestration", "ref"])
 def test_a_folder_that_is_closed_to_the_user_gets_the_same_answer(
     cache: Path, tmp_path: Path, field: str

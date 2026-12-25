@@ -26,8 +26,9 @@ from .base import ToolResult
 def _safe_member_path(name: str, dest: Path) -> Path:
     if name.startswith("/") or ".." in Path(name).parts:
         raise ValueError(f"zip: refusing unsafe member path {name!r}")
+    dest = followed(dest)
     target = dest / name
-    if not leads_into(target, followed(dest)):
+    if not leads_into(target, dest):
         raise ValueError(f"zip: refusing escape for {name!r}")
     return target
 

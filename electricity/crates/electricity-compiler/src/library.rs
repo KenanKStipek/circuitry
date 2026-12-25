@@ -304,7 +304,7 @@ fn gate(
         if let (Some(file), None) = (&child.path, &entry) {
             entry = names_a_library_entry(&child.document, file.parent(), Some(&came_in));
         }
-        if child.path.is_some_and(|file| !file.starts_with(&came_in)) {
+        if child.outside {
             required.insert(electricity_config::FS_READ.to_string());
         }
     }

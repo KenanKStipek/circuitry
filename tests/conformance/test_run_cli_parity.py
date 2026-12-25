@@ -2806,6 +2806,51 @@ def test_a_link_that_cannot_be_read_does_not_lead_a_library_document_out(
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_cannot_tell_which_folders_there_are(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """By a path that leaves its own folder and comes back through one of the
+    user's, which the system follows only where that one is there."""
+    folder = "home/.cache/circuitry/library/hub/abc"
+    (tmp_path / folder / "sub").mkdir(parents=True)
+    for file in ("child.yml", "sub/child.yml"):
+        child = '{effects: [{type: yield, name: y, template: "it ran"}]}'
+        (tmp_path / folder / file).write_text(child, encoding="utf-8")
+    (tmp_path / "home" / "there").mkdir()
+    interface = {"inputs": {"at": {"type": "string"}}}
+
+    def told(field: str, at: str, *allow: str) -> str:
+        inline = f'effects: [{{type: use, name: u, {field}: "{{{{{{input.at}}}}}}", outputs: {{v: prime.y.value}}}}]'
+        kid = {"type": "use", "name": "k", "inline": inline, "on_error": "continue"}
+        kid |= {"inputs": {"at": "{{{input.at}}}"}, "outputs": {"v": "prime.u.value.v"}}
+        text = json.dumps({"interface": interface, "effects": [kid]})
+        result, _ = _run_from_the_library(
+            tmp_path, engine, electricity_binary, text, folder=folder, args=("-e", f"at={at}", *allow)
+        )
+        assert result.returncode == 0, result.stdout
+        state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+        node = state["prime"]["k"]
+        return str(node["meta"].get("error") or node["value"]["v"]).replace(at, "<at>")
+
+    back = "../.cache/circuitry/library/hub/abc/child.yml"
+    for field in ("path", "orchestration"):
+        said = {told(field, f"../../../../../{name}/{back}") for name in ("there", "nowhere")}
+        assert len(said) == 1, said
+        assert "'<at>', not in the document's own folder, needs fs-read" in said.pop()
+        # What stays with its own, or goes by way of what that is in, needs nothing.
+        for own in ("child.yml", "sub/child.yml", "sub/../child.yml", "../abc/child.yml", f"../../../../{back}"):
+            assert told(field, own) == "it ran", own
+    allow = ("--allow-capabilities", "fs-read")
+    assert told("path", f"../../../../../there/{back}", *allow) == "it ran"
+    # Named by the document as it stands, it is asked about.
+    step = {"type": "use", "name": "u", "path": f"../../../../../there/{back}"}
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, json.dumps({"effects": [step]}), folder=folder
+    )
+    assert "needs capabilities nobody has consented to: fs-read." in result.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_a_library_document_cannot_tell_which_files_are_links(
     tmp_path: Path, electricity_binary: Path, engine: str
 ) -> None:

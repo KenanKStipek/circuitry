@@ -30,8 +30,9 @@ def _safe_extract_member(member: tarfile.TarInfo, dest: Path) -> Path:
     name = member.name
     if name.startswith("/") or ".." in Path(name).parts:
         raise ValueError(f"tar: refusing unsafe member path {name!r}")
+    dest = followed(dest)
     target = dest / name
-    if not leads_into(target, followed(dest)):
+    if not leads_into(target, dest):
         raise ValueError(f"tar: refusing escape-via-symlink for {name!r}")
     return target
 
