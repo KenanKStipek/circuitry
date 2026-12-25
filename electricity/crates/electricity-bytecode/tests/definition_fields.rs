@@ -396,6 +396,7 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
     );
     add("ConditionDef", "expr", "region::Condition::Cel::expr");
     add("ConditionDef", "strict", "region::Condition::Cel::strict");
+    add("ConditionDef", "decision", "region::Condition::Decision");
 
     // LoopDefinition -> region::Region::Loop
     add(
@@ -444,6 +445,18 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
     );
     add("LoopWhileDef", "expr", "region::Condition::Cel::expr");
     add("LoopWhileDef", "strict", "region::Condition::Cel::strict");
+    add("LoopWhileDef", "decision", "region::Condition::Decision");
+
+    // DecisionDef -> decision::DecisionDef, field for field
+    add("DecisionDef", "model", "decision::DecisionDef::model");
+    add("DecisionDef", "question", "decision::DecisionDef::question");
+    add("DecisionDef", "state", "decision::DecisionDef::state");
+    add("DecisionDef", "criteria", "decision::DecisionDef::criteria");
+    add(
+        "DecisionDef",
+        "threshold",
+        "decision::DecisionDef::threshold",
+    );
 
     // LoopEachDef -> region::LoopSpec::Each
     add("LoopEachDef", "in_path", "region::LoopSpec::Each::in_path");

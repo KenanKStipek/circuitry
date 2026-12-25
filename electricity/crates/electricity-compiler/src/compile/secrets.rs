@@ -148,6 +148,25 @@ pub(crate) fn check_param_secrets(
     Ok(found)
 }
 
+/// Refuses a `{secret: ...}` anywhere in *value*, a condition's `state`
+/// (issue #1000): the same check as [`check_param_secrets`], where no
+/// field may hold one.
+pub(crate) fn check_no_secrets(
+    value: &Value,
+    field: String,
+    label: &str,
+) -> Result<(), CompileError> {
+    walk(
+        value,
+        field,
+        None,
+        &IndexMap::new(),
+        label,
+        true,
+        &mut IndexMap::new(),
+    )
+}
+
 /// `core/compiler.py::_check_runtime_env_secrets` (issue #598/#725): a
 /// `{secret: ...}` in *this document's own* `runtime.plugins.<name>.env`
 /// -- well-formed, and only in a trusted document. Checked for every

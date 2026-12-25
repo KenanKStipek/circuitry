@@ -2373,7 +2373,7 @@
         "effects[0].threshold: 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 is greater than the maximum of 1"
       ],
       "warnings": [
-        "effects[0]: 'threshold' has no effect — the built-in evaluator reads a categorical yes/no with no calibrated confidence to cut, so it is recorded on meta.threshold and never consulted. Deprecated: kept schema-valid only so existing documents that set it keep passing; new documents should not set it."
+        "effects[0]: 'threshold' has no effect — the built-in evaluator reads a categorical yes/no with no calibrated confidence to cut, so it is recorded on meta.threshold and never consulted. Deprecated: kept schema-valid only so existing documents that set it keep passing; new documents should not set it. A decision model's answer can be cut: 'mode: decision' takes a 'threshold' inside the condition."
       ]
     },
     "run_error": "Orchestration validation failed:\n  - effects[0].threshold: 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 is greater than the maximum of 1",
@@ -2599,6 +2599,7 @@
             "mode": "cel",
             "template": null,
             "expr": "true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [
@@ -3369,7 +3370,7 @@
       "ok": true,
       "errors": [],
       "warnings": [
-        "effects[0]: 'threshold' has no effect — the built-in evaluator reads a categorical yes/no with no calibrated confidence to cut, so it is recorded on meta.threshold and never consulted. Deprecated: kept schema-valid only so existing documents that set it keep passing; new documents should not set it."
+        "effects[0]: 'threshold' has no effect — the built-in evaluator reads a categorical yes/no with no calibrated confidence to cut, so it is recorded on meta.threshold and never consulted. Deprecated: kept schema-valid only so existing documents that set it keep passing; new documents should not set it. A decision model's answer can be cut: 'mode: decision' takes a 'threshold' inside the condition."
       ]
     },
     "run_error": null,
@@ -3382,6 +3383,7 @@
             "mode": "cel",
             "template": null,
             "expr": "true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [
@@ -3470,6 +3472,7 @@
             "mode": "cel",
             "template": null,
             "expr": "true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [
@@ -3746,6 +3749,7 @@
                 "mode": "cel",
                 "template": null,
                 "expr": "state.prime.inner.last.marker.value == ''",
+                "decision": null,
                 "strict": false
               },
               "each_def": null,
@@ -3785,6 +3789,7 @@
             "mode": "cel",
             "template": null,
             "expr": "true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [
@@ -3865,7 +3870,7 @@
         "effects[0]: flow ' COT ' is a deprecated alias — write 'flow: chain'. Both parse; only 'chain' is documented.",
         "effects[0].then[0]: params.args[0] is not a string — YAML read it as the float 1000.0, so the tool receives the text '1000.0'. Quote it to pass exactly what you wrote (unquoted, YAML turns 0x1 into 1, off into false and -0 into 0).",
         "effects[1]: type 'conditional' is a deprecated alias — write 'type: if'. Both parse; only 'if' is documented.",
-        "effects[1]: 'threshold' has no effect — the built-in evaluator reads a categorical yes/no with no calibrated confidence to cut, so it is recorded on meta.threshold and never consulted. Deprecated: kept schema-valid only so existing documents that set it keep passing; new documents should not set it.",
+        "effects[1]: 'threshold' has no effect — the built-in evaluator reads a categorical yes/no with no calibrated confidence to cut, so it is recorded on meta.threshold and never consulted. Deprecated: kept schema-valid only so existing documents that set it keep passing; new documents should not set it. A decision model's answer can be cut: 'mode: decision' takes a 'threshold' inside the condition.",
         "effects[0]: unknown key 'flow' on a 'conditional' effect is ignored. Known keys: description, else, if, label, labels, name, on_error, then, threshold, type."
       ]
     },
@@ -3879,6 +3884,7 @@
             "mode": "cel",
             "template": null,
             "expr": "true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [
@@ -3920,6 +3926,7 @@
             "mode": "cel",
             "template": null,
             "expr": "true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [
@@ -4124,6 +4131,7 @@
             "mode": "cel",
             "template": null,
             "expr": "true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [

@@ -164,25 +164,40 @@ fn check_no_reference(value: &Value, name: &str, field: &str) -> Result<(), Comp
     Ok(())
 }
 
+/// Whose leaves [`build_param_node`] walks: a tool effect's `params`, or
+/// a `mode: decision` condition's `state` (issue #1000).
+struct ParamLeaves<'a> {
+    /// Begins an error about a leaf.
+    owner: &'a str,
+    effect_path: &'a str,
+    loop_names: &'a BTreeSet<String>,
+    /// Whether a string may name `{{> name}}` partials.
+    composable: bool,
+    escape: Escape,
+}
+
 /// Ports `core/compiler.py::_check_param_leaves` plus the IR-building
 /// half the Python reference has no counterpart for (it just keeps the
 /// raw dict): a `{from: <path>}` leaf (at any depth) becomes
 /// [`ParamNode::From`], checked against [`validate_reference_path`];
-/// every other string leaf is checked as a (partials-allowed) template
-/// and becomes [`ParamNode::Template`]; a nested dict/list becomes
-/// [`ParamNode::Map`]/[`ParamNode::List`] of the same walk; anything
-/// else is a [`ParamNode::Literal`].
+/// every other string leaf is checked as a template (*leaves* says of
+/// which kind) and becomes [`ParamNode::Template`]; a nested dict/list
+/// becomes [`ParamNode::Map`]/[`ParamNode::List`] of the same walk;
+/// anything else is a [`ParamNode::Literal`].
 fn build_param_node(
     value: &Value,
-    name: &str,
-    effect_path: &str,
     field: &str,
-    loop_names: &BTreeSet<String>,
+    leaves: &ParamLeaves<'_>,
 ) -> Result<ParamNode, CompileError> {
     if let Some(reference) = param_reference(value) {
-        let label = format!("Tool effect '{name}' param '{field}'");
-        validate_reference_path(&reference.path, &label, effect_path, loop_names)?;
-        let as_json = validate_reference_as(&reference.as_value, &label, effect_path)?;
+        let label = format!("{} '{field}'", leaves.owner);
+        validate_reference_path(
+            &reference.path,
+            &label,
+            leaves.effect_path,
+            leaves.loop_names,
+        )?;
+        let as_json = validate_reference_as(&reference.as_value, &label, leaves.effect_path)?;
         return Ok(ParamNode::From {
             path: reference.path,
             default: reference.default,
@@ -191,11 +206,11 @@ fn build_param_node(
     }
     match value {
         Value::Str(s) => {
-            check_templates(value, effect_path, field, true)?;
+            check_templates(value, leaves.effect_path, field, leaves.composable)?;
             Ok(ParamNode::Template(TemplateText::new(
                 s.clone(),
-                true,
-                Escape::Html,
+                leaves.composable,
+                leaves.escape,
             )))
         }
         Value::Dict(dict) => {
@@ -205,13 +220,7 @@ fn build_param_node(
                     Value::Str(s) => s.clone(),
                     other => other.py_str(),
                 };
-                let child = build_param_node(
-                    item,
-                    name,
-                    effect_path,
-                    &format!("{field}.{key_label}"),
-                    loop_names,
-                )?;
+                let child = build_param_node(item, &format!("{field}.{key_label}"), leaves)?;
                 map.insert(key.clone(), child);
             }
             Ok(ParamNode::Map(map))
@@ -221,10 +230,8 @@ fn build_param_node(
             for (index, item) in items.iter().enumerate() {
                 list.push(build_param_node(
                     item,
-                    name,
-                    effect_path,
                     &format!("{field}[{index}]"),
-                    loop_names,
+                    leaves,
                 )?);
             }
             Ok(ParamNode::List(list))
@@ -248,10 +255,14 @@ pub(crate) fn build_tool_params(
     // by-reference `allowed_commands` leaf is.
     let node = build_param_node(
         &Value::Dict(params.clone()),
-        name,
-        effect_path,
         "params",
-        loop_names,
+        &ParamLeaves {
+            owner: &format!("Tool effect '{name}' param"),
+            effect_path,
+            loop_names,
+            composable: true,
+            escape: Escape::Html,
+        },
     )?;
     for sensitive_key in SECURITY_SENSITIVE_PARAM_KEYS {
         if let Some(value) = params.get(&Value::Str(sensitive_key.to_string())) {
@@ -259,6 +270,30 @@ pub(crate) fn build_tool_params(
         }
     }
     Ok(node)
+}
+
+/// Builds a `mode: decision` condition's `state` (issue #1000): walked
+/// like a tool's `params`, but its strings are text a model reads --
+/// nothing is HTML-escaped (#925) -- and, like the condition's other
+/// templates, they name no `{{> partials}}`.
+pub(crate) fn build_decision_state(
+    state: &Value,
+    owner: &str,
+    effect_path: &str,
+    field: &str,
+    loop_names: &BTreeSet<String>,
+) -> Result<ParamNode, CompileError> {
+    build_param_node(
+        state,
+        field,
+        &ParamLeaves {
+            owner,
+            effect_path,
+            loop_names,
+            composable: false,
+            escape: Escape::None,
+        },
+    )
 }
 
 /// A `cel` tool effect's own params (`expr`, `strict`, `schema`, all
