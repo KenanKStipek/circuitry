@@ -1122,7 +1122,6 @@ mod tests {
     use super::*;
     use crate::model::ProcessState;
     use serde_json::json;
-    use std::time::Duration;
 
     fn span(start_s: f64, end_s: f64, new: f64, cached: f64) -> InputSpan {
         InputSpan {
@@ -1299,9 +1298,13 @@ mod tests {
     }
 
     /// A tree loop as a run's only phase, `passes` of its passes
-    /// running, each with the prompts in `running` so far. Returns the
-    /// ledger's rows below the phase, and the time the figures took.
-    fn loop_rows(body: &str, passes: u64, running: &[&str]) -> (Vec<LedgerRow>, Duration) {
+    /// running, each with the prompts in `running` so far.
+    fn with_loop<T>(
+        body: &str,
+        passes: u64,
+        running: &[&str],
+        read: impl FnOnce(&SpendingSource) -> T,
+    ) -> T {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("main.yml");
         let document = format!(
@@ -1342,7 +1345,7 @@ mod tests {
             true,
             &Default::default(),
         );
-        let source = SpendingSource {
+        read(&SpendingSource {
             rows: &rendered.unfolded_rows,
             flat: &crate::model::flatten_state(&state),
             plan: &plan,
@@ -1350,14 +1353,16 @@ mod tests {
             state: Some(&state),
             model: &model,
             now,
-        };
-        let from = std::time::Instant::now();
+        })
+    }
+
+    /// The ledger's rows below that phase.
+    fn rows_of(source: &SpendingSource, passes: u64, running: &[&str]) -> Vec<LedgerRow> {
         let mut spending = source.build();
-        let took = from.elapsed();
         assert_eq!(spending.phases.len(), 1);
         let phase = spending.phases.remove(0);
         assert_eq!(phase.row.spend.running, passes * running.len() as u64);
-        (phase.row.children, took)
+        phase.row.children
     }
 
     const ASK: &str = "      - {type: prompt, name: ask, template: hi}\n";
@@ -1366,7 +1371,7 @@ mod tests {
 
     #[test]
     fn a_phase_that_loops_over_single_calls_has_no_rows_below_it() {
-        let rows = |body: &str| loop_rows(body, 40, &["ask"]).0.len();
+        let rows = |body: &str| with_loop(body, 40, &["ask"], |s| rows_of(s, 40, &["ask"]).len());
         assert_eq!(rows(ASK), 0);
         // A tool has no row beside a call that used tokens.
         assert_eq!(rows(&format!("{ASK}{WRITE}")), 0);
@@ -1378,22 +1383,45 @@ mod tests {
         assert_eq!(rows(&format!("{ASK}{decision}")), 40);
     }
 
-    /// Ten times the passes take about ten times as long; looking each
-    /// one's row up among all the earlier rows takes over twenty times.
+    /// The slow way to group a loop's calls is to look each one's pass up
+    /// among all the earlier ones. The whole ledger takes about half the
+    /// time of that search alone, and half as long again with it. (More
+    /// passes against fewer says less: the memory for ten times as many is
+    /// slower to read, so the clock alone has said 9 to 30 times.)
     #[test]
-    fn a_loop_of_5000_passes_is_grouped_in_near_linear_time() {
-        let fastest = |passes| {
-            let build = || loop_rows(&format!("{ASK}{CHECK}"), passes, &["ask", "check"]);
-            let runs = (0..5).map(|_| build());
-            let took = runs.map(|(rows, took)| {
-                assert_eq!(rows.len() as u64, passes);
-                took.as_secs_f64()
-            });
-            took.fold(f64::MAX, f64::min)
+    fn a_loop_of_10000_passes_is_grouped_without_a_search() {
+        const PASSES: u64 = 10_000;
+        const RUNNING: [&str; 2] = ["ask", "check"];
+        let steps: Vec<String> = (0..PASSES * 2)
+            .map(|call| format!("iter_{}", call / 2))
+            .collect();
+        let search = || {
+            let mut passes: Vec<&String> = Vec::new();
+            for step in &steps {
+                if !passes.contains(&step) {
+                    passes.push(step);
+                }
+            }
+            assert_eq!(passes.len() as u64, PASSES);
         };
-        let (few, many) = (fastest(500), fastest(5000));
-        eprintln!("500 passes: {few:.4}s, 5000 passes: {many:.4}s");
-        assert!(many < 16.0 * few, "{:.1} times as long", many / few);
+        let timed = |work: &dyn Fn()| {
+            let from = std::time::Instant::now();
+            work();
+            from.elapsed()
+        };
+        with_loop(&format!("{ASK}{CHECK}"), PASSES, &RUNNING, |source| {
+            let build = || assert_eq!(rows_of(source, PASSES, &RUNNING).len() as u64, PASSES);
+            // In turns, so that a busy machine is as busy for both.
+            let (built, searched) = (0..3)
+                .map(|_| (timed(&build), timed(&search)))
+                .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
+                .unwrap();
+            eprintln!("the ledger: {built:.2?}, a search: {searched:.2?}");
+            assert!(
+                built < searched,
+                "{built:.2?}, and a search takes {searched:.2?}"
+            );
+        });
     }
 
     /// The figures of `design/fixtures/lanes` at the moment `which`,
