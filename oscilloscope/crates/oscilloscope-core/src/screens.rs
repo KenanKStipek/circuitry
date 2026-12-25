@@ -967,6 +967,16 @@ pub(crate) fn build_focused_step(
     }
 }
 
+/// What judged a named `if` answered: a chat model's raw reply, or a
+/// decision model's probability against the threshold (issue #1000).
+fn decision_answer(meta: &Value) -> Option<String> {
+    match meta.get("answer") {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(other) => Some(other.to_string()),
+        None => crate::format::probability_against_threshold(meta),
+    }
+}
+
 /// Issue #704's own Decision section for a named `if` row: the same
 /// data `build_flow`'s own inline construction already builds for
 /// `FlowScreen::selected_decision`, now shared so every screen's own
@@ -978,10 +988,7 @@ fn decision_detail_for(
 ) -> SelectedDecision {
     let node = flat.get(&row.path);
     let branch = node.and_then(|n| n.branch.clone());
-    let answer = node.and_then(|n| n.meta.get("answer")).map(|v| match v {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    });
+    let answer = node.and_then(|n| decision_answer(n.meta));
     let condition = plan.match_path(&row.path).and_then(|m| {
         m.entries.iter().find_map(|e| match &e.kind {
             PlanEntryKind::If {
@@ -2858,7 +2865,7 @@ fn find_last_finished_row(
 /// model-mode condition").
 /// A selected decision station's own detail (DESIGN.md §2.3): its
 /// condition, the branch it took, and the model's own answer for a
-/// model-mode condition.
+/// model-mode condition, or a decision model's `0.93 ≥ 0.7`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelectedDecision {
     pub label: String,
@@ -3421,10 +3428,7 @@ pub fn build_flow(
             if row.kind == RowKind::If {
                 let node = flat.get(&row.path);
                 let branch = node.and_then(|n| n.branch.clone());
-                let answer = node.and_then(|n| n.meta.get("answer")).map(|v| match v {
-                    Value::String(s) => s.clone(),
-                    other => other.to_string(),
-                });
+                let answer = node.and_then(|n| decision_answer(n.meta));
                 let condition = plan.match_path(&row.path).and_then(|m| {
                     m.entries.iter().find_map(|e| match &e.kind {
                         PlanEntryKind::If {

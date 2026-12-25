@@ -1053,7 +1053,7 @@ impl Differ {
                         if let Some(branch) = &node.branch {
                             lines.push(LogLine {
                                 ts: node.created_at.clone(),
-                                text: format!("◆ {path} → {branch}"),
+                                text: decision_text(path, branch, node.meta),
                                 kind: LogKind::Decision,
                                 path: Some(path.clone()),
                             });
@@ -1181,7 +1181,11 @@ impl Differ {
                     if prev.branch.is_none() && node.branch.is_some() {
                         lines.push(LogLine {
                             ts: node.created_at.clone(),
-                            text: format!("◆ {path} → {}", node.branch.as_deref().unwrap_or("")),
+                            text: decision_text(
+                                path,
+                                node.branch.as_deref().unwrap_or(""),
+                                node.meta,
+                            ),
                             kind: LogKind::Decision,
                             path: Some(path.clone()),
                         });
@@ -1290,6 +1294,18 @@ fn end_line_impl(path: &str, node: &SeenNode, plan: &PlanTree, pass: Option<u32>
             LogKind::End
         },
         path: Some(path.to_string()),
+    }
+}
+
+/// The line of a named `if` that has decided, with a decision model's
+/// probability when one judged it (issue #1000).
+fn decision_text(path: &str, branch: &str, meta: &Value) -> String {
+    match meta.get("probability").and_then(Value::as_f64) {
+        Some(p) => format!(
+            "◆ {path} → {branch} · {}",
+            crate::format::format_probability(p)
+        ),
+        None => format!("◆ {path} → {branch}"),
     }
 }
 
@@ -2751,6 +2767,31 @@ mod tests {
             .unwrap_or_else(|| panic!("{lines:?}"));
         assert_eq!(decision.kind, LogKind::Decision);
         assert_eq!(decision.path.as_deref(), Some("prime.gate"));
+    }
+
+    #[test]
+    fn a_decision_models_probability_is_beside_the_branch() {
+        // Issue #1000. No number, when the model gave none, is no text.
+        for (probability, text) in [
+            (json!(0.93), "◆ prime.gate → then · 0.93"),
+            (json!(null), "◆ prime.gate → then"),
+        ] {
+            let mut differ = Differ::new();
+            let undecided = json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "gate": {"value": null, "meta": {"completed_at": null, "mode": "decision", "threshold": 0.7}}}});
+            differ.diff(&undecided, &PlanTree::empty());
+            let mut decided = undecided.clone();
+            let meta = decided["prime"]["gate"]["meta"].as_object_mut().unwrap();
+            meta.insert("branch".to_string(), json!("then"));
+            meta.insert("probability".to_string(), probability);
+            for lines in [
+                differ.diff(&decided, &PlanTree::empty()),
+                Differ::new().diff(&decided, &PlanTree::empty()),
+            ] {
+                let decision = lines.iter().find(|l| l.kind == LogKind::Decision);
+                assert_eq!(decision.unwrap().text, text);
+            }
+        }
     }
 
     /// Issue #635: every `LogLine` carries a `kind`/`path` the story
