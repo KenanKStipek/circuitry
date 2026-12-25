@@ -549,20 +549,6 @@ fn orchestration_dir_string(path: &std::path::Path) -> String {
 /// effective_settings.runtime` (confirmed byte-for-byte against the
 /// golden run corpus's own `json_parse_failure` case) -- one value, not
 /// two that could drift apart.
-/// `plugins/capabilities.py::capabilities_of`, unioned over every tool
-/// provider *document*'s own top-level effects reference -- `cli/
-/// document_consent.py::required_capabilities`'s own top-level half
-/// (`use` children are each a separate call, at the two call sites
-/// below, same as the reference's own `ref_child_requirements` loop).
-fn required_capabilities(document: &Value) -> std::collections::BTreeSet<String> {
-    let (_, tools) = electricity_config::walk_orchestration_refs(document, false);
-    let mut required = std::collections::BTreeSet::new();
-    for tool in &tools {
-        required.extend(electricity_config::capabilities_of(tool));
-    }
-    required
-}
-
 fn build_runtime_config(
     effective_runtime: Option<&Value>,
     cfg: &CircuitryConfig,
@@ -1834,12 +1820,12 @@ pub async fn run_orchestration_with_config(
             &current_env_vars(),
             std::env::home_dir().as_deref(),
         ) {
-            let mut required = required_capabilities(&loaded.document);
+            let mut required = electricity_config::required_capabilities(&loaded.document);
             for (_, child) in electricity_compiler::use_children::iter_use_children(
                 &loaded.document,
                 Some(&req.orchestration_path),
             ) {
-                required.extend(required_capabilities(&child));
+                required.extend(electricity_config::required_capabilities(&child));
             }
             if required.is_empty() {
                 Some(std::collections::BTreeSet::new())

@@ -1,19 +1,12 @@
 //! `circuitry.capability_gate`, ported -- the run's own consented
 //! capability ceiling, and the check a `tool`/`use`/decomposition
-//! call makes against it before running (vm-lanes.md named this seam
-//! with no stub of its own -- the ceiling is installed once
-//! preflight/consent lands;
-//! [`require_within_ceiling`] is this crate's one stub, for
-//! decomposition's own call site, `core/decompose.py::_check_capability_ceiling`).
+//! call makes against it before running.
 //!
-//! [`capability_ceiling`]/[`capabilities_beyond_ceiling`] are real and
-//! complete now: both are pure reads/set-differences of
-//! *runtime_config*, nothing left to fill in.
-//! [`require_within_ceiling`] is signature only -- preflight's and
-//! decomposition's own exact raise-vs-refuse wiring decides what a electricity run does
-//! with a [`CapabilityConsentError`] (M0-H has no consent flow of its
-//! own at all yet; `cli/document_consent.py`'s own interactive prompt
-//! is out of electricity's scope, not just unbuilt).
+//! All three are pure reads/set-differences of *runtime_config*. A `tool`
+//! effect and a `use` child are checked with [`require_within_ceiling`]
+//! before they run, a decomposition plan with
+//! [`capabilities_beyond_ceiling`] (`cli/document_consent.py`'s own
+//! interactive prompt is out of electricity's scope, not just unbuilt).
 
 use electricity_value::Value;
 use std::collections::BTreeSet;
@@ -69,20 +62,26 @@ pub fn capabilities_beyond_ceiling(
     }
 }
 
-/// `circuitry.capability_gate.require_within_ceiling` -- signature
-/// only; a later caller fills the body (the exact message text:
-/// `"{label} needs {beyond}, beyond this document's consented
-/// capabilities ({ceiling})."`, Python's own sorted, comma-joined
-/// lists).
+/// `circuitry.capability_gate.require_within_ceiling`: `Err` unless
+/// *required* fits the run's ceiling.
 pub fn require_within_ceiling(
     label: &str,
-    _required: &BTreeSet<String>,
-    _runtime_config: &Value,
+    required: &BTreeSet<String>,
+    runtime_config: &Value,
 ) -> Result<(), CapabilityConsentError> {
+    let beyond = capabilities_beyond_ceiling(required, runtime_config);
+    if beyond.is_empty() {
+        return Ok(());
+    }
+    let comma_joined = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>().join(", ");
+    let mut consented = comma_joined(capability_ceiling(runtime_config).unwrap_or_default());
+    if consented.is_empty() {
+        consented = "none".to_string();
+    }
     Err(CapabilityConsentError {
         message: format!(
-            "{label}: capability-ceiling enforcement is not supported by this build of \
-             electricity yet (M1-R/M1-L2)"
+            "{label} needs {}, beyond this document's consented capabilities ({consented}).",
+            comma_joined(beyond)
         ),
     })
 }
@@ -99,6 +98,37 @@ mod tests {
             Value::List(names.iter().map(|n| Value::Str(n.to_string())).collect()),
         );
         Value::Dict(dict)
+    }
+
+    #[test]
+    fn a_requirement_beyond_the_ceiling_is_named_with_what_was_consented_to() {
+        let network = BTreeSet::from(["network".to_string()]);
+        let refused = |ceiling: &[&str]| {
+            let config = runtime_config_with_ceiling(ceiling);
+            require_within_ceiling("tool 'systemone'", &network, &config)
+                .unwrap_err()
+                .message
+        };
+        assert_eq!(
+            refused(&[]),
+            "tool 'systemone' needs network, beyond this document's consented capabilities (none)."
+        );
+        assert_eq!(
+            refused(&["shell", "fs-write"]),
+            "tool 'systemone' needs network, beyond this document's consented capabilities \
+             (fs-write, shell)."
+        );
+    }
+
+    #[test]
+    fn a_requirement_within_the_ceiling_or_without_one_passes() {
+        let network = BTreeSet::from(["network".to_string()]);
+        for config in [
+            runtime_config_with_ceiling(&["network"]),
+            Value::Dict(Dict::new()),
+        ] {
+            assert!(require_within_ceiling("tool 'systemone'", &network, &config).is_ok());
+        }
     }
 
     #[test]

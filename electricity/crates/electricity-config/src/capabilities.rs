@@ -111,6 +111,17 @@ pub fn capabilities_of(plugin_name: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
+/// The capabilities of every tool *document*'s own text uses: `cli/
+/// document_consent.py::required_capabilities` without its `use` children,
+/// each of which is a document to ask about by itself.
+pub fn required_capabilities(document: &Value) -> BTreeSet<String> {
+    let (_, tools) = crate::allowlist::walk_orchestration_refs(document, false);
+    tools
+        .iter()
+        .flat_map(|tool| capabilities_of(tool))
+        .collect()
+}
+
 fn expand_user(raw: &str, home: Option<&Path>) -> PathBuf {
     match raw.strip_prefix('~') {
         Some("") => home

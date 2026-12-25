@@ -1144,6 +1144,15 @@ async fn attempt_once<R: ParamsCtx>(
     )
     .await
     .map_err(not_retried)?;
+    // `_check_capability_consent`: a path or inline child, a reflector's
+    // plan among them, is this document's own content, so it may need no
+    // more than the document was consented for.
+    electricity_config::require_within_ceiling(
+        &format!("use '{name}': child {}", loaded.label),
+        &electricity_config::required_capabilities(&loaded.document),
+        run_ctx.runtime_config,
+    )
+    .map_err(|err| not_retried(err.message))?;
     *label = loaded.label.clone();
     set_leaf(
         store,

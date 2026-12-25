@@ -47,14 +47,7 @@
 //!   ([`electricity_bytecode::refusal::first_unsupported`]), so
 //!   [`ToolOp::expect`] is never anything but
 //!   [`electricity_bytecode::ExpectCondition::Cel`] by the time this
-//!   function sees it;
-//! - the capability-ceiling check (`capability_gate.require_within_ceiling`)
-//!   -- `json` needs no capability (`plugins/capabilities.py`'s own
-//!   `PLUGIN_CAPABILITIES` has no entry for it), and M0-H's own run
-//!   wiring always starts a document's capability ceiling empty, so this
-//!   check can never fail for the one tool this milestone runs; adding
-//!   it here would only check against data (a capability ceiling) this
-//!   crate's own `RunContext` doesn't carry yet.
+//!   function sees it.
 
 mod live;
 
@@ -1085,6 +1078,15 @@ pub async fn execute_tool<R: ParamsCtx>(
     if let Err(denial) = require_tool(&tool.provider, run_ctx.runtime_config) {
         return Err(VmError::tool(denial));
     }
+    // Whatever put this effect here, it does no more than the document was
+    // consented for: a generated plan is checked as a whole before it runs,
+    // and this holds for what that check can't see.
+    electricity_config::require_within_ceiling(
+        &format!("tool '{}'", tool.provider),
+        &electricity_config::capabilities_of(&tool.provider),
+        run_ctx.runtime_config,
+    )
+    .map_err(|err| VmError::tool(err.message))?;
 
     // The secrets this pass resolved (issue #725): resolved once, at
     // dispatch, and scrubbed out of everything the plugin returns or
@@ -2818,6 +2820,36 @@ mod tests {
             err.to_string(),
             "Tool effect 'fetch' param 'params.n': '{from: input.missing}' did not \
              resolve to a value."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tool_beyond_the_consented_capabilities_never_runs() {
+        let op = tool_node(OnError::Fail);
+        let mut tool = tool_op(IndexMap::new());
+        tool.provider = "shell".to_string();
+        let registry = json_registry();
+        let limiter = crate::Limiter::new();
+        let ceiling = Value::List(vec![Value::from("network")]);
+        let runtime_config =
+            Value::Dict(Dict::from([(Value::from("_capability_ceiling"), ceiling)]));
+        let store = crate::Store::new();
+        let err = execute_tool(
+            &op,
+            &tool,
+            &store,
+            &store.root,
+            &Value::None,
+            &Frame::root(),
+            &default_run_ctx(&registry, &limiter, &runtime_config),
+            &crate::NullObserver,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "tool 'shell' needs shell, beyond this document's consented capabilities (network)."
         );
     }
 

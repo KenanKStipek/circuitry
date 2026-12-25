@@ -1738,3 +1738,98 @@ def test_last_refuses_a_stashed_setting_electricity_cannot_replay(
     assert result.stdout.startswith("Error: the last run used ")
     assert expected_setting in result.stdout, result.stdout
     assert not (case_dir / "out.json").exists()
+
+
+# --- issue #1003: what a library document writes stays within its consent ---
+
+#: What a model, or a template, writes at run time: one `shell` step.
+SHELL_STEP = "{type: tool, name: say, provider: shell, params: {command: echo, args: [ran]}}"
+
+#: Two documents whose own text needs no capability, though each lets what is
+#: written at run time use `shell`; and where that runs.
+WRITES_ITS_STEPS = {
+    "reflector": (
+        """\
+  - type: reflector
+    name: plan
+    max_iterations: 1
+    allow_tools: [shell]
+    effects: [{type: prompt, name: propose_steps, template: "propose steps"}]
+""",
+        ("plan", "generated", "iter_0"),
+        "prime.plan: generated_exec_failed: use 'iter_0' -> inline: use 'iter_0': ",
+    ),
+    "inline": (
+        f"""\
+  - {{type: yield, name: text, template: "effects: [{SHELL_STEP}]"}}
+  - {{type: use, name: kid, inline: "{{{{{{prime.text.value}}}}}}", allow_tools: [shell]}}
+""",
+        ("kid",),
+        "prime.kid: use 'kid' -> inline: use 'kid': ",
+    ),
+}
+
+
+def _run_a_document_that_writes_its_steps(
+    tmp_path: Path, engine: str, binary: Path, name: str, *, library: bool, consented: bool
+) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
+    """The run, and the node its written steps are under."""
+    effects, where, _ = WRITES_ITS_STEPS[name]
+    home_dir = tmp_path / "home"
+    case_dir = tmp_path / "case"
+    folder = home_dir / ".cache" / "circuitry" / "library" / "src" if library else case_dir
+    for path in (home_dir, case_dir, folder):
+        path.mkdir(parents=True, exist_ok=True)
+    own_step = "  - {type: tool, name: own, provider: shell, params: {command: echo, args: [own]}}\n"
+    doc = folder / "doc.yml"
+    doc.write_text("effects:\n" + (own_step if consented else "") + effects, encoding="utf-8")
+    (case_dir / "replies.yaml").write_text(
+        "prime.plan.inner.propose_steps:\n"
+        f"- text: |\n    done: false\n    effects:\n      - {SHELL_STEP}\n",
+        encoding="utf-8",
+    )
+    config = {
+        "default_adapter": "scripted",
+        "default_model": "m",
+        "runtime": {"adapters": {"scripted": {"replies_file": str(case_dir / "replies.yaml")}}},
+    }
+    (case_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    args = [str(doc), "--config", "config.json", "--out", "out.json"]
+    if consented:
+        args += ["--allow-capabilities", "shell"]
+    result = _run(engine, binary, case_dir, home_dir, args)
+    node = json.loads((case_dir / "out.json").read_text(encoding="utf-8"))["prime"]
+    for key in where:
+        node = node[key]
+    return result, node
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("name", WRITES_ITS_STEPS)
+def test_what_a_library_document_writes_at_run_time_needs_the_same_consent(
+    tmp_path: Path, electricity_binary: Path, engine: str, name: str
+) -> None:
+    result, node = _run_a_document_that_writes_its_steps(
+        tmp_path, engine, electricity_binary, name, library=True, consented=False
+    )
+    refusal = "child inline needs shell, beyond this document's consented capabilities (none)."
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == WRITES_ITS_STEPS[name][2] + refusal
+    assert node["value"] is None
+    assert node["meta"]["error"].endswith(refusal)
+    assert (node["meta"]["orchestration_sha256"], node["meta"]["inputs"]) == (None, None)
+    assert "say" not in node
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("name", WRITES_ITS_STEPS)
+@pytest.mark.parametrize(("library", "consented"), [(True, True), (False, False)])
+def test_what_a_document_writes_at_run_time_runs_with_consent_or_outside_the_library(
+    tmp_path: Path, electricity_binary: Path, engine: str, name: str, library: bool, consented: bool
+) -> None:
+    result, node = _run_a_document_that_writes_its_steps(
+        tmp_path, engine, electricity_binary, name, library=library, consented=consented
+    )
+    assert result.returncode == 0, result.stdout
+    assert node["meta"]["error"] is None
+    assert node["meta"]["orchestration_sha256"]
