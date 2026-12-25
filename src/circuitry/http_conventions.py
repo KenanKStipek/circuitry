@@ -434,6 +434,36 @@ def check_url(url: str, *, allowed_schemes: tuple[str, ...] = ALLOWED_SCHEMES) -
     check_strict_port(url)
 
 
+def requests_session(requests: Any) -> Any:
+    """A session of the ``requests`` library that leaves the user's
+    ``~/.netrc`` alone.
+
+    ``requests`` adds the login that file has for an address, and for each one
+    a redirect leads to, so a document, or whoever a model got the address
+    from, would act as the user there. No other tool does that. The rest of
+    the environment (proxies, certificates) counts as usual.
+    """
+
+    class Session(requests.Session):  # type: ignore[misc]
+        trust_env: bool
+
+        # Both look at `trust_env` for nothing but that file.
+        def prepare_request(self, request: Any) -> Any:
+            return self._without_netrc(super().prepare_request, request)
+
+        def rebuild_auth(self, prepared_request: Any, response: Any) -> Any:
+            return self._without_netrc(super().rebuild_auth, prepared_request, response)
+
+        def _without_netrc(self, call: Callable[..., Any], *args: Any) -> Any:
+            trusted, self.trust_env = self.trust_env, False
+            try:
+                return call(*args)
+            finally:
+                self.trust_env = trusted
+
+    return Session()
+
+
 def _normalize_proxy_url(value: str) -> str:
     """*value* with a scheme prefixed (``http://``) when it has none at
     all — the proxy rule's "a proxy URL with no scheme means http://"

@@ -171,9 +171,9 @@ def _use_child_adapter_refs(
     `include_document_adapter=False` for exactly this reason), but its
     prompt `provider:`/`provider_fallbacks` tokens are real."""
     names: set[str] = set()
-    for _label, child in iter_use_children(orch, root_path=orch_path, runtime=None):
+    for child in iter_use_children(orch, root_path=orch_path, runtime=None):
         child_adapters, _child_tools = walk_orchestration_refs(
-            child, include_document_adapter=False
+            child.orch, include_document_adapter=False
         )
         names |= {name for name in child_adapters if _agent_cli_base(case_dir, metadata, name)}
     return names

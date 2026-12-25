@@ -676,7 +676,7 @@ def confinement_root_for_document(
 ) -> Path:
     """The `{file: ...}` confinement root for *document_path*, shared by
     every surface that compiles it: ``cli.runtime_shim.run()``/``validate()``
-    and ``cli.trust._trust_document`` (issue #396).
+    and the TUI's own check (issue #396).
 
     A document named by a path inside some `github` source's own cache
     (*is_cache_path*), or resolved from one by bare library name

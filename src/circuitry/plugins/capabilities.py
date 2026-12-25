@@ -16,7 +16,8 @@ user:
   plugin in :mod:`circuitry.plugins.factory` — a fixed binary with
   structured args is still a general-purpose execution surface, and most of
   these can write arbitrary files as a side effect of running).
-* ``python_eval`` — evaluates Python source the document supplies.
+* ``python_eval`` — evaluates Python source the document supplies, or that a
+  model in a local folder brings along.
 * ``fs-write`` — writes or deletes arbitrary local paths without shelling
   out (the stdlib-only archive/filesystem plugins).
 * ``fs-read`` — reads a local file the document names. Only asked for on its
@@ -37,6 +38,7 @@ its own parameters and returns a value (``math``, ``regex``, ``json``, ...).
 
 from __future__ import annotations
 
+import os.path
 from collections.abc import Mapping
 from typing import Any
 
@@ -91,7 +93,8 @@ PLUGIN_CAPABILITIES: dict[str, frozenset[str]] = {
     "tar": frozenset({FS_WRITE}),
     "zip": frozenset({FS_WRITE}),
     "gzip": frozenset({FS_WRITE}),
-    "vector_search": frozenset({FS_WRITE}),
+    # Downloads a model to work with when it is given text without vectors.
+    "vector_search": frozenset({FS_WRITE, NETWORK}),
     # Network-reaching plugins: HTTP family, cloud/SaaS SDKs, probes.
     "comfyui": frozenset({NETWORK}),
     "http": frozenset({NETWORK}),
@@ -121,7 +124,7 @@ PLUGIN_CAPABILITIES: dict[str, frozenset[str]] = {
     "playwright": frozenset({NETWORK}),
     "screenshot": frozenset({NETWORK, FS_WRITE}),
     # Both load a model by the name the document gives, and download it first
-    # when it isn't here yet.
+    # when it isn't here yet. (From a local folder: `_loads_a_folder`.)
     "embed": frozenset({NETWORK}),
     "rerank": frozenset({NETWORK}),
     # Readers of this machine.
@@ -163,6 +166,9 @@ _FROM_PATH_READERS = frozenset({"csv", "xml", "html_extract", "hash"})
 #: Tools that open what their ``url`` names: a web page, or a local file
 #: (``file://``; a plain path for ``rss``).
 _PAGE_OPENERS = frozenset({"playwright", "screenshot", "rss"})
+
+#: Tools that load the model that their ``model`` names.
+_MODEL_LOADERS = frozenset({"embed", "rerank"})
 
 #: The keys of a prompt's ``params:`` that say how a model answers. All of
 #: ``params`` goes to the provider as it is, so any other key (``tools``,
@@ -258,23 +264,43 @@ def _reads_a_file(
     return False
 
 
+def _loads_a_folder(
+    plugin_name: str, params: Mapping[str, Any], *, final: bool
+) -> bool:
+    """Whether this use of *plugin_name* loads a model from a local folder.
+    One can name Python in it for the loader to run (sentence-transformers
+    before 6.0). *final* as for :func:`_reads_a_file`: a name that isn't known
+    yet is looked at when the tool runs, or it would be asked of every model a
+    user names."""
+    model = params.get("model")
+    if plugin_name not in _MODEL_LOADERS or not model:
+        return False
+    name = str(model)
+    if not final and "{{" in name:
+        return False
+    return name.startswith(".") or os.path.isabs(name) or os.path.exists(name)
+
+
 def tool_capabilities(
     plugin_name: str, params: Any = None, *, overlaid: bool = False, final: bool = False
 ) -> frozenset[str]:
-    """What one use of tool *plugin_name* needs: its tags, and ``fs-read``
-    when its *params* have it read a local file.
+    """What one use of tool *plugin_name* needs: its tags, ``fs-read`` when its
+    *params* have it read a local file, and ``python_eval`` when they have it
+    load a model from a local folder.
 
     *params* are the document's own, before a template renders, or, when
     *final*, the ones it is about to run with. *overlaid* says that
     ``params_json`` can still change them. What can't be known counts as a
-    yes, but for a page's templated address: that is looked at when the tool
-    runs.
+    yes, but for a page's or a model's templated name: that is looked at when
+    the tool runs.
     """
     needed = capabilities_of(plugin_name)
     name = (plugin_name or "").strip().lower()
     given = params if isinstance(params, Mapping) else {}
     if _reads_a_file(name, given, overlaid=overlaid, final=final):
         needed |= {FS_READ}
+    if _loads_a_folder(name, given, final=final):
+        needed |= {PYTHON_EVAL}
     return needed
 
 

@@ -528,6 +528,7 @@ def check_allowlist(
     orch: dict[str, Any],
     config: CircuitryConfig,
     root_path: Path | None = None,
+    came_in: Path | None = None,
 ) -> list[str]:
     """Return per-violation error strings; empty list if all allowed.
 
@@ -537,6 +538,7 @@ def check_allowlist(
     Covers *orch* and every ``use`` child reachable from it statically
     (``path:``/``ref:``, resolved relative to *root_path*, and plain
     ``inline:`` text); a child's violations are prefixed with its label.
+    *came_in* as in :func:`~circuitry.core.cycle_check.iter_use_children`.
     """
     errors = orchestration_denials(
         orch,
@@ -546,13 +548,13 @@ def check_allowlist(
     if config.enabled_adapters is None and config.enabled_tools is None:
         return errors
 
-    for label, child in iter_use_children(
-        orch, root_path=root_path, runtime=config.runtime
+    for child in iter_use_children(
+        orch, root_path=root_path, runtime=config.runtime, came_in=came_in
     ):
         errors.extend(
-            f"use child {label}: {denial}"
+            f"use child {child.label}: {denial}"
             for denial in orchestration_denials(
-                child,
+                child.orch,
                 enabled_adapters=config.enabled_adapters,
                 enabled_tools=config.enabled_tools,
                 skip_templated=True,

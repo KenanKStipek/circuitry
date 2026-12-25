@@ -1797,6 +1797,7 @@ pub async fn run_orchestration_with_config(
         &loaded.document,
         Some(&req.orchestration_path),
         loaded.came_in.as_deref(),
+        cfg.runtime.as_ref(),
         cfg.enabled_adapters.as_deref(),
         cfg.enabled_tools.as_deref(),
     );
@@ -1836,6 +1837,15 @@ pub async fn run_orchestration_with_config(
             // One in the library cache came from there, whatever names it.
             let runtime = cfg.runtime.as_ref();
             let of_library = electricity_compiler::library::is_cached(path, runtime);
+            if of_library
+                && !electricity_compiler::library::is_profile_beside(path, &req.orchestration_path)
+            {
+                fail!(format!(
+                    "Profile {} is in the library cache, but it didn't come with this document: \
+                     it isn't in the `profiles` folder beside it.",
+                    path.display()
+                ));
+            }
             let profile = electricity_compiler::profile::load_profile(path, &loaded.document);
             match profile.and_then(|profile| match of_library {
                 true => profile.from_a_library(),
@@ -2325,7 +2335,10 @@ pub async fn run_orchestration_with_config(
         req.out_path
             .clone()
             .or_else(|| effective.out.clone())
-            .map(|p| Value::Str(out::python_path_str(&p)))
+            .map(|p| match hides_settings {
+                true => Value::from(electricity_redaction::REDACTED),
+                false => Value::Str(out::python_path_str(&p)),
+            })
             .unwrap_or(Value::None),
     );
     effective_settings_dict.insert(
@@ -2473,6 +2486,7 @@ pub async fn run_orchestration_with_config(
         &loaded.document,
         Some(&req.orchestration_path),
         loaded.came_in.as_deref(),
+        cfg.runtime.as_ref(),
         complexity.decomposition.enabled,
         &supported,
     ) {

@@ -497,7 +497,8 @@ saw it coming.
 registry so the tag can't drift from it), with what it can do to the host:
 `shell` (runs an external binary with effect-supplied arguments — the
 `shell` plugin and every "subprocess wrapper" in `circuitry.plugins.factory`),
-`python_eval` (evaluates document-supplied Python), `fs-write` (writes or
+`python_eval` (evaluates document-supplied Python, or loads a model from a
+local folder, which can hold some), `fs-write` (writes or
 deletes an arbitrary local path without shelling out), `fs-read` (reads one),
 `network` (reaches a remote host: the HTTP family, a cloud/SaaS SDK, a
 DNS/ping-style probe, a download), and `env` (reads the process's
@@ -523,16 +524,17 @@ y/N; anything else (MCP, REST, CI, no TTY) refuses outright, naming
 `cof trust <document>` (extended by #275 to accept a `.yml`/`.yaml` path, not
 just a project config) and the `--allow-capabilities shell,network,...`
 scripted/CI escape hatch (never persisted — it approves one run, not the
-document). A yes is recorded by the document's own content digest, which
-takes in its prompt files, every file it brings along by `use: path:` and the
-profiles that came with it (`document_consent.approval_for`), by the names it
-has for them, in the same store `cof trust` keeps
+document). A yes covers the document and all that it uses, as it was: its
+prompt files, every file it names by `use: path:`, every library entry it
+names (`use: ref:`, or the older `orchestration:` when that is no file here),
+what those use in turn, and the profiles that came with it. It is recorded by a
+digest over all of that and the names the document has for it
+(`document_consent.approval_for`), in the same store `cof trust` keeps
 project-config trust in (`~/.config/circuitry/trusted.json`, a different
-top-level key), so an edited document asks again. A `ref:` child gets its own
-entry, independent of whatever document pulled it in — including one reached
-from a path-trusted document, since the child itself is still someone else's
-content, and one named by the older `orchestration:` field, when it is no file
-here and the library resolves it. A plan a reflector or decomposition step
+top-level key), so when any of it changes, the document asks again. Circuitry's
+own bundled entries are part of the program, and don't count. In a document of
+the user's own, each library entry is asked about for itself, since the child
+is still someone else's content. A plan a reflector or decomposition step
 generates inside a consented document is held to a ceiling: the same
 capability set already consented for the enclosing document, never its own
 prompt. What such a document lets that plan use (`allow_tools`) counts among
@@ -542,15 +544,17 @@ The question comes from reading the document's text, and that text can hide
 things from a reader: a child that skips the schema check, a template, a file
 that changes. So the run doesn't rely on it. Every tool, prompt, image and
 `use` child is checked against the ceiling when it is about to run, with the
-values it runs with, whatever put it there. A file that a document names by a
-path must be one that was approved with it, unchanged: any other may use only
-what this one run was given (`--allow-capabilities`), and nothing that was
-approved. It is looked for in the document's own folder first, so that a file
-of the same name where the user happens to be is never taken for it, and what
-isn't there gets one answer, whether the user has such a file or not. And a
-library entry that a library's document uses may do no more than that document
-may, or it could run something the user approved for themselves with inputs of
-its own. Implementation:
+values it runs with, whatever put it there. And in a document that may do
+something because it was approved, a file or library entry that wasn't approved
+with it, as it was, doesn't run, not even one that needs nothing itself: its
+text could tell an approved step what to do. (One that only a template names is
+such a file.) It runs where everything the document may do was given to this one
+run (`--allow-capabilities`). A file is looked for in the document's own folder
+first, so that one of the same name where the user happens to be is never taken
+for it, and what isn't there gets one answer, whether the user has such a file
+or not. What the user approved for a library entry on its own doesn't count for
+a document that uses it, or that one could run it with inputs of its own.
+Implementation:
 [`src/circuitry/cli/document_consent.py`](../src/circuitry/cli/document_consent.py),
 [`src/circuitry/capability_gate.py`](../src/circuitry/capability_gate.py),
 [`src/circuitry/plugins/capabilities.py`](../src/circuitry/plugins/capabilities.py).
@@ -561,7 +565,9 @@ none, by the same rule untagged stdlib-only plugins do) and a user-authored
 one should be read before it is trusted the way any new dependency would be.
 Consent is about *capability class*, not about what a specific call does
 with it — approving `network` for a document approves every networked tool
-it uses, not just the one the user had in mind. What a document asks the
+it uses, not just the one the user had in mind. A tool that logs in somewhere
+does there what that login may: with `postgres`, a database superuser's can read
+files and run programs on the database's own machine. What a document asks the
 user's own model is not gated: a prompt can hold anything the document has
 been allowed to read, and goes to the provider the host configured. If that
 model looks things up on the web by itself, a prompt can tell it where, and
@@ -574,11 +580,10 @@ only go that same way. An entry of a `folder` source is on the user's own disk
 already, so it may read the prompt files of the project around it (§10) and
 name its documents without asking. A file that a document only reaches as it
 runs (a script its `shell` step starts, the prompt text a state path names, §10)
-is data to it, and no part of what was approved. A `use: path:` child that was approved with
-the document, and a generated (`inline:`) plan, are not independently gated —
-only bound to whatever ceiling the run already carries — because they are the
-enclosing document's own content, the same reasoning that limits them from
-setting their own host settings (§6). `cof fetch` writing a file to disk, then a
+is data to it, and no part of what was approved. What a library document hands
+back to one of the user's own is data there, too: one that needs nothing is
+never asked about, so don't run its answer as a command or as steps unread.
+`cof fetch` writing a file to disk, then a
 later `cof run ./that-file.yml`, is a run by path (§6) and is never gated
 here, whatever the file's origin — read a fetched file before running it
 that way, or run it through `cof run-library`.

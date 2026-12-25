@@ -322,3 +322,35 @@ def test_cof_trust_document_with_no_gated_capabilities_needs_no_confirmation(
 
     assert result.exit_code == 0, result.output
     assert "none of the gated capabilities" in result.output
+
+
+def test_trust_lists_what_the_yes_covers(tmp_path: Path) -> None:
+    """Everything there is to read first, and what couldn't be found."""
+    shelf = tmp_path / "shelf"
+    sources = [{"type": "folder", "name": "mine", "path": str(shelf)}, {"type": "curation"}]
+    config = _config_file(tmp_path, library={"sources": sources})
+    texts = {
+        "doc.yml": (
+            "prompts: {v: {file: voice.md}}\n"
+            "effects:\n"
+            "  - {type: use, name: a, path: part.yml}\n"
+            "  - {type: use, name: b, ref: 'mine:other'}\n"
+            "  - {type: use, name: c, ref: utilities/summarize, inputs: {text: x}}\n"
+            "  - {type: use, name: d, ref: 'elsewhere:gone'}\n"
+        ),
+        "voice.md": "a voice",
+        "part.yml": "effects: [{type: tool, name: t, provider: shell, params: {command: ls}}]\n",
+        "other.yml": "prompts: {w: {file: more.md}}\neffects: [{type: yield, name: y, template: x}]\n",
+        "more.md": "more",
+        "profiles/fast.yml": "inputs: {x: 1}\n",
+    }
+    for name, text in texts.items():
+        (shelf / name).parent.mkdir(parents=True, exist_ok=True)
+        (shelf / name).write_text(text, encoding="utf-8")
+    doc = shelf / "doc.yml"
+
+    result = runner.invoke(app, ["trust", str(doc), "-c", str(config), "--yes"])
+    assert result.exit_code == 0, result.output
+    listed = [line.removeprefix("  with ") for line in result.output.splitlines() if "  with " in line]
+    assert listed == [str((shelf / name).resolve()) for name in sorted(texts) if name != "doc.yml"]
+    assert "Not found from here: elsewhere:gone." in result.output

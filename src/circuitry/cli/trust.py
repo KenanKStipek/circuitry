@@ -62,9 +62,9 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
     """Capability consent for an orchestration document (#275).
 
     The interactive counterpart to the in-run prompt
-    (:mod:`circuitry.cli.document_consent`): shows what the document and its
-    statically reachable ``use`` children need, then records a yes against
-    its content digest in the same store a project config's trust lives in
+    (:mod:`circuitry.cli.document_consent`): shows the document, the files that
+    a yes covers with it and what they all need, then records the yes against
+    their digest in the same store a project config's trust lives in
     (a different top-level key, see :mod:`circuitry.cli.config_trust`) — so
     approving it here is exactly what answering "y" to the in-run prompt
     does, just ahead of time, for a CI job or a document reached through
@@ -73,9 +73,11 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
     from ..plugins.capabilities import CAPABILITIES
     from .config import resolve_config
     from .document_consent import (
+        _record_yes,
         approval_for,
         consented_capabilities,
-        record_consent,
+        is_bundled,
+        not_found,
         required_capabilities,
     )
     from .orchestration_loader import load_orchestration_file
@@ -97,12 +99,22 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
     # Shared with the run's own gate and `core.use` (#396), so what is
     # trusted here is found there.
     try:
-        digest = approval_for(path, orch, runtime=cfg.runtime, file_cache=file_cache).digest
-    except OSError as exc:  # a file it brings along
+        approval = approval_for(path, orch, runtime=cfg.runtime, file_cache=file_cache)
+    except OSError as exc:  # a file it uses
         raise _fail(str(exc)) from exc
-    consented = consented_capabilities(digest, store_path=store)
+    consented = consented_capabilities(approval.as_root, store_path=store)
 
     console.print(f"[bold]Orchestration:[/bold] {escape(str(path.resolve()))}")
+    # What was read is what a yes covers, but for Circuitry's own library.
+    for file in sorted({file.resolve() for file in file_cache} - {path.resolve()}):
+        if not is_bundled(file):
+            console.print(f"  with {escape(str(file))}", soft_wrap=True)
+    missing = not_found(orch, path=path, runtime=cfg.runtime, file_cache=file_cache)
+    if missing:
+        console.print(
+            f"[yellow]Not found from here:[/yellow] {escape(', '.join(missing))}. A run that finds "
+            "it asks again. If a config names its library, pass that with `--config`."
+        )
     if not needed:
         console.print(
             f"It uses none of the gated capabilities ({', '.join(CAPABILITIES)}) "
@@ -123,13 +135,13 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
         raise typer.Exit(code=1)
 
     try:
-        entry = record_consent(digest, needed, store_path=store)
+        entry = _record_yes([approval.digest, approval.as_root], needed, store_path=store)
     except OSError as exc:
         raise _fail(str(exc)) from exc
     console.print(
         f"[green]Consented:[/green] {escape(str(path.resolve()))} "
         f"(sha256 {entry.sha256[:12]}…) may use {', '.join(entry.capabilities)}. "
-        "Applies until the file changes; an edited document needs `cof trust` again."
+        "Applies until any of it changes; then it needs `cof trust` again."
     )
 
 

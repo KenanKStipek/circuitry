@@ -151,6 +151,7 @@ def check_use_refs(
     *,
     root_path: Path | None = None,
     runtime: dict[str, Any] | None = None,
+    came_in: Path | None = None,
 ) -> list[tuple[str, str]]:
     """Walk the static `use` graph, reporting refs that need a refresh.
 
@@ -159,41 +160,36 @@ def check_use_refs(
     here: only a never-fetched source is, because that is the failure a command
     can fix. Traversal follows resolved children across sources (cache paths
     included) so a ref buried three orchestrations deep still fails early.
+    *came_in* as in :func:`~circuitry.core.cycle_check.iter_use_children`.
     """
-    from .cycle_check import collect_use_refs, load_orch, resolve_reference
+    from .cycle_check import _start, collect_use_refs, follow_use, load_orch
 
     registry = build_registry(runtime)
     problems: list[tuple[str, str]] = []
     seen_refs: set[str] = set()
     visited: set[str] = set()
 
-    def walk(node: dict[str, Any], parent_dir: Path | None) -> None:
+    def walk(node: dict[str, Any], folder: Path | None, came_in: Path | None) -> None:
         for kind, value in collect_use_refs(node):
             if kind == "ref":
                 if value in seen_refs:
                     continue
                 seen_refs.add(value)
                 try:
-                    resolved = resolve_ref(value, registry=registry)
+                    resolve_ref(value, registry=registry)
                 except LibraryRefError as exc:
                     problems.append((value, str(exc)))
                     continue
-                child = resolved.path if resolved is not None else None
-            else:
-                child = resolve_reference(
-                    kind, value, parent_dir=parent_dir, registry=registry
-                )
-            if child is None:
+            found = follow_use(
+                kind, value, parent_dir=folder, came_in=came_in, registry=registry,
+                runtime=runtime,
+            )  # fmt: skip
+            if found is None or str(found.path) in visited:
                 continue
-            key = str(child.resolve())
-            if key in visited:
-                continue
-            visited.add(key)
-            child_orch = load_orch(child)
-            if child_orch:
-                walk(child_orch, child.parent)
+            visited.add(str(found.path))
+            walk(load_orch(found.path), found.path.parent, found.came_in)
 
-    walk(orch, root_path.parent if root_path is not None else None)
+    walk(orch, *_start(root_path, came_in, registry=registry, runtime=runtime))
     return problems
 
 

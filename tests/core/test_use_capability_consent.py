@@ -111,7 +111,7 @@ def test_path_child_within_the_ceiling_passes(tmp_path: Path) -> None:
     assert _limits(child, runtime_config=_under("shell", "network", approved=child)) is None
 
 
-def test_a_file_that_was_not_approved_with_the_document_uses_nothing_that_was(
+def test_a_file_that_was_not_approved_with_the_document_does_not_run_under_its_consent(
     tmp_path: Path,
 ) -> None:
     child = _child(tmp_path, SHELL)
@@ -121,22 +121,25 @@ def test_a_file_that_was_not_approved_with_the_document_uses_nothing_that_was(
         with pytest.raises(CapabilityConsentError) as refusal:
             _limits(child, runtime_config=config)
         assert str(refusal.value) == (
-            f"use 'u': child {child} needs shell, and it isn't among the files that were approved "
-            "with this document, as they were: a template named it, or it changed. To allow it "
-            "for one run, pass `--allow-capabilities shell`."
+            f"use 'u': child {child} isn't among the files that were approved with this document, "
+            "as they were: a template named it, or it changed. To allow it for one run, pass "
+            "`--allow-capabilities shell`."
         )
 
-    # What this one run was given holds for it, and only that.
-    given = {**_under("shell", "network"), "_capability_allow": ["shell"]}
-    limits = _limits(child, runtime_config=given)
-    assert limits is not None
-    assert limits[CAPABILITY_CEILING_KEY] == ["shell"]
-
-    # One that needs nothing runs, and what it goes on to use is held to that.
+    # Not even one that needs nothing: what it says can steer a step that does.
     plain = _child(tmp_path, {"type": "yield", "name": "y", "template": "x"})
-    limits = _limits(plain, runtime_config=_under("shell"))
-    assert limits is not None
-    assert limits[CAPABILITY_CEILING_KEY] == []
+    with pytest.raises(CapabilityConsentError, match="isn't among the files"):
+        _limits(plain, runtime_config=_under("shell"))
+
+    # What this one run was given has to cover all that the document may do.
+    child = _child(tmp_path, SHELL)
+    given = {**_under("shell", "network"), "_capability_allow": ["shell"]}
+    with pytest.raises(CapabilityConsentError, match="--allow-capabilities network,shell`"):
+        _limits(child, runtime_config=given)
+    given["_capability_allow"] = ["shell", "network"]
+    assert _limits(child, runtime_config=given) is None
+    plain = _child(tmp_path, {"type": "yield", "name": "y", "template": "x"})
+    assert _limits(plain, runtime_config=_under()) is None
 
 
 def test_a_library_document_cannot_borrow_what_another_entry_was_approved_for(
@@ -144,12 +147,12 @@ def test_a_library_document_cannot_borrow_what_another_entry_was_approved_for(
 ) -> None:
     child = _child(tmp_path, HTTP)
     _record(child, "network", "shell")
-    with pytest.raises(CapabilityConsentError) as refusal:
-        _limits(child, ref=True, runtime_config=_under("shell"))
-    assert "needs network, beyond this document's consented capabilities (shell)." in str(refusal.value)
-    limits = _limits(child, ref=True, runtime_config=_under("network", "env"))
-    assert limits is not None
-    assert limits[CAPABILITY_CEILING_KEY] == ["network"]
+    with pytest.raises(CapabilityConsentError, match="isn't among the files"):
+        _limits(child, ref=True, runtime_config=_under("network"))
+    # Approved along with the document, it runs under that.
+    limits = _limits(child, ref=True, runtime_config=_under("network", approved=child))
+    assert limits == {LIBRARY_ROOT_KEY: str(tmp_path.resolve())}
+    # For the user's own document, its own yes counts.
     limits = _limits(child, ref=True)
     assert limits is not None
     assert limits[CAPABILITY_CEILING_KEY] == ["network", "shell"]
@@ -184,12 +187,11 @@ def test_ref_child_with_no_own_gated_tools_still_carries_its_consent_forward(
 def test_a_ref_reached_only_through_an_inline_child_still_needs_consent(
     tmp_path: Path,
 ) -> None:
-    """`ref_child_requirements`'s static walk skips `inline:` content (its
-    text isn't known until it renders), so a `use: ref:` nested inside a
-    generated/inline document (reflector, decompose) is invisible to the
-    up-front gate. The run-time check closes that gap: every `use` effect,
-    an inline child's own nested ones included, goes through the same
-    `_limits_of_child` as it loads.
+    """A `use: ref:` nested inside a document that is only written at run
+    time (reflector, decompose) is invisible to the up-front gate. The
+    run-time check closes that gap: every `use` effect, an inline child's own
+    nested ones included, goes through the same `_limits_of_child` as it
+    loads.
     """
     folder = tmp_path / "lib"
     _write_yaml(

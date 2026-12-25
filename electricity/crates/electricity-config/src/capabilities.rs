@@ -73,7 +73,7 @@ const PLUGIN_CAPABILITIES: &[(&str, &[&str])] = &[
     ("tar", &[FS_WRITE]),
     ("zip", &[FS_WRITE]),
     ("gzip", &[FS_WRITE]),
-    ("vector_search", &[FS_WRITE]),
+    ("vector_search", &[FS_WRITE, NETWORK]),
     ("comfyui", &[NETWORK]),
     ("http", &[NETWORK]),
     ("email_smtp", &[NETWORK]),
@@ -332,10 +332,26 @@ fn reads_a_file(name: &str, params: &Dict, stage: Params) -> bool {
             .is_some_and(|url| !templated(url) && !web(url))
 }
 
+/// `_loads_a_folder`: whether this use of tool *name* loads a model from a
+/// local folder, which can bring Python along.
+fn loads_a_folder(name: &str, params: &Dict, stage: Params) -> bool {
+    let model = get(params, "model").filter(|model| is_truthy(Some(model)));
+    let Some(model) = model.filter(|_| name == "embed" || name == "rerank") else {
+        return false;
+    };
+    let model = model.py_str();
+    if stage != Params::Final && model.contains("{{") {
+        return false;
+    }
+    let path = std::path::Path::new(&model);
+    model.starts_with('.') || path.is_absolute() || path.exists()
+}
+
 /// `plugins/capabilities.py::tool_capabilities`: what one use of tool
-/// *plugin_name* needs -- its tags, and `fs-read` when its *params* have it
-/// read a local file. What can't be known counts as a yes, but for a page's
-/// templated address: that is looked at when the tool runs.
+/// *plugin_name* needs -- its tags, `fs-read` when its *params* have it read a
+/// local file, and `python_eval` when they have it load a model from a local
+/// folder. What can't be known counts as a yes, but for a page's or a model's
+/// templated name: that is looked at when the tool runs.
 pub fn tool_capabilities(
     plugin_name: &str,
     params: Option<&Dict>,
@@ -343,8 +359,13 @@ pub fn tool_capabilities(
 ) -> BTreeSet<String> {
     let name = py_strip(plugin_name).to_lowercase();
     let mut needed = capabilities_of(&name);
-    if reads_a_file(&name, params.unwrap_or(&Dict::new()), stage) {
+    let none = Dict::new();
+    let params = params.unwrap_or(&none);
+    if reads_a_file(&name, params, stage) {
         needed.insert(FS_READ.to_string());
+    }
+    if loads_a_folder(&name, params, stage) {
+        needed.insert(PYTHON_EVAL.to_string());
     }
     needed
 }

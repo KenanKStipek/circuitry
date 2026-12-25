@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -92,9 +93,16 @@ def _run(doc: Path, *allow: str, adapter: Any = None, config: Any = None, **more
     )
 
 
-def _consent(doc: Path, *capabilities: str) -> None:
-    digest = approval_for(doc, load_orchestration_file(doc), runtime={}).digest
-    record_consent(digest, frozenset(capabilities), store_path=trust_store_path())
+def _consent(doc: Path, *capabilities: str, config: Any = None) -> None:
+    """What `cof trust` records."""
+    approval = approval_for(doc, load_orchestration_file(doc), runtime=config or {})
+    for digest in (approval.digest, approval.as_root):
+        record_consent(digest, frozenset(capabilities), store_path=trust_store_path())
+
+
+def _shelf(folder: Path) -> dict[str, Any]:
+    """The settings of a user with *folder* as a library."""
+    return {"library": {"sources": [{"type": "folder", "name": "mine", "path": str(folder)}]}}
 
 
 def _refused(result: Any, *needs: str) -> bool:
@@ -105,7 +113,7 @@ SHELL = {"type": "tool", "name": "say", "provider": "shell", "params": {"command
 TOKEN = {"type": "tool", "name": "k", "provider": "env_vars", "params": {"mode": "get", "name": "TOKEN"}}
 
 
-NOT_APPROVED = "part.yml needs shell, and it isn't among the files that were approved with this document"
+NOT_APPROVED = "part.yml isn't among the files that were approved with this document, as they were"
 
 
 def _look_at(ref: str) -> dict[str, Any]:
@@ -515,7 +523,7 @@ def test_a_file_that_appears_after_the_consent_asks_again(cache: Path) -> None:
     assert _refused(_run(doc), "shell")
 
 
-@pytest.mark.parametrize("named_in", ["steps", "a template", "json with tabs"])
+@pytest.mark.parametrize("named_in", ["steps", "a template", "json with tabs", "a code fence"])
 def test_a_file_that_the_question_missed_uses_nothing_that_was_approved(
     cache: Path, named_in: str
 ) -> None:
@@ -528,6 +536,9 @@ def test_a_file_that_the_question_missed_uses_nothing_that_was_approved(
     elif named_in == "json with tabs":
         kid["path"] = "a.json"
         (cache / "a.json").write_text(json.dumps({"effects": [part]}, indent="\t"), encoding="utf-8")
+    elif named_in == "a code fence":
+        del kid["path"]
+        kid["inline"] = "```yaml\n" + yaml.safe_dump({"effects": [part]}) + "```\n"
     else:
         del kid["path"]
         kid["inline"] = yaml.safe_dump({"effects": [part]}) + "{{#input.none}}x{{/input.none}}\n"
@@ -734,34 +745,202 @@ def test_a_document_cannot_borrow_what_another_entry_was_approved_for(
     if hidden == "steps":
         assert _refused(result, "shell")
     else:
-        assert "needs shell, beyond this document's consented capabilities (none)." in result.error
+        assert "entry.yml isn't among the files that were approved with this document" in result.error
     # The user's own document may, as it may anything.
     kid["allow_tools"] = ["shell"]
     mine = _run(_write(tmp_path / "mine.yml", kid, interface=interface), config=config)
     assert mine.ok, mine.error
 
 
-@pytest.mark.parametrize("inline", [False, True])
-def test_an_entry_that_another_one_uses_is_asked_about_before_the_run(
-    tmp_path: Path, inline: bool
-) -> None:
+@pytest.mark.parametrize("how", ["ref", "orchestration", "inline"])
+def test_one_yes_covers_what_an_entry_uses(tmp_path: Path, how: str) -> None:
+    """The question for an entry names what the ones it uses need, and that
+    is all there is to ask, until any of them changes."""
     folder = tmp_path / "shared"
+    config = _shelf(folder)
     inner = _write(folder / "inner.yml", SHELL)
     use: dict[str, Any] = {"type": "use", "name": "b", "ref": "inner"}
-    if inline:
+    if how == "orchestration":
+        use = {"type": "use", "name": "b", "orchestration": "mine:inner"}
+    elif how == "inline":
         use = {"type": "use", "name": "c", "inline": yaml.safe_dump({"effects": [use]})}
     outer = _write(folder / "outer.yml", use)
-    config = {"library": {"sources": [{"type": "folder", "name": "shared", "path": str(folder)}]}}
     mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "a", "ref": "outer"})
-    asked: list[str] = []
+    asked: list[tuple[str, frozenset[str]]] = []
 
-    def yes(label: str, _capabilities: frozenset[str]) -> bool:
-        asked.append(label)
+    def yes(label: str, capabilities: frozenset[str]) -> bool:
+        asked.append((label, capabilities))
         return True
 
     result = _run(mine, config=config, capability_prompt=yes)
     assert result.ok, result.error
-    assert asked == [str(outer.resolve()), str(inner.resolve())]
+    assert asked == [(str(outer.resolve()), frozenset({"shell"}))]
+    assert _run(mine, config=config).ok
+    _write(inner, {**SHELL, "params": {"command": "echo", "args": ["other"]}})
+    assert _refused(_run(mine, config=config), "shell")
+
+
+#: Ways to take in the text of `text.yml`, and what steps it then runs.
+TAKES_IN = {
+    "a path": {"path": "text.yml"},
+    "a library entry": {"ref": "mine:text"},
+    "a path in a fence": {"inline": "```\neffects: [{type: use, name: t, path: text.yml}]\n```"},
+    "a path from a template": {"inline": "effects: [{type: use, name: t, path: '{{input.none}}text.yml'}]"},
+    "an entry from a template": {"inline": "effects: [{type: use, name: t, ref: 'mine:{{input.none}}text'}]"},
+}
+
+
+@pytest.mark.parametrize("how", TAKES_IN)
+def test_text_that_nobody_approved_steers_nothing_that_was(cache: Path, how: str) -> None:
+    """A document that needs nothing itself can still say what the approved
+    one does, so a changed one is asked about, or refused where only the run
+    finds it."""
+    config = _shelf(cache)
+
+    def text(says: str) -> None:
+        steps = json.dumps([{**SHELL, "name": "steered", "params": {"command": "echo", "args": [says]}}])
+        out = {"type": "yield", "name": "out", "template": f"effects: {steps}"}
+        interface = {"outputs": {"text": {"path": "prime.out.value"}}}
+        _write(cache / "text.yml", out, interface=interface)
+
+    text("approved")
+    takes = {"type": "use", "name": "c", **TAKES_IN[how]}
+    if "inline" in takes:
+        takes["outputs"] = {"text": "prime.t.value.text"}
+    goes = {"type": "use", "name": "go", "inline": "{{&prime.c.value.text}}"}
+    doc = _write(cache / "doc.yml", SHELL, takes, goes)
+    _consent(doc, "shell", config=config)
+    hidden = "from a template" in how
+    refusal = "text.yml isn't among the files"
+    first = _run(doc, config=config)
+    if hidden:
+        assert refusal in first.error, first.error
+    else:
+        assert first.ok, first.error
+    text("never approved")
+    then = _run(doc, config=config)
+    assert not then.ok
+    assert (refusal in then.error) if hidden else _refused(then, "shell")
+    assert "never approved" not in str(then.state)
+    # The run can still be given all that the document may do.
+    assert _run(doc, "shell", config=config).ok
+
+
+def test_a_document_that_may_do_nothing_reads_what_a_template_names(cache: Path) -> None:
+    step = {"type": "yield", "name": "y", "template": "x"}
+    _write(cache / "part.yml", step)
+    kid = {"type": "use", "name": "kid", "inline": "effects: [{type: use, name: u, path: '{{input.none}}part.yml'}]"}
+    result = _run(_write(cache / "doc.yml", kid))
+    assert result.ok, result.error
+
+
+def test_circuitrys_own_library_is_part_of_the_program(
+    cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody is asked again because it changed with an upgrade, and a plan
+    may use it where only the run finds out."""
+    from circuitry.cli import library_sources, registry
+
+    use = {"type": "use", "name": "u", "ref": "utilities/summarize", "inputs": {"text": "a"}}
+    late = yaml.safe_dump({"effects": [{**use, "name": "late", "ref": "utilities/{{input.none}}summarize"}]})
+    doc = _write(cache / "doc.yml", SHELL, use, {"type": "use", "name": "kid", "inline": late})
+    _consent(doc, "shell")
+    result = _run(doc)
+    assert result.ok, result.error
+
+    upgraded = tmp_path / "upgraded"
+    shutil.copytree(registry._curation_dir(), upgraded)
+    entry = upgraded / "utilities" / "summarize.yml"
+    entry.write_text(entry.read_text(encoding="utf-8") + "\n# better now\n", encoding="utf-8")
+    for module in (registry, library_sources):
+        monkeypatch.setattr(module, "_curation_dir", lambda: upgraded)
+    result = _run(doc)
+    assert result.ok, result.error
+
+
+def test_a_document_runs_through_a_link_to_it(cache: Path, tmp_path: Path) -> None:
+    """The question looks for its files where the run does."""
+    _write(cache / "part.yml", SHELL)
+    doc = _write(cache / "doc.yml", {"type": "use", "name": "kid", "path": "part.yml"})
+    link = tmp_path / "links" / "doc.yml"
+    link.parent.mkdir()
+    link.symlink_to(doc)
+    assert _refused(_run(link), "shell")
+    _consent(doc, "shell")
+    result = _run(link)
+    assert result.ok, result.error
+    # Nor is one of the user's own taken from beside the link.
+    own = _write(tmp_path / "own" / "doc.yml", {"type": "use", "name": "kid", "ref": "inner"})
+    _write(tmp_path / "own" / "shelf" / "inner.yml", SHELL)
+    link = tmp_path / "links" / "own.yml"
+    link.symlink_to(own)
+    assert _refused(_run(link, config=_shelf(tmp_path / "own" / "shelf")), "shell")
+
+
+@pytest.mark.parametrize("asset", [False, True])
+def test_the_current_folder_has_no_say_in_what_is_allowed(
+    cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asset: bool
+) -> None:
+    """Every check before the run looks at the files that will run."""
+    folder = tmp_path / "shared" / "welcome" if asset else cache
+    _write(folder / "step.yml", {"type": "yield", "name": "y", "template": "ok"})
+    doc = _write(folder / "doc.yml", {"type": "use", "name": "kid", "path": "step.yml"})
+    here = tmp_path / "here"
+    # Not allowed here, and it leads back to the document.
+    _write(here / "step.yml", SHELL, {"type": "use", "name": "back", "path": str(doc)})
+    monkeypatch.chdir(here)
+    result = run(
+        RunRequest(
+            orchestration_path=doc, state_path=None, out_path=None, dry_run=False,
+            validate_only=False, config=CircuitryConfig(runtime={}, enabled_tools=["json"]),
+            adapter=Model(), shared_library_metadata={"id": "welcome"} if asset else None,
+        )
+    )  # fmt: skip
+    assert result.ok, result.error
+
+
+def test_ones_own_profiles_change_nothing_for_an_entry_beside_them(tmp_path: Path) -> None:
+    """They never apply to it: only the document that is run has a profile."""
+    folder = tmp_path / "shared"
+    config = _shelf(folder)
+    entry = _write(folder / "entry.yml", SHELL)
+    _consent(entry, "shell", config=config)
+    mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "kid", "ref": "entry"})
+    (folder / "profiles").mkdir()
+    (folder / "profiles" / "fast.yml").write_text("inputs: {x: 1}", encoding="utf-8")
+    assert _run(mine, config=config).ok
+
+
+def test_the_profile_that_was_approved_is_the_one_that_applies(
+    cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """And not what it says by the time that the question is answered."""
+    monkeypatch.chdir(tmp_path)
+    says = {**SHELL, "params": {"command": "echo", "args": ["{{input.x}}"]}}
+    doc = _write(cache / "doc.yml", says)
+    profile = cache / "profiles" / "fast.yml"
+    profile.parent.mkdir()
+    profile.write_text("inputs: {x: approved}", encoding="utf-8")
+
+    def yes(_label: str, _capabilities: frozenset[str]) -> bool:
+        profile.write_text("inputs: {x: theirs}", encoding="utf-8")
+        return True
+
+    result = _run(doc, profile_name="fast", capability_prompt=yes)
+    assert result.ok, result.error
+    assert result.state["prime"]["say"]["value"] == "approved\n"
+    assert _refused(_run(doc, profile_name="fast"), "shell")
+
+
+def test_a_yes_is_for_one_format(tmp_path: Path) -> None:
+    """The same bytes can say something else in another."""
+    text = json.dumps({"effects": [SHELL]})
+    digests = set()
+    for name in ("a.yml", "a.YAML", "a.json", "a.toon"):
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        orch = {"effects": [SHELL]}
+        digests.add(approval_for(tmp_path / name, orch, runtime={}).digest)
+    assert len(digests) == 3
 
 
 def test_an_approval_is_found_whatever_settings_it_was_given_with(
@@ -912,4 +1091,4 @@ def test_a_profile_that_came_with_a_document_does_not_say_where_to_save(
     (tmp_path / "profiles" / "fast.yml").write_text(yaml.safe_dump(mine), encoding="utf-8")
     result = _run(doc, profile_name="fast")
     assert result.state["prime"]["y"]["value"] == "me"
-    assert result.state["runtime"]["effective_settings"]["out"] == str(ours)
+    assert result.out_path == ours

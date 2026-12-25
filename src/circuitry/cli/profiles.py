@@ -325,7 +325,9 @@ def validate_profile_routing_pins(
     )
 
 
-def parse_profile_document(path: Path, *, name: str) -> dict[str, Any]:
+def parse_profile_document(
+    path: Path, *, name: str, file_cache: dict[Path, bytes] | None = None
+) -> dict[str, Any]:
     """Read and schema-check a profile file without resolving effect paths.
 
     The path check needs a target orchestration; an editor loading a profile
@@ -334,7 +336,9 @@ def parse_profile_document(path: Path, *, name: str) -> dict[str, Any]:
     file. Schema errors still raise, because a malformed file has nothing
     coherent to render.
     """
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    from ..core.prompt_files import _decode_prompt_text, read_file_cached
+
+    raw = yaml.safe_load(_decode_prompt_text(read_file_cached(path, file_cache))) or {}
     if not isinstance(raw, dict):
         raise ProfileValidationError(
             f"Profile {name!r} at {path} must be a mapping/object at the root."
@@ -380,17 +384,19 @@ def load_profile(
     orch: dict[str, Any],
     cwd: Path | None = None,
     own_document: bool = True,
+    file_cache: dict[Path, bytes] | None = None,
 ) -> ProfileSettings:
     """Discover, parse, and validate a named profile file.
 
     For a document somebody else wrote (*own_document* False), a profile
     found beside it came with it, so its :data:`HOST_KEYS` don't apply;
-    ``ignored`` names the ones it has.
+    ``ignored`` names the ones it has. *file_cache* is the run's own (#405):
+    the profile that applies is the one that was approved with the document.
     """
     path = discover_profile_path(
         name=name, orchestration_path=orchestration_path, cwd=cwd, own_document=own_document
     )
-    raw = parse_profile_document(path, name=name)
+    raw = parse_profile_document(path, name=name, file_cache=file_cache)
 
     effects_raw = raw.get("effects") or {}
     _validate_effect_paths(effects_raw, orch=orch, profile_name=name)

@@ -502,10 +502,15 @@ def validate_report(
             issues.append(ValidationIssue("allowlist", str(exc)))
 
     try:
-        from ..core.prompt_files import default_project_root
+        from ..cli.library_sources import confinement_root_for_document
 
         _document_dir = path.resolve().parent
-        _confinement_root = default_project_root(_document_dir)
+        _confinement_root = confinement_root_for_document(
+            path,
+            _document_dir,
+            library_registry=library_registry,
+            is_cache_path=library_registry.is_cache_path(path),
+        )
         _root_def = compile_orchestration(
             orch=orch,
             root_name="prime",

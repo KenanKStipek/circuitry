@@ -985,7 +985,7 @@ pub(crate) fn compile_use(
         effect
             .get(&Value::Str(key.to_string()))
             .and_then(Value::as_str)
-            .map(str::trim)
+            .map(electricity_value::pycompat::py_strip)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
     };

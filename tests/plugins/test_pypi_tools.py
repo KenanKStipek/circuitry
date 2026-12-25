@@ -628,6 +628,24 @@ def test_rss_fetch_against_a_closed_port_with_a_hidden_slash_credential(
     assert "alice" not in str(excinfo.value)
 
 
+def _use_requests(monkeypatch: pytest.MonkeyPatch, fake: Any) -> None:
+    """Install *fake* as ``requests``, with a session that calls its own
+    ``get`` and ``request``."""
+
+    class Session:
+        get = staticmethod(getattr(fake, "get", None) or (lambda *_, **__: None))
+        request = staticmethod(getattr(fake, "request", None) or (lambda **_: None))
+
+        def __enter__(self) -> Session:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+    fake.Session = Session
+    monkeypatch.setitem(sys.modules, "requests", fake)
+
+
 def test_webhook_posts_json_with_mocked_requests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -653,7 +671,7 @@ def test_webhook_posts_json_with_mocked_requests(
         return FakeResponse()
 
     fake_mod.request = fake_request
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebhookPlugin().execute(
@@ -687,7 +705,7 @@ def test_webhook_raw_url_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
             self.headers = {"Content-Type": "text/plain"}
 
     fake_mod.request = lambda **kwargs: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     password = "pw_value_pw_value"
@@ -719,7 +737,7 @@ def test_webhook_5xx_retry_then_succeed(monkeypatch: pytest.MonkeyPatch) -> None
         return R(s)
 
     fake_mod.request = fake_request
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
     # Speed up retries.
     monkeypatch.setattr("circuitry.plugins.webhook.time.sleep", lambda _: None)
@@ -746,7 +764,7 @@ def test_webhook_4xx_sets_ok_false_by_default(monkeypatch: pytest.MonkeyPatch) -
             self.headers = {"Content-Type": "text/plain"}
 
     fake_mod.request = lambda **kwargs: R()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebhookPlugin().execute(params={"url": "https://x.test"})
@@ -777,7 +795,7 @@ def test_webhook_4xx_stderr_includes_reason_but_not_a_canary_secret(
             self.headers = {"Content-Type": "application/json"}
 
     fake_mod.request = lambda **kwargs: R()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebhookPlugin().execute(params={"url": "https://x.test"})
@@ -801,7 +819,7 @@ def test_webhook_fail_on_error_false_keeps_ok_true_on_4xx(
             self.headers = {"Content-Type": "text/plain"}
 
     fake_mod.request = lambda **kwargs: R()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebhookPlugin().execute(
@@ -829,7 +847,7 @@ def test_webhook_connection_failure_scrubs_a_url_in_the_exception_text(
         )
 
     fake_mod.request = fake_request
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     with pytest.raises(RuntimeError) as excinfo:
@@ -851,7 +869,7 @@ def test_web_fetch_html_mode(monkeypatch: pytest.MonkeyPatch) -> None:
         headers: ClassVar[dict[str, str]] = {"Content-Type": "text/html"}
 
     fake_mod.get = lambda *a, **k: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebFetchPlugin().execute(
@@ -877,7 +895,7 @@ def test_web_fetch_4xx_sets_ok_false_by_default(
         headers: ClassVar[dict[str, str]] = {"Content-Type": "text/html"}
 
     fake_mod.get = lambda *a, **k: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebFetchPlugin().execute(params={"url": "https://x.test", "mode": "html"})
@@ -903,7 +921,7 @@ def test_web_fetch_raw_url_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
         headers: ClassVar[dict[str, str]] = {"Content-Type": "text/html"}
 
     fake_mod.get = lambda *a, **k: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     password = "pw_value_pw_value"
@@ -932,7 +950,7 @@ def test_web_fetch_connection_failure_scrubs_a_url_in_the_exception_text(
         )
 
     fake_mod.get = fake_get
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     with pytest.raises(RuntimeError) as excinfo:
@@ -964,7 +982,7 @@ def test_web_fetch_4xx_stderr_includes_reason_but_not_a_canary_secret(
         headers: ClassVar[dict[str, str]] = {"Content-Type": "application/json"}
 
     fake_mod.get = lambda *a, **k: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebFetchPlugin().execute(params={"url": "https://x.test", "mode": "json"})
@@ -994,7 +1012,7 @@ def test_web_fetch_defaults_timeout_to_the_effect_budget(
         return FakeResponse()
 
     fake_mod.get = fake_get
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     WebFetchPlugin().execute(
@@ -1031,7 +1049,7 @@ def test_web_fetch_params_timeout_ms_cannot_exceed_the_effect_budget(
         return FakeResponse()
 
     fake_mod.get = fake_get
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     WebFetchPlugin().execute(
@@ -1053,7 +1071,7 @@ def test_web_fetch_text_via_trafilatura(monkeypatch: pytest.MonkeyPatch) -> None
         headers: ClassVar[dict[str, str]] = {"Content-Type": "text/html"}
 
     fake_mod.get = lambda *a, **k: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     fake_traf = types.ModuleType("trafilatura")
@@ -1076,7 +1094,7 @@ def test_web_fetch_json_mode(monkeypatch: pytest.MonkeyPatch) -> None:
         headers: ClassVar[dict[str, str]] = {"Content-Type": "application/json"}
 
     fake_mod.get = lambda *a, **k: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebFetchPlugin().execute(

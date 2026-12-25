@@ -703,7 +703,8 @@ fn resolve_path_child(
     {
         return Ok(own);
     }
-    let candidates = [PathBuf::from(raw), orchestration_dir.join(raw)];
+    let path = electricity_compiler::use_children::python_path(raw);
+    let candidates = [path.clone(), orchestration_dir.join(path)];
     let found = candidates.into_iter().find(|path| path.is_file());
     if came_in.is_some() {
         // `_check_file_reach`: a file outside the folder that a library
@@ -748,12 +749,16 @@ struct LoadedChild {
     /// The full hex digest (`meta.orchestration_sha256`).
     digest: String,
     document_dir: PathBuf,
+    /// What it was compiled as.
+    #[cfg(test)]
     origin: electricity_compiler::DocumentOrigin,
     /// `None` for an inline child (`meta.resolved_path` stays `null`).
     resolved_path: Option<String>,
+    /// What compiling it gave, from the bytes that consent saw too.
+    program: Result<Program, String>,
     /// What consent sees of it, from the bytes that *document* was read from:
     /// all that a library entry is, or this one file of the library document
-    /// that brings it along. Empty for any other child.
+    /// that uses it. Empty for any other child.
     approval: library::Approval,
     /// Whether the library is where it comes from: it is limited, and needs
     /// consent of its own.
@@ -764,22 +769,18 @@ struct LoadedChild {
 /// child, checked. Returns the `runtime_config` it runs under where that
 /// differs from this document's own (*runtime_config*).
 ///
-/// An entry from the library must have been consented to by its own digest. A
-/// path or inline child, a reflector's plan among them, is this document's
-/// own content, so it may need no more than the document was consented for;
-/// but a file that wasn't approved with the document as it is now, because
-/// only a template named it or because it changed since, may do what this run
-/// was given for any document, and nothing that was approved.
+/// In the user's own document, which may do anything, a library's must have
+/// been consented to by its own digest, and runs under that. In a library's
+/// document, a child may need no more than that document was consented for,
+/// which covers every file it uses, as it was. Any other file, because only a
+/// template names it or because it changed since, could steer what the document
+/// does with what was approved, even one that needs nothing itself: it runs
+/// only where nothing holds but what this run was given for any document.
 fn limits_of_child(
     name: &str,
     loaded: &LoadedChild,
     runtime_config: &Value,
 ) -> Result<Option<Value>, String> {
-    let held_to = |limits: library::Limits| {
-        let mut config = runtime_config.as_dict().cloned().unwrap_or_default();
-        limits.install(&mut config);
-        Value::Dict(config)
-    };
     let label = format!("use '{name}': child {}", loaded.label);
     let required = electricity_config::required_capabilities(&loaded.document);
     let allowed = electricity_config::allowed_for_this_run(runtime_config);
@@ -787,39 +788,38 @@ fn limits_of_child(
         let limits = library::limits_of(
             &loaded.label,
             Path::new(&loaded.identity),
-            loaded.approval.clone(),
+            &loaded.approval.digest,
+            loaded.approval.files.clone(),
             &required,
             Some(runtime_config),
             &allowed,
         )
         .map_err(|refusal| format!("use '{name}': child {refusal}"))?;
-        return Ok(Some(held_to(limits)));
+        let mut config = runtime_config.as_dict().cloned().unwrap_or_default();
+        limits.install(&mut config);
+        return Ok(Some(Value::Dict(config)));
     }
-    let came_in = library::came_in(runtime_config).filter(|_| {
-        let (path, digest) = (&loaded.identity, &loaded.approval.digest);
-        loaded.resolved_path.is_some()
-            && !electricity_config::is_approved_file(path, digest, runtime_config)
-    });
-    let Some(came_in) = came_in else {
-        electricity_config::require_within_ceiling(&label, &required, runtime_config)
-            .map_err(|err| err.message)?;
-        return Ok(None);
-    };
-    let beyond: BTreeSet<String> = required.difference(&allowed).cloned().collect();
-    if !beyond.is_empty() {
-        let names: Vec<&str> = beyond.iter().map(String::as_str).collect();
-        return Err(format!(
-            "{label} needs {}, and it isn't among the files that were approved with this \
-             document, as they were: a template named it, or it changed. {}",
-            names.join(", "),
-            electricity_config::allow_hint(&beyond)
-        ));
+    let is_approved = loaded.resolved_path.is_none()
+        || electricity_config::is_approved_file(
+            &loaded.identity,
+            &loaded.approval.digest,
+            runtime_config,
+        );
+    if let Some(ceiling) =
+        electricity_config::capability_ceiling(runtime_config).filter(|_| !is_approved)
+    {
+        let needs: BTreeSet<String> = ceiling.union(&required).cloned().collect();
+        if !needs.is_subset(&allowed) {
+            return Err(format!(
+                "{label} isn't among the files that were approved with this document, as they \
+                 were: a template named it, or it changed. {}",
+                electricity_config::allow_hint(&needs)
+            ));
+        }
     }
-    Ok(Some(held_to(library::Limits {
-        ceiling: allowed,
-        came_in: came_in.to_path_buf(),
-        ..Default::default()
-    })))
+    electricity_config::require_within_ceiling(&label, &required, runtime_config)
+        .map_err(|err| err.message)?;
+    Ok(None)
 }
 
 /// `core/use.py::UseRuntime._load_child_orch`, *validate*'s own
@@ -834,6 +834,9 @@ async fn load_child<R: ParamsCtx>(
     ctx: &R,
     run_ctx: &RunContext<'_>,
 ) -> Result<LoadedChild, String> {
+    let compile = |document: &Value, origin: &electricity_compiler::DocumentOrigin| {
+        electricity_compiler::compile_document(document, origin).map_err(|err| err.0)
+    };
     match source {
         UseSource::Inline(text) => {
             let rendered = crate::compose::render_with_composition(
@@ -908,13 +911,16 @@ async fn load_child<R: ParamsCtx>(
             // Generated` regardless, so no confinement root is ever
             // actually consulted for this origin.
             let document_dir = run_ctx.orchestration_dir.to_path_buf();
+            let origin = electricity_compiler::DocumentOrigin::Generated;
             Ok(LoadedChild {
+                program: compile(&document, &origin),
                 document,
                 label: "inline".to_string(),
                 identity,
                 digest,
                 document_dir,
-                origin: electricity_compiler::DocumentOrigin::Generated,
+                #[cfg(test)]
+                origin,
                 resolved_path: None,
                 approval: Default::default(),
                 library_entry: false,
@@ -951,13 +957,16 @@ async fn load_child<R: ParamsCtx>(
             let digest = canonical_json_digest(&document)?;
             let identity = format!("inline:{}", &digest[..16]);
             let document_dir = run_ctx.orchestration_dir.to_path_buf();
+            let origin = electricity_compiler::DocumentOrigin::Generated;
             Ok(LoadedChild {
+                program: compile(&document, &origin),
                 document,
                 label: "inline".to_string(),
                 identity,
                 digest,
                 document_dir,
-                origin: electricity_compiler::DocumentOrigin::Generated,
+                #[cfg(test)]
+                origin,
                 resolved_path: None,
                 approval: Default::default(),
                 library_entry: false,
@@ -992,13 +1001,11 @@ async fn load_child<R: ParamsCtx>(
             let library_entry = came_in.is_none()
                 && library::is_cached(&identity_path, Some(run_ctx.runtime_config));
             // One on-disk read per file for this child's own
-            // load/digest cycle (#405): dropped at this match arm's own
-            // closing brace, well before `load_child`'s caller ever
+            // load/digest/compile cycle (#405): dropped at this match arm's
+            // own closing brace, well before `load_child`'s caller ever
             // `.await`s it, so nothing here crosses a suspension point
             // -- see `electricity_compiler::file_cache::enter`'s own doc
-            // comment. The compile step a caller makes from the
-            // `LoadedChild` this returns is a separate read, after that
-            // `.await` -- DESIGN.md §13.
+            // comment.
             let _use_child_file_cache = electricity_compiler::file_cache::enter();
             let document = electricity_compiler::load_document(&resolved).map_err(|e| e.0)?;
             // Consent goes by the resolved path, and by these same bytes.
@@ -1048,11 +1055,13 @@ async fn load_child<R: ParamsCtx>(
                 }
             };
             Ok(LoadedChild {
+                program: compile(&document, &origin),
                 document,
                 label: label.clone(),
                 identity,
                 digest,
                 document_dir: document_dir.clone(),
+                #[cfg(test)]
                 origin,
                 resolved_path: Some(label),
                 approval,
@@ -1132,8 +1141,7 @@ async fn resolved_inputs_now<R: ParamsCtx>(
     )
     .await
     .ok()?;
-    let child_program =
-        electricity_compiler::compile_document(&loaded.document, &loaded.origin).ok()?;
+    let child_program = loaded.program.ok()?;
 
     let mut rendered_inputs: IndexMap<Value, Value> = IndexMap::new();
     let mut unresolved: std::collections::HashMap<String, String> =
@@ -1426,8 +1434,7 @@ async fn attempt_once<R: ParamsCtx>(
             true,
         );
 
-    let child_program = electricity_compiler::compile_document(&loaded.document, &loaded.origin)
-        .map_err(|e| not_retried(e.0))?;
+    let child_program = loaded.program.map_err(not_retried)?;
 
     let known_groups = known_concurrency_group_names(run_ctx.runtime_config);
     let group_errors =
@@ -3969,19 +3976,23 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
         );
     }
 
-    /// `load_child`'s own `_use_child_file_cache` guard (#405): the child's
-    /// `load_document` and `document_content_digest` reads, both inside
-    /// this one `UseSource::Path` match arm, share one cache -- the child
-    /// is read from disk exactly once for this dispatch. Catches a
+    /// `load_child`'s own `_use_child_file_cache` guard (#405): what loads,
+    /// hashes and compiles the child, all inside this one `UseSource::Path`
+    /// match arm, shares one cache -- the child and its prompt file
+    /// are read from disk exactly once for this dispatch. Catches a
     /// regression that removes this call's own `enter()` directly, not
     /// just a change to `electricity_compiler::file_cache` itself.
     #[tokio::test]
     async fn a_path_child_is_read_from_disk_exactly_once() {
         let project = ChildProject::new("single-read");
         let child_path = project.0.join("child.yml");
+        let voice = project.0.join("voice.md");
+        std::fs::write(&child_path, "prompts: {v: {file: voice.md}}\neffects: []\n").unwrap();
+        std::fs::write(&voice, "a voice").unwrap();
         electricity_compiler::file_cache::reset_read_counts();
         let _origin = loaded_path_child_origin(&project, true).await;
         assert_eq!(electricity_compiler::file_cache::read_count(&child_path), 1);
+        assert_eq!(electricity_compiler::file_cache::read_count(&voice), 1);
     }
 
     /// Issue #578: an inline child is generated, so it is never trusted,

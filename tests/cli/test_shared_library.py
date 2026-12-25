@@ -182,8 +182,9 @@ def test_run_library_accepts_skip_preflight_and_profile_flags(
     assert not (tmp_path / "runs" / "from-the-library.json").exists()
     written = tmp_path / "runs" / "from-profile.json"
     assert written.exists()
+    # Where the user saves runs is nothing for somebody else's document to read.
     state = json.loads(written.read_text(encoding="utf-8"))
-    assert state["runtime"]["effective_settings"]["out"] == "runs/from-profile.json"
+    assert state["runtime"]["effective_settings"]["out"] == "***REDACTED***"
 
 
 def test_run_library_stashes_for_last_with_no_trust(

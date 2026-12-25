@@ -27,9 +27,9 @@ from typing import Any
 #: document.
 CAPABILITY_CEILING_KEY = "_capability_ceiling"
 
-#: ``runtime_config`` key: the files that the enclosing library document
-#: brings along by ``use: path:``, as they were approved with it (resolved
-#: path -> content digest). Set by the consent gate, never by a document.
+#: ``runtime_config`` key: every file that the enclosing library document
+#: uses, as it was approved with it (resolved path -> content digest). Set by
+#: the consent gate, never by a document.
 APPROVED_FILES_KEY = "_approved_files"
 
 #: ``runtime_config`` key: the capabilities this one run was given on its

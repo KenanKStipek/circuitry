@@ -81,15 +81,16 @@ class WebhookPlugin:
 
         for attempt in range(retries + 1):
             try:
-                resp = requests.request(
-                    method=method,
-                    url=url.strip(),
-                    headers=headers,
-                    json=json_body,
-                    data=data_body,
-                    params=query,
-                    timeout=int(timeout_seconds),
-                )
+                with http_conventions.requests_session(requests) as session:
+                    resp = session.request(
+                        method=method,
+                        url=url.strip(),
+                        headers=headers,
+                        json=json_body,
+                        data=data_body,
+                        params=query,
+                        timeout=int(timeout_seconds),
+                    )
                 last_status = int(resp.status_code)
                 last_text = resp.text
                 last_headers = {k.lower(): v for k, v in resp.headers.items()}

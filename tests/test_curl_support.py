@@ -20,6 +20,7 @@ import pytest
 from curl_test_support import RecordingJSONHandler, assert_not_in_argv, local_server
 
 from circuitry.curl_support import (
+    _build_config_and_cmd,
     _curl_config_file,
     _curl_supports_retry_after_header,
     curl_error_code,
@@ -226,6 +227,31 @@ def test_curl_config_file_writes_noproxy_star_with_no_proxy_configured() -> None
     lines = text.splitlines()
     assert 'noproxy = "*"' in lines
     assert not any(line.startswith("proxy =") for line in lines)
+
+
+@pytest.mark.parametrize("url", ["file:/etc/hosts#", "FILE:/etc/hosts", "file:/etc/hosts#://"])
+def test_an_address_means_to_curl_what_it_was_checked_as(url: str) -> None:
+    """curl reads ``file:/path``, with one slash, as a file: it is given the
+    address with the scheme that the check read into it, or none at all."""
+    try:
+        config, _cmd = _build_config_and_cmd(url=url, headers=(), data=None, timeout_seconds=1)
+    except ValueError as refusal:
+        assert "only http or https is supported" in str(refusal)
+    else:
+        assert f'url = "http://{url}"' in config.decode().splitlines()
+
+
+@pytest.mark.skipif(shutil.which("curl") is None, reason="needs curl")
+def test_curl_is_held_to_http_and_https(tmp_path: Path) -> None:
+    """Whatever address it ends up with."""
+    note = tmp_path / "note.txt"
+    note.write_text("MY-PRIVATE-NOTE", encoding="utf-8")
+    _config, cmd = _build_config_and_cmd(
+        url="http://example.test", headers=(), data=None, timeout_seconds=5
+    )
+    result = subprocess.run([*cmd, f"file://{note}"], capture_output=True, text=True, check=False)
+    assert result.returncode == 1  # unsupported protocol
+    assert result.stdout == ""
 
 
 def test_run_curl_refuses_a_bad_proxy_scheme_before_any_io(

@@ -34,9 +34,8 @@ def load_orchestration_file(
 
     *file_cache*, when given, is this document's single on-disk read for
     the whole load/consent/compile cycle it belongs to (#405): the exact
-    bytes parsed here are the same bytes a consent digest
-    (``core.prompt_compose.document_content_digest``) given the same dict
-    hashes, and the same bytes a later ``compile_orchestration(...,
+    bytes parsed here are the same bytes that consent is about
+    (``cli.document_consent.approval_for``) given the same dict, and the same bytes a later ``compile_orchestration(...,
     file_cache=file_cache)`` call resolves every ``{file: ...}`` prompt
     source against.
     """

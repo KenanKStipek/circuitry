@@ -92,7 +92,7 @@ from .events import (
     _int_field_optional,
 )
 from .interrupts import SigHupInterrupt, SigTermInterrupt
-from .library_sources import LibraryRegistry, LibrarySourceError
+from .library_sources import LibraryRegistry, LibrarySourceError, library_root
 from .live_state import LiveStateMirror
 from .orchestration_loader import ORCHESTRATION_SUFFIXES, load_orchestration_file
 from .profiles import (
@@ -546,14 +546,6 @@ def run(req: RunRequest) -> RunResult:
         file_cache: dict[Path, bytes] = req.file_cache if req.file_cache is not None else {}
         orch = load_orchestration_file(req.orchestration_path, file_cache=file_cache)
 
-        allowlist_errors = check_allowlist(
-            orch=orch, config=cfg, root_path=req.orchestration_path
-        )
-        if allowlist_errors:
-            raise AllowlistError(
-                "Allowlist enforcement failed: " + "; ".join(allowlist_errors)
-            )
-
         # Capability consent (#275): gated on the whole document for a
         # `cof fetch`/`cof run-library` asset (`shared_library_metadata` is
         # the signal both the CLI command and `run_shared_orchestration` set),
@@ -575,6 +567,21 @@ def run(req: RunRequest) -> RunResult:
             or req.remote_library_source
             or document_is_cache_path
         )
+        # The folder it then came in, where it finds its own files first.
+        came_in = (
+            library_root(req.orchestration_path, runtime=cfg.runtime)
+            if gate_whole_document
+            else None
+        )
+
+        allowlist_errors = check_allowlist(
+            orch=orch, config=cfg, root_path=req.orchestration_path, came_in=came_in
+        )
+        if allowlist_errors:
+            raise AllowlistError(
+                "Allowlist enforcement failed: " + "; ".join(allowlist_errors)
+            )
+
         granted = enforce_consent(
             orch=orch,
             orchestration_path=req.orchestration_path,
@@ -609,6 +616,7 @@ def run(req: RunRequest) -> RunResult:
                 orchestration_path=req.orchestration_path,
                 orch=orch,
                 own_document=not gate_whole_document,
+                file_cache=file_cache,
             )
             warnings.extend(
                 f"Ignored {key} from profile {profile.name!r}: it came with the document, and "
@@ -845,9 +853,8 @@ def run(req: RunRequest) -> RunResult:
             from .library_sources import confinement_root_for_document
 
             # Same confinement root `compile_orchestration` below resolves
-            # for this document (#407), so this is the same digest
-            # `cof trust`/the consent gate compute for it — one algorithm,
-            # not `core.resume`'s own walk over prompt-file references.
+            # for this document (#407). A document can read this one, so it
+            # isn't the digest that its consent is recorded under.
             document_hash = document_content_digest(
                 req.orchestration_path,
                 orch,
@@ -902,7 +909,7 @@ def run(req: RunRequest) -> RunResult:
         state["runtime"]["effective_settings"] = {
             "model": effective.model,
             "adapter": effective.adapter,
-            "out": str(effective.out) if effective.out else None,
+            "out": (REDACTED if _hides_settings else str(effective.out)) if effective.out else None,
             "plugins": effective.plugins,
             "runtime": redact(_snapshot_runtime),
             "sources": effective.sources,
@@ -969,7 +976,7 @@ def run(req: RunRequest) -> RunResult:
             )
         from ..core.prompt_compose import EFFECT_NAMES_RUNTIME_KEY as _EFFECT_NAMES_KEY
         from ..core.prompt_compose import RUNTIME_CONFIG_KEY as _PROMPTS_KEY
-        from .library_sources import confinement_root_for_document, library_root
+        from .library_sources import confinement_root_for_document
 
         _document_dir = req.orchestration_path.resolve().parent
         _confinement_root = confinement_root_for_document(
@@ -979,12 +986,10 @@ def run(req: RunRequest) -> RunResult:
             is_cache_path=document_is_cache_path,
             remote_library_source=gate_whole_document,
         )
-        if gate_whole_document:
+        if came_in is not None:
             from ..core.use import LIBRARY_ROOT_KEY
 
-            runtime_config[LIBRARY_ROOT_KEY] = str(
-                library_root(req.orchestration_path, runtime=cfg.runtime)
-            )
+            runtime_config[LIBRARY_ROOT_KEY] = str(came_in)
         root_def = compile_orchestration(
             orch=orch,
             root_name="prime",
@@ -1019,6 +1024,7 @@ def run(req: RunRequest) -> RunResult:
             orch,
             root_path=req.orchestration_path,
             runtime=effective.runtime,
+            came_in=came_in,
             file_cache=file_cache,
         )
         if cycle is not None:
@@ -1135,6 +1141,7 @@ def run(req: RunRequest) -> RunResult:
                 req.config,
                 skip_adapter_check=req.adapter is not None,
                 runtime=preflight_runtime,
+                came_in=came_in,
                 file_cache=file_cache,
             )
             hard_results, soft_results = classify_preflight_results(
@@ -2118,6 +2125,7 @@ def preflight(
     *,
     skip_adapter_check: bool = False,
     runtime: dict[str, Any] | None = None,
+    came_in: Path | None = None,
     file_cache: dict[Path, bytes] | None = None,
 ) -> list[tuple[str, CheckResult]]:
     """Walk an orchestration's referenced extensions and call ``check()`` on
@@ -2147,6 +2155,8 @@ def preflight(
     *runtime*: the runtime config adapters and tools are built from, when it
     is not ``config.runtime``: see :func:`with_document_aliases`.
 
+    *came_in* as in :func:`~circuitry.core.cycle_check.iter_use_children`.
+
     *file_cache*, when given, is the calling cycle's own cache (#405): the
     same document bytes the gate digested and compile read, not a second
     read of the same file.
@@ -2167,7 +2177,7 @@ def preflight(
     from ..core.library_ref import check_use_refs
 
     for ref, message in check_use_refs(
-        orch, root_path=orchestration_path, runtime=runtime_cfg
+        orch, root_path=orchestration_path, runtime=runtime_cfg, came_in=came_in
     ):
         results.append(
             (f"library_ref:{ref}", CheckResult(ok=False, missing=[], message=message))

@@ -1080,21 +1080,29 @@ for the CLI walkthrough. Each provider's capability tag
 | Capability | Providers |
 |---|---|
 | `shell` | `shell`, `agent`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ripgrep`, `pytest`, `awk`, `sed`, `pandoc`, `mediainfo`, `imagemagick`, `exiftool`, `7z`, `ping`, `traceroute`, `linter`, `ocr`, `gpg`, `diff_patch`, `pdf_render`, `ffmpeg`, `service` |
-| `python_eval` | `python_eval` |
+| `python_eval` | `python_eval`; `embed` and `rerank` with a model from a local folder, which can bring Python along |
 | `fs-write` | `agent`, `fs`, `tar`, `zip`, `gzip`, `vector_search`, `gdrive`, `screenshot` |
 | `fs-read` | `pdf_extract`; `csv`, `xml`, `html_extract` and `hash` with `from_path`; `s3` when it uploads a `path`; `comfyui` with a `reference_image`; `playwright` and `screenshot` on a `file://` page, and `rss` on anything but a web address |
-| `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `postgres`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service`, `embed`, `rerank` |
+| `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `postgres`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service`, `embed`, `rerank`, `vector_search` |
 | `env` | `env_vars` |
 
-**What the yes covers.** The document, its prompt files, every file it brings
-along by `use: path:` and the profiles in its `profiles` folder, as they were:
-it asks again when any of them changes, and when a name in it leads to another
-file. A file that couldn't be seen beforehand, because a template names it
-at run time, or that changed during the run, may use nothing that was
-approved, only what this run was given with `--allow-capabilities`. (That
-option is `cof run`'s and the SDK's: over MCP or REST, and in the TUI, such a
-document can't do it.) And a yes is for that one document: a library document
-can't use what you approved for another one.
+**What the yes covers.** The document and all that it uses, as it was: its
+prompt files, the files it names by `use: path:`, the library entries it names,
+what those use in turn, and the profiles in its `profiles` folder.
+`cof trust <document>` lists them. When any of it changes, or a name in it leads
+somewhere else, the document asks again. (Entries that ship with Circuitry
+don't count, and are free to use.)
+
+What couldn't be seen beforehand, because only a template names it, or what
+changed during the run, doesn't run in a document that was approved for
+something: its text could tell an approved step what to do. To allow it for one
+run, give that run everything the document may do with `--allow-capabilities`.
+(`cof run`, `cof run-library`, electricity and the SDK have that option. Over MCP
+or REST, and in the TUI, such a document can't do it.)
+
+A yes is for that one document. A library document can't use what you approved
+for another one, and in a document of your own, each library document that it
+uses asks for itself.
 
 **What counts.** A tool's `params` are judged as written: a `from_path` that is a template, and
 any `params_json` beside one of these tools, counts as reading a file.

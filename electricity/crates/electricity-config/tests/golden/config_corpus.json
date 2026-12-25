@@ -3325,7 +3325,8 @@
       }
     },
     "expect": [
-      "fs-write"
+      "fs-write",
+      "network"
     ]
   },
   {
@@ -4460,6 +4461,274 @@
             "type": "tool",
             "name": "t",
             "provider": "comfyui",
+            "params_json": null
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_embed_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "org/no-such-folder"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_embed_params_1",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "./m"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_params_2",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "/a/m"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_params_3",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "{{input.m}}"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_embed_params_4",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "./{{input.m}}"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_embed_params_5",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": ""
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_embed_params_6",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": 3
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_embed_params_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params_json": "{{input.j}}"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_embed_params_json_null",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params_json": null
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_rerank_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "rerank",
+            "params": {
+              "model": "../m"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_rerank_params_1",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "rerank",
+            "params": {
+              "model": null
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_rerank_params_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "rerank",
+            "params_json": "{{input.j}}"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_rerank_params_json_null",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "rerank",
             "params_json": null
           }
         ]

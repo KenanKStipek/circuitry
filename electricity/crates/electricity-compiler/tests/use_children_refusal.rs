@@ -105,7 +105,7 @@ fn a_loaded_childs_own_unsupported_tool_is_found_before_any_run_reaches_it() {
     // The walk over the parent's own literal path children finds
     // `child.yaml`, and compiling + checking *it* finds the `shell`
     // tool the parent's own compiled `Program` never contained at all.
-    let children = use_children::iter_use_path_children(&document, Some(&entry), None);
+    let children = use_children::iter_use_path_children(&document, Some(&entry), None, None);
     assert_eq!(children.len(), 1);
     let (label, child_document) = &children[0];
     assert!(label.ends_with("child.yaml"));
@@ -156,7 +156,7 @@ fn a_loaded_childs_own_disallowed_tool_is_found_by_the_allowlist_walk() {
     // to deny yet.
     assert!(electricity_config::check_allowlist(&document, &config).is_empty());
 
-    let children = use_children::iter_use_path_children(&document, Some(&entry), None);
+    let children = use_children::iter_use_path_children(&document, Some(&entry), None, None);
     assert_eq!(children.len(), 1);
     let (_, child_document) = &children[0];
 

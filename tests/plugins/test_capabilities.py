@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from circuitry.plugins.capabilities import (
@@ -88,6 +90,24 @@ def test_what_reads_this_machine_needs_something() -> None:
 
 def test_what_downloads_a_model_needs_the_network() -> None:
     assert capabilities_of("embed") == capabilities_of("rerank") == {NETWORK}
+    assert capabilities_of("vector_search") == {FS_WRITE, NETWORK}
+
+
+@pytest.mark.parametrize("name", ["embed", "rerank"])
+def test_a_model_from_a_folder_can_bring_code(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    for by_name in ({}, None, {"model": None}, {"model": "all-MiniLM-L6-v2"}, {"model": "org/model"}):
+        assert tool_capabilities(name, by_name) == {NETWORK}, by_name
+    for path in ("./m", "../m", str(tmp_path / "m")):
+        assert tool_capabilities(name, {"model": path}) == {NETWORK, PYTHON_EVAL}, path
+    # A name that is a folder here is that folder to the loader.
+    (tmp_path / "org" / "model").mkdir(parents=True)
+    assert tool_capabilities(name, {"model": "org/model"}) == {NETWORK, PYTHON_EVAL}
+    # What a template renders to is looked at when the tool runs.
+    assert tool_capabilities(name, {"model": "{{input.model}}"}) == {NETWORK}
+    assert tool_capabilities(name, {"model": "org/model"}, final=True) == {NETWORK, PYTHON_EVAL}
 
 
 @pytest.mark.parametrize("name", ["csv", "xml", "html_extract", "hash"])

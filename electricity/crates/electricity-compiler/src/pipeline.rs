@@ -944,7 +944,9 @@ pub fn check_report(path: &Path, options: &CheckOptions) -> CheckReport {
         };
     }
 
-    if let Err(err) = cycles::detect_cycles(&document, Some(path), None) {
+    if let Err(err) =
+        cycles::detect_cycles(&document, Some(path), None, options.config_runtime.as_ref())
+    {
         return CheckReport {
             ok: false,
             errors: vec![err.0],
@@ -1158,6 +1160,7 @@ pub fn post_state_checks(
         &loaded.document,
         Some(&loaded.path),
         loaded.came_in.as_deref(),
+        effective_runtime,
     )
     .map_err(|err| RunCheckError::Cycle(err.0))?;
 

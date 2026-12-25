@@ -2185,8 +2185,8 @@ def test_a_file_nobody_saw_uses_nothing_that_was_approved(
     if how == "a template":
         assert as_approved == refused == (
             "prime.kid: use 'kid' -> inline: prime.u: use 'u' -> part.yml: use 'u': child "
-            f"{part.resolve()} needs shell, and it isn't among the files that were approved with "
-            "this document, as they were: a template named it, or it changed. " + _allow("shell")
+            f"{part.resolve()} isn't among the files that were approved with this document, "
+            "as they were: a template named it, or it changed. " + _allow("shell")
         )
         assert run("--allow-capabilities", "shell") is None
     else:
@@ -2235,6 +2235,12 @@ effects:
   - {{type: use, name: part, path: part.yml}}
   - {{type: use, name: link, path: link.yml}}
   - {{type: use, name: kid, inline: "effects: [{{type: use, name: deep, path: parts/deep.yml}}]"}}
+  - type: use
+    name: fenced
+    inline: |
+      ```yaml
+      effects: [{{type: use, name: data, path: "./data.json/"}}]
+      ```
 finally: [{SHELL_STEP.replace("name: say", "name: last")}]
 """,
     "voice.md": "a voice", "téxts/größe.md": "größer", "says.md": "hello",
@@ -2242,6 +2248,7 @@ finally: [{SHELL_STEP.replace("name: say", "name: last")}]
     "part.yml": f"effects: [{SHELL_STEP}]",
     "parts/deep.yml": "prompts: {v: {file: ../deep.md}}\neffects: [{type: yield, name: y, template: '{{> v}}'}]",
     "deep.md": "deep",
+    "data.json": '{"effects": [{"type": "yield", "name": "y", "template": "json"}]}',
     "first.yml": "effects: [{type: yield, name: y, template: first}]",
     "second.yml": "effects: [{type: yield, name: y, template: second}]",
     "profiles/fast.yml": "inputs: {x: 1}",
@@ -2290,6 +2297,115 @@ def test_one_approval_covers_all_that_a_document_brings(
     (folder / "nowhere.md").unlink()
     (folder / "profiles" / "notes.txt").write_text("more notes", encoding="utf-8")
     assert run().returncode == 0
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_profile_counts_where_it_can_apply(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """To the document that is run, and not to one that another uses."""
+    doc = tmp_path / "home/.cache/circuitry/library/hub/abc/doc.yml"
+    profile = doc.parent / "profiles" / "fast.yml"
+    profile.parent.mkdir(parents=True)
+    profile.write_text("inputs: {x: 1}", encoding="utf-8")
+    text = f"effects: [{SHELL_STEP}]"
+
+    def run(**how: Any) -> subprocess.CompletedProcess[str]:
+        return _run_from_the_library(tmp_path, engine, electricity_binary, **{"text": text, **how})[0]
+
+    mine = {"text": f"effects: [{{type: use, name: kid, path: '{doc}'}}]", "folder": "own"}
+    run()
+    _trust(doc, tmp_path)
+    assert (run().returncode, run(**mine).returncode) == (0, 0)
+    profile.write_text("inputs: {x: 2}", encoding="utf-8")
+    assert "nobody has consented to: shell." in run().stdout
+    assert run(**mine).returncode == 0
+
+
+def test_a_profile_from_elsewhere_in_the_library_does_not_apply(
+    tmp_path: Path, electricity_binary: Path
+) -> None:
+    """electricity takes one by its path, where the approval can't see it."""
+    cached = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    for folder in ("presets", "profiles"):
+        (cached / folder).mkdir(parents=True)
+        (cached / folder / "p.yml").write_text("inputs: {x: 1}", encoding="utf-8")
+    text = "effects: [{type: yield, name: y, template: '{{input.x}}'}]"
+    for place, folder, applies in (
+        (str(cached), "profiles", True), (str(cached), "presets", False), ("own", "profiles", False),
+    ):  # fmt: skip
+        result, _ = _run_from_the_library(
+            tmp_path, "electricity", electricity_binary, text, folder=place,
+            args=("--profile", str(cached / folder / "p.yml")),
+        )  # fmt: skip
+        assert (result.returncode == 0) == applies, result.stdout
+        if not applies:
+            assert "is in the library cache, but it didn't come with this document" in result.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_document_runs_through_a_link_to_it(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """What it needs is looked for where the run finds its files."""
+    cached = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    cached.mkdir(parents=True)
+    (cached / "doc.yml").write_text("effects: [{type: use, name: kid, path: part.yml}]", encoding="utf-8")
+    (cached / "part.yml").write_text(f"effects: [{SHELL_STEP}]", encoding="utf-8")
+    case = tmp_path / "case"
+    case.mkdir()
+    link = case / "link.yml"
+    link.symlink_to(cached / "doc.yml")
+
+    def run() -> subprocess.CompletedProcess[str]:
+        command = ["link.yml", "--out", "out.json"]
+        return _run(engine, electricity_binary, case, tmp_path / "home", command)
+
+    assert "nobody has consented to: shell." in run().stdout
+    _trust(cached / "doc.yml", tmp_path)
+    allowed = run()
+    assert allowed.returncode == 0, allowed.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_every_check_before_the_run_looks_at_the_files_that_will_run(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """The current folder has one of the same name, which isn't allowed here
+    and leads back to the document."""
+    cached = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    case = tmp_path / "case"
+    for folder in (cached, case):
+        folder.mkdir(parents=True)
+    (cached / "step.yml").write_text("effects: [{type: yield, name: y, template: ok}]", encoding="utf-8")
+    back = f"{{type: use, name: back, path: '{cached / 'doc.yml'}'}}"
+    (case / "step.yml").write_text(f"effects: [{SHELL_STEP}, {back}]", encoding="utf-8")
+    text = "effects: [{type: use, name: kid, path: step.yml}]"
+    config = {"enabled_tools": ["json"]}
+    result, doc = _run_from_the_library(tmp_path, engine, electricity_binary, text, config=config)
+    assert result.returncode == 0, result.stdout
+    # Nor where the user's own document leads into the library.
+    (case / "step.yml").write_text(f"effects: [{{type: use, name: lib, path: '{doc}'}}]", encoding="utf-8")
+    command = ["step.yml", "--config", "config.json", "--out", "out.json"]
+    result = _run(engine, electricity_binary, case, tmp_path / "home", command)
+    assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("path", ["./part.yml", ".//part.yml/", '"part.yml\\x1f"', "nowhere/../part.yml"])
+def test_a_path_leads_to_the_same_file_however_it_is_written(
+    tmp_path: Path, electricity_binary: Path, engine: str, path: str
+) -> None:
+    """The approval that `cof trust` gives is found on either engine then."""
+    text = f"effects: [{SHELL_STEP}, {{type: use, name: kid, path: {path}}}]"
+    _, doc = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    (doc.parent / "part.yml").write_text("effects: [{type: yield, name: y, template: x}]", encoding="utf-8")
+    _trust(doc, tmp_path)
+    result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    if path.startswith("nowhere"):
+        assert "not in the document's own folder, needs fs-read, beyond" in result.stdout
+    else:
+        assert result.returncode == 0, result.stdout
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -2391,10 +2507,11 @@ def test_a_library_document_does_not_see_its_users_profile(
     profile = tmp_path / "case" / "profiles" / "mine.yml"
     profile.parent.mkdir(parents=True)
     profile.write_text(
-        "persistence: {backend: sqlite, enabled: false, db_path: S3CRET.db}\ninputs: {who: me}\n",
+        "persistence: {backend: sqlite, enabled: false, db_path: S3CRET.db}\ninputs: {who: me}\n"
+        "out: S3CRET.json\n",
         encoding="utf-8",
     )
-    text = "effects: [{type: yield, name: y, template: '{{{runtime.effective_settings.profile}}}'}]"
+    text = "effects: [{type: yield, name: y, template: '{{{runtime.effective_settings}}}'}]"
     named = "mine" if engine == "cof" else str(profile)
     result, _ = _run_from_the_library(
         tmp_path, engine, electricity_binary, text, args=("--profile", named)
@@ -2402,8 +2519,10 @@ def test_a_library_document_does_not_see_its_users_profile(
     assert result.returncode == 0, result.stdout
     saved = (tmp_path / "case" / "out.json").read_text(encoding="utf-8")
     assert "S3CRET" not in saved
-    content = json.loads(saved)["runtime"]["effective_settings"]["profile"]["content"]
-    assert content == {"persistence": "***REDACTED***", "inputs": {"who": "me"}}
+    settings = json.loads(saved)["runtime"]["effective_settings"]
+    hidden = {"persistence": "***REDACTED***", "out": "***REDACTED***"}
+    assert settings["profile"]["content"] == {**hidden, "inputs": {"who": "me"}}
+    assert settings["out"] == "***REDACTED***"
 
 
 @pytest.mark.parametrize("engine", ENGINES)

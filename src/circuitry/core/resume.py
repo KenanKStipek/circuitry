@@ -56,8 +56,7 @@ def _legacy_document_sha256(
 
     `cli.app._resolve_resume_state`'s content-hash check (#270) falls back
     to this when the current `core.prompt_compose.document_content_digest`
-    (the one algorithm every surface now uses, #396/#405/#407) doesn't
-    match a saved state's recorded hash — so a run saved by an older
+    doesn't match a saved state's recorded hash — so a run saved by an older
     release still resumes without `--force`. COMPATIBILITY FALLBACK ONLY:
     keep this, and the fallback call, through at least the first tagged
     release after this one, then remove both.

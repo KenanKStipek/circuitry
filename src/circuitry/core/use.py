@@ -1388,31 +1388,30 @@ class UseRuntime:
         file_cache: dict[Path, bytes],
     ) -> dict[str, Any] | None:
         """Capability consent for this child (#275), checked. Returns what
-        differs in its ``runtime_config`` from this document's own: for a
-        library entry its ceiling, the files approved with it and the folder
-        it came in; ``None`` for a child that runs under what already holds.
+        differs in its ``runtime_config`` from this document's own; ``None``
+        for a child that runs under what already holds.
 
-        A library entry (:meth:`_is_library_child`) is independently in
-        scope regardless of whether this document itself is
-        trusted (#284) or went through the whole-document gate at the top of
-        the run: it must already be consented to by its own digest, never
-        interactively here — this runs deep in execution, possibly off the
-        main thread, and a ``ref:`` value only known once a Mustache tag
-        renders is exactly the case
+        **In the user's own document**, which may do anything (#284), a
+        library entry (:meth:`_is_library_child`) must already be consented to
+        by its own digest, never interactively here — this runs deep in
+        execution, possibly off the main thread, and a ``ref:`` value only
+        known once a Mustache tag renders is exactly the case
         :func:`circuitry.cli.document_consent.enforce_consent`'s static
         walk up front cannot see. A missing consent always refuses, the same
         non-interactive rule every surface besides an interactive
-        ``cof run``/``cof run-library`` gets (#275 rule 5). An entry that a
-        library's document uses may do no more than that document may: what
-        the user approved for the one is not the other's to borrow.
+        ``cof run``/``cof run-library`` gets (#275 rule 5). It then runs under
+        its own ceiling, the files approved with it and the folder it came in.
 
-        A ``path:``/``inline:`` child is this document's own content, not
-        independently gated — only checked against whatever ceiling this run
-        is already under, the same check a generated plan's tool refs get
-        (:func:`circuitry.capability_gate.require_within_ceiling`). A file
-        that wasn't approved with the document as it is now, because only a
-        template named it or because it changed since, may do what this run
-        was given for any document, and nothing that was approved.
+        **In a library's document**, a child is checked against the ceiling
+        that this run is already under, the same check a generated plan's tool
+        refs get (:func:`circuitry.capability_gate.require_within_ceiling`).
+        The yes for the document covers every file and entry it uses, as they
+        were. Any other, because only a template names it or because it changed
+        since, could steer what the document does with what was approved, even
+        one that needs nothing itself: it runs only where nothing holds but
+        what this run was given for any document. What the user approved for
+        an entry on its own doesn't count here; that yes is not this
+        document's to borrow.
         """
         from ..capability_gate import (
             APPROVED_FILES_KEY,
@@ -1431,6 +1430,7 @@ class UseRuntime:
             approval_for,
             consented_capabilities,
             file_digest,
+            is_bundled,
             refusal_message,
         )
         from ..cli.library_sources import library_root
@@ -1438,9 +1438,14 @@ class UseRuntime:
         required = document_capabilities(child_orch)
         allowed = allowed_for_this_run(self.runtime_config)
         ceiling = capability_ceiling(self.runtime_config)
+        path = Path(identity)
+        is_entry = self._is_library_child(identity)
+        root = library_root(path, runtime=self.runtime_config) if is_entry else self._came_in()
+        installs = {LIBRARY_ROOT_KEY: str(root)} if is_entry else None
 
-        if self._is_library_child(identity):
-            path = Path(identity)
+        if ceiling is None:
+            if installs is None:
+                return None
             approval = approval_for(
                 path, child_orch, runtime=self.runtime_config, file_cache=file_cache
             )
@@ -1453,41 +1458,32 @@ class UseRuntime:
                 raise DocumentConsentError(
                     f"use '{self.defn.name}': child {refusal_message(label, missing)}"
                 )
-            require_within_ceiling(
-                f"use '{self.defn.name}': child {label}", required, self.runtime_config
-            )
             # Everything consented for its digest, not just `required`: a
             # child with few or no gated tools of its own must not wall off a
             # grandchild that needs more (#275).
-            own = consented | allowed
             return {
-                CAPABILITY_CEILING_KEY: sorted(own if ceiling is None else own & ceiling),
+                **installs,
+                CAPABILITY_CEILING_KEY: sorted(consented | allowed),
                 APPROVED_FILES_KEY: approval.files,
-                LIBRARY_ROOT_KEY: str(library_root(path, runtime=self.runtime_config)),
             }
 
-        by_path = self.defn.inline is None and self.defn.inline_document is None
-        if ceiling is not None and by_path:
-            came_in = self._came_in()
+        by_file = self.defn.inline is None and self.defn.inline_document is None
+        if by_file and not is_bundled(path):
             digest = None
-            if came_in is not None:
-                digest = file_digest(
-                    Path(identity), child_orch, came_in=came_in, file_cache=file_cache
-                )
+            if root is not None:
+                digest = file_digest(path, child_orch, came_in=root, file_cache=file_cache)
             if not is_approved_file(identity, digest, self.runtime_config):
-                beyond = required - allowed
-                if beyond:
+                needs = ceiling | required
+                if needs - allowed:
                     raise CapabilityConsentError(
-                        f"use '{self.defn.name}': child {label} needs "
-                        f"{', '.join(sorted(beyond))}, and it isn't among the files that were "
+                        f"use '{self.defn.name}': child {label} isn't among the files that were "
                         "approved with this document, as they were: a template named it, or it "
-                        f"changed. {allow_hint(beyond)}"
+                        f"changed. {allow_hint(needs)}"
                     )
-                return {CAPABILITY_CEILING_KEY: sorted(allowed), APPROVED_FILES_KEY: {}}
         require_within_ceiling(
             f"use '{self.defn.name}': child {label}", required, self.runtime_config
         )
-        return None
+        return installs
 
     def _child_on_write(
         self, store: Store, node: dict[str, Any], node_path: str

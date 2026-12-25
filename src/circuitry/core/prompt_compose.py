@@ -237,13 +237,10 @@ def document_content_digest(
     file_cache: dict[Path, bytes] | None = None,
 ) -> str:
     """SHA-256 of *resolved_path*'s bytes, plus every prompt file it
-    references (#396) — shared by every surface that treats a document's
-    bytes as its identity: capability consent (``cof trust``,
-    ``cli.document_consent``), ``core.use``'s own content digest
+    references (#396): what a ``use`` node records of its child
     (``UseRuntime._content_digest``), and the `document_hash` a run stamps
     at `runtime.last_run` (`cli.runtime_shim.run`, #407) for ``cof run
-    --resume``'s own change check — one algorithm everywhere, rather than
-    `core.resume` walking prompt-file references on its own.
+    --resume``'s own change check.
     *confinement_root* is the project a ``{file: ...}`` reference inside
     *orch* must stay inside — the caller's own confinement rule (a library
     source's cached tree, say); the nearest
@@ -375,8 +372,7 @@ def referenced_prompt_file_paths(
 ) -> list[Path]:
     """Every ``{file: <path>}`` prompt source *orch* resolves to, best-effort.
 
-    For anything that identifies a document by its content (``--resume``'s
-    document-hash check, capability consent) — their content is as much a
+    For :func:`document_content_digest` — their content is as much a
     part of the document's identity as the orchestration YAML's own bytes
     (#396). Swallows every :class:`~circuitry.core.prompt_files.PromptFileError`
     rather than raising: this walk is a best-effort hashing aid, not a

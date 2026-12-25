@@ -267,6 +267,16 @@ def capabilities_cases() -> list[dict[str, Any]]:
         "screenshot": [{"url": "file:///a"}, {"url": 1}],
         "rss": [{"url": "https://a"}, {"url": "/a/feed.xml"}, {"url": "<rss/>"}, {"url": "{{input.u}}"}],
         "comfyui": [{"reference_image": "a.png"}, {"reference_image": ""}, {"image_output": "url"}],
+        "embed": [
+            {"model": "org/no-such-folder"},
+            {"model": "./m"},
+            {"model": "/a/m"},
+            {"model": "{{input.m}}"},
+            {"model": "./{{input.m}}"},
+            {"model": ""},
+            {"model": 3},
+        ],
+        "rerank": [{"model": "../m"}, {"model": None}],
         "json": [{"from_path": True}],
     }
     for name, all_params in uses.items():

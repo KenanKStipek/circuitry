@@ -98,7 +98,7 @@ fn our_post_compile_run_error(
     if !group_errors.is_empty() {
         return Some(RunCheckError::Structural(group_errors).to_string());
     }
-    if let Err(err) = cycles::detect_cycles(document, Some(entry), None) {
+    if let Err(err) = cycles::detect_cycles(document, Some(entry), None, None) {
         return Some(RunCheckError::Cycle(err.0).to_string());
     }
     None
