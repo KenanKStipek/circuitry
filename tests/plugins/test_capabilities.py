@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from circuitry.plugins.capabilities import (
     CAPABILITIES,
+    ENV,
+    FS_READ,
     FS_WRITE,
     NETWORK,
     NO_CAPABILITIES,
@@ -11,6 +15,8 @@ from circuitry.plugins.capabilities import (
     PYTHON_EVAL,
     SHELL,
     capabilities_of,
+    image_capabilities,
+    tool_capabilities,
 )
 from circuitry.plugins.factory import PLUGIN_REGISTRY
 
@@ -35,7 +41,7 @@ def test_every_plugin_registry_entry_is_classified() -> None:
     )
 
 
-def test_every_tag_is_one_of_the_four_capabilities() -> None:
+def test_every_tag_is_a_known_capability() -> None:
     for name, caps in PLUGIN_CAPABILITIES.items():
         assert caps, f"{name}: tagged with an empty set (omit it instead)"
         assert caps <= set(CAPABILITIES), f"{name}: unknown capability in {caps}"
@@ -72,3 +78,63 @@ def test_unrecognized_name_needs_nothing() -> None:
 
 def test_name_matching_is_case_and_whitespace_insensitive() -> None:
     assert capabilities_of(" SHELL ") == {SHELL}
+
+
+def test_what_reads_this_machine_needs_something() -> None:
+    assert capabilities_of("env_vars") == {ENV}
+    assert capabilities_of("pdf_extract") == {FS_READ}
+
+
+def test_what_downloads_a_model_needs_the_network() -> None:
+    assert capabilities_of("embed") == capabilities_of("rerank") == {NETWORK}
+
+
+@pytest.mark.parametrize("name", ["csv", "xml", "html_extract", "hash"])
+def test_a_tool_that_can_read_a_file_needs_it_only_when_it_does(name: str) -> None:
+    for text in ({}, {"input": "a"}, {"from_path": False}, {"from_path": "no"}, None, "{{x}}"):
+        assert tool_capabilities(name, text) == frozenset(), text
+    for file in ({"from_path": True}, {"from_path": "{{input.x}}"}, {"from_path": {"from": "input.x"}}):
+        assert tool_capabilities(f" {name.upper()} ", file) == {FS_READ}, file
+    assert tool_capabilities(name, {"from_path": False}, overlaid=True) == {FS_READ}
+
+
+@pytest.mark.parametrize(
+    ("params", "reads"),
+    [
+        ({"path": "a.txt"}, False),
+        ({"mode": "list"}, False),
+        ({"mode": "put", "content": "x"}, False),
+        ({"mode": "PUT", "path": "a.txt"}, True),
+        ({"mode": "{{input.mode}}", "path": "a.txt"}, True),
+        ({"mode": {"from": "input.mode"}, "path": "a.txt"}, True),
+    ],
+)
+def test_an_s3_upload_of_a_file_reads_it(params: dict[str, object], reads: bool) -> None:
+    assert tool_capabilities("s3", params) == ({NETWORK, FS_READ} if reads else {NETWORK})
+
+
+def test_a_page_opened_from_disk_is_a_file() -> None:
+    for url, reads in (
+        ("https://example.com", False),
+        (" HTTP://example.com", False),
+        ("{{input.url}}", False),  # checked when it is known
+        ("file:///etc/hosts", True),
+    ):
+        needed = tool_capabilities("playwright", {"url": url})
+        assert needed == ({NETWORK, FS_READ} if reads else {NETWORK}), url
+
+
+@pytest.mark.parametrize(
+    ("ref", "needed"),
+    [
+        ("https://example.com/{{input.name}}.png", {NETWORK}),
+        (" http://example.com/a.png", {NETWORK}),
+        ("./a.png", {FS_READ}),
+        ("~/{{input.name}}.png", {FS_READ}),
+        ("{{input.image}}", {FS_READ, NETWORK}),
+        ("", set()),
+        (None, set()),
+    ],
+)
+def test_an_image_needs_what_fetching_it_takes(ref: object, needed: set[str]) -> None:
+    assert image_capabilities(ref) == needed

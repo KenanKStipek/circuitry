@@ -1,5 +1,6 @@
 """Capability tags for tool plugins — what a document's use of one can do
-to the host, independent of the plugin's own per-call parameters.
+to the host. A plugin's own tags hold for every use of it; a few plugins
+need one more when their params ask for it (:func:`tool_capabilities`).
 
 Read by the capability-consent gate (:mod:`circuitry.cli.document_consent`)
 to work out, statically, which capabilities a document's tool effects need
@@ -7,8 +8,8 @@ before any of it runs. The tag lives here, next to
 :data:`circuitry.plugins.factory.PLUGIN_REGISTRY`, keyed by the same plugin
 name — one registry, so the two can never drift apart.
 
-Four capabilities, matching the ones #275 names and the ones a consent
-prompt can meaningfully explain to a user:
+Six capabilities, the ones a consent prompt can meaningfully explain to a
+user:
 
 * ``shell`` — runs an external binary with effect-supplied arguments
   (covers the dedicated ``shell`` plugin and every "subprocess wrapper"
@@ -17,11 +18,14 @@ prompt can meaningfully explain to a user:
   these can write arbitrary files as a side effect of running).
 * ``python_eval`` — evaluates Python source the document supplies.
 * ``fs-write`` — writes or deletes arbitrary local paths without shelling
-  out (the stdlib-only archive/filesystem plugins; a *read* of a path the
-  document names is not gated — only a plugin that can create, overwrite or
-  remove one is).
+  out (the stdlib-only archive/filesystem plugins).
+* ``fs-read`` — reads a local file the document names. Only asked for on its
+  own: ``shell``, ``python_eval`` and ``fs-write`` can read one too.
 * ``network`` — reaches a remote host: an HTTP(S) API, a cloud/SaaS SDK, a
-  DNS/whois/ping-style probe, or a download.
+  DNS/whois/ping-style probe, or a download. An image a prompt shows a model
+  by its URL counts (:func:`image_capabilities`): whoever runs the model
+  fetches it, and the URL can carry anything the document knows.
+* ``env`` — reads this process's environment variables, where API keys live.
 
 Many plugins carry more than one tag (``git`` writes to the working tree
 *and* can push over the network; ``ffmpeg`` shells out *and* writes its
@@ -32,14 +36,19 @@ its own parameters and returns a value (``math``, ``regex``, ``json``, ...).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 SHELL = "shell"
 PYTHON_EVAL = "python_eval"
 FS_WRITE = "fs-write"
+FS_READ = "fs-read"
 NETWORK = "network"
+ENV = "env"
 
 #: Every capability the consent gate understands, in the order a prompt
 #: lists them.
-CAPABILITIES: tuple[str, ...] = (SHELL, PYTHON_EVAL, FS_WRITE, NETWORK)
+CAPABILITIES: tuple[str, ...] = (SHELL, PYTHON_EVAL, FS_WRITE, FS_READ, NETWORK, ENV)
 
 #: Tool-plugin registry name -> the capabilities using it requires. Keyed
 #: the same as :data:`circuitry.plugins.factory.PLUGIN_REGISTRY`; a name
@@ -110,6 +119,13 @@ PLUGIN_CAPABILITIES: dict[str, frozenset[str]] = {
     "gdrive": frozenset({NETWORK, FS_WRITE}),
     "playwright": frozenset({NETWORK}),
     "screenshot": frozenset({NETWORK, FS_WRITE}),
+    # Both load a model by the name the document gives, and download it first
+    # when it isn't here yet.
+    "embed": frozenset({NETWORK}),
+    "rerank": frozenset({NETWORK}),
+    # Readers of this machine.
+    "pdf_extract": frozenset({FS_READ}),
+    "env_vars": frozenset({ENV}),
 }
 
 #: Every :data:`circuitry.plugins.factory.PLUGIN_REGISTRY` name *not* in
@@ -128,30 +144,91 @@ NO_CAPABILITIES: frozenset[str] = frozenset(
         "regex",
         "json",
         "csv",
-        "env_vars",
         "hash",
         "base64",
         "hex",
         "uuid",
         "validate_yaml",
-        "pdf_extract",
         "xml",
         "html_extract",
         "system_info",
         "process_list",
-        # Debatable (issue #275): both can download a model file over the
-        # network on first use. Left unclassified pending an explicit
-        # product decision rather than guessed at here.
-        "embed",
-        "rerank",
     }
 )
+
+#: Tools that read a local file only when their ``from_path`` says so.
+_FROM_PATH_READERS = frozenset({"csv", "xml", "html_extract", "hash"})
+
+#: Tools that open a web page, or a local file named as ``file://``.
+_PAGE_OPENERS = frozenset({"playwright", "screenshot"})
 
 
 def capabilities_of(plugin_name: str) -> frozenset[str]:
     """The capabilities referencing tool plugin *plugin_name* requires.
 
     An unrecognized or untagged name needs none — the empty set, never an
-    error; the consent gate cares only about the four it names.
+    error; the consent gate cares only about the ones it names. For one use
+    of the plugin, with its params, see :func:`tool_capabilities`.
     """
     return PLUGIN_CAPABILITIES.get((plugin_name or "").strip().lower(), frozenset())
+
+
+def _is_templated(value: Any) -> bool:
+    return isinstance(value, str) and "{{" in value
+
+
+def _reads_a_file(plugin_name: str, params: Mapping[str, Any], *, overlaid: bool) -> bool:
+    """Whether this use of *plugin_name* reads a local file that its tags
+    don't tell of. *overlaid*: ``params_json`` can set any param at run time.
+    """
+    from .base import _as_bool
+
+    if plugin_name in _FROM_PATH_READERS:
+        return overlaid or _as_bool(params.get("from_path"))
+    if plugin_name == "s3":
+        if overlaid:
+            return True
+        mode = params.get("mode") or "list"
+        puts = not isinstance(mode, str) or _is_templated(mode) or mode.lower() == "put"
+        return puts and params.get("path") is not None
+    if plugin_name in _PAGE_OPENERS:
+        # What a template renders to is checked when the tool runs: asking
+        # for this up front would ask it of every page a user names.
+        url = params.get("url")
+        return (
+            isinstance(url, str)
+            and not _is_templated(url)
+            and not url.strip().lower().startswith(("http://", "https://"))
+        )
+    return False
+
+
+def tool_capabilities(
+    plugin_name: str, params: Any = None, *, overlaid: bool = False
+) -> frozenset[str]:
+    """What one use of tool *plugin_name* needs: its tags, and ``fs-read``
+    when its *params* have it read a local file.
+
+    *params* are the document's own, before a template renders, or a
+    dispatch's final ones. *overlaid* says that ``params_json`` can still
+    change them. What can't be known counts as a yes.
+    """
+    needed = capabilities_of(plugin_name)
+    name = (plugin_name or "").strip().lower()
+    given = params if isinstance(params, Mapping) else {}
+    if _reads_a_file(name, given, overlaid=overlaid):
+        needed |= {FS_READ}
+    return needed
+
+
+def image_capabilities(ref: Any) -> frozenset[str]:
+    """What showing a model the image at *ref* needs: ``network`` for a URL,
+    ``fs-read`` for a local path, both for a template that could be either.
+    """
+    if not isinstance(ref, str) or not ref.strip():
+        return frozenset()
+    if ref.strip().startswith(("http://", "https://")):
+        return frozenset({NETWORK})
+    if ref.strip().startswith("{{"):
+        return frozenset({FS_READ, NETWORK})
+    return frozenset({FS_READ})

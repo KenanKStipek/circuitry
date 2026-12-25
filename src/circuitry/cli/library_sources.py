@@ -689,6 +689,20 @@ def confinement_root_for_document(
     return default_project_root(document_dir)
 
 
+def child_confinement_root(document_dir: Path, *, runtime: dict[str, Any] | None) -> Path:
+    """:func:`confinement_root_for_document` for a document in *document_dir*
+    that a ``use`` effect named by its path. What a library fetched stays
+    inside that, however it is reached.
+    """
+    registry = LibraryRegistry.from_runtime(runtime)
+    return confinement_root_for_document(
+        document_dir,
+        document_dir,
+        library_registry=registry,
+        is_cache_path=registry.is_cache_path(document_dir),
+    )
+
+
 def _configured_sources(cfg: CircuitryConfig | None) -> list[dict[str, Any]]:
     if cfg is None:
         return list(DEFAULT_SOURCES)

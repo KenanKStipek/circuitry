@@ -1704,6 +1704,9 @@ class PromptRuntime:
         rest of ``params`` passes through untouched. ``deterministic`` means
         temperature 0 unless ``params`` sets one.
         """
+        from ..capability_gate import require_within_ceiling
+        from ..plugins.capabilities import image_capabilities
+
         params = dict(self.defn.params or {})
         temperature = params.pop("temperature", None)
         max_tokens = params.pop("max_tokens", None)
@@ -1744,6 +1747,13 @@ class PromptRuntime:
                     [f"asset kind {asset.kind!r} is not sent to any adapter; only images are ({ref})"],
                 )
                 continue
+            # The label leaves the ref out: a URL can carry what the
+            # document wanted to send with it (#275).
+            require_within_ceiling(
+                f"prompt '{self.defn.name}': the image at assets[{index}]",
+                image_capabilities(ref),
+                self.runtime_config,
+            )
             image, record = _load_image(ref)
             images.append(image)
             asset_meta.append(record)

@@ -962,18 +962,19 @@ class UseRuntime:
 
         A `ref:` resolved from a remote (github) source is confined to that
         source's own cached tree at the pinned commit — ``self._pin``'s
-        ``cache_path``, recorded by ``_resolve_library_ref``. Anything else
+        ``cache_path``, recorded by ``_resolve_library_ref`` — and so is a
+        file that such a document names by `path:` in turn. Anything else
         (a `path:`/legacy `orchestration:` field, or a `ref:` served from a
         folder/curation source already on disk) is treated like an ordinary
         filesystem document: confined to the nearest
         ``circuitry.config.json``/``config.json`` at or above it, or its own
         directory when there is none (``core.prompt_files``).
         """
-        from .prompt_files import default_project_root
+        from ..cli.library_sources import child_confinement_root
 
         if self._pin is not None and self._pin.get("cache_path"):
             return Path(str(self._pin["cache_path"]))
-        return default_project_root(document_dir)
+        return child_confinement_root(document_dir, runtime=self.runtime_config)
 
     def _content_digest(
         self,
@@ -1314,18 +1315,43 @@ class UseRuntime:
             raise ValueError("; ".join(errors))
         return True, allowed_providers, allowed_shell_commands, generating_path
 
+    def _is_library_child(self) -> bool:
+        """Whether this child is a library entry: a ``ref:`` one, or an
+        ``orchestration:`` one that was no file here, so that the library
+        resolved it."""
+        return self.defn.ref is not None or self._pin is not None
+
+    def _consent_digest(
+        self, child_orch: dict[str, Any], identity: str, *, file_cache: dict[Path, bytes]
+    ) -> str:
+        """What consent for this child is recorded under; "" for one that is
+        no library entry, which has none of its own."""
+        from ..cli.document_consent import consent_digest
+
+        if not self._is_library_child():
+            return ""
+        path = Path(identity)
+        return consent_digest(
+            path,
+            child_orch,
+            confinement_root=self._confinement_root_for(path.parent),
+            runtime=self.runtime_config,
+            file_cache=file_cache,
+        )
+
     def _check_capability_consent(
         self, child_orch: dict[str, Any], label: str, digest: str
     ) -> frozenset[str] | None:
         """Capability consent for this child (#275).
 
-        A ``ref:`` child is a library entry, independently in scope
-        regardless of whether this document itself is trusted (#284) or
-        went through the whole-document gate at the top of the run: it must
-        already be consented to by its own digest, never interactively here
-        — this runs deep in execution, possibly off the main thread, and a
-        ``ref:`` value only known once a Mustache tag renders is exactly the
-        case :func:`circuitry.cli.document_consent.enforce_consent`'s static
+        A library entry (:meth:`_is_library_child`) is independently in
+        scope regardless of whether this document itself is
+        trusted (#284) or went through the whole-document gate at the top of
+        the run: it must already be consented to by its own digest, never
+        interactively here — this runs deep in execution, possibly off the
+        main thread, and a ``ref:`` value only known once a Mustache tag
+        renders is exactly the case
+        :func:`circuitry.cli.document_consent.enforce_consent`'s static
         walk up front cannot see. A missing consent always refuses, the same
         non-interactive rule every surface besides an interactive
         ``cof run``/``cof run-library`` gets (#275 rule 5). On success,
@@ -1339,18 +1365,16 @@ class UseRuntime:
         (:func:`circuitry.capability_gate.require_within_ceiling`).
         """
         from ..capability_gate import require_within_ceiling
-        from ..cli.allowlist import walk_orchestration_refs
+        from ..cli.allowlist import document_capabilities
         from ..cli.document_consent import (
             DocumentConsentError,
             consented_capabilities,
             refusal_message,
         )
-        from ..plugins.capabilities import capabilities_of
 
-        _adapters, tools = walk_orchestration_refs(child_orch, include_document_adapter=False)
-        required = frozenset(cap for tool in tools for cap in capabilities_of(tool))
+        required = document_capabilities(child_orch)
 
-        if self.defn.ref is None:
+        if not self._is_library_child():
             require_within_ceiling(
                 f"use '{self.defn.name}': child {label}", required, self.runtime_config
             )
@@ -1583,11 +1607,13 @@ class UseRuntime:
             # before the retry loop: a `ref:` child's consent decision is a
             # property of its digest, not of which attempt is running, and a
             # refused child must never even start the retry/backoff schedule.
-            _preload_orch, _preload_label, _preload_identity, _preload_digest = (
-                self._load_child_orch(ctx, file_cache=file_cache)
+            _preload_orch, _preload_label, _preload_identity, _ = self._load_child_orch(
+                ctx, file_cache=file_cache
             )
             child_capability_ceiling = self._check_capability_consent(
-                _preload_orch, _preload_label, _preload_digest
+                _preload_orch,
+                _preload_label,
+                self._consent_digest(_preload_orch, _preload_identity, file_cache=file_cache),
             )
 
             # Retry policy: per-use config, or one attempt (#273) — same key

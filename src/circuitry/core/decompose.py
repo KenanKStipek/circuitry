@@ -746,8 +746,7 @@ def _check_capability_ceiling(yaml_text: str, runtime_config: Mapping[str, Any])
     import yaml as _yaml
 
     from ..capability_gate import capabilities_beyond_ceiling
-    from ..cli.allowlist import walk_orchestration_refs
-    from ..plugins.capabilities import capabilities_of
+    from ..cli.allowlist import document_capabilities
 
     try:
         parsed = _yaml.safe_load(yaml_text or "")
@@ -755,9 +754,7 @@ def _check_capability_ceiling(yaml_text: str, runtime_config: Mapping[str, Any])
         return []  # already reported by the schema check
     if not isinstance(parsed, dict):
         return []
-    _adapters, tools = walk_orchestration_refs(parsed, include_document_adapter=False)
-    required = frozenset(cap for tool in tools for cap in capabilities_of(tool))
-    beyond = capabilities_beyond_ceiling(required, runtime_config)
+    beyond = capabilities_beyond_ceiling(document_capabilities(parsed), runtime_config)
     if not beyond:
         return []
     return [

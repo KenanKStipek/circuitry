@@ -564,14 +564,15 @@ def run(req: RunRequest) -> RunResult:
         # allowlist check above.
         library_registry = LibraryRegistry.from_runtime(cfg.runtime)
         document_is_cache_path = library_registry.is_cache_path(req.orchestration_path)
+        gate_whole_document = (
+            req.shared_library_metadata is not None
+            or req.remote_library_source
+            or document_is_cache_path
+        )
         capability_ceiling = enforce_consent(
             orch=orch,
             orchestration_path=req.orchestration_path,
-            gate_whole_document=(
-                req.shared_library_metadata is not None
-                or req.remote_library_source
-                or document_is_cache_path
-            ),
+            gate_whole_document=gate_whole_document,
             runtime=cfg.runtime,
             store_path=trust_store_path(),
             allow_capabilities=req.allow_capabilities,
@@ -601,6 +602,12 @@ def run(req: RunRequest) -> RunResult:
                 name=req.profile_name,
                 orchestration_path=req.orchestration_path,
                 orch=orch,
+                own_document=not gate_whole_document,
+            )
+            warnings.extend(
+                f"Ignored {key} from profile {profile.name!r}: it came with the document, and "
+                f"where a run is saved is the host's to say (./profiles/{profile.name}.yml can)."
+                for key in profile.ignored
             )
         if profile is not None and profile.inputs:
             # Profile inputs are a lower-priority base layer under
@@ -1686,15 +1693,16 @@ def _use_path_child_secrets(
     fails to compile for any other reason is skipped, same tolerance
     `iter_use_path_children` gives an unresolvable reference: the real run
     reports it. The `{file: ...}` confinement root is the run's own --
-    `default_project_root(parent_dir)`, the nearest
-    `circuitry.config.json`/`config.json` at or above the child -- not the
-    child's own directory, since a `path:` child routinely shares a prompt
-    file with the rest of its project (`UseRuntime._confinement_root_for`,
+    `child_confinement_root(parent_dir)`, the nearest
+    `circuitry.config.json`/`config.json` at or above a child of the user's
+    own -- not the child's own directory, since a `path:` child routinely
+    shares a prompt file with the rest of its project
+    (`UseRuntime._confinement_root_for`,
     never pinned here: `iter_use_path_children` only ever returns a
     filesystem-resolved child).
     """
     from ..core.cycle_check import iter_use_path_children
-    from ..core.prompt_files import default_project_root
+    from .library_sources import child_confinement_root
 
     by_name: dict[str, list[str]] = {}
     for label, child_orch, parent_dir in iter_use_path_children(
@@ -1706,7 +1714,9 @@ def _use_path_child_secrets(
                 root_name="prime",
                 document_dir=parent_dir,
                 confinement_root=(
-                    default_project_root(parent_dir) if parent_dir is not None else parent_dir
+                    child_confinement_root(parent_dir, runtime=runtime)
+                    if parent_dir is not None
+                    else parent_dir
                 ),
                 trusted=trusted,
                 file_cache=file_cache,

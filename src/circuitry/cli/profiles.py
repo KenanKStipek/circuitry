@@ -22,7 +22,7 @@ the orchestration/config ``runtime.persistence`` block.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +74,8 @@ class ProfileSettings:
     effects: dict[str, dict[str, Any]] = field(default_factory=dict)
     persistence: dict[str, Any] | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    #: Settings the file has that don't apply (:func:`load_profile`).
+    ignored: tuple[str, ...] = ()
 
 
 def _load_profile_schema() -> dict[str, Any] | None:
@@ -86,28 +88,33 @@ def _load_profile_schema() -> dict[str, Any] | None:
 
 
 def discover_profile_path(
-    *, name: str, orchestration_path: Path, cwd: Path | None = None
+    *,
+    name: str,
+    orchestration_path: Path,
+    cwd: Path | None = None,
+    own_document: bool = True,
 ) -> Path:
     """Resolve a profile name to a file path.
 
     Orchestration-scoped ``<orch_dir>/profiles/<name>.yml`` wins over the
-    project-level ``<cwd>/profiles/<name>.yml``.
+    project-level ``<cwd>/profiles/<name>.yml`` — the other way round for a
+    document somebody else wrote (*own_document* False), so that the profile
+    it came with can't stand in for one of the user's own.
     """
+    folders = [
+        orchestration_path.resolve().parent,
+        (cwd or Path.cwd()).resolve(),
+    ]
+    if not own_document:
+        folders.reverse()
+
     searched: list[Path] = []
-
-    orch_dir = orchestration_path.resolve().parent
-    for suffix in _PROFILE_SUFFIXES:
-        candidate = orch_dir / "profiles" / f"{name}{suffix}"
-        searched.append(candidate)
-        if candidate.exists() and candidate.is_file():
-            return candidate
-
-    base = (cwd or Path.cwd()).resolve()
-    for suffix in _PROFILE_SUFFIXES:
-        candidate = base / "profiles" / f"{name}{suffix}"
-        searched.append(candidate)
-        if candidate.exists() and candidate.is_file():
-            return candidate
+    for folder in folders:
+        for suffix in _PROFILE_SUFFIXES:
+            candidate = folder / "profiles" / f"{name}{suffix}"
+            searched.append(candidate)
+            if candidate.exists() and candidate.is_file():
+                return candidate
 
     searched_str = "; ".join(str(p) for p in searched)
     raise ProfileNotFoundError(
@@ -346,21 +353,39 @@ def _settings_from_raw(raw: dict[str, Any], *, name: str, path: Path) -> Profile
     )
 
 
+#: Where a run is saved: for the host to say, not for a profile that came
+#: with somebody else's document.
+_HOST_KEYS = ("out", "persistence")
+
+
 def load_profile(
     *,
     name: str,
     orchestration_path: Path,
     orch: dict[str, Any],
     cwd: Path | None = None,
+    own_document: bool = True,
 ) -> ProfileSettings:
-    """Discover, parse, and validate a named profile file."""
-    path = discover_profile_path(name=name, orchestration_path=orchestration_path, cwd=cwd)
+    """Discover, parse, and validate a named profile file.
+
+    For a document somebody else wrote (*own_document* False), a profile
+    found beside it came with it, so its :data:`_HOST_KEYS` don't apply;
+    ``ignored`` names the ones it has.
+    """
+    path = discover_profile_path(
+        name=name, orchestration_path=orchestration_path, cwd=cwd, own_document=own_document
+    )
     raw = parse_profile_document(path, name=name)
 
     effects_raw = raw.get("effects") or {}
     _validate_effect_paths(effects_raw, orch=orch, profile_name=name)
 
-    return _settings_from_raw(raw, name=name, path=path)
+    ignored: tuple[str, ...] = ()
+    own_folder = (cwd or Path.cwd()).resolve() / "profiles"
+    if not own_document and path.parent != own_folder:
+        ignored = tuple(key for key in _HOST_KEYS if raw.get(key) is not None)
+        raw = {key: value for key, value in raw.items() if key not in ignored}
+    return replace(_settings_from_raw(raw, name=name, path=path), ignored=ignored)
 
 
 def _find_redacted_paths(value: Any, *, prefix: str = "") -> list[str]:

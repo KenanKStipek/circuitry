@@ -121,6 +121,70 @@ def _add_condition_tool(effect: dict[str, Any], tools: set[str]) -> None:
         tools.add(tool)
 
 
+def document_capabilities(orch: Any) -> frozenset[str]:
+    """Every capability *orch*'s own text needs (#275): those of its tools,
+    as each is used, of its ``mode: decision`` conditions, of the images its
+    prompts show a model, and of the tools an ``allow_tools:`` lets steps
+    written at run time use.
+
+    Walks as :func:`walk_orchestration_refs` does, and like it stays inside
+    the document: each ``use`` child is asked about on its own.
+    """
+    from ..plugins.capabilities import (
+        capabilities_of,
+        image_capabilities,
+        tool_capabilities,
+    )
+
+    needed: set[str] = set()
+
+    def walk(effects: Any) -> None:
+        for effect in effects if isinstance(effects, list) else ():
+            if not isinstance(effect, dict):
+                continue
+            etype = effect.get("type")
+            if etype == "tool" and isinstance(effect.get("provider"), str):
+                needed.update(
+                    tool_capabilities(
+                        effect["provider"],
+                        effect.get("params"),
+                        overlaid=effect.get("params_json") is not None,
+                    )
+                )
+            elif etype == "prompt":
+                assets = effect.get("assets")
+                for asset in assets if isinstance(assets, list) else ():
+                    if isinstance(asset, dict):
+                        needed.update(image_capabilities(asset.get("ref")))
+            elif etype in ("if", "conditional", "loop"):
+                asks_through = condition_tool(effect)
+                if asks_through is not None:
+                    needed.update(capabilities_of(asks_through))
+            allowed = effect.get("allow_tools") if etype in ("reflector", "use") else None
+            for name in allowed if isinstance(allowed, list) else ():
+                if isinstance(name, str):
+                    needed.update(capabilities_of(name))
+            for children in _CHILD_EFFECTS.get(etype, ()) if isinstance(etype, str) else ():
+                walk(effect.get(children))
+            if etype in ("dynamic", "reflector") and not effect.get("effects"):
+                walk(effect.get("steps"))
+
+    if isinstance(orch, dict):
+        walk(orch.get("effects") or orch.get("steps"))
+        walk(orch.get("finally"))
+    return frozenset(needed)
+
+
+#: Where each container keeps effects of its own.
+_CHILD_EFFECTS: dict[str, tuple[str, ...]] = {
+    "dynamic": ("effects", "finally"),
+    "if": ("then", "else"),
+    "conditional": ("then", "else"),
+    "loop": ("body",),
+    "reflector": ("effects",),
+}
+
+
 @dataclass(frozen=True)
 class AdapterUsage:
     """One effect's reference to an adapter, plus how it handles failure."""

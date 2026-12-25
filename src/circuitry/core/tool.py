@@ -786,7 +786,7 @@ class ToolRuntime:
     def execute(self, *, store: Store, ctx: dict[str, Any]) -> None:
         from ..allowlist_gate import allowed_tools, require_tool
         from ..capability_gate import require_within_ceiling
-        from ..plugins.capabilities import capabilities_of
+        from ..plugins.capabilities import capabilities_of, tool_capabilities
         from ..plugins.factory import build_plugin
 
         node = store.ensure_dict(self.defn.name)
@@ -1042,6 +1042,14 @@ class ToolRuntime:
                     from ..plugins.s3_tool import reject_limited_get_path
 
                     reject_limited_get_path(params)
+
+                # What the params turned out to ask for, on top of the tags
+                # checked above: a file a template named, say (#275).
+                require_within_ceiling(
+                    f"tool '{self.defn.provider}'",
+                    tool_capabilities(self.defn.provider, params),
+                    self.runtime_config,
+                )
 
                 rendered = {**top_level, **params}
                 plugin_params = rendered

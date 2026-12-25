@@ -1198,7 +1198,8 @@ def run_cmd(
     allow_capabilities: str | None = typer.Option(
         None, "--allow-capabilities",
         help=(
-            "Comma-separated capabilities (shell,python_eval,fs-write,network) to "
+            "Comma-separated capabilities "
+            "(shell,python_eval,fs-write,fs-read,network,env) to "
             "approve for this run without prompting — a scripted/CI escape hatch for "
             "a use: ref: child that needs fresh consent. Not persisted; see `cof trust` "
             "to approve a document permanently."
@@ -1853,7 +1854,8 @@ def run_library_cmd(
     allow_capabilities: str | None = typer.Option(
         None, "--allow-capabilities",
         help=(
-            "Comma-separated capabilities (shell,python_eval,fs-write,network) to "
+            "Comma-separated capabilities "
+            "(shell,python_eval,fs-write,fs-read,network,env) to "
             "approve for this run without prompting — a scripted/CI escape hatch. "
             "Not persisted; see `cof trust` to approve a document permanently."
         ),

@@ -70,9 +70,11 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
     does, just ahead of time, for a CI job or a document reached through
     ``use: ref:`` from code that never prompts.
     """
+    from ..plugins.capabilities import CAPABILITIES
     from .config import resolve_config
     from .document_consent import (
         consented_capabilities,
+        document_consent_digest,
         record_consent,
         required_capabilities,
     )
@@ -90,47 +92,19 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
 
     cfg = resolve_config(explicit_path=config)
     needed = required_capabilities(orch, root_path=path, runtime=cfg.runtime)
-    # Shared with `cli.document_consent`/`core.use` (#396) — includes every
-    # `{file: ...}` prompt source *orch* references, so editing one of those
-    # (not just the orchestration YAML itself) asks again, and so a `ref:`
-    # child trusted here is found by the run-time check in `core.use`, which
-    # hashes the same way.
-    from ..core.prompt_compose import document_content_digest
-    from .library_sources import (
-        LibraryRegistry,
-        LibrarySourceError,
-        confinement_root_for_document,
-    )
-
-    try:
-        library_registry = LibraryRegistry.from_runtime(cfg.runtime)
-    except LibrarySourceError:
-        library_registry = LibraryRegistry.default()
-    resolved_path = path.resolve()
-    # Same cache-path confinement rule `cli.runtime_shim.run()`/`validate()`
-    # apply (issue #396): `cof trust <cache path>` must
-    # hash against the fetched tree's own root, not whatever project config
-    # happens to sit above the cache directory on this machine, or it could
-    # disagree with the run-time check over what the document's own content
-    # even is.
-    digest = document_content_digest(
-        path,
-        orch,
-        confinement_root=confinement_root_for_document(
-            path,
-            resolved_path.parent,
-            library_registry=library_registry,
-            is_cache_path=library_registry.is_cache_path(path),
-        ),
-        file_cache=file_cache,
-    )
+    # Shared with the run's own gate and `core.use` (#396), so what is
+    # trusted here is found there: the document, every `{file: ...}` prompt
+    # source it references and every file it brings along, each inside the
+    # tree it was fetched in rather than whatever project config happens to
+    # sit above the cache directory on this machine.
+    digest = document_consent_digest(path, orch, runtime=cfg.runtime, file_cache=file_cache)
     consented = consented_capabilities(digest, store_path=store)
 
     console.print(f"[bold]Orchestration:[/bold] {escape(str(path.resolve()))}")
     if not needed:
         console.print(
-            "It uses none of the gated capabilities (shell, python_eval, "
-            "fs-write, network) — nothing to consent to."
+            f"It uses none of the gated capabilities ({', '.join(CAPABILITIES)}) "
+            "— nothing to consent to."
         )
         return
 

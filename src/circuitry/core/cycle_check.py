@@ -231,6 +231,59 @@ def iter_use_children(
     return out
 
 
+def iter_own_files(
+    root_orch: dict[str, Any],
+    *,
+    root_path: Path,
+    runtime: dict[str, Any] | None = None,
+    file_cache: dict[Path, bytes] | None = None,
+) -> list[tuple[Path, dict[str, Any]]]:
+    """Every file *root_orch* brings along by its path: named in it, in
+    another such file, or in an ``inline:`` child's unrendered text. Each
+    once, the root left out.
+
+    What the library resolves is not one: a ``ref:`` child, and an
+    ``orchestration:`` one that is no file here, is a document of its own.
+    """
+    from .library_ref import build_registry
+
+    registry = build_registry(runtime)
+    seen = {root_path.resolve()}
+    out: list[tuple[Path, dict[str, Any]]] = []
+
+    def visit(orch: dict[str, Any], parent_dir: Path) -> None:
+        for kind, value in collect_use_refs(orch):
+            if kind != "path":
+                continue
+            resolved = resolve_reference(
+                kind,
+                value,
+                parent_dir=parent_dir,
+                registry=registry,
+                allow_library_fallback=False,
+            )
+            if resolved is None or resolved in seen:
+                continue
+            seen.add(resolved)
+            child = load_orch(resolved, file_cache=file_cache)
+            out.append((resolved, child))
+            visit(child, resolved.parent)
+        effects = orch.get("effects") or orch.get("steps") or []
+        for effect in [*_walk_effects(effects), *_walk_effects(orch.get("finally"))]:
+            text = effect.get("inline")
+            if not isinstance(text, str):
+                continue
+            try:
+                child = yaml.safe_load(text)
+            except (yaml.YAMLError, ValueError):
+                continue
+            if isinstance(child, dict):
+                visit(child, parent_dir)
+
+    visit(root_orch, root_path.resolve().parent)
+    return out
+
+
 def iter_use_path_children(
     root_orch: dict[str, Any],
     *,
@@ -446,12 +499,11 @@ def check_use_path_children(
     nothing in it ever reaches the library (#345's own tolerance, which
     this walk must keep).
     """
-    from ..cli.library_sources import LibrarySourceError
+    from ..cli.library_sources import LibrarySourceError, child_confinement_root
     from ..cli.orchestration_loader import load_orchestration_file
     from .compiler import compile_orchestration, unknown_concurrency_group_errors
     from .document_check import structural_errors
     from .library_ref import LibraryRefError, build_registry, resolve_ref
-    from .prompt_files import default_project_root
     from .use import (
         orchestration_not_found_message,
         path_not_found_message,
@@ -593,7 +645,7 @@ def check_use_path_children(
                     document_dir=child_document_dir,
                     confinement_root=(
                         confinement_override
-                        or default_project_root(child_document_dir)
+                        or child_confinement_root(child_document_dir, runtime=runtime)
                     ),
                     trusted=child_trusted,
                 )

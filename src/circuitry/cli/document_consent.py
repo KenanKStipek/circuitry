@@ -38,9 +38,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..core.cycle_check import collect_use_refs, iter_use_children, resolve_reference
-from ..plugins.capabilities import capabilities_of
-from .allowlist import walk_orchestration_refs
+from ..core.cycle_check import (
+    collect_use_refs,
+    iter_own_files,
+    iter_use_children,
+    resolve_reference,
+)
+from .allowlist import document_capabilities
 from .config_trust import _read_raw_store
 
 #: Top-level key this module's entries live under in the shared trust store
@@ -124,6 +128,82 @@ def record_consent(
     return entry
 
 
+def consent_digest(
+    path: Path,
+    orch: dict[str, Any],
+    *,
+    confinement_root: Path | None,
+    runtime: dict[str, Any] | None,
+    file_cache: dict[Path, bytes] | None = None,
+) -> str:
+    """What consent for the document at *path* is recorded under: its own
+    content digest (:func:`~circuitry.core.prompt_compose.
+    document_content_digest`), and that of every file it brings along
+    (:func:`~circuitry.core.cycle_check.iter_own_files`).
+
+    Such a file is the document's own content, so what was approved covers
+    it as it was: one that changes, appears or goes away asks again. A
+    document that brings none keeps the digest of its own bytes.
+    """
+    from ..core.prompt_compose import document_content_digest
+    from .library_sources import child_confinement_root
+
+    own = document_content_digest(
+        path, orch, confinement_root=confinement_root, file_cache=file_cache
+    )
+    base = path.resolve().parent
+    brought: list[tuple[str, str]] = []
+    for file, child in iter_own_files(
+        orch, root_path=path, runtime=runtime, file_cache=file_cache
+    ):
+        try:
+            label = Path(os.path.relpath(file, base)).as_posix()
+        except ValueError:  # another drive (Windows)
+            label = str(file)
+        digest = document_content_digest(
+            file,
+            child,
+            confinement_root=child_confinement_root(file.parent, runtime=runtime),
+            file_cache=file_cache,
+        )
+        brought.append((label, digest))
+    if not brought:
+        return own
+    hasher = hashlib.sha256(own.encode("ascii"))
+    for label, digest in sorted(brought):
+        name = label.encode("utf-8")
+        hasher.update(len(name).to_bytes(8, "big"))
+        hasher.update(name)
+        hasher.update(digest.encode("ascii"))
+    return hasher.hexdigest()
+
+
+def document_consent_digest(
+    path: Path,
+    orch: dict[str, Any],
+    *,
+    runtime: dict[str, Any] | None,
+    file_cache: dict[Path, bytes] | None = None,
+) -> str:
+    """:func:`consent_digest` for a document named by its path: the one
+    ``cof trust`` records and a run of the same file looks up."""
+    from .library_sources import LibraryRegistry, confinement_root_for_document
+
+    registry = LibraryRegistry.from_runtime(runtime)
+    return consent_digest(
+        path,
+        orch,
+        confinement_root=confinement_root_for_document(
+            path,
+            path.resolve().parent,
+            library_registry=registry,
+            is_cache_path=registry.is_cache_path(path),
+        ),
+        runtime=runtime,
+        file_cache=file_cache,
+    )
+
+
 def required_capabilities(
     orch: dict[str, Any], *, root_path: Path | None, runtime: dict[str, Any] | None
 ) -> frozenset[str]:
@@ -132,13 +212,9 @@ def required_capabilities(
     including use children" #275's design asks for. Mirrors
     :func:`circuitry.cli.allowlist.check_allowlist`'s own traversal.
     """
-    _adapters, tools = walk_orchestration_refs(orch)
-    required = {cap for tool in tools for cap in capabilities_of(tool)}
+    required = set(document_capabilities(orch))
     for _label, child in iter_use_children(orch, root_path=root_path, runtime=runtime):
-        _child_adapters, child_tools = walk_orchestration_refs(
-            child, include_document_adapter=False
-        )
-        required.update(cap for tool in child_tools for cap in capabilities_of(tool))
+        required |= document_capabilities(child)
     return frozenset(required)
 
 
@@ -165,7 +241,9 @@ def ref_child_requirements(
     runtime: dict[str, Any] | None,
     file_cache: dict[Path, bytes] | None = None,
 ) -> list[RefChildRequirement]:
-    """Every ``use: ref:`` child statically reachable from *orch*.
+    """Every ``use: ref:`` child statically reachable from *orch*, and every
+    ``orchestration:`` one that the library resolves, which is the same thing
+    under the field's older name.
 
     Walks ``path:``/``inline:`` edges transparently (that content is the
     same document's own, not gated) and stops recursing at each ``ref:``
@@ -183,8 +261,7 @@ def ref_child_requirements(
     this pre-scan's verdict unconditionally.
     """
     from ..core.library_ref import LibraryRefError, build_registry, resolve_ref
-    from ..core.prompt_compose import document_content_digest
-    from ..core.prompt_files import default_project_root
+    from .library_sources import child_confinement_root
     from .orchestration_loader import load_orchestration_file
 
     registry = build_registry(runtime)
@@ -200,8 +277,21 @@ def ref_child_requirements(
             # inside, exactly the rule `core.use.UseRuntime._confinement_root_for`
             # gives it at run time (#396); the digest the two must agree on
             # depends on it.
+            on_disk = None
+            if kind != "ref":
+                on_disk = resolve_reference(
+                    kind,
+                    value,
+                    parent_dir=parent_dir,
+                    registry=registry,
+                    allow_library_fallback=False,
+                )
+            from_library = on_disk is None
             resolved: Path
-            if kind == "ref":
+            if on_disk is not None:
+                resolved = on_disk
+                confinement_root = child_confinement_root(resolved.parent, runtime=runtime)
+            else:
                 try:
                     resolved_ref = resolve_ref(value, registry=registry)
                 except LibraryRefError:
@@ -212,16 +302,8 @@ def ref_child_requirements(
                 confinement_root = (
                     Path(str(resolved_ref.cache_path))
                     if resolved_ref.cache_path
-                    else default_project_root(resolved.parent)
+                    else child_confinement_root(resolved.parent, runtime=runtime)
                 )
-            else:
-                maybe_resolved = resolve_reference(
-                    kind, value, parent_dir=parent_dir, registry=registry
-                )
-                if maybe_resolved is None:
-                    continue
-                resolved = maybe_resolved
-                confinement_root = default_project_root(resolved.resolve().parent)
             key = str(resolved)
             if key in seen:
                 continue
@@ -234,15 +316,16 @@ def ref_child_requirements(
                 # respecting that child's own `on_error`/`validate:`; this
                 # static pre-scan just has nothing to add from it.
                 continue
-            if kind == "ref":
+            if from_library:
                 out.append(
                     RefChildRequirement(
                         label=key,
                         path=resolved,
-                        digest=document_content_digest(
+                        digest=consent_digest(
                             resolved,
                             child_orch,
                             confinement_root=confinement_root,
+                            runtime=runtime,
                             file_cache=file_cache,
                         ),
                         required=required_capabilities(
@@ -264,7 +347,7 @@ def refusal_message(label: str, missing: frozenset[str]) -> str:
     return (
         f"'{label}' needs capabilities nobody has consented to: {names}. "
         f"Run `cof trust {shlex.quote(label)}` to review and approve it, or "
-        f"pass `--allow-capabilities {names}` for a scripted/CI run."
+        f"pass `--allow-capabilities {','.join(sorted(missing))}` for a scripted/CI run."
     )
 
 
@@ -343,14 +426,11 @@ def enforce_consent(
     if gate_whole_document:
         required = required_capabilities(orch, root_path=orchestration_path, runtime=runtime)
         if required:
-            # Shared with `cof trust`/`core.use` (#396) — includes every
-            # `{file: ...}` prompt source *orch* references, so a document
-            # whose prompt file changed is asked about again, the same as
-            # one whose YAML changed.
-            from ..core.prompt_compose import document_content_digest
-
-            digest = document_content_digest(
-                orchestration_path, orch, file_cache=file_cache
+            # The document's own bytes, those of every `{file: ...}` prompt
+            # source it references, and of every file it brings along: when
+            # any of them changed, it is asked about again.
+            digest = document_consent_digest(
+                orchestration_path, orch, runtime=runtime, file_cache=file_cache
             )
             ceiling = resolve_consent(
                 str(orchestration_path),
@@ -361,7 +441,7 @@ def enforce_consent(
                 prompt=prompt,
             )
         else:
-            ceiling = frozenset()
+            ceiling = allow_capabilities or frozenset()
 
     for child in ref_child_requirements(
         orch, root_path=orchestration_path, runtime=runtime, file_cache=file_cache
