@@ -12,6 +12,7 @@
 //! `electricity_tools::registry::build_plugin` normalizes a provider
 //! name before dispatch.
 
+use electricity_bytecode::{ConditionMode, DECISION_PROVIDER, condition_mode, condition_tool};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::BTreeSet;
@@ -153,10 +154,12 @@ fn walk_tool_providers(effects: Option<&Value>, providers: &mut BTreeSet<String>
                 walk_tool_providers(get(effect, "finally"), providers);
             }
             "if" | "conditional" => {
+                providers.extend(condition_tool(effect).map(str::to_string));
                 walk_tool_providers(get(effect, "then"), providers);
                 walk_tool_providers(get(effect, "else"), providers);
             }
             "loop" => {
+                providers.extend(condition_tool(effect).map(str::to_string));
                 walk_tool_providers(get(effect, "body"), providers);
             }
             "reflector" => {
@@ -178,8 +181,9 @@ fn walk_tool_providers(effects: Option<&Value>, providers: &mut BTreeSet<String>
 }
 
 /// `circuitry.generated_doc.static_tool_providers` -- every `type: tool`
-/// provider this document's own text references, recursing into a
-/// literal `use: inline:` child's own text; never follows `path:`.
+/// provider this document's own text references, and the one a `mode:
+/// decision` condition asks through (#1000), recursing into a literal
+/// `use: inline:` child's own text; never follows `path:`.
 pub fn static_tool_providers(orch: &Value) -> BTreeSet<String> {
     let mut providers = BTreeSet::new();
     if let Some(dict) = orch.as_dict() {
@@ -200,10 +204,11 @@ pub fn static_tool_providers(orch: &Value) -> BTreeSet<String> {
 /// `circuitry.generated_doc.static_tool_providers_from_definitions`,
 /// walks the same post-override compiled tree). Walks the same shape
 /// [`static_tool_providers`] walks over raw YAML: every `LeafKind::
-/// Tool` provider, recursing into every control region and a
-/// reflector's own inner effects, plus a literal `use: inline:` leaf's
-/// own text (best-effort re-parsed) -- never a `path:`/`orchestration:`
-/// leaf, a separate file judged on its own.
+/// Tool` provider and a `mode: decision` condition's own, recursing into
+/// every control region and a reflector's own inner effects, plus a
+/// literal `use: inline:` leaf's own text (best-effort re-parsed) --
+/// never a `path:`/`orchestration:` leaf, a separate file judged on its
+/// own.
 pub fn static_tool_providers_from_op(op: &electricity_bytecode::Op) -> BTreeSet<String> {
     let mut providers = BTreeSet::new();
     walk_op_tool_providers(op, &mut providers);
@@ -340,7 +345,7 @@ fn walk_region_tool_providers(
     region: &electricity_bytecode::Region,
     providers: &mut BTreeSet<String>,
 ) {
-    use electricity_bytecode::Region;
+    use electricity_bytecode::{LoopSpec, Region};
     match region {
         Region::Block { ops, .. } => {
             for op in ops {
@@ -352,13 +357,21 @@ fn walk_region_tool_providers(
                 walk_op_tool_providers(op, providers);
             }
         }
-        Region::If { then_, else_, .. } => {
+        Region::If {
+            cond, then_, else_, ..
+        } => {
+            providers.extend(cond.tool().map(str::to_string));
             walk_region_tool_providers(then_, providers);
             if let Some(else_) = else_ {
                 walk_region_tool_providers(else_, providers);
             }
         }
-        Region::Loop { body, .. } => walk_region_tool_providers(body, providers),
+        Region::Loop { spec, body, .. } => {
+            if let LoopSpec::While(cond) = spec {
+                providers.extend(cond.tool().map(str::to_string));
+            }
+            walk_region_tool_providers(body, providers);
+        }
         Region::TryFinally { body, finally } => {
             walk_region_tool_providers(body, providers);
             walk_region_tool_providers(finally, providers);
@@ -864,6 +877,27 @@ fn walk_generated_errors(
         } else {
             format!("{path}.{name}")
         };
+        let condition_key = match etype.as_str() {
+            "if" | "conditional" => Some("if"),
+            "loop" => Some("while"),
+            _ => None,
+        };
+        let asks_a_decision_model = condition_key
+            .and_then(|key| get(effect, key)?.as_dict())
+            .is_some_and(|condition| condition_mode(condition) == ConditionMode::Decision);
+        if asks_a_decision_model {
+            tool_effect_errors(
+                &effect_label,
+                Some(DECISION_PROVIDER),
+                &Dict::new(),
+                allowed_providers,
+                known_providers,
+                allowed_shell_commands,
+                generating_effect_path,
+                allow_tools_available,
+                errors,
+            );
+        }
         if etype == "tool" {
             let provider_name = normalize_name(get(effect, "provider"));
             let empty_params = Dict::new();
@@ -1195,6 +1229,84 @@ mod tests {
             providers,
             BTreeSet::from(["shell".to_string(), "docker".to_string()])
         );
+    }
+
+    /// An `if`, a `conditional` and a `loop`, each asking a decision model.
+    const DECISION_CONDITIONS: [&str; 3] = [
+        "type: if\n    name: gate\n    if: {mode: decision, model: m, question: q, state: x}\n    then: []\n",
+        "type: conditional\n    name: gate\n    if: {mode: decision, model: m, question: q, state: x}\n    then: []\n",
+        "type: loop\n    name: gate\n    max_iterations: 1\n    while: {mode: decision, model: m, question: q, state: x}\n    body: []\n",
+    ];
+
+    #[test]
+    fn a_decision_condition_counts_as_a_use_of_its_tool() {
+        let systemone = BTreeSet::from(["systemone".to_string()]);
+        for effect in DECISION_CONDITIONS {
+            for place in ["effects", "finally"] {
+                let orch = parse(&format!("{place}:\n  - {effect}"));
+                assert_eq!(static_tool_providers(&orch), systemone, "{orch:?}");
+            }
+            let nested = Value::Dict(Dict::from([(
+                Value::Str("effects".to_string()),
+                Value::List(vec![Value::Dict(Dict::from([
+                    (Value::Str("type".to_string()), Value::from("use")),
+                    (
+                        Value::Str("inline".to_string()),
+                        Value::Str(format!("effects:\n  - {effect}")),
+                    ),
+                ]))]),
+            )]));
+            assert_eq!(static_tool_providers(&nested), systemone, "{nested:?}");
+        }
+    }
+
+    #[test]
+    fn a_compiled_decision_condition_counts_as_a_use_of_its_tool() {
+        let step = "{type: yield, name: y, template: x}";
+        let ask = "{mode: decision, model: m, question: q, state: x}";
+        for effect in [
+            format!("{{type: if, name: gate, if: {ask}, then: [{step}]}}"),
+            format!("{{type: loop, name: gate, max_iterations: 1, while: {ask}, body: [{step}]}}"),
+        ] {
+            let doc = parse(&format!("effects:\n  - {effect}\n"));
+            assert_eq!(
+                static_tool_providers_from_op(&compiled_root(&doc)),
+                BTreeSet::from(["systemone".to_string()]),
+                "{effect}"
+            );
+        }
+        let cel = parse(&format!(
+            "effects:\n  - {{type: if, name: gate, if: {{mode: cel, expr: 'true'}}, then: [{step}]}}\n"
+        ));
+        assert!(static_tool_providers_from_op(&compiled_root(&cel)).is_empty());
+    }
+
+    #[test]
+    fn a_generated_decision_condition_outside_the_allowed_set_is_refused_as_its_tool_is() {
+        let tool = parse("effects:\n  - type: tool\n    name: gate\n    provider: systemone\n");
+        let json = BTreeSet::from(["json".to_string()]);
+        let systemone = BTreeSet::from(["systemone".to_string()]);
+        let refused = generated_document_errors(&tool, Some(&json), "prime.plan_it");
+        assert_eq!(refused.len(), 1);
+        for effect in DECISION_CONDITIONS {
+            let orch = parse(&format!("effects:\n  - {effect}"));
+            assert_eq!(
+                generated_document_errors(&orch, Some(&json), "prime.plan_it"),
+                refused,
+                "{effect}"
+            );
+            assert!(generated_document_errors(&orch, Some(&systemone), "prime.plan_it").is_empty());
+        }
+    }
+
+    #[test]
+    fn a_condition_under_the_key_of_another_type_is_not_refused() {
+        // `while` on an `if` is not that effect's condition: nothing asks it.
+        let orch = parse(
+            "effects:\n  - type: if\n    name: gate\n    if: {mode: cel, expr: 'true'}\n    while: {mode: decision}\n    then: []\n",
+        );
+        let allowed = BTreeSet::from(["json".to_string()]);
+        assert!(generated_document_errors(&orch, Some(&allowed), "prime.plan_it").is_empty());
     }
 
     #[test]
