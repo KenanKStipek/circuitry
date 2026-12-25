@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "electricity"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -403,7 +403,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-adapters"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-bytecode"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "electricity-json",
  "electricity-value",
@@ -432,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-cel"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cel",
  "chrono",
@@ -446,7 +446,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "electricity",
  "electricity-adapters",
@@ -463,7 +463,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-compiler"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "electricity-bytecode",
@@ -485,7 +485,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-complexity"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "electricity-config",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-config"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "electricity-bytecode",
@@ -513,7 +513,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-json"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "electricity-value",
@@ -523,14 +523,14 @@ dependencies = [
 
 [[package]]
 name = "electricity-pyre"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "fancy-regex",
 ]
 
 [[package]]
 name = "electricity-redaction"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "electricity-value",
  "regex",
@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-schema"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "electricity-json",
  "electricity-pyre",
@@ -554,7 +554,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-template"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "electricity-json",
@@ -565,7 +565,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-tools"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-value"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "indexmap",
@@ -620,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-vm"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -650,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-yaml"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "electricity-value",

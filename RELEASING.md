@@ -22,7 +22,7 @@ upload leaves no image behind. osi has no container image.
 
 ## Publishing to PyPI
 
-0.2.0 is on GitHub only. The `publish-pypi` job is skipped until the
+Releases are on GitHub only so far. The `publish-pypi` job is skipped until the
 repository variable `PUBLISH_PYPI` is `true`; everything else in the
 workflow runs the same either way. To turn it on, **once**:
 
@@ -48,10 +48,10 @@ release is on PyPI, add its badge next to the CI badge in the root
 
 ## One-time setup (per repository)
 
-The first push to `ghcr.io/kenankstipek/electricity` creates that package
-as **private** by default; make it public once from the package's GitHub
-settings (Package settings → Change visibility) so `docker pull` works
-without authentication.
+The first push to `ghcr.io/kenankstipek/electricity` created that package as
+**private**, GitHub's default. It was made public with 0.2.0 (Package settings
+→ Change visibility), so `docker pull` works without authentication, and later
+releases need nothing here.
 
 ## Cutting a release
 
