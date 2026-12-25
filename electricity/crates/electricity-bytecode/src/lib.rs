@@ -16,6 +16,7 @@
 //! - [`op`] — `Op`, `NodeKind`, `LeafKind`, `OnError`.
 //! - [`region`] — `Region`, `Condition`, `ExpectCondition`, `LoopSpec`,
 //!   `LoopFlow`: control-flow containers.
+//! - [`decision`] — `DecisionDef`, a `mode: decision` condition.
 //! - [`template`] — `TemplateText`/`Escape`.
 //! - [`param`] — `ParamNode`, a tool's `params`/`use`'s `inputs`.
 //! - [`effects`] — the per-effect-type option structs
@@ -82,6 +83,7 @@
 //!   exceeds the IR's width is out of scope for M0: no known Circuitry
 //!   orchestration sets one anywhere near `u32::MAX`.
 
+pub mod decision;
 pub mod defaults;
 pub mod effects;
 pub mod op;
@@ -95,6 +97,7 @@ pub mod region;
 pub mod secrets;
 pub mod template;
 
+pub use decision::{ConditionMode, DECISION_PROVIDER, DecisionDef, condition_mode, condition_tool};
 pub use effects::{
     AssetRef, DispatchFile, Message, PromptContent, PromptOp, PromptType, ReflectorOp, ReportLevel,
     ReportOp, ResumeMode, RetryPolicy, Role, RoutingOverride, TimeoutFrom, TimeoutMs, ToolOp,

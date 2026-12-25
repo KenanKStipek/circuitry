@@ -1,0 +1,162 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/systemone",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "application/json"
+      ],
+      [
+        "accept-encoding",
+        "identity"
+      ],
+      [
+        "connection",
+        "close"
+      ],
+      [
+        "content-length",
+        "153"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\":\"jev-latest\",\"state\":{\"review\":\"review 0\",\"index\":0},\"questions\":{\"condition\":{\"type\":\"noul\",\"instructions\":\"Does review 1 ask for a change?\"}}}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/systemone",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "application/json"
+      ],
+      [
+        "accept-encoding",
+        "identity"
+      ],
+      [
+        "connection",
+        "close"
+      ],
+      [
+        "content-length",
+        "153"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\":\"jev-latest\",\"state\":{\"review\":\"review 1\",\"index\":1},\"questions\":{\"condition\":{\"type\":\"noul\",\"instructions\":\"Does review 2 ask for a change?\"}}}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/systemone",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "application/json"
+      ],
+      [
+        "accept-encoding",
+        "identity"
+      ],
+      [
+        "connection",
+        "close"
+      ],
+      [
+        "content-length",
+        "153"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\":\"jev-latest\",\"state\":{\"review\":\"review 2\",\"index\":2},\"questions\":{\"condition\":{\"type\":\"noul\",\"instructions\":\"Does review 3 ask for a change?\"}}}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/systemone",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "application/json"
+      ],
+      [
+        "accept-encoding",
+        "identity"
+      ],
+      [
+        "connection",
+        "close"
+      ],
+      [
+        "content-length",
+        "99"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\":\"jev-latest\",\"state\":{},\"questions\":{\"condition\":{\"type\":\"noul\",\"instructions\":\"Again?\"}}}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/systemone",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "application/json"
+      ],
+      [
+        "accept-encoding",
+        "identity"
+      ],
+      [
+        "connection",
+        "close"
+      ],
+      [
+        "content-length",
+        "99"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\":\"jev-latest\",\"state\":{},\"questions\":{\"condition\":{\"type\":\"noul\",\"instructions\":\"Again?\"}}}"
+  }
+]

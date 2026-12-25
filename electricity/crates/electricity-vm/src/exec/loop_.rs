@@ -7,6 +7,7 @@
 //! out of scope (M2-G; electricity's non-TTY stdout never prints one)
 //! -- every pass here always starts at index 0.
 
+use super::condition_model::Judgement;
 use super::{
     CtxChain, CtxSource, cel_decision_inputs, decision_payload, execute_op, key, normalize_labels,
     store_err, wrap_effect_error,
@@ -1870,62 +1871,55 @@ async fn run_while<'a>(
                         },
                     }
                 }
-                // `condition_model::evaluate_model_condition` -- issue
-                // #513. Written after every check, success or failure,
+                // `condition_model::judge_condition` -- issues #513,
+                // #1000. Written after every check, success or failure,
                 // for a named loop only (`write_model_while_reply`'s
                 // own doc comment) -- unlike a model `if`, there is no
                 // "write after the decision" ordering quirk here: the
                 // 7 keys land in the same place regardless of outcome.
-                Condition::Model { template } => {
+                Condition::Model { .. } | Condition::Decision(_) => {
                     // #778: a frame-carrying root, not a
                     // bare `super::live_ctx` snapshot -- a bare
                     // reference inside *template* must still resolve
                     // through this frame's own enclosing-container
                     // fallback chain.
                     let live_root = super::live_scope::LiveRoot::new(&cond_chain, store, frame);
-                    let outcome = super::condition_model::evaluate_model_condition(
+                    let (judgement, verdict) = Box::pin(super::condition_model::judge_condition(
                         super::condition_model::ConditionKind::While,
-                        template,
+                        cond,
+                        loop_name,
                         &live_root,
                         &effect_path,
+                        frame,
                         run_ctx,
                         token,
-                    )
+                    ))
                     .await?;
-                    if let Some(ts) = outcome.generated.as_ref().and_then(|g| g.tokens_sent) {
-                        tokens_sent_total = Some(tokens_sent_total.unwrap_or(0) + ts);
-                    }
-                    if let Some(tr) = outcome.generated.as_ref().and_then(|g| g.tokens_received) {
-                        tokens_received_total = Some(tokens_received_total.unwrap_or(0) + tr);
-                    }
-                    if let Some(ci) = outcome.generated.as_ref().and_then(|g| g.tokens_cached_in) {
-                        tokens_cached_in_total = Some(tokens_cached_in_total.unwrap_or(0) + ci);
-                    }
-                    if let Some(cw) = outcome
-                        .generated
-                        .as_ref()
-                        .and_then(|g| g.tokens_cache_write)
-                    {
-                        tokens_cache_write_total = Some(tokens_cache_write_total.unwrap_or(0) + cw);
+                    let tokens = judgement.tokens();
+                    for (total, count) in [
+                        (&mut tokens_sent_total, tokens.sent),
+                        (&mut tokens_received_total, tokens.received),
+                        (&mut tokens_cached_in_total, tokens.cached_in),
+                        (&mut tokens_cache_write_total, tokens.cache_write),
+                    ] {
+                        if let Some(count) = count {
+                            *total = Some(total.unwrap_or(0) + count);
+                        }
                     }
                     if let Some(m) = meta {
                         write_model_while_reply(
                             store,
                             m,
                             run_ctx,
-                            outcome.generated.as_ref(),
+                            &judgement,
                             tokens_sent_total,
                             tokens_received_total,
                             tokens_cached_in_total,
                             tokens_cache_write_total,
                         );
                     }
-                    let answer = outcome
-                        .generated
-                        .as_ref()
-                        .map(|g| Value::Str(g.text.clone()))
-                        .unwrap_or(Value::None);
-                    match outcome.verdict {
+                    let inputs = judgement.inputs();
+                    match verdict {
                         Ok(b) => {
                             if observer.wants_decisions() {
                                 observer.decision(
@@ -1937,7 +1931,7 @@ async fn run_while<'a>(
                                             ("continue", Value::Bool(b)),
                                             ("iteration", Value::from(i64::from(iteration_count))),
                                         ],
-                                        vec![("answer", answer)],
+                                        inputs,
                                         None,
                                     ),
                                 );
@@ -1971,7 +1965,7 @@ async fn run_while<'a>(
                                                         Value::from(i64::from(iteration_count)),
                                                     ),
                                                 ],
-                                                vec![("answer", answer)],
+                                                inputs,
                                                 Some(&e.to_string()),
                                             ),
                                         );
@@ -2003,7 +1997,7 @@ async fn run_while<'a>(
                                                         Value::from(i64::from(iteration_count)),
                                                     ),
                                                 ],
-                                                vec![("answer", answer)],
+                                                inputs,
                                                 Some(&e.to_string()),
                                             ),
                                         );
@@ -2193,47 +2187,25 @@ fn write_model_while_reply(
     store: &Store,
     meta: &NodeRef,
     run_ctx: &RunContext<'_>,
-    generated: Option<&crate::adapter::GenerateResult>,
+    judgement: &Judgement<'_>,
     tokens_sent_total: Option<i64>,
     tokens_received_total: Option<i64>,
     tokens_cached_in_total: Option<i64>,
     tokens_cache_write_total: Option<i64>,
 ) {
-    store.set_leaf(
-        meta,
-        key("answer"),
-        generated
-            .map(|g| Value::Str(g.text.clone()))
-            .unwrap_or(Value::None),
-    );
-    store.set_leaf(
-        meta,
-        key("adapter"),
-        Value::Str(run_ctx.default_adapter.name().to_string()),
-    );
-    store.set_leaf(meta, key("model"), Value::Str(run_ctx.model.to_string()));
-    store.set_leaf(
-        meta,
-        key("tokens_sent"),
-        generated
-            .and_then(|g| g.tokens_sent)
-            .map(Value::from)
-            .unwrap_or(Value::None),
-    );
-    store.set_leaf(
-        meta,
-        key("tokens_received"),
-        generated
-            .and_then(|g| g.tokens_received)
-            .map(Value::from)
-            .unwrap_or(Value::None),
-    );
-    if let Some(cached_in) = generated.and_then(|g| g.tokens_cached_in) {
+    for (field, value) in judgement.meta(run_ctx) {
+        store.set_leaf(meta, key(field), value);
+    }
+    let tokens = judgement.tokens();
+    let count = |tokens: Option<i64>| tokens.map(Value::from).unwrap_or(Value::None);
+    store.set_leaf(meta, key("tokens_sent"), count(tokens.sent));
+    store.set_leaf(meta, key("tokens_received"), count(tokens.received));
+    if let Some(cached_in) = tokens.cached_in {
         store.set_leaf(meta, key("tokens_cached_in"), Value::from(cached_in));
     } else {
         meta.borrow_mut().shift_remove(&key("tokens_cached_in"));
     }
-    if let Some(cache_write) = generated.and_then(|g| g.tokens_cache_write) {
+    if let Some(cache_write) = tokens.cache_write {
         store.set_leaf(meta, key("tokens_cache_write"), Value::from(cache_write));
     } else {
         meta.borrow_mut().shift_remove(&key("tokens_cache_write"));

@@ -1,0 +1,6 @@
+name: c1000-decision-check-threshold-nan
+effects:
+  - type: if
+    name: gate
+    if: {mode: decision, model: jev-latest, question: "Is it?", state: x, threshold: .nan}
+    then: [{type: yield, name: step, template: "x"}]

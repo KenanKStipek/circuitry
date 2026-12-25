@@ -835,7 +835,9 @@ class SystemOnePlugin:
         raw["status"] = status
         retry_after = headers.get("retry-after")
         if retry_after:
-            raw["headers"] = {"retry-after": scrub(retry_after[:100])}
+            # The key goes before the cut, here and below: one across it would
+            # leave its first part.
+            raw["headers"] = {"retry-after": scrub(retry_after)[:100]}
         text = body.decode("utf-8", errors="replace")
 
         if not 200 <= status < 300:
@@ -847,7 +849,7 @@ class SystemOnePlugin:
                 )
             else:
                 message = f"systemone HTTP {status} ({raw['error_kind']})"
-                excerpt = http_error_excerpt(text)
+                excerpt = http_error_excerpt(text, scrub_secrets=scrub)
                 if excerpt:
                     message = f"{message}: {excerpt}"
             return ToolResult(value=None, raw=raw, stderr=scrub(message), ok=False)

@@ -680,7 +680,7 @@ shape (dict keys, list lengths, recursively) matches the rendered, parsed
 document exactly, every difference is a templated *value*, not generated
 structure — except at a security-sensitive key (`type`, `provider`,
 `allow_tools`, `allowed_commands`, `shell`, `inline`, `path`, `ref`,
-`orchestration`), where even a value that merely *renders to* what the
+`orchestration`, and a condition's `mode` that renders to `decision`), where even a value that merely *renders to* what the
 author could have written counts as generated: a Mustache tag that renders
 to `shell` today can render to anything else tomorrow, and a nested
 `inline:`/`path:`/`ref:`/`orchestration:` that renders to a different
@@ -761,7 +761,8 @@ decide a generated `service` effect's `shell`, never a value `params_json`
 carried in. A generated document may use only the tool providers the
 document that generated it uses itself, statically (every `type: tool`
 effect anywhere in that document's own text, including inside a literal
-`use: inline:` child), plus whatever the generating `use`/`reflector`
+`use: inline:` child, and `systemone` for a `mode: decision` condition, which
+asks through that tool's plugin), plus whatever the generating `use`/`reflector`
 effect's own literal `allow_tools:` field adds — never a rendered value,
 `params_json`, or a state reference; `cof check` rejects any of those, and
 validates each name against the known tool-plugin providers. Because

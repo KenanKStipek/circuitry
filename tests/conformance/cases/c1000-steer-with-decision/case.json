@@ -1,0 +1,15 @@
+{
+  "spec_case": "issue #1000",
+  "description": "The first example of the issue's proposal, as written there: prompts in a loop that a decision model ends. The same three passes as `c1000-steer-with-the-tool`, with one step and one expression less.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml",
+  "cli_args": [
+    "-e",
+    "issue=1h30m is refused"
+  ]
+}

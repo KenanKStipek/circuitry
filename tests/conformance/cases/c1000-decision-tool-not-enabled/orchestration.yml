@@ -1,0 +1,11 @@
+name: c1000-decision-tool-not-enabled
+effects:
+  - type: if
+    name: gate
+    if: {mode: decision, model: jev-latest, question: "Is it?", state: "x"}
+    then: [{type: yield, name: step, template: "x"}]
+  - type: loop
+    name: again
+    max_iterations: 1
+    while: {mode: decision, model: jev-latest, question: "Again?", state: "x"}
+    body: [{type: yield, name: step, template: "x"}]

@@ -148,12 +148,32 @@ fn project_condition(cond: &Condition) -> Json {
             "mode": "cel",
             "template": Json::Null,
             "expr": expr,
+            "decision": Json::Null,
             "strict": strict,
         }),
         Condition::Model { template } => json!({
             "mode": "model",
             "template": template.source,
             "expr": Json::Null,
+            "decision": Json::Null,
+            "strict": false,
+        }),
+        Condition::Decision(decision) => json!({
+            "mode": "decision",
+            "template": Json::Null,
+            "expr": Json::Null,
+            "decision": {
+                "model": decision.model,
+                "question": decision.question.source,
+                "state": param_node_to_json(&decision.state),
+                "criteria": decision.criteria.as_ref().map(|criteria| {
+                    criteria
+                        .iter()
+                        .map(|(key, text)| (key.clone(), Json::String(text.source.clone())))
+                        .collect::<Map<_, _>>()
+                }),
+                "threshold": decision.threshold,
+            },
             "strict": false,
         }),
     }

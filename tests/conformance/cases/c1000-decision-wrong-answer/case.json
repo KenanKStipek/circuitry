@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1000",
+  "description": "A `while` whose third check gets a number that is no probability: the loop's own failure, after two answers whose tokens its totals keep.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

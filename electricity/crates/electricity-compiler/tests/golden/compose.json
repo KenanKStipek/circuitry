@@ -857,6 +857,7 @@
             "mode": "cel",
             "template": null,
             "expr": "true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [
@@ -936,6 +937,7 @@
             "mode": "cel",
             "template": null,
             "expr": "true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [

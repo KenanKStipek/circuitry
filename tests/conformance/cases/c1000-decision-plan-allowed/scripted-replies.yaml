@@ -1,0 +1,10 @@
+prime.plan_it.inner.propose_steps:
+  - text: |
+      done: false
+      effects:
+        - type: loop
+          name: again
+          while: {mode: decision, model: jev-latest, question: "Again?", state: "x"}
+          body: [{type: yield, name: step, template: "x"}]
+    tokens_sent: 10
+    tokens_received: 20

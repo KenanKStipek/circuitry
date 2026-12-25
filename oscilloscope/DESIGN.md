@@ -3107,8 +3107,9 @@ whose steps give no such time shows none, never `0.0s`.
 `format::format_pass_count`: `1 pass`, `3 passes`, `0 of 1 pass`.
 
 **A condition's text (issue #945).** The Selected pane and an unnamed `if`'s name draw a CEL
-expression with no whitespace (`kind!=""`). A model-mode condition is prose: its whole template on
-one line, one space between words, newlines included (`Does this…`, `rail::condense_condition`).
+expression with no whitespace (`kind!=""`). A model-mode template or a decision's question is prose:
+all of it on one line, one space between words, newlines included (`Does this…`,
+`rail::condense_condition`).
 
 **The timeline (issue #941).** `t` (`App::flow_timeline`) draws the level against time in place of the
 track and the opened phase. `oscilloscope_core::timeline` is the model and `flow_timeline` in the binary

@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1000",
+  "description": "`.nan` is a number to YAML and passes the schema's range, which compares; nothing would be at least that much.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure"
+}

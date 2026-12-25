@@ -1,0 +1,6 @@
+name: c1000-decision-check-while-criteria
+effects:
+  - type: loop
+    name: fix
+    while: {mode: decision, model: jev-latest, question: "Again?", state: x, criteria: {true: [a list]}}
+    body: [{type: yield, name: step, template: "x"}]

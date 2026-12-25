@@ -1,0 +1,3 @@
+{
+  "error": "Conditional at 'prime.effects[0]': with mode 'decision', 'threshold' goes inside 'if', next to 'mode'."
+}

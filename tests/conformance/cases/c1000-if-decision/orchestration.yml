@@ -1,0 +1,37 @@
+name: c1000-if-decision
+effects:
+  - type: tool
+    name: change
+    provider: json
+    params: {mode: stringify, input: {files: 3, text: "a < b & c"}}
+  - type: if
+    name: over
+    if:
+      mode: decision
+      model: jev-latest
+      question: "Does \"{{prime.change.value}}\" need a reviewer?"
+      state:
+        change: {from: prime.change.value}
+        as_text: "{{prime.change.value}} <ok>"
+        kept: [1, 2.5, true, null, {from: input.nothing, default: [x]}]
+      threshold: 0.7
+      criteria: {true: "It touches {{prime.change.value}}", false: "It is small"}
+    then: [{type: yield, name: step, template: "over"}]
+    else: [{type: yield, name: step, template: "under"}]
+  - type: if
+    name: exactly
+    if: {mode: decision, model: jev-latest, question: "Is it?", state: "x", threshold: 0.7}
+    then: [{type: yield, name: step, template: "over"}]
+    else: [{type: yield, name: step, template: "under"}]
+  - type: if
+    name: under
+    if: {mode: decision, model: " jev-latest ", question: "Is it?", state: [], threshold: 0.7}
+    then: [{type: yield, name: step, template: "over"}]
+    else: [{type: yield, name: step, template: "under"}]
+  - type: if
+    if: {mode: decision, model: jev-latest, question: "Is it?", state: {}}
+    then: [{type: yield, name: unnamed, template: "over"}]
+  - type: if
+    name: unsure
+    if: {mode: cel, expr: "state.prime.under.meta.probability > 0.3 && state.prime.under.meta.probability < 0.7"}
+    then: [{type: yield, name: ask, template: "a person"}]

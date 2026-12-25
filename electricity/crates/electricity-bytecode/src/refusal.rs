@@ -647,6 +647,26 @@ fn names_a_secret(params: &ParamNode, is_http: bool) -> bool {
     header_has_secret_key || node_names_a_secret(params)
 }
 
+/// An `if`'s or `while`'s own condition. A `mode: decision` one is
+/// refused exactly when the tool it asks through is (issue #1000).
+fn refused_condition(
+    path: &EffectPath,
+    cond: &Condition,
+    supported: &Supported<'_>,
+) -> Option<Refusal> {
+    if !supported.model_condition && matches!(cond, Condition::Model { .. }) {
+        return refusal(path, RefusalReason::ModelCondition);
+    }
+    let tool = cond.tool()?;
+    if supported.allows_provider(tool) {
+        return None;
+    }
+    refusal(
+        path,
+        RefusalReason::UnsupportedToolProvider(tool.to_string()),
+    )
+}
+
 fn walk_region(path: &EffectPath, region: &Region, supported: &Supported<'_>) -> Option<Refusal> {
     match region {
         Region::Block { ops, .. } => ops.iter().find_map(|op| walk_op(op, supported)),
@@ -657,8 +677,8 @@ fn walk_region(path: &EffectPath, region: &Region, supported: &Supported<'_>) ->
         Region::If {
             cond, then_, else_, ..
         } => {
-            if !supported.model_condition && matches!(cond, Condition::Model { .. }) {
-                return refusal(path, RefusalReason::ModelCondition);
+            if let Some(refused) = refused_condition(path, cond, supported) {
+                return Some(refused);
             }
             walk_region(path, then_, supported).or_else(|| {
                 else_
@@ -681,8 +701,8 @@ fn walk_region(path: &EffectPath, region: &Region, supported: &Supported<'_>) ->
             // wrongly accepted the moment `loop_` turned on, before
             // `model_condition` had its own flag flipped.
             if let LoopSpec::While(cond) = spec {
-                if !supported.model_condition && matches!(cond, Condition::Model { .. }) {
-                    return refusal(path, RefusalReason::ModelCondition);
+                if let Some(refused) = refused_condition(path, cond, supported) {
+                    return Some(refused);
                 }
             }
             walk_region(path, body, supported)
@@ -1870,6 +1890,69 @@ mod tests {
         let program = program_with_root(root_block(vec![if_op]));
         let refusal = first_unsupported(&program, false, &m0()).unwrap();
         assert_eq!(refusal.reason, RefusalReason::ModelCondition);
+    }
+
+    #[test]
+    fn a_decision_condition_is_refused_exactly_when_its_tool_is() {
+        let decision = || {
+            Condition::Decision(Box::new(crate::DecisionDef {
+                model: "jev-latest".to_string(),
+                question: TemplateText::new("ok?", false, Escape::None),
+                state: ParamNode::Literal(Value::Bool(true)),
+                criteria: None,
+                threshold: 0.5,
+            }))
+        };
+        let block = || {
+            Box::new(Region::Block {
+                ops: Vec::new(),
+                overlay: true,
+            })
+        };
+        for region in [
+            Region::If {
+                cond: decision(),
+                then_: block(),
+                else_: None,
+                threshold: 0.5,
+            },
+            Region::Loop {
+                name: Some("gate".to_string()),
+                spec: LoopSpec::While(decision()),
+                body: block(),
+                flow: crate::region::LoopFlow::Chain,
+                max_concurrency: None,
+                max_iterations: None,
+                min_iterations: 0,
+                collect: None,
+            },
+        ] {
+            let op = Op {
+                path: EffectPath::root().push_name("gate"),
+                name: Some("gate".to_string()),
+                kind: NodeKind::Control(region),
+                on_error: OnError::Fail,
+                labels: None,
+                enabled: true,
+                resume_mode: ResumeMode::Continue,
+                label: None,
+            };
+            let program = program_with_root(root_block(vec![op]));
+            let without = Supported {
+                loop_: true,
+                ..m0()
+            };
+            let refusal = first_unsupported(&program, false, &without).unwrap();
+            assert_eq!(
+                refusal.reason,
+                RefusalReason::UnsupportedToolProvider("systemone".to_string())
+            );
+            let with = Supported {
+                tool_systemone: true,
+                ..without
+            };
+            assert!(first_unsupported(&program, false, &with).is_none());
+        }
     }
 
     #[test]

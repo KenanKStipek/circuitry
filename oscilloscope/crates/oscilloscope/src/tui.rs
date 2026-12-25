@@ -7746,7 +7746,8 @@ fn flow_selected_step_lines(
 
 /// A decision row's own detail (issue #635: "a decision row shows its
 /// condition, its mode, the branch it took, and the model's answer
-/// for a model-mode condition").
+/// for a model-mode condition"), or a decision model's probability
+/// against its threshold (issue #1000).
 fn decision_detail_lines(
     decision: &oscilloscope_core::screens::SelectedDecision,
     ctx: &DrawCtx,
@@ -7756,6 +7757,7 @@ fn decision_detail_lines(
         let mode = match condition.mode {
             oscilloscope_core::plan::ConditionMode::Cel => "cel",
             oscilloscope_core::plan::ConditionMode::Model => "model",
+            oscilloscope_core::plan::ConditionMode::Decision => "decision",
         };
         lines.push(Line::styled(
             format!("{mode}  {}", condition.text),

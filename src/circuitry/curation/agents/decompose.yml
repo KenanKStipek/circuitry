@@ -251,7 +251,10 @@ effects:
         3) if — evaluates a condition, runs exactly ONE branch. Always `type: if`.
            Required: type, if, then. Optional: name, else, label, on_error.
            The `if` block is a condition: mode: cel needs `expr`; mode: model needs
-           `template` (a yes/no question for the model). Prefer cel.
+           `template` (a yes/no question for the model). Prefer cel. Only when the human
+           names a decision model: mode: decision needs `model`, `question` (yes or no)
+           and `state` (what it is about, as {from: prime.<name>.value}); the answer is a
+           probability, and `threshold` (0 to 1, default 0.5) is where yes begins.
            Give `then` and `else` the SAME inner effect names so the downstream state
            path is the same whichever branch runs. An UNNAMED `if` merges its branch
            effects into the parent scope (prime.<inner>.value); a NAMED one nests them
@@ -277,7 +280,7 @@ effects:
              (default `item`), available in the body as {{item}}. An each loop over
              more than max_iterations elements FAILS at start; each.truncate: true
              processes only the first max_iterations instead.
-           - while is a condition block (mode: cel | model), checked before each pass.
+           - while is a condition block, as `if` has, checked before each pass.
            - collect: <body effect name> gathers that effect's .value from every pass
              into prime.<loop_name>.collected.value. Requires a named loop.
            - A NAMED loop writes each pass under prime.<loop_name>.iter_<N>.<child>.value

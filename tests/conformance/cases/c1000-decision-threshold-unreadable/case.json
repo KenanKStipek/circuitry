@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1000",
+  "description": "A `threshold` that is no number, in a child `use`d with `validate: false`, which the schema never sees: the compiler refuses it. Read as 0, it would make every answer a yes.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

@@ -1,0 +1,3 @@
+{
+  "error": "prime.gate: systemone: runtime.plugins.systemone.base_url is required (set it in config.json, e.g. http://127.0.0.1:8080)"
+}

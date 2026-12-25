@@ -1,0 +1,3 @@
+{
+  "error": "prime.child: use 'child' -> inline: generated effect 'gate' uses tool provider 'systemone', which the document that generated it doesn't use; add 'systemone' to allow_tools on prime.child to allow it."
+}

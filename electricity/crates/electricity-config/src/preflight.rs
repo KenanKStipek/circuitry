@@ -14,6 +14,7 @@
 //! it, for the same dependency-direction reason.
 
 use crate::allowlist::{format_list, walk_orchestration_refs};
+use electricity_bytecode::{ConditionMode, condition_mode};
 use electricity_value::Value;
 use std::collections::HashMap;
 
@@ -44,26 +45,13 @@ fn get<'a>(dict: &'a electricity_value::Dict, key: &str) -> Option<&'a Value> {
     dict.get(&Value::Str(key.to_string()))
 }
 
-fn is_truthy(value: Option<&Value>) -> bool {
-    crate::util::is_truthy(value)
-}
-
-/// `allowlist.py::_condition_mode`: `mode` on a condition dict,
-/// defaulting to `"model"` when absent, `"cel"` only when it is
-/// exactly (case/space-insensitively) `"cel"`.
-fn condition_mode(condition: Option<&Value>) -> &'static str {
-    let Some(dict) = condition.and_then(Value::as_dict) else {
-        return "model";
-    };
-    let mode = get(dict, "mode")
-        .filter(|v| is_truthy(Some(v)))
-        .map(Value::py_str)
-        .unwrap_or_default();
-    if electricity_value::pycompat::py_strip(&mode).to_lowercase() == "cel" {
-        "cel"
-    } else {
-        "model"
-    }
+/// Whether an `if:`/`while:` value is judged by the document's own chat
+/// adapter. A condition that is no map reads as `mode: model`, as in
+/// `core/decision.py::condition_mode`.
+fn asks_the_document_adapter(condition: Option<&Value>) -> bool {
+    condition
+        .and_then(Value::as_dict)
+        .is_none_or(|condition| condition_mode(condition) == ConditionMode::Model)
 }
 
 fn normalized_on_error(effect: &electricity_value::Dict, valid: &[&str]) -> String {
@@ -193,7 +181,7 @@ fn walk_effects_usages(
                 walk_effects_usages(get(effect, "finally"), default_adapter, run_adapter, usages);
             }
             "if" | "conditional" => {
-                if condition_mode(get(effect, "if")) == "model" {
+                if asks_the_document_adapter(get(effect, "if")) {
                     if let Some(name) = default_adapter {
                         let on_error = normalized_on_error(effect, &["fail", "skip", "continue"]);
                         usages
@@ -212,7 +200,7 @@ fn walk_effects_usages(
             }
             "loop" => {
                 let while_def = get(effect, "while");
-                if while_def.is_some() && condition_mode(while_def) == "model" {
+                if while_def.is_some() && asks_the_document_adapter(while_def) {
                     if let Some(name) = default_adapter {
                         let on_error = normalized_on_error(effect, &["fail", "break", "continue"]);
                         usages
@@ -1135,6 +1123,26 @@ mod tests {
         let document = doc_with_adapter("scripted", vec![model_while("loop1", Some("break"))]);
         let usages = collect_adapter_usages(&document, None);
         assert_eq!(skippable_effect_names("scripted", &usages), vec!["loop1"]);
+    }
+
+    #[test]
+    fn only_a_model_mode_condition_is_a_usage_of_the_document_adapter() {
+        for (etype, field) in [("if", "if"), ("conditional", "if"), ("loop", "while")] {
+            for (mode, expected) in [("model", 1), (" Decision ", 0), ("cel", 0)] {
+                let condition = Dict::from([(Value::Str("mode".to_string()), Value::from(mode))]);
+                let effect = Dict::from([
+                    (Value::Str("type".to_string()), Value::from(etype)),
+                    (Value::Str(field.to_string()), Value::Dict(condition)),
+                ]);
+                let document = doc_with_adapter("scripted", vec![Value::Dict(effect)]);
+                let usages = collect_adapter_usages(&document, None);
+                assert_eq!(
+                    usages.get("scripted").map_or(0, Vec::len),
+                    expected,
+                    "{etype} {mode}"
+                );
+            }
+        }
     }
 
     #[test]

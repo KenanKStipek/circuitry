@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1000",
+  "description": "A host that enables some tools and not `systemone` refuses a `mode: decision` condition, on an `if` and on a `while`, in the words it uses for the tool.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

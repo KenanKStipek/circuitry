@@ -157,8 +157,8 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["model", "cel"],
-          "description": "model = LLM evaluates template and returns boolean. cel = CEL expression evaluated against state."
+          "enum": ["model", "cel", "decision"],
+          "description": "model = LLM evaluates template and returns boolean. cel = CEL expression evaluated against state. decision = a decision model answers question about state with a probability, cut at threshold."
         },
         "template": {
           "type": "string",
@@ -172,6 +172,28 @@
           "type": "boolean",
           "default": false,
           "description": "mode: cel only. By default an unset 'state.' path makes the whole expression false and logs a WARNING. With strict: true an unresolved path raises instead, so a missing field cannot silently pick a branch."
+        },
+        "model": {
+          "type": "string",
+          "description": "mode: decision only: the decision model to ask, by the name the server at runtime.plugins.systemone knows it by."
+        },
+        "question": {
+          "type": "string",
+          "description": "mode: decision only: a Mustache template, the yes/no question to answer (or a statement to judge). Phrase it so that yes means then, or another pass."
+        },
+        "state": {
+          "description": "mode: decision only: what the question is about. Any JSON value, with {from: <path>} references and templates in it like a tool's params. The condition's node doesn't record it."
+        },
+        "threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.5,
+          "description": "mode: decision only: the condition is true when the probability of yes is at least this."
+        },
+        "criteria": {
+          "type": "object",
+          "description": "mode: decision only: what a yes and a no mean, for a question whose boundary is subtle: 'true' and 'false', each a Mustache template."
         }
       },
       "allOf": [
@@ -182,6 +204,10 @@
         {
           "if": { "properties": { "mode": { "const": "cel" } }, "required": ["mode"] },
           "then": { "required": ["expr"] }
+        },
+        {
+          "if": { "properties": { "mode": { "const": "decision" } }, "required": ["mode"] },
+          "then": { "required": ["model", "question", "state"] }
         }
       ]
     },
@@ -541,7 +567,7 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1,
-          "description": "Deprecated, no effect: the built-in evaluator is a categorical yes/no with no calibrated confidence to cut. Still recorded on meta.threshold; cof check warns when set. Default 0.5."
+          "description": "Deprecated, no effect: the built-in evaluator is a categorical yes/no with no calibrated confidence to cut. Still recorded on meta.threshold; cof check warns when set. Default 0.5. A mode: decision condition has its own threshold, inside if."
         },
         "on_error": {
           "type": "string",

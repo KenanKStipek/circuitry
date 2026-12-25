@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1000",
+  "description": "What `on_error` makes of a question that failed: `continue` takes the else branch, `skip` neither, and a loop's `break` ends it. No answer never picks a branch by itself.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

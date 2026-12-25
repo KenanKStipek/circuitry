@@ -1,0 +1,6 @@
+effects:
+  - type: if
+    name: gate
+    if: {mode: decision, model: jev-latest, question: "Is it safe to deploy?", state: "x", threshold: "high"}
+    then: [{type: yield, name: deploy, template: "deployed"}]
+    else: [{type: yield, name: hold, template: "held"}]

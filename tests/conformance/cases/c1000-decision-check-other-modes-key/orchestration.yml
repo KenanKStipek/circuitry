@@ -1,0 +1,6 @@
+name: c1000-decision-check-other-modes-key
+effects:
+  - type: if
+    name: gate
+    if: {mode: decision, model: jev-latest, question: "Is it?", state: x, template: "Is it?"}
+    then: [{type: yield, name: step, template: "x"}]

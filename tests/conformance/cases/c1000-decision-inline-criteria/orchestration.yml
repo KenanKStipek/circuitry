@@ -1,0 +1,11 @@
+name: c1000-decision-inline-criteria
+effects:
+  - type: use
+    name: child
+    inline: |
+      effects:
+        - type: if
+          name: gate
+          if: {mode: decision, model: jev-latest, question: "Is it?", state: "x", criteria: {true: "It is", false: "It is not"}}
+          then: [{type: yield, name: step, template: "x"}]
+        - {type: tool, name: down, provider: service, params: {action: stop, name: never-started, shell: true}}

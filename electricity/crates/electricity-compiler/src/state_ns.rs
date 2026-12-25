@@ -558,12 +558,16 @@ fn iter_template_strings(effect: &electricity_value::Dict) -> Vec<(String, Strin
         }
     }
     for field in ["while", "if"] {
-        if let Some(Value::Str(template)) = effect
+        let Some(condition) = effect
             .get(&Value::Str(field.to_string()))
             .and_then(Value::as_dict)
-            .and_then(|d| d.get(&Value::Str("template".to_string())))
-        {
-            found.push((format!("{field}.template"), template.clone()));
+        else {
+            continue;
+        };
+        for key in ["template", "question", "state", "criteria"] {
+            if let Some(value) = condition.get(&Value::Str(key.to_string())) {
+                found.extend(nested_strings(value, &format!("{field}.{key}")));
+            }
         }
     }
     found

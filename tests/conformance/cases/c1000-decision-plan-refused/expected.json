@@ -1,0 +1,3 @@
+{
+  "error": "prime.plan_it: generated_exec_failed: use 'iter_0' -> inline: generated effect 'again' uses tool provider 'systemone', which the document that generated it doesn't use; add 'systemone' to allow_tools on prime.plan_it to allow it."
+}

@@ -1,0 +1,3 @@
+name: c1000-decision-threshold-unreadable
+effects:
+  - {type: use, name: child, path: child.yml, validate: false}

@@ -1,0 +1,21 @@
+{"v":1,"seq":0,"ts":"2026-12-25T02:25:27.675Z","ev":"run_start","run_id":"9186695d-d768-4877-b38f-fb1511ec4e20","orchestration":"orchestration.yml","label":"c1000-while-decision","config":"materialized-config.json","engine":"cof 0.2.0","pid":10566}
+{"v":1,"seq":1,"ts":"2026-12-25T02:25:27.677Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-25T02:25:27.677Z","ev":"start","id":1,"path":"prime.fix"}
+{"v":1,"seq":3,"ts":"2026-12-25T02:25:27.677Z","ev":"start","id":2,"path":"prime.fix.iter_0.review"}
+{"v":1,"seq":4,"ts":"2026-12-25T02:25:27.677Z","ev":"end","id":2,"path":"prime.fix.iter_0.review","ok":true,"ms":0}
+{"v":1,"seq":5,"ts":"2026-12-25T02:25:27.680Z","ev":"decision","path":"prime.fix","kind":"while","mode":"decision","continue":true,"iteration":1,"probability":0.9,"threshold":0.7}
+{"v":1,"seq":6,"ts":"2026-12-25T02:25:27.680Z","ev":"start","id":3,"path":"prime.fix.iter_1.review"}
+{"v":1,"seq":7,"ts":"2026-12-25T02:25:27.681Z","ev":"end","id":3,"path":"prime.fix.iter_1.review","ok":true,"ms":0}
+{"v":1,"seq":8,"ts":"2026-12-25T02:25:27.682Z","ev":"decision","path":"prime.fix","kind":"while","mode":"decision","continue":true,"iteration":2,"probability":0.71,"threshold":0.7}
+{"v":1,"seq":9,"ts":"2026-12-25T02:25:27.683Z","ev":"start","id":4,"path":"prime.fix.iter_2.review"}
+{"v":1,"seq":10,"ts":"2026-12-25T02:25:27.683Z","ev":"end","id":4,"path":"prime.fix.iter_2.review","ok":true,"ms":0}
+{"v":1,"seq":11,"ts":"2026-12-25T02:25:27.685Z","ev":"decision","path":"prime.fix","kind":"while","mode":"decision","continue":false,"iteration":3,"probability":0.2,"threshold":0.7}
+{"v":1,"seq":12,"ts":"2026-12-25T02:25:27.685Z","ev":"end","id":1,"path":"prime.fix","ok":true,"ms":8,"tokens_sent":481,"tokens_received":30}
+{"v":1,"seq":13,"ts":"2026-12-25T02:25:27.688Z","ev":"decision","path":"prime","kind":"while","mode":"decision","continue":true,"iteration":0,"probability":1.0,"threshold":0.5}
+{"v":1,"seq":14,"ts":"2026-12-25T02:25:27.688Z","ev":"start","id":5,"path":"prime.again"}
+{"v":1,"seq":15,"ts":"2026-12-25T02:25:27.688Z","ev":"end","id":5,"path":"prime.again","ok":true,"ms":0}
+{"v":1,"seq":16,"ts":"2026-12-25T02:25:27.689Z","ev":"decision","path":"prime","kind":"while","mode":"decision","continue":true,"iteration":1,"probability":0.5,"threshold":0.5}
+{"v":1,"seq":17,"ts":"2026-12-25T02:25:27.690Z","ev":"start","id":6,"path":"prime.again"}
+{"v":1,"seq":18,"ts":"2026-12-25T02:25:27.690Z","ev":"end","id":6,"path":"prime.again","ok":true,"ms":0}
+{"v":1,"seq":19,"ts":"2026-12-25T02:25:27.690Z","ev":"end","id":0,"path":"prime","ok":true,"ms":13}
+{"v":1,"seq":20,"ts":"2026-12-25T02:25:27.690Z","ev":"run_end","ok":true}

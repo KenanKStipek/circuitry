@@ -1,0 +1,19 @@
+name: c1000-while-decision
+effects:
+  - type: loop
+    name: fix
+    min_iterations: 1
+    max_iterations: 5
+    while:
+      mode: decision
+      model: jev-latest
+      question: "Does review {{iter.count}} ask for a change?"
+      state: {review: {from: prime.review.value}, index: {from: iter.index}}
+      threshold: 0.7
+    body:
+      - {type: yield, name: review, template: "review {{iter.index}}"}
+  - type: loop
+    max_iterations: 2
+    while: {mode: decision, model: jev-latest, question: "Again?", state: {}}
+    body:
+      - {type: yield, name: again, template: "pass {{iter.index}}"}

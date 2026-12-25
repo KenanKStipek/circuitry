@@ -99,6 +99,10 @@ If        ::= { type: 'if', if: Condition, then: Effect*,
 Condition ::= { mode: 'model', template: TEMPLATE }      — LLM answers yes/no
             | { mode: 'cel',   expr: CEL,                — deterministic
                 strict?: BOOL }                          — default false; true ⇒ a deciding unset read is an error
+            | { mode: 'decision', model: STRING,         — a decision model answers with a probability
+                question: TEMPLATE, state: JSON,         — state: {from:} references and templates, as in tool params
+                threshold?: NUMBER∈[0,1],                — default 0.5; true ⇔ probability ≥ threshold
+                criteria?: { "true"?: TEMPLATE, "false"?: TEMPLATE } }
 ```
 
 ### Loop — each xor while
@@ -175,7 +179,7 @@ Reflector ::= { type: 'reflector', name: NAME, effects: Effect+,   — base temp
 
 1. Sibling names unique; names are path segments, never paths; never type-keywords (the validator rejects duplicates and warns on type-keyword names).
 2. `each.in`, CEL paths, `use` input references, and template refs must root at a namespace — or, inside a loop, at an enclosing loop's binding (`suite.tests` for `each.in` and references, `state.test` / `state.iter.index` in CEL); a declared `interface.inputs` name is referenced only as `{{input.<name>}}` / `state.input.<name>` — anything else is a compile error. Every CEL expression must parse.
-3. `schema` required ⇔ structured `prompt_type`; `template` required ⇔ `mode: model`; `expr` required ⇔ `mode: cel`.
+3. `schema` required ⇔ structured `prompt_type`; `template` required ⇔ `mode: model`; `expr` required ⇔ `mode: cel`; `model`, `question` and `state` required ⇔ `mode: decision`, whose keys no other mode takes.
 4. `collect` must name a body step, and needs a named loop to have anywhere to write — on an unnamed loop this is a `cof check` error naming the fix (give the loop a `name`). Chain-order reads only; tree siblings can't read each other.
 5. `use` cycle guard: an orchestration cannot (transitively) `use` itself.
 6. `runtime.*` in a document merges over config (orch wins) — the complexity block rides this.

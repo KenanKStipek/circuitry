@@ -23,6 +23,7 @@ from typing import Any
 
 from ..allowlist_gate import adapter_denial, tool_denial
 from ..core.cycle_check import iter_use_children
+from ..core.decision import condition_mode, condition_tool
 from .config import CircuitryConfig
 
 
@@ -37,7 +38,9 @@ def walk_orchestration_refs(
         (provider tokens follow ``adapter[:model]`` syntax — see
         ``PromptRuntime._parse_provider_token``).
 
-    Tool references come from each ``type: tool`` effect's ``provider:``.
+    Tool references come from each ``type: tool`` effect's ``provider:``, and
+    from an ``if``'s or ``while``'s ``mode: decision``, which asks through the
+    ``systemone`` tool (#1000).
 
     Walks recursively into dynamic, conditional (if/conditional), loop, and
     reflector effects. Does NOT cross ``use:`` boundaries — each child is
@@ -100,14 +103,22 @@ def _walk_effects(
             _walk_effects(effect.get("effects") or effect.get("steps"), adapters, tools)
             _walk_effects(effect.get("finally"), adapters, tools)
         elif etype in ("if", "conditional"):
+            _add_condition_tool(effect, tools)
             _walk_effects(effect.get("then"), adapters, tools)
             _walk_effects(effect.get("else"), adapters, tools)
         elif etype == "loop":
+            _add_condition_tool(effect, tools)
             _walk_effects(effect.get("body"), adapters, tools)
         elif etype == "reflector":
             _walk_effects(effect.get("effects") or effect.get("steps"), adapters, tools)
         # `use` children are walked as documents of their own — see
         # check_allowlist and UseRuntime.
+
+
+def _add_condition_tool(effect: dict[str, Any], tools: set[str]) -> None:
+    tool = condition_tool(effect)
+    if tool is not None:
+        tools.add(tool)
 
 
 @dataclass(frozen=True)
@@ -226,7 +237,7 @@ def _walk_effects_usages(
             # generate() itself on the document's default adapter — there's no
             # per-condition `provider:` — so it's a usage of its own, the same
             # as a `prompt` effect's (#254).
-            if _condition_mode(effect.get("if")) == "model" and default_adapter:
+            if condition_mode(effect.get("if")) == "model" and default_adapter:
                 on_error = effect.get("on_error")
                 if on_error not in ("fail", "skip", "continue"):
                     on_error = "fail"
@@ -239,7 +250,7 @@ def _walk_effects_usages(
             while_def = effect.get("while")
             if (
                 while_def is not None
-                and _condition_mode(while_def) == "model"
+                and condition_mode(while_def) == "model"
                 and default_adapter
             ):
                 # Loop's own error policy (fail/break/continue) rather than
@@ -256,15 +267,6 @@ def _walk_effects_usages(
         elif etype == "reflector":
             _walk_effects_usages(effect.get("effects"), default_adapter, usages, run_adapter)
         # `use` effects expand at compile time; not walked here either.
-
-
-def _condition_mode(condition: Any) -> str:
-    """A `ConditionDef`'s `mode`, defaulting to `model` as the compiler does
-    (core/compiler.py) when the field is omitted."""
-    if not isinstance(condition, dict):
-        return "model"
-    mode = str(condition.get("mode") or "model").strip().lower()
-    return "cel" if mode == "cel" else "model"
 
 
 def is_hard_adapter_dependency(

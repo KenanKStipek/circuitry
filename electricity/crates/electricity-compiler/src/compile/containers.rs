@@ -7,11 +7,19 @@ use crate::CompileError;
 use crate::compile::Ctx;
 use crate::compile::coerce::{first_truthy, get_bool_default, get_truthy, py_float, py_int};
 use crate::compile::names::validate_name;
+use crate::compile::params::build_decision_state;
+use crate::compile::secrets::check_no_secrets;
 use crate::compile::templates::{compile_effect_label, template_text};
 use crate::state_ns::{validate_cel_expr, validate_cel_syntax, validate_each_in_path};
+use electricity_bytecode::decision::DEFAULT_THRESHOLD;
 use electricity_bytecode::path::EffectPath;
-use electricity_bytecode::{Condition, Escape, LoopFlow, LoopSpec, NodeKind, OnError, Op, Region};
+use electricity_bytecode::{
+    Condition, ConditionMode, DecisionDef, Escape, LoopFlow, LoopSpec, NodeKind, OnError, Op,
+    Region, TemplateText, condition_mode,
+};
+use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
+use indexmap::IndexMap;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -534,6 +542,15 @@ fn compile_conditional(
              condition definition."
         )));
     };
+    check_condition_keys(if_def, "Conditional", effect_path)?;
+    if condition_mode(if_def) == ConditionMode::Decision
+        && effect.contains_key(&Value::Str("threshold".to_string()))
+    {
+        return Err(CompileError(format!(
+            "Conditional at '{effect_path}': with mode 'decision', 'threshold' goes \
+             inside 'if', next to 'mode'."
+        )));
+    }
     // The field label for the mode-check error messages is "Conditional",
     // the "if." prefix is applied inside `compile_condition` via `field`.
     let condition = compile_condition_labeled(
@@ -626,6 +643,149 @@ fn compile_conditional(
     })
 }
 
+/// Refuses a `mode: decision` condition's keys under another mode, and
+/// theirs under it (issue #1000, `core/compiler.py::
+/// _check_condition_keys`). `template` beside `mode: cel`, and `expr`
+/// beside `mode: model`, are let through and ignored, as they always were.
+fn check_condition_keys(
+    condition: &Dict,
+    message_prefix: &str,
+    effect_path: &str,
+) -> Result<(), CompileError> {
+    const DECISION_KEYS: &[&str] = &["model", "question", "state", "threshold", "criteria"];
+    let mode = condition_mode(condition);
+    let foreign: &[(ConditionMode, &[&str])] = if mode == ConditionMode::Decision {
+        &[
+            (ConditionMode::Model, &["template"]),
+            (ConditionMode::Cel, &["expr", "strict"]),
+        ]
+    } else {
+        &[(ConditionMode::Decision, DECISION_KEYS)]
+    };
+    for (owner, keys) in foreign {
+        for key in *keys {
+            if condition.contains_key(&Value::Str((*key).to_string())) {
+                return Err(CompileError(format!(
+                    "{message_prefix} at '{effect_path}': '{key}' belongs to mode '{}', \
+                     not '{}'.",
+                    owner.as_str(),
+                    mode.as_str()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A condition's `mode: decision` (issue #1000, `core/compiler.py::
+/// _compile_decision`). *message_prefix* and *field* are
+/// [`compile_condition_labeled`]'s own.
+fn compile_decision(
+    def: &Dict,
+    effect_path: &str,
+    message_prefix: &str,
+    field: &str,
+    loop_names: &BTreeSet<String>,
+) -> Result<DecisionDef, CompileError> {
+    let where_ = format!("{message_prefix} at '{effect_path}'");
+    let get = |key: &str| def.get(&Value::Str(key.to_string()));
+    let missing = |key: &str| {
+        CompileError(format!(
+            "{where_}: mode 'decision' requires a '{key}' field."
+        ))
+    };
+    let required_text = |key: &str| {
+        get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !py_strip(text).is_empty())
+            .ok_or_else(|| missing(key))
+    };
+    let model = required_text("model")?;
+    let question = required_text("question")?;
+    let state = get("state")
+        .filter(|state| !state.is_none())
+        .ok_or_else(|| missing("state"))?;
+
+    // A model reads both, so `{{x}}` does not HTML-escape (#925).
+    let question = template_text(
+        question,
+        effect_path,
+        &format!("{field}.question"),
+        false,
+        Escape::None,
+    )?;
+    let state_field = format!("{field}.state");
+    check_no_secrets(state, state_field.clone(), &where_)?;
+    let owner = if field == "if" { "Conditional" } else { "Loop" };
+    let state = build_decision_state(state, owner, effect_path, &state_field, loop_names)?;
+    let criteria = get("criteria")
+        .filter(|criteria| crate::state_ns::is_truthy(criteria))
+        .map(|criteria| compile_criteria(criteria, &where_, effect_path, field))
+        .transpose()?;
+    let threshold = match get("threshold").filter(|threshold| !threshold.is_none()) {
+        None => DEFAULT_THRESHOLD,
+        Some(threshold) => from_zero_to_one(threshold).ok_or_else(|| {
+            CompileError(format!("{where_}: 'threshold' is a number from 0 to 1."))
+        })?,
+    };
+    Ok(DecisionDef {
+        model: py_strip(model).to_string(),
+        question,
+        state,
+        criteria,
+        threshold,
+    })
+}
+
+/// The schema asks for this too, but `.nan` passes its range, and a `use`
+/// with `validate: false` never meets it.
+fn from_zero_to_one(value: &Value) -> Option<f64> {
+    let number = match value {
+        Value::Int(number) => number.to_f64(),
+        Value::Float(number) => *number,
+        _ => return None,
+    };
+    (0.0..=1.0).contains(&number).then_some(number)
+}
+
+/// A `mode: decision` condition's `criteria`: `true` and `false`, each a
+/// template, never a `{from: ...}`. YAML reads an unquoted `true:` as a
+/// boolean; the request carries the text.
+fn compile_criteria(
+    criteria: &Value,
+    where_: &str,
+    effect_path: &str,
+    field: &str,
+) -> Result<IndexMap<String, TemplateText>, CompileError> {
+    let malformed = || {
+        CompileError(format!(
+            "{where_}: 'criteria' says what a yes and a no mean: 'true' and 'false', each \
+             a string."
+        ))
+    };
+    let mut texts: IndexMap<String, &str> = IndexMap::new();
+    for (key, text) in criteria.as_dict().ok_or_else(malformed)? {
+        let key = match key {
+            Value::Bool(true) => "true",
+            Value::Bool(false) => "false",
+            Value::Str(key) if key == "true" || key == "false" => key,
+            _ => return Err(malformed()),
+        };
+        let text = text.as_str().ok_or_else(malformed)?;
+        if texts.insert(key.to_string(), text).is_some() {
+            return Err(malformed());
+        }
+    }
+    texts
+        .into_iter()
+        .map(|(key, text)| {
+            let field = format!("{field}.criteria.{key}");
+            let text = template_text(text, effect_path, &field, false, Escape::None)?;
+            Ok((key, text))
+        })
+        .collect()
+}
+
 /// Like [`compile_condition`], but matching `_compile_conditional`'s own
 /// error wording (`"Conditional at '{path}': ..."`) rather than the
 /// generic `"{field} at '{path}': ..."` shape -- Python repeats the
@@ -641,12 +801,11 @@ fn compile_condition_labeled(
     loop_names: &BTreeSet<String>,
     effect_name: Option<&str>,
 ) -> Result<Condition, CompileError> {
-    let mode = get_truthy(def, "mode")
-        .map(Value::py_str)
-        .unwrap_or_else(|| "model".to_string())
-        .trim()
-        .to_lowercase();
-    if mode == "cel" {
+    let mode = condition_mode(def);
+    if mode == ConditionMode::Decision {
+        compile_decision(def, effect_path, message_prefix, field, loop_names)
+            .map(|decision| Condition::Decision(Box::new(decision)))
+    } else if mode == ConditionMode::Cel {
         let expr = def
             .get(&Value::Str("expr".to_string()))
             .filter(|v| crate::state_ns::is_truthy(v));
@@ -820,6 +979,7 @@ fn compile_loop(
 
     if has_while {
         if let Some(Value::Dict(while_config)) = effect.get(&Value::Str("while".to_string())) {
+            check_condition_keys(while_config, "Loop while", effect_path)?;
             let condition = compile_condition_labeled(
                 while_config,
                 effect_path,
