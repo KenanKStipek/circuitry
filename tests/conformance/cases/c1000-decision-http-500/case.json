@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1000",
+  "description": "The decision model's server answers with an HTTP 500: the `if`'s own failure, with the probability null and the threshold and the model asked recorded.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

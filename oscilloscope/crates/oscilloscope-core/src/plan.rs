@@ -352,9 +352,10 @@ pub(crate) struct IfStep {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConditionInfo {
     pub mode: ConditionMode,
-    /// The CEL expression verbatim, or a model-mode template on one
-    /// line, one space between words — never cut short here; a caller with a
-    /// column budget cuts it with `…` at display time.
+    /// The CEL expression verbatim, or a model-mode template or a
+    /// decision's question on one line, one space between words —
+    /// never cut short here; a caller with a column budget cuts it with
+    /// `…` at display time.
     pub text: String,
 }
 
@@ -362,6 +363,7 @@ pub struct ConditionInfo {
 pub enum ConditionMode {
     Cel,
     Model,
+    Decision,
 }
 
 /// One unnamed `if`'s own decision, recorded in document order
@@ -1119,9 +1121,9 @@ fn region_kind(region: &Region, graft: Option<&Graft>) -> PlanEntryKind {
 
 /// [`PlanEntryKind::If`]'s own `condition` field, from the compiled
 /// `Condition` itself (issue #635) — a model-mode condition's text is
-/// its whole template on one line, each run of whitespace (newlines
-/// included) one space (issue #945) — cutting it short is a
-/// display-width concern, left to the caller.
+/// its whole template, and a decision's its question, on one line, each
+/// run of whitespace (newlines included) one space (issue #945) —
+/// cutting it short is a display-width concern, left to the caller.
 fn condition_info(cond: &electricity_bytecode::Condition) -> ConditionInfo {
     match cond {
         electricity_bytecode::Condition::Cel { expr, .. } => ConditionInfo {
@@ -1130,13 +1132,18 @@ fn condition_info(cond: &electricity_bytecode::Condition) -> ConditionInfo {
         },
         electricity_bytecode::Condition::Model { template } => ConditionInfo {
             mode: ConditionMode::Model,
-            text: template
-                .source
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" "),
+            text: on_one_line(template),
+        },
+        electricity_bytecode::Condition::Decision(decision) => ConditionInfo {
+            mode: ConditionMode::Decision,
+            text: on_one_line(&decision.question),
         },
     }
+}
+
+fn on_one_line(template: &electricity_bytecode::TemplateText) -> String {
+    let words: Vec<&str> = template.source.split_whitespace().collect();
+    words.join(" ")
 }
 
 /// Every real, first-level display path an `if` branch (or a loop
@@ -4238,6 +4245,34 @@ effects:
             }
             other => panic!("expected an If entry, got {other:?}"),
         }
+    }
+
+    /// Issue #1000: a decision condition's own display text is its
+    /// question, on one line as a model-mode template is.
+    #[test]
+    fn decision_condition_text_is_the_question_on_one_line() {
+        let condition = electricity_bytecode::Condition::Decision(Box::new(
+            electricity_bytecode::DecisionDef {
+                model: "jev-latest".to_string(),
+                question: electricity_bytecode::TemplateText::new(
+                    "is this  blocked?\n\n  second line\n",
+                    false,
+                    electricity_bytecode::Escape::None,
+                ),
+                state: electricity_bytecode::ParamNode::Literal(electricity_value::Value::from(
+                    "x",
+                )),
+                criteria: None,
+                threshold: 0.7,
+            },
+        ));
+        assert_eq!(
+            condition_info(&condition),
+            ConditionInfo {
+                mode: ConditionMode::Decision,
+                text: "is this blocked? second line".to_string()
+            }
+        );
     }
 
     /// Issue #864: the address drops the scheme, the

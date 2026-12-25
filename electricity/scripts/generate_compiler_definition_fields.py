@@ -16,7 +16,7 @@ Scope: the eight top-level effect definitions issue #408 names,
 `LoopDefinition`, plus `ReportDefinition` (issue #605) -- plus every
 dataclass nested inside one of their own field types (`MessageDef`,
 `AssetRefDef`, `RetryPolicyDef`, `ExpectDef`, `ConditionDef`,
-`LoopWhileDef`, `LoopEachDef`), so a new field on one of those is caught
+`LoopWhileDef`, `LoopEachDef`, `DecisionDef`), so a new field on one of those is caught
 the same way.
 
 Must be run with Python 3.11 (`actions/setup-python`
@@ -32,6 +32,7 @@ import sys
 from pathlib import Path
 
 from circuitry.core.conditional import ConditionalDefinition, ConditionDef
+from circuitry.core.decision import DecisionDef
 from circuitry.core.dynamic import DynamicDefinition
 from circuitry.core.expect import ExpectDef
 from circuitry.core.loop import LoopDefinition, LoopEachDef, LoopWhileDef
@@ -75,6 +76,7 @@ CLASSES = [
     LoopDefinition,
     LoopWhileDef,
     LoopEachDef,
+    DecisionDef,
 ]
 
 

@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1000",
+  "description": "An inline child's own text, with YAML's boolean `true:`/`false:` as the keys of `criteria`: it is what was written, so the child is the author's own and may use a service through a shell, which a generated document never may. The service was never started, so stopping it does nothing.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

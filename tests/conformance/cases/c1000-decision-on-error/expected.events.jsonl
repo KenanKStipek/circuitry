@@ -1,0 +1,18 @@
+{"v":1,"seq":0,"ts":"2026-12-25T02:25:14.843Z","ev":"run_start","run_id":"6a2f80f5-dc62-4d48-bc4c-6b6802b4b876","orchestration":"orchestration.yml","label":"c1000-decision-on-error","config":"materialized-config.json","engine":"cof 0.2.0","pid":9339}
+{"v":1,"seq":1,"ts":"2026-12-25T02:25:14.870Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-25T02:25:14.870Z","ev":"start","id":1,"path":"prime.goes_on"}
+{"v":1,"seq":3,"ts":"2026-12-25T02:25:14.875Z","ev":"decision","path":"prime.goes_on","kind":"if","mode":"decision","branch":"else","probability":null,"threshold":0.5,"error":"systemone HTTP 503 (server_error): {}"}
+{"v":1,"seq":4,"ts":"2026-12-25T02:25:14.876Z","ev":"start","id":2,"path":"prime.goes_on.step"}
+{"v":1,"seq":5,"ts":"2026-12-25T02:25:14.876Z","ev":"end","id":2,"path":"prime.goes_on.step","ok":true,"ms":0}
+{"v":1,"seq":6,"ts":"2026-12-25T02:25:14.876Z","ev":"end","id":1,"path":"prime.goes_on","ok":false,"ms":6,"error":"systemone HTTP 503 (server_error): {}"}
+{"v":1,"seq":7,"ts":"2026-12-25T02:25:14.876Z","ev":"start","id":3,"path":"prime.skipped"}
+{"v":1,"seq":8,"ts":"2026-12-25T02:25:14.878Z","ev":"decision","path":"prime.skipped","kind":"if","mode":"decision","branch":null,"probability":null,"threshold":0.5,"error":"systemone HTTP 503 (server_error): {}"}
+{"v":1,"seq":9,"ts":"2026-12-25T02:25:14.878Z","ev":"end","id":3,"path":"prime.skipped","ok":false,"ms":2,"error":"systemone HTTP 503 (server_error): {}"}
+{"v":1,"seq":10,"ts":"2026-12-25T02:25:14.878Z","ev":"start","id":4,"path":"prime.ended"}
+{"v":1,"seq":11,"ts":"2026-12-25T02:25:14.880Z","ev":"decision","path":"prime.ended","kind":"while","mode":"decision","continue":true,"iteration":0,"probability":0.9,"threshold":0.5}
+{"v":1,"seq":12,"ts":"2026-12-25T02:25:14.880Z","ev":"start","id":5,"path":"prime.ended.iter_0.step"}
+{"v":1,"seq":13,"ts":"2026-12-25T02:25:14.880Z","ev":"end","id":5,"path":"prime.ended.iter_0.step","ok":true,"ms":0}
+{"v":1,"seq":14,"ts":"2026-12-25T02:25:14.882Z","ev":"decision","path":"prime.ended","kind":"while","mode":"decision","continue":false,"iteration":1,"probability":null,"threshold":0.5,"error":"systemone HTTP 503 (server_error): {}"}
+{"v":1,"seq":15,"ts":"2026-12-25T02:25:14.882Z","ev":"end","id":4,"path":"prime.ended","ok":false,"ms":4,"error":"systemone HTTP 503 (server_error): {}","tokens_sent":190,"tokens_received":10}
+{"v":1,"seq":16,"ts":"2026-12-25T02:25:14.882Z","ev":"end","id":0,"path":"prime","ok":true,"ms":13}
+{"v":1,"seq":17,"ts":"2026-12-25T02:25:14.882Z","ev":"run_end","ok":true}

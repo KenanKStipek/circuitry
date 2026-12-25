@@ -917,6 +917,7 @@
             "mode": "cel",
             "template": null,
             "expr": "state.input.ok == true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [
@@ -1029,6 +1030,7 @@
             "mode": "model",
             "template": "Is this true?",
             "expr": null,
+            "decision": null,
             "strict": false
           },
           "then_effects": [
@@ -1227,6 +1229,7 @@
             "mode": "cel",
             "template": null,
             "expr": "state.iter.index < 3",
+            "decision": null,
             "strict": false
           },
           "each_def": null,
@@ -4367,6 +4370,7 @@
             "mode": "cel",
             "template": null,
             "expr": "true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [
@@ -4535,6 +4539,7 @@
             "mode": "cel",
             "template": null,
             "expr": "true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [],
@@ -8673,6 +8678,7 @@
             "mode": "cel",
             "template": null,
             "expr": "true",
+            "decision": null,
             "strict": false
           },
           "then_effects": [
@@ -9359,6 +9365,1042 @@
     },
     "definition_error": null,
     "digest": "98dd97986d8c2733b217eb84b9ad590aeb1055440403658aad5d9c7f3c334d6f",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision",
+    "files": {
+      "doc.yml": "effects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: ' jev-latest ', question: 'Is {{input.a}} it?', threshold: 0.7, state: {text: '{{input.b}}', all: {from: input.c, default: 1, as: json}, n: [1, null]}, criteria: {false: 'It is not', true: 'It is {{input.a}}'}}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": true,
+      "errors": [],
+      "warnings": []
+    },
+    "run_error": null,
+    "definition": {
+      "name": "prime",
+      "effects": [
+        {
+          "name": "gate",
+          "condition": {
+            "mode": "decision",
+            "template": null,
+            "expr": null,
+            "decision": {
+              "model": "jev-latest",
+              "question": "Is {{input.a}} it?",
+              "state": {
+                "text": "{{input.b}}",
+                "all": {
+                  "from": "input.c",
+                  "default": 1,
+                  "as": "json"
+                },
+                "n": [
+                  1,
+                  null
+                ]
+              },
+              "criteria": {
+                "false": "It is not",
+                "true": "It is {{input.a}}"
+              },
+              "threshold": 0.7
+            },
+            "strict": false
+          },
+          "then_effects": [],
+          "else_effects": [],
+          "threshold": 0.5,
+          "on_error": "fail",
+          "enabled": true,
+          "labels": null,
+          "label": null
+        }
+      ],
+      "flow": "chain",
+      "finally_effects": [],
+      "max_concurrency": null,
+      "stop_on_error": false,
+      "on_error": "fail",
+      "resume": "continue",
+      "labels": null,
+      "enabled": true,
+      "prompts": {},
+      "effect_names": [
+        "gate"
+      ],
+      "label": null
+    },
+    "definition_error": null,
+    "digest": "716e61d237f8cc4361a97f7e108356419bd21827ee67fce9c2ec22ea2449c68c",
+    "comparison": {
+      "validate_errors": [],
+      "run_error": null
+    }
+  },
+  {
+    "name": "while_decision_with_defaults",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: Decision, model: m, question: q, state: {from: iter.index}, criteria: null, threshold: null}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.criteria: None is not of type 'object'",
+        "effects[0].while.mode: 'Decision' is not one of ['model', 'cel', 'decision']",
+        "effects[0].while.threshold: None is not of type 'number'"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.criteria: None is not of type 'object'\n  - effects[0].while.mode: 'Decision' is not one of ['model', 'cel', 'decision']\n  - effects[0].while.threshold: None is not of type 'number'",
+    "definition": {
+      "name": "prime",
+      "effects": [
+        {
+          "name": "fix",
+          "body": [
+            {
+              "name": "step",
+              "template": "x",
+              "inputs": null,
+              "on_error": "fail",
+              "description": null,
+              "enabled": true,
+              "label": null
+            }
+          ],
+          "while_def": {
+            "mode": "decision",
+            "template": null,
+            "expr": null,
+            "decision": {
+              "model": "m",
+              "question": "q",
+              "state": {
+                "from": "iter.index"
+              },
+              "criteria": null,
+              "threshold": 0.5
+            },
+            "strict": false
+          },
+          "each_def": null,
+          "max_iterations": null,
+          "min_iterations": 0,
+          "on_error": "fail",
+          "collect": null,
+          "flow": "chain",
+          "max_concurrency": null,
+          "enabled": true,
+          "labels": null,
+          "label": null
+        }
+      ],
+      "flow": "chain",
+      "finally_effects": [],
+      "max_concurrency": null,
+      "stop_on_error": false,
+      "on_error": "fail",
+      "resume": "continue",
+      "labels": null,
+      "enabled": true,
+      "prompts": {},
+      "effect_names": [
+        "fix",
+        "step"
+      ],
+      "label": null
+    },
+    "definition_error": null,
+    "digest": "442f3fc53eb6d9e914c4bd8ea79481c41a5c7f8bea5a6675d7a586798e5f12df",
+    "comparison": {
+      "validate_errors": [
+        "exact",
+        "exact",
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision_empty_criteria",
+    "files": {
+      "doc.yml": "effects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: m, question: q, state: '', criteria: {}}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": true,
+      "errors": [],
+      "warnings": []
+    },
+    "run_error": null,
+    "definition": {
+      "name": "prime",
+      "effects": [
+        {
+          "name": "gate",
+          "condition": {
+            "mode": "decision",
+            "template": null,
+            "expr": null,
+            "decision": {
+              "model": "m",
+              "question": "q",
+              "state": "",
+              "criteria": null,
+              "threshold": 0.5
+            },
+            "strict": false
+          },
+          "then_effects": [],
+          "else_effects": [],
+          "threshold": 0.5,
+          "on_error": "fail",
+          "enabled": true,
+          "labels": null,
+          "label": null
+        }
+      ],
+      "flow": "chain",
+      "finally_effects": [],
+      "max_concurrency": null,
+      "stop_on_error": false,
+      "on_error": "fail",
+      "resume": "continue",
+      "labels": null,
+      "enabled": true,
+      "prompts": {},
+      "effect_names": [
+        "gate"
+      ],
+      "label": null
+    },
+    "definition_error": null,
+    "digest": "a1a22a0e0540611d85df9ca65e312d003c904bdc9d7299c930e12358775706d0",
+    "comparison": {
+      "validate_errors": [],
+      "run_error": null
+    }
+  },
+  {
+    "name": "while_decision_empty_list_criteria",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, criteria: []}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.criteria: value is not of type 'object'"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.criteria: value is not of type 'object'",
+    "definition": {
+      "name": "prime",
+      "effects": [
+        {
+          "name": "fix",
+          "body": [
+            {
+              "name": "step",
+              "template": "x",
+              "inputs": null,
+              "on_error": "fail",
+              "description": null,
+              "enabled": true,
+              "label": null
+            }
+          ],
+          "while_def": {
+            "mode": "decision",
+            "template": null,
+            "expr": null,
+            "decision": {
+              "model": "m",
+              "question": "q",
+              "state": "x",
+              "criteria": null,
+              "threshold": 0.5
+            },
+            "strict": false
+          },
+          "each_def": null,
+          "max_iterations": null,
+          "min_iterations": 0,
+          "on_error": "fail",
+          "collect": null,
+          "flow": "chain",
+          "max_concurrency": null,
+          "enabled": true,
+          "labels": null,
+          "label": null
+        }
+      ],
+      "flow": "chain",
+      "finally_effects": [],
+      "max_concurrency": null,
+      "stop_on_error": false,
+      "on_error": "fail",
+      "resume": "continue",
+      "labels": null,
+      "enabled": true,
+      "prompts": {},
+      "effect_names": [
+        "fix",
+        "step"
+      ],
+      "label": null
+    },
+    "definition_error": null,
+    "digest": "e0c45b50531bfd304ea79b84e493baf747d59f31e46c902593fec14c71144fcd",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_at_its_ends",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: 1}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": true,
+      "errors": [],
+      "warnings": []
+    },
+    "run_error": null,
+    "definition": {
+      "name": "prime",
+      "effects": [
+        {
+          "name": "fix",
+          "body": [
+            {
+              "name": "step",
+              "template": "x",
+              "inputs": null,
+              "on_error": "fail",
+              "description": null,
+              "enabled": true,
+              "label": null
+            }
+          ],
+          "while_def": {
+            "mode": "decision",
+            "template": null,
+            "expr": null,
+            "decision": {
+              "model": "m",
+              "question": "q",
+              "state": "x",
+              "criteria": null,
+              "threshold": 1.0
+            },
+            "strict": false
+          },
+          "each_def": null,
+          "max_iterations": null,
+          "min_iterations": 0,
+          "on_error": "fail",
+          "collect": null,
+          "flow": "chain",
+          "max_concurrency": null,
+          "enabled": true,
+          "labels": null,
+          "label": null
+        }
+      ],
+      "flow": "chain",
+      "finally_effects": [],
+      "max_concurrency": null,
+      "stop_on_error": false,
+      "on_error": "fail",
+      "resume": "continue",
+      "labels": null,
+      "enabled": true,
+      "prompts": {},
+      "effect_names": [
+        "fix",
+        "step"
+      ],
+      "label": null
+    },
+    "definition_error": null,
+    "digest": "2124cd8ff58b10faabe922d4d5c1d8c49e54dcb9d11212c1db206c1d7130d1d4",
+    "comparison": {
+      "validate_errors": [],
+      "run_error": null
+    }
+  },
+  {
+    "name": "while_decision_threshold_nan",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: .nan}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1."
+      ],
+      "warnings": []
+    },
+    "run_error": "Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "3a60804252f887a114be9d1a84c3da5ec84beead76de46b7fecb1d012b87ff37",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_inf",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: .inf}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.threshold: inf is greater than the maximum of 1"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.threshold: inf is greater than the maximum of 1",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "7bb59c477a87bfd88ca045e4974f16114f99e9c8ad9b6f221ce863d2c9ffbffd",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_over_one",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: 1.01}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.threshold: 1.01 is greater than the maximum of 1"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.threshold: 1.01 is greater than the maximum of 1",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "c9faf6a2bf45c026801b10b2292cedfe6a2cc594d2850014ffad0e781b32cb74",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_below_zero",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: -1}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.threshold: -1 is less than the minimum of 0"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.threshold: -1 is less than the minimum of 0",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "cd035bc20405d645bb62418d690cf6e56388af283e98ce0dab624e2dc1097755",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_text",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: '0.7'}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.threshold: '0.7' is not of type 'number'"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.threshold: '0.7' is not of type 'number'",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "1922312497e48c3346c8f60d71b92efcefd7020a8204938b6a28e07754caa9c3",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_boolean",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: true}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.threshold: True is not of type 'number'"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.threshold: True is not of type 'number'",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "77dc9542fd3361cd2123bac34bcfc59b3bb20a5db7b5525ccfd958c8d254f217",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_threshold_list",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, threshold: [0.9]}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "effects[0].while.threshold: value is not of type 'number'"
+      ],
+      "warnings": []
+    },
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.threshold: value is not of type 'number'",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+    "digest": "912a8c09cd16aad1cd3fcbfa14d30d938f613897cbb80c28293c336435ff96c6",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision_blank_model",
+    "files": {
+      "doc.yml": "effects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: ' ', question: q, state: x}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Conditional at 'prime.effects[0]': mode 'decision' requires a 'model' field."
+      ],
+      "warnings": []
+    },
+    "run_error": "Conditional at 'prime.effects[0]': mode 'decision' requires a 'model' field.",
+    "definition": null,
+    "definition_error": "ValueError: Conditional at 'prime.effects[0]': mode 'decision' requires a 'model' field.",
+    "digest": "8e1ea522cf78dffe66610d059c73b294f19a139f79377ebfba33604fa130691e",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision_null_state",
+    "files": {
+      "doc.yml": "effects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: m, question: q, state: null}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Conditional at 'prime.effects[0]': mode 'decision' requires a 'state' field."
+      ],
+      "warnings": []
+    },
+    "run_error": "Conditional at 'prime.effects[0]': mode 'decision' requires a 'state' field.",
+    "definition": null,
+    "definition_error": "ValueError: Conditional at 'prime.effects[0]': mode 'decision' requires a 'state' field.",
+    "digest": "dc138c3ead0ba2c24cf5d5f26446163fc913acbcdf1002a27c69f3eb9dfdbea0",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_with_a_key_of_cel",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: x, strict: false}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Loop while at 'prime.effects[0]': 'strict' belongs to mode 'cel', not 'decision'."
+      ],
+      "warnings": []
+    },
+    "run_error": "Loop while at 'prime.effects[0]': 'strict' belongs to mode 'cel', not 'decision'.",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'strict' belongs to mode 'cel', not 'decision'.",
+    "digest": "bceb7c3d844e3d58c2b9c364fc3bf7bee0e663dc772cbe59a973e397f2bbf003",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_cel_with_a_key_of_decision",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: cel, expr: 'true', state: null}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Loop while at 'prime.effects[0]': 'state' belongs to mode 'decision', not 'cel'."
+      ],
+      "warnings": []
+    },
+    "run_error": "Loop while at 'prime.effects[0]': 'state' belongs to mode 'decision', not 'cel'.",
+    "definition": null,
+    "definition_error": "ValueError: Loop while at 'prime.effects[0]': 'state' belongs to mode 'decision', not 'cel'.",
+    "digest": "820e01e9baa3a96e93f9bb034905db092475f53b0bc6aebb12500452ef42e526",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision_partial_in_question",
+    "files": {
+      "doc.yml": "effects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: m, question: '{{> x}}', state: x}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "prime.effects[0].if.question: malformed Mustache template: partials are not supported: {{> x}}"
+      ],
+      "warnings": []
+    },
+    "run_error": "prime.effects[0].if.question: malformed Mustache template: partials are not supported: {{> x}}",
+    "definition": null,
+    "definition_error": "ValueError: prime.effects[0].if.question: malformed Mustache template: partials are not supported: {{> x}}",
+    "digest": "747dedce2ef975e33a6f4a0cc2d22f05fd1af42b1490de63dc405afdd612ae46",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision_partial_in_state",
+    "files": {
+      "doc.yml": "effects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: m, question: q, state: [{a: '{{> x}}'}]}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "prime.effects[0].if.state[0].a: malformed Mustache template: partials are not supported: {{> x}}"
+      ],
+      "warnings": []
+    },
+    "run_error": "prime.effects[0].if.state[0].a: malformed Mustache template: partials are not supported: {{> x}}",
+    "definition": null,
+    "definition_error": "ValueError: prime.effects[0].if.state[0].a: malformed Mustache template: partials are not supported: {{> x}}",
+    "digest": "4260d32f5a432c3227f79f775c85a8288406fcc2c83dfba8f75a03f24e1dc468",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision_malformed_criteria",
+    "files": {
+      "doc.yml": "effects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: m, question: q, state: x, criteria: {true: '{{bad'}}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "prime.effects[0].if.criteria.true: malformed Mustache template: unclosed tag at line 1"
+      ],
+      "warnings": []
+    },
+    "run_error": "prime.effects[0].if.criteria.true: malformed Mustache template: unclosed tag at line 1",
+    "definition": null,
+    "definition_error": "ValueError: prime.effects[0].if.criteria.true: malformed Mustache template: unclosed tag at line 1",
+    "digest": "ab635e7905f522e773ada148d24b93f03442df207e1a066711e3eacb1e3a58db",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision_criteria_repeats_a_key",
+    "files": {
+      "doc.yml": "effects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: m, question: q, state: x, criteria: {true: a, 'true': b}}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Conditional at 'prime.effects[0]': 'criteria' says what a yes and a no mean: 'true' and 'false', each a string."
+      ],
+      "warnings": []
+    },
+    "run_error": "Conditional at 'prime.effects[0]': 'criteria' says what a yes and a no mean: 'true' and 'false', each a string.",
+    "definition": null,
+    "definition_error": "ValueError: Conditional at 'prime.effects[0]': 'criteria' says what a yes and a no mean: 'true' and 'false', each a string.",
+    "digest": "bdd2c47ce986b54769005225836888caa2ef9ab56ad02cad804b3619be76d906",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision_criteria_reference",
+    "files": {
+      "doc.yml": "effects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: m, question: q, state: x, criteria: {from: input.x}}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Conditional at 'prime.effects[0]': 'criteria' says what a yes and a no mean: 'true' and 'false', each a string."
+      ],
+      "warnings": []
+    },
+    "run_error": "Conditional at 'prime.effects[0]': 'criteria' says what a yes and a no mean: 'true' and 'false', each a string.",
+    "definition": null,
+    "definition_error": "ValueError: Conditional at 'prime.effects[0]': 'criteria' says what a yes and a no mean: 'true' and 'false', each a string.",
+    "digest": "2cc922bb207d575b39e9b1516da941dff28e8400bb738ea475492a1ca84a0b75",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_reference_root",
+    "files": {
+      "doc.yml": "effects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: {from: nowhere.x}}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Loop 'while.state' at 'prime.effects[0]': 'nowhere.x' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: iter). Write 'input.nowhere.x' for caller-supplied values or 'prime.<effect>.value' for effect outputs."
+      ],
+      "warnings": []
+    },
+    "run_error": "Loop 'while.state' at 'prime.effects[0]': 'nowhere.x' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: iter). Write 'input.nowhere.x' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+    "definition": null,
+    "definition_error": "ValueError: Loop 'while.state' at 'prime.effects[0]': 'nowhere.x' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: iter). Write 'input.nowhere.x' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+    "digest": "6473ec8dd55d848a0dd2ba3449a6b56d3b043c140c6ac7317a1ed4c09fe80b34",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision_reference_as",
+    "files": {
+      "doc.yml": "effects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: m, question: q, state: {from: input.x, as: yaml}}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Conditional 'if.state' at 'prime.effects[0]': unknown 'as: yaml' on a '{from: ...}' reference (supported: json)."
+      ],
+      "warnings": []
+    },
+    "run_error": "Conditional 'if.state' at 'prime.effects[0]': unknown 'as: yaml' on a '{from: ...}' reference (supported: json).",
+    "definition": null,
+    "definition_error": "ValueError: Conditional 'if.state' at 'prime.effects[0]': unknown 'as: yaml' on a '{from: ...}' reference (supported: json).",
+    "digest": "0464520918d02d237386babe707c389744aac2094f68a7ca77a66b24b9755d59",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision_bare_input_name_in_question",
+    "files": {
+      "doc.yml": "interface: {inputs: {a: {type: string}}}\neffects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: m, question: 'Is {{a}}?', state: x}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Template at 'effects[0].if.question': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'."
+      ],
+      "warnings": []
+    },
+    "run_error": "Template at 'effects[0].if.question': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'.",
+    "definition": null,
+    "definition_error": "ValueError: Template at 'effects[0].if.question': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'.",
+    "digest": "ac6811546063c59fa76ffcb226a4d71c3a8940167cae9f87caaed84862c03897",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision_bare_input_name_in_state",
+    "files": {
+      "doc.yml": "interface: {inputs: {a: {type: string}}}\neffects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: m, question: q, state: {k: ['{{a}}']}}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Template at 'effects[0].if.state.k[0]': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'."
+      ],
+      "warnings": []
+    },
+    "run_error": "Template at 'effects[0].if.state.k[0]': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'.",
+    "definition": null,
+    "definition_error": "ValueError: Template at 'effects[0].if.state.k[0]': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'.",
+    "digest": "470b3d09614cd17b8dc495f7ea9428aa5a76b85d1d4141c3c2813fc6691b29b4",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "if_decision_bare_input_name_in_criteria",
+    "files": {
+      "doc.yml": "interface: {inputs: {a: {type: string}}}\neffects:\n  - type: if\n    name: gate\n    if: {mode: decision, model: m, question: q, state: x, criteria: {true: '{{a}}'}}\n    then: []\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Template at 'effects[0].if.criteria.True': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'."
+      ],
+      "warnings": []
+    },
+    "run_error": "Template at 'effects[0].if.criteria.True': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'.",
+    "definition": null,
+    "definition_error": "ValueError: Template at 'effects[0].if.criteria.True': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'.",
+    "digest": "745c12e84d0d2e08acb5424859c944e581ec735e00e29301b53945118b060719",
+    "comparison": {
+      "validate_errors": [
+        "exact"
+      ],
+      "run_error": "exact"
+    }
+  },
+  {
+    "name": "while_decision_bare_input_name_in_state",
+    "files": {
+      "doc.yml": "interface: {inputs: {a: {type: string}}}\neffects:\n  - type: loop\n    name: fix\n    while: {mode: decision, model: m, question: q, state: '{{a}}'}\n    body: [{type: yield, name: step, template: x}]\n"
+    },
+    "entry": "doc.yml",
+    "options": {
+      "skip_preflight": true,
+      "trust_document": true,
+      "inputs": {}
+    },
+    "validate": {
+      "ok": false,
+      "errors": [
+        "Template at 'effects[0].while.state': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'."
+      ],
+      "warnings": []
+    },
+    "run_error": "Template at 'effects[0].while.state': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'.",
+    "definition": null,
+    "definition_error": "ValueError: Template at 'effects[0].while.state': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'.",
+    "digest": "93adb5cc59928524172cb07e8a1532b55686624d0161e576608e8371fcf9faa7",
     "comparison": {
       "validate_errors": [
         "exact"

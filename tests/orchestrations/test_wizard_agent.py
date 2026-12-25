@@ -803,7 +803,8 @@ def test_prime_teaches_expect_retries_and_label() -> None:
     defs = _schema()["$defs"]
     for field_name in defs["RetryPolicyDef"]["properties"]:
         assert field_name in section
-    for mode in defs["ConditionDef"]["properties"]["mode"]["enum"]:
+    _, expectation = defs["ExpectDef"]["oneOf"]
+    for mode in expectation["properties"]["mode"]["enum"]:
         assert f"mode: {mode}" in section or mode.upper() in section
     with_expect = {
         name for name, spec in defs.items() if "expect" in spec.get("properties", {})
@@ -817,6 +818,18 @@ def test_prime_teaches_expect_retries_and_label() -> None:
     }
     assert without_label == {"ReportEffect"}
     assert "Any effect except report" in section
+
+
+def test_prime_teaches_what_each_condition_mode_needs() -> None:
+    """In the `if` primitive; the `loop` one says a `while` is the same."""
+    section = _prime_section("THE NINE PRIMITIVES")
+    section = section[section.index("\n3) if ") : section.index("\n4) loop ")]
+    condition = _schema()["$defs"]["ConditionDef"]
+    for mode in condition["properties"]["mode"]["enum"]:
+        assert f"mode: {mode} needs" in section, mode
+    for rule in condition["allOf"]:
+        for key in rule["then"]["required"]:
+            assert f"`{key}`" in section, key
 
 
 def test_prime_examples_name_current_models() -> None:

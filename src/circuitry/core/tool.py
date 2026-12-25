@@ -247,6 +247,49 @@ def param_reference(value: Any) -> ParamReference | None:
     )
 
 
+def render_param(
+    value: Any,
+    ctx: dict[str, Any],
+    *,
+    path: str,
+    label: Callable[[str], str],
+    text: Callable[[str, str], str],
+) -> Any:
+    """*value* with its ``{from: <path>}`` leaves resolved and every other
+    string rendered by *text* (given the string and its own path).
+
+    Shared by a tool's ``params`` (:func:`_render_params`) and the ``state``
+    of a ``mode: decision`` condition (``core.decision``); *label* names a
+    leaf in an error the way its owner does.
+    """
+    if is_secret_ref(value):
+        # Resolved at dispatch, never rendered (#598).
+        return dict(value)
+    ref = param_reference(value)
+    if ref is not None:
+        resolved = _resolve_reference(ctx, ref.path)
+        if resolved is None:
+            if not ref.has_default:
+                raise ValueError(
+                    f"{label(path)}: '{{from: {ref.path}}}' did not resolve to a value."
+                )
+            resolved = ref.default
+        return serialize_reference(
+            resolved, as_value=ref.as_format, label=label(path), path=ref.path
+        )
+    if isinstance(value, str):
+        return text(value, path)
+
+    def child(item: Any, item_path: str) -> Any:
+        return render_param(item, ctx, path=item_path, label=label, text=text)
+
+    if isinstance(value, dict):
+        return {k: child(v, f"{path}.{k}") for k, v in value.items()}
+    if isinstance(value, list):
+        return [child(item, f"{path}[{i}]") for i, item in enumerate(value)]
+    return value
+
+
 def _render_params(
     params: dict[str, Any],
     ctx: dict[str, Any],
@@ -270,37 +313,21 @@ def _render_params(
     raises, naming its path, rather than handing the tool unrendered text.
     """
 
-    def _render_value(v: Any, path: str) -> Any:
-        if is_secret_ref(v):
-            # Resolved at dispatch, never rendered (#598).
-            return dict(v)
-        ref = param_reference(v)
-        if ref is not None:
-            resolved = _resolve_reference(ctx, ref.path)
-            if resolved is None:
-                if not ref.has_default:
-                    raise ValueError(
-                        f"Tool effect '{name}' param '{path}': "
-                        f"'{{from: {ref.path}}}' did not resolve to a value."
-                    )
-                resolved = ref.default
-            return serialize_reference(
-                resolved,
-                as_value=ref.as_format,
-                label=f"Tool effect '{name}' param '{path}'",
-                path=ref.path,
-            )
-        if isinstance(v, str):
-            return render_with_composition(
-                v, ctx, declared=declared, known_effect_names=known_names, label=path
-            )
-        if isinstance(v, dict):
-            return {k: _render_value(vv, f"{path}.{k}") for k, vv in v.items()}
-        if isinstance(v, list):
-            return [_render_value(item, f"{path}[{i}]") for i, item in enumerate(v)]
-        return v
+    def text(template: str, path: str) -> str:
+        return render_with_composition(
+            template, ctx, declared=declared, known_effect_names=known_names, label=path
+        )
 
-    return {k: _render_value(v, f"params.{k}") for k, v in params.items()}
+    return {
+        k: render_param(
+            v,
+            ctx,
+            path=f"params.{k}",
+            label=lambda path: f"Tool effect '{name}' param '{path}'",
+            text=text,
+        )
+        for k, v in params.items()
+    }
 
 
 def _render_params_json(

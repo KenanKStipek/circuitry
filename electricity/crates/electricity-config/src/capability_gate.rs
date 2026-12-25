@@ -3,8 +3,8 @@
 //! call makes against it before running.
 //!
 //! All three are pure reads/set-differences of *runtime_config*. A `tool`
-//! effect and a `use` child are checked with [`require_within_ceiling`]
-//! before they run, a decomposition plan with
+//! effect, a `use` child and a `mode: decision` condition are checked with
+//! [`require_within_ceiling`] before they run, a decomposition plan with
 //! [`capabilities_beyond_ceiling`] (`cli/document_consent.py`'s own
 //! interactive prompt is out of electricity's scope, not just unbuilt).
 

@@ -343,7 +343,7 @@ fn allowed_tools(runtime_config: &Value) -> Option<Vec<String>> {
 /// `core/allowlist_gate.py::require_tool`/`tool_denial` -- `Err` with the
 /// exact `AllowlistError` text once *provider* (canonicalised the way
 /// `build_plugin` canonicalises it) isn't in the run's `enabled_tools`.
-fn require_tool(provider: &str, runtime_config: &Value) -> Result<(), String> {
+pub(crate) fn require_tool(provider: &str, runtime_config: &Value) -> Result<(), String> {
     let normalized = electricity_value::pycompat::py_strip(provider).to_lowercase();
     let Some(allowed) = allowed_tools(runtime_config) else {
         return Ok(());

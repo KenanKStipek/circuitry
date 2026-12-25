@@ -1,18 +1,21 @@
 //! `Region`, `Condition`, `ExpectCondition` and `LoopSpec` —
 //! control-flow containers (issue #408's Scope section; DESIGN.md §5.1).
 
+use crate::decision::{DECISION_PROVIDER, DecisionDef};
 use crate::op::Op;
 use crate::template::TemplateText;
 use serde::Serialize;
 
-/// A `mode: cel`/`mode: model` condition, shared by a `conditional`'s
-/// `if:` and a `loop`'s `while:` (`ConditionDef`/`LoopWhileDef` — both
-/// Python dataclasses have the identical `mode`/`template`/`expr`/
-/// `strict` shape, so one IR type carries both).
+/// A `mode: cel`/`mode: model`/`mode: decision` condition, shared by a
+/// `conditional`'s `if:` and a `loop`'s `while:` (`ConditionDef`/
+/// `LoopWhileDef` — both Python dataclasses have the identical `mode`/
+/// `template`/`expr`/`strict`/`decision` shape, so one IR type carries
+/// both).
 #[derive(Debug, Clone, Serialize)]
 pub enum Condition {
     Cel { expr: String, strict: bool },
     Model { template: TemplateText },
+    Decision(Box<DecisionDef>),
 }
 
 impl Condition {
@@ -26,6 +29,16 @@ impl Condition {
         match self {
             Condition::Cel { .. } => "cel",
             Condition::Model { .. } => "model",
+            Condition::Decision(_) => "decision",
+        }
+    }
+
+    /// The tool this condition asks through (issue #1000), for every walk
+    /// that collects the tools a compiled document uses.
+    pub fn tool(&self) -> Option<&'static str> {
+        match self {
+            Condition::Cel { .. } | Condition::Model { .. } => None,
+            Condition::Decision(_) => Some(DECISION_PROVIDER),
         }
     }
 }
@@ -179,6 +192,16 @@ mod tests {
         }
     }
 
+    fn decision() -> Condition {
+        Condition::Decision(Box::new(DecisionDef {
+            model: "jev-latest".to_string(),
+            question: TemplateText::new("Is it?", false, Escape::None),
+            state: crate::ParamNode::Literal(electricity_value::Value::Int(1.into())),
+            criteria: None,
+            threshold: 0.5,
+        }))
+    }
+
     fn parallel() -> Region {
         Region::Parallel {
             branches: Vec::new(),
@@ -249,6 +272,17 @@ mod tests {
             .mode(),
             "model"
         );
+        assert_eq!(decision().mode(), "decision");
+    }
+
+    #[test]
+    fn only_a_decision_condition_uses_a_tool() {
+        let cel = Condition::Cel {
+            expr: "true".to_string(),
+            strict: false,
+        };
+        assert_eq!(cel.tool(), None);
+        assert_eq!(decision().tool(), Some("systemone"));
     }
 
     #[test]

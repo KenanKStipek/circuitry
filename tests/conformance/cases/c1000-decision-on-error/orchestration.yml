@@ -1,0 +1,20 @@
+name: c1000-decision-on-error
+effects:
+  - type: if
+    name: goes_on
+    on_error: continue
+    if: {mode: decision, model: jev-latest, question: "Is it?", state: "x"}
+    then: [{type: yield, name: step, template: "then"}]
+    else: [{type: yield, name: step, template: "else"}]
+  - type: if
+    name: skipped
+    on_error: skip
+    if: {mode: decision, model: jev-latest, question: "Is it?", state: "x"}
+    then: [{type: yield, name: step, template: "then"}]
+    else: [{type: yield, name: step, template: "else"}]
+  - type: loop
+    name: ended
+    on_error: break
+    while: {mode: decision, model: jev-latest, question: "Again?", state: "x"}
+    body:
+      - {type: yield, name: step, template: "pass {{iter.index}}"}

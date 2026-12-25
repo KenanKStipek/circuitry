@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1000",
+  "description": "The same child with `mode: decision` written out is the author's own.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

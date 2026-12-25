@@ -465,7 +465,8 @@ fn check_effect(effect: &Dict, where_: &str, warnings: &mut Vec<String>, loops: 
              categorical yes/no with no calibrated confidence to cut, so it is \
              recorded on meta.threshold and never consulted. Deprecated: kept \
              schema-valid only so existing documents that set it keep passing; new \
-             documents should not set it."
+             documents should not set it. A decision model's answer can be cut: \
+             'mode: decision' takes a 'threshold' inside the condition."
         ));
     }
 }

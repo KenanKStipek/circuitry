@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1000",
+  "description": "A `{from: ...}` outside `input`, `prime` and `runtime` fails the check and is named.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure"
+}

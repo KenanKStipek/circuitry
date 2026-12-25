@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1000",
+  "description": "`threshold` inside a `mode: model` condition: refused, since a chat model's yes or no has nothing to cut.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure"
+}

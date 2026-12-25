@@ -3190,6 +3190,48 @@ mod tests {
     }
 
     #[test]
+    fn a_decision_condition_needs_no_chat_adapter() {
+        let decision = || {
+            Condition::Decision(Box::new(electricity_bytecode::DecisionDef {
+                model: "jev-latest".to_string(),
+                question: TemplateText::new("ok?".to_string(), false, Escape::None),
+                state: electricity_bytecode::ParamNode::Literal(Value::Bool(true)),
+                criteria: None,
+                threshold: 0.5,
+            }))
+        };
+        let empty = || {
+            Box::new(Region::Block {
+                ops: vec![],
+                overlay: false,
+            })
+        };
+        for region in [
+            Region::If {
+                cond: decision(),
+                then_: empty(),
+                else_: None,
+                threshold: 0.5,
+            },
+            Region::Loop {
+                name: None,
+                spec: LoopSpec::While(decision()),
+                body: empty(),
+                flow: LoopFlow::Chain,
+                max_concurrency: None,
+                max_iterations: None,
+                min_iterations: 0,
+                collect: None,
+            },
+        ] {
+            let mut op = block(vec![]);
+            op.kind = NodeKind::Control(region);
+            assert!(!default_adapter_called_directly(&op));
+            assert!(!has_prompt_effects(&op));
+        }
+    }
+
+    #[test]
     fn a_model_mode_while_loop_calls_the_default_adapter() {
         let op = electricity_bytecode::Op {
             path: EffectPath::root(),

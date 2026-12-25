@@ -13,9 +13,10 @@
 //! one itself (issue #513's settled question 1: resolving twice would
 //! double a `use` prefix).
 
+use super::decision::Decision;
 use crate::adapter::{CallContext, GenerateOptions, GenerateResult};
 use crate::{CancellationToken, RunContext, VmError};
-use electricity_bytecode::{EffectPath, Escape, TemplateText};
+use electricity_bytecode::{Condition, DecisionDef, EffectPath, Escape, TemplateText};
 use electricity_template::ScopeRoot;
 use electricity_tools::PyExc;
 use electricity_value::Value;
@@ -31,6 +32,14 @@ pub enum ConditionKind {
 }
 
 impl ConditionKind {
+    /// The condition's own key in the document.
+    pub(crate) fn field(self) -> &'static str {
+        match self {
+            ConditionKind::If => "if",
+            ConditionKind::While => "while",
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             ConditionKind::If => "if.template",
@@ -78,6 +87,126 @@ pub struct ModelConditionOutcome {
 pub struct ModelConditionFailure {
     pub py_class: PyExc,
     pub message: String,
+}
+
+/// What the model that judged a condition answered: the chat model of
+/// `mode: model`, or the decision model of `mode: decision` (issue
+/// #1000). The answer is `None` when there was no usable one, or in a dry
+/// run.
+pub(crate) enum Judgement<'a> {
+    Model(Option<GenerateResult>),
+    Decision(&'a DecisionDef, Option<Decision>),
+}
+
+/// The token counts of one [`Judgement`].
+#[derive(Default)]
+pub(crate) struct JudgementTokens {
+    pub(crate) sent: Option<i64>,
+    pub(crate) received: Option<i64>,
+    pub(crate) cached_in: Option<i64>,
+    pub(crate) cache_write: Option<i64>,
+}
+
+impl Judgement<'_> {
+    pub(crate) fn tokens(&self) -> JudgementTokens {
+        match self {
+            Judgement::Model(Some(reply)) => JudgementTokens {
+                sent: reply.tokens_sent,
+                received: reply.tokens_received,
+                cached_in: reply.tokens_cached_in,
+                cache_write: reply.tokens_cache_write,
+            },
+            Judgement::Decision(_, Some(decision)) => JudgementTokens {
+                sent: decision.tokens_sent,
+                received: decision.tokens_received,
+                ..JudgementTokens::default()
+            },
+            Judgement::Model(None) | Judgement::Decision(_, None) => JudgementTokens::default(),
+        }
+    }
+
+    /// What the `decision` line of `--events` says decided it.
+    pub(crate) fn inputs(&self) -> Vec<(&'static str, Value)> {
+        match self {
+            Judgement::Model(reply) => vec![(
+                "answer",
+                reply
+                    .as_ref()
+                    .map_or(Value::None, |reply| Value::Str(reply.text.clone())),
+            )],
+            Judgement::Decision(def, decision) => vec![
+                (
+                    "probability",
+                    decision
+                        .as_ref()
+                        .map_or(Value::None, |decision| Value::Float(decision.probability)),
+                ),
+                ("threshold", Value::Float(def.threshold)),
+            ],
+        }
+    }
+
+    /// The keys a node's `meta` starts its record of this answer with; its
+    /// tokens follow.
+    pub(crate) fn meta(&self, run_ctx: &RunContext<'_>) -> Vec<(&'static str, Value)> {
+        let mut fields = self.inputs();
+        match self {
+            Judgement::Model(_) => {
+                fields.push(("adapter", Value::from(run_ctx.default_adapter.name())));
+                fields.push(("model", Value::from(run_ctx.model)));
+            }
+            Judgement::Decision(def, decision) => {
+                let model = decision.as_ref().map_or(&def.model, |answer| &answer.model);
+                fields.push(("model", Value::from(model.as_str())));
+            }
+        }
+        fields
+    }
+}
+
+/// Puts *cond* to the model that judges it. The outer `Err` is a
+/// cancellation; every other failure is the inner verdict's, for the
+/// caller's own `on_error`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn judge_condition<'a, R: crate::params::ParamsCtx>(
+    kind: ConditionKind,
+    cond: &'a Condition,
+    effect_name: Option<&str>,
+    ctx: &R,
+    path: &EffectPath,
+    frame: &crate::Frame,
+    run_ctx: &RunContext<'_>,
+    token: &CancellationToken,
+) -> Result<(Judgement<'a>, Result<bool, ModelConditionFailure>), VmError> {
+    match cond {
+        Condition::Cel { .. } => unreachable!("no model judges a CEL condition"),
+        Condition::Model { template } => {
+            let outcome =
+                evaluate_model_condition(kind, template, ctx, path, run_ctx, token).await?;
+            Ok((Judgement::Model(outcome.generated), outcome.verdict))
+        }
+        Condition::Decision(def) if run_ctx.dry_run => {
+            Ok((Judgement::Decision(def, None), Ok(kind.dry_run_default())))
+        }
+        Condition::Decision(def) => {
+            let label = effect_name.unwrap_or("<unnamed>");
+            let asked =
+                super::decision::ask_decision(kind, def, label, ctx, frame, run_ctx, token).await?;
+            Ok(match asked {
+                Ok(decision) => {
+                    let verdict = decision.probability >= def.threshold;
+                    (Judgement::Decision(def, Some(decision)), Ok(verdict))
+                }
+                Err(err) => (
+                    Judgement::Decision(def, None),
+                    Err(ModelConditionFailure {
+                        py_class: err.py_class,
+                        message: err.message,
+                    }),
+                ),
+            })
+        }
+    }
 }
 
 /// Renders *template*, dispatches it through *run_ctx*'s own default
@@ -763,6 +892,44 @@ mod tests {
             assert!(outcome.generated.is_none());
             assert!(adapter.calls.borrow().is_empty());
         });
+    }
+
+    /// With no `systemone` server configured, a question that was asked
+    /// would fail.
+    #[tokio::test]
+    async fn a_dry_run_puts_no_question_to_a_decision_model() {
+        for (kind, verdict) in [(ConditionKind::If, true), (ConditionKind::While, false)] {
+            with_run_ctx!(Rc::new(FakeAdapter::pending()), true, |run_ctx| {
+                let cond = Condition::Decision(Box::new(DecisionDef {
+                    model: "jev-latest".to_string(),
+                    question: plain_template("whatever"),
+                    state: electricity_bytecode::ParamNode::Literal(Value::None),
+                    criteria: None,
+                    threshold: 0.7,
+                }));
+                let (judgement, judged) = judge_condition(
+                    kind,
+                    &cond,
+                    None,
+                    &Value::None,
+                    &EffectPath::root(),
+                    &crate::Frame::root(),
+                    &run_ctx,
+                    &CancellationToken::new(),
+                )
+                .await
+                .expect("not cancelled");
+                assert_eq!(judged, Ok(verdict));
+                assert_eq!(
+                    judgement.meta(&run_ctx),
+                    vec![
+                        ("probability", Value::None),
+                        ("threshold", Value::Float(0.7)),
+                        ("model", Value::from("jev-latest")),
+                    ]
+                );
+            });
+        }
     }
 
     #[tokio::test]

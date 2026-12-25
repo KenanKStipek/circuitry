@@ -8,6 +8,7 @@
 //! and it fires neither hook (issue #431: "no hooks for
 //! an unnamed `if`").
 
+use super::condition_model::Judgement;
 use super::dynamic::now_iso;
 use super::{
     BoxExecFuture, CtxChain, CtxSource, cel_decision_inputs, decision_payload, execute_op,
@@ -181,6 +182,10 @@ fn write_conditional_meta_start(
     store.set_leaf(meta, key("completed_at"), Value::None);
     store.set_leaf(meta, key("error"), Value::None);
     store.set_leaf(meta, key("mode"), Value::Str(cond.mode().to_string()));
+    let threshold = match cond {
+        Condition::Decision(decision) => decision.threshold,
+        Condition::Cel { .. } | Condition::Model { .. } => threshold,
+    };
     store.set_leaf(meta, key("threshold"), Value::Float(threshold));
     store.set_leaf(meta, key("labels"), normalize_labels(labels));
 }
@@ -259,12 +264,12 @@ async fn decide_and_run<'a>(
     // actually selects, below, once the condition is (re-)evaluated.
     saved_branch: Option<String>,
 ) -> Result<(), VmError> {
-    // Set only by a *successful* `Condition::Model` evaluation below --
+    // Set only by a *successful* evaluation by a model below --
     // its own `answer`/`adapter`/`model`/`tokens_*` write happens after
     // `condition_result`/`branch` are written (the success key order,
     // issue #513 Scope §1), unlike the model arm's own failure paths,
     // which write those fields themselves, before `on_error` runs.
-    let mut model_reply_after: Option<Option<crate::adapter::GenerateResult>> = None;
+    let mut model_reply_after: Option<Judgement<'a>> = None;
     let effect_path = frame.effect_path(&op.path);
     let result = match cond {
         Condition::Cel { expr, strict } => {
@@ -384,34 +389,32 @@ async fn decide_and_run<'a>(
                 }
             }
         }
-        // `condition_model::evaluate_model_condition` -- issue #513.
+        // `condition_model::judge_condition` -- issues #513, #1000.
         // The outer `Err` here is fatal (a cancellation); every other
-        // failure (render, dispatch, parse) comes back inside
-        // `outcome.verdict` instead, for the same `on_error` handling
-        // the CEL arm above already does.
-        Condition::Model { template } => {
+        // failure (render, dispatch, parse) comes back inside the
+        // verdict instead, for the same `on_error` handling the CEL arm
+        // above already does.
+        Condition::Model { .. } | Condition::Decision(_) => {
             // #778: a frame-carrying root, not a bare
             // `super::live_ctx` snapshot -- a bare reference inside
             // *template* must still resolve through this frame's own
             // enclosing-container fallback chain.
             let live_root = super::live_scope::LiveRoot::new(ctx_chain, store, frame);
-            let outcome = super::condition_model::evaluate_model_condition(
+            let (judgement, verdict) = Box::pin(super::condition_model::judge_condition(
                 super::condition_model::ConditionKind::If,
-                template,
+                cond,
+                op.name.as_deref(),
                 &live_root,
                 &effect_path,
+                frame,
                 run_ctx,
                 token,
-            )
+            ))
             .await?;
-            match outcome.verdict {
+            let inputs = judgement.inputs();
+            match verdict {
                 Ok(passed) => {
-                    let answer = outcome
-                        .generated
-                        .as_ref()
-                        .map(|g| Value::Str(g.text.clone()))
-                        .unwrap_or(Value::None);
-                    model_reply_after = Some(outcome.generated);
+                    model_reply_after = Some(judgement);
                     // Written right after the evaluation above and
                     // before the chosen branch starts (#628) -- the
                     // `Err` arm below writes its own, at each of its
@@ -422,12 +425,12 @@ async fn decide_and_run<'a>(
                             &effect_path,
                             &decision_payload(
                                 "if",
-                                "model",
+                                cond.mode(),
                                 vec![(
                                     "branch",
                                     Value::Str(if passed { "then" } else { "else" }.to_string()),
                                 )],
-                                vec![("answer", answer)],
+                                inputs,
                                 None,
                             ),
                         );
@@ -436,20 +439,10 @@ async fn decide_and_run<'a>(
                 }
                 Err(failure) => {
                     let text = failure.message;
-                    let answer = outcome
-                        .generated
-                        .as_ref()
-                        .map(|g| Value::Str(g.text.clone()))
-                        .unwrap_or(Value::None);
                     if let Some((_, meta)) = named {
                         store.set_leaf(meta, key("error"), Value::Str(text.clone()));
                         store.set_leaf(meta, key("completed_at"), Value::Str(now_iso()));
-                        write_model_condition_reply(
-                            store,
-                            meta,
-                            run_ctx,
-                            outcome.generated.as_ref(),
-                        );
+                        write_model_condition_reply(store, meta, run_ctx, &judgement);
                     }
                     match op.on_error {
                         // The failure's own class (`TemplateError` for a
@@ -463,9 +456,9 @@ async fn decide_and_run<'a>(
                                     &effect_path,
                                     &decision_payload(
                                         "if",
-                                        "model",
+                                        cond.mode(),
                                         vec![("branch", Value::None)],
-                                        vec![("answer", answer)],
+                                        inputs,
                                         Some(&text),
                                     ),
                                 );
@@ -483,9 +476,9 @@ async fn decide_and_run<'a>(
                                     &effect_path,
                                     &decision_payload(
                                         "if",
-                                        "model",
+                                        cond.mode(),
                                         vec![("branch", Value::None)],
-                                        vec![("answer", answer)],
+                                        inputs,
                                         Some(&text),
                                     ),
                                 );
@@ -512,9 +505,9 @@ async fn decide_and_run<'a>(
                                     &effect_path,
                                     &decision_payload(
                                         "if",
-                                        "model",
+                                        cond.mode(),
                                         vec![("branch", Value::Str("else".to_string()))],
-                                        vec![("answer", answer)],
+                                        inputs,
                                         Some(&text),
                                     ),
                                 );
@@ -543,9 +536,9 @@ async fn decide_and_run<'a>(
         store.set_leaf(meta, key("condition_result"), Value::Bool(result));
         store.set_leaf(meta, key("branch"), Value::Str(branch_label.to_string()));
     }
-    if let Some(generated) = model_reply_after {
+    if let Some(judgement) = model_reply_after {
         if let Some((_, meta)) = named {
-            write_model_condition_reply(store, meta, run_ctx, generated.as_ref());
+            write_model_condition_reply(store, meta, run_ctx, &judgement);
         }
     }
 
@@ -692,53 +685,31 @@ async fn decide_and_run<'a>(
     Ok(())
 }
 
-/// `meta["answer"]` through `meta["tokens_received"]`, plus
+/// `meta["answer"]` (`meta["probability"]` for a decision model, issue
+/// #1000) through `meta["tokens_received"]`, plus
 /// `tokens_cached_in`/`tokens_cache_write` when the reply carries them
-/// -- the keys a model-mode `if`'s own `_evaluate_model` writes,
-/// whether the call succeeded (then appended after `condition_result`/
+/// -- the keys an `if` judged by a model writes, whether the call succeeded (then appended after `condition_result`/
 /// `branch`) or failed (then written before them, issue #513 Scope
-/// §1). *generated* is `None` for a dry run, a render failure or an
+/// §1). *judgement* holds no answer for a dry run, a render failure or an
 /// adapter failure -- `answer`/`tokens_sent`/`tokens_received` are
 /// `null` then; a parse failure still has a reply, so they hold it.
 fn write_model_condition_reply(
     store: &Store,
     meta: &NodeRef,
     run_ctx: &RunContext<'_>,
-    generated: Option<&crate::adapter::GenerateResult>,
+    judgement: &Judgement<'_>,
 ) {
-    store.set_leaf(
-        meta,
-        key("answer"),
-        generated
-            .map(|g| Value::Str(g.text.clone()))
-            .unwrap_or(Value::None),
-    );
-    store.set_leaf(
-        meta,
-        key("adapter"),
-        Value::Str(run_ctx.default_adapter.name().to_string()),
-    );
-    store.set_leaf(meta, key("model"), Value::Str(run_ctx.model.to_string()));
-    store.set_leaf(
-        meta,
-        key("tokens_sent"),
-        generated
-            .and_then(|g| g.tokens_sent)
-            .map(Value::from)
-            .unwrap_or(Value::None),
-    );
-    store.set_leaf(
-        meta,
-        key("tokens_received"),
-        generated
-            .and_then(|g| g.tokens_received)
-            .map(Value::from)
-            .unwrap_or(Value::None),
-    );
-    if let Some(cached_in) = generated.and_then(|g| g.tokens_cached_in) {
+    for (field, value) in judgement.meta(run_ctx) {
+        store.set_leaf(meta, key(field), value);
+    }
+    let tokens = judgement.tokens();
+    let count = |tokens: Option<i64>| tokens.map(Value::from).unwrap_or(Value::None);
+    store.set_leaf(meta, key("tokens_sent"), count(tokens.sent));
+    store.set_leaf(meta, key("tokens_received"), count(tokens.received));
+    if let Some(cached_in) = tokens.cached_in {
         store.set_leaf(meta, key("tokens_cached_in"), Value::from(cached_in));
     }
-    if let Some(cache_write) = generated.and_then(|g| g.tokens_cache_write) {
+    if let Some(cache_write) = tokens.cache_write {
         store.set_leaf(meta, key("tokens_cache_write"), Value::from(cache_write));
     }
 }

@@ -51,6 +51,9 @@ pub enum PyExc {
     /// `allowlist_gate.py::AllowlistError` (issue #498) -- a
     /// `provider:`/fallback outside the installed adapter allowlist.
     AllowlistError,
+    /// `capability_gate.py::CapabilityConsentError` (issue #1000) -- a
+    /// tool needs a capability nobody consented to.
+    CapabilityConsentError,
     RuntimeError,
     TypeError,
     KeyError,
@@ -155,6 +158,7 @@ impl PyExc {
             PyExc::AnswerParseError => "AnswerParseError",
             PyExc::SchemaValidationError => "SchemaValidationError",
             PyExc::AllowlistError => "AllowlistError",
+            PyExc::CapabilityConsentError => "CapabilityConsentError",
             PyExc::RuntimeError => "RuntimeError",
             PyExc::TypeError => "TypeError",
             PyExc::KeyError => "KeyError",
@@ -203,6 +207,7 @@ impl PyExc {
                 | PyExc::AnswerParseError
                 | PyExc::SchemaValidationError
                 | PyExc::AllowlistError
+                | PyExc::CapabilityConsentError
                 | PyExc::UnicodeDecodeError
         )
     }

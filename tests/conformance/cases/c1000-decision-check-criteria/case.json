@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1000",
+  "description": "`criteria` takes `true` and `false` only.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure"
+}

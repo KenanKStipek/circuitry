@@ -1,0 +1,10 @@
+name: c1000-decision-plan-allowed
+adapter: scripted
+model: test
+effects:
+  - type: reflector
+    name: plan_it
+    max_iterations: 1
+    allow_tools: [systemone]
+    effects:
+      - {type: prompt, name: propose_steps, template: "propose steps"}

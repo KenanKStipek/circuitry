@@ -1,0 +1,15 @@
+{
+  "spec_case": "issue #1000",
+  "description": "An inline child whose condition's `mode` renders to `decision`, in a document that uses the systemone tool nowhere: data picked the tool, so the child counts as generated, as with a templated `provider`, and is refused.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml",
+  "cli_args": [
+    "-e",
+    "how=decision"
+  ]
+}

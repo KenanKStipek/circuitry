@@ -142,6 +142,7 @@
     "mode",
     "template",
     "expr",
+    "decision",
     "strict"
   ],
   "LoopDefinition": [
@@ -163,11 +164,19 @@
     "mode",
     "template",
     "expr",
+    "decision",
     "strict"
   ],
   "LoopEachDef": [
     "in_path",
     "as_name",
     "truncate"
+  ],
+  "DecisionDef": [
+    "model",
+    "question",
+    "state",
+    "criteria",
+    "threshold"
   ]
 }

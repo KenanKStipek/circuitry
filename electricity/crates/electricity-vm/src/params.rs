@@ -20,7 +20,7 @@
 //! [`deep_merge_params`] -- the `params_json` override takes precedence,
 //! same as `core/tool.py`.
 
-use electricity_bytecode::{Escape, ParamNode};
+use electricity_bytecode::{Escape, ParamNode, TemplateText};
 use electricity_json::{Separators, WriteMode};
 use electricity_template::ScopeRoot;
 use electricity_value::{Dict, Value};
@@ -73,8 +73,7 @@ impl ParamsCtx for Value {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenderParamsError {
     UnresolvedReference {
-        effect_name: String,
-        path: String,
+        label: String,
         reference_path: String,
     },
     Template(String),
@@ -91,12 +90,11 @@ impl fmt::Display for RenderParamsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RenderParamsError::UnresolvedReference {
-                effect_name,
-                path,
+                label,
                 reference_path,
             } => write!(
                 f,
-                "Tool effect '{effect_name}' param '{path}': '{{from: {reference_path}}}' did not resolve to a value."
+                "{label}: '{{from: {reference_path}}}' did not resolve to a value."
             ),
             RenderParamsError::Template(message) => write!(f, "{message}"),
             RenderParamsError::NotSerializable {
@@ -166,60 +164,68 @@ pub fn render_params<R: ParamsCtx>(
     declared_prompts: &IndexMap<String, String>,
     effect_names: &BTreeSet<String>,
 ) -> Result<Dict, RenderParamsError> {
+    let render = ParamRender {
+        label: &|path| format!("Tool effect '{effect_name}' param '{path}'"),
+        text: &|text, path| {
+            crate::compose::render_with_composition(
+                &text.source,
+                ctx,
+                declared_prompts,
+                effect_names,
+                path,
+                matches!(text.escape, Escape::Html),
+            )
+        },
+    };
     let mut rendered = IndexMap::with_capacity(params.len());
     for (key, node) in params {
         let path = format!("params.{}", key.py_str());
-        let value = render_node(
-            effect_name,
-            node,
-            ctx,
-            &path,
-            declared_prompts,
-            effect_names,
-        )?;
-        rendered.insert(key.clone(), value);
+        rendered.insert(key.clone(), render_param(node, ctx, &path, &render)?);
     }
     Ok(rendered)
 }
 
-fn render_node<R: ParamsCtx>(
-    effect_name: &str,
+/// What the owner of a tree of [`ParamNode`]s decides about its leaves.
+pub(crate) struct ParamRender<'a> {
+    /// A leaf's name in an error, given its path.
+    pub(crate) label: &'a dyn Fn(&str) -> String,
+    /// Renders a string leaf, given its own path.
+    pub(crate) text: &'a dyn Fn(&TemplateText, &str) -> Result<String, String>,
+}
+
+/// *node* with its `{from: ...}` leaves resolved and every other string
+/// rendered -- `core/tool.py::render_param`, shared by a tool's `params`
+/// ([`render_params`]) and the `state` of a `mode: decision` condition
+/// (`exec::decision`).
+pub(crate) fn render_param<R: ParamsCtx>(
     node: &ParamNode,
     ctx: &R,
     path: &str,
-    declared_prompts: &IndexMap<String, String>,
-    effect_names: &BTreeSet<String>,
+    render: &ParamRender<'_>,
 ) -> Result<Value, RenderParamsError> {
     match node {
         ParamNode::Literal(value) => Ok(value.clone()),
-        ParamNode::Template(text) => crate::compose::render_with_composition(
-            &text.source,
-            ctx,
-            declared_prompts,
-            effect_names,
-            path,
-            matches!(text.escape, Escape::Html),
-        )
-        .map(Value::Str)
-        .map_err(RenderParamsError::Template),
+        ParamNode::Template(text) => (render.text)(text, path)
+            .map(Value::Str)
+            .map_err(RenderParamsError::Template),
         ParamNode::From {
             path: reference_path,
             default,
             as_json,
         } => {
             let resolved = match ctx.resolve_from(reference_path) {
-                // `core/tool.py::_render_params`'s own `_render_value` checks
-                // `if resolved is None:`, not `if ref is missing:` -- a path
-                // that resolves *to* `None` counts as unresolved exactly like
-                // one that doesn't resolve at all, so both fall through to
-                // `default:` (or the same error) rather than rendering `null`.
+                // `core/tool.py::render_param` checks `if resolved is
+                // None:`, not `if ref is missing:` -- a path that resolves
+                // *to* `None` counts as unresolved exactly like one that
+                // doesn't resolve at all, so both fall through to
+                // `default:` (or the same error) rather than rendering
+                // `null`.
                 Some(value) if !matches!(value, Value::None) => value,
                 _ => match default {
                     Some(value) => value.clone(),
                     None => {
                         return Err(RenderParamsError::UnresolvedReference {
-                            effect_name: effect_name.to_string(),
-                            path: path.to_string(),
+                            label: (render.label)(path),
                             reference_path: reference_path.clone(),
                         });
                     }
@@ -229,7 +235,7 @@ fn render_node<R: ParamsCtx>(
                 serialize_as_json(&resolved)
                     .map(Value::Str)
                     .map_err(|reason| RenderParamsError::NotSerializable {
-                        label: format!("Tool effect '{effect_name}' param '{path}'"),
+                        label: (render.label)(path),
                         reference_path: reference_path.clone(),
                         reason,
                     })
@@ -241,15 +247,7 @@ fn render_node<R: ParamsCtx>(
             let mut map = IndexMap::with_capacity(entries.len());
             for (key, child) in entries {
                 let child_path = format!("{path}.{}", key.py_str());
-                let value = render_node(
-                    effect_name,
-                    child,
-                    ctx,
-                    &child_path,
-                    declared_prompts,
-                    effect_names,
-                )?;
-                map.insert(key.clone(), value);
+                map.insert(key.clone(), render_param(child, ctx, &child_path, render)?);
             }
             Ok(Value::Dict(map))
         }
@@ -257,14 +255,7 @@ fn render_node<R: ParamsCtx>(
             let mut list = Vec::with_capacity(items.len());
             for (index, item) in items.iter().enumerate() {
                 let child_path = format!("{path}[{index}]");
-                list.push(render_node(
-                    effect_name,
-                    item,
-                    ctx,
-                    &child_path,
-                    declared_prompts,
-                    effect_names,
-                )?);
+                list.push(render_param(item, ctx, &child_path, render)?);
             }
             Ok(Value::List(list))
         }

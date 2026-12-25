@@ -1,0 +1,34 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/systemone",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "application/json"
+      ],
+      [
+        "accept-encoding",
+        "identity"
+      ],
+      [
+        "connection",
+        "close"
+      ],
+      [
+        "content-length",
+        "148"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\":\"jev-latest\",\"state\":\"x\",\"questions\":{\"condition\":{\"type\":\"noul\",\"instructions\":\"Is it?\",\"criteria\":{\"true\":\"It is\",\"false\":\"It is not\"}}}}"
+  }
+]

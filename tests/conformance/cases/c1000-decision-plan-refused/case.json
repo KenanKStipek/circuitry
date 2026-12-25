@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1000",
+  "description": "A plan a reflector wrote asks a decision model, in a document that uses the systemone tool nowhere: refused before it runs, as the tool is, naming the `allow_tools` that would permit it.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

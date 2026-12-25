@@ -1323,10 +1323,12 @@ impl SystemOnePlugin {
             .find(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
             .map(|(_, value)| value.clone());
         if let Some(retry_after) = &retry_after {
+            // The key goes before the cut, here and below: one across it would
+            // leave its first part.
             let mut headers_dict = Dict::new();
             headers_dict.insert(
                 Value::from("retry-after"),
-                Value::Str(scrub(&truncate_chars(retry_after, 100), key)),
+                Value::Str(truncate_chars(&scrub(retry_after, key), 100)),
             );
             raw.insert(Value::from("headers"), Value::Dict(headers_dict));
         }
@@ -1377,7 +1379,8 @@ impl SystemOnePlugin {
                 )
             } else {
                 let mut message = format!("systemone HTTP {status} ({kind})");
-                let excerpt = crate::http::http_error_excerpt(&text, 500, None);
+                let scrub: &dyn Fn(&str) -> String = &|text| scrub(text, key);
+                let excerpt = crate::http::http_error_excerpt(&text, 500, Some(scrub));
                 if !excerpt.is_empty() {
                     message = format!("{message}: {excerpt}");
                 }
@@ -2039,6 +2042,43 @@ mod tests {
             request.contains(&format!("Authorization: Bearer {key}")),
             "request: {request}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_key_across_a_cut_leaves_no_part_of_itself() {
+        // 500 characters of an error reply are kept, and 100 of `Retry-After`.
+        let key = "s1-test-key-for-electricity-systemone-cuts";
+        unsafe {
+            std::env::set_var("ELECTRICITY_SYSTEMONE_CUT_TEST_KEY", key);
+        }
+        let body = format!("{}{key}", "x".repeat(480));
+        let response = format!(
+            "HTTP/1.1 422 Unprocessable Entity\r\nRetry-After: {}{key}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "x".repeat(80),
+            body.len()
+        );
+        let (addr, _rx) = record_request(Box::leak(response.into_bytes().into_boxed_slice()));
+        let plugin = SystemOnePlugin {
+            base_url: Some(Value::from(format!("http://{addr}"))),
+            api_key_env: Some(Value::from("ELECTRICITY_SYSTEMONE_CUT_TEST_KEY")),
+            allow_remote: false,
+        };
+        let token = CancellationToken::new();
+        let config = Value::None;
+        let result = plugin
+            .execute(
+                params(vec![
+                    ("model", Value::from("m")),
+                    ("questions", Value::Dict(one_question())),
+                    ("state", Value::from("s")),
+                ]),
+                &call(&token, &config),
+            )
+            .await
+            .unwrap();
+        let recorded = format!("{} {:?}", result.stderr.unwrap(), result.raw);
+        assert!(recorded.contains("[redacted]"), "{recorded}");
+        assert!(!recorded.contains("s1-test"), "{recorded}");
     }
 
     #[tokio::test]

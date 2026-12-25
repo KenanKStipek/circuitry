@@ -1,0 +1,11 @@
+{"v":1,"seq":0,"ts":"2026-12-25T02:52:27.564Z","ev":"run_start","run_id":"4889b919-b9c4-4879-b515-10911d27fbfd","orchestration":"orchestration.yml","label":"c1000-decision-inline","config":"materialized-config.json","engine":"cof 0.2.0","pid":98082}
+{"v":1,"seq":1,"ts":"2026-12-25T02:52:27.567Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-25T02:52:27.567Z","ev":"start","id":1,"path":"prime.child"}
+{"v":1,"seq":3,"ts":"2026-12-25T02:52:27.577Z","ev":"start","id":2,"path":"prime.child.gate"}
+{"v":1,"seq":4,"ts":"2026-12-25T02:52:27.624Z","ev":"decision","path":"prime.child.gate","kind":"if","mode":"decision","branch":"then","probability":0.9,"threshold":0.5}
+{"v":1,"seq":5,"ts":"2026-12-25T02:52:27.627Z","ev":"start","id":3,"path":"prime.child.gate.step"}
+{"v":1,"seq":6,"ts":"2026-12-25T02:52:27.627Z","ev":"end","id":3,"path":"prime.child.gate.step","ok":true,"ms":0}
+{"v":1,"seq":7,"ts":"2026-12-25T02:52:27.627Z","ev":"end","id":2,"path":"prime.child.gate","ok":true,"ms":50,"tokens_sent":190,"tokens_received":10}
+{"v":1,"seq":8,"ts":"2026-12-25T02:52:27.627Z","ev":"end","id":1,"path":"prime.child","ok":true,"ms":61}
+{"v":1,"seq":9,"ts":"2026-12-25T02:52:27.628Z","ev":"end","id":0,"path":"prime","ok":true,"ms":61}
+{"v":1,"seq":10,"ts":"2026-12-25T02:52:27.628Z","ev":"run_end","ok":true}

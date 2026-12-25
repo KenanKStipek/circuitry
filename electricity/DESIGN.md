@@ -644,7 +644,7 @@ A `dynamic`/document-root `finally:` list compiles into a `TryFinally` region wr
 | `use` | `NodeKind::Leaf(LeafKind::Use)` | Carries the resolution mode (`path`/`inline`), the inputs AST, and — for `inline` — the **uncompiled** template text (compiled to an IR subtree only at *run time*, after rendering produces YAML text, §5.3). A `path:` child resolves in a fixed order — absolute path first, then relative to the current working directory, then relative to the **parent orchestration's own directory** — and that last fallback is re-rooted per nesting level: a `use` nested inside an already-loaded child resolves its own `path:` relative to *that child's* directory, not the original root document's, so composition can descend through several directories of `use` children without every one needing a path relative to wherever the top-level document happened to live. |
 | `loop` | `NodeKind::Control(Region::Loop { .. })` | `each`-chain/`each`-tree/`while` captured in `LoopSpec`/`LoopFlow` (above); an unnamed loop compiles identically but dispatches writes into the enclosing scope at run time rather than a child node. |
 | `dynamic` | `NodeKind::Control(Region::Block { .. })` (chain) or `NodeKind::Control(Region::Parallel { .. })` (tree), wrapped in `Region::TryFinally` if `finally:` is present | The document root itself is a `dynamic` named `"prime"` with no scope-overlay semantics (runtime-semantics §2.4's "top-level root is not a scope-overlay container" — compiled into the IR as a `Block` whose child ops read `ctx` by reference, never through `scope_ctx`). |
-| `if`/`conditional` | `NodeKind::Control(Region::If { .. })` | `mode: cel`'s expression and `mode: model`'s template are both pre-validated at compile time (§4); `threshold:` is carried through to `meta` but never consulted by the interpreter (runtime-semantics §5.6). |
+| `if`/`conditional` | `NodeKind::Control(Region::If { .. })` | `mode: cel`'s expression and `mode: model`'s template are both pre-validated at compile time (§4), as are `mode: decision`'s question, state and criteria (`Condition::Decision`, issue #1000); the effect's own `threshold:` is carried through to `meta` but never consulted by the interpreter (runtime-semantics §5.6). |
 | `reflector` | `NodeKind::Leaf(LeafKind::Reflector)`, carrying its own `inner: Region` field | Compiles the reflector's own `effects:` (the `inner` dynamic) as an ordinary nested `Region` field on `ReflectorOp`, but the **generated plan** it produces at run time is never part of this compiled IR — see §5.3. |
 
 ### 5.3 Run-time compilation of generated plans and inline `use` children
@@ -1655,7 +1655,7 @@ tool `params_json` — rendered as **one** whole-string template (§3.3), then p
 deep-merged onto the rendered `params` (`params_json` keys win, nested dicts merge recursively); `use.inline` — rendered **once**, against the
 *parent's* context, before the result is even parsed as YAML (Quirk Q3, §5.3); every string leaf
 of `use.inputs` that is not a `{from:...}` reference; `if.template`/`while.template` (model-mode
-conditions); `expect.template` (model-mode expect); asset `ref` (image paths/URLs).
+conditions); `question`, `criteria` and the string leaves of `state` (decision-mode conditions, unescaped); `expect.template` (model-mode expect); asset `ref` (image paths/URLs).
 
 **7.1.1 `{from: path}` references.** A leaf exactly `{"from": "<path>"}` (optionally with
 `default:`) is a by-reference value: walked via the same path-resolution logic as a `use` input,

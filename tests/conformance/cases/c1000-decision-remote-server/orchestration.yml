@@ -1,0 +1,7 @@
+name: c1000-decision-remote-server
+effects:
+  - type: loop
+    name: fix
+    while: {mode: decision, model: jev-latest, question: "Again?", state: "x"}
+    body:
+      - {type: yield, name: step, template: "x"}

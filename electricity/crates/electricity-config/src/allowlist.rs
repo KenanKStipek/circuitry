@@ -38,6 +38,7 @@
 
 use crate::config::CircuitryConfig;
 use crate::util::is_truthy;
+use electricity_bytecode::condition_tool;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::BTreeSet;
@@ -152,10 +153,12 @@ fn walk_effects(
                 walk_effects(get(effect, "finally"), adapters, tools);
             }
             "if" | "conditional" => {
+                tools.extend(condition_tool(effect).map(str::to_string));
                 walk_effects(get(effect, "then"), adapters, tools);
                 walk_effects(get(effect, "else"), adapters, tools);
             }
             "loop" => {
+                tools.extend(condition_tool(effect).map(str::to_string));
                 walk_effects(get(effect, "body"), adapters, tools);
             }
             "reflector" => {
@@ -407,6 +410,34 @@ mod tests {
         assert_eq!(tools, BTreeSet::from(["json".to_string()]));
     }
 
+    fn condition_effect(etype: &str, field: &str, mode: &str) -> Value {
+        let mut condition = Dict::new();
+        condition.insert(Value::Str("mode".to_string()), Value::from(mode));
+        let mut effect = Dict::new();
+        effect.insert(Value::Str("type".to_string()), Value::from(etype));
+        effect.insert(Value::Str(field.to_string()), Value::Dict(condition));
+        Value::Dict(effect)
+    }
+
+    #[test]
+    fn walk_collects_the_tool_a_decision_condition_asks_through() {
+        for (etype, field) in [("if", "if"), ("conditional", "if"), ("loop", "while")] {
+            for (mode, expected) in [
+                ("decision", BTreeSet::from(["systemone".to_string()])),
+                ("model", BTreeSet::new()),
+                ("cel", BTreeSet::new()),
+            ] {
+                for place in ["effects", "finally"] {
+                    let effect = condition_effect(etype, field, mode);
+                    let document = doc_from_pairs(vec![(place, Value::List(vec![effect]))]);
+                    let (adapters, tools) = walk_orchestration_refs(&document, true);
+                    assert!(adapters.is_empty());
+                    assert_eq!(tools, expected, "{etype} {mode} in {place}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn walk_recurses_through_dynamic_if_and_loop() {
         let mut inner_tool = Dict::new();
@@ -445,6 +476,23 @@ mod tests {
         let errors = check_allowlist(&document, &config);
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains("tool 'shell'"));
+    }
+
+    #[test]
+    fn check_allowlist_denies_a_decision_condition_whose_tool_is_unlisted() {
+        let document = doc_from_pairs(vec![(
+            "effects",
+            Value::List(vec![condition_effect("loop", "while", "decision")]),
+        )]);
+        let config = |tool: &str| CircuitryConfig {
+            enabled_tools: Some(vec![tool.to_string()]),
+            ..CircuitryConfig::default()
+        };
+        assert_eq!(
+            check_allowlist(&document, &config("json")),
+            vec!["tool 'systemone' not in enabled_tools allowlist (enabled: ['json'])"]
+        );
+        assert!(check_allowlist(&document, &config("systemone")).is_empty());
     }
 
     #[test]

@@ -1926,6 +1926,99 @@ add({
 })
 
 
+# --- `mode: decision` on `if` and `while` (#1000) ---------------------------
+
+def decision_doc(name: str, condition: str, *, loop: bool = False, head: str = "") -> None:
+    effect = (
+        f"  - type: loop\n    name: fix\n    while: {condition}\n"
+        "    body: [{type: yield, name: step, template: x}]\n"
+        if loop
+        else f"  - type: if\n    name: gate\n    if: {condition}\n    then: []\n"
+    )
+    add(doc(text=f"{head}effects:\n{effect}"))
+    CASES[-1]["name"] = name
+
+
+decision_doc(
+    "if_decision",
+    "{mode: decision, model: ' jev-latest ', question: 'Is {{input.a}} it?', threshold: 0.7, "
+    "state: {text: '{{input.b}}', all: {from: input.c, default: 1, as: json}, n: [1, null]}, "
+    "criteria: {false: 'It is not', true: 'It is {{input.a}}'}}",
+)
+decision_doc(
+    "while_decision_with_defaults",
+    "{mode: Decision, model: m, question: q, state: {from: iter.index}, criteria: null, "
+    "threshold: null}",
+    loop=True,
+)
+decision_doc("if_decision_empty_criteria", "{mode: decision, model: m, question: q, state: '', criteria: {}}")
+decision_doc(
+    "while_decision_empty_list_criteria",
+    "{mode: decision, model: m, question: q, state: x, criteria: []}",
+    loop=True,
+)
+for name, threshold in {
+    "at_its_ends": "1", "nan": ".nan", "inf": ".inf", "over_one": "1.01", "below_zero": "-1",
+    "text": "'0.7'", "boolean": "true", "list": "[0.9]",
+}.items():
+    decision_doc(
+        f"while_decision_threshold_{name}",
+        f"{{mode: decision, model: m, question: q, state: x, threshold: {threshold}}}",
+        loop=True,
+    )
+decision_doc("if_decision_blank_model", "{mode: decision, model: ' ', question: q, state: x}")
+decision_doc("if_decision_null_state", "{mode: decision, model: m, question: q, state: null}")
+decision_doc(
+    "while_decision_with_a_key_of_cel",
+    "{mode: decision, model: m, question: q, state: x, strict: false}",
+    loop=True,
+)
+decision_doc("while_cel_with_a_key_of_decision", "{mode: cel, expr: 'true', state: null}", loop=True)
+decision_doc(
+    "if_decision_partial_in_question", "{mode: decision, model: m, question: '{{> x}}', state: x}"
+)
+decision_doc(
+    "if_decision_partial_in_state", "{mode: decision, model: m, question: q, state: [{a: '{{> x}}'}]}"
+)
+decision_doc(
+    "if_decision_malformed_criteria",
+    "{mode: decision, model: m, question: q, state: x, criteria: {true: '{{bad'}}",
+)
+decision_doc(
+    "if_decision_criteria_repeats_a_key",
+    "{mode: decision, model: m, question: q, state: x, criteria: {true: a, 'true': b}}",
+)
+decision_doc(
+    "if_decision_criteria_reference",
+    "{mode: decision, model: m, question: q, state: x, criteria: {from: input.x}}",
+)
+decision_doc(
+    "while_decision_reference_root",
+    "{mode: decision, model: m, question: q, state: {from: nowhere.x}}",
+    loop=True,
+)
+decision_doc(
+    "if_decision_reference_as",
+    "{mode: decision, model: m, question: q, state: {from: input.x, as: yaml}}",
+)
+for field, condition in {
+    "question": "{mode: decision, model: m, question: 'Is {{a}}?', state: x}",
+    "state": "{mode: decision, model: m, question: q, state: {k: ['{{a}}']}}",
+    "criteria": "{mode: decision, model: m, question: q, state: x, criteria: {true: '{{a}}'}}",
+}.items():
+    decision_doc(
+        f"if_decision_bare_input_name_in_{field}",
+        condition,
+        head="interface: {inputs: {a: {type: string}}}\n",
+    )
+decision_doc(
+    "while_decision_bare_input_name_in_state",
+    "{mode: decision, model: m, question: q, state: '{{a}}'}",
+    loop=True,
+    head="interface: {inputs: {a: {type: string}}}\n",
+)
+
+
 def main() -> int:
     results = [run_case(case) for case in CASES]
     text = render_corpus(results)

@@ -2313,3 +2313,25 @@ def test_a_remote_url_from_the_variable_is_refused_unless_config_allows_remote(
     plugin = _plugin_from(allowed)
     assert plugin.allow_remote is True
     assert plugin._server() == "https://api.typesafe.ai"
+
+
+def test_a_key_across_a_cut_leaves_no_part_of_itself(
+    server: FakeServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 500 characters of an error reply are kept, and 100 of `Retry-After`.
+    monkeypatch.setenv("SYSTEMONE_TEST_KEY", KEY)
+    doc = _write_doc(tmp_path / "decide.yml", _params())
+    config = CircuitryConfig(
+        runtime={
+            "plugins": {"systemone": {"base_url": server.url, "api_key_env": "SYSTEMONE_TEST_KEY"}}
+        }
+    )
+    server.reply(422, {"error": "x" * 480 + KEY}, headers={"Retry-After": "x" * 80 + KEY})
+    events = tmp_path / "events.jsonl"
+
+    result = _run(doc, config, events_path=events, trust_document=True)
+
+    assert "[redacted]" in (result.error or "")
+    assert "[redacted]" in result.state["prime"]["decide"]["meta"]["raw"]["headers"]["retry-after"]
+    for text in (result.error or "", json.dumps(result.state), events.read_text(encoding="utf-8")):
+        assert KEY[:9] not in text

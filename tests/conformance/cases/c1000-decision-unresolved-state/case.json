@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1000",
+  "description": "A `{from: ...}` in a condition's `state` that finds nothing fails the condition and names itself; nothing is asked.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

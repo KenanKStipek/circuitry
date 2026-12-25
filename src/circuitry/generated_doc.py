@@ -169,6 +169,21 @@ def _best_effort_yaml(text: str) -> Any:
         return None
 
 
+def _condition_provider(effect: dict[str, Any], key: str) -> str | None:
+    """The tool an uncompiled ``if``/``loop`` effect's own condition asks
+    through (``mode: decision``, #1000), or ``None``."""
+    from .core.decision import condition_tool
+
+    return condition_tool({key: effect.get(key)})
+
+
+def _add_condition_provider(effect: dict[str, Any], providers: set[str]) -> None:
+    for key in ("if", "while"):
+        provider = _condition_provider(effect, key)
+        if provider is not None:
+            providers.add(provider)
+
+
 def _walk_tool_providers(effects: Any, providers: set[str]) -> None:
     if not isinstance(effects, list):
         return
@@ -186,9 +201,11 @@ def _walk_tool_providers(effects: Any, providers: set[str]) -> None:
             )
             _walk_tool_providers(effect.get("finally"), providers)
         elif etype in ("if", "conditional"):
+            _add_condition_provider(effect, providers)
             _walk_tool_providers(effect.get("then"), providers)
             _walk_tool_providers(effect.get("else"), providers)
         elif etype == "loop":
+            _add_condition_provider(effect, providers)
             _walk_tool_providers(effect.get("body"), providers)
         elif etype == "reflector":
             _walk_tool_providers(
@@ -206,7 +223,8 @@ def _walk_tool_providers(effects: Any, providers: set[str]) -> None:
 
 
 def static_tool_providers(orch: Any) -> frozenset[str]:
-    """Every ``type: tool`` provider this document's own text references.
+    """Every ``type: tool`` provider this document's own text references, and
+    the one a ``mode: decision`` condition asks through (#1000).
 
     Recurses into ``dynamic``/``if``/``conditional``/``loop``/``reflector``
     bodies, and into a literal ``use: inline:`` child's own text (best-effort
@@ -285,6 +303,7 @@ def static_shell_allowed_commands(orch: Any) -> frozenset[str]:
 
 def _walk_definition_tool_providers(effects: Any, providers: set[str]) -> None:
     from .core.conditional import ConditionalDefinition
+    from .core.decision import DECISION_PROVIDER
     from .core.dynamic import DynamicDefinition
     from .core.loop import LoopDefinition
     from .core.reflector import ReflectorDefinition
@@ -300,9 +319,13 @@ def _walk_definition_tool_providers(effects: Any, providers: set[str]) -> None:
             _walk_definition_tool_providers(effect.effects, providers)
             _walk_definition_tool_providers(effect.finally_effects, providers)
         elif isinstance(effect, ConditionalDefinition):
+            if effect.condition.decision is not None:
+                providers.add(DECISION_PROVIDER)
             _walk_definition_tool_providers(effect.then_effects, providers)
             _walk_definition_tool_providers(effect.else_effects, providers)
         elif isinstance(effect, LoopDefinition):
+            if effect.while_def is not None and effect.while_def.decision is not None:
+                providers.add(DECISION_PROVIDER)
             _walk_definition_tool_providers(effect.body, providers)
         elif isinstance(effect, ReflectorDefinition):
             _walk_definition_tool_providers(effect.inner.effects, providers)
@@ -445,13 +468,23 @@ def current_shell_allowlist(runtime_config: Mapping[str, Any] | None) -> frozens
     )
 
 
+def _is_sensitive(key: Any, rendered: Any) -> bool:
+    """Whether *key*'s value must be the author's own literal text (#772 rule
+    6): one of :data:`_SENSITIVE_SHAPE_KEYS`, or a condition's ``mode`` that
+    renders to ``decision``, which asks through a tool and so picks one just
+    as a ``provider`` does (#1000)."""
+    return key in _SENSITIVE_SHAPE_KEYS or (
+        key == "mode" and _normalize_name(rendered) == "decision"
+    )
+
+
 def _same_shape(a: Any, b: Any, *, sensitive: bool = False) -> bool:
     """Whether *a* (parsed from the unrendered template) and *b* (the
     rendered, final document) agree on structure at this node and below.
 
     A scalar is compatible with a scalar — rendering a value in is exactly
     what "only values templated in" means — unless *sensitive* says this
-    position is one of :data:`_SENSITIVE_SHAPE_KEYS` (#772 rule 6): there, a
+    position is one :func:`_is_sensitive` names (#772 rule 6): there, a
     rendered value that merely happens to equal what the author could have
     written is still generated, because a Mustache tag that renders to
     ``shell`` today can render to anything else tomorrow. A dict/list is
@@ -465,7 +498,7 @@ def _same_shape(a: Any, b: Any, *, sensitive: bool = False) -> bool:
         if set(a) != set(b):
             return False
         return all(
-            _same_shape(a[key], b[key], sensitive=key in _SENSITIVE_SHAPE_KEYS)
+            _same_shape(a[key], b[key], sensitive=_is_sensitive(key, b[key]))
             for key in a
         )
     if isinstance(a, list) or isinstance(b, list):
@@ -640,6 +673,23 @@ def _walk_generated_errors(
         raw_name = effect.get("name")
         name = raw_name if isinstance(raw_name, str) and raw_name else "<unnamed>"
         effect_label = f"{path}.{name}" if path else name
+        condition_key = {"if": "if", "conditional": "if", "loop": "while"}.get(etype or "")
+        condition_provider = (
+            _condition_provider(effect, condition_key) if condition_key else None
+        )
+        if condition_provider is not None:
+            errors.extend(
+                _tool_effect_errors(
+                    effect_label=effect_label,
+                    provider_name=condition_provider,
+                    params={},
+                    allowed_providers=allowed_providers,
+                    known_providers=known_providers,
+                    allowed_shell_commands=allowed_shell_commands,
+                    generating_effect_path=generating_effect_path,
+                    allow_tools_available=allow_tools_available,
+                )
+            )
         if etype == "tool":
             provider_name = _normalize_name(effect.get("provider"))
             params = effect.get("params")

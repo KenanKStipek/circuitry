@@ -1,0 +1,98 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/systemone",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "application/json"
+      ],
+      [
+        "accept-encoding",
+        "identity"
+      ],
+      [
+        "connection",
+        "close"
+      ],
+      [
+        "content-length",
+        "146"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\":\"jev-latest\",\"state\":\"Add a test for 90m.\",\"questions\":{\"condition\":{\"type\":\"noul\",\"instructions\":\"Does this review ask for a change?\"}}}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/systemone",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "application/json"
+      ],
+      [
+        "accept-encoding",
+        "identity"
+      ],
+      [
+        "connection",
+        "close"
+      ],
+      [
+        "content-length",
+        "145"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\":\"jev-latest\",\"state\":\"Rename the helper.\",\"questions\":{\"condition\":{\"type\":\"noul\",\"instructions\":\"Does this review ask for a change?\"}}}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/systemone",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "application/json"
+      ],
+      [
+        "accept-encoding",
+        "identity"
+      ],
+      [
+        "connection",
+        "close"
+      ],
+      [
+        "content-length",
+        "138"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\":\"jev-latest\",\"state\":\"Looks good.\",\"questions\":{\"condition\":{\"type\":\"noul\",\"instructions\":\"Does this review ask for a change?\"}}}"
+  }
+]

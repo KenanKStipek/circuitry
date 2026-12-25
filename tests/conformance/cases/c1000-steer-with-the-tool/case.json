@@ -1,0 +1,15 @@
+{
+  "spec_case": "issue #1000",
+  "description": "What the issue starts from: the same loop steered by a `systemone` step in the body and an expression over its answer. Compare `c1000-steer-with-decision`.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml",
+  "cli_args": [
+    "-e",
+    "issue=1h30m is refused"
+  ]
+}

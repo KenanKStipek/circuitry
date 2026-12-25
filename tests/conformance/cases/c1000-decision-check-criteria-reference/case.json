@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1000",
+  "description": "`criteria` is text, not a `{from: ...}`: refused by the check, not when the question is asked.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure"
+}

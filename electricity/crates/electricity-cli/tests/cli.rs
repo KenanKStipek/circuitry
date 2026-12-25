@@ -1088,6 +1088,61 @@ fn run_subcommand_allows_a_shell_document_inside_the_library_cache_path_with_all
     );
 }
 
+/// A `mode: decision` condition in a cached library document needs the
+/// consent the `systemone` tool needs (issue #1000): refused without it, and
+/// asked for by the same capabilities.
+#[test]
+fn run_subcommand_refuses_a_decision_condition_inside_the_library_cache_path_as_its_tool() {
+    let refusal = |tag: &str, effect: &str| {
+        let (mut cmd, home) = command(tag);
+        let cache_dir = home.path.join("cache");
+        let library_dir = cache_dir.join("circuitry").join("library").join("src");
+        fs::create_dir_all(&library_dir).unwrap();
+        let doc = library_dir.join("doc.yml");
+        fs::write(&doc, format!("effects:\n  - {effect}\n")).unwrap();
+        let config = home.config("{}");
+        cmd.env("XDG_CACHE_HOME", &cache_dir);
+        let output = cmd
+            .args([
+                "run",
+                doc.to_str().unwrap(),
+                "--config",
+                config.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{:?}", output.stderr);
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = payload["error"].as_str().unwrap();
+        error.replace(doc.to_str().unwrap(), "<doc>")
+    };
+    let tool = refusal(
+        "run-sub-cache-path-systemone",
+        "{type: tool, name: gate, provider: systemone, params: {model: m, state: x, \
+         questions: {q: {type: noul, instructions: 'Is it?'}}}}",
+    );
+    assert!(
+        tool.starts_with("'<doc>' needs capabilities nobody has consented to: "),
+        "{tool}"
+    );
+    let ask = "{mode: decision, model: m, question: 'Is it?', state: x}";
+    let step = "{type: yield, name: step, template: x}";
+    assert_eq!(
+        refusal(
+            "run-sub-cache-path-decision-if",
+            &format!("{{type: if, name: gate, if: {ask}, then: [{step}]}}"),
+        ),
+        tool
+    );
+    assert_eq!(
+        refusal(
+            "run-sub-cache-path-decision-while",
+            &format!("{{type: loop, name: gate, max_iterations: 1, while: {ask}, body: [{step}]}}"),
+        ),
+        tool
+    );
+}
+
 /// A path run *outside* the library cache directory is never gated,
 /// `--allow-capabilities` or not (every other test above already runs
 /// a `shell` document this way without it) -- `_capability_ceiling` is

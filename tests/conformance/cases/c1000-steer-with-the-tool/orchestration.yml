@@ -1,0 +1,19 @@
+name: c1000-steer-with-the-tool
+interface: {inputs: {issue: {type: string}}}
+effects:
+  - type: loop
+    name: fix
+    min_iterations: 1
+    max_iterations: 5
+    while: {mode: cel, expr: "state.prime.verdict.value.changes.noul >= 0.7"}
+    body:
+      - {type: prompt, name: patch, template: "Patch this. {{input.issue}} {{prime.fix.prev.review.value}}"}
+      - {type: prompt, name: review, template: "Ask for one change, or approve it. {{prime.patch.value}}"}
+      - type: tool
+        name: verdict
+        provider: systemone
+        params:
+          model: jev-latest
+          state: {from: prime.review.value}
+          questions:
+            changes: {type: noul, instructions: "Does this review ask for a change?"}

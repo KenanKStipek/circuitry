@@ -305,9 +305,52 @@ pub fn format_clock_time(ts: &str, zone: &dyn ClockZone) -> Option<String> {
     Some(zone.local(utc).format("%H:%M:%S").to_string())
 }
 
+/// A decision model's probability (issue #1000): three decimals at
+/// most, `0.93`, `1`.
+pub fn format_probability(probability: f64) -> String {
+    let text = format!("{probability:.3}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// What a decision model answered next to where it was cut, `0.93 ≥
+/// 0.7`, from a node's own `meta`; `None` when it gave no number.
+pub fn probability_against_threshold(meta: &serde_json::Value) -> Option<String> {
+    let number = |key| meta.get(key).and_then(serde_json::Value::as_f64);
+    let probability = number("probability")?;
+    let shown = format_probability(probability);
+    let Some(threshold) = number("threshold") else {
+        return Some(shown);
+    };
+    let cut = format_probability(threshold);
+    if probability >= threshold {
+        Some(format!("{shown} ≥ {cut}"))
+    } else if shown == cut {
+        // Rounded, it would read as if it had been enough.
+        Some(format!("{probability} < {cut}"))
+    } else {
+        Some(format!("{shown} < {cut}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_probability_reads_the_way_it_was_cut() {
+        let text = |probability: f64, threshold: f64| {
+            let meta = serde_json::json!({"probability": probability, "threshold": threshold});
+            probability_against_threshold(&meta).unwrap()
+        };
+        assert_eq!(text(0.93, 0.7), "0.93 ≥ 0.7");
+        assert_eq!(text(0.7, 0.7), "0.7 ≥ 0.7");
+        assert_eq!(text(0.6923, 0.7), "0.692 < 0.7");
+        assert_eq!(text(0.69999, 0.7), "0.69999 < 0.7");
+        assert_eq!(text(1.0, 0.5), "1 ≥ 0.5");
+        assert_eq!(text(0.0, 0.5), "0 < 0.5");
+        let none = serde_json::json!({"probability": null, "threshold": 0.7});
+        assert_eq!(probability_against_threshold(&none), None);
+    }
 
     #[test]
     fn a_usual_deviation_that_rounds_to_zero_has_a_plus() {
