@@ -183,23 +183,30 @@ fn source_cache_dirs(runtime: Option<&Value>, home: Option<&Path>) -> Vec<PathBu
             return None;
         }
         let root = get(source, "cache_dir").filter(|value| is_truthy(Some(value)))?;
+        let root = expand_user(&root.py_str(), home);
         let repo = text("repo")?;
         let name = text("name").or_else(|| {
             let (_, name) = repo.trim_matches('/').split_once('/')?;
             Some(name.to_string())
         })?;
-        Some(expand_user(&root.py_str(), home).join(safe_dir_name(&name)))
+        // Python and Rust don't agree on every letter outside ASCII. A name
+        // spelled the wrong way would make a downloaded document the user's
+        // own, so for such a source all of `cache_dir` is cache.
+        Some(match name.is_ascii() {
+            true => root.join(safe_dir_name(&name)),
+            false => root,
+        })
     };
     sources.unwrap_or(&[]).iter().filter_map(dir).collect()
 }
 
-/// `github_source.py::_safe_dir_name`.
+/// `github_source.py::_safe_dir_name`, for a name in ASCII.
 fn safe_dir_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| match c {
             '-' | '_' | '.' => c,
-            c if c.is_alphanumeric() => c,
+            c if c.is_ascii_alphanumeric() => c,
             _ => '_',
         })
         .collect();
@@ -322,18 +329,19 @@ mod tests {
         let named = file("own/my_hub/abc/doc.yml");
         let unnamed = file("own/repo/abc/doc.yml");
         let beside = file("own/notes/doc.yml");
+        let not_ascii = file("other/हिन_दी/abc/doc.yml");
+        let json_text = |path: &str| format!("{:?}", root.join(path).display().to_string());
         let runtime = electricity_json::loads(&format!(
             r#"{{"library": {{"sources": [
                 {{"type": "curation"}},
                 {{"type": " GitHub ", "repo": "owner/repo", "cache_dir": {own}}},
                 {{"type": "github", "repo": "owner/other", "name": "my hub", "cache_dir": {own}}},
                 {{"type": "github", "cache_dir": {own}}},
+                {{"type": "github", "repo": "owner/h", "name": "हिन्दी", "cache_dir": {other}}},
                 {{"type": "folder", "name": "notes", "path": {own}, "cache_dir": {own}}}
             ]}}}}"#,
-            own = Value::from(root.join("own").display().to_string())
-                .as_str()
-                .map(|path| format!("{path:?}"))
-                .unwrap()
+            own = json_text("own"),
+            other = json_text("other"),
         ))
         .unwrap();
         let env = HashMap::from([(
@@ -343,6 +351,7 @@ mod tests {
         let inside = |path: &Path| is_cache_path(path, &env, None, Some(&runtime));
         assert!(inside(&named));
         assert!(inside(&unnamed));
+        assert!(inside(&not_ascii));
         assert!(!inside(&beside), "no source keeps its files there");
         assert!(!is_cache_path(&named, &env, None, None));
         std::fs::remove_dir_all(&root).unwrap();
