@@ -292,7 +292,7 @@ pub(crate) fn resolve_curl_proxy(
     host: &str,
     port: Option<u16>,
 ) -> Result<Option<ProxyTarget>, TransportFailure> {
-    let env: Vec<(String, String)> = std::env::vars().collect();
+    let env = electricity_tools::http_client::environment();
     resolve_curl_proxy_from(scheme, host, port, &env)
 }
 
@@ -358,7 +358,7 @@ fn resolve_curl_proxy_url_text(
     host: &str,
     port: Option<u16>,
 ) -> Result<Option<String>, TransportFailure> {
-    let env: Vec<(String, String)> = std::env::vars().collect();
+    let env = electricity_tools::http_client::environment();
     electricity_tools::http_client::resolve_proxy_checked_with_port(scheme, host, port, &env)
         .map_err(TransportFailure::Validation)
 }

@@ -242,7 +242,7 @@ async fn golden_corpus_stdlib_tools() {
     // length of this block only, matching the generator's own
     // `mock.patch.dict(os.environ, ..., clear=True)`.
     assert!(!corpus.env_vars_cases.is_empty());
-    let saved: Vec<(String, String)> = std::env::vars().collect();
+    let saved: Vec<_> = std::env::vars_os().collect();
     for (name, _) in &saved {
         unsafe { std::env::remove_var(name) };
     }
@@ -260,7 +260,7 @@ async fn golden_corpus_stdlib_tools() {
     for case in corpus.env_vars_cases {
         run_case(&EnvVarsPlugin, case, "", &mut failures).await;
     }
-    for (name, _) in std::env::vars().collect::<Vec<_>>() {
+    for (name, _) in std::env::vars_os().collect::<Vec<_>>() {
         unsafe { std::env::remove_var(&name) };
     }
     for (name, value) in &saved {

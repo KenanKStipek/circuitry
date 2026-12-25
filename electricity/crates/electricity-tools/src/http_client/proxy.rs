@@ -9,11 +9,24 @@
 //! unsupported scheme, an invalid port) is refused outright, never
 //! silently treated as "no proxy" and sent direct.
 //!
-//! Pure functions over an explicit environment snapshot, never
-//! `std::env` directly, so a test (and the generator's own differential
+//! Pure functions over an explicit environment snapshot ([`environment`]
+//! is the real one), never `std::env` directly, so a test (and the generator's own differential
 //! corpus replay) can drive them with a synthetic environment instead of
 //! the process's real one -- every test that resolves a proxy sets or
 //! clears every `*_proxy`/`*_PROXY` variable explicitly.
+
+/// The process's own environment, to look for a proxy in. A variable that is
+/// no valid UTF-8 is in it too, with U+FFFD for what isn't: were a proxy like
+/// that left out, a request would go around it, where
+/// [`resolve_proxy_checked_with_port`] refuses it.
+pub fn environment() -> Vec<(String, String)> {
+    std::env::vars_os()
+        .map(|(name, value)| {
+            let text = |text: std::ffi::OsString| text.to_string_lossy().into_owned();
+            (text(name), text(value))
+        })
+        .collect()
+}
 
 fn env_first(env: &[(String, String)], names: &[&str]) -> Option<String> {
     for name in names {
@@ -145,7 +158,8 @@ pub fn resolve_proxy_checked(
 /// (unset, or `no_proxy` bypasses *host*); `Ok(Some(url))` with a
 /// `http://`-scheme URL (a value with no `scheme://` prefix defaults to
 /// that); `Err` with Circuitry's own refusal text when the value names
-/// an unsupported proxy scheme, or its port is strictly invalid.
+/// an unsupported proxy scheme, its port is strictly invalid, or it isn't
+/// valid text.
 /// *port* only ever matters for a `host:port` `no_proxy` entry (issue
 /// #778); `None` (the caller's own URL named no port of its own)
 /// still matches such an entry against *scheme*'s own default port,
@@ -160,6 +174,9 @@ pub fn resolve_proxy_checked_with_port(
     let Some(value) = proxy_value(scheme, host, port, env) else {
         return Ok(None);
     };
+    if value.contains(char::REPLACEMENT_CHARACTER) {
+        return Err("the proxy in the environment isn't valid UTF-8 text".to_string());
+    }
     let normalized = if value.contains("://") {
         value
     } else {
@@ -239,6 +256,26 @@ mod tests {
         assert_eq!(
             resolve_proxy_checked("http", "example.com", &e).unwrap(),
             Some("http://lower:2".to_string())
+        );
+    }
+
+    #[test]
+    fn a_proxy_that_is_no_valid_text_is_refused_and_not_passed_by() {
+        let odd = "http://caf\u{fffd}:80"; // as `environment` has it
+        let e = env(&[("http_proxy", odd)]);
+        assert_eq!(
+            resolve_proxy_checked("http", "example.com", &e).unwrap_err(),
+            "the proxy in the environment isn't valid UTF-8 text"
+        );
+        // It is no `https` request's, and the rest of `no_proxy` still counts.
+        assert_eq!(
+            resolve_proxy_checked("https", "example.com", &e).unwrap(),
+            None
+        );
+        let e = env(&[("http_proxy", odd), ("no_proxy", "caf\u{fffd},example.com")]);
+        assert_eq!(
+            resolve_proxy_checked("http", "example.com", &e).unwrap(),
+            None
         );
     }
 

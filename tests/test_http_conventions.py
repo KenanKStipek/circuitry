@@ -482,6 +482,15 @@ def test_check_proxy_url_never_leaks_a_password_containing_whitespace_or_a_contr
     assert password not in message
 
 
+@pytest.mark.parametrize(
+    "value", ["http://caf\udce9:80", "caf\udce9", "http://user:caf\udce9@proxy.example:80"]
+)
+def test_check_proxy_url_refuses_what_is_no_valid_text(value: str) -> None:
+    """As ``os.environ`` has a variable with a byte that isn't UTF-8 (#1006)."""
+    with pytest.raises(ValueError, match=r"^the proxy in the environment isn't valid UTF-8 text$"):
+        check_proxy_url(value)
+
+
 def test_check_proxy_url_never_leaks_a_schemeless_value_with_trailing_whitespace() -> None:
     """A schemeless proxy value has no ``://`` of its own for the old
     redactor to find -- normalizing before the control-character check

@@ -2057,8 +2057,7 @@ pub fn resolve_proxy_target(
     scheme: &str,
     netloc: &str,
 ) -> Result<Option<http_client::ProxyTarget>, String> {
-    let env: Vec<(String, String)> = std::env::vars().collect();
-    resolve_proxy_target_from(scheme, netloc, &env)
+    resolve_proxy_target_from(scheme, netloc, &http_client::environment())
 }
 
 /// [`resolve_proxy_target`], over an explicit environment snapshot --

@@ -1,0 +1,5 @@
+# `cargo clippy` reads this for the whole workspace.
+disallowed-methods = [
+    { path = "std::env::vars", reason = "it panics at any variable that isn't valid UTF-8, whatever it is for (#468, #1006): use `vars_os`" },
+    { path = "std::env::args", reason = "it panics at any argument that isn't valid UTF-8: use `args_os`" },
+]
