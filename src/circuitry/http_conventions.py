@@ -662,6 +662,9 @@ def check_proxy_url(value: str) -> str:
     :func:`redact_proxy_value` to find) is still named safely in every
     refusal this raises (issue #778).
     """
+    if any("\ud800" <= char <= "\udfff" for char in value):
+        # How `os.environ` has a byte that isn't UTF-8. Nothing can send it on.
+        raise ValueError("the proxy in the environment isn't valid UTF-8 text")
     normalized = _normalize_proxy_url(value)
     _check_no_control_or_whitespace(normalized, redact=redact_proxy_value)
     scheme = _urlsplit(normalized).scheme.lower()

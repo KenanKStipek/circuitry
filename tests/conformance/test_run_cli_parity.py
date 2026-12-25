@@ -3304,3 +3304,64 @@ def test_what_a_document_says_only_shows_on_a_terminal(
     text = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", shown.decode())
     assert "▸ R]52;c;aGk=c31m\r\n" in text
     assert not {"\x1b", "\x07", "\x9b", "\x7f", "\u202e"} & set(text)
+
+
+#: A byte that isn't UTF-8, as Python has it in `os.environ`.
+NO_TEXT = "caf\udce9"
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"type": "tool", "provider": "http", "params": {"url": "{url}/x"}},
+        {"type": "prompt", "template": "hello"},
+    ],
+    ids=["http", "prompt"],
+)
+@pytest.mark.parametrize(
+    ("variables", "arrives"),
+    [
+        ({"X_1006": NO_TEXT}, True),
+        ({"http_proxy": "http://127.0.0.1:9", "no_proxy": f"{NO_TEXT},127.0.0.1"}, True),
+        ({"http_proxy": f"http://{NO_TEXT}:80"}, False),
+        ({"all_proxy": f"http://user:{NO_TEXT}@127.0.0.1:9"}, False),
+    ],
+    ids=["unrelated", "no_proxy", "http_proxy", "all_proxy"],
+)
+def test_a_variable_that_is_no_valid_text_matters_only_where_it_is_the_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, electricity_binary: Path, engine: str,
+    step: dict[str, Any], variables: dict[str, str], arrives: bool,
+) -> None:
+    """Both steps look for a proxy in all of the environment (#1006). One that
+    can't be used fails the step: nothing goes around it."""
+    for name in ("http_proxy", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    home_dir, case_dir = tmp_path / "home", tmp_path / "case"
+    home_dir.mkdir()
+    answer = {"choices": [{"message": {"content": "hi"}}]}
+    answers = [
+        {"request": {"method": method, "path": path}, "response": {"status": 200, "body": json.dumps(answer)}}
+        for method, path in [("GET", "/x") if "provider" in step else ("POST", "/chat/completions")]
+    ]
+    (tmp_path / "answers.json").write_text(json.dumps(answers), encoding="utf-8")
+    with MockHttpServer(tmp_path / "answers.json") as server:
+        url = f"http://127.0.0.1:{server.port}"
+        text = json.dumps({"effects": [{"name": "k", "on_error": "continue", **step}]})
+        _write_case(case_dir, text.replace("{url}", url))
+        config = {"default_adapter": "lmstudio", "default_model": "m"}
+        config["runtime"] = {"adapters": {"lmstudio": {"base_url": url}}}
+        (case_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        result = _run(
+            engine, electricity_binary, case_dir, home_dir,
+            ["orchestration.yml", "--config", "config.json", "--out", "out.json"],
+        )  # fmt: skip
+        assert result.returncode == 0, result.stderr
+        error = json.loads((case_dir / "out.json").read_text(encoding="utf-8"))["prime"]["k"]["meta"]["error"]
+        assert len(server.requests) == arrives, error
+    if arrives:
+        assert error is None
+    else:
+        assert "the proxy in the environment isn't valid UTF-8 text" in error
