@@ -1435,7 +1435,7 @@ fn usual_dev_pct(
         used: header.tokens_sent + header.tokens_received,
         usual,
     });
-    (usual > 0).then(|| (used as f64 - usual as f64) / usual as f64 * 100.0)
+    (usual > 0).then_some((used as f64 - usual as f64) / usual as f64 * 100.0)
 }
 
 /// A step's usual tokens, unless all history has for it is what it
