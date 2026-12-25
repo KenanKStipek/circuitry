@@ -2004,7 +2004,8 @@ the child needs in the `use` effect's `allow_tools:` instead. A reflector's plan
 has no author template to compare against at all, and is always generated.
 A value is still generated, even in an otherwise-literal structure, at a
 security-sensitive field (`type`, `provider`, `allow_tools`,
-`allowed_commands`, `shell`, `inline`, `path`, `ref`, `orchestration`) that
+`allowed_commands`, `shell`, `inline`, `path`, `ref`, `orchestration`, and a
+condition's `mode` that renders to `decision`) that
 only matches the rendered document's value by coincidence rather than
 appearing in the unrendered text verbatim — a Mustache tag that renders to
 `shell` today can render to anything else tomorrow, and a nested

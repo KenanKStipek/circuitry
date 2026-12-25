@@ -680,7 +680,7 @@ shape (dict keys, list lengths, recursively) matches the rendered, parsed
 document exactly, every difference is a templated *value*, not generated
 structure — except at a security-sensitive key (`type`, `provider`,
 `allow_tools`, `allowed_commands`, `shell`, `inline`, `path`, `ref`,
-`orchestration`), where even a value that merely *renders to* what the
+`orchestration`, and a condition's `mode` that renders to `decision`), where even a value that merely *renders to* what the
 author could have written counts as generated: a Mustache tag that renders
 to `shell` today can render to anything else tomorrow, and a nested
 `inline:`/`path:`/`ref:`/`orchestration:` that renders to a different
