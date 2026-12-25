@@ -1398,7 +1398,7 @@ mod tests {
         let search = || {
             let mut passes: Vec<&String> = Vec::new();
             for step in &steps {
-                if !passes.iter().any(|pass| *pass == step) {
+                if !passes.contains(&step) {
                     passes.push(step);
                 }
             }
