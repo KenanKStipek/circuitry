@@ -1027,15 +1027,24 @@ fn display_path(path: &EffectPath) -> String {
         .join(".")
 }
 
-fn effective_path(op_path: &EffectPath, graft: Option<&EffectPath>) -> EffectPath {
+fn effective_path(op_path: &EffectPath, graft: Option<&Graft>) -> EffectPath {
     match graft {
         None => op_path.clone(),
-        Some(prefix) => {
-            let mut segs = prefix.0.clone();
-            segs.extend(op_path.0.iter().skip(1).cloned());
+        Some(graft) => {
+            let mut segs = graft.at.0.clone();
+            segs.extend(op_path.0.iter().skip(graft.compiled).cloned());
             EffectPath(segs)
         }
     }
+}
+
+/// Steps that run below another path than the one they were compiled
+/// below: a `use` child's, and a reflector's own.
+struct Graft {
+    /// The path they run below.
+    at: EffectPath,
+    /// How many segments the path they were compiled below has.
+    compiled: usize,
 }
 
 fn node_at<'t>(trie: &'t mut TrieNode, path: &EffectPath) -> &'t mut TrieNode {
@@ -1066,7 +1075,7 @@ fn mark_report(trie: &mut TrieNode, path: &EffectPath) {
     node_at(trie, path).report = true;
 }
 
-fn region_kind(region: &Region, graft: Option<&EffectPath>) -> PlanEntryKind {
+fn region_kind(region: &Region, graft: Option<&Graft>) -> PlanEntryKind {
     match region {
         Region::Block { .. } => PlanEntryKind::Dynamic { flow: Flow::Chain },
         Region::Parallel { .. } => PlanEntryKind::Dynamic { flow: Flow::Tree },
@@ -1143,7 +1152,7 @@ fn condition_info(cond: &electricity_bytecode::Condition) -> ConditionInfo {
 /// exactly its own `effective_path`, never recursing into a named
 /// container's own children — the same "first level only" rule
 /// `earlier`'s own entries already follow.
-fn collect_branch_paths(region: &Region, graft: Option<&EffectPath>) -> Vec<String> {
+fn collect_branch_paths(region: &Region, graft: Option<&Graft>) -> Vec<String> {
     match region {
         Region::Block { ops, .. } => collect_block_paths(ops, graft),
         Region::Parallel { branches, .. } => branches
@@ -1165,7 +1174,7 @@ fn collect_branch_paths(region: &Region, graft: Option<&EffectPath>) -> Vec<Stri
 /// `walk_block` can reuse it directly on a bare slice of ops (its own
 /// chain's *later* members, issue #635's `UnnamedIfDecision::later_
 /// siblings`) without having to wrap them back into a `Region` first.
-fn collect_block_paths(ops: &[Op], graft: Option<&EffectPath>) -> Vec<String> {
+fn collect_block_paths(ops: &[Op], graft: Option<&Graft>) -> Vec<String> {
     let mut out = Vec::new();
     for op in ops {
         if is_report(op) {
@@ -1221,7 +1230,7 @@ fn is_report(op: &Op) -> bool {
 /// `walk_transparent_branch`).
 fn record_op_entry(
     op: &Op,
-    graft: Option<&EffectPath>,
+    graft: Option<&Graft>,
     parent_flow: Option<Flow>,
     trie: &mut TrieNode,
     ctx: &mut WalkCtx,
@@ -1569,7 +1578,7 @@ pub(crate) fn format_http_call(method: Option<&str>, url: &str) -> Option<String
 
 fn walk_op(
     op: &Op,
-    graft: Option<&EffectPath>,
+    graft: Option<&Graft>,
     parent_flow: Option<Flow>,
     trie: &mut TrieNode,
     ctx: &mut WalkCtx,
@@ -1583,7 +1592,13 @@ fn walk_op(
                 }
             }
             LeafKind::Reflector(r) => {
-                walk_region(&r.inner, graft, trie, ctx);
+                // Compiled at `<reflector>.<step>`, while both engines run
+                // and report them at `<reflector>.inner.<step>` (issue #998).
+                let inner = Graft {
+                    at: path.push_name("inner"),
+                    compiled: op.path.0.len(),
+                };
+                walk_region(&r.inner, Some(&inner), trie, ctx);
             }
             _ => {}
         },
@@ -1597,12 +1612,7 @@ fn walk_op(
 /// always the tree one, regardless of what (if anything) wraps them;
 /// an `If`/`Loop`/`TryFinally` region has no flow of its own, only the
 /// `Block`/`Parallel` nested inside it does.
-fn walk_region(
-    region: &Region,
-    graft: Option<&EffectPath>,
-    trie: &mut TrieNode,
-    ctx: &mut WalkCtx,
-) {
+fn walk_region(region: &Region, graft: Option<&Graft>, trie: &mut TrieNode, ctx: &mut WalkCtx) {
     match region {
         Region::Block { ops, .. } => {
             let mut earlier: Vec<String> = Vec::new();
@@ -1677,7 +1687,7 @@ fn walk_region(
 /// instead" from "hasn't run yet" for an absent one.
 fn walk_block(
     ops: &[Op],
-    graft: Option<&EffectPath>,
+    graft: Option<&Graft>,
     earlier: &mut Vec<String>,
     trie: &mut TrieNode,
     ctx: &mut WalkCtx,
@@ -1767,7 +1777,7 @@ fn walk_block(
 /// bounded by that pass's own container node.
 fn walk_transparent_branch(
     region: &Region,
-    graft: Option<&EffectPath>,
+    graft: Option<&Graft>,
     earlier: &mut Vec<String>,
     trie: &mut TrieNode,
     ctx: &mut WalkCtx,
@@ -1856,7 +1866,11 @@ fn try_graft_use(child_rel: &str, use_path: &EffectPath, trie: &mut TrieNode, ct
             loader: ctx.loader,
         };
         if let NodeKind::Control(region) = &child_program.root.kind {
-            walk_region(region, Some(use_path), trie, &mut child_ctx);
+            let child = Graft {
+                at: use_path.clone(),
+                compiled: 1, // the child's own `prime`
+            };
+            walk_region(region, Some(&child), trie, &mut child_ctx);
         }
     }
     ctx.cycle_guard.pop();
@@ -2904,6 +2918,66 @@ mod tests {
             resolved_directory: dir.to_path_buf(),
             confinement_root: dir.to_path_buf(),
             digest: Some(String::new()),
+        }
+    }
+
+    /// Issue #998: the compiler has a reflector's steps at
+    /// `<reflector>.<step>`, both engines run them at
+    /// `<reflector>.inner.<step>`.
+    #[test]
+    fn a_reflectors_steps_are_planned_where_they_run() {
+        const REFLECTOR: &str = "\
+type: reflector
+name: plan
+effects:
+  - {type: prompt, name: think, template: x}
+  - {type: prompt, name: propose_steps, template: x}
+";
+        let at = |by: usize| REFLECTOR.replace('\n', &format!("\n{}", " ".repeat(by)));
+        let main = format!(
+            "\
+effects:
+  - {}
+  - type: loop
+    name: again
+    each: {{in: input.items, as: item}}
+    body:
+      - {}
+  - {{type: use, name: child, path: child.yml}}
+  - type: reflector
+    name: outer
+    effects:
+      - {}
+      - {{type: prompt, name: propose_steps, template: x}}
+",
+            at(4).trim_end(),
+            at(8).trim_end(),
+            at(8).trim_end(),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.yml");
+        std::fs::write(&path, main).unwrap();
+        std::fs::write(
+            dir.path().join("child.yml"),
+            format!("effects:\n  - {}\n", at(4).trim_end()),
+        )
+        .unwrap();
+        let program = compile(&path, None, &indexmap::IndexMap::new())
+            .unwrap_or_else(|e| panic!("doesn't compile: {e}"));
+        let plan = PlanTree::from_program(&program);
+        for (compiled, run) in [
+            ("prime.plan", "prime.plan.inner"),
+            ("prime.again.iter_1.plan", "prime.again.iter_1.plan.inner"),
+            ("prime.child.plan", "prime.child.plan.inner"),
+            ("prime.outer.plan", "prime.outer.inner.plan.inner"),
+        ] {
+            for step in ["think", "propose_steps"] {
+                let found = plan.match_path(&format!("{run}.{step}"));
+                let found = found.unwrap_or_else(|| panic!("{run}.{step} is not in the plan"));
+                assert_eq!(found.entries[0].name.as_deref(), Some(step));
+                let compiled = format!("{compiled}.{step}");
+                assert!(plan.match_path(&compiled).is_none(), "{compiled}");
+            }
         }
     }
 

@@ -5686,6 +5686,65 @@ mod tests {
         lines.iter().map(String::as_str).collect()
     }
 
+    #[test]
+    fn a_reflectors_planning_step_is_one_row() {
+        // Issue #998: while `think` ran at `plan.inner.think`, the plan's
+        // `plan.think` was taken for a step that had just started, and still
+        // was while the step the reflector wrote ran.
+        const REFLECTOR: &str = r#"
+effects:
+  - type: reflector
+    name: plan
+    effects:
+      - {type: prompt, name: think, template: x}
+      - {type: prompt, name: propose_steps, template: x}
+"#;
+        let running = json!({"created_at": "2026-01-01T00:00:01Z", "completed_at": null});
+        let done =
+            json!({"created_at": "2026-01-01T00:00:01Z", "completed_at": "2026-01-01T00:00:02Z"});
+        let live = |rows: &BTreeMap<String, RowStatus>| -> Vec<String> {
+            let is_live =
+                |s: &RowStatus| matches!(s.kind, StatusKind::Running | StatusKind::LikelyRunning);
+            let live = rows.iter().filter(|(_, s)| is_live(s));
+            live.map(|(p, _)| p.clone()).collect()
+        };
+
+        let mut lines = vec![
+            start(0, "prime"),
+            start(1, "prime.plan"),
+            start(2, "prime.plan.inner"),
+            start(3, "prime.plan.inner.think"),
+        ];
+        let state = json!({"prime": {"value": null, "meta": running,
+            "plan": {"value": null, "meta": {"iterations": []}, "inner": {"value": null, "meta": running}}}});
+        let rows = rows_of(REFLECTOR, &lines_of(&lines), &state);
+        let inner = ["prime.plan", "prime.plan.inner", "prime.plan.inner.think"];
+        assert_eq!(live(&rows), [&["prime"][..], &inner].concat());
+        let next = &rows["prime.plan.inner.propose_steps"];
+        assert_eq!(next.kind, StatusKind::Pending);
+
+        // Its plan is made: the step it wrote runs.
+        lines.extend([
+            end(3, "prime.plan.inner.think"),
+            start(4, "prime.plan.inner.propose_steps"),
+            end(4, "prime.plan.inner.propose_steps"),
+            end(2, "prime.plan.inner"),
+            start(5, "prime.plan.generated.iter_0"),
+            start(6, "prime.plan.generated.iter_0.write_it"),
+        ]);
+        let state = json!({"prime": {"value": null, "meta": running,
+            "plan": {"value": null, "meta": {"iterations": []},
+                "inner": {"value": true, "meta": done, "think": {"value": "x", "meta": done}, "propose_steps": {"value": "x", "meta": done}},
+                "generated": {"iter_0": {"value": null, "meta": running}}}}});
+        let rows = rows_of(REFLECTOR, &lines_of(&lines), &state);
+        let written = [
+            "prime.plan",
+            "prime.plan.generated.iter_0",
+            "prime.plan.generated.iter_0.write_it",
+        ];
+        assert_eq!(live(&rows), [&["prime"][..], &written].concat());
+    }
+
     /// `prime.gate`: two steps in `then`, a step and a group in `else`.
     const GATE: &str = r#"
 effects:
