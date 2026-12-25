@@ -6,6 +6,169 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-25
+
+A security release: a document from a library asks before it reads your files or your environment, or has anything sent to the web, and what you approved is what runs. A model's name can't have litellm send your key away unasked, and text in a prompt can't make Claude Code open a file. Upgrade if you run other people's documents, or use the `claude_code` or `pi` adapter.
+
+**When you upgrade**
+
+- Run `cof trust <document>` again for each library document that a script, a schedule, MCP or REST runs: it may ask once more, and there nobody can answer. Scripts can also name what it needs in `--allow-capabilities`, where `env` and `fs-read` are new. Your own documents run as before.
+- `web_fetch` and `webhook` no longer log in with your `~/.netrc`. Use the `http` tool with a header instead.
+- `cof run --last` and `electricity run --last` no longer repeat `--allow-capabilities`. Give it again, or run `cof trust` once.
+- A JSON Schema in a document can't point to another file or address any more. Put what it needs under `$defs`.
+
+**What's new**
+
+- `if` and `while` can ask a decision model, with `mode: decision`.
+
+### Added
+
+- **`if` and `while` can ask a decision model: `mode: decision`.** The model
+  answers a yes/no `question` about a `state` with a probability, and the
+  condition is true when that is at least `threshold` (default `0.5`). It asks
+  the server the `systemone` tool uses, with the same checks, needs no adapter,
+  and counts as using that tool for allowlists, consent and generated plans. The
+  number is on `meta.probability` and on the `decision` line of `--events`.
+  `threshold` beside `if:` stays deprecated. On cof and electricity. (#1000)
+
+### Changed
+
+- **After upgrading, run `cof trust <document>` again for each library document that
+  a script, a schedule, MCP or REST runs.** One that you approved before asks once
+  more when it uses other files or library documents, or does something that needs
+  consent now. Where nobody can answer, the run refuses and names that command. Or
+  name what it needs in `--allow-capabilities`, where `env` and `fs-read` are new.
+  Your own documents never ask for themselves. (#1004)
+- `cof trust` covers everything that a library document uses, other library
+  documents among them, and lists it. Each of those needed a yes of its own.
+  (#1004)
+- A library document looks for a `use: path:` in its own folder first. A file of
+  the same name in the folder you ran it from was taken instead. (#1004)
+- A library document that lets a `reflector` or an `inline:` child use a tool
+  (`allow_tools`) is asked about that tool up front, instead of failing when the
+  step runs, and `--allow-capabilities` holds for such a document even when its
+  own text needs nothing. `embed`, `rerank` and `vector_search` need `network`, as
+  they download a model, and a model from a local folder needs `python_eval`, as it
+  can bring Python along. (#1004)
+- `--last` no longer repeats `--allow-capabilities`, on cof and electricity: it
+  approves one run, and a library document can have changed since. Give it again,
+  or run `cof trust` once. (#1004)
+- A library that only your own document names (its `runtime.library.sources`) is
+  looked in before the run, so what it needs is asked for at the start and not
+  refused midway. (#1004)
+- The `azure-openai` adapter quotes a model's name in the address and takes no
+  `..` for one, and `replicate` takes no name but `owner/name`: a `../` or a `?` led
+  to another address on the same server. (#1004)
+- A library document can't ask for a `comfyui` image's `url`, as that is where your
+  ComfyUI is: use `image_output: base64`. An error of your model provider that such
+  a document gets leaves out the address; `--verbose` shows you all of it. (#1004)
+- `cof eject`, and `e` in the TUI, copy an entry of a library of yours to
+  `./<name>.yml`, under the name it shows. It went to its path in the library, which
+  could be `.github/workflows/`, for another program to run. (#1004)
+
+### Fixed
+
+- electricity took a literal `inline:` child for a generated document when a map
+  in it had a key that isn't text, such as an unquoted `true:` in a question's
+  `criteria`, and refused it what only its author may do. (#1000)
+- A failed `systemone` call could leave the first part of the API key in the
+  error text, the saved state and the events, when the server repeated the key
+  right where its reply is cut short. On cof and electricity. (#1000)
+- cof and its TUI show text that has something in brackets in it, such as
+  `[/tmp/out]`, as it is. `cof run` stopped with a traceback on an error like that,
+  the TUI closed, and with `--verbose` a tool's value like that failed its step.
+  (#1004)
+- `cof trust` takes a library document in JSON or TOON for one, as `cof run-library`
+  runs those too. It took it for a project config. (#1004)
+- `cof gen` keeps to `enabled_adapters`, `enabled_tools` and `enabled_plugins`. Its
+  retries, which are on by default, dropped them. (#1004)
+- In cof, some paths that had to stay in a folder could leave it by a link:
+  `comfyui`'s `image_dir` and `http`'s `save_to` by one that can't be followed, and
+  what `tar` and `zip` extract by one to a folder beside the `destination` whose name
+  begins with the same letters. (#1004)
+- **osi: the branch an `if` did not take no longer shows as running
+  (preview).** While a named `if` ran, the Flow and the Tape showed the first
+  step of its other branch as running too, and counted it in "2 Running". Now
+  only the branch it took does, from the moment it decides, and until then no
+  step of either branch. An `if` in an unnamed loop no longer shows the last
+  pass's branch while it decides again. (#993)
+- **A model-judged `while` no longer stops while its condition is still true.** Its prompt ended with a second question, "Should the loop continue?", and smaller models often answered that one with *no*. It now ends with what each answer does: *yes* runs the loop again, *no* ends it. A loop judged by a small model may run a pass more than before, up to `max_iterations`. `if` and `expect` are unchanged. cof and electricity (#994).
+- **osi: a `reflector`'s planning step shows once (preview).** While a
+  `reflector` ran, the Tape listed the planning step whose turn it was a second
+  time, without a time, and counted it in "3 Running" and in the effects still
+  to come. The Flow showed the `reflector` in place of the step that ran. (#998)
+
+### Security
+
+- **electricity treats a document from the library cache as somebody else's, as
+  cof does (preview).** Run by its path from the cache directory, such a document
+  counted as your own. Without anybody's consent it could run a program (from a
+  plan it wrote at run time, from its `runtime:` settings, or by padding a tool's
+  name with a control character), send a provider's API key to a server of its
+  choice, and read files outside its own folder. It is now limited and needs
+  consent for what it can do, in cof's words. (#1003)
+- **A document from a library asks before it reads your environment, your files,
+  or tells the web anything.** Such a document (`cof run-library`, a remote
+  library source, a `use: ref:` child) already needed your consent to run a
+  program, write a file or use a networked tool. It didn't to read an environment
+  variable or a file, or to have the model's provider open an address: an image's,
+  or one in a prompt's `params`. Together that could send an API key anywhere.
+  `env` and `fs-read` are capabilities now, and what a prompt has the provider do
+  on the web counts as `network`. Your own documents are not affected, apart from
+  the library documents they use. On cof and electricity. (#1004)
+- **What you approved is what runs.** A yes for a library document covers all that
+  it uses now: its prompt files, the files and library documents it names, and its
+  own profiles. When any of that changes, it asks again; a changed one ran under
+  the old yes before. What only a template names, or what changes during the run,
+  doesn't run in a document that you approved for something. A library document
+  can't use what you approved for another one, and an `orchestration:` that the
+  library resolves, or a `use: path:` into the library cache, asks as `use: ref:`
+  does. (#1004)
+- **A library document sees only its own.** The files it brings can't read a
+  `{file: ...}` outside the folder they came in, even with a config file somewhere
+  above it, or behind a link that can't be followed. In cof, a library that can hold
+  links, such as a clone or an unpacked archive, read any text file of yours that
+  way: by links that go in a circle, with Python before 3.13, and on macOS by a link
+  that can't be read, with 3.13 and later. (The REST trigger could leave its folder
+  like that, too.) A `ref:` leads to nothing outside your libraries: in cof, one with
+  a `../` or a whole path in it ran any YAML file on your disk. Its templates don't
+  see your settings, where your runs are saved or which files and folders you have, an
+  error that it reads leaves out where your model provider is, and a profile that came
+  with it doesn't say where a run is saved. (#1004)
+- **Five tools did more than they say.** `web_search` read a local file when its
+  `base_url` was one, and `rss` when a server's answer was that file's name.
+  `web_fetch` and `webhook` sent the login that your `~/.netrc` has for an address,
+  or for one that it leads on to: no tool uses that file any more, so where you
+  relied on it, use the `http` tool with a header. `vector_search` runs Python that
+  a store can hold (chromadb before 1.0), so it needs `python_eval` now. (#1004)
+- **A model's name doesn't send your API key away unasked.** With the `litellm`
+  adapter, a document could name a model that is an address, and some versions
+  of litellm sent your key there: a Hugging Face token up to 1.61, and AWS
+  credentials, a Bedrock API key among them, in every version we tried since
+  1.67. A name with an address where AWS has a region is an error now. A library
+  document whose model is a server's address needs consent for `network` and
+  `env`, for `cof doctor --generate` too. If you ran somebody else's document with
+  such a model, replace that key. (#1004)
+- **What a document says is only text for your terminal.** A `report`, an error,
+  the value that `--tail` prints or an entry in `cof list` could hold control
+  sequences that hide a line or, in some terminals, fill your clipboard. cof, its
+  TUI, electricity and osi's `--log` leave them out now, and what osi copies for
+  you is one line without any. (#1004)
+- **A prompt is only text for Claude Code.** With the `claude_code` adapter, a
+  file that a prompt mentioned as `@path` was attached to it, although every tool
+  is off, and a prompt that started with `/` could run one of your commands. Any
+  text that reaches a prompt could do that: an issue, a mail, a web page. Neither
+  happens now, on both engines, and the `pi` adapter tells a Claude Code behind it
+  the same. For the `agent` tool, which reads files by design, see its docs.
+  (#1004)
+- **On Windows, a library stays in its cache.** A file in its repository with a `\`
+  or a `:` in its name could be written anywhere you may write, as the library was
+  fetched. It is refused there now. (#1004)
+- **cof never fetches a schema.** A `$ref` to another address in a document's JSON
+  Schema made cof open it, a local file too. It is an error now, as it was on
+  electricity: put what the schema needs under `$defs`. The `xml` tool no longer
+  reads a file that an XML text names, which it did with lxml before 5.0. (#1004)
+
 ## [0.2.0] — 2026-12-23
 
 The first release with files to download: `cof` as a Python wheel, and previews of `osi` and `electricity` as single binaries.
@@ -2613,6 +2776,7 @@ First public release.
 - The PyPI distribution is published as `circuitry-cof` because the `circuitry` name was already taken. The Python import name remains `circuitry` (`from circuitry import run_orchestration`). Install with `pipx install circuitry-cof` once the first release is published, or via the install script for the time being.
 - Circuitry collects no telemetry. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/KenanKStipek/circuitry/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/KenanKStipek/circuitry/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.2.1
 [0.2.0]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.2.0
 [0.1.0]: https://github.com/KenanKStipek/circuitry/tree/f68fc85ef0bc645718d74eebab9d50d92109f120
