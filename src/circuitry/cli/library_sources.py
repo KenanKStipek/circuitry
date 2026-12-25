@@ -713,13 +713,19 @@ def library_root(path: Path, *, runtime: dict[str, Any] | None) -> Path:
 
     registry = LibraryRegistry.from_runtime(runtime)
     document = path.resolve()
-    if not registry.is_cache_path(document):
-        for source in registry.sources:
-            root = getattr(source, "root", None)
-            if isinstance(root, Path) and path_is_inside(document, root.resolve()):
-                project = default_project_root(document.parent)
-                return project if path_is_inside(root.resolve(), project) else root.resolve()
-    return (registry.cached_tree_root(document) or document.parent).resolve()
+    if registry.is_cache_path(document):
+        return (registry.cached_tree_root(document) or document.parent).resolve()
+    roots = [getattr(source, "root", None) for source in registry.sources]
+    around = [
+        root.resolve()
+        for root in roots
+        if root is not None and path_is_inside(document, root.resolve())
+    ]
+    if not around:
+        return document.parent
+    innermost = max(around, key=lambda root: len(root.parts))
+    project = default_project_root(document.parent)
+    return project if path_is_inside(innermost, project) else innermost
 
 
 def child_confinement_root(

@@ -27,7 +27,7 @@ from circuitry.cli.document_consent import (
     required_capabilities,
 )
 from circuitry.cli.orchestration_loader import load_orchestration_file
-from circuitry.cli.runtime_shim import RunRequest, run
+from circuitry.cli.runtime_shim import RunRequest, run, validate
 from circuitry.core.compiler import compile_orchestration
 from circuitry.core.prompt import PromptRuntime
 from circuitry.core.prompt_compose import document_content_digest
@@ -567,10 +567,15 @@ def test_a_cached_file_is_a_library_entry_whatever_names_it(cache: Path, tmp_pat
     assert _refused(_run(mine), "shell")
     _consent(outer, "shell")
     assert _run(mine).ok
-    secret = {"type": "tool", "name": "t", "provider": "json", "params": {"x": {"secret": "s"}}}
-    asks = _write(cache / "asks.yml", secret)
+    reads = {
+        "type": "prompt", "name": "p",
+        "template": {"file": {"from": "input.x"}, "within": str(tmp_path)},
+    }  # fmt: skip
+    asks = _write(cache / "asks.yml", reads)
     mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "kid", "path": str(asks)})
-    assert not _run(mine, config={"secrets": {"s": {"env": "HOME"}}}).ok
+    refusal = "a limited document's 'within' must stay inside it."
+    assert refusal in _run(mine).error
+    assert refusal in str(validate(mine, trust_document=True)["errors"])
 
 
 def test_an_entry_of_a_folder_brings_its_neighbours(cache: Path, tmp_path: Path) -> None:

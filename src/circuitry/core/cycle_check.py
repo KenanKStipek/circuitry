@@ -495,9 +495,8 @@ def check_use_path_children(
     to it, and shared with :func:`detect_cycles`'/:func:`iter_use_path_
     children`'s own reads of the same path in the same check.
 
-    The library registry (only ever needed for that legacy fallback) is
-    built lazily, on the first child that actually needs it -- building
-    it up front would make a document with a malformed
+    The library registry is built lazily, on the first child that actually
+    needs it -- building it up front would make a document with a malformed
     `runtime.library.sources` of its own fail this check even when
     nothing in it ever reaches the library (#345's own tolerance, which
     this walk must keep).
@@ -528,6 +527,12 @@ def check_use_path_children(
         if not registry_box:
             registry_box.append(build_registry(runtime))
         return registry_box[0]
+
+    def is_cached(path: Path) -> bool:
+        try:
+            return get_registry().is_cache_path(path)
+        except LibrarySourceError:
+            return False
 
     def report(tolerant: bool, label: str, message: str) -> None:
         rkey = (label, message)
@@ -605,6 +610,11 @@ def check_use_path_children(
             key = str(resolved)
             if key == root_identity:
                 continue
+            # A file in the library cache is a library entry, whatever string
+            # names it (`UseRuntime._is_library_child`): limited, like the
+            # rest of what it brings along.
+            if child_trusted and is_cached(resolved):
+                child_trusted = False
             # Keyed on (path, tolerant, validate), not the path alone: the
             # same child reached a second time through a stricter (or
             # looser) `use`, or with `validate:` set differently, is a
