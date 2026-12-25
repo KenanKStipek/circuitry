@@ -712,13 +712,13 @@ def resolve_filesystem_use_path(
     outright failure for `path:`, a library fallback for the deprecated
     `orchestration:` field).
     """
-    from .prompt_files import path_is_inside
+    from .prompt_files import leads_into
 
     # (`os.path.isfile`: a folder that the user can't enter has no files, where
     # `Path.is_file` would tell that it is there.)
     if came_in is not None and document_dir is not None:
         own = document_dir / value
-        if os.path.isfile(own) and path_is_inside(own.resolve(), came_in):
+        if os.path.isfile(own) and leads_into(own, came_in):
             return own
     candidates = [Path(value), *([document_dir / value] if document_dir is not None else [])]
     return next((candidate for candidate in candidates if os.path.isfile(candidate)), None)
@@ -964,10 +964,10 @@ class UseRuntime:
     def _is_its_own(self, file: Path) -> bool:
         """Whether *file* is in the folder that the enclosing library
         document came in."""
-        from .prompt_files import path_is_inside
+        from .prompt_files import leads_into
 
         came_in = self._came_in()
-        return came_in is not None and path_is_inside(file.resolve(), came_in)
+        return came_in is not None and leads_into(file, came_in)
 
     def _may_open(self, file: Path) -> bool:
         """Whether the enclosing document may open *file*."""

@@ -440,11 +440,11 @@ def _repeats_of(address: str) -> Iterator[tuple[str, str]]:
         yield host, "host"
     if path := re.split("[?#]", after[len(netloc) :], maxsplit=1)[0].rstrip("/"):
         yield path, "path"
-        yield urllib.parse.quote(path, safe="/"), "path"
+        yield urllib.parse.quote(path, safe="/", errors="surrogatepass"), "path"
     for part in re.split("[/?&=#@:.]", after):
         if len(part) >= _KEY_LENGTH and not re.fullmatch("[a-z]+", part):
             yield part, "part"
-            yield urllib.parse.quote(part, safe=""), "part"
+            yield urllib.parse.quote(part, safe="", errors="surrogatepass"), "part"
 
 
 def _ip_length(word: str) -> int:

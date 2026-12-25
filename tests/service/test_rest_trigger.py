@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from link_support import forbid_reading
 
 from circuitry.cli import config as config_module
 from circuitry.service import RestTriggerService
@@ -281,15 +282,19 @@ def test_rest_trigger_rejects_symlink_escape(tmp_path: Path) -> None:
     assert "orchestration root" in response.body["error"]
 
 
-def test_rest_trigger_rejects_an_escape_behind_links_in_a_circle(tmp_path: Path) -> None:
+def test_rest_trigger_rejects_an_escape_behind_links_that_cannot_be_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = tmp_path / "root"
     root.mkdir()
     outside = tmp_path / "outside.yml"
     _write_orchestration(outside)
     (root / "link.yml").symlink_to(outside)
     (root / "circle").symlink_to("circle")
+    (root / "closed.yml").symlink_to(outside)
+    forbid_reading(root / "closed.yml", monkeypatch)
     svc = RestTriggerService(allow_unauthenticated=True, orchestration_root=root)
-    for name in ("circle/../link.yml", "circle", str(root / "circle" / ".." / "link.yml")):
+    for name in ("circle/../link.yml", "circle", str(root / "circle" / ".." / "link.yml"), "closed.yml"):
         response = svc.handle_http_request(
             method="POST",
             path="/v1/triggers/run",

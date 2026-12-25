@@ -74,7 +74,7 @@ pub use complexity::{
 };
 pub use config::{
     CircuitryConfig, ConfigError, ConfigForRun, discover_project_config, global_config_path,
-    resolve_config, resolve_config_for_run, trust_store_path,
+    resolve_config, resolve_config_for_run, strerror, trust_store_path,
 };
 pub use effective_settings::{
     EffectiveSettings, effective_settings, effective_settings_with_profile,

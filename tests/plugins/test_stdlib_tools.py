@@ -440,6 +440,24 @@ def test_tar_extract_refuses_path_traversal(tmp_path: Path) -> None:
         )
 
 
+@pytest.mark.parametrize("sibling", ["extract-2", "elsewhere"])
+def test_an_archive_is_not_extracted_through_a_link_to_another_folder(tmp_path: Path, sibling: str) -> None:
+    """Nor to one whose name goes on where that of the destination ends."""
+    other, dest = tmp_path / sibling, tmp_path / "extract"
+    other.mkdir()
+    dest.mkdir()
+    (dest / "link").symlink_to(other)
+    with tarfile.open(tmp_path / "a.tar", "w") as tf:
+        tf.addfile(tarfile.TarInfo(name="link/x.txt"), io.BytesIO(b""))
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as zf:
+        zf.writestr("link/x.txt", "x")
+    for plugin, name in ((TarPlugin(), "a.tar"), (ZipPlugin(), "a.zip")):
+        params = {"mode": "extract", "archive": str(tmp_path / name), "destination": str(dest)}
+        with pytest.raises(ValueError, match="refusing escape"):
+            plugin.execute(params=params)
+    assert list(other.iterdir()) == []
+
+
 # ---------- zip ----------
 
 

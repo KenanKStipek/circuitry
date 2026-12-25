@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import http_conventions
+from ..core.prompt_files import NotFollowed, real_path
 from ..curl_support import curl_failure_message, probe_head, redact_host_url, run_curl
 from ..preflight import CheckResult
 from .base import LIMITED_WRITE_FIX, ToolResult
@@ -76,9 +77,10 @@ def _validate_image_dir(
 
     if allowed_base is None:
         allowed_base = Path.cwd()
-    allowed_base = allowed_base.resolve()
-
-    resolved = Path(image_dir).resolve()
+    try:
+        allowed_base, resolved = real_path(allowed_base), real_path(image_dir)
+    except NotFollowed as exc:
+        raise ValueError(f"image_dir {image_dir!r} can't be followed: {exc}") from exc
     # Ensure the resolved dir is equal to or a child of the allowed base.
     try:
         resolved.relative_to(allowed_base)

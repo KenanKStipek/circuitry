@@ -31,10 +31,11 @@ use crate::fs::{as_bool, get, value_error};
 use crate::http_client::{self, ConnectTarget, RawRequest, Scheme, SendError, TimeoutModel};
 use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_compiler::prompt_files::{followed, real_path};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, IntValue, Value};
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 const ENDPOINT_PATH: &str = "/v1/systemone";
@@ -857,13 +858,7 @@ fn read_state_file(
 
     // (All of them the same way: `canonicalize` would also give a name the
     // letter case that it has on disk, but only where it is there.)
-    let real_path = |path: &str| {
-        electricity_compiler::prompt_files::real_path(Path::new(path))
-            .unwrap_or_else(|_| Err(PathBuf::from(path)))
-    };
-    // (Nothing that is followed to its end is inside of one that isn't.)
-    let folder = |path: &str| real_path(path).unwrap_or_else(|so_far| so_far);
-    let within = folder(within_text);
+    let within = followed(Path::new(within_text));
     if limited {
         let Some(confine_to) = confine_to else {
             return Err(StateFailure::Error(value_error(
@@ -871,7 +866,7 @@ fn read_state_file(
                  params.state_file",
             )));
         };
-        if !within.starts_with(folder(confine_to)) {
+        if !within.starts_with(followed(Path::new(confine_to))) {
             return Err(StateFailure::Error(value_error(format!(
                 "systemone: params.within: {OUTSIDE_PROJECT}"
             ))));
@@ -879,21 +874,17 @@ fn read_state_file(
     }
     // Where it leads comes first: what is elsewhere gets one answer, whether it
     // is there or not, or a document could tell which files the user has.
-    let followed = real_path(path_text);
-    if !followed
-        .as_ref()
-        .unwrap_or_else(|so_far| so_far)
-        .starts_with(&within)
-    {
+    let found = real_path(Path::new(path_text));
+    let leads_to = found.as_ref().unwrap_or_else(|stopped| &stopped.so_far);
+    if !leads_to.starts_with(&within) {
         return Err(StateFailure::Error(value_error(format!(
             "systemone: params.state_file {} resolves outside params.within",
             Value::Str(path_text.to_string()).py_repr()
         ))));
     }
-    // One that wasn't followed to its end can still lead out: never opened.
-    let too_many_links = |_| std::io::Error::from_raw_os_error(libc::ELOOP);
-    let found = followed
-        .map_err(too_many_links)
+    // (One that wasn't followed to its end can still lead out.)
+    let found = found
+        .map_err(|stopped| stopped.why)
         .and_then(|resolved| Ok((resolved.metadata()?, resolved)));
     let (metadata, resolved) = match found {
         Ok(found) => found,

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..core.prompt_files import followed, leads_into
 from ..preflight import CheckResult
 from .base import ToolResult
 
@@ -29,8 +30,8 @@ def _safe_extract_member(member: tarfile.TarInfo, dest: Path) -> Path:
     name = member.name
     if name.startswith("/") or ".." in Path(name).parts:
         raise ValueError(f"tar: refusing unsafe member path {name!r}")
-    target = (dest / name).resolve()
-    if not str(target).startswith(str(dest.resolve())):
+    target = dest / name
+    if not leads_into(target, followed(dest)):
         raise ValueError(f"tar: refusing escape-via-symlink for {name!r}")
     return target
 

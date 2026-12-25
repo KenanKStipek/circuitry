@@ -81,7 +81,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import http_conventions
-from ..core.prompt_files import path_is_inside
+from ..core.prompt_files import followed, leads_into
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool, http_error_excerpt
 from .systemone import param_reference, within_param_errors
@@ -351,8 +351,8 @@ def _save_target(params: Mapping[str, Any]) -> _SaveTarget | None:
     lexical = base / raw
     if lexical.name in ("", ".", ".."):
         raise ValueError(f"HttpPlugin: params['save_to'] {raw!r} does not name a file.")
-    directory = lexical.parent.resolve()
-    if not path_is_inside(directory, base):
+    directory = followed(lexical.parent)
+    if not leads_into(directory, base):
         raise ValueError(
             f"HttpPlugin: params['save_to'] {raw!r} resolves outside {where} ({base})."
         )
@@ -451,8 +451,8 @@ def _make_directories(target: _SaveTarget) -> Path:
         current = current / part
         with contextlib.suppress(FileExistsError):
             current.mkdir()
-        current = current.resolve()
-        if not path_is_inside(current, target.base) or not current.is_dir():
+        current = followed(current)
+        if not leads_into(current, target.base) or not current.is_dir():
             raise RuntimeError(
                 f"HttpPlugin: {current} is not a directory inside {target.base}; nothing was saved."
             )

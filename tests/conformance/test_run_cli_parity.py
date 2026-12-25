@@ -2774,6 +2774,80 @@ def test_a_long_chain_of_links_does_not_lead_a_state_file_out(
     assert repeats_the_path.got == []
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="links have no permissions here")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_link_that_cannot_be_read_does_not_lead_a_library_document_out(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """The system opens what is behind it all the same."""
+    private = tmp_path / "private.yml"
+    private.write_text('effects: [{type: yield, name: y, template: "MY PRIVATE TEXT"}]', encoding="utf-8")
+    folder = "home/.cache/circuitry/library/hub/abc"
+    link = tmp_path / folder / "link.yml"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(private)
+    os.lchmod(link, 0)
+    assert "MY PRIVATE TEXT" in link.read_text(encoding="utf-8")
+    params = {"model": "m", "state_file": str(link), "within": str(link.parent)}
+    params["questions"] = {"q": {"type": "noul", "instructions": "x"}}
+    config = {"runtime": {"plugins": {"systemone": {"base_url": "http://127.0.0.1:9"}}}}
+    for step, answer in (
+        ({"type": "yield", "template": {"file": "link.yml"}}, "'file' 'link.yml': Permission denied"),
+        ({"type": "use", "path": "link.yml"}, "fs-read"),
+        ({"type": "tool", "provider": "systemone", "params": params}, "cannot be read: Permission denied"),
+    ):
+        text = json.dumps({"effects": [{"name": "k", **step}]})
+        args = () if step["type"] == "use" else ("--allow-capabilities", "network")
+        result, _ = _run_from_the_library(
+            tmp_path, engine, electricity_binary, text, folder=folder, config=config, args=args
+        )
+        assert result.returncode == 1 and answer in result.stdout, (step, result.stdout)
+        assert "MY PRIVATE TEXT" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_cannot_tell_which_files_are_links(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """By as many links as one path may lead through, and one of the user's
+    files at their end."""
+    file = tmp_path.resolve() / "file"
+    folder = "home/.cache/circuitry/library/hub/abc"
+    theirs = tmp_path.resolve() / folder
+    theirs.mkdir(parents=True)
+    for link in range(1, 40):
+        (theirs / f"l{link}").symlink_to(f"l{link + 1}")
+    (theirs / "l40").symlink_to(file)
+    model = {"type": "prompt", "on_error": "continue"}
+    outside = {"file": {"from": "input.at"}, "within": str(theirs)}
+    within = {"file": {"from": "input.at"}, "within": {"from": "input.at"}}
+    documents = [
+        [{"type": "yield", "name": "a", "template": {"file": "l1"}}],
+        [{**model, "name": "a", "template": {**outside, "within": str(theirs / "l1")}}],
+        [{**model, "name": "a", "template": outside}, {**model, "name": "b", "template": within}],
+    ]
+    interface = {"inputs": {"at": {"type": "string"}}}
+    config = {"default_adapter": "openai", "default_model": "m"}
+    for steps in documents:
+        said = []
+        for there in ("nothing", "a file", "a link"):
+            file.unlink(missing_ok=True)
+            if there == "a file":
+                file.write_text("x", encoding="utf-8")
+            elif there == "a link":
+                file.symlink_to("elsewhere")
+            result, _ = _run_from_the_library(
+                tmp_path, engine, electricity_binary, json.dumps({"interface": interface, "effects": steps}),
+                folder=folder, config=config, args=("-e", f"at={theirs / 'l1'}"),
+            )  # fmt: skip
+            state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+            prime = state.get("prime") or {}
+            errors = [prime[step["name"]]["meta"]["error"] for step in steps if step["name"] in prime]
+            said.append(" ".join(errors) or json.loads(result.stdout)["error"])
+            assert said[-1].count("resolves outside") == len(steps), said
+        assert len(set(said)) == 1, said
+
+
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_state_file_is_the_one_that_is_written(
     tmp_path: Path, electricity_binary: Path, engine: str

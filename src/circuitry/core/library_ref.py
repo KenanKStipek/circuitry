@@ -59,13 +59,9 @@ class ResolvedRef:
         gets at one of the user's files by this: a link to one that is in no
         library, nor in that folder. ``None`` for the user's own document,
         which may."""
-        from .prompt_files import path_is_inside
+        from .prompt_files import leads_into
 
-        return (
-            came_in is not None
-            and self.leads_out
-            and not path_is_inside(self.path.resolve(), came_in)
-        )
+        return came_in is not None and self.leads_out and not leads_into(self.path, came_in)
 
     def as_pin(self) -> dict[str, Any]:
         """The state-shaped record written to ``runtime.library_refs``."""

@@ -128,7 +128,7 @@ def follow_use(
     path."""
     from ..cli.library_sources import library_root
     from .library_ref import LibraryRefError, resolve_ref
-    from .prompt_files import path_is_inside
+    from .prompt_files import followed, leads_into
     from .use import resolve_filesystem_use_path
 
     on_disk = None
@@ -137,9 +137,10 @@ def follow_use(
     if on_disk is not None and (
         came_in is not None or registry is None or not registry.is_cache_path(on_disk)
     ):
-        path = on_disk.resolve()
-        outside = came_in is not None and not path_is_inside(path, came_in)
-        return Followed(path, on_disk.absolute(), came_in, is_entry=False, outside=outside)
+        outside = came_in is not None and not leads_into(on_disk, came_in)
+        return Followed(
+            followed(on_disk), on_disk.absolute(), came_in, is_entry=False, outside=outside
+        )
     if registry is None:
         return None
     named, outside = on_disk, False
@@ -152,7 +153,7 @@ def follow_use(
             return None
         named, outside = found.path, found.is_outside(came_in)
     return Followed(
-        named.resolve(),
+        followed(named),
         named.absolute(),
         library_root(named, runtime=runtime),
         is_entry=True,

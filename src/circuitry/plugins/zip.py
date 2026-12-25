@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..core.prompt_files import followed, leads_into
 from ..preflight import CheckResult
 from .base import ToolResult
 
@@ -25,8 +26,8 @@ from .base import ToolResult
 def _safe_member_path(name: str, dest: Path) -> Path:
     if name.startswith("/") or ".." in Path(name).parts:
         raise ValueError(f"zip: refusing unsafe member path {name!r}")
-    target = (dest / name).resolve()
-    if not str(target).startswith(str(dest.resolve())):
+    target = dest / name
+    if not leads_into(target, followed(dest)):
         raise ValueError(f"zip: refusing escape for {name!r}")
     return target
 

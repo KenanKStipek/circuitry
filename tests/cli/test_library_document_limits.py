@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 import yaml
+from link_support import forbid_reading
 
 from circuitry.adapters._retry import AdapterCallError
 from circuitry.adapters.base import GenerateOptions, GenerateResult
@@ -436,21 +437,38 @@ def test_what_a_library_calls_its_entries_tells_no_file(cache: Path, tmp_path: P
     assert not _run(mine, config=config).ok
 
 
-def test_links_in_a_circle_do_not_open_the_users_files(tmp_path: Path) -> None:
-    """In a library that is a clone, say, which can bring links along. Reading
-    it takes no capability, so nobody would be asked."""
-    private = tmp_path / "private.md"
-    private.write_text("MY PRIVATE TEXT", encoding="utf-8")
+@pytest.mark.parametrize(
+    ("way", "why"), [("circle/../", "Too many levels of symbolic links"), ("", "Permission denied")]
+)
+def test_links_that_cannot_be_followed_do_not_open_the_users_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, way: str, why: str
+) -> None:
+    """In a library that is a clone or came out of an archive, say, which can
+    bring links along. What it has itself takes no capability to read, so
+    nobody would be asked."""
+    private = _write(tmp_path / "private.yml", {"type": "yield", "name": "y", "template": "MY PRIVATE TEXT"})
     shelf = tmp_path / "shelf"
-    entry = _write(shelf / "entry.yml", {"type": "yield", "name": "y", "template": {"file": "circle/../link"}})
+    link = f"{way}link.yml"
+    entry = _write(shelf / "prompt.yml", {"type": "yield", "name": "y", "template": {"file": link}})
+    _write(shelf / "child.yml", {"type": "use", "name": "y", "path": link, "on_error": "continue"})
+    _write(shelf / "sibling.yml", {"type": "use", "name": "y", "ref": "mine:link", "on_error": "continue"})
     (shelf / "circle").symlink_to("circle")
-    (shelf / "link").symlink_to(private)
-    use = {"type": "use", "name": "u", "ref": "mine:entry", "on_error": "continue"}
-    result = _run(_write(tmp_path / "mine.yml", use), config=_shelf(shelf))
-    assert "MY PRIVATE TEXT" not in str(result.state)
-    error = result.state["prime"]["u"]["meta"]["error"]
-    assert "could not resolve 'file' 'circle/../link': too many levels of symbolic links" in error
+    (shelf / "link.yml").symlink_to(private)
+    if not way:
+        forbid_reading(shelf / "link.yml", monkeypatch)
+
+    def run_entry(name: str) -> Any:
+        mine = {"type": "use", "name": "u", "ref": f"mine:{name}", "on_error": "continue"}
+        result = _run(_write(tmp_path / "mine.yml", mine), config=_shelf(shelf))
+        assert "MY PRIVATE TEXT" not in str(result.state)
+        return result
+
+    error = run_entry("prompt").state["prime"]["u"]["meta"]["error"]
+    assert f"could not resolve 'file' '{link}': {why}" in error
     assert not validate(entry)["ok"]
+    # (There is no file behind a circle, for the system either.)
+    assert run_entry("child").ok if way else _refused(run_entry("child"), "fs-read")
+    assert _refused(run_entry("sibling"), "fs-read")
 
 
 @pytest.mark.parametrize("field", ["path", "orchestration", "ref"])

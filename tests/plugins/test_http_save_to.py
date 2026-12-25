@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 import yaml
 from http_server_support import PROXY_ENV_VARS, Route, ServerPair, serve_pair
+from link_support import forbid_reading
 
 from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.runtime_shim import RunRequest, run, validate
@@ -289,6 +290,24 @@ def test_a_path_outside_the_working_directory_or_through_a_symlink_is_refused_be
     assert list(outside.iterdir()) == []
     assert (work / "kept.png").read_bytes() == b"kept"
     assert not (tmp_path / "outside.png").exists()
+
+
+@pytest.mark.parametrize("way", ["circle/../link", "closed"])
+def test_links_that_cannot_be_followed_do_not_lead_out_of_the_working_directory(
+    tmp_path: Path, work: Path, servers: ServerPair, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    for name in ("link", "closed"):
+        (work / name).symlink_to(outside)
+    (work / "circle").symlink_to("circle")
+    forbid_reading(work / "closed", monkeypatch)
+    servers.routes["/image.png"] = Route(body=PNG)
+    doc = _doc(work, f'      url: "{servers.http}/image.png"\n      save_to: "{way}/escape.png"')
+
+    _refused(doc, servers, "resolves outside the working directory")
+
+    assert list(outside.iterdir()) == []
 
 
 def test_an_absolute_save_to_from_state_is_refused_before_the_request(

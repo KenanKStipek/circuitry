@@ -33,7 +33,6 @@ ToolResult shape:
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import http.client
 import ipaddress
@@ -47,13 +46,13 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from .. import http_conventions
 from ..core.prompt_files import (
     _WITHIN_INPUT_PATH,
-    TooManyLinks,
+    NotFollowed,
+    followed,
     path_is_inside,
     real_path,
 )
@@ -406,15 +405,7 @@ _OUTSIDE_PROJECT = (
 
 def _is_inside(path: str, root: str) -> bool:
     """Whether *path* is *root* or under it once symlinks are resolved."""
-    return path_is_inside(_followed(path), _followed(root))
-
-
-def _followed(path: str) -> Path:
-    """:func:`real_path`, or as far as that got: for comparing, not to open."""
-    try:
-        return real_path(path)
-    except TooManyLinks as exc:
-        return exc.so_far
+    return path_is_inside(followed(path), followed(root))
 
 
 def within_param_errors(within: Any) -> list[str]:
@@ -588,9 +579,8 @@ def _read_state_file(
         # (One that wasn't followed to its end can still lead out.)
         resolved = real_path(path_text)
         found = resolved.stat()
-    except TooManyLinks as exc:
-        why = os.strerror(errno.ELOOP)
-        raise ValueError(f"systemone: params.state_file {path_text!r} cannot be read: {why}") from exc
+    except NotFollowed as exc:
+        raise ValueError(f"systemone: params.state_file {path_text!r} cannot be read: {exc}") from exc
     except OSError as exc:
         raise ValueError(f"systemone: params.state_file {path_text!r} cannot be read: {exc.strerror}") from exc
     if not stat.S_ISREG(found.st_mode):

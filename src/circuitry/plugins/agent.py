@@ -117,7 +117,7 @@ from ..agent_cli import (
 )
 from ..agent_live import LiveTracker
 from ..core import schema_corners
-from ..core.prompt_files import is_dispatch_file
+from ..core.prompt_files import followed, is_dispatch_file, leads_into
 from ..line_split import split_json_lines
 from ..preflight import CheckResult
 from ._subprocess import _expand_and_validate, resolve_binary
@@ -776,8 +776,8 @@ def _project_instructions(cwd: Path) -> tuple[str, str] | None:
         path = root / "CLAUDE.md"
         if not path.exists():
             return None
-        target = path.resolve()
-        if not target.is_file() or not target.is_relative_to(root):
+        target = followed(path)
+        if not leads_into(target, root) or not target.is_file():
             return None
         text = target.read_text(encoding="utf-8", errors="replace")
     except OSError:

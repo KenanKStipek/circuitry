@@ -495,13 +495,13 @@
     "validate": {
       "ok": false,
       "errors": [
-        "prompts.voice: could not resolve 'file' 'loopA.md': too many levels of symbolic links"
+        "prompts.voice: could not resolve 'file' 'loopA.md': Too many levels of symbolic links"
       ],
       "warnings": []
     },
-    "run_error": "prompts.voice: could not resolve 'file' 'loopA.md': too many levels of symbolic links",
+    "run_error": "prompts.voice: could not resolve 'file' 'loopA.md': Too many levels of symbolic links",
     "definition": null,
-    "definition_error": "PromptFileError: prompts.voice: could not resolve 'file' 'loopA.md': too many levels of symbolic links",
+    "definition_error": "PromptFileError: prompts.voice: could not resolve 'file' 'loopA.md': Too many levels of symbolic links",
     "digest": "0bfe28e3c9d5cb36c24b29cb17e64c949a344a1eded71bbe124086cc38ce0e9d",
     "comparison": {
       "validate_errors": [

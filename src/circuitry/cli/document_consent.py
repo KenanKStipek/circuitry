@@ -177,9 +177,10 @@ def _approve(
     once; *nested* says that this is one of them."""
     from ..core.library_ref import build_registry
     from ..core.prompt_compose import relative_label
+    from ..core.prompt_files import followed
     from .library_sources import library_root
 
-    root = path.resolve()
+    root = followed(path)
     folder = root.parent
     came_in = library_root(path, runtime=runtime)
     registry = build_registry(runtime)
@@ -321,12 +322,13 @@ def file_digest(
     )
     from ..core.prompt_files import (
         PromptFileError,
+        followed,
         read_file_cached,
         resolve_prompt_file_path,
     )
 
     data = read_file_cached(path, file_cache)
-    folder = path.resolve().parent
+    folder = followed(path).parent
     leads_to: list[str | bytes] = []
     suffix = path.suffix.lower()
     if suffix not in (".yml", ".yaml"):

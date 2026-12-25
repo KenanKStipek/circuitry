@@ -516,10 +516,13 @@ class LibraryRegistry:
     def leads_out(self, path: Path) -> bool:
         """Whether what a source has at *path* is a link to a file that is in
         none of the libraries. (What a remote source fetched has no links.)"""
-        from ..core.prompt_files import path_is_inside
+        from ..core.prompt_files import NotFollowed, path_is_inside, real_path
         from .document_consent import is_bundled
 
-        file = path.resolve()
+        try:
+            file = real_path(path)
+        except NotFollowed:
+            return True
         roots = [getattr(source, "root", None) for source in self.sources]
         return not (
             any(root is not None and path_is_inside(file, Path(root).resolve()) for root in roots)
@@ -532,10 +535,10 @@ class LibraryRegistry:
         and may not read the user's files. A link to one of those isn't there,
         whether it leads anywhere or not: or the document could tell which
         files the user has, by the entry that it gets."""
-        from ..core.prompt_files import path_is_inside
+        from ..core.prompt_files import leads_into
 
         def hides(path: Path) -> bool:
-            return self.leads_out(path) and not path_is_inside(path.resolve(), came_in)
+            return self.leads_out(path) and not leads_into(path, came_in)
 
         return LibraryRegistry(
             [
@@ -749,10 +752,10 @@ def library_root(path: Path, *, runtime: dict[str, Any] | None) -> Path:
     the whole project around it when that is wider, which is as far as the
     entry's own ``{file: ...}`` may reach.
     """
-    from ..core.prompt_files import default_project_root, path_is_inside
+    from ..core.prompt_files import default_project_root, followed, path_is_inside
 
     registry = LibraryRegistry.from_runtime(runtime)
-    document = path.resolve()
+    document = followed(path)
     if registry.is_cache_path(document):
         return (registry.cached_tree_root(document) or document.parent).resolve()
     roots = [getattr(source, "root", None) for source in registry.sources]

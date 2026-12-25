@@ -22,6 +22,7 @@ from agent_cli_test_support import (
     wait_until_dead,
     write_fake_cli,
 )
+from link_support import forbid_reading
 
 from circuitry.agent_cli import AgentCliError, AgentCliTimeout
 from circuitry.core import cancellation
@@ -629,13 +630,16 @@ def test_claude_code_finds_the_root_claude_md_from_a_subdirectory(
     assert result.raw["project_instructions"] == str((workdir / "CLAUDE.md").resolve())
 
 
+@pytest.mark.parametrize("readable", [True, False])
 def test_claude_code_does_not_append_a_claude_md_linked_from_outside_the_repository(
-    tmp_path: Path, workdir: Path
+    tmp_path: Path, workdir: Path, monkeypatch: pytest.MonkeyPatch, readable: bool
 ) -> None:
     (workdir / ".git").mkdir()
     outside = tmp_path / "outside.md"
     outside.write_text("Secret.\n", encoding="utf-8")
     (workdir / "CLAUDE.md").symlink_to(outside)
+    if not readable:
+        forbid_reading(workdir.resolve() / "CLAUDE.md", monkeypatch)
     result = _run_claude(tmp_path, workdir)
     assert result.ok, result.stderr
     (call,) = _calls(tmp_path)

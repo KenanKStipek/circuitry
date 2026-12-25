@@ -693,7 +693,8 @@ built at render time can never reach this; it is read at compile time, from
 the document's own text) resolved against the directory of the document
 that names it, then — after symlinks are resolved (`prompt_files.real_path`),
 so a symlink inside the project pointing outside it is still caught, and one
-that goes in a circle is an error — checked against *that document's project*: the directory of the nearest
+that can't be followed is an error: it goes in a circle, or can't be read,
+though macOS opens what is behind one like that — checked against *that document's project*: the directory of the nearest
 `circuitry.config.json`/`config.json` at or above it, or its own directory
 when there is none. A library document (`use: ref:`, `cof run-library`)
 resolves the same way, against *its own* location rather than the parent
