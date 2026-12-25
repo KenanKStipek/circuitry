@@ -969,11 +969,16 @@ pub(crate) fn build_focused_step(
 
 /// What judged a named `if` answered: a chat model's raw reply, or a
 /// decision model's probability against the threshold (issue #1000).
-fn decision_answer(meta: &Value) -> Option<String> {
-    match meta.get("answer") {
+/// `None` while the node still holds an earlier time's answer: an `if`
+/// that runs again keeps its last one until it is answered.
+fn decision_answer(node: &NodeMeta) -> Option<String> {
+    if node.branch.as_deref() != node.meta.get("branch").and_then(Value::as_str) {
+        return None;
+    }
+    match node.meta.get("answer") {
         Some(Value::String(s)) => Some(s.clone()),
         Some(other) => Some(other.to_string()),
-        None => crate::format::probability_against_threshold(meta),
+        None => crate::format::probability_against_threshold(node.meta),
     }
 }
 
@@ -988,7 +993,7 @@ fn decision_detail_for(
 ) -> SelectedDecision {
     let node = flat.get(&row.path);
     let branch = node.and_then(|n| n.branch.clone());
-    let answer = node.and_then(|n| decision_answer(n.meta));
+    let answer = node.and_then(decision_answer);
     let condition = plan.match_path(&row.path).and_then(|m| {
         m.entries.iter().find_map(|e| match &e.kind {
             PlanEntryKind::If {
@@ -3428,7 +3433,7 @@ pub fn build_flow(
             if row.kind == RowKind::If {
                 let node = flat.get(&row.path);
                 let branch = node.and_then(|n| n.branch.clone());
-                let answer = node.and_then(|n| decision_answer(n.meta));
+                let answer = node.and_then(decision_answer);
                 let condition = plan.match_path(&row.path).and_then(|m| {
                     m.entries.iter().find_map(|e| match &e.kind {
                         PlanEntryKind::If {
@@ -3470,12 +3475,7 @@ pub fn build_flow(
                     };
                     let nothing_ran = branch.as_deref() == Some("none");
                     let condition = match &station.detail {
-                        crate::rail::Detail::Condition(c) if !c.is_empty() => {
-                            Some(crate::plan::ConditionInfo {
-                                mode: crate::plan::ConditionMode::Cel,
-                                text: c.clone(),
-                            })
-                        }
+                        crate::rail::Detail::Condition(c) => c.clone(),
                         _ => None,
                     };
                     let inferred_evidence = if nothing_ran {
@@ -5144,6 +5144,40 @@ mod tests {
         );
     }
 
+    /// Issue #1000: an `if` that runs again, in an unnamed loop or a
+    /// resumed run, has its last answer in its node until the next one.
+    #[test]
+    fn a_decisions_answer_is_shown_with_the_branch_it_chose() {
+        let shown = |answer: &Value, recorded: Option<&str>, branch: Option<&str>| {
+            let mut meta = answer.clone();
+            meta["branch"] = json!(recorded);
+            let mut flat = flat_from(json!({"prime": {"gate": {"value": null, "meta": meta}}}));
+            let mut gate = flat.remove("prime.gate").expect("the gate's node");
+            gate.branch = branch.map(str::to_string);
+            decision_answer(&gate)
+        };
+        for (answer, text) in [
+            (
+                json!({"probability": 0.93, "threshold": 0.7}),
+                "0.93 \u{2265} 0.7",
+            ),
+            (json!({"answer": "Yes."}), "Yes."),
+        ] {
+            assert_eq!(
+                shown(&answer, Some("then"), Some("then")).as_deref(),
+                Some(text)
+            );
+            // It is being asked again, or the state is behind the events.
+            assert_eq!(shown(&answer, Some("then"), None), None);
+            assert_eq!(shown(&answer, Some("then"), Some("else")), None);
+        }
+        // An answer nothing could be made of led to no branch.
+        assert_eq!(
+            shown(&json!({"answer": "maybe"}), None, None).as_deref(),
+            Some("maybe")
+        );
+    }
+
     /// Issue #739: the Flow's selected pass pane shows a prompt's
     /// own JSON reply as a summary, rather than dropping the
     /// `Produced` line entirely the way a plain `.as_str()` read
@@ -5203,7 +5237,7 @@ mod tests {
         );
     }
 
-    fn program_with_an_unnamed_if() -> electricity_bytecode::Program {
+    fn program_with_an_unnamed_if(condition: &str) -> electricity_bytecode::Program {
         static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp = std::env::temp_dir().join(format!(
@@ -5216,9 +5250,7 @@ mod tests {
             &path,
             r#"effects:
   - type: if
-    if:
-      mode: cel
-      expr: "true"
+    if: CONDITION
     then:
       - name: taken
         type: tool
@@ -5233,7 +5265,8 @@ mod tests {
         params:
           command: echo
           args: ["no"]
-"#,
+"#
+            .replace("CONDITION", condition),
         )
         .unwrap();
         let program = crate::plan::compile(&path, None, &indexmap::IndexMap::new())
@@ -5251,7 +5284,26 @@ mod tests {
     /// the rail rather than `rows`.
     #[test]
     fn build_flow_screen_selected_inferred_decision_reads_the_condition_and_branch() {
-        let plan = PlanTree::from_program(&program_with_an_unnamed_if());
+        use crate::plan::ConditionMode::{Cel, Decision, Model};
+        for (mode, condition, text) in [
+            (Cel, "{mode: cel, expr: 'true'}", "true"),
+            (
+                Model,
+                "{mode: model, template: 'Is it done?'}",
+                "Is it done?",
+            ),
+            (
+                Decision,
+                "{mode: decision, model: m, question: 'Is it done?', state: x}",
+                "Is it done?",
+            ),
+        ] {
+            inferred_decision_reads(mode, condition, text);
+        }
+    }
+
+    fn inferred_decision_reads(mode: crate::plan::ConditionMode, condition: &str, text: &str) {
+        let plan = PlanTree::from_program(&program_with_an_unnamed_if(condition));
         let state = json!({
             "prime": {
                 "value": null, "meta": {"created_at": "2026-10-08T11:00:00Z", "completed_at": null},
@@ -5318,8 +5370,8 @@ mod tests {
         assert_eq!(
             decision.condition,
             Some(crate::plan::ConditionInfo {
-                mode: crate::plan::ConditionMode::Cel,
-                text: "true".to_string()
+                mode,
+                text: text.to_string()
             })
         );
     }

@@ -125,10 +125,10 @@ pub enum Detail {
         unit: u64,
     },
     Command(String),
-    /// A named decision's own condition, already shortened
-    /// (`kind!=""`, §2.3's cramped station width, never the Tape's
-    /// own spaced-out `kind != ""`).
-    Condition(String),
+    /// A decision's own condition where the plan knows it, its text
+    /// already shortened (`kind!=""`, §2.3's cramped station width,
+    /// never the Tape's own spaced-out `kind != ""`).
+    Condition(Option<ConditionInfo>),
     /// A loop's own tokens so far.
     Tokens(u64),
     UsualTokens(Option<u64>),
@@ -294,7 +294,7 @@ fn command_text(path: &str, ctx: &Ctx<'_>) -> String {
     }
 }
 
-fn condition_text(path: &str, ctx: &Ctx<'_>) -> Option<String> {
+fn station_condition(path: &str, ctx: &Ctx<'_>) -> Option<ConditionInfo> {
     let entry = ctx.plan.match_path(path)?.entries.first()?;
     let PlanEntryKind::If {
         condition: Some(condition),
@@ -303,7 +303,14 @@ fn condition_text(path: &str, ctx: &Ctx<'_>) -> Option<String> {
     else {
         return None;
     };
-    Some(condense_condition(condition))
+    Some(condensed(condition))
+}
+
+fn condensed(condition: &ConditionInfo) -> ConditionInfo {
+    ConditionInfo {
+        mode: condition.mode,
+        text: condense_condition(condition),
+    }
 }
 
 /// The rail's own cramped condition text (DESIGN.md §2.3's ten-cell
@@ -609,7 +616,6 @@ fn rail_unit(ctx: &Ctx<'_>) -> u64 {
 
 fn decision_station(row: &Row, ctx: &Ctx<'_>) -> Station {
     let branch = ctx.flat.get(&row.path).and_then(|n| n.branch.clone());
-    let condition = condition_text(&row.path, ctx).unwrap_or_default();
     Station {
         path: row.path.clone(),
         selectable: true,
@@ -618,7 +624,7 @@ fn decision_station(row: &Row, ctx: &Ctx<'_>) -> Station {
         status: row.status.kind,
         name: row.label.clone(),
         headline: Headline::Branch(branch),
-        detail: Detail::Condition(condition),
+        detail: Detail::Condition(station_condition(&row.path, ctx)),
     }
 }
 
@@ -1051,11 +1057,6 @@ fn build_unnamed_decision(
             None => "if".to_string(),
         }
     };
-    let condition = decision
-        .condition
-        .as_ref()
-        .map(condense_condition)
-        .unwrap_or_default();
     let station = Station {
         path,
         selectable: true,
@@ -1064,7 +1065,7 @@ fn build_unnamed_decision(
         status,
         name,
         headline: Headline::Branch(headline_branch),
-        detail: Detail::Condition(condition),
+        detail: Detail::Condition(decision.condition.as_ref().map(condensed)),
     };
     let fork = Fork {
         // Issue #704 rule 3: the decision's own unique path (shared
