@@ -761,7 +761,8 @@ decide a generated `service` effect's `shell`, never a value `params_json`
 carried in. A generated document may use only the tool providers the
 document that generated it uses itself, statically (every `type: tool`
 effect anywhere in that document's own text, including inside a literal
-`use: inline:` child), plus whatever the generating `use`/`reflector`
+`use: inline:` child, and `systemone` for a `mode: decision` condition, which
+asks through that tool's plugin), plus whatever the generating `use`/`reflector`
 effect's own literal `allow_tools:` field adds — never a rendered value,
 `params_json`, or a state reference; `cof check` rejects any of those, and
 validates each name against the known tool-plugin providers. Because

@@ -16,6 +16,10 @@ and needs the key in the document's own params. `systemone` keeps the state out
 of saved state (with `state_file`), fails an effect whose answers do not match
 its questions, and reads the key from the environment only.
 
+To branch or loop on one yes/no question, no effect is needed: an
+[`if`](../orchestration-reference.md#if) or `while` asks it itself, with
+[`mode: decision`](#as-a-condition).
+
 This is a **tool plugin** (`provider: systemone`). It needs no extra install.
 
 ## Host settings
@@ -171,6 +175,40 @@ mechanism decides them: a document's trust is fixed when it compiles.
           revise: Something must change first.
           reject: The change should not land.
 ```
+
+## As a condition
+
+An `if`'s or a `while`'s `mode: decision` is one `noul` question of this tool,
+with the probability cut at a `threshold`:
+
+```yaml
+- type: loop
+  name: fix
+  min_iterations: 1
+  max_iterations: 5
+  while:
+    mode: decision
+    model: jev-latest
+    question: "Does this review ask for a change?"
+    state: {from: prime.review.value}
+    threshold: 0.7
+  body:
+    - {type: prompt, name: patch, template: "Patch this. {{input.issue}} {{prime.fix.prev.review.value}}"}
+    - {type: prompt, name: review, template: "Ask for one change, or approve it. {{prime.patch.value}}"}
+```
+
+`question` is the question's `instructions`, and `criteria` and `state` are the
+same as here, except that a condition's `criteria` are strings. The request,
+the host settings, the limits, the checks on the answer and the error texts
+are this page's. The question's id in the request is `condition`. A condition
+asks once: it has no `retries`, and a failed call goes to its `on_error`.
+
+What the node records is `meta.probability`, `meta.threshold`, `meta.model` and
+the tokens; the `decision` line of `--events` has the first two. The state is
+recorded nowhere. Such a condition counts as using the `systemone` tool: for a
+server's tool allowlist, for capability consent (`network`), and for what a
+generated document may use (`allow_tools: [systemone]`). See
+[If](../guidebook/06-if.md#calibrated-mode-decision) for when to use it.
 
 ## Output
 

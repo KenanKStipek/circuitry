@@ -476,13 +476,18 @@ Evaluates a condition against state and executes exactly one branch (`then` or `
 | `type` | `"if"` | yes | — | `"conditional"` also parses; see [Deprecated spellings](#deprecated-spellings) |
 | `name` | string | no | — | Optional; enables state recording of the decision |
 | `if` | object | yes | — | Condition definition |
-| `if.mode` | string | no | `model` | `model` or `cel` |
+| `if.mode` | string | no | `model` | `model`, `cel` or `decision` |
 | `if.template` | string | model only | — | LLM evaluates and returns boolean. The runtime wraps it and appends `Answer (yes/no):`, so phrase the ask as yes/no. Reply parsed leniently — `Yes.`, `yes, because …`, `**TRUE**`, `Y` parse as true, `No.`/`false!`/`N` as false (wrapping quotes/markdown/punctuation stripped first); an answer that still doesn't parse raises rather than defaulting to false, so `on_error` applies. Raw reply recorded on `meta.answer` (plus `meta.adapter`/`meta.model`/`meta.tokens_sent`/`meta.tokens_received`, and `meta.tokens_cached_in`/`meta.tokens_cache_write` when the reply carries them) |
 | `if.expr` | string | cel only | — | CEL expression; must use `state.prime.<name>.value` prefix |
 | `if.strict` | bool | no | `false` | cel only. When true, an unset `state.` path whose read decides the result raises instead of making the expression `False` |
+| `if.model` | string | decision only | — | The decision model to ask, by the name the server at `runtime.plugins.systemone` knows it by |
+| `if.question` | string | decision only | — | Mustache template: a yes/no question, or a statement to judge. Phrase it so that *yes* means `then` |
+| `if.state` | any | decision only | — | What the question is about: any JSON value, with `{from: <path>}` references and templates in it like a tool's `params` (`{{x}}` doesn't HTML-escape here, and there is no `{{> name}}`). Never recorded in saved state |
+| `if.threshold` | number | no | `0.5` | decision only. The condition is true when the probability of *yes* is at least this |
+| `if.criteria` | object | no | — | decision only. What a yes and a no mean, for a question whose boundary is subtle: `"true"` and `"false"`, each a Mustache template |
 | `then` | array | yes | — | Effects when condition is true |
 | `else` | array | no | `[]` | Effects when condition is false |
-| `threshold` | number | no | `0.5` | Deprecated, no effect: the built-in evaluator is a categorical yes/no with no confidence to cut. Still recorded on `meta.threshold`; `cof check` warns when set. |
+| `threshold` | number | no | `0.5` | Deprecated, no effect: the built-in evaluator is a categorical yes/no with no confidence to cut. Still recorded on `meta.threshold`; `cof check` warns when set. With `mode: decision` it is an error here: that mode's own `threshold` goes inside `if`. |
 | `on_error` | string | no | `fail` | `fail`, `continue`, `skip` |
 | `label` | string | no | — | Mustache template rendered when this decision starts, against the same context the condition itself evaluates against — see [Labelling an effect](#labelling-an-effect) |
 | `labels` | object | no | — | Arbitrary metadata annotations, recorded on `meta.labels` (named only — an unnamed `if` has no node to carry it) |
@@ -523,6 +528,28 @@ Evaluates a condition against state and executes exactly one branch (`then` or `
       template: "Rejected — rewrite: {{prime.draft.value}}"
 ```
 
+**Decision mode example:**
+```yaml
+- type: if
+  name: urgent
+  if:
+    mode: decision
+    model: jev-latest
+    question: "Does this message need an answer today?"
+    state: {from: input.message}
+    threshold: 0.7
+  then:
+    - type: prompt
+      name: result
+      template: "Write a one-line alert for the person on call: {{input.message}}"
+  else:
+    - type: prompt
+      name: result
+      template: "Draft a reply for tomorrow: {{input.message}}"
+```
+
+A decision model answers the question with the probability that the answer is yes. The call is one `noul` question of the [`systemone` tool](./plugins/systemone.md): the same request, host settings (`runtime.plugins.systemone`), limits and checks on the answer, with the run's own model timeout and no retry. It uses no adapter. The node records `meta.probability`, `meta.threshold`, `meta.model` (the name the server reports) and the tokens. A call that fails, and an answer that is no probability, raise, so `on_error` applies; `meta.probability` is then `null`. It counts as using the `systemone` tool for a server's tool allowlist, [capability consent](./threat-model.md) and what a generated document may use.
+
 > **Note:** Use the same `name` for inner effects in both `then` and `else` branches so that state paths are deterministic regardless of which branch executes.
 
 ---
@@ -553,10 +580,11 @@ Repeats a `body` of effects for each element of a collection (`each`) or while a
 | `each.as` | string | no | `item` | Variable name for current element in body templates *and* in `mode: cel` expressions inside this loop's own body — see [CEL Expressions](#cel-expressions) |
 | `each.truncate` | bool | no | `false` | `false`: a collection longer than `max_iterations` fails the loop at start (see [Loop termination](#loop-termination)). `true`: process only the first `max_iterations` elements and record `termination: max_iterations_reached` plus `unvisited` instead. |
 | `while` | object | one-of | — | Continuation condition; mutually exclusive with `each` |
-| `while.mode` | string | no | `model` | `model` or `cel` |
+| `while.mode` | string | no | `model` | `model`, `cel` or `decision` |
 | `while.template` | string | model only | — | LLM returns boolean for continuation decision. The runtime wraps it and appends `If the condition is true, answer yes: the loop runs again. If it is not true, answer no: the loop ends. Answer (yes/no):`, so phrase the ask as a yes/no question whose *yes* means another pass. Parsed the same lenient way as `if.template`; raw reply recorded on `meta.answer` (plus `meta.adapter`/`meta.model`, `meta.tokens_sent`/`meta.tokens_received` for the last check and `meta.tokens_sent_total`/`meta.tokens_received_total` summed across every check this loop made, each with its own `tokens_cached_in`/`tokens_cache_write` pair when a check's reply carries them) on each check |
 | `while.expr` | string | cel only | — | CEL expression against state |
 | `while.strict` | bool | no | `false` | cel only. When true, an unset `state.` path whose read decides the result raises instead of making the expression `False` |
+| `while.model`, `while.question`, `while.state`, `while.threshold`, `while.criteria` | | decision only | | As the same fields of [`if`](#if); *yes* means another pass. The node keeps the last check's `meta.probability` and tokens, and `meta.tokens_sent_total`/`meta.tokens_received_total` over every check |
 | `max_iterations` | integer | no | — (no cap) | Hard cap on iterations. Unset means the loop runs until its collection is exhausted (`each`) or its condition is false (`while`). For `each`, when set, the collection must not be longer than it unless `each.truncate: true` is set — see [Loop termination](#loop-termination). |
 | `min_iterations` | integer | no | `0` | Minimum iterations to run before the condition is checked at all. A forced pass does not evaluate the condition and discard the answer — it never evaluates it. `while` loops only; on an `each` loop it has no effect and `cof check` warns. |
 | `on_error` | string | no | `fail` | `fail`, `break`, `continue` |
@@ -1940,7 +1968,7 @@ to limits an author-written document isn't:
 2. **It gets a tool allowance.** It may use only the tool providers the
    document that generated it uses itself, statically — every `type: tool`
    effect anywhere in that document's own text, including inside a literal
-   `use: inline:` child — plus whatever the generating `use`/`reflector`
+   `use: inline:` child, and `systemone` for a `mode: decision` condition — plus whatever the generating `use`/`reflector`
    effect's own literal `allow_tools:` adds. `allow_tools` must be a literal
    list of plain strings naming known providers; a Mustache template, a
    `{from: ...}` reference, or an unknown name is a `cof check` error.
@@ -2966,7 +2994,7 @@ instant it starts, from whichever worker thread runs it:
 | `signal` | On `run_end` after an interruption: `SIGINT`, `SIGTERM` or `SIGHUP`. |
 | `level`, `message`, `data` | On `report` only: the [`report`](#report) effect's own rendered `level`/`message`/`data`. `data` is omitted when the report has none; when its compact JSON exceeds 16 KiB, `data_truncated` (that size, in bytes) replaces it instead — a named report still keeps the full value in the shadow state regardless. `report` never carries `id`: it never pairs with a `start`/`end`, since it fires neither — it is never counted as work. `path` is the report's own state path when it is named, otherwise the path of the container it runs in, the same fallback `dispatch`'s own `path` uses for an unnamed loop/dynamic. |
 | `ms`, `tokens_received_estimate`, `chars_received`, `tokens_sent`, `tokens_sent_estimate`, `first_token_ms` | On `progress` only: a streaming [`prompt`](#streaming-adapters-and-a-prompts-live-progress) effect's own throttled update, the same figures `meta.live` carries (minus its timestamps and version). `id` is the open `start` instance for `path`, `null` when there is none. `ms` is time since that `start`; `first_token_ms` is `ms` at the first `progress` line for the instance's *current attempt*, held fixed for that attempt and reset when the next attempt (a retry) delivers its own first delta. Emitted only on a publish a delta caused — never on the write that starts or clears `meta.live` — so a non-streaming adapter's event stream is unchanged. |
-| `kind`, `mode`, `branch`, `continue`, `iteration`, `values`, `unset`, `values_truncated`, `answer` | On `decision` only: one line right after an [`if`](#if)/[`loop`](#loop) `while` condition evaluates, and before the branch it selects (or the pass it gates) starts — named or not. `decision` never carries `id`: like `report`, it fires neither `start` nor `end`, so it is never counted as work. `path` is the condition's own state path when it is named, otherwise the path of the container it runs in, the same fallback `dispatch`/`report` use. `kind` is `if` or `while`; `mode` is `cel` or `model`, the condition's own `mode`. For an `if`, `branch` is `"then"`, `"else"`, or `null` when the condition raised under `on_error: fail`/`skip`. For a `while`, `continue` is the check's own boolean result (`false` when it raised), and `iteration` is the 0-based index of the pass it gates. For a `mode: cel` condition, `values` holds every `state.`-rooted path the expression read, in the order the expression reads them, that has a value, keyed by that path exactly as read (`state.prime.x.value`); `unset` (omitted when empty) lists, in the same order, every such path that had none. An expression that reads `state` as a whole (`size(state)`, say) records `values: {"state": <the whole state>}` instead. `values`' compact JSON over 16 KiB is replaced by `values_truncated` (that size, in bytes) instead, the same rule `report`'s own `data` follows; `unset` is kept either way. For a `mode: model` condition, `answer` is the model's raw reply — the same value a named node's own `meta.answer` records. `error` (the shared field above) is present when the condition raised, redacted and truncated the same way; a `while` on `error` always has `continue: false`, an `if` has `branch: null` under `on_error: fail`/`skip` and `branch: "else"` under `on_error: continue`. No line at all when the condition isn't evaluated — a `while` pass `min_iterations` forces, a `while` check `max_iterations` stops the loop before it ever runs, or a resumed run's one already-open pass. |
+| `kind`, `mode`, `branch`, `continue`, `iteration`, `values`, `unset`, `values_truncated`, `answer`, `probability`, `threshold` | On `decision` only: one line right after an [`if`](#if)/[`loop`](#loop) `while` condition evaluates, and before the branch it selects (or the pass it gates) starts — named or not. `decision` never carries `id`: like `report`, it fires neither `start` nor `end`, so it is never counted as work. `path` is the condition's own state path when it is named, otherwise the path of the container it runs in, the same fallback `dispatch`/`report` use. `kind` is `if` or `while`; `mode` is `cel`, `model` or `decision`, the condition's own `mode`. For an `if`, `branch` is `"then"`, `"else"`, or `null` when the condition raised under `on_error: fail`/`skip`. For a `while`, `continue` is the check's own boolean result (`false` when it raised), and `iteration` is the 0-based index of the pass it gates. For a `mode: cel` condition, `values` holds every `state.`-rooted path the expression read, in the order the expression reads them, that has a value, keyed by that path exactly as read (`state.prime.x.value`); `unset` (omitted when empty) lists, in the same order, every such path that had none. An expression that reads `state` as a whole (`size(state)`, say) records `values: {"state": <the whole state>}` instead. `values`' compact JSON over 16 KiB is replaced by `values_truncated` (that size, in bytes) instead, the same rule `report`'s own `data` follows; `unset` is kept either way. For a `mode: model` condition, `answer` is the model's raw reply — the same value a named node's own `meta.answer` records. For a `mode: decision` condition, `probability` is the decision model's own number (`null` when it gave no usable answer) and `threshold` is where it was cut. `error` (the shared field above) is present when the condition raised, redacted and truncated the same way; a `while` on `error` always has `continue: false`, an `if` has `branch: null` under `on_error: fail`/`skip` and `branch: "else"` under `on_error: continue`. No line at all when the condition isn't evaluated — a `while` pass `min_iterations` forces, a `while` check `max_iterations` stops the loop before it ever runs, or a resumed run's one already-open pass. |
 
 `run_start` is always the first line. `run_end` is always the last, written
 only after `--live-state`'s own final write — seeing it means that final
@@ -3063,7 +3091,7 @@ rerun their whole loop.
 
 An `if` whose node already finished without error is skipped whole. One
 that didn't finish evaluates its condition again (a `mode: model`
-condition asks the model again). If the condition selects the branch the
+or `mode: decision` condition asks the model again). If the condition selects the branch the
 saved node took (`meta.branch`), that branch continues at its first
 unfinished effect, by the same positional rule; if it selects the other
 branch, that branch runs from its start. An **unnamed** `if` has no node

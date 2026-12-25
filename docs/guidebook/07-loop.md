@@ -108,7 +108,30 @@ Each pass writes into its own isolated state and cannot see its siblings'; their
 
 The condition is evaluated *before* each pass, once the loop has run at least `min_iterations` passes; a pass `min_iterations` still forces runs without the condition being evaluated at all — not evaluated and overridden, never evaluated, so it costs no model call and reads no state. Once evaluated, the condition sees the pass that just finished under the same within-iteration names the body uses — `{{prime.revise.value}}` in the condition is the latest revision. `min_iterations` is the way to say "always revise at least once" regardless of what the condition would have answered — and `max_iterations` stops the loop whatever the model thinks. It has no default: without it, a `while` loop runs until its condition says stop, however many passes that takes. A loop stopped that way completes normally, but it is not recorded as converged: its termination reason is `max_iterations_reached`, and a `--verbose` run prints a warning line. A `while` loop is always sequential; `flow` does not apply.
 
-Model mode wraps the template the way `if` does, and ends by saying what each answer does — *"… If the condition is true, answer yes: the loop runs again. If it is not true, answer no: the loop ends. Answer (yes/no):"* — and parses the reply just as leniently (see [If](06-if.md)): `Yes.`/`yes, because …`/`**TRUE**` continue, `No.`/`false!` stop, and an answer that doesn't parse as either raises instead of silently stopping the loop. Each check's raw reply, adapter and model land on `meta.answer`/`meta.adapter`/`meta.model`. So phrase it as a question whose *yes* means "go around again". CEL mode is deterministic, and reads whatever the previous pass left in state:
+Model mode wraps the template the way `if` does, and ends by saying what each answer does — *"… If the condition is true, answer yes: the loop runs again. If it is not true, answer no: the loop ends. Answer (yes/no):"* — and parses the reply just as leniently (see [If](06-if.md)): `Yes.`/`yes, because …`/`**TRUE**` continue, `No.`/`false!` stop, and an answer that doesn't parse as either raises instead of silently stopping the loop. Each check's raw reply, adapter and model land on `meta.answer`/`meta.adapter`/`meta.model`. So phrase it as a question whose *yes* means "go around again".
+
+A [decision model](06-if.md#calibrated-mode-decision) can judge the pass instead, with `mode: decision`. It answers with a probability, and `threshold` sets how sure it has to be to go around again:
+
+```yaml
+- type: loop
+  name: polish_until_sure
+  while:
+    mode: decision
+    model: jev-latest
+    question: "Does this reply to an issue reporter still need changes before it is posted?"
+    state: {from: prime.redraft.value}
+    threshold: 0.7
+  min_iterations: 1
+  max_iterations: 5
+  body:
+    - type: prompt
+      name: redraft
+      template: "Revise this maintainer reply so it is accurate, polite and brief: {{prime.reply.value}}"
+```
+
+The last check's number is on `meta.probability`, and every check's own is on its `decision` line in [`--events`](../orchestration-reference.md#watching-a-run-cof-run---events).
+
+CEL mode is deterministic, and reads whatever the previous pass left in state:
 
 ```yaml
 - type: tool
@@ -226,7 +249,7 @@ A **named** loop records everything above: `iter_<N>` per pass, `last`, `collect
 prime.diagnoses.value.iterations               # passes completed
 prime.diagnoses.value.termination.reason       # why it stopped (below)
 prime.diagnoses.value.effects_by_iteration     # what each pass ran
-prime.diagnoses.meta.mode                      # "each", or the while condition's "model" / "cel"
+prime.diagnoses.meta.mode                      # "each", or the while condition's "model" / "cel" / "decision"
 prime.diagnoses.meta.max_iterations / min_iterations   # max_iterations only when set
 prime.diagnoses.meta.each_in_path / each_as    # each loops
 prime.diagnoses.iter_0.diagnose.value
