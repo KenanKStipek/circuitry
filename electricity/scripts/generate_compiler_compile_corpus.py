@@ -1952,6 +1952,11 @@ decision_doc(
     loop=True,
 )
 decision_doc("if_decision_empty_criteria", "{mode: decision, model: m, question: q, state: '', criteria: {}}")
+decision_doc(
+    "while_decision_empty_list_criteria",
+    "{mode: decision, model: m, question: q, state: x, criteria: []}",
+    loop=True,
+)
 decision_doc("if_decision_blank_model", "{mode: decision, model: ' ', question: q, state: x}")
 decision_doc("if_decision_null_state", "{mode: decision, model: m, question: q, state: null}")
 decision_doc(

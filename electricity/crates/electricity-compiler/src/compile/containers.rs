@@ -7,7 +7,7 @@ use crate::CompileError;
 use crate::compile::Ctx;
 use crate::compile::coerce::{first_truthy, get_bool_default, get_truthy, py_float, py_int};
 use crate::compile::names::validate_name;
-use crate::compile::params::{build_decision_state, param_reference};
+use crate::compile::params::build_decision_state;
 use crate::compile::secrets::check_no_secrets;
 use crate::compile::templates::{compile_effect_label, template_text};
 use crate::state_ns::{validate_cel_expr, validate_cel_syntax, validate_each_in_path};
@@ -719,7 +719,7 @@ fn compile_decision(
     let owner = if field == "if" { "Conditional" } else { "Loop" };
     let state = build_decision_state(state, owner, effect_path, &state_field, loop_names)?;
     let criteria = get("criteria")
-        .filter(|criteria| !criteria.is_none())
+        .filter(|criteria| crate::state_ns::is_truthy(criteria))
         .map(|criteria| compile_criteria(criteria, &where_, effect_path, field))
         .transpose()?;
     Ok(DecisionDef {
@@ -734,8 +734,8 @@ fn compile_decision(
 }
 
 /// A `mode: decision` condition's `criteria`: `true` and `false`, each a
-/// template. YAML reads an unquoted `true:` as a boolean; the request
-/// carries the text.
+/// template, never a `{from: ...}`. YAML reads an unquoted `true:` as a
+/// boolean; the request carries the text.
 fn compile_criteria(
     criteria: &Value,
     where_: &str,
@@ -748,15 +748,12 @@ fn compile_criteria(
              a string."
         ))
     };
-    // Circuitry's check takes a `{from: ...}` here for a value it cannot see
-    // yet, though nothing resolves one: the plugin refuses it when it asks.
-    let is_reference = param_reference(criteria).is_some();
     let mut texts: IndexMap<String, &str> = IndexMap::new();
     for (key, text) in criteria.as_dict().ok_or_else(malformed)? {
         let key = match key {
             Value::Bool(true) => "true",
             Value::Bool(false) => "false",
-            Value::Str(key) if is_reference || key == "true" || key == "false" => key,
+            Value::Str(key) if key == "true" || key == "false" => key,
             _ => return Err(malformed()),
         };
         let text = text.as_str().ok_or_else(malformed)?;

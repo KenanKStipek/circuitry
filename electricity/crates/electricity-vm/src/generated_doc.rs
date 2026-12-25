@@ -58,20 +58,25 @@ pub fn decomposition_safe_providers() -> BTreeSet<String> {
 /// never narrowed to e.g. only `params.allowed_commands`, since that is
 /// strictly the safer direction), must be byte-identical between the
 /// unrendered template and the rendered document for [`is_generated_inline`]
-/// to still call it the author's own.
-fn is_sensitive_shape_key(key: &str) -> bool {
-    matches!(
-        key,
-        "type"
-            | "provider"
-            | "allow_tools"
-            | "allowed_commands"
-            | "shell"
-            | "inline"
-            | "path"
-            | "ref"
-            | "orchestration"
-    )
+/// to still call it the author's own. So must a condition's `mode` that
+/// renders to `decision`, which asks through a tool and so picks one just
+/// as a `provider` does (#1000).
+fn is_sensitive(key: &str, rendered: &Value) -> bool {
+    let picks_the_decision_tool =
+        key == "mode" && normalize_name(Some(rendered)).as_deref() == Some("decision");
+    picks_the_decision_tool
+        || matches!(
+            key,
+            "type"
+                | "provider"
+                | "allow_tools"
+                | "allowed_commands"
+                | "shell"
+                | "inline"
+                | "path"
+                | "ref"
+                | "orchestration"
+        )
 }
 
 /// *value* as a lowercase, stripped provider/effect-type name, or `None`
@@ -663,8 +668,8 @@ pub fn resolved_shell_allowlist(
 /// unrendered template) and *b* (the rendered, final document) agree on
 /// structure at this node and below. A scalar is compatible with a
 /// scalar -- rendering a value in is exactly what "only values templated
-/// in" means -- unless *sensitive* says this position is one of the
-/// security-sensitive keys (#772 rule 6): there, a rendered value that
+/// in" means -- unless *sensitive* says this position is one
+/// [`is_sensitive`] names (#772 rule 6): there, a rendered value that
 /// merely happens to equal what the author could have written is still
 /// generated. A dict/list is compatible only with a dict/list of the
 /// same keys/length, recursively.
@@ -678,10 +683,10 @@ fn same_shape(a: &Value, b: &Value, sensitive: bool) -> bool {
                 return false;
             }
             return a_dict.iter().all(|(key, a_value)| {
-                let key_sensitive = key.as_str().is_some_and(is_sensitive_shape_key);
-                b_dict
-                    .get(key)
-                    .is_some_and(|b_value| same_shape(a_value, b_value, key_sensitive))
+                b_dict.get(key).is_some_and(|b_value| {
+                    let sensitive = key.as_str().is_some_and(|key| is_sensitive(key, b_value));
+                    same_shape(a_value, b_value, sensitive)
+                })
             });
         }
         (None, None) => {}
@@ -1188,6 +1193,37 @@ mod tests {
             "effects:\n  - type: tool\n    name: t\n    provider: shell\n    params:\n      command: touch\n      allowed_commands: [touch]\n",
         );
         assert!(is_generated_inline(raw, &rendered));
+    }
+
+    #[test]
+    fn a_templated_mode_is_generated_only_when_it_renders_to_decision() {
+        let condition = |mode: &str| {
+            format!(
+                "effects:\n  - {{type: if, name: gate, if: {{mode: {mode}, question: q}}, then: []}}\n"
+            )
+        };
+        let raw = condition("'{{input.how}}'");
+        for (mode, generated) in [
+            ("decision", true),
+            ("' Decision '", true),
+            ("model", false),
+            ("cel", false),
+        ] {
+            let rendered = parse(&condition(mode));
+            assert_eq!(is_generated_inline(&raw, &rendered), generated, "{mode}");
+        }
+        // Written out, it is the author's own.
+        let literal = condition("decision");
+        assert!(!is_generated_inline(&literal, &parse(&literal)));
+    }
+
+    #[test]
+    fn a_tools_templated_mode_param_is_not_generated() {
+        let raw =
+            "effects:\n  - {type: tool, name: t, provider: fs, params: {mode: '{{input.m}}'}}\n";
+        let rendered =
+            parse("effects:\n  - {type: tool, name: t, provider: fs, params: {mode: write}}\n");
+        assert!(!is_generated_inline(raw, &rendered));
     }
 
     #[test]
