@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import errno
 import os
+import sys
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from typing import Any, TypeVar
 
 from rich.console import Console
+from rich.segment import Segment
 from rich.theme import Theme
 
 THEME = Theme(
@@ -20,6 +22,34 @@ THEME = Theme(
         "title": "bold white",
     }
 )
+
+
+#: What a terminal acts on and doesn't show, but for a line break and a tab: the
+#: control characters, and those that make it write the text after them the
+#: other way round.
+_CONTROLS = {
+    code: None
+    for code in (*range(0x20), *range(0x7F, 0xA0), *range(0x202A, 0x202F), *range(0x2066, 0x206A))
+    if chr(code) not in "\n\t"
+}
+
+
+def without_controls(text: str) -> str:
+    """*text* so that a terminal can only show it. What a document says, a
+    model answers or a file is called could otherwise hide a line, move the
+    cursor or fill the clipboard."""
+    return text if text.isprintable() else text.translate(_CONTROLS)
+
+
+def print_text(text: str) -> None:
+    """Print *text* as it is, or, on a terminal, what that only shows of it."""
+    print(without_controls(text) if sys.stdout.isatty() else text)
+
+
+def _only_shows(each: Segment) -> Segment:
+    """*each* without controls, or a link: that is one, and none of ours is."""
+    style = each.style.update_link(None) if each.style and each.style.link else each.style
+    return Segment(without_controls(each.text), style)
 
 
 class ResilientConsole(Console):
@@ -51,6 +81,27 @@ class ResilientConsole(Console):
     one this best-effort fallback should turn into a silent, exit-0 loss of
     output (issue #357).
     """
+
+    #: Whether what is being printed is data for a program.
+    _prints_data = False
+
+    def print_json(self, *args: Any, **kwargs: Any) -> None:
+        self._prints_data = True
+        try:
+            super().print_json(*args, **kwargs)
+        finally:
+            self._prints_data = False
+
+    def _render_buffer(self, buffer: Iterable[Segment]) -> str:
+        """The text that is printed only shows (:func:`without_controls`),
+        through a pager too; what this console itself has to tell the terminal
+        is marked so. Data stays as it is, unless a terminal gets it."""
+        if self.is_terminal or not self._prints_data:
+            buffer = [
+                each if each.control else _only_shows(each)
+                for each in buffer
+            ]
+        return super()._render_buffer(buffer)
 
     def _check_buffer(self) -> None:
         if self.quiet:

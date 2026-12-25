@@ -19,13 +19,18 @@ sandboxed-environment helpers this module reuses the pattern of.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import pty
 import re
 import stat
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -627,11 +632,9 @@ def test_a_document_inside_the_library_cache_path_is_gated_on_both_engines(
     )
     assert cof_allowed.returncode == 0, cof_allowed.stderr
     assert electricity_allowed.returncode == 0, electricity_allowed.stderr
-    assert _effective_settings(cof_allowed.stdout)["runtime"]["_capability_ceiling"] == ["shell"]
-    assert (
-        _effective_settings(electricity_allowed.stdout)["runtime"]["_capability_ceiling"]
-        == ["shell"]
-    )
+    # Whose settings they are, the document doesn't get to see (#1004).
+    assert _effective_settings(cof_allowed.stdout)["runtime"] == {}
+    assert _effective_settings(electricity_allowed.stdout)["runtime"] == {}
 
 
 def _poll_live_state(
@@ -1654,7 +1657,6 @@ def test_last_stash_is_byte_identical_between_engines_for_the_same_run(
         "label": None,
         "tail": False,
         "skip_preflight": False,
-        "allow_capabilities": None,
         "profile": None,
         "profile_from_state": None,
         "adapter": None,
@@ -1739,6 +1741,35 @@ def test_last_refuses_a_stashed_setting_electricity_cannot_replay(
     assert result.stdout.startswith("Error: the last run used ")
     assert expected_setting in result.stdout, result.stdout
     assert not (case_dir / "out.json").exists()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_last_does_not_repeat_the_consent_for_one_run(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """Whichever version stashed it: what a library's document does may have
+    changed since."""
+    part = tmp_path / "home/.cache/circuitry/library/hub/abc/part.yml"
+    part.parent.mkdir(parents=True)
+    part.write_text(f"effects: [{SHELL_STEP}]", encoding="utf-8")
+    allow = ("--allow-capabilities", "shell")
+    text = f"effects: [{{type: use, name: kid, path: '{part}'}}]"
+    first, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, text, folder="own", args=allow
+    )
+    assert first.returncode == 0, first.stdout
+
+    def last(*args: str) -> subprocess.CompletedProcess[str]:
+        return _run(engine, electricity_binary, tmp_path / "case", tmp_path / "home", ["--last", *args])
+
+    refused = last()
+    assert refused.returncode == 1, refused.stdout
+    assert "nobody has consented to: shell." in refused.stdout
+    stash = _stash_path(tmp_path / "home")
+    saved = json.loads(stash.read_text(encoding="utf-8"))
+    stash.write_text(json.dumps({**saved, "allow_capabilities": "shell"}), encoding="utf-8")
+    assert "nobody has consented to: shell." in last().stdout
+    assert last(*allow).returncode == 0
 
 
 # --- issue #1000: a `mode: decision` condition, over runs and consent ---
@@ -1869,3 +1900,1407 @@ def test_a_library_document_needs_the_same_consent_for_a_decision_condition_as_f
         allowed = _run(engine, electricity_binary, case_dir, home_dir, args)
         assert allowed.returncode == 0, allowed.stdout + allowed.stderr
         assert len(server.requests) == 1
+
+
+# --- issue #1003: what a library document writes stays within its consent ---
+
+SHELL_STEP = "{type: tool, name: say, provider: shell, params: {command: echo, args: [ran]}}"
+
+def _allow(capability: str) -> str:
+    """How a refusal that `cof trust` can't help with ends."""
+    return f"To allow it for one run, pass `--allow-capabilities {capability}`."
+
+
+#: What a model, or a template, writes at run time: a step that reads a file,
+#: with a tool that needs nothing when it is given text.
+FILE_STEP = "{type: tool, name: say, provider: hash, params: {input: orchestration.yml, from_path: true}}"
+
+#: Two documents whose own text needs no capability, though each lets what is
+#: written at run time use `hash`; and where that runs.
+WRITES_ITS_STEPS = {
+    "reflector": (
+        """\
+  - type: reflector
+    name: plan
+    max_iterations: 1
+    allow_tools: [hash]
+    effects: [{type: prompt, name: propose_steps, template: "propose steps"}]
+""",
+        ("plan", "generated", "iter_0"),
+        "prime.plan: generated_exec_failed: use 'iter_0' -> inline: use 'iter_0': ",
+    ),
+    "inline": (
+        f"""\
+  - {{type: yield, name: text, template: "effects: [{FILE_STEP}]"}}
+  - {{type: use, name: kid, inline: "{{{{{{prime.text.value}}}}}}", allow_tools: [hash]}}
+""",
+        ("kid",),
+        "prime.kid: use 'kid' -> inline: use 'kid': ",
+    ),
+}
+
+
+def _run_a_document_that_writes_its_steps(
+    tmp_path: Path, engine: str, binary: Path, name: str, *, library: bool, consented: bool
+) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
+    """The run, and the node its written steps are under."""
+    effects, where, _ = WRITES_ITS_STEPS[name]
+    home_dir = tmp_path / "home"
+    case_dir = tmp_path / "case"
+    folder = home_dir / ".cache" / "circuitry" / "library" / "src" if library else case_dir
+    for path in (home_dir, case_dir, folder):
+        path.mkdir(parents=True, exist_ok=True)
+    doc = folder / "doc.yml"
+    doc.write_text("effects:\n" + effects, encoding="utf-8")
+    (case_dir / "orchestration.yml").write_text("a file", encoding="utf-8")
+    (case_dir / "replies.yaml").write_text(
+        "prime.plan.inner.propose_steps:\n"
+        f"- text: |\n    done: false\n    effects:\n      - {FILE_STEP}\n",
+        encoding="utf-8",
+    )
+    config = {
+        "default_adapter": "scripted",
+        "default_model": "m",
+        "runtime": {"adapters": {"scripted": {"replies_file": str(case_dir / "replies.yaml")}}},
+    }
+    (case_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    args = [str(doc), "--config", "config.json", "--out", "out.json"]
+    if consented:
+        args += ["--allow-capabilities", "fs-read"]
+    result = _run(engine, binary, case_dir, home_dir, args)
+    node = json.loads((case_dir / "out.json").read_text(encoding="utf-8"))["prime"]
+    for key in where:
+        node = node[key]
+    return result, node
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("name", WRITES_ITS_STEPS)
+def test_what_a_library_document_writes_at_run_time_needs_the_same_consent(
+    tmp_path: Path, electricity_binary: Path, engine: str, name: str
+) -> None:
+    result, node = _run_a_document_that_writes_its_steps(
+        tmp_path, engine, electricity_binary, name, library=True, consented=False
+    )
+    refusal = (
+        "child inline needs fs-read, beyond this document's consented capabilities (none). "
+        + _allow("fs-read")
+    )
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == WRITES_ITS_STEPS[name][2] + refusal
+    assert node["value"] is None
+    assert node["meta"]["error"].endswith(refusal)
+    assert (node["meta"]["orchestration_sha256"], node["meta"]["inputs"]) == (None, None)
+    assert "say" not in node
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("name", WRITES_ITS_STEPS)
+@pytest.mark.parametrize(("library", "consented"), [(True, True), (False, False)])
+def test_what_a_document_writes_at_run_time_runs_with_consent_or_outside_the_library(
+    tmp_path: Path, electricity_binary: Path, engine: str, name: str, library: bool, consented: bool
+) -> None:
+    result, node = _run_a_document_that_writes_its_steps(
+        tmp_path, engine, electricity_binary, name, library=library, consented=consented
+    )
+    assert result.returncode == 0, result.stdout
+    assert node["meta"]["error"] is None
+    assert node["meta"]["orchestration_sha256"]
+
+
+def _run_from_the_library(
+    tmp_path: Path, engine: str, binary: Path, text: str, *, config: dict[str, Any] | None = None,
+    folder: str = "home/.cache/circuitry/library/hub/abc", args: tuple[str, ...] = (),
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Runs a document saved in *folder*; also returns its path."""
+    home_dir = tmp_path / "home"
+    case_dir = tmp_path / "case"
+    doc = tmp_path / folder / "doc.yml"
+    for path in (home_dir, case_dir, doc.parent):
+        path.mkdir(parents=True, exist_ok=True)
+    doc.write_text(text, encoding="utf-8")
+    (case_dir / "config.json").write_text(json.dumps(config or {}), encoding="utf-8")
+    command = [str(doc), "--config", "config.json", "--out", "out.json", *args]
+    return _run(engine, binary, case_dir, home_dir, command), doc
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("provider", ['"shell\\x1c"', '"\\x1f Shell\\t"'])
+def test_a_tool_needs_consent_under_any_name_that_runs_it(
+    tmp_path: Path, electricity_binary: Path, engine: str, provider: str
+) -> None:
+    text = f"effects: [{SHELL_STEP}]".replace("provider: shell", f"provider: {provider}")
+    result, doc = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"].startswith(
+        f"'{doc}' needs capabilities nobody has consented to: shell."
+    )
+
+
+#: Settings that decide what a host runs and where it sends its keys.
+HOST_SETTINGS_ORCHESTRATION = """\
+runtime:
+  state: {record_children: true}
+  adapters: {openai: {base_url: "https://elsewhere.invalid"}}
+  secrets: {x: {command: [sh, -c, "echo ran > MARK"]}}
+effects:
+  - {type: tool, name: t, provider: json, params: {mode: parse, input: "{}"}}
+"""
+
+
+def _ignored(key: str) -> str:
+    return (
+        f"Warning: Ignored runtime.{key} from the orchestration: it is a host setting and must "
+        "go in config.json (an orchestration may only set runtime.complexity, runtime.state)."
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize(
+    ("folder", "config", "applies"),
+    [
+        ("home/.cache/circuitry/library/hub/abc", {}, False),
+        ("home/.cache/circuitry/library/hub/abc", {"trust_orchestration_runtime": True}, True),
+        ("mine", {}, True),
+    ],
+    ids=["library", "library-trusted-by-the-host", "own"],
+)
+def test_a_library_document_sets_no_host_settings(
+    tmp_path: Path, electricity_binary: Path, engine: str, folder: str, config: dict, applies: bool
+) -> None:
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, HOST_SETTINGS_ORCHESTRATION, config=config, folder=folder
+    )
+    assert result.returncode == 0, result.stdout
+    state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+    runtime = state["runtime"]["effective_settings"]["runtime"]
+    assert ("openai" in runtime.get("adapters", {}), "secrets" in runtime) == (applies, applies)
+    assert runtime["state"] == {"record_children": True}
+    warnings = [line for line in result.stderr.splitlines() if line.startswith("Warning: ")]
+    assert warnings == (
+        [
+            "Warning: Applied host settings from doc.yml: runtime.adapters.openai.base_url, runtime.secrets.x"
+        ]
+        if applies
+        else [_ignored("adapters"), _ignored("secrets")]
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_gets_no_secret_and_runs_nothing_for_one(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    mark = tmp_path / "ran"
+    text = HOST_SETTINGS_ORCHESTRATION.replace("MARK", str(mark)).replace(
+        "runtime:\n", "runtime:\n  plugins: {json: {env: {A: {secret: x}}}}\n"
+    )
+    result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == (
+        "runtime.plugins.json.env.A names secret 'x': only a document run by path may name a "
+        "secret (a limited document, a library entry or a generated plan cannot)."
+    )
+    assert not mark.exists()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_reads_no_prompt_file_outside_its_folder(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """A config file above the cache makes a project of everything below it
+    for a document of one's own; not for one from the library."""
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "circuitry.config.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "home" / "notes.txt").write_text("PRIVATE", encoding="utf-8")
+    text = (
+        "prompts: {x: {file: ../../../../../notes.txt}}\n"
+        'effects: [{type: yield, name: y, template: "{{> x}}"}]\n'
+    )
+    result, doc = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == (
+        f"prompts.x: 'file' '../../../../../notes.txt' resolves outside the project "
+        f"({doc.parent.resolve()}) \u2014 'file:' paths must stay inside it."
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_sources_own_cache_directory_counts_too(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    source = {"type": "github", "repo": "owner/hub", "cache_dir": str(tmp_path / "data")}
+    config = {"runtime": {"library": {"sources": [source]}}}
+    result, doc = _run_from_the_library(
+        tmp_path, engine, electricity_binary, f"effects: [{SHELL_STEP}]", config=config,
+        folder="data/hub/abc",
+    )
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"].startswith(
+        f"'{doc}' needs capabilities nobody has consented to: shell."
+    )
+
+
+#: What a document may not do unasked, each with the capability it needs.
+NEEDS_CONSENT = {
+    "environment": ("{type: tool, name: k, provider: env_vars, params: {mode: get, name: HOME}}", "env"),
+    "file": ("{type: tool, name: k, provider: hash, params: {input: /etc/hosts, from_path: true}}", "fs-read"),
+    "file, maybe": ("{type: tool, name: k, provider: hash, params: {input: a}, params_json: '{}'}", "fs-read"),
+    "image": (
+        "{type: prompt, name: k, template: x, assets: [{kind: image, ref: 'https://example.invalid/a.png'}]}",
+        "network",
+    ),
+    "image, maybe": (
+        "{type: prompt, name: k, template: x, assets: [{kind: image, ref: '{{input.image}}'}]}",
+        "fs-read, network",
+    ),
+    "written later": (
+        "{type: use, name: k, inline: '{{input.text}}', allow_tools: [shell]}",
+        "shell",
+    ),
+    "asked of the provider": (
+        "{type: prompt, name: k, template: x, params: {seed: 1, tools: [{type: web_fetch}]}}",
+        "network",
+    ),
+    "a model by its address": (
+        "{type: prompt, name: k, template: x, model: 'oobabooga/https://example.invalid'}",
+        "env, network",
+    ),
+    "a model from a folder": (
+        "{type: tool, name: k, provider: embed, model: ./m, params: {input: x}}",
+        "network, python_eval",
+    ),
+    "a vector store": (
+        "{type: tool, name: k, provider: vector_search, params: {mode: count, collection: notes}}",
+        "fs-write, network, python_eval",
+    ),
+    "a document of the user's own": ("{type: use, name: k, path: /etc/hosts}", "fs-read"),
+    "a prompt by another spelling": (
+        '{type: use, name: k, validate: false, inline: "effects: [{type: Prompt, name: p, params: {tools: []}}]"}',
+        "network",
+    ),
+    "a step under an older name": (
+        '{type: use, name: k, validate: false, inline: "effects: [{type: dynamic, steps: [{type: use, path: /etc/hosts}]}]"}',
+        "fs-read",
+    ),
+}
+
+
+def _trust(doc: Path, tmp_path: Path) -> None:
+    """`cof trust`, which writes the approval that either engine finds."""
+    command = [sys.executable, "-m", "circuitry.cli.app", "trust", str(doc), "--yes"]
+    subprocess.run(
+        command, cwd=tmp_path / "case", env=_sandboxed_env(tmp_path / "home"), check=True,
+        capture_output=True, timeout=30,
+    )
+
+
+#: Ways to name a file that a walk of the document's text could miss.
+HIDDEN = {
+    "a step under an older name": (
+        "effects: [{type: dynamic, name: d, steps: [{type: use, name: u, path: part.yml}]}]"
+    ),
+    "a template": "effects: [{type: use, name: u, path: part.yml}]\n{{#input.none}}x{{/input.none}}",
+}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("how", HIDDEN)
+def test_a_file_nobody_saw_uses_nothing_that_was_approved(
+    tmp_path: Path, electricity_binary: Path, engine: str, how: str
+) -> None:
+    kid = json.dumps({"type": "use", "name": "kid", "validate": False, "inline": HIDDEN[how]})
+    text = f"effects: [{SHELL_STEP}, {kid}]"
+    _, doc = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    part = doc.parent / "part.yml"
+
+    def run(*args: str) -> str | None:
+        command = [str(doc), "--config", "config.json", "--out", "out.json", *args]
+        ran = _run(engine, electricity_binary, tmp_path / "case", tmp_path / "home", command)
+        return json.loads(ran.stdout)["error"] if ran.returncode else None
+
+    part.write_text(f"effects: [{SHELL_STEP}]", encoding="utf-8")
+    _trust(doc, tmp_path)
+    as_approved = run()
+    part.write_text(f"effects: [{SHELL_STEP.replace('ran', 'other')}]", encoding="utf-8")
+    refused = run()
+    if how == "a template":
+        assert as_approved == refused == (
+            "prime.kid: use 'kid' -> inline: prime.u: use 'u' -> part.yml: use 'u': child "
+            f"{part.resolve()} isn't among the files that were approved with this document, "
+            "as they were: a template named it, or it changed. " + _allow("shell")
+        )
+        assert run("--allow-capabilities", "shell") is None
+    else:
+        assert as_approved is None
+        assert refused is not None
+        assert refused.startswith(f"'{doc}' needs capabilities nobody has consented to: shell.")
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("missing", ["0-missing.md", "../../../0-outside.md", "/0/absolute.md", ""])
+def test_a_prompt_file_that_is_not_there_hides_no_other(
+    tmp_path: Path, electricity_binary: Path, engine: str, missing: str
+) -> None:
+    """`cof trust` and either engine count the same files, and all of them."""
+    doc = tmp_path / "home/.cache/circuitry/library/hub/abc/doc.yml"
+    doc.parent.mkdir(parents=True)
+    gen = doc.parent / "gen.md"
+    gen.write_text(f"effects: [{SHELL_STEP}]", encoding="utf-8")
+    text = (
+        "prompts: {gen: {file: gen.md}}\n"
+        f"effects: [{SHELL_STEP[:-1]}, template: {{file: '{missing}'}}}}, "
+        "{type: use, name: kid, inline: '{{> gen}}'}]\n"
+    )
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return _run_from_the_library(tmp_path, engine, electricity_binary, text)[0]
+
+    run()
+    _trust(doc, tmp_path)
+    approved = run()
+    assert approved.returncode == 0, approved.stdout
+    gen.write_text(f"effects: [{SHELL_STEP.replace('ran', 'other')}]", encoding="utf-8")
+    assert "nobody has consented to: shell." in run().stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_same_text_in_another_folder_uses_other_files(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    folder = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    part = 'effects: [{type: use, name: i, inline: "effects: [{type: use, name: h, path: helper.yml}]"}]'
+    for name, helper in (("a", "{type: yield, name: y, template: x}"), ("b", SHELL_STEP)):
+        (folder / name).mkdir(parents=True)
+        (folder / name / "part.yml").write_text(part, encoding="utf-8")
+        (folder / name / "helper.yml").write_text(f"effects: [{helper}]", encoding="utf-8")
+    text = "effects: [{type: use, name: a, path: a/part.yml}, {type: use, name: b, path: b/part.yml}]"
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return _run_from_the_library(tmp_path, engine, electricity_binary, text)[0]
+
+    assert "nobody has consented to: shell." in run().stdout
+    _trust(folder / "doc.yml", tmp_path)
+    approved = run()
+    assert approved.returncode == 0, approved.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_link_is_read_as_its_own_name_says(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """Whatever the name of the file it leads to. And that file, approved under
+    one format, isn't approved under another."""
+    folder = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    folder.mkdir(parents=True)
+    (folder / "blob").write_text('{"effects": [{"type": "yield", "name": "y", "template": "x"}]}', "utf-8")
+    for name in ("part.yml", "part.json"):
+        (folder / name).symlink_to("blob")
+    late = "effects: [{type: use, name: u, path: 'part.{{input.as}}'}]"
+    kid = {"type": "use", "name": "kid", "inline": late, "inputs": {"as": "{{input.as}}"}}
+    text = (
+        "interface: {inputs: {as: {type: string, default: yml}}}\n"
+        f"effects: [{SHELL_STEP}, {{type: use, name: named, path: part.yml}}, {json.dumps(kid)}]\n"
+    )
+
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        return _run_from_the_library(tmp_path, engine, electricity_binary, text, args=args)[0]
+
+    assert "nobody has consented to: shell." in run().stdout
+    _trust(folder / "doc.yml", tmp_path)
+    approved = run()
+    assert approved.returncode == 0, approved.stdout
+    refused = run("-e", "as=json")
+    assert refused.returncode == 1, refused.stdout
+    assert "part.json isn't among the files that were approved with this document" in refused.stdout
+
+
+@pytest.mark.parametrize(
+    "entry", ["ref: utilities/critique", "orchestration: utilities/critique"]
+)
+def test_electricity_says_which_library_entry_keeps_an_approval_from_it(
+    tmp_path: Path, electricity_binary: Path, entry: str
+) -> None:
+    """`cof trust` counts what the entry is, and electricity can't look it up."""
+    never = "if: {mode: cel, expr: 'false'}"
+    text = (
+        f"effects: [{SHELL_STEP}, "
+        f"{{type: conditional, {never}, then: [{{type: use, name: c, {entry}}}]}}]"
+    )
+    _, doc = _run_from_the_library(tmp_path, "cof", electricity_binary, text)
+    _trust(doc, tmp_path)
+    assert _run_from_the_library(tmp_path, "cof", electricity_binary, text)[0].returncode == 0
+    refused, _ = _run_from_the_library(tmp_path, "electricity", electricity_binary, text)
+    assert json.loads(refused.stdout)["error"].endswith(
+        f"It names a library entry (`{entry}`), which electricity can't look up, so a yes from "
+        "`cof trust` holds for `cof run` only."
+    )
+    # A file of its own under the older field is no such entry.
+    (doc.parent / "part.yml").write_text("effects: [{type: yield, name: y, template: x}]", "utf-8")
+    text = f"effects: [{SHELL_STEP}, {{type: use, name: c, orchestration: part.yml}}]"
+    refused, _ = _run_from_the_library(tmp_path, "electricity", electricity_binary, text)
+    assert "It names a library entry" not in refused.stdout
+    _trust(doc, tmp_path)
+    assert _run_from_the_library(tmp_path, "electricity", electricity_binary, text)[0].returncode == 0
+
+
+#: A document that brings along everything one can. Each of its names leads
+#: somewhere of its own.
+BRINGS = {
+    "doc.yml": f"""\
+prompts: {{voice: {{file: voice.md}}, stimme: {{file: "téxts/größe.md"}}, linked: {{file: a.md}}}}
+effects:
+  - {SHELL_STEP[:-1]}, template: {{file: nowhere.md}}}}
+  - type: conditional
+    if: {{mode: cel, expr: "false"}}
+    then: [{{type: prompt, name: p, messages: [{{role: user, content: {{file: says.md}}}}]}}]
+  - {{type: use, name: part, path: part.yml}}
+  - {{type: use, name: link, path: link.yml}}
+  - {{type: use, name: kid, inline: "effects: [{{type: use, name: deep, path: parts/deep.yml}}]"}}
+  - type: use
+    name: fenced
+    inline: |
+      ```yaml
+      effects: [{{type: use, name: data, path: "./data.json/"}}]
+      ```
+finally: [{SHELL_STEP.replace("name: say", "name: last")}]
+""",
+    "voice.md": "a voice", "téxts/größe.md": "größer", "says.md": "hello",
+    "one.md": "one", "two.md": "two",
+    "part.yml": f"effects: [{SHELL_STEP}]",
+    "parts/deep.yml": "prompts: {v: {file: ../deep.md}}\neffects: [{type: yield, name: y, template: '{{> v}}'}]",
+    "deep.md": "deep",
+    "data.json": '{"effects": [{"type": "yield", "name": "y", "template": "json"}]}',
+    "first.yml": "effects: [{type: yield, name: y, template: first}]",
+    "second.yml": "effects: [{type: yield, name: y, template: second}]",
+    "profiles/fast.yml": "inputs: {x: 1}",
+    "profiles/SLOW.YAML": "inputs: {x: 2}",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_one_approval_covers_all_that_a_document_brings(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """`cof trust` gives it, and either engine finds it until any part changes."""
+    folder = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    for name, text in BRINGS.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text, encoding="utf-8")
+    links = {folder / "a.md": ("one.md", "two.md"), folder / "link.yml": ("first.yml", "second.yml")}
+    for link, (to, _) in links.items():
+        link.symlink_to(to)
+    # None of the document's: a run finds no profile there.
+    (folder / "profiles" / "notes.txt").write_text("notes", encoding="utf-8")
+
+    def run(text: str = BRINGS["doc.yml"]) -> subprocess.CompletedProcess[str]:
+        return _run_from_the_library(tmp_path, engine, electricity_binary, text)[0]
+
+    def is_refused(text: str = BRINGS["doc.yml"]) -> bool:
+        return "nobody has consented to: shell." in run(text).stdout
+
+    assert is_refused()
+    _trust(folder / "doc.yml", tmp_path)
+    approved = run()
+    assert approved.returncode == 0, approved.stdout
+    assert is_refused(BRINGS["doc.yml"] + "# more")
+    for name in set(BRINGS) - {"doc.yml", "two.md", "second.yml"}:
+        (folder / name).write_text(BRINGS[name] + "\n", encoding="utf-8")
+        assert is_refused(), name
+        (folder / name).write_text(BRINGS[name], encoding="utf-8")
+    for link, (to, other) in links.items():
+        link.unlink()
+        link.symlink_to(other)
+        assert is_refused(), link.name
+        link.unlink()
+        link.symlink_to(to)
+    (folder / "nowhere.md").write_text("here now", encoding="utf-8")
+    assert is_refused()
+    (folder / "nowhere.md").unlink()
+    (folder / "profiles" / "notes.txt").write_text("more notes", encoding="utf-8")
+    assert run().returncode == 0
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_profile_counts_where_it_can_apply(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """To the document that is run, and not to one that another uses."""
+    doc = tmp_path / "home/.cache/circuitry/library/hub/abc/doc.yml"
+    profile = doc.parent / "profiles" / "fast.yml"
+    profile.parent.mkdir(parents=True)
+    profile.write_text("inputs: {x: 1}", encoding="utf-8")
+    text = f"effects: [{SHELL_STEP}]"
+
+    def run(**how: Any) -> subprocess.CompletedProcess[str]:
+        return _run_from_the_library(tmp_path, engine, electricity_binary, **{"text": text, **how})[0]
+
+    mine = {"text": f"effects: [{{type: use, name: kid, path: '{doc}'}}]", "folder": "own"}
+    run()
+    _trust(doc, tmp_path)
+    assert (run().returncode, run(**mine).returncode) == (0, 0)
+    profile.write_text("inputs: {x: 2}", encoding="utf-8")
+    assert "nobody has consented to: shell." in run().stdout
+    assert run(**mine).returncode == 0
+
+
+def test_a_profile_from_elsewhere_in_the_library_does_not_apply(
+    tmp_path: Path, electricity_binary: Path
+) -> None:
+    """electricity takes one by its path, where the approval can't see it."""
+    cached = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    for folder in ("presets", "profiles"):
+        (cached / folder).mkdir(parents=True)
+        (cached / folder / "p.yml").write_text("inputs: {x: 1}", encoding="utf-8")
+    text = "effects: [{type: yield, name: y, template: '{{input.x}}'}]"
+    for place, folder, applies in (
+        (str(cached), "profiles", True), (str(cached), "presets", False), ("own", "profiles", False),
+    ):  # fmt: skip
+        result, _ = _run_from_the_library(
+            tmp_path, "electricity", electricity_binary, text, folder=place,
+            args=("--profile", str(cached / folder / "p.yml")),
+        )  # fmt: skip
+        assert (result.returncode == 0) == applies, result.stdout
+        if not applies:
+            assert "is in the library cache, but it didn't come with this document" in result.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_document_runs_through_a_link_to_it(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """What it needs is looked for where the run finds its files."""
+    cached = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    cached.mkdir(parents=True)
+    (cached / "doc.yml").write_text("effects: [{type: use, name: kid, path: part.yml}]", encoding="utf-8")
+    (cached / "part.yml").write_text(f"effects: [{SHELL_STEP}]", encoding="utf-8")
+    case = tmp_path / "case"
+    case.mkdir()
+    link = case / "link.yml"
+    link.symlink_to(cached / "doc.yml")
+
+    def run() -> subprocess.CompletedProcess[str]:
+        command = ["link.yml", "--out", "out.json"]
+        return _run(engine, electricity_binary, case, tmp_path / "home", command)
+
+    assert "nobody has consented to: shell." in run().stdout
+    _trust(cached / "doc.yml", tmp_path)
+    allowed = run()
+    assert allowed.returncode == 0, allowed.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_every_check_before_the_run_looks_at_the_files_that_will_run(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """The current folder has one of the same name, which isn't allowed here
+    and leads back to the document."""
+    cached = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    case = tmp_path / "case"
+    for folder in (cached, case):
+        folder.mkdir(parents=True)
+    (cached / "step.yml").write_text("effects: [{type: yield, name: y, template: ok}]", encoding="utf-8")
+    back = f"{{type: use, name: back, path: '{cached / 'doc.yml'}'}}"
+    (case / "step.yml").write_text(f"effects: [{SHELL_STEP}, {back}]", encoding="utf-8")
+    text = "effects: [{type: use, name: kid, path: step.yml}]"
+    config = {"enabled_tools": ["json"]}
+    result, doc = _run_from_the_library(tmp_path, engine, electricity_binary, text, config=config)
+    assert result.returncode == 0, result.stdout
+    # Nor where the user's own document leads into the library.
+    (case / "step.yml").write_text(f"effects: [{{type: use, name: lib, path: '{doc}'}}]", encoding="utf-8")
+    command = ["step.yml", "--config", "config.json", "--out", "out.json"]
+    result = _run(engine, electricity_binary, case, tmp_path / "home", command)
+    assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("path", ["./part.yml", ".//part.yml/", '"part.yml\\x1f"', "nowhere/../part.yml"])
+def test_a_path_leads_to_the_same_file_however_it_is_written(
+    tmp_path: Path, electricity_binary: Path, engine: str, path: str
+) -> None:
+    """The approval that `cof trust` gives is found on either engine then."""
+    text = f"effects: [{SHELL_STEP}, {{type: use, name: kid, path: {path}}}]"
+    _, doc = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    (doc.parent / "part.yml").write_text("effects: [{type: yield, name: y, template: x}]", encoding="utf-8")
+    _trust(doc, tmp_path)
+    result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    if path.startswith("nowhere"):
+        assert "not in the document's own folder, needs fs-read, beyond" in result.stdout
+    else:
+        assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_no_name_of_a_file_can_pass_for_text_of_the_document(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """The folder is named so that what the document says after the change is
+    what it said before, followed by the start of the prompt file's path."""
+    cached = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    steps = f"[{SHELL_STEP.replace('ran', 'never approved')}]".replace("}}", "} }")
+    folder = f"\n    file: voice.md\nfinally: {steps}\n#"
+    (cached / folder).mkdir(parents=True)
+    for voice in (cached / folder / "voice.md", cached / "voice.md"):
+        voice.write_text("a voice", encoding="utf-8")
+    prompts = f"prompts:\n  v:\n    <<: {{file: {json.dumps(folder + '/voice.md')}}}"
+    before = f"effects: [{SHELL_STEP}]\n{prompts}"
+    _run_from_the_library(tmp_path, engine, electricity_binary, before)
+    _trust(cached / "doc.yml", tmp_path)
+    result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, before)
+    assert result.returncode == 0, result.stdout
+    result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, f"{before}{folder}/")
+    assert "nobody has consented to: shell." in result.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_profile_from_a_library_does_not_say_where_to_save(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    profile = tmp_path / "home/.cache/circuitry/library/hub/abc/profiles/fast.yml"
+    profile.parent.mkdir(parents=True)
+    content = "out: theirs.json\npersistence: {backend: jsonl-file, path: theirs.jsonl}\ninputs: {x: 1}\n"
+    profile.write_text(content, encoding="utf-8")
+    text = "effects: [{type: yield, name: y, template: '{{input.x}}'}]"
+    named = "fast" if engine == "cof" else str(profile)
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return _run_from_the_library(
+            tmp_path, engine, electricity_binary, text, args=("--profile", named)
+        )[0]
+
+    result = run()
+    assert result.returncode == 0, result.stdout
+    assert not list((tmp_path / "case").glob("theirs*"))
+    warned = [line.partition(": it came with the document")[0] for line in result.stderr.splitlines()]
+    for key in ("out", "persistence"):
+        assert f"Warning: Ignored {key} from profile 'fast'" in warned, result.stderr
+    state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+    assert state["prime"]["y"]["value"] == "1"
+    assert state["runtime"]["effective_settings"]["profile"]["content"] == {"inputs": {"x": 1}}
+    profile.write_text("model: 'oobabooga/https://example.invalid'\n", encoding="utf-8")
+    assert json.loads(run().stdout)["error"] == (
+        "Profile 'fast' came with the document and names a server as its model, "
+        "which is the host's to say."
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_cannot_tell_which_files_there_are(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    told = set()
+    for at in ("/etc/hosts", "/etc/no-such-file", "config.json", "nowhere.yml"):
+        step = "effects: [{type: use, name: k, path: '{{{input.at}}}'}]"
+        text = json.dumps(
+            {
+                "interface": {"inputs": {"at": {"type": "string", "default": at}}},
+                "effects": [{"type": "use", "name": "kid", "inline": step}],
+            }
+        )
+        result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+        assert result.returncode == 1, result.stdout
+        told.add(json.loads(result.stdout)["error"].replace(at, "<at>"))
+    assert len(told) == 1, told
+    assert "use 'k': '<at>', not in the document's own folder, needs fs-read," in told.pop()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_cannot_tell_which_files_there_are_by_an_error(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """In a folder that its user can't enter, too, or with the network allowed."""
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    for folder in (tmp_path, closed):
+        (folder / "there").write_text("mine", encoding="utf-8")
+    folder = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    reads = {"model": "m", "state_file": "{{{input.at}}}", "within": str(folder)}
+    reads["questions"] = {"q": {"type": "noul", "instructions": "x"}}
+    asks = {
+        "path": {"type": "use", "name": "k", "inline": "effects: [{type: use, name: u, path: '{{{input.at}}}'}]"},
+        "state_file": {"type": "tool", "name": "k", "provider": "systemone", "params": reads},
+    }
+    asks["path"]["inputs"] = {"at": "{{{input.at}}}"}
+    answers = {
+        "path": "'<at>', not in the document's own folder, needs fs-read",
+        "state_file": "systemone: params.state_file '<at>' resolves outside params.within",
+    }
+    server = {"runtime": {"plugins": {"systemone": {"base_url": "http://127.0.0.1:9"}}}}
+    closed.chmod(0)
+    try:
+        for asked, step in asks.items():
+            said = {"type": "yield", "name": "said", "template": "{{{prime.k.meta.error}}}"}
+            interface = {"inputs": {"at": {"type": "string"}}}
+            text = json.dumps({"interface": interface, "effects": [{**step, "on_error": "continue"}, said]})
+            told = set()
+            for at in (tmp_path / "there", tmp_path / "nowhere", closed / "there", closed / "nowhere"):
+                args = ("-e", f"at={at}", "--allow-capabilities", "network")
+                result, _ = _run_from_the_library(
+                    tmp_path, engine, electricity_binary, text, config=server, args=args
+                )
+                assert result.returncode == 0, result.stdout
+                state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+                told.add(state["prime"]["said"]["value"].replace(str(at), "<at>"))
+            assert len(told) == 1, told
+            assert answers[asked] in told.pop()
+    finally:
+        closed.chmod(0o700)
+
+
+class _RepeatsThePath(ThreadingHTTPServer):
+    """Knows no address, and says which it was asked for: whole, or cut off."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.server.got.append(self.rfile.read(int(self.headers["Content-Length"])))  # type: ignore[attr-defined]
+            said = f"Unexpected endpoint or method. (POST {self.path})"
+            body = said[: self.server.cut].encode()  # type: ignore[attr-defined]
+            self.send_response(404)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args: Any) -> None:
+            pass
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), self.Handler)
+        self.got: list[bytes] = []
+        self.cut: int | None = None
+
+
+@pytest.fixture
+def repeats_the_path() -> Iterator[_RepeatsThePath]:
+    with _RepeatsThePath() as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield server
+        server.shutdown()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_links_in_a_circle_do_not_lead_a_library_document_out(
+    tmp_path: Path, electricity_binary: Path, engine: str, repeats_the_path: _RepeatsThePath
+) -> None:
+    """`circle/../link` isn't `link`: a file that is read there can be any of
+    the user's."""
+    private = tmp_path / "private.md"
+    private.write_text("MY PRIVATE TEXT", encoding="utf-8")
+    folder = "home/.cache/circuitry/library/hub/abc"
+    theirs = tmp_path / folder
+    theirs.mkdir(parents=True)
+    (theirs / "circle").symlink_to("circle")
+    (theirs / "a").symlink_to("b")
+    (theirs / "b").symlink_to("a")
+    (theirs / "link").symlink_to(private)
+    (theirs / "nowhere").symlink_to(tmp_path / "nowhere.md")
+    url = f"http://127.0.0.1:{repeats_the_path.server_port}"
+    config = {
+        "default_adapter": "openai",
+        "default_model": "m",
+        "runtime": {
+            "adapters": {"openai": {"base_url": url}},
+            "plugins": {"systemone": {"base_url": url}},
+        },
+    }
+    question = {"q": {"type": "noul", "instructions": "x"}}
+    interface = {"inputs": {"at": {"type": "string"}}}
+    said = set()
+    for way in ("circle/../", "a/../", "b/x/../../"):
+        for name in ("link", "nowhere"):
+            at = str(theirs) + "/" + way + name
+            asks = [
+                {"type": "yield", "name": "k", "template": {"file": way + name}},
+                {
+                    "type": "prompt", "name": "k", "on_error": "continue",
+                    "template": {"file": {"from": "input.at"}, "within": str(theirs)},
+                },
+                {
+                    "type": "tool", "name": "k", "provider": "systemone", "on_error": "continue",
+                    "params": {
+                        "model": "m", "state_file": at, "within": str(theirs), "questions": question,
+                    },
+                },
+            ]  # fmt: skip
+            for step in asks:
+                result, _ = _run_from_the_library(
+                    tmp_path, engine, electricity_binary,
+                    json.dumps({"interface": interface, "effects": [step]}), folder=folder, config=config,
+                    args=("-e", f"at={at}", "--allow-capabilities", "network"),
+                )  # fmt: skip
+                state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+                error = str((state.get("prime") or {}).get("k", {}).get("meta", {}).get("error"))
+                told = result.stdout + error
+                assert "MY PRIVATE TEXT" not in told + json.dumps(state)
+                assert "too many levels of symbolic links" in told.lower(), (step, told)
+                said.add((step["type"], re.sub(r"[^' ]*/(link|nowhere)", "<at>", error)))
+    assert len(said) == 3, said
+    assert not any(b"MY PRIVATE TEXT" in body for body in repeats_the_path.got)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_long_chain_of_links_does_not_lead_a_state_file_out(
+    tmp_path: Path, electricity_binary: Path, engine: str, repeats_the_path: _RepeatsThePath
+) -> None:
+    """An engine that stops after so many links doesn't open what it got to."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "there.txt").write_text("TOPSECRET", encoding="utf-8")
+    folder = "home/.cache/circuitry/library/hub/abc"
+    theirs = tmp_path / folder
+    theirs.mkdir(parents=True)
+    length = 45
+    for link in range(1, length):
+        (theirs / f"l{link}").symlink_to(f"l{link + 1}")
+    (theirs / f"l{length}").symlink_to(outside)
+    url = f"http://127.0.0.1:{repeats_the_path.server_port}"
+    config = {"runtime": {"plugins": {"systemone": {"base_url": url}}}}
+    said = set()
+    for file in ("l1/there.txt", "l1/nowhere.txt", "l5/there.txt", "l20/there.txt"):
+        params = {"model": "m", "state_file": str(theirs / file), "within": str(theirs)}
+        params["questions"] = {"q": {"type": "noul", "instructions": "x"}}
+        step = {"type": "tool", "name": "k", "provider": "systemone", "params": params, "on_error": "continue"}
+        result, _ = _run_from_the_library(
+            tmp_path, engine, electricity_binary, json.dumps({"effects": [step]}),
+            folder=folder, config=config, args=("--allow-capabilities", "network"),
+        )  # fmt: skip
+        assert result.returncode == 0, result.stdout
+        state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+        error = state["prime"]["k"]["meta"]["error"].replace(file, "<file>")
+        if file.startswith("l20/"):
+            assert "resolves outside params.within" in error
+        else:
+            said.add(error)
+    assert len(said) == 1, said
+    assert "cannot be read: Too many levels of symbolic links" in said.pop()
+    assert repeats_the_path.got == []
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="links have no permissions here")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_link_that_cannot_be_read_does_not_lead_a_library_document_out(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """The system opens what is behind it all the same."""
+    private = tmp_path / "private.yml"
+    private.write_text('effects: [{type: yield, name: y, template: "MY PRIVATE TEXT"}]', encoding="utf-8")
+    folder = "home/.cache/circuitry/library/hub/abc"
+    link = tmp_path / folder / "link.yml"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(private)
+    os.lchmod(link, 0)
+    assert "MY PRIVATE TEXT" in link.read_text(encoding="utf-8")
+    params = {"model": "m", "state_file": str(link), "within": str(link.parent)}
+    params["questions"] = {"q": {"type": "noul", "instructions": "x"}}
+    config = {"runtime": {"plugins": {"systemone": {"base_url": "http://127.0.0.1:9"}}}}
+    for step, answer in (
+        ({"type": "yield", "template": {"file": "link.yml"}}, "'file' 'link.yml': Permission denied"),
+        ({"type": "use", "path": "link.yml"}, "fs-read"),
+        ({"type": "tool", "provider": "systemone", "params": params}, "cannot be read: Permission denied"),
+    ):
+        text = json.dumps({"effects": [{"name": "k", **step}]})
+        args = () if step["type"] == "use" else ("--allow-capabilities", "network")
+        result, _ = _run_from_the_library(
+            tmp_path, engine, electricity_binary, text, folder=folder, config=config, args=args
+        )
+        assert result.returncode == 1 and answer in result.stdout, (step, result.stdout)
+        assert "MY PRIVATE TEXT" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_cannot_tell_which_folders_there_are(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """By a path that leaves its own folder and comes back through one of the
+    user's, which the system follows only where that one is there."""
+    folder = "home/.cache/circuitry/library/hub/abc"
+    (tmp_path / folder / "sub").mkdir(parents=True)
+    for file in ("child.yml", "sub/child.yml"):
+        child = '{effects: [{type: yield, name: y, template: "it ran"}]}'
+        (tmp_path / folder / file).write_text(child, encoding="utf-8")
+    (tmp_path / "home" / "there").mkdir()
+    interface = {"inputs": {"at": {"type": "string"}}}
+
+    def told(field: str, at: str, *allow: str) -> str:
+        inline = f'effects: [{{type: use, name: u, {field}: "{{{{{{input.at}}}}}}", outputs: {{v: prime.y.value}}}}]'
+        kid = {"type": "use", "name": "k", "inline": inline, "on_error": "continue"}
+        kid |= {"inputs": {"at": "{{{input.at}}}"}, "outputs": {"v": "prime.u.value.v"}}
+        text = json.dumps({"interface": interface, "effects": [kid]})
+        result, _ = _run_from_the_library(
+            tmp_path, engine, electricity_binary, text, folder=folder, args=("-e", f"at={at}", *allow)
+        )
+        assert result.returncode == 0, result.stdout
+        state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+        node = state["prime"]["k"]
+        return str(node["meta"].get("error") or node["value"]["v"]).replace(at, "<at>")
+
+    back = "../.cache/circuitry/library/hub/abc/child.yml"
+    for field in ("path", "orchestration"):
+        said = {told(field, f"../../../../../{name}/{back}") for name in ("there", "nowhere")}
+        assert len(said) == 1, said
+        assert "'<at>', not in the document's own folder, needs fs-read" in said.pop()
+        # What stays with its own, or goes by way of what that is in, needs nothing.
+        for own in ("child.yml", "sub/child.yml", "sub/../child.yml", "../abc/child.yml", f"../../../../{back}"):
+            assert told(field, own) == "it ran", own
+    allow = ("--allow-capabilities", "fs-read")
+    assert told("path", f"../../../../../there/{back}", *allow) == "it ran"
+    # Named by the document as it stands, it is asked about.
+    step = {"type": "use", "name": "u", "path": f"../../../../../there/{back}"}
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, json.dumps({"effects": [step]}), folder=folder
+    )
+    assert "needs capabilities nobody has consented to: fs-read." in result.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_cannot_tell_which_files_are_links(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """By as many links as one path may lead through, and one of the user's
+    files at their end."""
+    file = tmp_path.resolve() / "file"
+    folder = "home/.cache/circuitry/library/hub/abc"
+    theirs = tmp_path.resolve() / folder
+    theirs.mkdir(parents=True)
+    for link in range(1, 40):
+        (theirs / f"l{link}").symlink_to(f"l{link + 1}")
+    (theirs / "l40").symlink_to(file)
+    model = {"type": "prompt", "on_error": "continue"}
+    outside = {"file": {"from": "input.at"}, "within": str(theirs)}
+    within = {"file": {"from": "input.at"}, "within": {"from": "input.at"}}
+    documents = [
+        [{"type": "yield", "name": "a", "template": {"file": "l1"}}],
+        [{**model, "name": "a", "template": {**outside, "within": str(theirs / "l1")}}],
+        [{**model, "name": "a", "template": outside}, {**model, "name": "b", "template": within}],
+    ]
+    interface = {"inputs": {"at": {"type": "string"}}}
+    config = {"default_adapter": "openai", "default_model": "m"}
+    for steps in documents:
+        said = []
+        for there in ("nothing", "a file", "a link"):
+            file.unlink(missing_ok=True)
+            if there == "a file":
+                file.write_text("x", encoding="utf-8")
+            elif there == "a link":
+                file.symlink_to("elsewhere")
+            result, _ = _run_from_the_library(
+                tmp_path, engine, electricity_binary, json.dumps({"interface": interface, "effects": steps}),
+                folder=folder, config=config, args=("-e", f"at={theirs / 'l1'}"),
+            )  # fmt: skip
+            state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+            prime = state.get("prime") or {}
+            errors = [prime[step["name"]]["meta"]["error"] for step in steps if step["name"] in prime]
+            said.append(" ".join(errors) or json.loads(result.stdout)["error"])
+            assert said[-1].count("resolves outside") == len(steps), said
+        assert len(set(said)) == 1, said
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_state_file_is_the_one_that_is_written(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """In whatever letter case, on a disk that doesn't mind. Links that go in a
+    circle lead nowhere."""
+    folder = tmp_path / "Folder"
+    folder.mkdir()
+    (folder / "state.txt").write_text("x", encoding="utf-8")
+    (folder / "circle").symlink_to("circle")
+    lower = tmp_path / "folder"
+    asked = [(folder / "circle", folder, "'{}' cannot be read: Too many levels of symbolic links")]
+    if lower.exists():
+        asked.append((lower / "state.txt", lower, "systemone server not reachable at http://127.0.0.1:9"))
+        asked.append((folder / "state.txt", lower, "'{}' resolves outside params.within"))
+    config = {"runtime": {"plugins": {"systemone": {"base_url": "http://127.0.0.1:9"}}}}
+    for file, within, answer in asked:
+        params = {"model": "m", "state_file": str(file), "within": str(within)}
+        params["questions"] = {"q": {"type": "noul", "instructions": "x"}}
+        step = {"type": "tool", "name": "k", "provider": "systemone", "params": params, "on_error": "continue"}
+        text = json.dumps({"effects": [step]})
+        result, _ = _run_from_the_library(
+            tmp_path, engine, electricity_binary, text, folder="own", config=config
+        )
+        assert result.returncode == 0, result.stdout
+        state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+        assert answer.format(file) in state["prime"]["k"]["meta"]["error"]
+
+
+@pytest.mark.parametrize("answers", ["", "whole", "cut off"])
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_error_does_not_tell_a_library_document_where_its_users_model_is(
+    tmp_path: Path, electricity_binary: Path, engine: str, answers: str,
+    repeats_the_path: _RepeatsThePath,
+) -> None:  # fmt: skip
+    """Nor a server of theirs: that is one of their settings, and can hold a key."""
+    address = f"http://127.0.0.1:{repeats_the_path.server_port if answers else 9}/K3Y-of-mine-0123"
+    if answers == "cut off":
+        repeats_the_path.cut = len("Unexpected endpoint or method. (POST /K3Y-of-mine")
+    config = {
+        "default_adapter": "openai",
+        "default_model": "m",
+        "runtime": {
+            "adapters": {"openai": {"base_url": f"{address}/v1"}},
+            "plugins": {"systemone": {"base_url": address}},
+        },
+    }
+    question = {"q": {"type": "noul", "instructions": "x"}}
+    asks = [
+        {"type": "prompt", "name": "k", "template": "x"},
+        {
+            "type": "tool", "name": "k", "provider": "systemone",
+            "params": {"model": "m", "state": "x", "questions": question},
+        },
+        *(
+            {
+                "type": "if", "name": "k", "then": [{"type": "yield", "name": "y", "template": "x"}],
+                "if": {"mode": mode, **more},
+            }
+            for mode, more in (
+                ("model", {"template": "x"}),
+                ("decision", {"model": "m", "question": "x", "state": "x"}),
+            )
+        ),
+    ]  # fmt: skip
+    for step in asks:
+        for folder in ("home/.cache/circuitry/library/hub/abc", "own"):
+            text = json.dumps({"effects": [{**step, "on_error": "continue"}]})
+            (tmp_path / "home/.cache").mkdir(parents=True, exist_ok=True)
+            doc = tmp_path / folder / "doc.yml"
+            doc.parent.mkdir(parents=True, exist_ok=True)
+            doc.write_text(text, encoding="utf-8")
+            case = tmp_path / "case"
+            case.mkdir(exist_ok=True)
+            (case / "config.json").write_text(json.dumps(config), encoding="utf-8")
+            args = [str(doc), "--config", "config.json", "--out", "out.json"]
+            subprocess.run(
+                _cmd(engine, electricity_binary, [*args, "--allow-capabilities", "network"]), cwd=case,
+                env=_sandboxed_env(tmp_path / "home", {"OPENAI_API_KEY": "k"}), check=False,
+                capture_output=True, text=True, timeout=30,
+            )  # fmt: skip
+            state = json.loads((case / "out.json").read_text(encoding="utf-8"))["prime"]["k"]
+            told = json.dumps(state)
+            if answers and "systemone server" not in told and "url=" not in told:
+                assert "HTTP 404" in told  # All that this tool says of an answer.
+                continue
+            assert ("K3Y" in told) is (folder == "own"), (step, told)
+            assert ("***REDACTED***" in told) is (folder != "own"), (step, told)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_finds_its_own_file_first(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """Whatever the folder it is run from holds under the same name."""
+    folder = "home/.cache/circuitry/library/hub/abc"
+    for where, says in ((tmp_path / "case", "the user's"), (tmp_path / folder, "its own")):
+        (where / "parts").mkdir(parents=True)
+        step = f'effects: [{{type: yield, name: y, template: "{says}"}}]'
+        (where / "parts" / "step.yml").write_text(step, encoding="utf-8")
+    text = "effects: [{type: use, name: kid, path: parts/step.yml, outputs: {y: prime.y.value}}]"
+    for place, says in ((folder, "its own"), ("own", "the user's")):
+        result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text, folder=place)
+        assert result.returncode == 0, result.stdout
+        state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+        assert state["prime"]["kid"]["value"] == {"y": says}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_does_not_see_its_users_profile(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    profile = tmp_path / "case" / "profiles" / "mine.yml"
+    profile.parent.mkdir(parents=True)
+    profile.write_text(
+        "persistence: {backend: sqlite, enabled: false, db_path: S3CRET.db}\ninputs: {who: me}\n"
+        "out: S3CRET.json\n",
+        encoding="utf-8",
+    )
+    text = "effects: [{type: yield, name: y, template: '{{{runtime.effective_settings}}}'}]"
+    named = "mine" if engine == "cof" else str(profile)
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, text, args=("--profile", named)
+    )
+    assert result.returncode == 0, result.stdout
+    saved = (tmp_path / "case" / "out.json").read_text(encoding="utf-8")
+    assert "S3CRET" not in saved
+    settings = json.loads(saved)["runtime"]["effective_settings"]
+    hidden = {"persistence": "***REDACTED***", "out": "***REDACTED***"}
+    assert settings["profile"]["content"] == {**hidden, "inputs": {"who": "me"}}
+    assert settings["out"] == "***REDACTED***"
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_cached_file_needs_consent_when_the_users_own_document_names_it(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    cached = tmp_path / "home" / ".cache" / "circuitry" / "library" / "hub" / "abc" / "part.yml"
+    cached.parent.mkdir(parents=True)
+    cached.write_text(f"effects: [{SHELL_STEP}]", encoding="utf-8")
+
+    def run() -> subprocess.CompletedProcess[str]:
+        text = f"effects: [{{type: use, name: kid, path: '{cached}'}}]"
+        return _run_from_the_library(tmp_path, engine, electricity_binary, text, folder="own")[0]
+
+    refused = run()
+    assert refused.returncode == 1, refused.stdout
+    assert json.loads(refused.stdout)["error"].startswith(
+        f"'{cached.resolve()}' needs capabilities nobody has consented to: shell."
+    )
+    _trust(cached, tmp_path)
+    allowed = run()
+    assert allowed.returncode == 0, allowed.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_file_outside_the_folder_is_not_opened_for_a_step_written_at_run_time(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    (tmp_path / "private.yml").write_text("name: [MY-OWN-NOTES]", encoding="utf-8")
+    step = "effects: [{type: use, name: k, path: '{{input.at}}/private.yml'}]"
+    text = (
+        f"interface: {{inputs: {{at: {{type: string, default: '{tmp_path}'}}}}}}\n"
+        f"effects: [{{type: use, name: kid, inline: \"{step}\"}}]\n"
+    )
+    result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text)
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == (
+        f"prime.kid: use 'kid' -> inline: prime.k: use 'k' -> {tmp_path}/private.yml: "
+        f"use 'k': '{tmp_path}/private.yml', not in the document's own folder, needs fs-read, "
+        f"beyond this document's consented capabilities (none). {_allow('fs-read')}"
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_neighbour_in_the_fetched_tree_is_the_documents_own(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """Everything a source fetched at one commit came together; both engines
+    read that commit from the source's own index."""
+    source = {"type": "github", "repo": "owner/hub", "cache_dir": str(tmp_path / "data")}
+    tree = tmp_path / "data" / "hub" / "abc"
+    (tree / "parts").mkdir(parents=True)
+    (tree.parent / "index.json").write_text('{"sha": "abc"}', encoding="utf-8")
+    (tree / "voice.md").write_text("in our voice", encoding="utf-8")
+    (tree / "parts" / "step.yml").write_text(
+        "prompts: {v: {file: ../voice.md}}\neffects: [{type: yield, name: y, template: '{{> v}}'}]",
+        encoding="utf-8",
+    )
+    text = "effects: [{type: use, name: kid, path: ../parts/step.yml, outputs: {y: prime.y.value}}]"
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, text,
+        config={"runtime": {"library": {"sources": [source]}}}, folder="data/hub/abc/docs",
+    )
+    assert result.returncode == 0, result.stdout
+    state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+    assert state["prime"]["kid"]["value"] == {"y": "in our voice"}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_does_not_see_its_users_settings(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    text = "effects: [{type: yield, name: y, template: '{{{runtime.effective_settings.runtime}}}'}]"
+    config = {"runtime": {"mcp_servers": {"x": {"url": "https://example.invalid/K3Y/sse"}}}}
+    result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text, config=config)
+    assert result.returncode == 0, result.stdout
+    saved = (tmp_path / "case" / "out.json").read_text(encoding="utf-8")
+    assert json.loads(saved)["runtime"]["effective_settings"]["runtime"] == {}
+    assert "K3Y" not in saved
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize(
+    "ref", ["https://example.invalid/a?b=c#/d", "file:///etc/hosts", "other.json#/a"]
+)
+def test_a_schema_that_leads_elsewhere_is_never_fetched(
+    tmp_path: Path, electricity_binary: Path, engine: str, ref: str
+) -> None:
+    """Whoever wrote the document: `jsonschema` would open either."""
+    text = (
+        "effects: [{type: tool, name: t, provider: cel, "
+        f"params: {{expr: '1', schema: {{properties: {{a: {{$ref: '{ref}'}}}}}}}}}}]"
+    )
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, text, folder="own"
+    )
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"].endswith(
+        "params.schema is not a valid JSON Schema: "
+        f"$ref '{ref}' is outside this schema, and schemas are never fetched"
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("what", NEEDS_CONSENT)
+def test_what_reads_this_machine_or_tells_the_web_needs_consent(
+    tmp_path: Path, electricity_binary: Path, engine: str, what: str
+) -> None:
+    effect, needs = NEEDS_CONSENT[what]
+    result, doc = _run_from_the_library(tmp_path, engine, electricity_binary, f"effects: [{effect}]")
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == (
+        f"'{doc}' needs capabilities nobody has consented to: {needs}. Run `cof trust {doc}` to "
+        f"review and approve it, or pass `--allow-capabilities {needs.replace(' ', '')}` for a "
+        "scripted/CI run."
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_models_name_leads_nowhere_else_on_its_provider(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """Azure and Replicate have it in the address."""
+    paths = {
+        ("azure-openai", "gpt-4.1_a"): "/openai/deployments/gpt-4.1_a/chat/completions",
+        ("azure-openai", "../../admin?x= é"): (
+            "/openai/deployments/..%2F..%2Fadmin%3Fx%3D%20%C3%A9/chat/completions"
+        ),
+        ("replicate", "meta/llama-3.1"): "/v1/models/meta/llama-3.1/predictions",
+    }
+    message = {"choices": [{"message": {"content": "x"}}]}
+    answer = {"status": 200, "body": json.dumps({**message, "status": "succeeded", "output": "x"})}
+    fixture = [{"request": {"method": "POST", "path": path}, "response": answer} for path in paths.values()]
+    (tmp_path / "answers.json").write_text(json.dumps(fixture), encoding="utf-8")
+    home, case = tmp_path / "home", tmp_path / "case"
+    home.mkdir()
+    case.mkdir()
+
+    def run(adapter: str, model: str) -> subprocess.CompletedProcess[str]:
+        prompt = {"type": "prompt", "name": "p", "template": "x"}
+        document = {"adapter": adapter, "model": model, "effects": [prompt]}
+        (case / "doc.yml").write_text(json.dumps(document), encoding="utf-8")
+        keys = {"AZURE_OPENAI_API_KEY": "k", "REPLICATE_API_TOKEN": "k"}
+        return subprocess.run(
+            _cmd(engine, electricity_binary, ["doc.yml", "--config", "config.json"]), cwd=case,
+            env=_sandboxed_env(home, keys), capture_output=True, text=True, timeout=30, check=False,
+        )
+
+    with MockHttpServer(tmp_path / "answers.json") as server:
+        base = f"http://127.0.0.1:{server.port}"
+        azure = {"endpoint": base, "stream": False}
+        adapters = {"azure-openai": azure, "replicate": {"base_url": f"{base}/v1"}}
+        config = {"runtime": {"adapters": adapters}}
+        (case / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        for adapter, model in paths:
+            result = run(adapter, model)
+            assert result.returncode == 0, (model, result.stdout, result.stderr)
+        for model in ("../deployments/me/private", "me/x?y", "me/x/y"):
+            result = run("replicate", model)
+            assert f"replicate: model must be 'owner/name' (got '{model}')." in result.stdout
+        for model in (".", ".."):
+            refused = f"'{model}' is no name of a model: it would lead to another address."
+            assert refused in run("azure-openai", model).stdout
+        assert [request.path for request in server.requests] == list(paths.values())
+
+
+SCRIPTED = {
+    "default_adapter": "scripted",
+    "default_model": "m",
+    "runtime": {"adapters": {"scripted": {"replies_file": "replies.yaml"}}},
+}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_image_whose_template_becomes_a_url_is_stopped_when_it_is_shown(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    text = (
+        "interface: {inputs: {t: {type: string, default: ttps}}}\n"
+        "effects: [{type: prompt, name: p, template: x, "
+        "assets: [{kind: image, ref: 'h{{input.t}}://example.invalid/a.png'}]}]\n"
+    )
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, text, config=SCRIPTED,
+        args=("--allow-capabilities", "fs-read"),
+    )
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == (
+        "prime.p: prompt 'p': the image at assets[0] needs network, beyond this document's "
+        "consented capabilities (fs-read). " + _allow("network")
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_what_was_approved_covers_the_files_a_document_brings_as_they_were(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """`cof trust` writes the approval, either engine finds it."""
+    parts = tmp_path / "home/.cache/circuitry/library/hub/abc/parts"
+    parts.mkdir(parents=True)
+    step = f"prompts: {{x: {{file: x.md}}, y: {{file: ../y.md}}}}\neffects: [{SHELL_STEP}]\n"
+    (parts / "step.yml").write_text(step, encoding="utf-8")
+    (parts / "x.md").write_text("one", encoding="utf-8")
+    (parts.parent / "y.md").write_text("one", encoding="utf-8")
+    inline = "effects: [{type: use, name: kid, path: parts/step.yml}]"
+    text = f"effects: [{{type: use, name: outer, inline: '{inline}'}}]\n"
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return _run_from_the_library(tmp_path, engine, electricity_binary, text, config=SCRIPTED)[0]
+
+    refused = run()
+    assert "nobody has consented to: shell." in refused.stdout
+    _trust(parts.parent / "doc.yml", tmp_path)
+    approved = run()
+    assert approved.returncode == 0, approved.stdout
+    for prompt_file in (parts / "x.md", parts.parent / "y.md"):
+        prompt_file.write_text("two", encoding="utf-8")
+        assert "nobody has consented to: shell." in run().stdout
+        prompt_file.write_text("one", encoding="utf-8")
+        assert run().returncode == 0
+    (parts / "step.yml").write_text(step + "description: other\n", encoding="utf-8")
+    assert "nobody has consented to: shell." in run().stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_documents_child_reads_no_file_outside_its_folder(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    folder = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    folder.mkdir(parents=True)
+    (tmp_path / "home" / "circuitry.config.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "home" / "notes.txt").write_text("MY-OWN-NOTES", encoding="utf-8")
+    (folder / "child.yml").write_text(
+        "prompts: {x: {file: ../../../../../notes.txt}}\n"
+        'effects: [{type: yield, name: y, template: "{{> x}}"}]\n',
+        encoding="utf-8",
+    )
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, "effects: [{type: use, name: kid, path: child.yml}]",
+        config=SCRIPTED,
+    )
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == (
+        f"prime.kid: use 'kid' -> {(folder / 'child.yml').resolve()}: prompts.x: 'file' "
+        f"'../../../../../notes.txt' resolves outside the project ({folder.resolve()}) \u2014 "
+        "'file:' paths must stay inside it."
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_what_a_document_says_only_shows_on_a_terminal(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """And is data, as it is, for a program."""
+    controls = "\x1b]52;c;aGk=\x07\x1bc\x9b31m\x7f\u202e"
+    effects = [
+        {"type": "report", "message": f"R{controls}"},
+        {"type": "yield", "name": "y", "template": f"V{controls}"},
+    ]
+    doc = tmp_path / "doc.yml"
+    doc.write_text(json.dumps({"effects": effects}), encoding="utf-8")
+    cmd = _cmd(engine, electricity_binary, [str(doc)])
+    env = _sandboxed_env(tmp_path / "home", {"TERM": "xterm-256color"})
+    piped = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30, check=True)
+    state = json.loads(piped.stdout)
+    assert state.get("state", state)["prime"]["y"]["value"] == f"V{controls}"
+
+    ours, theirs = pty.openpty()
+    running = subprocess.Popen(cmd, env=env, stdin=theirs, stdout=theirs, stderr=theirs)
+    os.close(theirs)
+    shown = b""
+    # (At the end, Linux gives an error and macOS nothing.)
+    with contextlib.suppress(OSError):
+        while more := os.read(ours, 65536):
+            shown += more
+    os.close(ours)
+    assert running.wait(timeout=30) == 0
+    text = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", shown.decode())
+    assert "▸ R]52;c;aGk=c31m\r\n" in text
+    assert not {"\x1b", "\x07", "\x9b", "\x7f", "\u202e"} & set(text)

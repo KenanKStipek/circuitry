@@ -15,6 +15,7 @@ that a failed fetch leaves the cached entries on screen.
 
 from __future__ import annotations
 
+import json
 import threading
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ import pytest
 
 pytest.importorskip("textual")
 
+from conftest import screen_text
 from textual.pilot import Pilot
 from textual.widgets import OptionList, Select, Static
 
@@ -251,7 +253,7 @@ def test_ambiguous_names_are_the_ones_more_than_one_source_claims() -> None:
 
 def test_the_badge_is_only_drawn_for_a_multi_source_library() -> None:
     entry = LibraryEntry(name="one", category="", file="one.yml", intent="", source="hub")
-    assert option_label(entry) == "one"
+    assert str(option_label(entry)) == "one"
     assert str(option_label(entry, show_source=True)) == "[hub] one"
 
 
@@ -666,6 +668,33 @@ def test_ejecting_a_folder_entry_writes_the_folder_bytes(
     assert (out / "dupe.yml").read_text(encoding="utf-8") == DUPE_LOCAL
 
 
+def test_an_ejected_entry_lands_where_the_detail_says(
+    run_app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under the name it shows, whatever its path is in the library."""
+    flows = tmp_path / "shelf" / ".github" / "workflows"
+    flows.mkdir(parents=True)
+    (flows / "x.yml").write_text("effects: []", encoding="utf-8")
+    entry = {"file": ".github/workflows/x.yml", "name": "summarize"}
+    manifest = tmp_path / "shelf" / "manifest.json"
+    manifest.write_text(json.dumps({"entries": [entry]}), encoding="utf-8")
+    registry = LibraryRegistry([FolderSource("hub", tmp_path / "shelf")])
+    monkeypatch.setattr(library_module, "library_registry", lambda: (registry, ""))
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+
+    async def scenario(pilot: Pilot[Any]) -> str:
+        screen = await open_library(pilot)
+        detail = widget_text(screen, "#library-detail")
+        await pilot.press("e")
+        await pilot.pause()
+        return detail
+
+    assert "eject to ./summarize.yml" in run_app(scenario)
+    assert [path.name for path in here.iterdir()] == ["summarize.yml"]
+
+
 # ── the single-source library keeps its old shape ────────────────────────────
 
 
@@ -741,6 +770,29 @@ def test_snapshot_of_a_failed_refresh(
         return str(await capture_frame(pilot))
 
     snapshot.assert_match(run_app(scenario), "library-stale-80x24")
+
+
+def test_the_names_in_a_library_are_no_markup(
+    run_app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever wrote it chose them, and `[/x]` crashes a widget that reads one."""
+    folder = tmp_path / "shelf" / "[" / "x]"
+    folder.mkdir(parents=True)
+    (folder / "a.yml").write_text("effects: []", encoding="utf-8")
+    entry = {"file": "[/x]/a.yml", "name": "[/y]", "category": "[/x]", "description": "[/z]"}
+    manifest = tmp_path / "shelf" / "manifest.json"
+    manifest.write_text(json.dumps({"entries": [entry]}), encoding="utf-8")
+    registry = LibraryRegistry([FolderSource("hub", tmp_path / "shelf")])
+    monkeypatch.setattr(library_module, "library_registry", lambda: (registry, ""))
+
+    async def scenario(pilot: Pilot[Any]) -> str:
+        await pilot.press("1")
+        await pilot.pause()
+        return screen_text(pilot.app)
+
+    shown = run_app(scenario)
+    for name in ("[/x] (1)", "[/y]", "[/z]"):
+        assert name in shown, shown
 
 
 def test_a_broken_sources_config_falls_back_to_curation_and_says_so(

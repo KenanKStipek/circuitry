@@ -12,8 +12,17 @@ import logging
 import sys
 from typing import TextIO
 
+from ..output import without_controls
+
 _LOGGER_NAME = "circuitry"
 _handler: logging.StreamHandler[TextIO] | None = None
+
+
+class _PlainFormatter(logging.Formatter):
+    """A record as text that a terminal only shows."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return without_controls(super().format(record))
 
 
 def configure_cli_logging(*, verbose: bool = False) -> None:
@@ -30,7 +39,7 @@ def configure_cli_logging(*, verbose: bool = False) -> None:
     if _handler is not None:
         logger.removeHandler(_handler)
     _handler = logging.StreamHandler(sys.stderr)
-    _handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    _handler.setFormatter(_PlainFormatter("%(levelname)s: %(message)s"))
     logger.addHandler(_handler)
     logger.setLevel(logging.INFO if verbose else logging.WARNING)
 

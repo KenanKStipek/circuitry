@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -447,6 +448,39 @@ def test_missing_server_raises() -> None:
 def test_unknown_server_lists_configured() -> None:
     with pytest.raises(ValueError, match=r"Unknown MCP server.*local.*remote"):
         McpPlugin(servers=_SERVERS).execute(params={"server": "nope", "tool": "t"})
+
+
+def test_an_unknown_server_does_not_list_them_for_a_limited_document() -> None:
+    runtime = {"plugins": {"mcp": {"servers": {"mine": {"command": "x"}}}}}
+    plugin = build_plugin(plugin_name="mcp", runtime=runtime, limited=True)
+    with pytest.raises(ValueError) as refused:
+        plugin.execute(params={"server": "guess", "tool": "t"})
+    assert str(refused.value) == (
+        "Unknown MCP server: 'guess'. Declare servers under runtime.plugins.mcp.servers "
+        "in config.json."
+    )
+
+
+@pytest.mark.parametrize("command", ["there is none", "no program"])
+def test_a_command_that_does_not_start_is_not_named_for_a_limited_document(
+    command: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    pytest.importorskip("mcp")
+    program = tmp_path / "my-server"
+    if command == "no program":
+        program.write_text("echo hi", encoding="utf-8")
+        program.chmod(0o755)
+    caplog.set_level("INFO", logger="circuitry")
+    runtime = {"plugins": {"mcp": {"servers": {"mine": {"command": str(program)}}}}}
+    said = {}
+    for limited in (True, False):
+        plugin = build_plugin(plugin_name="mcp", runtime=runtime, limited=limited)
+        with pytest.raises(RuntimeError) as failed:
+            plugin.execute(params={"server": "mine", "tool": "t"}, timeout_seconds=10)
+        said[limited] = str(failed.value)
+        assert (str(program) in caplog.text) is limited or not limited
+    assert str(program) in said[False]
+    assert said[True] == "MCP call on server 'mine' failed: its command can't be started"
 
 
 def test_unknown_server_with_empty_config() -> None:

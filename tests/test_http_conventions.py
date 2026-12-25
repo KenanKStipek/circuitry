@@ -10,6 +10,7 @@ from circuitry.http_conventions import (
     check_proxy_url,
     check_strict_port,
     check_url,
+    hide_addresses,
     redact_proxy_value,
     redact_request_url,
     redact_url,
@@ -661,3 +662,10 @@ def test_scrub_embedded_urls_ends_a_url_at_a_unit_separator_even_before_a_colon_
     """
     text = "bad url http://h/a\x1fb:c@d"
     assert scrub_embedded_urls(text) == text
+
+
+def test_an_address_that_is_no_valid_text_is_hidden_too() -> None:
+    """As a variable of the environment can be: a byte of some old encoding."""
+    known = ["http://h.test/caf\udce9/SECRET_KEY_1"]
+    said = hide_addresses("POST /caf\udce9/SECRET_KEY_1 failed, SECRET_KEY_1", known)
+    assert said == "POST ***REDACTED*** failed, ***REDACTED***"

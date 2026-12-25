@@ -94,7 +94,15 @@ fn warnings_list(store: &Store, node: &NodeRef) -> Vec<Value> {
     }
 }
 
-fn push_warning(store: &Store, meta_node: &NodeRef, name: &str, warning: String) {
+/// *of_the_reply* is the run's config for a warning that can quote what the
+/// model's server sent ([`super::error_for_document`]).
+fn push_warning(
+    store: &Store,
+    meta_node: &NodeRef,
+    name: &str,
+    mut warning: String,
+    of_the_reply: Option<&Value>,
+) {
     // `logger.warning("prompt %r: %s", name, w)` -- Python's `%r` is
     // `repr(name)`, never Rust's own `{:?}` (double-quoted) Debug form.
     // `log::warn!` carries this, the same as every other
@@ -104,6 +112,9 @@ fn push_warning(store: &Store, meta_node: &NodeRef, name: &str, warning: String)
     // warning twice).
     let name_repr = Value::Str(name.to_string()).py_repr();
     log::warn!("prompt {name_repr}: {warning}");
+    if let Some(runtime_config) = of_the_reply {
+        warning = super::error_for_document(runtime_config, warning);
+    }
     let mut current = warnings_list(store, meta_node);
     current.push(Value::Str(warning));
     set_leaf(store, meta_node, "warnings", Value::List(current));
@@ -455,6 +466,7 @@ fn record_reply(
     name: &str,
     result: &crate::adapter::GenerateResult,
     option_warnings: &[String],
+    runtime_config: &Value,
 ) {
     pop_leaf(meta_node, "finish_reason");
     let mut warnings: Vec<String> = result.warnings.clone();
@@ -483,7 +495,7 @@ fn record_reply(
         pop_leaf(meta_node, "warnings");
     }
     for warning in warnings {
-        push_warning(store, meta_node, name, warning);
+        push_warning(store, meta_node, name, warning, Some(runtime_config));
     }
 }
 
@@ -808,7 +820,8 @@ async fn generate_with_fallbacks(
         drop(_clear_live);
         *live_attempt += 1;
         match generate_outcome {
-            Err(err) => {
+            Err(mut err) => {
+                err.message = super::error_for_document(run_ctx.runtime_config, err.message);
                 attempts_meta.push(
                     AttemptEntry {
                         adapter: adapter_name.clone(),
@@ -832,7 +845,8 @@ async fn generate_with_fallbacks(
                 });
             }
             Ok(result) => {
-                record_reply(store, meta_node, name, &result, option_warnings);
+                let config = run_ctx.runtime_config;
+                record_reply(store, meta_node, name, &result, option_warnings, config);
                 match decode_and_validate(prompt, meta_node, store, &result.text) {
                     Ok(decoded_value) => {
                         attempts_meta.push(
@@ -1457,6 +1471,32 @@ pub(crate) async fn execute_prompt(
         }
     };
 
+    // What it asks of whoever runs the model, as the document wrote it: the
+    // walk that asked about it up front is not the only guard.
+    if let Err(err) = electricity_config::require_within_ceiling(
+        &format!("prompt '{name}'"),
+        &prompt.needs,
+        run_ctx.runtime_config,
+    ) {
+        return finish_failure(
+            store,
+            &meta_node,
+            &effect_node,
+            op,
+            &effect_path,
+            instance,
+            observer,
+            Value::None,
+            Vec::new(),
+            0,
+            err.message,
+            electricity_tools::PyExc::ValueError,
+            electricity_tools::ErrorCause::None,
+            false,
+            Vec::new(),
+        );
+    }
+
     // Issue #522 (M1-L2b): `_maybe_decompose` runs right here in Python
     // too (`prompt.py:617-659`) -- before the generation options, the
     // assets and the attempt chain, all of which a decomposed prompt
@@ -1637,13 +1677,25 @@ pub(crate) async fn execute_prompt(
                 );
             }
         };
-        match options::load_asset(&asset.kind, &rendered_ref) {
+        // The message leaves the ref out: a URL can carry what the document
+        // wanted to send with it.
+        let loaded = match asset.kind.as_str() {
+            "image" => electricity_config::require_within_ceiling(
+                &format!("prompt '{name}': the image at assets[{index}]"),
+                &electricity_config::image_capabilities(&rendered_ref),
+                run_ctx.runtime_config,
+            )
+            .map_err(|err| err.message),
+            _ => Ok(()),
+        }
+        .and_then(|()| options::load_asset(&asset.kind, &rendered_ref));
+        match loaded {
             Ok(options::LoadedAsset::Image { image, record }) => {
                 images.push(image);
                 asset_meta.push(record);
             }
             Ok(options::LoadedAsset::NonImageWarning(warning)) => {
-                push_warning(store, &meta_node, name, warning);
+                push_warning(store, &meta_node, name, warning, None);
             }
             Err(message) => {
                 return finish_failure(
@@ -2272,6 +2324,7 @@ mod tests {
             deterministic: false,
             inputs: None,
             assets: Vec::new(),
+            needs: Default::default(),
             retries: None,
             description: None,
             group: None,

@@ -24,7 +24,8 @@
 use electricity_tools::http::http_url::urlsplit;
 use electricity_tools::http_client::resolve_proxy_checked_with_port;
 use electricity_tools::http_conventions::{
-    check_scheme, redact_proxy_value, redact_request_url, scrub_embedded_urls, strict_port,
+    addresses_in, check_scheme, hide_addresses, redact_proxy_value, redact_request_url,
+    scrub_embedded_urls, strict_port,
 };
 
 fn load_corpus() -> serde_json::Value {
@@ -81,6 +82,22 @@ fn scrub_cases_match_cof() {
         let text = case["text"].as_str().unwrap();
         let expected = case["scrubbed"].as_str().unwrap();
         assert_eq!(scrub_embedded_urls(text), expected, "case: {case:?}");
+        let expected = case["hidden"].as_str().unwrap();
+        assert_eq!(hide_addresses(text, &[]), expected, "case: {case:?}");
+    }
+}
+
+#[test]
+fn hide_cases_match_cof() {
+    let corpus = load_corpus();
+    for case in corpus["hide_cases"].as_array().unwrap() {
+        let known = case["known"].as_array().unwrap();
+        let known: Vec<String> = known
+            .iter()
+            .map(|address| address.as_str().unwrap().to_string())
+            .collect();
+        let hidden = hide_addresses(case["text"].as_str().unwrap(), &known);
+        assert_eq!(hidden, case["hidden"].as_str().unwrap(), "case: {case:?}");
     }
 }
 
@@ -129,5 +146,14 @@ fn proxy_cases_match_cof() {
         } else {
             panic!("case result has neither ok nor error: {case:?}");
         }
+    }
+}
+
+#[test]
+fn address_cases_match_cof() {
+    let corpus = load_corpus();
+    for case in corpus["address_cases"].as_array().unwrap() {
+        let found = serde_json::json!(addresses_in(case["text"].as_str().unwrap()));
+        assert_eq!(found, case["addresses"], "case: {case:?}");
     }
 }

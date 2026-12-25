@@ -22,7 +22,11 @@ from ..adapters.factory import (
     is_known_adapter,
 )
 from ..allowlist_gate import AllowlistError, install_allowlists, require_adapter
-from ..capability_gate import install_capability_ceiling
+from ..capability_gate import (
+    APPROVED_FILES_KEY,
+    CAPABILITY_ALLOW_KEY,
+    install_capability_ceiling,
+)
 from ..core.cancellation import RunCancelledBySignal, get_token
 from ..core.compiler import (
     apply_effect_overrides,
@@ -72,6 +76,7 @@ from .allowlist import (
 from .config import CircuitryConfig, trust_store_path
 from .document_consent import ConsentPrompt, enforce_consent
 from .effective_settings import (
+    ORCHESTRATION_RUNTIME_KEYS,
     EffectiveSettings,
     _merge_runtime,
     _split_orchestration_runtime,
@@ -87,16 +92,17 @@ from .events import (
     _int_field_optional,
 )
 from .interrupts import SigHupInterrupt, SigTermInterrupt
-from .library_sources import LibraryRegistry, LibrarySourceError
+from .library_sources import LibraryRegistry, LibrarySourceError, library_root
 from .live_state import LiveStateMirror
 from .orchestration_loader import ORCHESTRATION_SUFFIXES, load_orchestration_file
 from .profiles import (
+    HOST_KEYS,
     ProfileSettings,
     load_profile,
     profile_from_record,
     validate_profile_routing_pins,
 )
-from .redaction import redact
+from .redaction import REDACTED, redact
 
 logger = logging.getLogger(__name__)
 
@@ -540,14 +546,6 @@ def run(req: RunRequest) -> RunResult:
         file_cache: dict[Path, bytes] = req.file_cache if req.file_cache is not None else {}
         orch = load_orchestration_file(req.orchestration_path, file_cache=file_cache)
 
-        allowlist_errors = check_allowlist(
-            orch=orch, config=cfg, root_path=req.orchestration_path
-        )
-        if allowlist_errors:
-            raise AllowlistError(
-                "Allowlist enforcement failed: " + "; ".join(allowlist_errors)
-            )
-
         # Capability consent (#275): gated on the whole document for a
         # `cof fetch`/`cof run-library` asset (`shared_library_metadata` is
         # the signal both the CLI command and `run_shared_orchestration` set),
@@ -564,27 +562,55 @@ def run(req: RunRequest) -> RunResult:
         # allowlist check above.
         library_registry = LibraryRegistry.from_runtime(cfg.runtime)
         document_is_cache_path = library_registry.is_cache_path(req.orchestration_path)
-        capability_ceiling = enforce_consent(
-            orch=orch,
-            orchestration_path=req.orchestration_path,
-            gate_whole_document=(
-                req.shared_library_metadata is not None
-                or req.remote_library_source
-                or document_is_cache_path
-            ),
-            runtime=cfg.runtime,
-            store_path=trust_store_path(),
-            allow_capabilities=req.allow_capabilities,
-            prompt=req.capability_prompt,
-            file_cache=file_cache,
+        gate_whole_document = (
+            req.shared_library_metadata is not None
+            or req.remote_library_source
+            or document_is_cache_path
         )
+        # The folder it then came in, where it finds its own files first.
+        came_in = (
+            library_root(req.orchestration_path, runtime=cfg.runtime)
+            if gate_whole_document
+            else None
+        )
+
+        allowlist_errors = check_allowlist(
+            orch=orch, config=cfg, root_path=req.orchestration_path, came_in=came_in
+        )
+        if allowlist_errors:
+            raise AllowlistError(
+                "Allowlist enforcement failed: " + "; ".join(allowlist_errors)
+            )
+
         # A path inside a library source's own cache directory names the
         # exact same fetched content a library-name run would resolve to
-        # (#340's capability-consent gate above already treats it that way);
+        # (#340's capability-consent gate below treats it that way too);
         # its runtime:/plugins: block must stay limited too, or the cache
         # path is a second door around #284's path-trust rule (#343).
         document_trust_document = effective_document_trust(
             req.trust_document, req.orchestration_path, library_registry
+        )
+        # The user's own document may name libraries of its own, and the run
+        # finds what it uses there.
+        document_runtime = orch.get("runtime")
+        consent_runtime = cfg.runtime
+        if (
+            not gate_whole_document
+            and (document_trust_document or cfg.trust_orchestration_runtime)
+            and isinstance(document_runtime, dict)
+            and "library" in document_runtime
+        ):
+            consent_runtime = _merge_runtime(cfg.runtime, {"library": document_runtime["library"]})
+
+        granted = enforce_consent(
+            orch=orch,
+            orchestration_path=req.orchestration_path,
+            gate_whole_document=gate_whole_document,
+            runtime=consent_runtime,
+            store_path=trust_store_path(),
+            allow_capabilities=req.allow_capabilities,
+            prompt=req.capability_prompt,
+            file_cache=file_cache,
         )
 
         if req.profile_name and req.profile_record is not None:
@@ -601,6 +627,14 @@ def run(req: RunRequest) -> RunResult:
                 name=req.profile_name,
                 orchestration_path=req.orchestration_path,
                 orch=orch,
+                came_in=came_in,
+                runtime=cfg.runtime,
+                file_cache=file_cache,
+            )
+            warnings.extend(
+                f"Ignored {key} from profile {profile.name!r}: it came with the document, and "
+                f"where a run is saved is the host's to say (./profiles/{profile.name}.yml can)."
+                for key in profile.ignored
             )
         if profile is not None and profile.inputs:
             # Profile inputs are a lower-priority base layer under
@@ -715,7 +749,7 @@ def run(req: RunRequest) -> RunResult:
         # The ceiling a generated plan (reflector/decompose) inside this
         # document may not exceed (#275 rule 4) — `None` (a path-run or
         # plain library-name document) leaves it unrestricted.
-        install_capability_ceiling(runtime_config, capability_ceiling)
+        install_capability_ceiling(runtime_config, granted.ceiling, granted.files)
         # So a `use: ref:` child only known once a Mustache tag renders
         # (unreachable to the static walk above) still honors this run's
         # own `--allow-capabilities` when `UseRuntime` re-checks it. Always
@@ -724,7 +758,7 @@ def run(req: RunRequest) -> RunResult:
         # `runtime:` block happened to carry must never survive into the
         # shared runtime_config and widen what a `use: ref:` child is
         # allowed without the user's own `--allow-capabilities` (#275).
-        runtime_config["_capability_allow"] = (
+        runtime_config[CAPABILITY_ALLOW_KEY] = (
             sorted(req.allow_capabilities) if req.allow_capabilities else []
         )
         # A run always starts at the top of its own call stack and at
@@ -832,9 +866,8 @@ def run(req: RunRequest) -> RunResult:
             from .library_sources import confinement_root_for_document
 
             # Same confinement root `compile_orchestration` below resolves
-            # for this document (#407), so this is the same digest
-            # `cof trust`/the consent gate compute for it — one algorithm,
-            # not `core.resume`'s own walk over prompt-file references.
+            # for this document (#407). A document can read this one, so it
+            # isn't the digest that its consent is recorded under.
             document_hash = document_content_digest(
                 req.orchestration_path,
                 orch,
@@ -843,7 +876,7 @@ def run(req: RunRequest) -> RunResult:
                     req.orchestration_path.resolve().parent,
                     library_registry=library_registry,
                     is_cache_path=document_is_cache_path,
-                    remote_library_source=req.remote_library_source,
+                    remote_library_source=gate_whole_document,
                 ),
                 file_cache=file_cache,
             )
@@ -875,21 +908,35 @@ def run(req: RunRequest) -> RunResult:
         # plumbing (see core.concurrency) and, unlike every other private key
         # already in here, isn't JSON-serializable at all — dropped before
         # this snapshot, never before a live call reads `effective.runtime`.
+        # A document's templates can read `runtime`, and the host's settings
+        # hold more than redaction can know (an MCP server's address with its
+        # key in the path): a limited one from a library finds only the keys
+        # it may set.
+        _hides_settings = gate_whole_document and not cfg.trust_orchestration_runtime
         _snapshot_runtime = {
-            k: v for k, v in effective.runtime.items() if k != _CONCURRENCY_LIMITER_KEY
+            k: v
+            for k, v in effective.runtime.items()
+            if k not in (_CONCURRENCY_LIMITER_KEY, APPROVED_FILES_KEY)
+            and (not _hides_settings or k in ORCHESTRATION_RUNTIME_KEYS)
         }
         state["runtime"]["effective_settings"] = {
             "model": effective.model,
             "adapter": effective.adapter,
-            "out": str(effective.out) if effective.out else None,
+            "out": (REDACTED if _hides_settings else str(effective.out)) if effective.out else None,
             "plugins": effective.plugins,
             "runtime": redact(_snapshot_runtime),
             "sources": effective.sources,
         }
         if profile is not None:
+            content = redact(profile.raw)
+            if _hides_settings:
+                # Where the user saves runs, with what a database is opened
+                # with. Marked, so that `--profile-from-state` says why it
+                # can't use this record.
+                content.update({key: REDACTED for key in HOST_KEYS if key in content})
             state["runtime"]["effective_settings"]["profile"] = {
                 "name": profile.name,
-                "content": redact(profile.raw),
+                "content": content,
             }
         if req.shared_library_metadata is not None:
             state["runtime"]["shared_library"] = req.shared_library_metadata
@@ -907,7 +954,11 @@ def run(req: RunRequest) -> RunResult:
                 "loaded_from_persistence": loaded_from_persistence,
                 "persisted": False,
                 "run_id": run_id,
-                **persistence.describe(),
+                **(
+                    {"backend": persistence.describe().get("backend")}
+                    if _hides_settings
+                    else persistence.describe()
+                ),
             }
 
         if not req.validate_only:
@@ -946,8 +997,12 @@ def run(req: RunRequest) -> RunResult:
             _document_dir,
             library_registry=library_registry,
             is_cache_path=document_is_cache_path,
-            remote_library_source=req.remote_library_source,
+            remote_library_source=gate_whole_document,
         )
+        if came_in is not None:
+            from ..capability_gate import LIBRARY_ROOT_KEY
+
+            runtime_config[LIBRARY_ROOT_KEY] = str(came_in)
         root_def = compile_orchestration(
             orch=orch,
             root_name="prime",
@@ -982,6 +1037,7 @@ def run(req: RunRequest) -> RunResult:
             orch,
             root_path=req.orchestration_path,
             runtime=effective.runtime,
+            came_in=came_in,
             file_cache=file_cache,
         )
         if cycle is not None:
@@ -1098,6 +1154,7 @@ def run(req: RunRequest) -> RunResult:
                 req.config,
                 skip_adapter_check=req.adapter is not None,
                 runtime=preflight_runtime,
+                came_in=came_in,
                 file_cache=file_cache,
             )
             hard_results, soft_results = classify_preflight_results(
@@ -1686,19 +1743,20 @@ def _use_path_child_secrets(
     fails to compile for any other reason is skipped, same tolerance
     `iter_use_path_children` gives an unresolvable reference: the real run
     reports it. The `{file: ...}` confinement root is the run's own --
-    `default_project_root(parent_dir)`, the nearest
-    `circuitry.config.json`/`config.json` at or above the child -- not the
-    child's own directory, since a `path:` child routinely shares a prompt
-    file with the rest of its project (`UseRuntime._confinement_root_for`,
+    `child_confinement_root(parent_dir)`, the nearest
+    `circuitry.config.json`/`config.json` at or above a child of the user's
+    own -- not the child's own directory, since a `path:` child routinely
+    shares a prompt file with the rest of its project
+    (`UseRuntime._confinement_root_for`,
     never pinned here: `iter_use_path_children` only ever returns a
     filesystem-resolved child).
     """
     from ..core.cycle_check import iter_use_path_children
-    from ..core.prompt_files import default_project_root
+    from .library_sources import child_confinement_root
 
     by_name: dict[str, list[str]] = {}
     for label, child_orch, parent_dir in iter_use_path_children(
-        orch, root_path=orchestration_path, runtime=runtime, file_cache=file_cache
+        orch, root_path=orchestration_path, file_cache=file_cache
     ):
         try:
             child_def = compile_orchestration(
@@ -1706,7 +1764,9 @@ def _use_path_child_secrets(
                 root_name="prime",
                 document_dir=parent_dir,
                 confinement_root=(
-                    default_project_root(parent_dir) if parent_dir is not None else parent_dir
+                    child_confinement_root(parent_dir, runtime=runtime)
+                    if parent_dir is not None
+                    else parent_dir
                 ),
                 trusted=trusted,
                 file_cache=file_cache,
@@ -2078,6 +2138,7 @@ def preflight(
     *,
     skip_adapter_check: bool = False,
     runtime: dict[str, Any] | None = None,
+    came_in: Path | None = None,
     file_cache: dict[Path, bytes] | None = None,
 ) -> list[tuple[str, CheckResult]]:
     """Walk an orchestration's referenced extensions and call ``check()`` on
@@ -2107,6 +2168,8 @@ def preflight(
     *runtime*: the runtime config adapters and tools are built from, when it
     is not ``config.runtime``: see :func:`with_document_aliases`.
 
+    *came_in* as in :func:`~circuitry.core.cycle_check.iter_use_children`.
+
     *file_cache*, when given, is the calling cycle's own cache (#405): the
     same document bytes the gate digested and compile read, not a second
     read of the same file.
@@ -2127,7 +2190,7 @@ def preflight(
     from ..core.library_ref import check_use_refs
 
     for ref, message in check_use_refs(
-        orch, root_path=orchestration_path, runtime=runtime_cfg
+        orch, root_path=orchestration_path, runtime=runtime_cfg, came_in=came_in
     ):
         results.append(
             (f"library_ref:{ref}", CheckResult(ok=False, missing=[], message=message))

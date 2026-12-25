@@ -31,6 +31,7 @@ use crate::fs::{as_bool, get, value_error};
 use crate::http_client::{self, ConnectTarget, RawRequest, Scheme, SendError, TimeoutModel};
 use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_compiler::prompt_files::{followed, real_path};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, IntValue, Value};
 use std::collections::HashSet;
@@ -855,9 +856,9 @@ fn read_state_file(
         )));
     }
 
-    let within = Path::new(within_text)
-        .canonicalize()
-        .unwrap_or_else(|_| Path::new(within_text).to_path_buf());
+    // (All of them the same way: `canonicalize` would also give a name the
+    // letter case that it has on disk, but only where it is there.)
+    let within = followed(Path::new(within_text));
     if limited {
         let Some(confine_to) = confine_to else {
             return Err(StateFailure::Error(value_error(
@@ -865,33 +866,28 @@ fn read_state_file(
                  params.state_file",
             )));
         };
-        let root = Path::new(confine_to)
-            .canonicalize()
-            .unwrap_or_else(|_| Path::new(confine_to).to_path_buf());
-        if within != root && !within.starts_with(&root) {
+        if !within.starts_with(followed(Path::new(confine_to))) {
             return Err(StateFailure::Error(value_error(format!(
                 "systemone: params.within: {OUTSIDE_PROJECT}"
             ))));
         }
     }
-    let resolved = match Path::new(path_text).canonicalize() {
-        Ok(p) => p,
-        Err(err) => {
-            return Err(StateFailure::Error(value_error(format!(
-                "systemone: params.state_file {} cannot be read: {}",
-                Value::Str(path_text.to_string()).py_repr(),
-                strerror(&err)
-            ))));
-        }
-    };
-    if resolved != within && !resolved.starts_with(&within) {
+    // Where it leads comes first: what is elsewhere gets one answer, whether it
+    // is there or not, or a document could tell which files the user has.
+    let found = real_path(Path::new(path_text));
+    let leads_to = found.as_ref().unwrap_or_else(|stopped| &stopped.so_far);
+    if !leads_to.starts_with(&within) {
         return Err(StateFailure::Error(value_error(format!(
             "systemone: params.state_file {} resolves outside params.within",
             Value::Str(path_text.to_string()).py_repr()
         ))));
     }
-    let metadata = match resolved.metadata() {
-        Ok(m) => m,
+    // (One that wasn't followed to its end can still lead out.)
+    let found = found
+        .map_err(|stopped| stopped.why)
+        .and_then(|resolved| Ok((resolved.metadata()?, resolved)));
+    let (metadata, resolved) = match found {
+        Ok(found) => found,
         Err(err) => {
             return Err(StateFailure::Error(value_error(format!(
                 "systemone: params.state_file {} cannot be read: {}",
@@ -1863,6 +1859,63 @@ mod tests {
             err.message
                 .contains("this document has no project, so it cannot read a params.state_file")
         );
+    }
+
+    /// Whether it is there or not, or a document could tell which files are.
+    #[test]
+    fn a_state_file_elsewhere_gets_one_answer() {
+        let (project, outside) = (TempDir::new(), TempDir::new());
+        std::fs::write(outside.0.join("there"), "x").unwrap();
+        std::os::unix::fs::symlink(outside.0.join("nowhere"), project.0.join("link")).unwrap();
+        std::os::unix::fs::symlink(outside.0.join("circle"), outside.0.join("circle")).unwrap();
+        for path in [
+            outside.0.join("there"),
+            outside.0.join("nowhere"),
+            outside.0.join("there/x"),
+            outside.0.join("circle"),
+            outside.0.clone(),
+            project.0.join("link"),
+        ] {
+            let within = project.0.to_str();
+            let refused = read_state_file(path.to_str().unwrap(), within, true, within);
+            let Err(StateFailure::Error(err)) = refused else {
+                panic!("expected a plain error for {path:?}");
+            };
+            let named = Value::Str(path.display().to_string()).py_repr();
+            assert_eq!(
+                err.message,
+                format!("systemone: params.state_file {named} resolves outside params.within")
+            );
+        }
+    }
+
+    /// Links are followed only so far, and what they lead to from there
+    /// isn't known to be inside.
+    #[test]
+    fn a_state_file_behind_too_many_links_is_never_opened() {
+        let (project, outside) = (TempDir::new(), TempDir::new());
+        std::fs::write(outside.0.join("there"), "x").unwrap();
+        let link = |n: usize| project.0.join(format!("l{n}"));
+        for n in 1..60 {
+            std::os::unix::fs::symlink(link(n + 1), link(n)).unwrap();
+        }
+        std::os::unix::fs::symlink(&outside.0, link(60)).unwrap();
+        for n in 1..=60 {
+            let path = link(n).join("there");
+            let read = read_state_file(path.to_str().unwrap(), project.0.to_str(), false, None);
+            let Err(StateFailure::Error(err)) = read else {
+                panic!("link {n} led out");
+            };
+            let refused = [
+                "Too many levels of symbolic links",
+                "resolves outside params.within",
+            ];
+            assert!(
+                refused.iter().any(|why| err.message.ends_with(why)),
+                "{}",
+                err.message
+            );
+        }
     }
 
     #[test]

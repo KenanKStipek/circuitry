@@ -6,11 +6,9 @@
 //! document's content only exists after its Mustache tags render, which
 //! a static walk cannot see).
 //!
-//! A child is read the way `core/cycle_check.py::load_orch` reads it:
-//! absolute path, then the working directory (the same filesystem
-//! check -- a relative path that exists is found either way), then the
-//! parent document's directory; an unreadable or unparseable child
-//! counts as an empty document (`{}`), never a hard error.
+//! A child is found with [`crate::use_children::follow_use`] and read the
+//! way `core/cycle_check.py::load_orch` reads it; an unreadable or
+//! unparseable child counts as an empty document (`{}`), never a hard error.
 //!
 //! Called from `pipeline.rs`, after a document compiles, in
 //! both `check_for_run` and `check_report` -- mirroring
@@ -28,204 +26,59 @@
 //!   rather than propagating a hard error.
 
 use crate::CompileError;
-use electricity_value::{Dict, Value};
+use crate::use_children::{collect_use_paths, follow_use, load_child, start_folder};
+use electricity_value::Value;
 use std::collections::HashMap;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// `core/cycle_check.py::_walk_effects`'s own child-container keys --
-/// deliberately not [`crate::compose`]'s `CHILD_LISTS`: a *nested*
-/// effect's own `effects:` is walked, but not a nested `steps:` legacy
-/// alias (only the top-level list applies that fallback, matching
-/// Python's `collect_use_refs` computing `effects = orch.get("effects")
-/// or orch.get("steps") or []` once, before `_walk_effects` ever
-/// recurses).
-const CHILD_LISTS: [&str; 5] = ["effects", "then", "else", "body", "finally"];
-
-fn dict_get<'a>(document: &'a Value, key: &str) -> Option<&'a Value> {
-    document.as_dict()?.get(&Value::Str(key.to_string()))
-}
-
-fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::None => false,
-        Value::Bool(b) => *b,
-        Value::Int(i) => !i.is_zero(),
-        Value::Float(f) => *f != 0.0,
-        Value::Str(s) => !s.is_empty(),
-        Value::Bytes(b) => !b.is_empty(),
-        Value::List(items) => !items.is_empty(),
-        Value::Dict(d) => !d.is_empty(),
-        Value::Date(_) | Value::DateTime(..) => true,
-    }
-}
-
-/// Every effect dict anywhere under *effects* (a top-level or nested
-/// effects/then/else/body/finally list), ported from
-/// `core/cycle_check.py::_walk_effects`.
-fn walk_effects<'a>(effects: &'a Value, out: &mut Vec<&'a Dict>) {
-    let Value::List(items) = effects else {
-        return;
-    };
-    for effect in items {
-        let Some(dict) = effect.as_dict() else {
-            continue;
-        };
-        out.push(dict);
-        for field in CHILD_LISTS {
-            if let Some(child @ Value::List(_)) = dict.get(&Value::Str(field.to_string())) {
-                walk_effects(child, out);
-            }
-        }
-    }
-}
-
-/// `(kind, value)` for every `use` effect in *document* referencing a
-/// file -- `"path"` for both `path:` and the deprecated `orchestration:`
-/// alias; inline-mode uses are skipped (no static content to walk), and
-/// `ref:` never appears here in practice (compiling already rejects it,
-/// DESIGN.md §4) -- but is skipped defensively, not treated as a file
-/// reference, if it somehow did. Ports
-/// `core/cycle_check.py::collect_use_refs`.
-fn collect_use_refs(document: &Value) -> Vec<String> {
-    let mut effect_dicts = Vec::new();
-    let top_effects = dict_get(document, "effects");
-    let start = if top_effects.is_some_and(is_truthy) {
-        top_effects
-    } else {
-        dict_get(document, "steps")
-    };
-    if let Some(effects) = start {
-        walk_effects(effects, &mut effect_dicts);
-    }
-    if let Some(finally) = dict_get(document, "finally") {
-        walk_effects(finally, &mut effect_dicts);
-    }
-
-    let mut out = Vec::new();
-    for effect in effect_dicts {
-        let effect_type = effect
-            .get(&Value::Str("type".to_string()))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_lowercase();
-        if effect_type != "use" {
-            continue;
-        }
-        let path_field = effect
-            .get(&Value::Str("path".to_string()))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let legacy = effect
-            .get(&Value::Str("orchestration".to_string()))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if let Some(path) = path_field.or(legacy) {
-            out.push(path.to_string());
-        }
-    }
-    out
-}
-
-/// Resolves a `path:`/`orchestration:` value the way
-/// `core/cycle_check.py::resolve_reference` does for a `path`-kind
-/// reference, minus the final library-lookup fallback (DESIGN.md §4):
-/// absolute path, then the working directory (one filesystem check:
-/// `Path::is_file` on a relative path checks it against the process's
-/// current directory, exactly like Python's `Path(value).exists()`),
-/// then the parent document's directory.
-fn resolve_reference(value: &str, parent_dir: Option<&Path>) -> Option<PathBuf> {
-    let candidate = Path::new(value);
-    if candidate.is_file() {
-        return candidate.canonicalize().ok();
-    }
-    if let Some(parent_dir) = parent_dir {
-        let relative = parent_dir.join(value);
-        if relative.is_file() {
-            return relative.canonicalize().ok();
-        }
-    }
-    None
-}
-
-/// Universal-newline text read (`\r\n`/lone `\r` -> `\n`), matching
-/// Python's default text-mode `read_text`. `None` for any IO or UTF-8
-/// decode failure -- both treated as "unreadable" by [`load_child`].
-fn read_text_universal_newlines(path: &Path) -> Option<String> {
-    let bytes = fs::read(path).ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    Some(text.replace("\r\n", "\n").replace('\r', "\n"))
-}
-
-/// Parses *path* as YAML, treating any read/parse failure or a
-/// non-mapping root as an empty document -- `core/cycle_check.py::load_orch`.
-fn load_child(path: &Path) -> Value {
-    let empty = || Value::Dict(Dict::new());
-    let Some(text) = read_text_universal_newlines(path) else {
-        return empty();
-    };
-    match electricity_yaml::load_yaml_last_key_wins(&text) {
-        Ok(value @ Value::Dict(_)) => value,
-        _ => empty(),
-    }
-}
-
-/// Three-color DFS cycle search starting from *document*, ported from
+/// Three-color DFS cycle search, ported from
 /// `core/cycle_check.py::detect_cycles`'s own `visit` closure.
-fn visit(
-    document: &Value,
-    identity: &str,
-    parent_dir: Option<&Path>,
-    color: &mut HashMap<String, u8>,
-    parent_chain: &mut Vec<String>,
-    cache: &mut HashMap<String, Value>,
-) -> Option<Vec<String>> {
-    match color.get(identity).copied().unwrap_or(0) {
-        1 => {
-            let idx = parent_chain.iter().position(|p| p == identity).unwrap_or(0);
-            let mut cycle: Vec<String> = parent_chain[idx..].to_vec();
-            cycle.push(identity.to_string());
-            return Some(cycle);
-        }
-        2 => return None,
-        _ => {}
-    }
+#[derive(Default)]
+struct Search<'a> {
+    /// A config's own `runtime:` block.
+    runtime: Option<&'a Value>,
+    color: HashMap<String, u8>,
+    parent_chain: Vec<String>,
+    cache: HashMap<String, Value>,
+}
 
-    color.insert(identity.to_string(), 1);
-    parent_chain.push(identity.to_string());
-
-    let result = (|| {
-        for value in collect_use_refs(document) {
-            let Some(resolved) = resolve_reference(&value, parent_dir) else {
-                continue;
-            };
-            let child_identity = resolved.to_string_lossy().to_string();
-            if !cache.contains_key(&child_identity) {
-                let child = load_child(&resolved);
-                cache.insert(child_identity.clone(), child);
-            }
-            let child_document = cache.get(&child_identity).expect("just inserted").clone();
-            let child_parent_dir = resolved.parent().map(PathBuf::from);
-            if let Some(cycle) = visit(
-                &child_document,
-                &child_identity,
-                child_parent_dir.as_deref(),
-                color,
-                parent_chain,
-                cache,
-            ) {
+impl Search<'_> {
+    fn visit(
+        &mut self,
+        document: &Value,
+        identity: &str,
+        folder: Option<&Path>,
+        came_in: Option<&Path>,
+    ) -> Option<Vec<String>> {
+        match self.color.get(identity).copied().unwrap_or(0) {
+            1 => {
+                let chain = &self.parent_chain;
+                let idx = chain.iter().position(|p| p == identity).unwrap_or(0);
+                let mut cycle: Vec<String> = chain[idx..].to_vec();
+                cycle.push(identity.to_string());
                 return Some(cycle);
             }
+            2 => return None,
+            _ => {}
         }
-        None
-    })();
 
-    parent_chain.pop();
-    color.insert(identity.to_string(), 2);
-    result
+        self.color.insert(identity.to_string(), 1);
+        self.parent_chain.push(identity.to_string());
+        let cycle = collect_use_paths(document).iter().find_map(|value| {
+            let found = follow_use(value, folder, came_in, self.runtime)?;
+            let identity = found.file.path.to_string_lossy().to_string();
+            let child = self
+                .cache
+                .entry(identity.clone())
+                .or_insert_with(|| load_child(&found.file.named))
+                .clone();
+            let (folder, came_in) = (found.file.path.parent(), found.came_in.as_deref());
+            self.visit(&child, &identity, folder, came_in)
+        });
+        self.parent_chain.pop();
+        self.color.insert(identity.to_string(), 2);
+        cycle
+    }
 }
 
 /// A `Cycle: a → b → a` error among *document*'s `use` effects, if any
@@ -241,12 +94,16 @@ fn visit(
 /// following) form, so a `use` cycle that loops back through the
 /// *entry* document itself -- not just among its children -- is
 /// caught; and a `path:`/`orchestration:` child of the root resolves
-/// against *entry_path*'s own (unresolved) parent directory, same as
-/// Python's `root_path.parent` -- not a resolved/canonicalized form,
-/// so an entry document reached through a symlink still resolves a
-/// sibling reference against the symlink's own directory, the same
-/// directory the link's target's siblings are *not* necessarily in.
-pub fn detect_cycles(document: &Value, entry_path: Option<&Path>) -> Result<(), CompileError> {
+/// against that form's parent directory, as it does in a run.
+///
+/// *came_in* is the folder that a library's document came in: it finds its
+/// own files there first. *runtime* is a config's own `runtime:` block.
+pub fn detect_cycles(
+    document: &Value,
+    entry_path: Option<&Path>,
+    came_in: Option<&Path>,
+    runtime: Option<&Value>,
+) -> Result<(), CompileError> {
     let root_identity = match entry_path {
         Some(path) => path
             .canonicalize()
@@ -254,18 +111,12 @@ pub fn detect_cycles(document: &Value, entry_path: Option<&Path>) -> Result<(), 
             .unwrap_or_else(|_| path.to_string_lossy().into_owned()),
         None => "<root>".to_string(),
     };
-    let root_parent_dir = entry_path.and_then(Path::parent).map(PathBuf::from);
-    let mut color = HashMap::new();
-    let mut parent_chain = Vec::new();
-    let mut cache = HashMap::new();
-    if let Some(cycle) = visit(
-        document,
-        &root_identity,
-        root_parent_dir.as_deref(),
-        &mut color,
-        &mut parent_chain,
-        &mut cache,
-    ) {
+    let folder = start_folder(entry_path);
+    let mut search = Search {
+        runtime,
+        ..Search::default()
+    };
+    if let Some(cycle) = search.visit(document, &root_identity, folder.as_deref(), came_in) {
         return Err(CompileError(format!("Cycle: {}", cycle.join(" → "))));
     }
     Ok(())
@@ -319,7 +170,7 @@ mod tests {
     fn no_use_effects_is_fine() {
         let document = doc_with_effects(vec![]);
         let dir = tmp_dir("none");
-        assert!(detect_cycles(&document, Some(&entry_at(&dir))).is_ok());
+        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None, None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -327,7 +178,7 @@ mod tests {
     fn unresolvable_reference_is_not_a_cycle() {
         let document = doc_with_effects(vec![use_effect("sub", "does-not-exist.yaml")]);
         let dir = tmp_dir("unresolvable");
-        assert!(detect_cycles(&document, Some(&entry_at(&dir))).is_ok());
+        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None, None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -346,7 +197,7 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
-        let err = detect_cycles(&document, Some(&entry_at(&dir))).unwrap_err();
+        let err = detect_cycles(&document, Some(&entry_at(&dir)), None, None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         assert!(err.0.contains(" → "));
         let _ = fs::remove_dir_all(&dir);
@@ -363,7 +214,7 @@ mod tests {
         fs::write(dir.join("b.yaml"), "effects: []\n").unwrap();
 
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
-        assert!(detect_cycles(&document, Some(&entry_at(&dir))).is_ok());
+        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None, None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -373,7 +224,7 @@ mod tests {
         fs::write(dir.join("a.yaml"), "not: [valid: yaml:\n").unwrap();
 
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
-        assert!(detect_cycles(&document, Some(&entry_at(&dir))).is_ok());
+        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None, None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -391,7 +242,7 @@ mod tests {
         );
         let document = doc_with_effects(vec![Value::Dict(inline_effect)]);
         let dir = tmp_dir("inline");
-        assert!(detect_cycles(&document, Some(&entry_at(&dir))).is_ok());
+        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None, None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -406,7 +257,7 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("s", "root.yaml")]);
-        let err = detect_cycles(&document, Some(&entry)).unwrap_err();
+        let err = detect_cycles(&document, Some(&entry), None, None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -427,7 +278,7 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("s", "a.yaml")]);
-        let err = detect_cycles(&document, Some(&entry)).unwrap_err();
+        let err = detect_cycles(&document, Some(&entry), None, None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         assert!(err.0.contains(" → "));
         let _ = fs::remove_dir_all(&dir);
@@ -449,7 +300,7 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("s", "root.yaml")]);
-        let err = detect_cycles(&document, Some(&entry)).unwrap_err();
+        let err = detect_cycles(&document, Some(&entry), None, None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         assert!(err.0.contains(" → "));
         let _ = fs::remove_dir_all(&dir);
@@ -474,7 +325,7 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
-        let err = detect_cycles(&document, Some(&entry_at(&dir))).unwrap_err();
+        let err = detect_cycles(&document, Some(&entry_at(&dir)), None, None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         let _ = fs::remove_dir_all(&dir);
     }

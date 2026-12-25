@@ -217,9 +217,52 @@ def _redaction_cases() -> list[dict[str, Any]]:
     return [{"url": url, "redacted": http_conventions.redact_request_url(url)} for url in urls]
 
 
+def _of(settings: list[str]) -> list[str]:
+    return list(http_conventions.addresses_in(settings))
+
+
+def _hide_cases() -> list[dict[str, Any]]:
+    """`hide_addresses`: what a text repeats of an address that somebody
+    isn't to know, in the text itself or known otherwise."""
+    gateway = ["https://acme-prod.gw.test:8443/K3YK3YK3Y1/v1/", "http://localhost", "ws://u:s3cret-pw@[fe80::5]/b"]
+    cases: list[tuple[str, list[str]]] = [
+        ("url=http://h:9/K3Y/v1/chat: Unexpected endpoint. (POST /K3Y/v1/chat), /k3y/V1/CHAT, /K3Y/v1/chats", []),
+        ("Unexpected endpoint (POST /K3YK3YK3Y1/v1/messages?x=1)", gateway),
+        ("invalid key k3yk3yk3y1 for ACME-PROD at acme-prod.gw.test. or x.acme-prod.gw.test, not acme", gateway),
+        ("no localhost here, my-localhost, localhost.; /v1 /v10 a/v1b and s3cret-pw xs3cret-pwx", gateway),
+        ("url=https://h/openai/deployments/gpt-4.1-mini/chat?api-version=2024-10-21&key=AIzaSyA1: gpt-4.1-mini AIzaSyA1 2024-10-21 deployments", []),
+        ("Connect call failed ('127.0.0.1', 9), ('::1', 9, 0, 0); 10.0.0.5:8000. from FE80::1%en0, [2001:db8::1]:80", []),
+        ("Your IP: 203.0.113.7. at 12:30:45, v1.2.3, 1.2.3.4.5, 01.2.3.4, 256.1.1.1, std::string, x::y, :: a::b ::ffff:1.2.3.4", []),
+        ("größe 1.2.3.4ö ö1.2.3.4 K3YK3YK3Y1ö", gateway),
+        ("nothing", ["http://", "://", "x", "http://?", "http://@/"]),
+        # An answer that is cut, or says it in the other of the two spellings.
+        ("not found: /K3YK3YK3", gateway),
+        ("K3YK3YK and K3YK3YK3 and k3yk3yk3y1k3yk3yk3 and K3YK3YK3ö", gateway),
+        ("no aGVsbG8+S2V5WQ==, aGVsbG8%2BS2V5WQ%3D%3D, /größe/x or /gr%C3%B6%C3%9Fe/x", ["http://h/aGVsbG8%2BS2V5WQ%3D%3D/v1", "http://h/gr%C3%B6%C3%9Fe/x", "http://h/%zz%+4%C3%"]),
+        ("no /K3YK3YK3%2BREST, /k3yk3yk3%2brest/x, /gr%C3%B6%C3%9FeK3Y1 or /größeK3Y1", ["http://h/K3YK3YK3+REST/v1", "http://h/größeK3Y1"]),
+        # Two that begin alike: the longer one doesn't take that from the other.
+        ("no key sk-proj-MINE4242", ["https://a.test/SECRET_4/v1", "https://b.test/sk-proj-MINE4242/v1"]),
+        ("unknown key acme-prod-K3Y42", ["https://acme-prod-gateway.test/acme-prod-K3Y42/v1"]),
+        ("no /K3YK3YK3+REST0123 here", ["http://a.test/K3YK3YK3", "http://b.test/K3YK3YK3+REST0123"]),
+        ("abcabcabcabcabcabcabc1", ["http://a.test/abcabcabcabcabcabc1"]),
+        # A plain word isn't taken out of a sentence.
+        ("ollama request failed url=http://ollama:9/x: no route to ollama or Ollama", ["postgres://u:p@db/app"]),
+        ("the db on LOCALHOST and db1 at db.test", ["postgres://u:p@db/x", "http://localhost", "http://db1", "http://db.test"]),
+        # A host and a port, without a scheme.
+        ("no proxy.corp.test, proxy2.corp.test, 12:30, a:b or c.test here", _of(["proxy.corp.test:3128", "u:p@proxy2.corp.test:80/", "12:30", "a:b", "c.test:123456", "c.test", "x c.test:80"])),
+        ("gw.corp.test:11434", []),
+        ("", gateway),
+    ]
+    return [
+        {"text": text, "known": known, "hidden": http_conventions.hide_addresses(text, known)}
+        for text, known in cases
+    ]
+
+
 def _scrub_cases() -> list[dict[str, Any]]:
     """`scrub_embedded_urls`: every `scheme://...` URL found anywhere
-    inside a larger piece of text, redacted in place.
+    inside a larger piece of text, redacted in place. `hide_addresses`:
+    the same ones, gone.
     """
     texts = [
         # U+001F ends an embedded URL (`_EMBEDDED_URL_BOUNDARY`, what
@@ -231,8 +274,23 @@ def _scrub_cases() -> list[dict[str, Any]]:
         "bad url http://h/a\x1fb:c@d",
         "cannot connect to ws://alice:hiddencredentialvalue@host:8000/rpc (ConnectionRefusedError)",
         "no url here at all",
+        "openai request failed (curl exit 7) model='m' url=https://gw.test/K3Y/v1: curl: (7) no",
+        "('https://a/b'), <http://c/d>; see ftp://e/f., x://y",
+        "://a a:// é://b é-http://größe/ü... https://",
+        "url=http://gw.test/K3Y: curl: (6) Could not resolve host: gw.test",
+        "http://u:p@GW.test:8000: no (GW.TEST) or gw.test. but my-gw.test, gw.test.org, gw.testy, x.gw.test",
+        "ws://[::1]:9/x and http://größe?q: port 9 on ::1, fe80::1, größe, größer",
+        "http://a http://a.b file:///a a a.b b http://, http://. http://aa aaa aa",
+        "",
     ]
-    return [{"text": text, "scrubbed": http_conventions.scrub_embedded_urls(text)} for text in texts]
+    return [
+        {
+            "text": text,
+            "scrubbed": http_conventions.scrub_embedded_urls(text),
+            "hidden": http_conventions.hide_addresses(text),
+        }
+        for text in texts
+    ]
 
 
 def _proxy_redaction_cases() -> list[dict[str, Any]]:
@@ -429,6 +487,11 @@ def build_corpus() -> dict[str, Any]:
         "strict_port_cases": _strict_port_cases(),
         "redaction_cases": _redaction_cases(),
         "scrub_cases": _scrub_cases(),
+        "hide_cases": _hide_cases(),
+        "address_cases": [
+            {"text": text, "addresses": list(http_conventions.addresses_in(text))}
+            for text in ("", "a", "a:1", "1:1", "a.b-c:80/", "a:80//", "u:p@h:1", "u@h", "é:1", "h:123456", "h:", ":1", " h:1", "http://h:1", "x http://h, ws://i/j", "h:1\n")
+        ],
         "proxy_redaction_cases": _proxy_redaction_cases(),
         "proxy_cases": _proxy_cases(),
         "retry_after_cases": _retry_after_cases(),

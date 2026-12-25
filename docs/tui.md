@@ -181,7 +181,8 @@ the file the registry resolved the entry to, which is the file `cof run` and
 `cof eject` would use for the same name. An existing file is never clobbered
 silently: a modal asks first (`y` overwrites, `n`/`Esc` keeps the file), and
 the status line reports what happened. The default eject destination is
-`<category>/<name>.yml`, relative to the current directory. A library entry
+`<category>/<name>.yml`, relative to the current directory, and `<name>.yml` for
+an entry of a library of yours, wherever its file is in there. A library entry
 stays limited to `runtime.complexity` / `runtime.state` when run this way,
 whatever its source — bundled, folder or github — the same as `cof run
 <library name>`; see [Host settings versus orchestration documents](threat-model.md#6-host-settings-versus-orchestration-documents).

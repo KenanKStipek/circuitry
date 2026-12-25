@@ -161,9 +161,11 @@ def test_run_library_accepts_skip_preflight_and_profile_flags(
     config_path = tmp_path / "config.json"
     _write_library_asset(lib_root, "welcome", "1.0.0", "hello")
     _write_config(config_path, lib_root)
+    # The user's own, which one that came with the asset can't stand in for.
+    _write(tmp_path / "profiles" / "fast.yml", "out: runs/from-profile.json\n")
     _write(
         lib_root / "welcome" / "profiles" / "fast.yml",
-        "out: runs/from-profile.json\n",
+        "out: runs/from-the-library.json\n",
     )
 
     result = runner.invoke(
@@ -177,10 +179,12 @@ def test_run_library_accepts_skip_preflight_and_profile_flags(
     )
 
     assert result.exit_code == 0, result.output
+    assert not (tmp_path / "runs" / "from-the-library.json").exists()
     written = tmp_path / "runs" / "from-profile.json"
     assert written.exists()
+    # Where the user saves runs is nothing for somebody else's document to read.
     state = json.loads(written.read_text(encoding="utf-8"))
-    assert state["runtime"]["effective_settings"]["out"] == "runs/from-profile.json"
+    assert state["runtime"]["effective_settings"]["out"] == "***REDACTED***"
 
 
 def test_run_library_stashes_for_last_with_no_trust(

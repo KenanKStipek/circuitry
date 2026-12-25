@@ -78,7 +78,7 @@ effects:
 - **A loop needs exactly one of `each` or `while`.** One with neither would run zero passes and report a clean termination.
 - **A malformed Mustache template** — an unclosed tag (`{{input.topic}`), a section closed under the wrong name — is an error naming the field, wherever a template is rendered: a prompt's `template` or `messages`, a `yield`'s `template`, a declared prompt, a tool's `prompt`, `params` and `params_json`, a model-mode `if`/`while` template, a decision-mode one's `question`, `state` and `criteria`, a `use` effect's `inline` and string `inputs`. Were one to reach a run anyway, rendering it fails the effect under its `on_error`; the raw text is never sent on. A partial tag (`{{> name}}`) is well-formed in the fields [Prompt composition](#prompt-composition) lists — subject to its own checks there — and still unconditionally an error everywhere else (see [Mustache Template Interpolation](#mustache-template-interpolation)).
 - **`group:` on anything but a `tool`/`prompt` effect** is an error — a container (`dynamic`, `loop`, `use`, `if`, `reflector`) never dispatches itself, so it can never hold the concurrency-group slot the field would name. **A `group:` name `runtime.concurrency_groups` doesn't define** is also an error. See [Concurrency Limits](#concurrency-limits).
-- **A `prompt` effect's `schema:`** (and the `cel` tool's `params.schema`, the `agent` tool's `params.result_schema`) must itself be a well-formed JSON Schema: a `multipleOf` that isn't a number greater than zero (`NaN`/`Infinity` included), or a `$ref` chain of more than 200 consecutive resolutions at one instance location (a genuine two-schema cycle included), is an error naming the field, checked when the document is checked and compiled — never a crash or a hang once the document actually runs.
+- **A `prompt` effect's `schema:`** (and the `cel` tool's `params.schema`, the `agent` tool's `params.result_schema`) must itself be a well-formed JSON Schema: a `multipleOf` that isn't a number greater than zero (`NaN`/`Infinity` included), a `$ref` chain of more than 200 consecutive resolutions at one instance location (a genuine two-schema cycle included), or a `$ref` to another file or address (a schema is never fetched; put what it needs under `$defs`), is an error naming the field, checked when the document is checked and compiled — never a crash or a hang once the document actually runs.
 
 `cof check` lists every schema violation sorted by its path and then its message, never by the order the underlying JSON Schema library happened to raise them in, and a non-string mapping key in a violation's path (a float/bool/null YAML read as a key) renders as the key's own text rather than dropping that violation from the list.
 
@@ -290,7 +290,7 @@ Runtime plugins read the effect's `meta`, so what they store follows the setting
 
 | | `pi` | `claude_code` |
 |---|---|---|
-| Command | `pi -p --mode json --no-approve --no-tools --no-session [--model M] [--thinking T] @<prompt-file> "<instruction>"` (argv never changes with streaming) | `claude -p --output-format stream-json --verbose --include-partial-messages --tools "" --strict-mcp-config --no-session-persistence [--model M] [--json-schema S]`; `stream: false` sends `--output-format json` instead |
+| Command | `pi -p --mode json --no-approve --no-tools --no-session [--model M] [--thinking T] @<prompt-file> "<instruction>"` (argv never changes with streaming) | `claude -p --output-format stream-json --verbose --include-partial-messages --tools "" --disable-slash-commands --strict-mcp-config --no-session-persistence [--model M] [--json-schema S]`; `stream: false` sends `--output-format json` instead |
 | Prompt | a temporary file attached with `@` (pi reads no prompt from stdin) | stdin |
 | `model:` | pi's `provider/id`, e.g. `claude-bridge/claude-sonnet-4-5` | a Claude Code model, e.g. `claude-sonnet-4-5` |
 | `prompt_type: json` with a `schema` | the reply's text is decoded and validated as usual | `--json-schema`; the answer is Claude Code's `structured_output`, then validated as usual. Claude Code accepts only an object schema, so any other (`prompt_type: array`, say) is sent as `{"type": "object", "properties": {"value": <schema>}, "required": ["value"], "additionalProperties": false}` and the answer's `value` is taken |
@@ -298,7 +298,7 @@ Runtime plugins read the effect's `meta`, so what they store follows the setting
 | `meta.tokens_cached_in` / `tokens_cache_write` | `usage.cacheRead` / `usage.cacheWrite`, summed the same way, each present only when at least one turn's own usage reported it | `usage.cache_read_input_tokens` / `usage.cache_creation_input_tokens`, summed the same way |
 | `meta.cost_usd` | `usage.cost`, summed | `total_cost_usd` |
 
-`--tools ""` turns off only Claude Code's built-in tools, so `claude_code` also passes `--strict-mcp-config`: no MCP server starts, neither one from your Claude Code config nor a project `.mcp.json`. Each call runs in a fresh temporary directory, so no project's `AGENTS.md`/`CLAUDE.md` is read, and in its own process group: a timeout or a cancelled run (Ctrl-C, SIGTERM) stops the CLI and everything it started. A timeout is retried like any other; a CLI error is not, and fails the attempt with the CLI's own message — an auth failure (`Failed to authenticate. API Error: 401 ...`) or a CLI too old for the requested model (`... version X or newer is required`). `params`, `messages` turns and images are not sent: the prompt arrives flattened, with one warning naming what was ignored.
+`--tools ""` turns off only Claude Code's built-in tools, so `claude_code` also passes `--strict-mcp-config`: no MCP server starts, neither one from your Claude Code config nor a project `.mcp.json`. The prompt is only text, whoever wrote what is in it: one that starts with `/` runs none of your skills or commands, and an `@path` in it attaches no file (both adapters set `CLAUDE_CODE_DISABLE_ATTACHMENTS=1`, which pi passes on when it uses Claude Code itself; the adapter's own `env` can set it back). Each call runs in a fresh temporary directory, so no project's `AGENTS.md`/`CLAUDE.md` is read, and in its own process group: a timeout or a cancelled run (Ctrl-C, SIGTERM) stops the CLI and everything it started. A timeout is retried like any other; a CLI error is not, and fails the attempt with the CLI's own message — an auth failure (`Failed to authenticate. API Error: 401 ...`) or a CLI too old for the requested model (`... version X or newer is required`). `params`, `messages` turns and images are not sent: the prompt arrives flattened, with one warning naming what was ignored.
 
 Both adapters stream by default, the same `runtime.adapters.<name>.stream: false` toggle every other streaming adapter has ("Streaming adapters and a prompt's live progress" above): `pi`'s own `message_update.assistantMessageEvent` and `claude_code`'s own `stream_event.event.delta` each carry a `text_delta` or a `thinking_delta` (every other `assistantMessageEvent`/SSE delta kind — a tool call's own delta, a `*_start`/`*_end`, Claude Code's own `signature_delta` — gives no delta), so these two also publish `meta.live.phase`/`thinking_chars`/`thinking_tail` alongside `text_tail`, the same way `ollama`, `anthropic` and the OpenAI-compatible family do from their own protocols' thinking fields (above). The result is parsed from the complete output exactly as today either way; a stream that ends before its own final event (pi's `message_end`, Claude Code's terminal `result`) fails the attempt the way an empty reply already does without streaming at all.
 
@@ -1059,15 +1059,17 @@ Not every plugin can actually be bounded by it:
 own disk — a `cof run-library`/`run_shared_orchestration` asset, a remote
 (refreshable, e.g. `github`) library source run by bare name or by the raw,
 resolved path of that source's own cache directory (#337), or any
-`use: ref:` child, reached from *any* document, trusted or not — is gated on
-an explicit yes before its tool effects may `shell`, `python_eval`,
-`fs-write` (write or delete a local path), or reach the `network`, the first
-time. A path-run document (`cof run ./my.yml`) is never asked about its own
-effects (see [Host settings versus orchestration documents](./threat-model.md#6-host-settings-versus-orchestration-documents)
-for the parallel rule on host settings), only about a `use: ref:` child it
-pulls in — unless that path resolves inside a refreshable source's cache
-directory, which is fetched content regardless of what string named it. The
-gate is the same on every surface — CLI, TUI, SDK, MCP, REST (#334) — see
+`use: ref:` child, reached from *any* document, trusted or not (and an
+`orchestration:` one that the library resolves, which is the same thing under
+the field's older name) — is gated on an explicit yes before it may `shell`,
+`python_eval`, `fs-write` (write or delete a local path), `fs-read` (read
+one), reach the `network`, or read the process's environment variables
+(`env`), the first time. A path-run document (`cof run ./my.yml`) is never
+asked about its own effects (see [Host settings versus orchestration documents](./threat-model.md#6-host-settings-versus-orchestration-documents)
+for the parallel rule on host settings), only about what it uses from a
+library: a `use: ref:` child, or a file inside a refreshable source's cache
+directory, which is fetched content regardless of what string names it, a
+`use: path:` or the command line. The gate is the same on every surface — CLI, TUI, SDK, MCP, REST (#334) — see
 [Surfaces](./guidebook/12-surfaces.md) for how each one reaches it, and a
 `cof run-library` run replayed via `cof run --last` or the TUI Runs view
 carries the same classification into the replay (#337). See [Threat Model §9](./threat-model.md#9-capability-consent-for-a-document-that-is-not-the-users-own)
@@ -1078,12 +1080,66 @@ for the CLI walkthrough. Each provider's capability tag
 | Capability | Providers |
 |---|---|
 | `shell` | `shell`, `agent`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ripgrep`, `pytest`, `awk`, `sed`, `pandoc`, `mediainfo`, `imagemagick`, `exiftool`, `7z`, `ping`, `traceroute`, `linter`, `ocr`, `gpg`, `diff_patch`, `pdf_render`, `ffmpeg`, `service` |
-| `python_eval` | `python_eval` |
+| `python_eval` | `python_eval`; `vector_search`, whose store can hold Python that chromadb runs as it opens it; `embed` and `rerank` with a model from a local folder, which can bring Python along |
 | `fs-write` | `agent`, `fs`, `tar`, `zip`, `gzip`, `vector_search`, `gdrive`, `screenshot` |
-| `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service` |
+| `fs-read` | `pdf_extract`; `csv`, `xml`, `html_extract` and `hash` with `from_path`; `s3` when it uploads a `path`; `comfyui` with a `reference_image`; `playwright` and `screenshot` on a `file://` page, and `rss` on anything but a web address |
+| `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `postgres`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service`, `embed`, `rerank`, `vector_search` |
+| `env` | `env_vars`; a model that is a server's address (below) |
+
+**What the yes covers.** The document and all that it uses, as it was: its
+prompt files, the files it names by `use: path:`, the library entries it names,
+what those use in turn, and the profiles in its `profiles` folder.
+`cof trust <document>` lists them. When any of it changes, or a name in it leads
+somewhere else, the document asks again. (Entries that ship with Circuitry
+don't count, and are free to use.)
+
+What couldn't be seen beforehand, because only a template names it, or what
+changed during the run, doesn't run in a document that was approved for
+something: its text could tell an approved step what to do. To allow it for one
+run, give that run everything the document may do with `--allow-capabilities`.
+(`cof run`, `cof run-library`, electricity and the SDK have that option. Over MCP
+or REST, and in the TUI, such a document can't do it.)
+
+A yes is for that one document. A library document can't use what you approved
+for another one, and in a document of your own, each library document that it
+uses asks for itself.
+
+**What counts.** A tool's `params` are judged as written: a `from_path` that is a template, and
+any `params_json` beside one of these tools, counts as reading a file.
+`shell`, `python_eval` and `fs-write` can read files too, so a tool with one
+of those doesn't ask for `fs-read` as well.
+
+Some things need consent that are no tool effect:
+
+- **A prompt's image `assets`** are read, or fetched by whoever runs the
+  model. A `ref` with a URL needs `network`, since that URL can carry anything
+  the document knows, a local path needs `fs-read`, and a `ref` that starts
+  with a template needs both.
+- **A prompt's `params`** go to the model's provider as they are. The ones
+  that say how to answer (`temperature`, `stop`, `reasoning_effort`,
+  `response_format` and the like) need nothing. Any other key (`messages`,
+  `tools`, `mcp_servers`, ...) needs `network`, and so does an address inside
+  any of them: they can have the provider open it.
+- **A `model:` that is a server's address** (litellm takes
+  `oobabooga/https://…`) needs `network` and `env`: that server is sent the
+  prompt, and your API key for the service too by some versions of litellm.
+- **A `use: path:` to a file outside the folder the document came in**, or back
+  into it by way of another one, needs `fs-read`. That folder is the tree a remote source fetched, or a
+  `cof run-library` asset's own directory. An entry of a `folder` source is on
+  your disk already: it may name any file in that source's folder, or in the
+  project around it. A library document's own folder is also where it is looked
+  for first, ahead of the folder you run it from. A library entry that is a link
+  to a file in none of your libraries is such a file, too: without `fs-read` it
+  isn't there.
+- **What steps written at run time may use**, the `allow_tools` of a
+  `reflector` or a `use: inline:`, is asked about up front with the rest.
+
+All of this is checked again when a tool, a prompt, an image or a child is
+about to run, with the values it runs with. What turns out to need more than
+was approved is refused.
 
 Two `network`-only providers also save a file as a side effect, under
-params none of the four capabilities names on its own (#604) — only a
+params none of the capabilities names on its own (#604) — only a
 document run by path may use them that way, the same rule `http`'s
 `save_to` follows (#602): `comfyui`'s `image_output` (default `path`; see
 [its params reference](#comfyui-params-reference)) and `s3`'s `mode: get`
@@ -1251,7 +1307,9 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
   override of an otherwise-safe literal, or a profile that switches the
   provider to `comfyui` after the check, is caught later, at dispatch. A
   bundled or library entry that needs a local image can be ejected (`cof
-  eject <name>`) and run by path instead. electricity doesn't implement
+  eject <name>`) and run by path instead. A document from a library only gets
+  `base64`: a `url` would tell it where your ComfyUI is, so that step fails
+  when it runs. electricity doesn't implement
   `comfyui` yet, so it refuses it with the preview marker regardless of
   this rule.
 
@@ -1493,7 +1551,8 @@ changes — no percent-decoding, no re-encoding, no case change.
 Every other surface that names a configured or requested URL applies
 the same rule, through the one shared function each engine has for it.
 The `runtime.effective_settings` snapshot (`--out`, `--json`,
-`--live-state`, `last-run.json`) applies it to a string under a URL key
+`--live-state`, `last-run.json`; of a library document's run, only the
+settings that such a document may set itself) applies it to a string under a URL key
 (`url`, `base_url`, `api_base`, `endpoint`, `expo_url`, `proxy`, any key
 ending in `_url` or `_proxy`, at any depth), keeping a `***REDACTED***@`
 marker (and that same marker for a masked query value) instead of
@@ -3291,13 +3350,12 @@ progress back to `run.json`, rather than risking losing it all again on a
 second interruption.
 
 **Safety.** `--resume` refuses to continue against a document that changed
-since the saved run — it compares content hashes, the same digest
-`document_content_digest` computes for capability consent (`cof trust`),
+since the saved run — it compares content hashes (`document_content_digest`),
 so it also catches a referenced prompt file (`{file: ...}`) changing, not
 just the orchestration YAML's own bytes — unless you pass `--force`; a
 saved state with no recorded hash at all refuses the same way, since there
 is then no way to tell whether the document changed. A state saved by a
-release before this digest became the one every surface uses still
+release before this digest existed still
 resumes without `--force` too: the hash its own, now-retired algorithm
 wrote is accepted as well, as long as the document genuinely hasn't
 changed — with that old algorithm's own blind spot: it concatenated

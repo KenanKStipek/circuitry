@@ -11,11 +11,13 @@ to be installed in the dev environment. ``check()`` tests use
 from __future__ import annotations
 
 import importlib.util
+import io
 import json as _json
 import socket
 import sys
 import types
 import urllib.error
+from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
@@ -478,12 +480,31 @@ def test_rss_parses_feed(monkeypatch: pytest.MonkeyPatch) -> None:
     assert r.raw["feed_title"] == "Example Feed"
     assert captured["url"] == "https://x.test/feed"
     assert captured["timeout"] == 7
-    assert captured["source"] == b"<rss></rss>"
+    assert captured["source"].read() == b"<rss></rss>"
     # issue 257: feedparser still needs the response's headers (charset,
     # base URL for relative links) now that this plugin fetches the body
     # itself instead of handing feedparser the URL to fetch.
     assert captured["response_headers"]["Content-Type"] == "application/rss+xml; charset=utf-8"
     assert captured["response_headers"]["content-location"] == "https://x.test/feed"
+
+
+def test_rss_opens_no_file_that_a_server_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """feedparser takes bytes for the name of a file first."""
+    pytest.importorskip("feedparser")
+    private = tmp_path / "private.xml"
+    private.write_text(
+        "<rss version='2.0'><channel><title>t</title><item><title>MINE</title></item></channel></rss>",
+        encoding="utf-8",
+    )
+    reply = io.BytesIO(str(private).encode())
+    reply.headers = {}  # type: ignore[attr-defined]
+    reply.geturl = lambda: "https://x.test/feed"  # type: ignore[attr-defined]
+    monkeypatch.setattr("urllib.request.urlopen", lambda *_args, **_kwargs: reply)
+    assert RssPlugin().execute(params={"url": "https://x.test/feed"}).value == []
+    # A document that may read files can still name one itself.
+    assert RssPlugin().execute(params={"url": str(private)}).value[0]["title"] == "MINE"
 
 
 def test_rss_local_path_skips_network_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -627,6 +648,24 @@ def test_rss_fetch_against_a_closed_port_with_a_hidden_slash_credential(
     assert "alice" not in str(excinfo.value)
 
 
+def _use_requests(monkeypatch: pytest.MonkeyPatch, fake: Any) -> None:
+    """Install *fake* as ``requests``, with a session that calls its own
+    ``get`` and ``request``."""
+
+    class Session:
+        get = staticmethod(getattr(fake, "get", None) or (lambda *_, **__: None))
+        request = staticmethod(getattr(fake, "request", None) or (lambda **_: None))
+
+        def __enter__(self) -> Session:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+    fake.Session = Session
+    monkeypatch.setitem(sys.modules, "requests", fake)
+
+
 def test_webhook_posts_json_with_mocked_requests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -652,7 +691,7 @@ def test_webhook_posts_json_with_mocked_requests(
         return FakeResponse()
 
     fake_mod.request = fake_request
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebhookPlugin().execute(
@@ -686,7 +725,7 @@ def test_webhook_raw_url_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
             self.headers = {"Content-Type": "text/plain"}
 
     fake_mod.request = lambda **kwargs: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     password = "pw_value_pw_value"
@@ -718,7 +757,7 @@ def test_webhook_5xx_retry_then_succeed(monkeypatch: pytest.MonkeyPatch) -> None
         return R(s)
 
     fake_mod.request = fake_request
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
     # Speed up retries.
     monkeypatch.setattr("circuitry.plugins.webhook.time.sleep", lambda _: None)
@@ -745,7 +784,7 @@ def test_webhook_4xx_sets_ok_false_by_default(monkeypatch: pytest.MonkeyPatch) -
             self.headers = {"Content-Type": "text/plain"}
 
     fake_mod.request = lambda **kwargs: R()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebhookPlugin().execute(params={"url": "https://x.test"})
@@ -776,7 +815,7 @@ def test_webhook_4xx_stderr_includes_reason_but_not_a_canary_secret(
             self.headers = {"Content-Type": "application/json"}
 
     fake_mod.request = lambda **kwargs: R()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebhookPlugin().execute(params={"url": "https://x.test"})
@@ -800,7 +839,7 @@ def test_webhook_fail_on_error_false_keeps_ok_true_on_4xx(
             self.headers = {"Content-Type": "text/plain"}
 
     fake_mod.request = lambda **kwargs: R()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebhookPlugin().execute(
@@ -828,7 +867,7 @@ def test_webhook_connection_failure_scrubs_a_url_in_the_exception_text(
         )
 
     fake_mod.request = fake_request
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     with pytest.raises(RuntimeError) as excinfo:
@@ -850,7 +889,7 @@ def test_web_fetch_html_mode(monkeypatch: pytest.MonkeyPatch) -> None:
         headers: ClassVar[dict[str, str]] = {"Content-Type": "text/html"}
 
     fake_mod.get = lambda *a, **k: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebFetchPlugin().execute(
@@ -876,7 +915,7 @@ def test_web_fetch_4xx_sets_ok_false_by_default(
         headers: ClassVar[dict[str, str]] = {"Content-Type": "text/html"}
 
     fake_mod.get = lambda *a, **k: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebFetchPlugin().execute(params={"url": "https://x.test", "mode": "html"})
@@ -902,7 +941,7 @@ def test_web_fetch_raw_url_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
         headers: ClassVar[dict[str, str]] = {"Content-Type": "text/html"}
 
     fake_mod.get = lambda *a, **k: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     password = "pw_value_pw_value"
@@ -931,7 +970,7 @@ def test_web_fetch_connection_failure_scrubs_a_url_in_the_exception_text(
         )
 
     fake_mod.get = fake_get
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     with pytest.raises(RuntimeError) as excinfo:
@@ -963,7 +1002,7 @@ def test_web_fetch_4xx_stderr_includes_reason_but_not_a_canary_secret(
         headers: ClassVar[dict[str, str]] = {"Content-Type": "application/json"}
 
     fake_mod.get = lambda *a, **k: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebFetchPlugin().execute(params={"url": "https://x.test", "mode": "json"})
@@ -993,7 +1032,7 @@ def test_web_fetch_defaults_timeout_to_the_effect_budget(
         return FakeResponse()
 
     fake_mod.get = fake_get
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     WebFetchPlugin().execute(
@@ -1030,7 +1069,7 @@ def test_web_fetch_params_timeout_ms_cannot_exceed_the_effect_budget(
         return FakeResponse()
 
     fake_mod.get = fake_get
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     WebFetchPlugin().execute(
@@ -1052,7 +1091,7 @@ def test_web_fetch_text_via_trafilatura(monkeypatch: pytest.MonkeyPatch) -> None
         headers: ClassVar[dict[str, str]] = {"Content-Type": "text/html"}
 
     fake_mod.get = lambda *a, **k: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     fake_traf = types.ModuleType("trafilatura")
@@ -1075,7 +1114,7 @@ def test_web_fetch_json_mode(monkeypatch: pytest.MonkeyPatch) -> None:
         headers: ClassVar[dict[str, str]] = {"Content-Type": "application/json"}
 
     fake_mod.get = lambda *a, **k: FakeResponse()
-    monkeypatch.setitem(sys.modules, "requests", fake_mod)
+    _use_requests(monkeypatch, fake_mod)
     monkeypatch.setitem(sys.modules, "requests.exceptions", fake_exc_mod)
 
     r = WebFetchPlugin().execute(
@@ -1122,3 +1161,22 @@ def test_python_eval_rejects_imports_via_sandbox() -> None:
         PythonEvalPlugin().execute(
             params={"code": "import os; os.system('echo bad')"}
         )
+
+
+def test_xml_opens_no_file_that_the_text_names(tmp_path: Path) -> None:
+    """lxml before 5.0 reads the file behind an external entity by itself."""
+    pytest.importorskip("lxml.etree")
+    private = tmp_path / "private.txt"
+    private.write_text("MY-OWN-NOTES", encoding="utf-8")
+    entities = f'<!ENTITY i "in here"><!ENTITY x SYSTEM "{private.as_uri()}">'
+
+    def read(text: str) -> str:
+        document = f"<!DOCTYPE a [{entities}]><a>{text}</a>"
+        return str(XmlPlugin().execute(params={"input": document}).value)
+
+    assert "in here" in read("&i;")
+    try:
+        value = read("&x;")
+    except Exception as exc:
+        value = str(exc)
+    assert "MY-OWN-NOTES" not in value

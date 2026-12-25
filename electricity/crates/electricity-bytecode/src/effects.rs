@@ -157,6 +157,11 @@ pub struct PromptOp {
     pub deterministic: bool,
     pub inputs: Option<ParamNode>,
     pub assets: Vec<AssetRef>,
+    /// What the document has whoever runs the model do
+    /// (`electricity_config::prompt_capabilities` of the effect as it is
+    /// written): checked against its consent when the prompt runs. A model or
+    /// provider that the user's own profile puts here isn't in it.
+    pub needs: std::collections::BTreeSet<String>,
     /// `None` unless `retries:` was a *non-empty* mapping (Python's `if
     /// retries_raw and isinstance(retries_raw, dict)`, `core/compiler.py:
     /// 1582-1589`) -- `retries: {}` is `None` too, so `runtime.

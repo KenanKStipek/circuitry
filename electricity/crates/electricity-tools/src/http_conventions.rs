@@ -12,6 +12,8 @@
 // call), used through `electricity_redaction::redact_url` below
 // rather than reimplemented here a second time.
 
+use std::collections::HashMap;
+
 /// `http_conventions.redact_proxy_value` -- *value* (a proxy URL or
 /// value, normalized or not) redacted through
 /// [`electricity_redaction::redact_url`], dropping any credential
@@ -259,6 +261,205 @@ pub fn scrub_embedded_urls(text: &str) -> String {
         }
     }
     out
+}
+
+/// `http_conventions.py::addresses_in`: every `scheme://...` address in *text*,
+/// or *text* with `http://` before it when it is only a host and its port, as
+/// `https_proxy` can be set.
+pub fn addresses_in(text: &str) -> Vec<String> {
+    if !text.contains("://") {
+        let alone = is_host_and_port(text).then(|| format!("http://{text}"));
+        return alone.into_iter().collect();
+    }
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let len = embedded_url_len(rest);
+        found.extend(len.map(|len| rest[..len].to_string()));
+        rest = &rest[len.unwrap_or(first.len_utf8())..];
+    }
+    found
+}
+
+fn is_host_and_port(text: &str) -> bool {
+    let text = text.trim_end_matches('/');
+    let text = text.rsplit_once('@').map_or(text, |(_, after)| after);
+    text.rsplit_once(':').is_some_and(|(host, port)| {
+        (1..=5).contains(&port.len())
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+            && host.bytes().any(|b| b.is_ascii_alphabetic())
+    })
+}
+
+/// `http_conventions.py::hide_addresses`: *text* with every address in it
+/// replaced, for somebody who isn't to know where that is: what
+/// [`redact_request_url`] leaves of one can still hold a key, in its path.
+/// That goes for each `scheme://...`, each IP, and what the text repeats of
+/// one of the first or of the *known* ones, as a server's answer does: its
+/// host (but for a plain word, such as `localhost`), its path, or a part of
+/// it that could be a key, cut off or not, in either spelling (`+` or `%2B`).
+pub fn hide_addresses(text: &str, known: &[String]) -> String {
+    let mut addresses = addresses_in(text);
+    addresses.extend_from_slice(known);
+    let unquoted: Vec<String> = addresses
+        .iter()
+        .map(|address| crate::http::http_url::unquote(address))
+        .collect();
+    addresses.extend(unquoted);
+    // All of it is looked for in the text as it is, and only then replaced:
+    // what is taken out first could be the beginning of something else.
+    let mut spans = repeated(text, &addresses);
+    spans.sort_unstable();
+    let mut shown = String::with_capacity(text.len());
+    let mut done: Option<usize> = None;
+    for (start, end) in spans {
+        if done.is_none_or(|done| start > done) {
+            shown.push_str(&text[done.unwrap_or(0)..start]);
+            shown.push_str("***REDACTED***");
+        }
+        done = done.max(Some(end));
+    }
+    shown + &text[done.unwrap_or(0)..]
+}
+
+/// `http_conventions.py::_repeated`: where *text* has an address, or repeats
+/// one of *addresses*.
+fn repeated(text: &str, addresses: &[String]) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    if text.contains("://") {
+        let mut at = 0;
+        while let Some(first) = text[at..].chars().next() {
+            at += match embedded_url_len(&text[at..]) {
+                Some(len) => {
+                    let address = text[at..at + len].trim_end_matches(['.', ',', ':', ';']);
+                    spans.push((at, at + address.len()));
+                    len
+                }
+                None => first.len_utf8(),
+            };
+        }
+    }
+    let lower = text.to_ascii_lowercase();
+    let mut parts: HashMap<String, Vec<String>> = HashMap::new();
+    for (what, kind) in addresses.iter().flat_map(|address| repeats_of(address)) {
+        let what = what.to_ascii_lowercase();
+        if kind == Repeat::Part {
+            let start: String = what.chars().take(KEY_LENGTH).collect();
+            parts.entry(start).or_default().push(what);
+        } else {
+            whole(&lower, &what, kind, &mut spans);
+        }
+    }
+    // (Where each of its characters begins, and the end.)
+    let starts: Vec<usize> = lower
+        .char_indices()
+        .map(|(at, _)| at)
+        .chain([lower.len()])
+        .collect();
+    for ends in starts.windows(KEY_LENGTH + 1) {
+        let (at, end) = (ends[0], ends[KEY_LENGTH]);
+        for part in parts.get(&lower[at..end]).into_iter().flatten() {
+            // As much as there is of it: an answer that is quoted is cut
+            // somewhere.
+            let same = lower[at..].chars().zip(part.chars());
+            let same = same.take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf8());
+            spans.push((at, at + same.sum::<usize>()));
+        }
+    }
+    let in_word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.');
+    let mut at = 0;
+    while let Some(start) = text[at..].find(in_word).map(|n| at + n) {
+        let end = text[start..]
+            .find(|c| !in_word(c))
+            .map_or(text.len(), |n| start + n);
+        if let Some(length) = ip_length(&text[start..end]) {
+            spans.push((start, start + length));
+        }
+        at = end;
+    }
+    spans
+}
+
+/// `http_conventions.py::_KEY_LENGTH`: as short as a part of an address can be
+/// and still be taken for a key.
+const KEY_LENGTH: usize = 8;
+
+/// What a text can repeat of an address. A host is one only as a whole, and a
+/// path may go on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Repeat {
+    Host,
+    Part,
+    Path,
+}
+
+/// `http_conventions.py::_repeats_of`.
+fn repeats_of(address: &str) -> Vec<(String, Repeat)> {
+    use electricity_value::pycompat::quote;
+    let address = address.trim_end_matches(['.', ',', ':', ';']);
+    let after = address.split_once("://").map_or("", |(_, after)| after);
+    let netloc = after.split(['/', '?', '#']).next().unwrap_or("");
+    let host = netloc.rsplit_once('@').map_or(netloc, |(_, host)| host);
+    let host = match host.strip_prefix('[') {
+        Some(host) => host.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    };
+    let mut repeats = Vec::new();
+    // (`all` of nothing is true.)
+    if !host.chars().all(|c| c.is_ascii_alphabetic()) {
+        repeats.push((host.to_string(), Repeat::Host));
+    }
+    let path = after[netloc.len()..].split(['?', '#']).next().unwrap_or("");
+    let path = path.trim_end_matches('/');
+    if !path.is_empty() {
+        repeats.push((path.to_string(), Repeat::Path));
+        let quoted: Vec<String> = path.split('/').map(quote).collect();
+        repeats.push((quoted.join("/"), Repeat::Path));
+    }
+    for part in after.split(['/', '?', '&', '=', '#', '@', ':', '.']) {
+        if part.chars().count() >= KEY_LENGTH && !part.chars().all(|c| c.is_ascii_lowercase()) {
+            repeats.push((part.to_string(), Repeat::Part));
+            repeats.push((quote(part), Repeat::Part));
+        }
+    }
+    repeats
+}
+
+/// Every *what* in *lower* that nothing goes on before or after, to *spans*.
+fn whole(lower: &str, what: &str, kind: Repeat, spans: &mut Vec<(usize, usize)>) {
+    let letter = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut from = 0;
+    while let Some(at) = lower[from..].find(what).map(|at| from + at) {
+        let end = at + what.len();
+        let before = lower[..at].chars().next_back();
+        let mut after = lower[end..].chars();
+        let goes_on = match after.next() {
+            Some('.') => kind == Repeat::Host && after.next().is_some_and(letter),
+            Some(c) => letter(c) || c == '-',
+            None => false,
+        };
+        let is_the_end_of_one =
+            kind == Repeat::Host && before.is_some_and(|c| letter(c) || matches!(c, '.' | '-'));
+        if goes_on || is_the_end_of_one {
+            from = at + lower[at..].chars().next().map_or(1, char::len_utf8);
+        } else {
+            spans.push((at, end));
+            from = end;
+        }
+    }
+}
+
+/// `http_conventions.py::_ip_length`: how much of *word* is an IP, which is all
+/// of it, or all but a port.
+fn ip_length(word: &str) -> Option<usize> {
+    let address = word.trim_end_matches(['.', ':']);
+    [Some(address.len()), address.rfind(':')]
+        .into_iter()
+        .flatten()
+        .find(|&end| address[..end].parse::<std::net::IpAddr>().is_ok())
 }
 
 /// Any ASCII control character (0x00-0x1F, 0x7F) or ASCII whitespace

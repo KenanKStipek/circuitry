@@ -53,7 +53,12 @@ fn run_on_small_stack(text: String) {
             match compile_document(&document, &origin()) {
                 Ok(program) => {
                     let _ = groups::unknown_group_errors(&program, &BTreeSet::new());
-                    let _ = cycles::detect_cycles(&document, Some(&PathBuf::from("/doc/root.yml")));
+                    let _ = cycles::detect_cycles(
+                        &document,
+                        Some(&PathBuf::from("/doc/root.yml")),
+                        None,
+                        None,
+                    );
                     let dumped = serde_json::to_string(&program).expect("serde dump");
                     assert!(!dumped.is_empty());
                     drop(program);
@@ -147,7 +152,8 @@ fn exactly_127_mixed_containers_compiles_and_runs_the_full_pipeline_on_a_2mib_st
                 )
             });
             let _ = groups::unknown_group_errors(&program, &BTreeSet::new());
-            let _ = cycles::detect_cycles(&document, Some(&PathBuf::from("/doc/root.yml")));
+            let _ =
+                cycles::detect_cycles(&document, Some(&PathBuf::from("/doc/root.yml")), None, None);
             let dumped = serde_json::to_string(&program).expect("serde dump");
             assert!(!dumped.is_empty());
             drop(program);

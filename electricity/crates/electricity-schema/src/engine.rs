@@ -794,6 +794,93 @@ pub(crate) fn multiple_of_well_formedness_error(node: &Value) -> Option<String> 
     None
 }
 
+/// `core/schema_corners.py::_HAS_SCHEME`: an absolute URI.
+fn has_scheme(text: &str) -> bool {
+    let Some((scheme, _)) = text.split_once(':') else {
+        return false;
+    };
+    scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+}
+
+/// `core/schema_corners.py::_strings_at`: each string under the keyword
+/// *wanted* anywhere in the schema *node*, in document order, read the way
+/// [`multiple_of_well_formedness_error`] reads one.
+fn strings_at<'a>(node: &'a Value, wanted: &str, found: &mut Vec<&'a str>) {
+    match node {
+        Value::Dict(dict) => {
+            if let Some(Value::Str(text)) = dict.get(&Value::Str(wanted.to_string())) {
+                found.push(text);
+            }
+            for (key, value) in dict.iter() {
+                let key = key.as_str().unwrap_or("");
+                if LITERAL_DATA_KEYS.contains(&key) {
+                    continue;
+                }
+                if NAME_MAP_SCHEMA_KEYS.contains(&key) {
+                    for (_, subschema) in value.as_dict().into_iter().flat_map(|map| map.iter()) {
+                        strings_at(subschema, wanted, found);
+                    }
+                    continue;
+                }
+                strings_at(value, wanted, found);
+            }
+        }
+        Value::List(items) => {
+            for item in items {
+                strings_at(item, wanted, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `core/schema_corners.py::_is_draft_4_or_older`: whether *schema* says it is
+/// written in a version whose keyword for its own address is `id`, not `$id`.
+fn is_draft_4_or_older(schema: &Value) -> bool {
+    schema
+        .as_dict()
+        .and_then(|dict| dict.get(&Value::from("$schema"))?.as_str())
+        .is_some_and(|version| {
+            ["draft-03", "draft-04"]
+                .iter()
+                .any(|draft| version.contains(&format!("json-schema.org/{draft}/")))
+        })
+}
+
+/// `core/schema_corners.py::outside_ref_error`: one message naming the first
+/// `$ref` in *schema* that leads to another address, or `None`. Neither
+/// engine ever fetches one; this says so in the same words. What takes a real
+/// resolver to tell is left to the validator: a relative `$ref` in a schema
+/// with an `$id`, a relative `$id`, and a version that has no `$id`.
+pub(crate) fn outside_ref_error(schema: &Value) -> Option<String> {
+    if is_draft_4_or_older(schema) {
+        return None;
+    }
+    let address = |text: &str| text.split('#').next().unwrap_or("").to_string();
+    let (mut ids, mut refs) = (Vec::new(), Vec::new());
+    strings_at(schema, "$id", &mut ids);
+    strings_at(schema, "$ref", &mut refs);
+    let ids: Vec<String> = ids.into_iter().map(address).collect();
+    if !ids.iter().all(|id| has_scheme(id)) {
+        return None;
+    }
+    let reference = refs.into_iter().find(|reference| {
+        let address = address(reference);
+        !address.is_empty()
+            && !ids.contains(&address)
+            && (ids.is_empty() || has_scheme(&address))
+            && !address.starts_with("http://json-schema.org/")
+            && !address.starts_with("https://json-schema.org/")
+    })?;
+    Some(format!(
+        "$ref {} is outside this schema, and schemas are never fetched",
+        Value::Str(reference.to_string()).py_repr()
+    ))
+}
+
 struct EvalGuard(Option<(usize, usize)>);
 
 impl Drop for EvalGuard {

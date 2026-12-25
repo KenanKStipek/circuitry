@@ -384,9 +384,9 @@ def _build_config_and_cmd(
 
     Refused before any I/O when ``url``'s scheme isn't http/https or
     its port is strictly invalid -- a schemeless ``url`` (a configured
-    ``base_url`` of ``localhost:11434``, say) is checked as curl itself
-    would read it, defaulting to ``http://``, never refused for that
-    alone. The proxy decision is Circuitry's own
+    ``base_url`` of ``localhost:11434``, say) means ``http://``, never
+    refused for that alone, and curl is given it that way: left to read
+    ``file:/etc/hosts`` by itself, it opens the file. The proxy decision is Circuitry's own
     (:func:`http_conventions.resolve_proxy`), written into the config
     file so curl's own environment reading never applies either way.
 
@@ -405,7 +405,7 @@ def _build_config_and_cmd(
 
     header_items = list(headers.items()) if isinstance(headers, Mapping) else list(headers)
     config_bytes = _curl_config_file(
-        url, header_items, proxy_url=proxy_url, form_fields=form_fields
+        normalized_url, header_items, proxy_url=proxy_url, form_fields=form_fields
     ).encode()
     if len(config_bytes) > _MAX_CONFIG_BYTES:
         raise ValueError(
@@ -417,6 +417,9 @@ def _build_config_and_cmd(
         "-q",
         "--silent",
         "--show-error",
+        # curl takes a dozen other schemes, `file` among them.
+        "--proto",
+        "=http,https",
         *(["--fail-with-body"] if fail else []),
         "--max-time",
         str(int(timeout_seconds)),

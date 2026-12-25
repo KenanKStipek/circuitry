@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -129,6 +130,11 @@ class CurationSource:
     def __init__(self, name: str = CURATION_SOURCE_NAME) -> None:
         self.name = name
 
+    @property
+    def root(self) -> Path:
+        """The folder its entries are in."""
+        return _curation_dir()
+
     def provenance(self) -> dict[str, str]:
         """Where these entries came from, for the TUI detail pane.
 
@@ -181,10 +187,20 @@ class FolderSource:
     #: A local directory is always current; re-reading it is not a fetch.
     REFRESHABLE = False
 
-    def __init__(self, name: str, path: Path) -> None:
+    def __init__(
+        self, name: str, path: Path, *, hides: Callable[[Path], bool] | None = None
+    ) -> None:
         self.name = name
         self.path = path
+        #: Which files aren't there for whoever asks
+        #: (:meth:`LibraryRegistry.without_links_out`).
+        self._hides = hides
         self._cache: list[Entry] | None = None
+
+    @property
+    def root(self) -> Path:
+        """The folder its entries are in."""
+        return self.path
 
     def refresh(self) -> None:
         """Drop the cached scan so the next `list_entries()` re-reads disk."""
@@ -238,7 +254,8 @@ class FolderSource:
         for suffix in FOLDER_SUFFIXES:
             found.extend(self.path.rglob(f"*{suffix}"))
         return sorted(
-            (p for p in found if p.is_file()),
+            # (In this order: a link that goes in a circle leads nowhere.)
+            (p for p in found if os.path.isfile(p) and not (self._hides and self._hides(p))),
             key=lambda p: p.relative_to(self.path).as_posix(),
         )
 
@@ -496,6 +513,48 @@ class LibraryRegistry:
         resolution = self.resolve(ref)
         return resolution.entry if resolution is not None else None
 
+    def leads_out(self, path: Path) -> bool:
+        """Whether what a source has at *path* is a link to a file that is in
+        none of the libraries. (What a remote source fetched has no links.)"""
+        from ..core.prompt_files import (
+            NotFollowed,
+            in_its_folder,
+            path_is_inside,
+            real_path,
+        )
+        from .document_consent import is_bundled
+
+        folders = [getattr(source, "root", None) for source in self.sources]
+        roots = [Path(folder).resolve() for folder in folders if folder is not None]
+        try:
+            file = real_path(in_its_folder(path), only_in=roots)
+        except NotFollowed:
+            return True
+        return not (
+            any(path_is_inside(file, root) for root in roots)
+            or is_bundled(file)
+            or self.is_cache_path(file)
+        )
+
+    def without_links_out(self, came_in: Path) -> LibraryRegistry:
+        """These libraries for a document that came in the folder *came_in*
+        and may not read the user's files. A link to one of those isn't there,
+        whether it leads anywhere or not: or the document could tell which
+        files the user has, by the entry that it gets."""
+        from ..core.prompt_files import in_its_folder, leads_into
+
+        def hides(path: Path) -> bool:
+            return self.leads_out(path) and not leads_into(in_its_folder(path), came_in)
+
+        return LibraryRegistry(
+            [
+                FolderSource(source.name, source.path, hides=hides)
+                if isinstance(source, FolderSource)
+                else source
+                for source in self.sources
+            ]
+        )
+
     def is_cache_path(self, path: Path) -> bool:
         """Whether *path*, resolved (symlinks followed), lies inside some
         refreshable source's cache directory — e.g. the local copy a
@@ -666,7 +725,7 @@ def confinement_root_for_document(
 ) -> Path:
     """The `{file: ...}` confinement root for *document_path*, shared by
     every surface that compiles it: ``cli.runtime_shim.run()``/``validate()``
-    and ``cli.trust._trust_document`` (issue #396).
+    and the TUI's own check (issue #396).
 
     A document named by a path inside some `github` source's own cache
     (*is_cache_path*), or resolved from one by bare library name
@@ -687,6 +746,57 @@ def confinement_root_for_document(
         cached_root = library_registry.cached_tree_root(document_path)
         return cached_root if cached_root is not None else document_dir
     return default_project_root(document_dir)
+
+
+def library_root(path: Path, *, runtime: dict[str, Any] | None) -> Path:
+    """The folder that the library document at *path* came in. A file it names
+    there is its own; any other is one of the user's.
+
+    That is the tree a remote source fetched at one commit, or the document's
+    own directory where that isn't known (a ``cof run-library`` asset). An
+    entry of a source on the user's disk came in that source's folder, or in
+    the whole project around it when that is wider, which is as far as the
+    entry's own ``{file: ...}`` may reach.
+    """
+    from ..core.prompt_files import default_project_root, followed, path_is_inside
+
+    registry = LibraryRegistry.from_runtime(runtime)
+    document = followed(path)
+    if registry.is_cache_path(document):
+        return (registry.cached_tree_root(document) or document.parent).resolve()
+    roots = [getattr(source, "root", None) for source in registry.sources]
+    around = [
+        root.resolve()
+        for root in roots
+        if root is not None and path_is_inside(document, root.resolve())
+    ]
+    if not around:
+        return document.parent
+    innermost = max(around, key=lambda root: len(root.parts))
+    project = default_project_root(document.parent)
+    return project if path_is_inside(innermost, project) else innermost
+
+
+def child_confinement_root(
+    document_dir: Path, *, runtime: dict[str, Any] | None, came_in: Path | None = None
+) -> Path:
+    """:func:`confinement_root_for_document` for a document in *document_dir*
+    that a ``use`` effect named by its path. What a library fetched stays
+    inside that, however it is reached, and what a library document brings
+    along stays inside the folder they both came in (*came_in*, its
+    :func:`library_root`).
+    """
+    from ..core.prompt_files import path_is_inside
+
+    if came_in is not None and path_is_inside(document_dir, came_in):
+        return came_in
+    registry = LibraryRegistry.from_runtime(runtime)
+    return confinement_root_for_document(
+        document_dir,
+        document_dir,
+        library_registry=registry,
+        is_cache_path=registry.is_cache_path(document_dir),
+    )
 
 
 def _configured_sources(cfg: CircuitryConfig | None) -> list[dict[str, Any]]:

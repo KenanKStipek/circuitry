@@ -35,6 +35,7 @@
           "deterministic": false,
           "inputs": null,
           "assets": null,
+          "needs": [],
           "retries": null,
           "on_error": "fail",
           "description": null,

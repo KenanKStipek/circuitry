@@ -7,11 +7,6 @@
 //! wiring: `exec::prompt::execute_prompt` calls it once, right after
 //! the retry policy is resolved and before `build_options`, and acts
 //! on whichever of [`Posture`]'s three cases comes back.
-//!
-//! `_check_capability_ceiling` (`core/decompose.py:582-607`) is not
-//! ported (#448's Settled question 9): electricity never installs a
-//! capability ceiling, so that check is always `[]` here, and
-//! [`validate_plan`] never calls an equivalent of it at all.
 
 use std::rc::Rc;
 
@@ -344,7 +339,27 @@ fn check_allowlists(plan: &Plan, runtime_config: &Value) -> Vec<String> {
     )
 }
 
-/// `core/decompose.py::_validate_generated_yaml` (issue #682): the four
+/// `core/decompose.py::_check_capability_ceiling`: a plan may use no
+/// capability beyond those the document it serves was consented for.
+fn check_capability_ceiling(yaml: &str, runtime_config: &Value) -> Vec<String> {
+    let Ok(parsed) = electricity_yaml::load_yaml_last_key_wins(yaml) else {
+        return Vec::new(); // already reported by the schema check
+    };
+    let beyond = electricity_config::capabilities_beyond_ceiling(
+        &electricity_config::required_capabilities(&parsed),
+        runtime_config,
+    );
+    if beyond.is_empty() {
+        return Vec::new();
+    }
+    let beyond: Vec<String> = beyond.into_iter().collect();
+    vec![format!(
+        "the plan needs capabilities beyond this document's consented ones: {}",
+        beyond.join(", ")
+    )]
+}
+
+/// `core/decompose.py::_validate_generated_yaml` (issue #682): the five
 /// checks every generated plan -- planned (score trigger) or
 /// deterministically generated (size trigger) -- must pass before it
 /// runs, minus the schema/chunk-count checks [`validate_plan`] alone
@@ -374,6 +389,7 @@ fn validate_generated_yaml(
     }
     let mut problems = check_merge_contract(&throwaway);
     problems.extend(check_allowlists(&throwaway, runtime_config));
+    problems.extend(check_capability_ceiling(yaml, runtime_config));
     problems.extend(check_generated_tool_ceiling(
         yaml,
         frame,
@@ -434,9 +450,7 @@ fn decomposition_allowed_providers(frame: &Frame) -> std::collections::BTreeSet<
     }
 }
 
-/// `core/decompose.py::_validate_plan`. `_check_capability_ceiling`
-/// is not ported (this module's own doc comment); nothing stands in
-/// for it here.
+/// `core/decompose.py::_validate_plan`.
 ///
 /// `Err` is `_validate_plan`'s own uncaught-`ValueError` escape (a
 /// calendar-invalid timestamp in the plan's own YAML, issue #528's own
@@ -514,6 +528,7 @@ pub fn validate_plan(
 
     problems.extend(check_merge_contract(plan));
     problems.extend(check_allowlists(plan, runtime_config));
+    problems.extend(check_capability_ceiling(&yaml, runtime_config));
     problems.extend(check_generated_tool_ceiling(
         &yaml,
         frame,
@@ -3137,6 +3152,38 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_is_held_to_what_its_document_was_consented_for() {
+        let yaml = "effects:\n  - {type: tool, name: merge, provider: awk, params: {program: '{print}'}}\n";
+        let beyond = "the plan needs capabilities beyond this document's consented ones: shell";
+        let config = |ceiling: Option<&[&str]>| match ceiling {
+            None => dict(vec![]),
+            Some(names) => dict(vec![(
+                "_capability_ceiling",
+                Value::List(names.iter().copied().map(Value::from).collect()),
+            )]),
+        };
+        for (ceiling, refused) in [
+            (Some(&[] as &[&str]), true),
+            (Some(&["network"]), true),
+            (Some(&["network", "shell"]), false),
+            (None, false),
+        ] {
+            let config = config(ceiling);
+            let plan = ok_plan(yaml, "prime.merge.value");
+            let planned = validate_plan(&plan, 5, &config, &Frame::root(), "").unwrap();
+            let split =
+                validate_generated_yaml(yaml, "prime.merge.value", &config, &Frame::root(), "");
+            for problems in [planned, split] {
+                assert_eq!(
+                    problems.contains(&beyond.to_string()),
+                    refused,
+                    "{ceiling:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn base_meta_uses_float_score_and_threshold_and_int_depth() {
         let settings = DecompositionSettings::default();
         let base = base_meta(50.0, &settings, 1);
@@ -3428,6 +3475,7 @@ mod tests {
             deterministic: false,
             inputs: None,
             assets: Vec::new(),
+            needs: Default::default(),
             retries: None,
             description: None,
             group: None,

@@ -15,6 +15,7 @@ import base64
 import io
 import json
 import socket
+import types
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from urllib.error import HTTPError, URLError
 import pytest
 from typer.testing import CliRunner
 
+from circuitry.cli import github_source
 from circuitry.cli.app import app
 from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.github_source import GitHubSource, default_cache_root
@@ -944,6 +946,18 @@ def test_cache_root_honours_env_overrides(monkeypatch: pytest.MonkeyPatch) -> No
     assert default_cache_root() == Path("/tmp/xdg/circuitry/library")
     monkeypatch.setenv("CIRCUITRY_CACHE_DIR", "/tmp/explicit")
     assert default_cache_root() == Path("/tmp/explicit")
+
+
+@pytest.mark.parametrize("name", ["..\\..\\x.yml", "C:\\x.yml", "C:x.yml", "a/..\\b.yml"])
+def test_a_file_name_that_windows_takes_for_a_path_is_refused_there(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Elsewhere it is only a name."""
+    assert github_source._safe_relative_name(name) == name
+    monkeypatch.setattr(github_source, "os", types.SimpleNamespace(name="nt"))
+    with pytest.raises(LibraryFetchError, match="unsafe repository path"):
+        github_source._safe_relative_name(name)
+    assert github_source._safe_relative_name("/a/b.yml") == "a/b.yml"
 
 
 def test_source_name_cannot_escape_the_cache_root(tmp_path: Path) -> None:

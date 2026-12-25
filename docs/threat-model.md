@@ -193,7 +193,12 @@ another adapter is not handed to the CLI. `claude_code` passes
 `--strict-mcp-config`, because `--tools ""` turns off only Claude Code's
 built-in tools: without it, MCP servers from the user's Claude Code config
 or a project `.mcp.json` would start and their tools would be offered to
-the model. Which binary runs is
+the model. Claude Code also acts on a prompt's text itself: it attaches a
+file that the text mentions as `@path`, with every tool off, and runs a
+command or skill that it starts with. Prompts often hold somebody else's
+text, so both adapters set `CLAUDE_CODE_DISABLE_ATTACHMENTS=1` (pi can be
+running a Claude Code of its own) and `claude_code` passes
+`--disable-slash-commands`. Which binary runs is
 `runtime.adapters.<name>.binary`, a host setting a limited document cannot
 set (see [What a document can set](guidebook/04-configuration.md#what-a-document-can-set)).
 An alias of either adapter (`runtime.adapters.<alias>.adapter`) can add
@@ -247,7 +252,12 @@ the redaction helper (below) before being stored.
 **Mitigation — state serialization.** The `runtime.effective_settings`
 snapshot embedded in run state (and surfaced via `--out`, `--json`,
 `--live-state`, and the `~/.config/circuitry/last-run.json` replay file)
-goes through a centralized redaction helper before being written. The
+goes through a centralized redaction helper before being written. A
+document's own templates can read that snapshot, and no helper can know every
+way a secret is written (an MCP server's address can hold its key in the
+path), so in the run of a limited document from a library it holds only the
+settings that such a document may set itself, and of the user's profile not
+where runs are saved (`out`, `persistence`). The
 helper deny-lists keys matching `api_key`, `token`, `password`, `secret`,
 `bearer`, and `authorization` (case-insensitive, with snake/kebab/dot
 suffixes). A string value under a URL key (`url`, `base_url`, `api_base`,
@@ -298,8 +308,8 @@ signature verification today — anyone with write access to the shared
 library can publish an asset. Treat shared-library assets the same way you
 would treat any third-party orchestration: prefer fetching from a library
 you control, or read the YAML before running it. [Section 9](#9-capability-consent-for-a-document-that-is-not-the-users-own)
-covers the consent gate a `cof run-library` asset's `shell`/`python_eval`/
-`fs-write`/`network` tool effects go through before they run.
+covers the consent gate a `cof run-library` asset goes through before it can
+do anything to this machine, read anything on it or reach the network.
 
 ### 6. Host settings versus orchestration documents
 
@@ -487,29 +497,79 @@ saw it coming.
 registry so the tag can't drift from it), with what it can do to the host:
 `shell` (runs an external binary with effect-supplied arguments — the
 `shell` plugin and every "subprocess wrapper" in `circuitry.plugins.factory`),
-`python_eval` (evaluates document-supplied Python), `fs-write` (writes or
-deletes an arbitrary local path without shelling out), and `network`
-(reaches a remote host: the HTTP family, a cloud/SaaS SDK, a DNS/ping-style
-probe, a download). Before the first run of a document that did not come
-from the user's own disk — a `cof run-library`/`run_shared_orchestration`
-asset, a remote (refreshable, e.g. `github`) library source run by bare
-name (`cof run hub:entry`), or any `use: ref:` child, reached from *any*
-document, trusted or not — the capability gate works out, statically,
+`python_eval` (evaluates document-supplied Python, or loads a model or a
+vector store from a local folder, which can hold some), `fs-write` (writes or
+deletes an arbitrary local path without shelling out), `fs-read` (reads one),
+`network` (reaches a remote host: the HTTP family, a cloud/SaaS SDK, a
+DNS/ping-style probe, a download), and `env` (reads the process's
+environment variables, where API keys live, or has one of those keys sent to an
+address of the document's choice). A few tools read a file only
+when their params ask for it (`from_path`), and need `fs-read` only then.
+A prompt that shows a model an image needs `fs-read` for a local one and
+`network` for a URL: whoever runs the model fetches it, so whoever answers at
+that address reads whatever the document put in it. The same goes for a
+prompt's `params`, which reach the provider as they are and can hold messages,
+tools or servers of the document's own: anything there beyond how to answer
+needs `network`. A model that is a server's address (litellm has such) needs
+`network` and `env`: that server is sent the prompt, and by some versions of
+litellm the user's key as well (`huggingface/https://...` up to 1.61). litellm
+also makes a host name out of a part of an AWS model's name, and sends AWS
+credentials there; the adapter refuses a name with anything but a region in that
+place, whoever wrote it (`adapters/litellm.py`). A `use: path:`
+to a file outside the folder the document came in
+(`library_sources.library_root`) needs `fs-read`, and so does a library entry
+that is a link to a file in no library. Before the first run of a
+document that did not come from the user's own disk — a
+`cof run-library`/`run_shared_orchestration` asset, a remote (refreshable, e.g.
+`github`) library source run by bare name (`cof run hub:entry`), or any
+`use: ref:` child, reached from *any* document, trusted or not — the
+capability gate works out, statically,
 every capability the compiled document and its reachable `use` children need,
 and gates it: an interactive `cof run`/`cof run-library` lists them and asks
 y/N; anything else (MCP, REST, CI, no TTY) refuses outright, naming
-`cof trust <document>` (extended by #275 to accept a `.yml`/`.yaml` path, not
-just a project config) and the `--allow-capabilities shell,network,...`
-scripted/CI escape hatch (never persisted — it approves one run, not the
-document). A yes is recorded by the document's own content digest in the
-same store `cof trust` keeps project-config trust in
-(`~/.config/circuitry/trusted.json`, a different top-level key), so an
-edited document asks again. A `ref:` child gets its own entry, independent of
-whatever document pulled it in — including one reached from a path-trusted
-document, since the child itself is still someone else's content. A plan a
-reflector or decomposition step generates inside a consented document is
-held to a ceiling: the same capability set already consented for the
-enclosing document, never its own prompt. Implementation:
+`cof trust <document>` (extended by #275 to accept a document, not just a
+project config) and the `--allow-capabilities shell,network,...`
+scripted/CI escape hatch (never persisted, nor repeated by `cof run --last` — it
+approves one run, not the document). A yes covers the document and all that it uses, as it was: its
+prompt files, every file it names by `use: path:`, every library entry it
+names (`use: ref:`, or the older `orchestration:` when that is no file here),
+what those use in turn, and the profiles that came with it. It is recorded by a
+digest over all of that and the names the document has for it
+(`document_consent.approval_for`), in the same store `cof trust` keeps
+project-config trust in (`~/.config/circuitry/trusted.json`, a different
+top-level key), so when any of it changes, the document asks again. Circuitry's
+own bundled entries are part of the program, and don't count. In a document of
+the user's own, each library entry is asked about for itself, since the child
+is still someone else's content. A plan a reflector or decomposition step
+generates inside a consented document is held to a ceiling: the same
+capability set already consented for the enclosing document, never its own
+prompt. What such a document lets that plan use (`allow_tools`) counts among
+what it needs, so it is asked about first.
+
+The question comes from reading the document's text, and that text can hide
+things from a reader: a child that skips the schema check, a template, a file
+that changes. So the run doesn't rely on it. Every tool, prompt, image and
+`use` child is checked against the ceiling when it is about to run, with the
+values it runs with, whatever put it there. And in a document that may do
+something because it was approved, a file or library entry that wasn't approved
+with it, as it was, doesn't run, not even one that needs nothing itself: its
+text could tell an approved step what to do. (One that only a template names is
+such a file.) It runs where everything the document may do was given to this one
+run (`--allow-capabilities`). A file is looked for in the document's own folder
+first, so that one of the same name where the user happens to be is never taken
+for it, and what isn't there gets one answer, whether the user has such a file
+or not. A path that comes back to that folder by way of another one
+(`../notes/../<its folder>/x.yml`) doesn't lead to a file of its own: the system
+follows it only where `notes` is there. An error that the document can read (`meta.error`) names none of the
+user's libraries or MCP servers, and leaves out where their model provider or
+another server from their settings is, and what a server's answer repeats of
+that: the address can hold a key (`capability_gate.as_the_document_reads_it`;
+the user finds the whole text with cof's `--verbose`). A `comfyui` image's `url`
+is such an address, so a library document can't ask for it. What the user
+approved for a library entry on its own doesn't count for a document that uses
+it, or that one could run it with inputs of its own. `cof doctor --orch <path>
+--generate`, which has the document's model say hello, needs the same consent.
+Implementation:
 [`src/circuitry/cli/document_consent.py`](../src/circuitry/cli/document_consent.py),
 [`src/circuitry/capability_gate.py`](../src/circuitry/capability_gate.py),
 [`src/circuitry/plugins/capabilities.py`](../src/circuitry/plugins/capabilities.py).
@@ -520,14 +580,35 @@ none, by the same rule untagged stdlib-only plugins do) and a user-authored
 one should be read before it is trusted the way any new dependency would be.
 Consent is about *capability class*, not about what a specific call does
 with it — approving `network` for a document approves every networked tool
-it uses, not just the one the user had in mind. A `use: path:` child and a
-generated (`inline:`) plan are not independently gated — only bound to
-whatever ceiling the run already carries — because they are the enclosing
-document's own content, the same reasoning that limits them from setting
-their own host settings (§6). `cof fetch` writing a file to disk, then a
+it uses, not just the one the user had in mind. A tool that logs in somewhere
+does there what that login may: with `postgres`, a database superuser's can read
+files and run programs on the database's own machine, and `comfyui` runs the
+document's own workflow with every node that server has. What a document asks the
+user's own model is not gated: a prompt can hold anything the document has
+been allowed to read, and goes to the provider the host configured. If that
+model looks things up on the web by itself, a prompt can tell it where, and
+where a provider runs models by anyone (Replicate, through litellm), the
+document picks whose. With litellm, a model's name can also be an agent of the
+user's own (`langgraph/...`, `bedrock/agent/...`), which is then given the prompt
+and may act on it. `mcp`
+reaches the servers the host configured, whatever those can do; leave it out
+of `enabled_tools` where that is too much. Some tools tell of this machine
+without needing consent (`system_info`, `process_list`), as their answers can
+only go that same way. A document also sees its own path, those of the library
+entries it uses (`meta.library_ref`), and the names of the adapter and the model
+it runs with. An entry of a `folder` source is on the user's own disk
+already, so it may read the prompt files of the project around it (§10) and
+name its documents without asking. A file that a document only reaches as it
+runs (a script its `shell` step starts, the prompt text a state path names, §10)
+is data to it, and no part of what was approved. What a library document hands
+back to one of the user's own is data there, too: one that needs nothing is
+never asked about, so don't run its answer as a command or as steps unread.
+`cof fetch` or `cof eject` writing a file to disk, then a
 later `cof run ./that-file.yml`, is a run by path (§6) and is never gated
 here, whatever the file's origin — read a fetched file before running it
-that way, or run it through `cof run-library`.
+that way, or run it through `cof run-library`. (`cof eject` puts a library's
+entry in the current folder under the name it shows, never where the library
+has it: `.github/workflows/`, say.)
 
 **The remote-library-source gate now covers every surface (#334).** It was
 wired only into `cof run`'s own resolution at first; the residual this
@@ -568,6 +649,8 @@ way regardless of which string named it: a path inside any configured
 refreshable source's cache directory
 (`LibraryRegistry.is_cache_path`) gets the whole-document gate, on every
 surface, since that check runs once centrally rather than per-surface. A
+`use: path:` that the user's own document points into such a directory names a
+library entry too: it is limited, and asked about by its own digest. A
 `cof fetch -o file.yml` copy (a *different*, filesystem-backed "shared
 library", see `circuitry.cli.shared_library`) stays an ordinary run by path
 as documented above — its destination is the caller's own `-o` choice, not
@@ -601,27 +684,29 @@ Implementation: [`src/circuitry/core/prompt_files.py`](../src/circuitry/core/pro
 A declared prompt, a `prompt`/`yield` effect's `template`, or a message's
 `content` can name a file instead of carrying its text inline (#396). The
 file is read when the document is loaded and compiled — before any effect
-runs. Capability consent (§9) runs before that compile step and resolves
-and confines every referenced path itself, sharing the same one-read-per-
-cycle cache §9 gives both callers (#405 above) — so this is never a second
-filesystem read, only the confinement check running a second time, once
-there and once at compile. Without it, a document that can name an
-arbitrary path could otherwise read anything the host process can:
+runs. Capability consent (§9) runs before that compile step and hashes every
+referenced file, from the same one read per cycle that §9 gives both callers
+(#405 above); no document is shown that hash. Without a boundary, a document
+that can name an arbitrary path could read anything the host process can:
 credentials, another project's source, `/etc/passwd`.
 
 **Mitigation.** The path is a literal relative path (no `{{ }}` — a path
 built at render time can never reach this; it is read at compile time, from
 the document's own text) resolved against the directory of the document
-that names it, then — after symlinks are resolved, so a symlink inside the
-project pointing outside it is still caught — checked against *that
-document's project*: the directory of the nearest
+that names it, then — after symlinks are resolved (`prompt_files.real_path`),
+so a symlink inside the project pointing outside it is still caught, and one
+that can't be followed is an error: it goes in a circle, or can't be read,
+though macOS opens what is behind one like that — checked against *that document's project*: the directory of the nearest
 `circuitry.config.json`/`config.json` at or above it, or its own directory
 when there is none. A library document (`use: ref:`, `cof run-library`)
 resolves the same way, against *its own* location rather than the parent
-document's — with one exception: a `github` source is confined to the
-cached tree at the pinned commit instead, never anywhere else on disk,
-since that cache has no project config of its own to discover. A
-folder/curation source already on disk (or a plain `path:`/`orchestration:`
+document's — with one exception: a document that was fetched is confined to
+what was fetched instead, never anywhere else on disk — a `github` source to
+the cached tree at the pinned commit, a `cof run-library` asset to its own
+directory — since neither has a project config of its own to discover, and
+one above the cache (in the home directory, say) would make a project of
+everything below it. A file such a document names by `use: path:` stays
+inside the same boundary. A folder/curation source already on disk (or a plain `path:`/`orchestration:`
 field) gets the ordinary rule above, applied to the child's own directory —
 not necessarily the whole source's tree: a source with no
 `circuitry.config.json`/`config.json` anywhere above the specific document
@@ -1017,6 +1102,21 @@ so that bound also depends on which documents the host trusts, not only on
 `enabled_tools`.
 
 ---
+
+### 17. What a run shows on the terminal
+
+A `report`, an error, a name or a library entry's description is text that a
+document, a model or a web page wrote. A terminal acts on control sequences in
+the text it is given: they can hide a line, move the cursor or, in some
+terminals, fill the clipboard.
+
+**Mitigation.** cof, its TUI, electricity and osi leave control characters out of
+what they show, but for a line break and a tab
+(`circuitry.output.without_controls`), and the characters that have the text
+after them written the other way round. That goes for the value that `--tail`
+prints on a terminal, too. Brackets in such a text are only that: they don't
+start a colour, a link or something to click on. JSON, files and what `--tail`
+gives another program keep the text as it is.
 
 ## What Circuitry does NOT defend against
 

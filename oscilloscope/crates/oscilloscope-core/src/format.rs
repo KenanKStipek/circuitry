@@ -12,6 +12,10 @@
 //! output on any machine. The binary is the only thing that
 //! implements one with the real local zone.
 
+/// For what is printed as a plain line: the screens draw no control
+/// characters.
+pub use electricity::without_controls;
+
 /// `0.4s` / `42.0s` under a minute, `6m12s` under an hour, `2h05m`
 /// under a day, `3d04h` beyond that. Each level rounds `secs` itself
 /// to its own unit once -- never the already-rounded value from the

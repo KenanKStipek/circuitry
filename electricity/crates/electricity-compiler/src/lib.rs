@@ -130,14 +130,6 @@
 //!   a `Result`-returning function); not pinned by a corpus case, since
 //!   the exact OS error text this produces is errno-message dependent
 //!   even in CPython itself.
-//! - [`prompt_files::resolve_non_strict`]'s own symlink-loop handling:
-//!   unlike CPython's `Path.resolve(strict=False)` (which detects a
-//!   cycle structurally and raises `RuntimeError` immediately), this
-//!   port caps any symlink chain -- looping or not -- at 40 hops and
-//!   then fails with an `other`-kind [`std::io::Error`] ("too many
-//!   levels of symbolic links"), an approximation of the OS's own
-//!   `ELOOP`, not a byte-for-byte port of CPython's own loop detection
-//!   or error text.
 //! - A prompt file that exists but cannot be read (permission denied,
 //!   say) reports the OS error text verbatim after "could not be
 //!   read: " -- `std::io::Error`'s own `Display`, which never matches
@@ -165,6 +157,7 @@ pub mod difflib;
 pub mod digest;
 pub mod file_cache;
 pub mod groups;
+pub mod library;
 pub mod lint;
 pub mod load;
 pub mod overrides;
@@ -203,9 +196,10 @@ pub enum DocumentOrigin {
         document_dir: PathBuf,
         confinement_root: PathBuf,
     },
-    /// A document with a real file of its own that is *limited*, not run
-    /// by path: a `use` child of a limited parent (a child of a trusted
-    /// parent is [`DocumentOrigin::File`]). It resolves `{file: ...}` exactly like
+    /// A document with a real file of its own that is *limited*, not the
+    /// user's own: one from the library cache directory, or a `use` child
+    /// of a limited parent (a child of a trusted parent is
+    /// [`DocumentOrigin::File`]). It resolves `{file: ...}` exactly like
     /// [`DocumentOrigin::File`]; the one difference is a prompt's
     /// `file: {from: ...}` (issue #578), whose `within` must stay inside
     /// `confinement_root` here.
@@ -300,7 +294,7 @@ impl std::error::Error for RunCheckError {}
 /// `validate`/`run` both take, plus what the pipeline needs from the
 /// *config file* itself (issue #408's Scope section): its own
 /// `runtime:` block, merged under the document's own (document wins
-/// key by key — electricity trusts every document, DESIGN.md §11).
+/// key by key).
 /// `None` — the default, and what every golden corpus case runs
 /// with, since Circuitry's own ground truth always calls
 /// `validate`/`run` with `config=None` — behaves exactly like an

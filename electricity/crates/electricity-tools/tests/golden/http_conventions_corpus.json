@@ -280,15 +280,310 @@
   "scrub_cases": [
     {
       "text": "bad url http://h/a\u001fb:c@d",
-      "scrubbed": "bad url http://h/a\u001fb:c@d"
+      "scrubbed": "bad url http://h/a\u001fb:c@d",
+      "hidden": "bad url ***REDACTED***\u001fb:c@d"
     },
     {
       "text": "cannot connect to ws://alice:hiddencredentialvalue@host:8000/rpc (ConnectionRefusedError)",
-      "scrubbed": "cannot connect to ws://host:8000/rpc (ConnectionRefusedError)"
+      "scrubbed": "cannot connect to ws://host:8000/rpc (ConnectionRefusedError)",
+      "hidden": "cannot connect to ***REDACTED*** (ConnectionRefusedError)"
     },
     {
       "text": "no url here at all",
-      "scrubbed": "no url here at all"
+      "scrubbed": "no url here at all",
+      "hidden": "no url here at all"
+    },
+    {
+      "text": "openai request failed (curl exit 7) model='m' url=https://gw.test/K3Y/v1: curl: (7) no",
+      "scrubbed": "openai request failed (curl exit 7) model='m' url=https://gw.test/K3Y/v1: curl: (7) no",
+      "hidden": "openai request failed (curl exit 7) model='m' url=***REDACTED***: curl: (7) no"
+    },
+    {
+      "text": "('https://a/b'), <http://c/d>; see ftp://e/f., x://y",
+      "scrubbed": "('https://a/b'), <http://c/d>; see ftp://e/f., x://y",
+      "hidden": "('***REDACTED***'), <***REDACTED***>; see ***REDACTED***., ***REDACTED***"
+    },
+    {
+      "text": "://a a:// é://b é-http://größe/ü... https://",
+      "scrubbed": "://a a:// é://b é-http://größe/ü... https://",
+      "hidden": "://a a:// é://b é-***REDACTED***... https://"
+    },
+    {
+      "text": "url=http://gw.test/K3Y: curl: (6) Could not resolve host: gw.test",
+      "scrubbed": "url=http://gw.test/K3Y: curl: (6) Could not resolve host: gw.test",
+      "hidden": "url=***REDACTED***: curl: (6) Could not resolve host: ***REDACTED***"
+    },
+    {
+      "text": "http://u:p@GW.test:8000: no (GW.TEST) or gw.test. but my-gw.test, gw.test.org, gw.testy, x.gw.test",
+      "scrubbed": "http://GW.test:8000: no (GW.TEST) or gw.test. but my-gw.test, gw.test.org, gw.testy, x.gw.test",
+      "hidden": "***REDACTED***: no (***REDACTED***) or ***REDACTED***. but my-gw.test, gw.test.org, gw.testy, x.gw.test"
+    },
+    {
+      "text": "ws://[::1]:9/x and http://größe?q: port 9 on ::1, fe80::1, größe, größer",
+      "scrubbed": "ws://[::1]:9/x and http://größe?q: port 9 on ::1, fe80::1, größe, größer",
+      "hidden": "***REDACTED*** and ***REDACTED***: port 9 on ***REDACTED***, ***REDACTED***, ***REDACTED***, größer"
+    },
+    {
+      "text": "http://a http://a.b file:///a a a.b b http://, http://. http://aa aaa aa",
+      "scrubbed": "http://a http://a.b file:///a a a.b b http://, http://. http://aa aaa aa",
+      "hidden": "***REDACTED*** ***REDACTED*** ***REDACTED*** a ***REDACTED*** b ***REDACTED***, ***REDACTED***. ***REDACTED*** aaa aa"
+    },
+    {
+      "text": "",
+      "scrubbed": "",
+      "hidden": ""
+    }
+  ],
+  "hide_cases": [
+    {
+      "text": "url=http://h:9/K3Y/v1/chat: Unexpected endpoint. (POST /K3Y/v1/chat), /k3y/V1/CHAT, /K3Y/v1/chats",
+      "known": [],
+      "hidden": "url=***REDACTED***: Unexpected endpoint. (POST ***REDACTED***), ***REDACTED***, /K3Y/v1/chats"
+    },
+    {
+      "text": "Unexpected endpoint (POST /K3YK3YK3Y1/v1/messages?x=1)",
+      "known": [
+        "https://acme-prod.gw.test:8443/K3YK3YK3Y1/v1/",
+        "http://localhost",
+        "ws://u:s3cret-pw@[fe80::5]/b"
+      ],
+      "hidden": "Unexpected endpoint (POST ***REDACTED***/messages?x=1)"
+    },
+    {
+      "text": "invalid key k3yk3yk3y1 for ACME-PROD at acme-prod.gw.test. or x.acme-prod.gw.test, not acme",
+      "known": [
+        "https://acme-prod.gw.test:8443/K3YK3YK3Y1/v1/",
+        "http://localhost",
+        "ws://u:s3cret-pw@[fe80::5]/b"
+      ],
+      "hidden": "invalid key ***REDACTED*** for ***REDACTED*** at ***REDACTED***. or x.***REDACTED***.gw.test, not acme"
+    },
+    {
+      "text": "no localhost here, my-localhost, localhost.; /v1 /v10 a/v1b and s3cret-pw xs3cret-pwx",
+      "known": [
+        "https://acme-prod.gw.test:8443/K3YK3YK3Y1/v1/",
+        "http://localhost",
+        "ws://u:s3cret-pw@[fe80::5]/b"
+      ],
+      "hidden": "no localhost here, my-localhost, localhost.; /v1 /v10 a/v1b and ***REDACTED*** x***REDACTED***x"
+    },
+    {
+      "text": "url=https://h/openai/deployments/gpt-4.1-mini/chat?api-version=2024-10-21&key=AIzaSyA1: gpt-4.1-mini AIzaSyA1 2024-10-21 deployments",
+      "known": [],
+      "hidden": "url=***REDACTED***: gpt-4.1-mini ***REDACTED*** ***REDACTED*** deployments"
+    },
+    {
+      "text": "Connect call failed ('127.0.0.1', 9), ('::1', 9, 0, 0); 10.0.0.5:8000. from FE80::1%en0, [2001:db8::1]:80",
+      "known": [],
+      "hidden": "Connect call failed ('***REDACTED***', 9), ('***REDACTED***', 9, 0, 0); ***REDACTED***:8000. from ***REDACTED***%en0, [***REDACTED***]:80"
+    },
+    {
+      "text": "Your IP: 203.0.113.7. at 12:30:45, v1.2.3, 1.2.3.4.5, 01.2.3.4, 256.1.1.1, std::string, x::y, :: a::b ::ffff:1.2.3.4",
+      "known": [],
+      "hidden": "Your IP: ***REDACTED***. at 12:30:45, v1.2.3, 1.2.3.4.5, 01.2.3.4, 256.1.1.1, std::string, x::y, :: ***REDACTED*** ***REDACTED***"
+    },
+    {
+      "text": "größe 1.2.3.4ö ö1.2.3.4 K3YK3YK3Y1ö",
+      "known": [
+        "https://acme-prod.gw.test:8443/K3YK3YK3Y1/v1/",
+        "http://localhost",
+        "ws://u:s3cret-pw@[fe80::5]/b"
+      ],
+      "hidden": "größe ***REDACTED***ö ö***REDACTED*** ***REDACTED***ö"
+    },
+    {
+      "text": "nothing",
+      "known": [
+        "http://",
+        "://",
+        "x",
+        "http://?",
+        "http://@/"
+      ],
+      "hidden": "nothing"
+    },
+    {
+      "text": "not found: /K3YK3YK3",
+      "known": [
+        "https://acme-prod.gw.test:8443/K3YK3YK3Y1/v1/",
+        "http://localhost",
+        "ws://u:s3cret-pw@[fe80::5]/b"
+      ],
+      "hidden": "not found: /***REDACTED***"
+    },
+    {
+      "text": "K3YK3YK and K3YK3YK3 and k3yk3yk3y1k3yk3yk3 and K3YK3YK3ö",
+      "known": [
+        "https://acme-prod.gw.test:8443/K3YK3YK3Y1/v1/",
+        "http://localhost",
+        "ws://u:s3cret-pw@[fe80::5]/b"
+      ],
+      "hidden": "K3YK3YK and ***REDACTED*** and ***REDACTED*** and ***REDACTED***ö"
+    },
+    {
+      "text": "no aGVsbG8+S2V5WQ==, aGVsbG8%2BS2V5WQ%3D%3D, /größe/x or /gr%C3%B6%C3%9Fe/x",
+      "known": [
+        "http://h/aGVsbG8%2BS2V5WQ%3D%3D/v1",
+        "http://h/gr%C3%B6%C3%9Fe/x",
+        "http://h/%zz%+4%C3%"
+      ],
+      "hidden": "no ***REDACTED***==, ***REDACTED***, ***REDACTED*** or ***REDACTED***"
+    },
+    {
+      "text": "no /K3YK3YK3%2BREST, /k3yk3yk3%2brest/x, /gr%C3%B6%C3%9FeK3Y1 or /größeK3Y1",
+      "known": [
+        "http://h/K3YK3YK3+REST/v1",
+        "http://h/größeK3Y1"
+      ],
+      "hidden": "no /***REDACTED***, /***REDACTED***/x, ***REDACTED*** or ***REDACTED***"
+    },
+    {
+      "text": "no key sk-proj-MINE4242",
+      "known": [
+        "https://a.test/SECRET_4/v1",
+        "https://b.test/sk-proj-MINE4242/v1"
+      ],
+      "hidden": "no key ***REDACTED***"
+    },
+    {
+      "text": "unknown key acme-prod-K3Y42",
+      "known": [
+        "https://acme-prod-gateway.test/acme-prod-K3Y42/v1"
+      ],
+      "hidden": "unknown key ***REDACTED***"
+    },
+    {
+      "text": "no /K3YK3YK3+REST0123 here",
+      "known": [
+        "http://a.test/K3YK3YK3",
+        "http://b.test/K3YK3YK3+REST0123"
+      ],
+      "hidden": "no ***REDACTED*** here"
+    },
+    {
+      "text": "abcabcabcabcabcabcabc1",
+      "known": [
+        "http://a.test/abcabcabcabcabcabc1"
+      ],
+      "hidden": "***REDACTED***"
+    },
+    {
+      "text": "ollama request failed url=http://ollama:9/x: no route to ollama or Ollama",
+      "known": [
+        "postgres://u:p@db/app"
+      ],
+      "hidden": "ollama request failed url=***REDACTED***: no route to ollama or Ollama"
+    },
+    {
+      "text": "the db on LOCALHOST and db1 at db.test",
+      "known": [
+        "postgres://u:p@db/x",
+        "http://localhost",
+        "http://db1",
+        "http://db.test"
+      ],
+      "hidden": "the db on LOCALHOST and ***REDACTED*** at ***REDACTED***"
+    },
+    {
+      "text": "no proxy.corp.test, proxy2.corp.test, 12:30, a:b or c.test here",
+      "known": [
+        "http://proxy.corp.test:3128",
+        "http://u:p@proxy2.corp.test:80/"
+      ],
+      "hidden": "no ***REDACTED***, ***REDACTED***, 12:30, a:b or c.test here"
+    },
+    {
+      "text": "gw.corp.test:11434",
+      "known": [],
+      "hidden": "***REDACTED***:11434"
+    },
+    {
+      "text": "",
+      "known": [
+        "https://acme-prod.gw.test:8443/K3YK3YK3Y1/v1/",
+        "http://localhost",
+        "ws://u:s3cret-pw@[fe80::5]/b"
+      ],
+      "hidden": ""
+    }
+  ],
+  "address_cases": [
+    {
+      "text": "",
+      "addresses": []
+    },
+    {
+      "text": "a",
+      "addresses": []
+    },
+    {
+      "text": "a:1",
+      "addresses": [
+        "http://a:1"
+      ]
+    },
+    {
+      "text": "1:1",
+      "addresses": []
+    },
+    {
+      "text": "a.b-c:80/",
+      "addresses": [
+        "http://a.b-c:80/"
+      ]
+    },
+    {
+      "text": "a:80//",
+      "addresses": [
+        "http://a:80//"
+      ]
+    },
+    {
+      "text": "u:p@h:1",
+      "addresses": [
+        "http://u:p@h:1"
+      ]
+    },
+    {
+      "text": "u@h",
+      "addresses": []
+    },
+    {
+      "text": "é:1",
+      "addresses": []
+    },
+    {
+      "text": "h:123456",
+      "addresses": []
+    },
+    {
+      "text": "h:",
+      "addresses": []
+    },
+    {
+      "text": ":1",
+      "addresses": []
+    },
+    {
+      "text": " h:1",
+      "addresses": []
+    },
+    {
+      "text": "http://h:1",
+      "addresses": [
+        "http://h:1"
+      ]
+    },
+    {
+      "text": "x http://h, ws://i/j",
+      "addresses": [
+        "http://h,",
+        "ws://i/j"
+      ]
+    },
+    {
+      "text": "h:1\n",
+      "addresses": []
     }
   ],
   "proxy_redaction_cases": [

@@ -128,6 +128,32 @@ def test_azure_url_includes_deployment_and_api_version(
     assert_not_in_argv(captured["cmd"], "secret-k", "ping")
 
 
+def test_a_deployment_name_stays_one_part_of_the_azure_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "secret-k")
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://my-resource.openai.azure.com")
+    urls: list[str] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        urls.append(read_config(cmd)[0])
+        return FakeProc(returncode=0, stdout=_ok_chat_payload("azure"))
+
+    monkeypatch.setattr("subprocess.Popen", fake_run)
+    adapter = build_adapter(
+        adapter_name="azure-openai",
+        runtime={"adapters": {"azure-openai": {"stream": False}}},
+    )
+    for name in ("gpt-4.1_a~b", "../../admin?x=", "a b#é"):
+        adapter.generate(model=name, prompt="ping")
+    parts = [url.split("/deployments/")[1].split("/chat/")[0] for url in urls]
+    assert parts == ["gpt-4.1_a~b", "..%2F..%2Fadmin%3Fx%3D", "a%20b%23%C3%A9"]
+    for name in (".", ".."):
+        with pytest.raises(ValueError, match="it would lead to another address"):
+            adapter.generate(model=name, prompt="ping")
+    assert len(urls) == 3
+
+
 def test_azure_curl_failure_masks_api_key_sent_via_extra_headers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -376,15 +402,20 @@ def test_replicate_still_processing_raises_with_id(
         adapter.generate(model="meta/m", prompt="hi")
 
 
-def test_replicate_rejects_model_without_owner_slash() -> None:
-    adapter = ReplicateAdapter()
-    import os
-    os.environ["REPLICATE_API_TOKEN"] = "k"
-    try:
-        with pytest.raises(ValueError, match="owner/name"):
-            adapter.generate(model="just-a-name", prompt="p")
-    finally:
-        os.environ.pop("REPLICATE_API_TOKEN", None)
+@pytest.mark.parametrize(
+    "model",
+    [
+        "just-a-name", "../deployments/me/private", "../predictions", "me/..", "./x",
+        "me/x?y", "me/x#", "me/x/y", "me/%2e%2e", "me/", "/x", "me/a b",
+    ],
+)  # fmt: skip
+def test_replicate_rejects_a_model_that_is_no_owner_and_name(
+    model: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("REPLICATE_API_TOKEN", "k")
+    monkeypatch.setattr("subprocess.Popen", lambda *_args, **_kwargs: pytest.fail("it was sent"))
+    with pytest.raises(ValueError, match="owner/name"):
+        ReplicateAdapter().generate(model=model, prompt="p")
 
 
 def test_replicate_check_reports_missing_token(

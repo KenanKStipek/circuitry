@@ -97,7 +97,7 @@ def ask_decision(
     about what the document wrote.
     """
     from ..allowlist_gate import allowed_tools, require_tool
-    from ..capability_gate import require_within_ceiling
+    from ..capability_gate import require_within_ceiling, without_the_users_addresses
     from ..generated_doc import dispatch_errors
     from ..plugins.capabilities import capabilities_of
     from ..plugins.factory import build_plugin
@@ -134,12 +134,13 @@ def ask_decision(
         defn.state, ctx, path=f"{field}.state", label=lambda path: path, text=text
     )
 
-    result = build_plugin(plugin_name=DECISION_PROVIDER, runtime=config).execute(
-        params={"model": defn.model, "state": state, "questions": {QUESTION_ID: question}},
-        timeout_seconds=timeout_seconds,
-    )
-    if not result.ok:
-        raise RuntimeError(result.stderr or f"{DECISION_PROVIDER} gave no answer")
+    with without_the_users_addresses(config):
+        result = build_plugin(plugin_name=DECISION_PROVIDER, runtime=config).execute(
+            params={"model": defn.model, "state": state, "questions": {QUESTION_ID: question}},
+            timeout_seconds=timeout_seconds,
+        )
+        if not result.ok:
+            raise RuntimeError(result.stderr or f"{DECISION_PROVIDER} gave no answer")
     answered_by = result.raw.get("model")
     return Decision(
         probability=float(result.value[QUESTION_ID]["noul"]),

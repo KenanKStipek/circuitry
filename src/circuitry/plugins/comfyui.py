@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import http_conventions
+from ..core.prompt_files import NotFollowed, real_path
 from ..curl_support import curl_failure_message, probe_head, redact_host_url, run_curl
 from ..preflight import CheckResult
 from .base import LIMITED_WRITE_FIX, ToolResult
@@ -76,9 +77,10 @@ def _validate_image_dir(
 
     if allowed_base is None:
         allowed_base = Path.cwd()
-    allowed_base = allowed_base.resolve()
-
-    resolved = Path(image_dir).resolve()
+    try:
+        allowed_base, resolved = real_path(allowed_base), real_path(image_dir)
+    except NotFollowed as exc:
+        raise ValueError(f"image_dir {image_dir!r} can't be followed: {exc}") from exc
     # Ensure the resolved dir is equal to or a child of the allowed base.
     try:
         resolved.relative_to(allowed_base)
@@ -96,7 +98,8 @@ def _validate_image_dir(
 _LIMITED_IMAGE_OUTPUT = (
     "only a document run by path may save ComfyUI's output to a local file "
     "(a limited document, a library entry or a generated plan cannot); set "
-    "params.image_output to base64 or url instead" + LIMITED_WRITE_FIX
+    "params.image_output to base64 instead, or to url where the document isn't "
+    "from a library" + LIMITED_WRITE_FIX
 )
 
 #: `image_output` values that never write a local file.
@@ -128,11 +131,18 @@ def static_param_errors(params: dict[str, Any], *, trusted: bool) -> list[str]:
     return errors
 
 
-def reject_limited_image_output(params: dict[str, Any]) -> None:
+def reject_limited_image_output(params: dict[str, Any], *, of_library: bool = False) -> None:
     """A limited document's ``comfyui`` effect never saves an image
     locally, whatever the fully rendered ``image_output``/``image_dir``
     (``params_json``, or a profile that switched the provider to
-    ``comfyui``); checked at dispatch."""
+    ``comfyui``); checked at dispatch. A library's (*of_library*) doesn't get
+    an image's URL either: that is where the user's ComfyUI is, and can hold a
+    login or a key."""
+    if of_library and params.get("image_output") == "url":
+        raise ValueError(
+            "ComfyUIPlugin: params['image_output']: a library document isn't told where "
+            "your ComfyUI is, as 'url' would; set it to base64 instead."
+        )
     if "image_dir" in params:
         raise ValueError(f"ComfyUIPlugin: params['image_dir']: {_LIMITED_IMAGE_OUTPUT}.")
     if _image_output_writes_locally(params.get("image_output")):

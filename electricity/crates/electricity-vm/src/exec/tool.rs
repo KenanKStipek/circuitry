@@ -47,14 +47,7 @@
 //!   ([`electricity_bytecode::refusal::first_unsupported`]), so
 //!   [`ToolOp::expect`] is never anything but
 //!   [`electricity_bytecode::ExpectCondition::Cel`] by the time this
-//!   function sees it;
-//! - the capability-ceiling check (`capability_gate.require_within_ceiling`)
-//!   -- `json` needs no capability (`plugins/capabilities.py`'s own
-//!   `PLUGIN_CAPABILITIES` has no entry for it), and M0-H's own run
-//!   wiring always starts a document's capability ceiling empty, so this
-//!   check can never fail for the one tool this milestone runs; adding
-//!   it here would only check against data (a capability ceiling) this
-//!   crate's own `RunContext` doesn't carry yet.
+//!   function sees it.
 
 mod live;
 
@@ -187,7 +180,22 @@ pub async fn run_tool(
         limited,
         confine_to,
     };
-    plugin.as_dyn().execute(params, &call).await
+    let result = plugin.as_dyn().execute(params, &call).await;
+    // `core/tool.py::_USERS_SERVERS`, of which electricity has this one.
+    if normalized != "systemone" {
+        return result;
+    }
+    let shown = |text: String| super::error_for_document(runtime_config, text);
+    match result {
+        Ok(mut result) => {
+            result.stderr = result.stderr.map(shown);
+            Ok(result)
+        }
+        Err(mut err) => {
+            err.message = shown(err.message);
+            Err(err)
+        }
+    }
 }
 
 /// `core/tool.py::DEFAULT_TOOL_TIMEOUT_SECONDS`.
@@ -718,6 +726,7 @@ fn render_tool_call<R: ParamsCtx>(
     ctx: &R,
     declared_prompts: &indexmap::IndexMap<String, String>,
     effect_names: &std::collections::BTreeSet<String>,
+    runtime_config: &Value,
 ) -> Result<Dict, String> {
     let mut rendered: Dict = Dict::new();
     if let Some(prompt) = &tool.prompt {
@@ -779,6 +788,18 @@ fn render_tool_call<R: ParamsCtx>(
     for (key, value) in params {
         rendered.insert(key, value);
     }
+    // What the tool turned out to be asked for, on top of its own tags: a file
+    // a template named, say.
+    electricity_config::require_within_ceiling(
+        &format!("tool '{}'", tool.provider),
+        &electricity_config::tool_capabilities(
+            &tool.provider,
+            Some(&rendered),
+            electricity_config::Params::Final,
+        ),
+        runtime_config,
+    )
+    .map_err(|err| err.message)?;
     Ok(rendered)
 }
 
@@ -1085,6 +1106,15 @@ pub async fn execute_tool<R: ParamsCtx>(
     if let Err(denial) = require_tool(&tool.provider, run_ctx.runtime_config) {
         return Err(VmError::tool(denial));
     }
+    // Whatever put this effect here, it does no more than the document was
+    // consented for: a generated plan is checked as a whole before it runs,
+    // and this holds for what that check can't see.
+    electricity_config::require_within_ceiling(
+        &format!("tool '{}'", tool.provider),
+        &electricity_config::capabilities_of(&tool.provider),
+        run_ctx.runtime_config,
+    )
+    .map_err(|err| VmError::tool(err.message))?;
 
     // The secrets this pass resolved (issue #725): resolved once, at
     // dispatch, and scrubbed out of everything the plugin returns or
@@ -1264,6 +1294,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                 ctx,
                 run_ctx.declared_prompts,
                 run_ctx.effect_names,
+                run_ctx.runtime_config,
             ))
         };
         match render_result {
@@ -2818,6 +2849,37 @@ mod tests {
             err.to_string(),
             "Tool effect 'fetch' param 'params.n': '{from: input.missing}' did not \
              resolve to a value."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tool_beyond_the_consented_capabilities_never_runs() {
+        let op = tool_node(OnError::Fail);
+        let mut tool = tool_op(IndexMap::new());
+        tool.provider = "shell".to_string();
+        let registry = json_registry();
+        let limiter = crate::Limiter::new();
+        let ceiling = Value::List(vec![Value::from("network")]);
+        let runtime_config =
+            Value::Dict(Dict::from([(Value::from("_capability_ceiling"), ceiling)]));
+        let store = crate::Store::new();
+        let err = execute_tool(
+            &op,
+            &tool,
+            &store,
+            &store.root,
+            &Value::None,
+            &Frame::root(),
+            &default_run_ctx(&registry, &limiter, &runtime_config),
+            &crate::NullObserver,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "tool 'shell' needs shell, beyond this document's consented capabilities (network). \
+             To allow it for one run, pass `--allow-capabilities shell`."
         );
     }
 

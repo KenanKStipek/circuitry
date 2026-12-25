@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import logging
+import os
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -13,8 +14,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from rich.markup import escape
+
 from ..adapters import Adapter
 from ..adapters._retry import RetryInfo, next_backoff_delay_ms
+from ..capability_gate import LIBRARY_ROOT_KEY, without_the_users_addresses
 from ..output import console as _console
 from .cancellation import (
     RunCancelledBySignal,
@@ -692,10 +696,14 @@ def _clean_yaml_fences(text: str) -> str:
     return "\n".join(lines).strip()
 
 
-def resolve_filesystem_use_path(value: str, *, document_dir: Path | None) -> Path | None:
+def resolve_filesystem_use_path(
+    value: str, *, document_dir: Path | None, came_in: Path | None = None
+) -> Path | None:
     """Resolve a `path:`/legacy `orchestration:` use effect's reference
     against the filesystem only: absolute, cwd-relative, then relative to
     *document_dir* (the directory of the document carrying the use effect).
+    A library's document (*came_in*: the folder it came in) finds what it
+    brought along ahead of both, whatever the current folder happens to hold.
 
     The chain `UseRuntime._resolve_orchestration` tries before any library
     fallback, for either field -- shared so a static walk of these children
@@ -704,14 +712,16 @@ def resolve_filesystem_use_path(value: str, *, document_dir: Path | None) -> Pat
     outright failure for `path:`, a library fallback for the deprecated
     `orchestration:` field).
     """
-    candidate = Path(value)
-    if candidate.exists() and candidate.is_file():
-        return candidate
-    if document_dir is not None:
-        relative = document_dir / value
-        if relative.exists() and relative.is_file():
-            return relative
-    return None
+    from .prompt_files import leads_into
+
+    # (`os.path.isfile`: a folder that the user can't enter has no files, where
+    # `Path.is_file` would tell that it is there.)
+    if came_in is not None and document_dir is not None:
+        own = document_dir / value
+        if os.path.isfile(own) and leads_into(own, came_in):
+            return own
+    candidates = [Path(value), *([document_dir / value] if document_dir is not None else [])]
+    return next((candidate for candidate in candidates if os.path.isfile(candidate)), None)
 
 
 def path_not_found_message(name: str, value: str) -> str:
@@ -882,18 +892,17 @@ class UseRuntime:
             resolved = self._resolve_library_ref(self.defn.ref)
             if resolved is not None:
                 return resolved
+            # Which libraries the user has is not for a library's document.
+            names = f" ({self._source_names()})" if self._came_in() is None else ""
             raise ValueError(
                 f"Use effect '{self.defn.name}': ref '{self.defn.ref}' did not resolve "
-                f"in any configured library source ({self._source_names()}). "
+                f"in any configured library source{names}. "
                 "Run `cof list` to see available entries."
             )
 
         if self.defn.path:
-            parent_dir = self.runtime_config.get("_orchestration_dir")
-            resolved_path = resolve_filesystem_use_path(
-                self.defn.path,
-                document_dir=Path(parent_dir) if parent_dir else None,
-            )
+            resolved_path = self._find_file(self.defn.path)
+            self._check_file_reach(self.defn.path, resolved_path)
             if resolved_path is not None:
                 return resolved_path
 
@@ -902,17 +911,17 @@ class UseRuntime:
         # Deprecated `orchestration` field: legacy fallback chain.
         legacy = self.defn.orchestration
         if legacy:
-            parent_dir = self.runtime_config.get("_orchestration_dir")
-            resolved_path = resolve_filesystem_use_path(
-                legacy,
-                document_dir=Path(parent_dir) if parent_dir else None,
-            )
+            resolved_path = self._find_file(legacy)
+            # (A file that the document may not open is as good as none, or
+            # what runs would tell it that there is one.)
+            if resolved_path is None or not self._may_open(resolved_path):
+                bundled = self._resolve_library_ref(legacy)
+                if bundled is not None:
+                    return bundled
+
+            self._check_file_reach(legacy, resolved_path)
             if resolved_path is not None:
                 return resolved_path
-
-            bundled = self._resolve_library_ref(legacy)
-            if bundled is not None:
-                return bundled
 
             raise ValueError(orchestration_not_found_message(self.defn.name, legacy))
 
@@ -921,6 +930,56 @@ class UseRuntime:
             "(expected one of ref/path/orchestration)."
         )
 
+    def _came_in(self) -> Path | None:
+        """The folder that the enclosing library document came in; ``None``
+        for the user's own."""
+        came_in = self.runtime_config.get(LIBRARY_ROOT_KEY)
+        return Path(came_in) if came_in is not None else None
+
+    def _find_file(self, value: str) -> Path | None:
+        parent_dir = self.runtime_config.get("_orchestration_dir")
+        return resolve_filesystem_use_path(
+            value,
+            document_dir=Path(parent_dir) if parent_dir else None,
+            came_in=self._came_in(),
+        )
+
+    def _check_file_reach(self, value: str, resolved: Path | None) -> None:
+        """A file outside the folder that a library document came in is one
+        of the user's: before it is opened, the document needs ``fs-read``,
+        as :func:`circuitry.cli.document_consent.required_capabilities`
+        counts it. One that is nowhere (*resolved* is ``None``) gets the same
+        answer, or the document could tell which files the user has."""
+        from ..capability_gate import require_within_ceiling
+        from ..plugins.capabilities import FS_READ
+
+        if self._came_in() is None or (resolved is not None and self._is_its_own(resolved)):
+            return
+        require_within_ceiling(
+            f"use '{self.defn.name}': {value!r}, not in the document's own folder,",
+            frozenset({FS_READ}),
+            self.runtime_config,
+        )
+
+    def _is_its_own(self, file: Path) -> bool:
+        """Whether *file* is in the folder that the enclosing library
+        document came in."""
+        from .prompt_files import leads_into
+
+        came_in = self._came_in()
+        return came_in is not None and leads_into(file, came_in)
+
+    def _may_open(self, file: Path) -> bool:
+        """Whether the enclosing document may open *file*."""
+        return self._came_in() is None or self._is_its_own(file) or self._may_read_files()
+
+    def _may_read_files(self) -> bool:
+        """Whether the enclosing document may read the user's files."""
+        from ..capability_gate import capabilities_beyond_ceiling
+        from ..plugins.capabilities import FS_READ
+
+        return not capabilities_beyond_ceiling(frozenset({FS_READ}), self.runtime_config)
+
     def _resolve_library_ref(self, ref: str) -> Path | None:
         """Resolve through the library registry, recording the pin on success.
 
@@ -928,11 +987,22 @@ class UseRuntime:
         needed — validate/preflight normally catches that first, so reaching it
         here means the cache went away between check and run.
         """
-        from .library_ref import LibraryRefError, record_pin, resolve_ref
+        from .library_ref import (
+            LibraryRefError,
+            build_registry,
+            record_pin,
+            resolve_ref,
+        )
 
+        registry = build_registry(self.runtime_config)
+        came_in = self._came_in()
+        if came_in is not None and not self._may_read_files():
+            registry = registry.without_links_out(came_in)
         try:
-            resolved = resolve_ref(ref, runtime=self.runtime_config)
+            resolved = resolve_ref(ref, registry=registry)
         except LibraryRefError as exc:
+            if came_in is not None:
+                return None  # Which library isn't there yet isn't its to know.
             raise ValueError(f"Use effect '{self.defn.name}': {exc}") from exc
 
         if resolved is None:
@@ -962,18 +1032,23 @@ class UseRuntime:
 
         A `ref:` resolved from a remote (github) source is confined to that
         source's own cached tree at the pinned commit — ``self._pin``'s
-        ``cache_path``, recorded by ``_resolve_library_ref``. Anything else
+        ``cache_path``, recorded by ``_resolve_library_ref`` — and so is a
+        file that such a document names by `path:` in turn. Anything else
         (a `path:`/legacy `orchestration:` field, or a `ref:` served from a
         folder/curation source already on disk) is treated like an ordinary
         filesystem document: confined to the nearest
         ``circuitry.config.json``/``config.json`` at or above it, or its own
         directory when there is none (``core.prompt_files``).
         """
-        from .prompt_files import default_project_root
+        from ..cli.library_sources import child_confinement_root
 
         if self._pin is not None and self._pin.get("cache_path"):
             return Path(str(self._pin["cache_path"]))
-        return default_project_root(document_dir)
+        return child_confinement_root(
+            document_dir,
+            runtime=self.runtime_config,
+            came_in=self._came_in() if self._pin is None else None,
+        )
 
     def _content_digest(
         self,
@@ -983,13 +1058,8 @@ class UseRuntime:
         file_cache: dict[Path, bytes] | None = None,
     ) -> str:
         """SHA-256 of *resolved_path*'s bytes, plus every prompt file it
-        references (#396) — capability consent (``cof trust``) is recorded
-        by this digest, so editing a referenced prompt file must ask again
-        exactly as editing the orchestration YAML itself already does.
-        Delegates to ``core.prompt_compose.document_content_digest``, the
-        same function ``cof trust``/``cli.document_consent`` use, so a
-        ``ref:`` child consented to from either surface is found by the
-        other at run time (#396 — the two must hash identically). *file_cache*,
+        references (``core.prompt_compose.document_content_digest``): what the
+        ``use`` node records of the child it ran. *file_cache*,
         when given, is this child's single on-disk read for its whole
         load/consent/compile cycle (#405) — the same one its own compile
         step reads through later, so this digest and that compile step
@@ -1314,69 +1384,127 @@ class UseRuntime:
             raise ValueError("; ".join(errors))
         return True, allowed_providers, allowed_shell_commands, generating_path
 
-    def _check_capability_consent(
-        self, child_orch: dict[str, Any], label: str, digest: str
-    ) -> frozenset[str] | None:
-        """Capability consent for this child (#275).
+    def _is_library_child(self, identity: str) -> bool:
+        """Whether this child is a library entry: a ``ref:`` one, an
+        ``orchestration:`` one that was no file here, so that the library
+        resolved it, or a file in the library cache (*identity*, its resolved
+        path) that the user's own document names by its path (#337). What a
+        library's document names by a path came with it, or is asked about as
+        one of the user's files (:meth:`_check_file_reach`)."""
+        if self.defn.ref is not None or self._pin is not None:
+            return True
+        by_path = self.defn.path is not None or self.defn.orchestration is not None
+        if not by_path or LIBRARY_ROOT_KEY in self.runtime_config:
+            return False
+        from .library_ref import build_registry
 
-        A ``ref:`` child is a library entry, independently in scope
-        regardless of whether this document itself is trusted (#284) or
-        went through the whole-document gate at the top of the run: it must
-        already be consented to by its own digest, never interactively here
-        — this runs deep in execution, possibly off the main thread, and a
-        ``ref:`` value only known once a Mustache tag renders is exactly the
-        case :func:`circuitry.cli.document_consent.enforce_consent`'s static
+        return build_registry(self.runtime_config).is_cache_path(Path(identity))
+
+    def _limits_of_child(
+        self,
+        child_orch: dict[str, Any],
+        label: str,
+        identity: str,
+        *,
+        file_cache: dict[Path, bytes],
+    ) -> dict[str, Any] | None:
+        """Capability consent for this child (#275), checked. Returns what
+        differs in its ``runtime_config`` from this document's own; ``None``
+        for a child that runs under what already holds.
+
+        **In the user's own document**, which may do anything (#284), a
+        library entry (:meth:`_is_library_child`) must already be consented to
+        by its own digest, never interactively here — this runs deep in
+        execution, possibly off the main thread, and a ``ref:`` value only
+        known once a Mustache tag renders is exactly the case
+        :func:`circuitry.cli.document_consent.enforce_consent`'s static
         walk up front cannot see. A missing consent always refuses, the same
         non-interactive rule every surface besides an interactive
-        ``cof run``/``cof run-library`` gets (#275 rule 5). On success,
-        returns the capability ceiling this child's own subtree (further
-        nested ``use`` children, a generated plan) must stay inside.
+        ``cof run``/``cof run-library`` gets (#275 rule 5). It then runs under
+        its own ceiling, the files approved with it and the folder it came in.
 
-        A ``path:``/``inline:`` child is this document's own content, not
-        independently gated — only checked against whatever ceiling this run
-        is already under (``None`` return: inherit it unchanged), the same
-        check a generated plan's tool refs get
-        (:func:`circuitry.capability_gate.require_within_ceiling`).
+        **In a library's document**, a child is checked against the ceiling
+        that this run is already under, the same check a generated plan's tool
+        refs get (:func:`circuitry.capability_gate.require_within_ceiling`).
+        The yes for the document covers every file and entry it uses, as they
+        were. Any other, because only a template names it or because it changed
+        since, could steer what the document does with what was approved, even
+        one that needs nothing itself: it runs only where nothing holds but
+        what this run was given for any document. What the user approved for
+        an entry on its own doesn't count here; that yes is not this
+        document's to borrow.
         """
-        from ..capability_gate import require_within_ceiling
-        from ..cli.allowlist import walk_orchestration_refs
+        from ..capability_gate import (
+            APPROVED_FILES_KEY,
+            CAPABILITY_CEILING_KEY,
+            CapabilityConsentError,
+            allow_hint,
+            allowed_for_this_run,
+            capability_ceiling,
+            is_approved_file,
+            require_within_ceiling,
+        )
+        from ..cli.allowlist import document_capabilities
+        from ..cli.config import trust_store_path
         from ..cli.document_consent import (
             DocumentConsentError,
+            approval_for,
             consented_capabilities,
+            file_digest,
+            is_bundled,
             refusal_message,
         )
-        from ..plugins.capabilities import capabilities_of
+        from ..cli.library_sources import library_root
 
-        _adapters, tools = walk_orchestration_refs(child_orch, include_document_adapter=False)
-        required = frozenset(cap for tool in tools for cap in capabilities_of(tool))
+        required = document_capabilities(child_orch)
+        allowed = allowed_for_this_run(self.runtime_config)
+        ceiling = capability_ceiling(self.runtime_config)
+        path = Path(label)  # a file's, as it was opened: its suffix is its format
+        is_entry = self._is_library_child(identity)
+        root = library_root(path, runtime=self.runtime_config) if is_entry else self._came_in()
+        installs = {LIBRARY_ROOT_KEY: str(root)} if is_entry else None
 
-        if self.defn.ref is None:
-            require_within_ceiling(
-                f"use '{self.defn.name}': child {label}", required, self.runtime_config
+        if ceiling is None:
+            if installs is None:
+                return None
+            approval = approval_for(
+                path, child_orch, runtime=self.runtime_config, file_cache=file_cache
             )
-            return None
+            consented = (
+                consented_capabilities(approval.digest, store_path=trust_store_path())
+                or frozenset()
+            )
+            missing = required - consented - allowed
+            if missing:
+                raise DocumentConsentError(
+                    f"use '{self.defn.name}': child {refusal_message(label, missing)}"
+                )
+            # Everything consented for its digest, not just `required`: a
+            # child with few or no gated tools of its own must not wall off a
+            # grandchild that needs more (#275).
+            return {
+                **installs,
+                CAPABILITY_CEILING_KEY: sorted(consented | allowed),
+                APPROVED_FILES_KEY: approval.files,
+            }
 
-        from ..cli.config import trust_store_path
-
-        allow = self._capability_allow_override()
-        consented = (
-            consented_capabilities(digest, store_path=trust_store_path()) or frozenset()
+        by_file = self.defn.inline is None and self.defn.inline_document is None
+        if by_file and not is_bundled(Path(identity)):
+            digest = None
+            if root is not None:
+                digest = file_digest(path, child_orch, came_in=root, file_cache=file_cache)
+            if not is_approved_file(identity, digest, self.runtime_config):
+                needs = ceiling | required
+                if needs - allowed:
+                    raise CapabilityConsentError(
+                        f"use '{self.defn.name}': child {label} isn't among the files that were "
+                        "approved with this document, as they were: a template named it, or it "
+                        f"changed. {allow_hint(needs)}"
+                    )
+        require_within_ceiling(
+            f"use '{self.defn.name}': child {label}", required, self.runtime_config
         )
-        missing = required - consented - allow
-        if missing:
-            raise DocumentConsentError(
-                f"use '{self.defn.name}': child {refusal_message(label, missing)}"
-            )
-        # consented | allow, not just `required`: this child's own ceiling must
-        # carry forward whatever broader capability set was already consented
-        # for its digest (and any --allow-capabilities override), so a ref
-        # child with few or no gated tools of its own doesn't wall off a
-        # grandchild that needs more (#275).
-        return consented | allow
-
-    def _capability_allow_override(self) -> frozenset[str]:
-        configured = self.runtime_config.get("_capability_allow")
-        return frozenset(configured) if isinstance(configured, list) else frozenset()
+        return installs
 
     def _child_on_write(
         self, store: Store, node: dict[str, Any], node_path: str
@@ -1471,7 +1599,6 @@ class UseRuntime:
         return saved is not _UNSAVEABLE and saved == _saved_form(recorded)
 
     def execute(self, *, store: Store, ctx: dict[str, Any]) -> None:
-        from ..capability_gate import install_capability_ceiling
         from .compiler import compile_orchestration
         from .dynamic import DynamicRuntime
 
@@ -1562,7 +1689,7 @@ class UseRuntime:
                     elapsed = time.monotonic() - t0
                     line = (
                         f"{indent}[ok]✓[/ok] [green]⊕[/green] {self.display_name}"
-                        f" [dim]{label} | {_elapsed_str(elapsed)} (dry)[/dim]"
+                        f" [dim]{escape(label)} | {_elapsed_str(elapsed)} (dry)[/dim]"
                     )
                     if self.cb_done is not None:
                         self.cb_done(line)
@@ -1583,11 +1710,14 @@ class UseRuntime:
             # before the retry loop: a `ref:` child's consent decision is a
             # property of its digest, not of which attempt is running, and a
             # refused child must never even start the retry/backoff schedule.
-            _preload_orch, _preload_label, _preload_identity, _preload_digest = (
-                self._load_child_orch(ctx, file_cache=file_cache)
+            #
+            # Every attempt runs what was checked here, from the bytes read here:
+            # looking the child up again could find another file by then.
+            loaded_orch, resolved_label, identity, digest = self._load_child_orch(
+                ctx, file_cache=file_cache
             )
-            child_capability_ceiling = self._check_capability_consent(
-                _preload_orch, _preload_label, _preload_digest
+            child_limits = self._limits_of_child(
+                loaded_orch, resolved_label, identity, file_cache=file_cache
             )
 
             # Retry policy: per-use config, or one attempt (#273) — same key
@@ -1642,12 +1772,7 @@ class UseRuntime:
 
                 attempt_failure: Exception | None = None
                 try:
-                    # Load (file or inline) and compile -- same file_cache
-                    # every attempt, so a retry never sees different bytes
-                    # than the consent decision above already saw.
-                    child_orch, resolved_label, identity, digest = self._load_child_orch(
-                        ctx, file_cache=file_cache
-                    )
+                    child_orch = copy.deepcopy(loaded_orch)
                     meta["orchestration_sha256"] = digest
                     label = resolved_label
                     if not meta["inline"]:
@@ -1716,10 +1841,7 @@ class UseRuntime:
                     child_runtime_config[GENERATED_DOCUMENT_SHELL_COMMANDS_KEY] = sorted(
                         child_shell_commands
                     )
-                    if child_capability_ceiling is not None:
-                        install_capability_ceiling(
-                            child_runtime_config, child_capability_ceiling
-                        )
+                    child_runtime_config.update(child_limits or {})
                     # A nested `use: {path: ...}` inside this child resolves relative
                     # to *this* child's own directory, not the root orchestration's —
                     # composition chains through each file's own location. Inline
@@ -1734,12 +1856,12 @@ class UseRuntime:
 
                     # A child the caller names by path is part of the code the
                     # caller runs, so it gets its parent's trust; a library
-                    # child is someone else's document, and a generated
+                    # entry is someone else's document, and a generated
                     # (inline) one is limited like any plan.
                     child_trusted = (
                         self.defn.parent_trusted
                         and not meta["inline"]
-                        and self._pin is None
+                        and LIBRARY_ROOT_KEY not in (child_limits or {})
                     )
                     child_root = compile_orchestration(
                         orch=child_orch,
@@ -1918,7 +2040,10 @@ class UseRuntime:
                     # A false or unreadable expectation fails this attempt —
                     # retries/on_error apply exactly like any other failure.
                     if self.defn.expect is not None:
-                        with model_call(store, self.defn.name):
+                        with (
+                            model_call(store, self.defn.name),
+                            without_the_users_addresses(self.runtime_config),
+                        ):
                             outcome = evaluate_expect(
                                 self.defn.expect,
                                 value=node["value"],
@@ -1941,7 +2066,7 @@ class UseRuntime:
                         elapsed = time.monotonic() - t0
                         line = (
                             f"{indent}[ok]✓[/ok] [green]⊕[/green] {self.display_name}"
-                            f" [dim]{label} | {_elapsed_str(elapsed)}[/dim]"
+                            f" [dim]{escape(label)} | {_elapsed_str(elapsed)}[/dim]"
                         )
                         if self.cb_done is not None:
                             self.cb_done(line)
@@ -2001,7 +2126,7 @@ class UseRuntime:
                     elapsed = time.monotonic() - t0
                     line = (
                         f"{indent}[err]✗[/err] [green]⊕[/green] {self.display_name}"
-                        f" [dim]{label} | {_elapsed_str(elapsed)}[/dim]"
+                        f" [dim]{escape(label)} | {_elapsed_str(elapsed)}[/dim]"
                     )
                     if self.cb_error is not None:
                         self.cb_error(line)
@@ -2072,7 +2197,7 @@ class UseRuntime:
                 elapsed = time.monotonic() - t0
                 line = (
                     f"{indent}[err]✗[/err] [green]⊕[/green] {self.display_name}"
-                    f" [dim]{label} | {_elapsed_str(elapsed)}[/dim]"
+                    f" [dim]{escape(label)} | {_elapsed_str(elapsed)}[/dim]"
                 )
                 if self.cb_error is not None:
                     self.cb_error(line)

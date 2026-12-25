@@ -192,6 +192,7 @@
         "--include-partial-messages",
         "--tools",
         "",
+        "--disable-slash-commands",
         "--strict-mcp-config",
         "--no-session-persistence"
       ]
@@ -209,6 +210,7 @@
         "--include-partial-messages",
         "--tools",
         "",
+        "--disable-slash-commands",
         "--strict-mcp-config",
         "--no-session-persistence",
         "--model",
@@ -243,6 +245,7 @@
         "--include-partial-messages",
         "--tools",
         "",
+        "--disable-slash-commands",
         "--strict-mcp-config",
         "--resume",
         "abc"
@@ -262,6 +265,7 @@
         "--include-partial-messages",
         "--tools",
         "",
+        "--disable-slash-commands",
         "--strict-mcp-config",
         "--resume",
         "abc"
@@ -280,6 +284,7 @@
         "--include-partial-messages",
         "--tools",
         "",
+        "--disable-slash-commands",
         "--strict-mcp-config"
       ]
     },
@@ -298,6 +303,7 @@
         "--include-partial-messages",
         "--tools",
         "",
+        "--disable-slash-commands",
         "--strict-mcp-config",
         "--no-session-persistence",
         "--extra"
@@ -316,6 +322,7 @@
         "--include-partial-messages",
         "--tools",
         "",
+        "--disable-slash-commands",
         "--no-session-persistence"
       ]
     },
@@ -339,6 +346,7 @@
         "--include-partial-messages",
         "--tools",
         "",
+        "--disable-slash-commands",
         "--strict-mcp-config",
         "--no-session-persistence",
         "--json-schema",
@@ -363,6 +371,7 @@
         "--include-partial-messages",
         "--tools",
         "",
+        "--disable-slash-commands",
         "--strict-mcp-config",
         "--no-session-persistence",
         "--json-schema",
@@ -390,6 +399,7 @@
         "--include-partial-messages",
         "--tools",
         "",
+        "--disable-slash-commands",
         "--strict-mcp-config",
         "--no-session-persistence",
         "--model",
@@ -409,6 +419,7 @@
         "json",
         "--tools",
         "",
+        "--disable-slash-commands",
         "--strict-mcp-config",
         "--no-session-persistence"
       ]
@@ -425,6 +436,7 @@
         "json",
         "--tools",
         "",
+        "--disable-slash-commands",
         "--strict-mcp-config",
         "--no-session-persistence",
         "--model",

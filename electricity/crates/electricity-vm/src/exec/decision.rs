@@ -412,7 +412,8 @@ mod tests {
             (
                 PyExc::CapabilityConsentError,
                 "tool 'systemone' needs network, beyond this document's consented \
-                 capabilities (shell)."
+                 capabilities (shell). To allow it for one run, pass \
+                 `--allow-capabilities network`."
                     .to_string()
             )
         );

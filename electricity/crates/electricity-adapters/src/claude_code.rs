@@ -16,7 +16,7 @@ use crate::config::{EnvPairs, cfg_value_or, env_pairs, require_str, stream_flag,
 use async_trait::async_trait;
 use electricity_tools::agent_cli::{
     ClaudeCommandOpts, DEFAULT_UNSET_ENV, TempDirGuard, claude_command, claude_stream_delta,
-    parse_claude_output, run_agent_cli,
+    parse_claude_output, run_agent_cli, text_only_env,
 };
 use electricity_value::Value;
 use electricity_vm::adapter::{
@@ -104,7 +104,7 @@ impl Adapter for ClaudeCodeAdapter {
         let proc = run_agent_cli(
             &cmd,
             &self.unset_env,
-            self.env.as_slice(),
+            &text_only_env(self.env.as_slice()),
             f64::from(call.timeout_seconds),
             prompt.as_bytes().to_vec(),
             Some(workdir.path().to_path_buf()),
@@ -711,6 +711,33 @@ mod tests {
             std::env::var("ALIAS_PROBE").is_err(),
             "this process is untouched"
         );
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// Claude Code attaches a file that a prompt names as `@path`, with every
+    /// tool off, unless its environment says not to (#1004).
+    #[tokio::test]
+    async fn a_prompt_is_only_text_unless_the_config_says_otherwise() {
+        let tmp =
+            std::env::temp_dir().join(format!("claude-code-text-test-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let binary = write_fake_claude(
+            &tmp,
+            "#!/bin/sh\ncat >/dev/null\necho \"{\\\"result\\\": \\\"$CLAUDE_CODE_DISABLE_ATTACHMENTS\\\", \\\"is_error\\\": false}\"\n",
+        );
+        let own = dict(&[(
+            "CLAUDE_CODE_DISABLE_ATTACHMENTS",
+            Value::Str("0".to_string()),
+        )]);
+        for (env, said) in [(dict(&[]), "1"), (own, "0")] {
+            let cfg = dict(&[("binary", Value::Str(binary.clone())), ("env", env)]);
+            let adapter = build("claude_code", &cfg).unwrap();
+            let (token, path) = (CancellationToken::new(), EffectPath::root());
+            let options = GenerateOptions::default();
+            let call = call_ctx(&path, &token);
+            let result = adapter.generate("", "@/etc/hosts", &options, &call).await;
+            assert_eq!(result.unwrap().text, said);
+        }
         std::fs::remove_dir_all(&tmp).ok();
     }
 }

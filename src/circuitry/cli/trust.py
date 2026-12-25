@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import Any
 
 import typer
-from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
+from ..output import ResilientConsole
 from .config import (
     DEFAULT_CONFIG_FILENAMES,
     ConfigError,
@@ -36,7 +36,7 @@ from .config_trust import (
     remove_trust,
 )
 
-console = Console()
+console = ResilientConsole()
 
 
 def _target_path(path: Path | None) -> Path:
@@ -62,18 +62,22 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
     """Capability consent for an orchestration document (#275).
 
     The interactive counterpart to the in-run prompt
-    (:mod:`circuitry.cli.document_consent`): shows what the document and its
-    statically reachable ``use`` children need, then records a yes against
-    its content digest in the same store a project config's trust lives in
+    (:mod:`circuitry.cli.document_consent`): shows the document, the files that
+    a yes covers with it and what they all need, then records the yes against
+    their digest in the same store a project config's trust lives in
     (a different top-level key, see :mod:`circuitry.cli.config_trust`) — so
     approving it here is exactly what answering "y" to the in-run prompt
     does, just ahead of time, for a CI job or a document reached through
     ``use: ref:`` from code that never prompts.
     """
+    from ..plugins.capabilities import CAPABILITIES
     from .config import resolve_config
     from .document_consent import (
+        _record_yes,
+        approval_for,
         consented_capabilities,
-        record_consent,
+        is_bundled,
+        not_found,
         required_capabilities,
     )
     from .orchestration_loader import load_orchestration_file
@@ -85,52 +89,36 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
     file_cache: dict[Path, bytes] = {}
     try:
         orch = load_orchestration_file(path, file_cache=file_cache)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, ImportError) as exc:  # (ImportError: no TOON here.)
         raise _fail(str(exc)) from exc
 
     cfg = resolve_config(explicit_path=config)
-    needed = required_capabilities(orch, root_path=path, runtime=cfg.runtime)
-    # Shared with `cli.document_consent`/`core.use` (#396) — includes every
-    # `{file: ...}` prompt source *orch* references, so editing one of those
-    # (not just the orchestration YAML itself) asks again, and so a `ref:`
-    # child trusted here is found by the run-time check in `core.use`, which
-    # hashes the same way.
-    from ..core.prompt_compose import document_content_digest
-    from .library_sources import (
-        LibraryRegistry,
-        LibrarySourceError,
-        confinement_root_for_document,
+    needed = required_capabilities(
+        orch, root_path=path, runtime=cfg.runtime, of_library=True, file_cache=file_cache
     )
-
+    # Shared with the run's own gate and `core.use` (#396), so what is
+    # trusted here is found there.
     try:
-        library_registry = LibraryRegistry.from_runtime(cfg.runtime)
-    except LibrarySourceError:
-        library_registry = LibraryRegistry.default()
-    resolved_path = path.resolve()
-    # Same cache-path confinement rule `cli.runtime_shim.run()`/`validate()`
-    # apply (issue #396): `cof trust <cache path>` must
-    # hash against the fetched tree's own root, not whatever project config
-    # happens to sit above the cache directory on this machine, or it could
-    # disagree with the run-time check over what the document's own content
-    # even is.
-    digest = document_content_digest(
-        path,
-        orch,
-        confinement_root=confinement_root_for_document(
-            path,
-            resolved_path.parent,
-            library_registry=library_registry,
-            is_cache_path=library_registry.is_cache_path(path),
-        ),
-        file_cache=file_cache,
-    )
-    consented = consented_capabilities(digest, store_path=store)
+        approval = approval_for(path, orch, runtime=cfg.runtime, file_cache=file_cache)
+    except OSError as exc:  # a file it uses
+        raise _fail(str(exc)) from exc
+    consented = consented_capabilities(approval.as_root, store_path=store)
 
     console.print(f"[bold]Orchestration:[/bold] {escape(str(path.resolve()))}")
+    # What was read is what a yes covers, but for Circuitry's own library.
+    for file in sorted({file.resolve() for file in file_cache} - {path.resolve()}):
+        if not is_bundled(file):
+            console.print(f"  with {escape(str(file))}", soft_wrap=True)
+    missing = not_found(orch, path=path, runtime=cfg.runtime, file_cache=file_cache)
+    if missing:
+        console.print(
+            f"[yellow]Not found from here:[/yellow] {escape(', '.join(missing))}. A run that finds "
+            "it asks again. With `--config`, pass a config that names its library."
+        )
     if not needed:
         console.print(
-            "It uses none of the gated capabilities (shell, python_eval, "
-            "fs-write, network) — nothing to consent to."
+            f"It uses none of the gated capabilities ({', '.join(CAPABILITIES)}) "
+            "— nothing to consent to."
         )
         return
 
@@ -147,13 +135,13 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
         raise typer.Exit(code=1)
 
     try:
-        entry = record_consent(digest, needed, store_path=store)
+        entry = _record_yes([approval.digest, approval.as_root], needed, store_path=store)
     except OSError as exc:
         raise _fail(str(exc)) from exc
     console.print(
         f"[green]Consented:[/green] {escape(str(path.resolve()))} "
         f"(sha256 {entry.sha256[:12]}…) may use {', '.join(entry.capabilities)}. "
-        "Applies until the file changes; an edited document needs `cof trust` again."
+        "Applies until any of it changes; then it needs `cof trust` again."
     )
 
 
@@ -184,20 +172,36 @@ def _print_settings(settings: dict[str, Any]) -> None:
         )
 
 
+def _is_document(path: Path) -> bool:
+    """Whether *path* is an orchestration, which can be JSON as a project
+    config is: that one has no effects."""
+    from .orchestration_loader import ORCHESTRATION_SUFFIXES
+
+    suffix = path.suffix.lower()
+    if suffix != ".json":
+        return suffix in ORCHESTRATION_SUFFIXES
+    try:
+        content = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(content, dict) and bool({"effects", "steps"} & content.keys())
+
+
 def register_trust(app: typer.Typer) -> None:
     @app.command(
         "trust",
         help=(
             "Trust a project config file, or consent to an orchestration "
-            "document's capabilities. A .yml/.yaml PATH is a "
-            "document (shows the capabilities it needs and asks); anything "
-            "else is a project config file (shows what it sets and asks)."
+            "document's capabilities. A .yml/.yaml/.toon PATH, or a .json one "
+            "with effects, is a document (shows the capabilities it needs and "
+            "asks); anything else is a project config file (shows what it sets "
+            "and asks)."
         ),
     )
     def trust_cmd(
         path: Path | None = typer.Argument(
             None,
-            help="Config file or .yml/.yaml orchestration document to trust "
+            help="Config file or orchestration document to trust "
             "(default: circuitry.config.json or config.json in the current "
             "directory).",
             show_default=False,
@@ -208,8 +212,8 @@ def register_trust(app: typer.Typer) -> None:
         ),
         config: Path | None = typer.Option(
             None, "--config", "-c",
-            help="Config to resolve library sources from, for a .yml/.yaml "
-            "document's use: ref: children (or use CIRCUITRY_CONFIG).",
+            help="Config to resolve library sources from, for a document's "
+            "use: ref: children (or use CIRCUITRY_CONFIG).",
         ),
     ) -> None:
         store = trust_store_path()
@@ -222,7 +226,7 @@ def register_trust(app: typer.Typer) -> None:
                 raise _fail(str(exc)) from exc
             return
 
-        if path is not None and path.suffix.lower() in (".yml", ".yaml"):
+        if path is not None and _is_document(path):
             _trust_document(path, yes=yes, store=store, config=config)
             return
 

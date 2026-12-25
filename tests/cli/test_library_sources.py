@@ -423,6 +423,38 @@ def test_cli_eject_folder_entry(folder_config: Path, tmp_path: Path) -> None:
     assert "effects:" in dest.read_text(encoding="utf-8")
 
 
+def test_an_entry_of_a_library_is_ejected_under_the_name_it_shows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not to its path in there, which another program can take up here."""
+    shelf, here = tmp_path / "shelf", tmp_path / "here"
+    here.mkdir()
+    entries = {
+        ".github/workflows/x.yml": "tools/summarize",
+        "a.yml": "../../-up; rm x",
+        "b.yaml": "..",
+    }
+    for file in entries:
+        (shelf / file).parent.mkdir(parents=True, exist_ok=True)
+        (shelf / file).write_text("effects: []", encoding="utf-8")
+    named = [{"file": file, "name": name} for file, name in entries.items()]
+    (shelf / "manifest.json").write_text(json.dumps({"entries": named}), encoding="utf-8")
+    cfg = _write_config(
+        tmp_path / "config.json", [{"type": "folder", "name": "theirs", "path": str(shelf)}]
+    )
+    monkeypatch.chdir(here)
+    for name in entries.values():
+        shown = name.rpartition("/")[2]
+        result = runner.invoke(app, ["eject", f"theirs:{shown}", "-c", str(cfg)])
+        assert result.exit_code == 0, result.output
+        assert "Somebody else wrote it" in result.output
+    found = sorted(path.relative_to(here).as_posix() for path in here.rglob("*"))
+    assert found == ["orchestration.yaml", "summarize.yml", "up_rm_x.yml"]
+    result = runner.invoke(app, ["eject", "learn/hello"])
+    assert (here / "learn" / "hello.yml").exists()
+    assert "Somebody else" not in result.output
+
+
 def test_cli_warns_on_ambiguous_bare_name(tmp_path: Path) -> None:
     alpha = tmp_path / "alpha"
     beta = tmp_path / "beta"

@@ -30,6 +30,7 @@ the real process environment, since every caller they have wants that.
 from __future__ import annotations
 
 import base64
+import contextlib
 import ipaddress
 import os
 import re
@@ -37,7 +38,7 @@ import string
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -347,6 +348,115 @@ def scrub_embedded_urls(text: str) -> str:
     return _EMBEDDED_URL_RE.sub(lambda m: redact_request_url(m.group(0)), text)
 
 
+def addresses_in(value: Any) -> Iterator[str]:
+    """Every ``scheme://...`` address in the text of *value*, and with
+    ``http://`` before it each text that is only a host and its port, as
+    ``https_proxy`` can be set."""
+    if isinstance(value, str):
+        if "://" in value:
+            yield from _EMBEDDED_URL_RE.findall(value)
+        elif _is_host_and_port(value):
+            yield f"http://{value}"
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            yield from addresses_in(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from addresses_in(item)
+
+
+def _is_host_and_port(text: str) -> bool:
+    host, _, port = text.rstrip("/").rpartition("@")[2].rpartition(":")
+    return bool(
+        re.fullmatch("[0-9]{1,5}", port)
+        and re.fullmatch("[A-Za-z0-9.-]+", host)
+        and re.search("[A-Za-z]", host)
+    )
+
+
+def hide_addresses(text: str, known: Iterable[str] = ()) -> str:
+    """*text* with every address in it replaced, for somebody who isn't to know
+    where that is: what :func:`redact_request_url` leaves of one can still hold
+    a key, in its path. That goes for each ``scheme://...``, each IP, and what
+    the text repeats of one of the first or of the *known* ones, as a server's
+    answer does: its host (but for a plain word, such as ``localhost``), its
+    path, or a part of it that could be a key, cut off or not, in either
+    spelling (``+`` or ``%2B``)."""
+    addresses = [*addresses_in(text), *known]
+    addresses += [urllib.parse.unquote(address) for address in addresses]
+    # All of it is looked for in the text as it is, and only then replaced:
+    # what is taken out first could be the beginning of something else.
+    shown, done = "", -1
+    for start, end in sorted(_repeated(text, addresses)):
+        if start > done:
+            shown += text[max(done, 0) : start] + _HIDDEN
+        done = max(done, end)
+    return shown + text[max(done, 0) :]
+
+
+_HIDDEN = "***REDACTED***"
+
+#: What may not stand before and after what a text repeats of an address: a
+#: host is one only as a whole, and a path may go on.
+_AROUND = {"host": (r"(?<![\w.-])", r"(?![\w-]|\.\w)"), "path": ("", r"(?![\w-])")}
+
+#: As short as a part of an address can be and still be taken for a key.
+_KEY_LENGTH = 8
+
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def _repeated(text: str, addresses: Iterable[str]) -> Iterator[tuple[int, int]]:
+    """Where *text* has an address, or repeats one of *addresses*."""
+    if "://" in text:
+        for found in _EMBEDDED_URL_RE.finditer(text):
+            yield found.start(), found.start() + len(found.group(0).rstrip(".,:;"))
+    parts: dict[str, set[str]] = {}
+    for what, kind in {each for address in addresses for each in _repeats_of(address)}:
+        if kind == "part":
+            part = what.translate(_ASCII_LOWER)
+            parts.setdefault(part[:_KEY_LENGTH], set()).add(part)
+            continue
+        before, after = _AROUND[kind]
+        pattern = before + re.escape(what) + after
+        for found in re.finditer(pattern, text, flags=re.ASCII | re.IGNORECASE):
+            yield found.span()
+    lower = text.translate(_ASCII_LOWER)
+    for at in range(len(lower) if parts else 0):
+        for part in parts.get(lower[at : at + _KEY_LENGTH], ()):
+            # As much as there is of it: an answer that is quoted is cut somewhere.
+            yield at, at + len(os.path.commonprefix([part, lower[at : at + len(part)]]))
+    for found in re.finditer(r"[\w:.]+", text, flags=re.ASCII):
+        if length := _ip_length(found.group(0)):
+            yield found.start(), found.start() + length
+
+
+def _repeats_of(address: str) -> Iterator[tuple[str, str]]:
+    after = address.rstrip(".,:;").partition("://")[2]
+    netloc = re.split("[/?#]", after, maxsplit=1)[0]
+    host = netloc.rpartition("@")[2]
+    host = host[1:].partition("]")[0] if host.startswith("[") else host.partition(":")[0]
+    if host and not re.fullmatch("[A-Za-z]+", host):
+        yield host, "host"
+    if path := re.split("[?#]", after[len(netloc) :], maxsplit=1)[0].rstrip("/"):
+        yield path, "path"
+        yield urllib.parse.quote(path, safe="/", errors="surrogatepass"), "path"
+    for part in re.split("[/?&=#@:.]", after):
+        if len(part) >= _KEY_LENGTH and not re.fullmatch("[a-z]+", part):
+            yield part, "part"
+            yield urllib.parse.quote(part, safe="", errors="surrogatepass"), "part"
+
+
+def _ip_length(word: str) -> int:
+    """How much of *word* is an IP: all of it, or all but a port. 0 for none."""
+    address = word.rstrip(".:")
+    for end in (len(address), address.rfind(":")):
+        with contextlib.suppress(ValueError):
+            if end > 0 and ipaddress.ip_address(address[:end]):
+                return end
+    return 0
+
+
 def _host_port_text(netloc: str) -> str | None:
     """The raw port text in *netloc* (userinfo already stripped by the
     caller): ``None`` with no ``:`` separator at all (or none after an
@@ -432,6 +542,36 @@ def check_url(url: str, *, allowed_schemes: tuple[str, ...] = ALLOWED_SCHEMES) -
             f"only {allowed} is supported"
         )
     check_strict_port(url)
+
+
+def requests_session(requests: Any) -> Any:
+    """A session of the ``requests`` library that leaves the user's
+    ``~/.netrc`` alone.
+
+    ``requests`` adds the login that file has for an address, and for each one
+    a redirect leads to, so a document, or whoever a model got the address
+    from, would act as the user there. No other tool does that. The rest of
+    the environment (proxies, certificates) counts as usual.
+    """
+
+    class Session(requests.Session):  # type: ignore[misc]
+        trust_env: bool
+
+        # Both look at `trust_env` for nothing but that file.
+        def prepare_request(self, request: Any) -> Any:
+            return self._without_netrc(super().prepare_request, request)
+
+        def rebuild_auth(self, prepared_request: Any, response: Any) -> Any:
+            return self._without_netrc(super().rebuild_auth, prepared_request, response)
+
+        def _without_netrc(self, call: Callable[..., Any], *args: Any) -> Any:
+            trusted, self.trust_env = self.trust_env, False
+            try:
+                return call(*args)
+            finally:
+                self.trust_env = trusted
+
+    return Session()
 
 
 def _normalize_proxy_url(value: str) -> str:

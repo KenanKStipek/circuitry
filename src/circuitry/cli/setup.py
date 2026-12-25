@@ -10,15 +10,16 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import typer
-from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
+from ..output import ResilientConsole
 from .config import GLOBAL_CONFIG_DIR, GLOBAL_CONFIG_PATH
 from .detect import DetectionResult, detect_all
 from .registry import load_index
 
-console = Console()
+console = ResilientConsole()
 
 
 def examples_dir() -> Path:
@@ -53,7 +54,7 @@ def _print_detection(result: DetectionResult) -> None:
 
     for b in result.backends:
         status = "[green]available[/green]" if b.available else "[red]not found[/red]"
-        table.add_row(b.name, status, b.detail)
+        table.add_row(escape(b.name), status, escape(str(b.detail)))
 
     console.print(table)
 
@@ -71,7 +72,7 @@ def _print_models(result: DetectionResult) -> None:
             models_str = ", ".join(b.models[:10])
             if len(b.models) > 10:
                 models_str += f" (+{len(b.models) - 10} more)"
-            console.print(f"  [cyan]{b.name}:[/cyan] {models_str}")
+            console.print(f"  [cyan]{escape(str(b.name))}:[/cyan] {escape(str(models_str))}")
 
 
 def _print_capability_match(result: DetectionResult) -> None:
@@ -121,10 +122,10 @@ def _pick_adapter_and_model(result: DetectionResult) -> tuple[str, str]:
 
     if len(llm_backends) == 1:
         backend = llm_backends[0]
-        console.print(f"\n[bold]Detected LLM backend:[/bold] {backend.name}")
+        console.print(f"\n[bold]Detected LLM backend:[/bold] {escape(str(backend.name))}")
         default_model = backend.models[0] if backend.models else "llama3:latest"
     else:
-        console.print(f"\n[bold]Detected LLM backends:[/bold] {', '.join(b.name for b in llm_backends)}")
+        console.print(f"\n[bold]Detected LLM backends:[/bold] {escape(', '.join(b.name for b in llm_backends))}")
         choices = [b.name for b in llm_backends]
         backend_name = typer.prompt(
             f"Which adapter? ({'/'.join(choices)})",
@@ -134,7 +135,7 @@ def _pick_adapter_and_model(result: DetectionResult) -> tuple[str, str]:
         default_model = backend.models[0] if backend.models else "llama3:latest"
 
     if backend.models:
-        console.print(f"[dim]Models: {', '.join(backend.models[:8])}[/dim]")
+        console.print(f"[dim]Models: {escape(str(', '.join(backend.models[:8])))}[/dim]")
 
     model = typer.prompt("Model", default=default_model)
     return backend.name, model
@@ -287,7 +288,7 @@ def register_setup(app: typer.Typer) -> None:
         console.print()
         existing = GLOBAL_CONFIG_PATH.exists()
         if existing:
-            console.print(f"[dim]Existing config: {GLOBAL_CONFIG_PATH}[/dim]")
+            console.print(f"[dim]Existing config: {escape(str(GLOBAL_CONFIG_PATH))}[/dim]")
             if not typer.confirm("Overwrite config?", default=True):
                 console.print("[dim]Keeping existing config.[/dim]")
                 return
@@ -295,15 +296,15 @@ def register_setup(app: typer.Typer) -> None:
         adapter, model = _pick_adapter_and_model(result)
         config = _build_config(adapter, model, result)
         config_path = _write_config(config)
-        console.print(f"[green]Config written:[/green] {config_path}")
+        console.print(f"[green]Config written:[/green] {escape(str(config_path))}")
 
         # .env
         env_path = _write_env_file(result)
         if env_path:
-            console.print(f"[green]Env file written:[/green] {env_path}")
+            console.print(f"[green]Env file written:[/green] {escape(str(env_path))}")
 
         console.print(
-            f"[dim]Example files (config.example.json, .env.example): {examples_dir()}[/dim]"
+            f"[dim]Example files (config.example.json, .env.example): {escape(str(examples_dir()))}[/dim]"
         )
 
         # Next steps

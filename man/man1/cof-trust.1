@@ -1,9 +1,9 @@
 .TH COF-TRUST 1 "2026-11-13" "cof 0.2.0" "User Commands"
 .SH NAME
 cof-trust \- Trust a project config file, or consent to an orchestration
-document's capabilities. A .yml/.yaml PATH is a document (shows the
-capabilities it needs and asks); anything else is a project config file (shows
-what it sets and asks)
+document's capabilities. A .yml/.yaml/.toon PATH, or a .json one with effects,
+is a document (shows the capabilities it needs and asks); anything else is a
+project config file (shows what it sets and asks)
 .SH SYNOPSIS
 .nf
 cof trust [OPTIONS] [path]
@@ -16,8 +16,8 @@ asks). Trust applies until the file's content changes.
 .SH OPTIONS
 .TP
 .B PATH
-Config file or .yml/.yaml orchestration document to trust (default:
-circuitry.config.json or config.json in the current directory).
+Config file or orchestration document to trust (default: circuitry.config.json
+or config.json in the current directory).
 .TP
 .B --yes, -y
 Trust without asking.
@@ -26,8 +26,8 @@ Trust without asking.
 List trusted files and whether each still matches.
 .TP
 .B --config, -c
-\fICONFIG\fR Config to resolve library sources from, for a .yml/.yaml
-document's use: ref: children (or use CIRCUITRY_CONFIG).
+\fICONFIG\fR Config to resolve library sources from, for a document's use:
+ref: children (or use CIRCUITRY_CONFIG).
 .SH EXAMPLES
 .TP
 .B cof trust

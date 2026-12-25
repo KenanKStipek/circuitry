@@ -566,7 +566,10 @@ async fn dispatch(
             prompt,
             &options,
             &call,
-        ) => Ok(result),
+        ) => Ok(result.map_err(|mut err| {
+            err.message = super::error_for_document(run_ctx.runtime_config, err.message);
+            err
+        })),
     }
 }
 

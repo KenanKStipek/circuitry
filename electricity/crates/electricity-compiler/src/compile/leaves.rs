@@ -555,6 +555,7 @@ pub(crate) fn compile_prompt(
         deterministic,
         inputs,
         assets,
+        needs: electricity_config::prompt_capabilities(effect),
         retries,
         description,
         group,
@@ -829,12 +830,10 @@ fn check_systemone_confinement(
         errors.extend(within_errors);
         if within_ok && limited && param_reference(within_value).is_none() {
             if let (Value::Str(within_text), Some(confine_to)) = (within_value, confine_to) {
-                let resolved_within = prompt_files::resolve_non_strict(Path::new(within_text));
-                let resolved_root = prompt_files::resolve_non_strict(Path::new(confine_to));
-                if let (Ok(resolved_within), Ok(resolved_root)) = (resolved_within, resolved_root) {
-                    if !prompt_files::path_is_inside(&resolved_within, &resolved_root) {
-                        errors.push(format!("params.within: {OUTSIDE_PROJECT}"));
-                    }
+                let within = prompt_files::followed(Path::new(within_text));
+                let root = prompt_files::followed(Path::new(confine_to));
+                if !prompt_files::path_is_inside(&within, &root) {
+                    errors.push(format!("params.within: {OUTSIDE_PROJECT}"));
                 }
             }
         }
@@ -984,7 +983,7 @@ pub(crate) fn compile_use(
         effect
             .get(&Value::Str(key.to_string()))
             .and_then(Value::as_str)
-            .map(str::trim)
+            .map(electricity_value::pycompat::py_strip)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
     };

@@ -32,6 +32,7 @@
                     "inputs": null,
                     "model": null,
                     "model_params": null,
+                    "needs": [],
                     "prompt_type": "Text",
                     "provider": null,
                     "provider_fallbacks": [],

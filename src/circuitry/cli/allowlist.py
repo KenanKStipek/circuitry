@@ -74,6 +74,12 @@ def walk_orchestration_refs(
     return adapters, tools
 
 
+def _type_of(effect: dict[str, Any]) -> str:
+    """The type *effect* runs as: the compiler trims and lowercases it, so a
+    walk that didn't would miss what it runs."""
+    return str(effect.get("type") or "").strip().lower()
+
+
 def _walk_effects(
     effects: Any, adapters: set[str], tools: set[str]
 ) -> None:
@@ -82,7 +88,7 @@ def _walk_effects(
     for effect in effects:
         if not isinstance(effect, dict):
             continue
-        etype = effect.get("type")
+        etype = _type_of(effect)
 
         if etype == "prompt":
             primary = effect.get("provider")
@@ -119,6 +125,77 @@ def _add_condition_tool(effect: dict[str, Any], tools: set[str]) -> None:
     tool = condition_tool(effect)
     if tool is not None:
         tools.add(tool)
+
+
+def document_capabilities(orch: Any) -> frozenset[str]:
+    """Every capability *orch*'s own text needs (#275): those of its tools,
+    as each is used, of its ``mode: decision`` conditions, of what its prompts
+    have whoever runs the model do, and of the tools an ``allow_tools:`` lets
+    steps written at run time use.
+
+    Walks as :func:`walk_orchestration_refs` does, and like it stays inside
+    the document: each ``use`` child is asked about on its own.
+    """
+    from ..plugins.capabilities import (
+        capabilities_of,
+        model_capabilities,
+        prompt_capabilities,
+        tool_capabilities,
+        written_params,
+    )
+
+    needed: set[str] = set()
+
+    def walk(effects: Any) -> None:
+        for effect in effects if isinstance(effects, list) else ():
+            if not isinstance(effect, dict):
+                continue
+            etype = _type_of(effect)
+            if etype == "tool" and isinstance(effect.get("provider"), str):
+                needed.update(
+                    tool_capabilities(
+                        effect["provider"],
+                        written_params(effect),
+                        overlaid=effect.get("params_json") is not None,
+                    )
+                )
+            elif etype == "prompt":
+                needed.update(prompt_capabilities(effect))
+            elif etype in ("if", "conditional", "loop"):
+                asks_through = condition_tool(effect)
+                if asks_through is not None:
+                    needed.update(capabilities_of(asks_through))
+            allowed = effect.get("allow_tools") if etype in ("reflector", "use") else None
+            for name in allowed if isinstance(allowed, list) else ():
+                if isinstance(name, str):
+                    needed.update(capabilities_of(name))
+            for children in _CHILD_EFFECTS.get(etype, ()):
+                walk(effect.get(children))
+            if etype in ("dynamic", "reflector") and not effect.get("effects"):
+                walk(effect.get("steps"))
+
+    if isinstance(orch, dict):
+        runtime = orch.get("runtime")
+        needed.update(
+            model_capabilities(
+                orch.get("model"),
+                orch.get("adapter"),
+                runtime.get("complexity") if isinstance(runtime, dict) else None,
+            )
+        )
+        walk(orch.get("effects") or orch.get("steps"))
+        walk(orch.get("finally"))
+    return frozenset(needed)
+
+
+#: Where each container keeps effects of its own.
+_CHILD_EFFECTS: dict[str, tuple[str, ...]] = {
+    "dynamic": ("effects", "finally"),
+    "if": ("then", "else"),
+    "conditional": ("then", "else"),
+    "loop": ("body",),
+    "reflector": ("effects",),
+}
 
 
 @dataclass(frozen=True)
@@ -181,7 +258,7 @@ def _walk_effects_usages(
     for effect in effects:
         if not isinstance(effect, dict):
             continue
-        etype = effect.get("type")
+        etype = _type_of(effect)
         effect_name = effect.get("name") if isinstance(effect.get("name"), str) else None
 
         if etype == "prompt":
@@ -452,6 +529,7 @@ def check_allowlist(
     orch: dict[str, Any],
     config: CircuitryConfig,
     root_path: Path | None = None,
+    came_in: Path | None = None,
 ) -> list[str]:
     """Return per-violation error strings; empty list if all allowed.
 
@@ -461,6 +539,7 @@ def check_allowlist(
     Covers *orch* and every ``use`` child reachable from it statically
     (``path:``/``ref:``, resolved relative to *root_path*, and plain
     ``inline:`` text); a child's violations are prefixed with its label.
+    *came_in* as in :func:`~circuitry.core.cycle_check.iter_use_children`.
     """
     errors = orchestration_denials(
         orch,
@@ -470,13 +549,13 @@ def check_allowlist(
     if config.enabled_adapters is None and config.enabled_tools is None:
         return errors
 
-    for label, child in iter_use_children(
-        orch, root_path=root_path, runtime=config.runtime
+    for child in iter_use_children(
+        orch, root_path=root_path, runtime=config.runtime, came_in=came_in
     ):
         errors.extend(
-            f"use child {label}: {denial}"
+            f"use child {child.label}: {denial}"
             for denial in orchestration_denials(
-                child,
+                child.orch,
                 enabled_adapters=config.enabled_adapters,
                 enabled_tools=config.enabled_tools,
                 skip_templated=True,

@@ -31,9 +31,12 @@ document loads. See :class:`DispatchFileSource`.
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import os
 import re
-from collections.abc import Mapping
+from collections import deque
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -103,6 +106,95 @@ def _decode_prompt_text(data: bytes) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+class NotFollowed(RuntimeError):
+    """:func:`real_path` didn't get to the end. What *so_far* leads to isn't
+    known, so nothing is opened because of where that is."""
+
+    def __init__(self, so_far: Path, why: str) -> None:
+        super().__init__(why)
+        self.so_far = so_far
+
+
+#: As many links as one path may lead through. (Linux follows as many, macOS 32.)
+_MAX_LINKS = 40
+
+
+def real_path(path: str | os.PathLike[str], *, only_in: Collection[Path] = ()) -> Path:
+    """Where *path* leads, with every link in it followed, whether there is
+    anything or not. To check where a file is, and then to open that. Raises
+    :class:`NotFollowed` where a link can't be.
+
+    *only_in*: the folders that a path somebody else wrote may lead into. It
+    stops at a ``..`` out of any other, unless that is above one of them:
+    ``../there/../lib/x.yml`` is a file only where ``there`` is a folder, so
+    what is found by it would tell.
+
+    ``Path.resolve`` won't do for it. Where links go in a circle, Python before
+    3.13 returns what it hasn't followed: ``circle/../link`` comes out as
+    ``link``, which looks like a file in that folder and can lead anywhere. And
+    since 3.13 it takes a link that can't be read for a file, though macOS opens
+    what is behind one.
+    """
+    if os.name == "nt":  # It has rules of its own, and neither problem.
+        return Path(path).resolve(strict=False)
+    names = deque(_names_in(path))
+    real = "/" if os.path.isabs(path) else os.path.realpath(os.getcwd())
+    links = 0
+    while names:
+        name = names.popleft()
+        if name == "..":
+            if only_in and not any(_is_around(Path(real), root) for root in only_in):
+                raise NotFollowed(Path(real, name, *names), "it leads through another folder")
+            real = os.path.dirname(real)
+            continue
+        here = os.path.join(real, name)
+        try:
+            target = os.readlink(here)
+        except OSError as exc:
+            if os.path.islink(here):
+                raise NotFollowed(Path(here, *names), exc.strerror or str(exc)) from exc
+            real = here  # It is no link, or isn't there.
+            continue
+        links += 1
+        if links > _MAX_LINKS:
+            raise NotFollowed(Path(here, *names), os.strerror(errno.ELOOP))
+        if os.path.isabs(target):
+            real = "/"
+        names.extendleft(reversed(_names_in(target)))
+    return Path(real)
+
+
+def followed(path: str | os.PathLike[str]) -> Path:
+    """:func:`real_path`, or as far as that got: to compare, not to open."""
+    try:
+        return real_path(path)
+    except NotFollowed as exc:
+        return exc.so_far
+
+
+def leads_into(path: str | os.PathLike[str], root: Path) -> bool:
+    """Whether *path*, followed to its end, is in the folder *root*, which is
+    already resolved, and doesn't get there through another one."""
+    try:
+        return path_is_inside(real_path(path, only_in=(root,)), root)
+    except NotFollowed:
+        return False
+
+
+def in_its_folder(entry: Path) -> Path:
+    """*entry* with the folder it is in followed, but not itself: how the user
+    wrote that folder in their settings is no concern of the library's."""
+    return followed(entry.parent) / entry.name
+
+
+def _is_around(folder: Path, root: Path) -> bool:
+    return path_is_inside(folder, root) or path_is_inside(root, folder)
+
+
+def _names_in(path: str | os.PathLike[str]) -> list[str]:
+    return [name for name in os.fspath(path).split("/") if name not in ("", ".")]
+
+
 def path_is_inside(path: Path, root: Path) -> bool:
     """True when *path* is *root* itself or lies under it; both already resolved."""
     return path == root or path.is_relative_to(root)
@@ -129,7 +221,7 @@ def resolve_prompt_file_path(
     path_str: str,
     *,
     document_dir: Path,
-    confinement_root: Path,
+    confinement_root: Path | None,
     field: str,
 ) -> Path:
     """The resolved, confined filesystem path a ``{file: <path_str>}`` names.
@@ -140,7 +232,9 @@ def resolve_prompt_file_path(
     *confinement_root*. Raises :class:`PromptFileError`, naming *field*, for
     an absolute path, a ``{{ }}`` template tag, or a path that escapes the
     project — existence/readability is :func:`resolve_prompt_file`'s own
-    concern, once it has a path to read.
+    concern, once it has a path to read. ``None`` for *confinement_root*
+    leaves the last check out: for naming the file, never for reading it into
+    a run.
     """
     if not isinstance(path_str, str) or not path_str.strip():
         raise PromptFileError(f"{field}: 'file' must be a non-empty string path.")
@@ -157,18 +251,32 @@ def resolve_prompt_file_path(
         )
 
     candidate = document_dir / raw
+    root = None
     try:
-        resolved = candidate.resolve(strict=False)
-    except OSError as exc:
+        if confinement_root is not None:
+            root = real_path(confinement_root)
+        resolved = _followed_in(root, candidate)
+    except (OSError, ValueError, NotFollowed) as exc:  # ValueError: a NUL in the name.
         raise PromptFileError(f"{field}: could not resolve 'file' {path_str!r}: {exc}") from exc
-    confinement_resolved = confinement_root.resolve(strict=False)
-
-    if not path_is_inside(resolved, confinement_resolved):
+    if root is not None and not path_is_inside(resolved, root):
         raise PromptFileError(
             f"{field}: 'file' {path_str!r} resolves outside the project "
-            f"({confinement_resolved}) — 'file:' paths must stay inside it."
+            f"({root}) — 'file:' paths must stay inside it."
         )
     return resolved
+
+
+def _followed_in(root: Path | None, path: str | os.PathLike[str]) -> Path:
+    """:func:`real_path` of *path*, which has to be inside *root*. One that has
+    left it when a link can't be followed comes back as it is then, so that a
+    path to a file of the user's gets the same answer whether that is a link or
+    not."""
+    try:
+        return real_path(path)
+    except NotFollowed as exc:
+        if root is None or path_is_inside(exc.so_far, root):
+            raise
+        return exc.so_far
 
 
 def resolve_prompt_file(
@@ -379,8 +487,8 @@ def compile_dispatch_file(
     confine_to = None if trusted else str(confinement_root)
     if within is not None and confine_to is not None:
         try:
-            resolved_within = Path(within).resolve(strict=False)
-            resolved_root = Path(confine_to).resolve(strict=False)
+            resolved_root = real_path(confine_to)
+            resolved_within = _followed_in(resolved_root, within)
         except (OSError, RuntimeError) as exc:
             raise PromptFileError(f"{field}: could not resolve 'within' {within!r}: {exc}") from exc
         if not path_is_inside(resolved_within, resolved_root):
@@ -447,25 +555,21 @@ def read_dispatch_file(
             f"'within' {within_label} resolved to {within_raw!r}; expected an absolute directory path."
         )
     try:
-        within_dir = Path(within_raw).resolve(strict=False)
+        project = real_path(source.confine_to) if source.confine_to is not None else None
+    except (OSError, RuntimeError) as exc:
+        raise fail(f"could not resolve the project directory: {exc}") from exc
+    try:
+        within_dir = _followed_in(project, within_raw)
     except (OSError, RuntimeError, ValueError) as exc:
         raise fail(f"could not resolve 'within' {within_raw!r}: {exc}") from exc
-    if source.confine_to is not None:
-        try:
-            project = Path(source.confine_to).resolve(strict=False)
-        except (OSError, RuntimeError) as exc:
-            raise fail(f"could not resolve the project directory: {exc}") from exc
-        if not path_is_inside(within_dir, project):
-            raise fail(
-                f"'within' {within_raw!r} resolves outside the project ({project}) — a "
-                "limited document's 'within' must stay inside it."
-            )
+    if project is not None and not path_is_inside(within_dir, project):
+        raise fail(
+            f"'within' {within_raw!r} resolves outside the project ({project}) — a "
+            "limited document's 'within' must stay inside it."
+        )
 
     try:
-        candidate = Path(raw_path)
-        resolved = (candidate if candidate.is_absolute() else within_dir / candidate).resolve(
-            strict=False
-        )
+        resolved = _followed_in(within_dir, within_dir / raw_path)
     except (OSError, RuntimeError, ValueError) as exc:
         raise fail(f"could not resolve file {raw_path!r}: {exc}") from exc
     if not path_is_inside(resolved, within_dir):

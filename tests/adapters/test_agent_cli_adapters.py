@@ -211,12 +211,28 @@ def test_claude_code_prompt_effect_sends_the_prompt_on_stdin(
     assert seen["stdin"] == "Capital of France?"
     assert seen["argv"] == [
         "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-        "--tools", "", "--strict-mcp-config",
+        "--tools", "", "--disable-slash-commands", "--strict-mcp-config",
         "--no-session-persistence", "--model", "claude-sonnet-4-5",
     ]  # fmt: skip
     assert not Path(seen["cwd"]).exists()
     assert "CLAUDE_CODE_ENTRYPOINT" not in seen["env"]
     assert "ANTHROPIC_AUTH_TOKEN" not in seen["env"]
+
+
+@pytest.mark.parametrize("adapter", ["claude_code", "pi"])
+def test_a_prompt_is_only_text_whatever_it_mentions(
+    tmp_path: Path, record: Path, adapter: str
+) -> None:
+    """Claude Code attaches a file that a prompt names as `@path`, with every
+    tool off, unless this is set; pi can be running one (#1004)."""
+    stdout = claude_result(result="ok") if adapter == "claude_code" else pi_events("ok")
+    fake = write_fake_cli(tmp_path, "fake-cli", stdout=stdout)
+    prompt = {"type": "prompt", "name": "ask", "template": "@/etc/hosts"}
+    _run(tmp_path, adapter, {"binary": str(fake)}, prompt)
+    assert read_record(record)["env"]["CLAUDE_CODE_DISABLE_ATTACHMENTS"] == "1"
+    own = {"binary": str(fake), "env": {"CLAUDE_CODE_DISABLE_ATTACHMENTS": "0"}}
+    _run(tmp_path, adapter, own, prompt)
+    assert read_record(record)["env"]["CLAUDE_CODE_DISABLE_ATTACHMENTS"] == "0"
 
 
 def test_claude_code_json_prompt_passes_the_schema_and_uses_structured_output(

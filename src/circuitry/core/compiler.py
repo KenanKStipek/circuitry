@@ -2426,6 +2426,8 @@ def _compile_prompt(
     if inputs is not None and not isinstance(inputs, dict):
         inputs = None
 
+    from ..plugins.capabilities import prompt_capabilities
+
     # Assets
     assets_raw = effect.get("assets")
     assets = None
@@ -2513,6 +2515,7 @@ def _compile_prompt(
         deterministic=deterministic,
         inputs=inputs,
         assets=assets,
+        needs=prompt_capabilities(effect),
         retries=retries,
         on_error=on_error,
         description=description,

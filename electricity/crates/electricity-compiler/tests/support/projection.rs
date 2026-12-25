@@ -456,6 +456,7 @@ fn project_leaf(op: &Op, leaf: &LeafKind) -> Json {
                 "description": prompt.description,
                 "enabled": op.enabled,
                 "group": prompt.group,
+                "needs": prompt.needs,
             })
         }
         LeafKind::Tool(tool) => json!({

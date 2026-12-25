@@ -194,7 +194,9 @@ pub fn parse_profile_document(path: &Path, name: &str) -> Result<Value, ProfileE
         )));
     }
 
-    let bytes = std::fs::read(path).map_err(|err| {
+    // The profile that applies is the one that was approved with a library's
+    // document, so it is read once (#405).
+    let bytes = crate::file_cache::read_cached(path).map_err(|err| {
         ProfileError(format!(
             "Profile {} at {} could not be read: {err}",
             name_repr(name),

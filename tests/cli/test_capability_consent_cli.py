@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from typer.testing import CliRunner
 
@@ -261,6 +262,27 @@ def test_cof_run_resume_still_refuses_a_ref_child_without_repeated_consent(
     assert "cof trust" in resumed.stdout
 
 
+def test_cof_run_last_does_not_repeat_the_consent_for_one_run(tmp_path: Path) -> None:
+    """What the library's document does may have changed since."""
+    helper = _shell_orch(tmp_path / "lib" / "helper.yml")
+    orch = _write_yaml(
+        tmp_path / "root.yml",
+        {"effects": [{"type": "use", "name": "u", "ref": "helper"}]},
+    )
+    sources = [{"type": "folder", "name": "local", "path": str(helper.parent)}]
+    config = _config_file(tmp_path, library={"sources": sources})
+    allow = ["--allow-capabilities", "shell"]
+    assert runner.invoke(app, ["run", str(orch), "-c", str(config), *allow]).exit_code == 0
+
+    text = helper.read_text(encoding="utf-8")
+    helper.write_text(text.replace("hi", "something else"), encoding="utf-8")
+    again = runner.invoke(app, ["run", "--last"])
+    assert again.exit_code == 1
+    assert "nobody has consented to: shell" in " ".join(again.stdout.split())
+    allowed = runner.invoke(app, ["run", "--last", *allow])
+    assert allowed.exit_code == 0, allowed.output
+
+
 def test_cof_run_a_tool_only_document_by_path_is_unaffected(tmp_path: Path) -> None:
     """#275's owner check: no use: ref:, so nothing about this changes — with
     a gated provider (`shell`, not the untagged `uuid`), so a regression that
@@ -299,6 +321,21 @@ def test_cof_trust_document_records_consent_and_unblocks_the_run(tmp_path: Path)
     assert "runtime" in json.loads(result.stdout)
 
 
+@pytest.mark.parametrize("steps", ["effects", "steps"])
+def test_cof_trust_takes_a_json_document_for_one(tmp_path: Path, steps: str) -> None:
+    """Which `cof run-library` runs, too. A project config is JSON as well."""
+    tool = {"type": "tool", "name": "t", "provider": "shell", "params": {"command": "echo"}}
+    asset = tmp_path / "asset.json"
+    asset.write_text(json.dumps({steps: [tool]}), encoding="utf-8")
+    result = runner.invoke(app, ["trust", str(asset), "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "may use shell" in " ".join(result.output.split())
+    config = tmp_path / "circuitry.config.json"
+    config.write_text(json.dumps({"default_model": "m"}), encoding="utf-8")
+    result = runner.invoke(app, ["trust", str(config), "--yes"])
+    assert "Project config:" in result.output
+
+
 def test_cof_trust_document_declining_leaves_it_unconsented(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
@@ -322,3 +359,35 @@ def test_cof_trust_document_with_no_gated_capabilities_needs_no_confirmation(
 
     assert result.exit_code == 0, result.output
     assert "none of the gated capabilities" in result.output
+
+
+def test_trust_lists_what_the_yes_covers(tmp_path: Path) -> None:
+    """Everything there is to read first, and what couldn't be found."""
+    shelf = tmp_path / "shelf"
+    sources = [{"type": "folder", "name": "mine", "path": str(shelf)}, {"type": "curation"}]
+    config = _config_file(tmp_path, library={"sources": sources})
+    texts = {
+        "doc.yml": (
+            "prompts: {v: {file: voice.md}}\n"
+            "effects:\n"
+            "  - {type: use, name: a, path: part.yml}\n"
+            "  - {type: use, name: b, ref: 'mine:other'}\n"
+            "  - {type: use, name: c, ref: utilities/summarize, inputs: {text: x}}\n"
+            "  - {type: use, name: d, ref: 'elsewhere:gone'}\n"
+        ),
+        "voice.md": "a voice",
+        "part.yml": "effects: [{type: tool, name: t, provider: shell, params: {command: ls}}]\n",
+        "other.yml": "prompts: {w: {file: more.md}}\neffects: [{type: yield, name: y, template: x}]\n",
+        "more.md": "more",
+        "profiles/fast.yml": "inputs: {x: 1}\n",
+    }
+    for name, text in texts.items():
+        (shelf / name).parent.mkdir(parents=True, exist_ok=True)
+        (shelf / name).write_text(text, encoding="utf-8")
+    doc = shelf / "doc.yml"
+
+    result = runner.invoke(app, ["trust", str(doc), "-c", str(config), "--yes"])
+    assert result.exit_code == 0, result.output
+    listed = [line.removeprefix("  with ") for line in result.output.splitlines() if "  with " in line]
+    assert listed == [str((shelf / name).resolve()) for name in sorted(texts) if name != "doc.yml"]
+    assert "Not found from here: elsewhere:gone." in result.output

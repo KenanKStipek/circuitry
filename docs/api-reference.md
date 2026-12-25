@@ -61,8 +61,8 @@ Key parameters:
   `runtime.state`, and its other settings are ignored with a warning. See
   [Orchestration reference](./orchestration-reference.md).
 - `allow_capabilities` (default `None`): pre-approve capabilities (`shell`,
-  `python_eval`, `fs-write`, `network`) a `use: ref:` child reached from this
-  document may need — gated regardless of `trust_document` (#275). This
+  `python_eval`, `fs-write`, `fs-read`, `network`, `env`) a `use: ref:` child
+  reached from this document may need — gated regardless of `trust_document` (#275). This
   call's own consent, never persisted to `cof trust`'s store; without it, a
   covered document refuses unless its digest was already consented there.
   See [Capability consent](./guidebook/04-configuration.md#capability-consent-for-a-fetched-or-referenced-document).

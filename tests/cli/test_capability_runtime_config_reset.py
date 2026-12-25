@@ -40,13 +40,11 @@ def _write_yaml(path: Path, orch: dict) -> Path:
 def test_a_documents_own_runtime_block_cannot_inject_capability_allow(
     tmp_path: Path,
 ) -> None:
-    """The static gate (`ref_child_requirements`) only ever sees `ref:`
-    reachable through `path:`/plain text — never through `inline:` content,
-    whose text isn't known until it renders. A `ref:` nested inside an
-    inline child therefore only gets checked at run time
-    (`UseRuntime._check_capability_consent`), which is exactly where a
+    """The static gate (`ref_child_requirements`) never sees a `ref:` that
+    only a template names. That one is checked at run time
+    (`UseRuntime._limits_of_child`), which is exactly where a
     document-injected `_capability_allow` could widen what passes without
-    real consent — so this has to go the inline route to actually exercise
+    real consent — so this has to go that way to actually exercise
     that check, not the static one (which never reads runtime_config at
     all, only `RunRequest.allow_capabilities`).
     """
@@ -65,11 +63,12 @@ def test_a_documents_own_runtime_block_cannot_inject_capability_allow(
         },
     )
     inline_yaml = yaml.safe_dump(
-        {"effects": [{"type": "use", "name": "inner", "ref": "helper"}]}
+        {"effects": [{"type": "use", "name": "inner", "ref": "{{input.which}}"}]}
     )
     orch = _write_yaml(
         tmp_path / "root.yml",
         {
+            "interface": {"inputs": {"which": {"type": "string", "default": "helper"}}},
             # A trusted document's own runtime: block is applied — but not
             # into the keys this module reserves for its own bookkeeping.
             "runtime": {"_capability_allow": ["shell", "network", "fs-write", "python_eval"]},

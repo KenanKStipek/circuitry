@@ -25,8 +25,9 @@ from curl_test_support import (
     read_config_url,
     read_config_url_and_form,
 )
+from link_support import forbid_reading
 
-from circuitry.plugins.comfyui import ComfyUIPlugin
+from circuitry.plugins.comfyui import ComfyUIPlugin, _validate_image_dir
 
 
 @pytest.fixture(autouse=True)
@@ -439,3 +440,19 @@ def test_execute_end_to_end_against_local_server_with_large_prompt(
     for cmd in calls:
         assert_q_first(cmd)
         assert_not_in_argv(cmd, large_prompt[:200])
+
+
+@pytest.mark.parametrize("image_dir", ["../out", "link", "circle/../link", "closed"])
+def test_an_image_dir_stays_in_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, image_dir: str
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    for name in ("link", "closed"):
+        (work / name).symlink_to(tmp_path)
+    (work / "circle").symlink_to("circle")
+    forbid_reading(work / "closed", monkeypatch)
+    monkeypatch.chdir(work)
+    with pytest.raises(ValueError, match=r"is outside the allowed base|can't be followed"):
+        _validate_image_dir(image_dir)
+    assert _validate_image_dir("images/new") == work.resolve() / "images" / "new"

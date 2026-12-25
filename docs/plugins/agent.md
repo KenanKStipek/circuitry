@@ -39,6 +39,11 @@ the list to be the whole boundary:
   `dontAsk` default every call is denied. A `tools` list with only `mcp__`
   entries leaves no built-in tool either.
 
+Claude Code also attaches a file that the task text mentions as `@path`,
+whatever `tools` says. When the task holds somebody else's text (an issue, a
+mail), set `env: {CLAUDE_CODE_DISABLE_ATTACHMENTS: "1"}`. An `@file` import in
+the project's `CLAUDE.md` is then only text too.
+
 `extra_args` come after the plugin's own flags, so a flag there can override
 `--tools`, `--permission-mode` or `--setting-sources`: treat `extra_args` as
 part of what narrows (or widens) the agent.

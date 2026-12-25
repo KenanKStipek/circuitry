@@ -38,6 +38,20 @@ def _node_to_dict(node: Any) -> dict[str, Any]:
     }
 
 
+def _parser(etree: Any) -> Any:
+    """A parser that opens nothing the text names. By default lxml before 5.0
+    reads the file behind an external entity into the document (#1004)."""
+
+    class Nothing(etree.Resolver):  # type: ignore[misc]
+        def resolve(self, url: str, public_id: str, context: Any) -> Any:
+            # Not `resolve_empty`: 4.9 then goes on to open the file.
+            return self.resolve_string("", context)
+
+    parser = etree.XMLParser(no_network=True, load_dtd=False)
+    parser.resolvers.add(Nothing())
+    return parser
+
+
 @dataclass(frozen=True)
 class XmlPlugin:
     name: str = "xml"
@@ -67,7 +81,7 @@ class XmlPlugin:
             xml_bytes = text.encode("utf-8")
 
         try:
-            tree = etree.fromstring(xml_bytes)
+            tree = etree.fromstring(xml_bytes, _parser(etree))
         except etree.XMLSyntaxError as exc:
             raise ValueError(f"xml: parse failed: {exc}") from exc
 

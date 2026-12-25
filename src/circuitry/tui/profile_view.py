@@ -49,7 +49,7 @@ from .launch import (
     model_options,
     placeholder_for,
 )
-from .layout import ResponsiveLayout
+from .layout import ResponsiveLayout, as_text
 from .profile_edit import (
     BACKENDS,
     CUSTOM,
@@ -224,7 +224,7 @@ class ProfileScreen(ViewScreen):
 
         yield Label("Orchestration", classes="form-label")
         yield Select(
-            [(choice.option, choice.key) for choice in self._choices],
+            as_text((choice.option, choice.key) for choice in self._choices),
             prompt="Pick an orchestration",
             id="profile-orchestration",
         )
@@ -361,7 +361,7 @@ class ProfileScreen(ViewScreen):
         )
         options = [(NEW_PROFILE, NEW_PROFILE), *((name, name) for name in names)]
         self._picked = self.draft.name if self.draft.name in names else NEW_PROFILE
-        picker.set_options(options)
+        picker.set_options(as_text(options))
         picker.value = self._picked
 
     # -- profile switching ---------------------------------------------------
@@ -474,7 +474,7 @@ class ProfileScreen(ViewScreen):
         try:
             for index, spec in enumerate(fields):
                 await panel.mount(
-                    Label(spec.label, classes="form-label"),
+                    Label(spec.label, classes="form-label", markup=False),
                     Input(
                         value=_input_text(self.draft.inputs.get(spec.name)),
                         placeholder=placeholder_for(spec),
@@ -624,6 +624,7 @@ class ProfileScreen(ViewScreen):
                     Label(
                         f"{spec_field.label}{' *' if spec_field.required else ''}",
                         classes="form-label",
+                        markup=False,
                     ),
                     Input(
                         value=current.values.get(spec_field.key, ""),
@@ -896,7 +897,7 @@ def _picker(
     widget_id: str, options: list[str], current: str | None, *, custom: bool = True
 ) -> Select[str]:
     return Select(
-        _picker_options(options, current, custom=custom),
+        as_text(_picker_options(options, current, custom=custom)),
         value=current or NO_OVERRIDE,
         allow_blank=False,
         id=widget_id,
@@ -905,7 +906,7 @@ def _picker(
 
 def _set_picker(select: Select[str], options: list[str], current: str | None) -> None:
     """Repoint an already-mounted picker without remounting it."""
-    select.set_options(_picker_options(options, current))
+    select.set_options(as_text(_picker_options(options, current)))
     select.value = current or NO_OVERRIDE
 
 

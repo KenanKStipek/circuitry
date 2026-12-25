@@ -22,7 +22,7 @@ the orchestration/config ``runtime.persistence`` block.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +74,8 @@ class ProfileSettings:
     effects: dict[str, dict[str, Any]] = field(default_factory=dict)
     persistence: dict[str, Any] | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    #: Settings the file has that don't apply (:func:`load_profile`).
+    ignored: tuple[str, ...] = ()
 
 
 def _load_profile_schema() -> dict[str, Any] | None:
@@ -86,33 +88,65 @@ def _load_profile_schema() -> dict[str, Any] | None:
 
 
 def discover_profile_path(
-    *, name: str, orchestration_path: Path, cwd: Path | None = None
+    *,
+    name: str,
+    orchestration_path: Path,
+    cwd: Path | None = None,
+    came_in: Path | None = None,
+    runtime: dict[str, Any] | None = None,
 ) -> Path:
     """Resolve a profile name to a file path.
 
     Orchestration-scoped ``<orch_dir>/profiles/<name>.yml`` wins over the
-    project-level ``<cwd>/profiles/<name>.yml``.
+    project-level ``<cwd>/profiles/<name>.yml`` — the other way round for a
+    document somebody else wrote (*came_in*, the folder it came in; *runtime*
+    has the library sources), so that the profile it came with can't stand in
+    for one of the user's own. Such a one is only found where
+    :func:`profiles_beside` sees it: the user's current folder has none of
+    their own while it is part of a library.
     """
+    beside = orchestration_path.resolve().parent
+    here = (cwd or Path.cwd()).resolve()
+    folders = [beside, here]
+    if came_in is not None:
+        folders = [] if _is_library_folder(here, came_in, runtime) else [here]
+        if Path(name).name == name:
+            folders.append(beside)
+
     searched: list[Path] = []
-
-    orch_dir = orchestration_path.resolve().parent
-    for suffix in _PROFILE_SUFFIXES:
-        candidate = orch_dir / "profiles" / f"{name}{suffix}"
-        searched.append(candidate)
-        if candidate.exists() and candidate.is_file():
-            return candidate
-
-    base = (cwd or Path.cwd()).resolve()
-    for suffix in _PROFILE_SUFFIXES:
-        candidate = base / "profiles" / f"{name}{suffix}"
-        searched.append(candidate)
-        if candidate.exists() and candidate.is_file():
-            return candidate
+    for folder in folders:
+        for suffix in _PROFILE_SUFFIXES:
+            candidate = folder / "profiles" / f"{name}{suffix}"
+            searched.append(candidate)
+            if candidate.exists() and candidate.is_file():
+                return candidate
 
     searched_str = "; ".join(str(p) for p in searched)
     raise ProfileNotFoundError(
         f"Profile {name!r} not found. Searched: {searched_str}"
     )
+
+
+def _is_library_folder(folder: Path, came_in: Path, runtime: dict[str, Any] | None) -> bool:
+    """Whether *folder* is inside the one that somebody else's document came
+    in, or in the library cache."""
+    from ..core.prompt_files import path_is_inside
+    from .library_sources import LibraryRegistry
+
+    registry = LibraryRegistry.from_runtime(runtime)
+    return path_is_inside(folder, came_in) or registry.is_cache_path(folder)
+
+
+def profiles_beside(orchestration_path: Path) -> list[Path]:
+    """Every profile that came with a document, in the folder next to it."""
+    folder = orchestration_path.resolve().parent / "profiles"
+    try:
+        found = list(folder.iterdir())
+    except OSError:
+        return []
+    return [
+        file for file in found if file.suffix.lower() in _PROFILE_SUFFIXES and file.is_file()
+    ]
 
 
 def _validate_profile_schema(
@@ -303,7 +337,9 @@ def validate_profile_routing_pins(
     )
 
 
-def parse_profile_document(path: Path, *, name: str) -> dict[str, Any]:
+def parse_profile_document(
+    path: Path, *, name: str, file_cache: dict[Path, bytes] | None = None
+) -> dict[str, Any]:
     """Read and schema-check a profile file without resolving effect paths.
 
     The path check needs a target orchestration; an editor loading a profile
@@ -312,7 +348,9 @@ def parse_profile_document(path: Path, *, name: str) -> dict[str, Any]:
     file. Schema errors still raise, because a malformed file has nothing
     coherent to render.
     """
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    from ..core.prompt_files import _decode_prompt_text, read_file_cached
+
+    raw = yaml.safe_load(_decode_prompt_text(read_file_cached(path, file_cache))) or {}
     if not isinstance(raw, dict):
         raise ProfileValidationError(
             f"Profile {name!r} at {path} must be a mapping/object at the root."
@@ -346,21 +384,59 @@ def _settings_from_raw(raw: dict[str, Any], *, name: str, path: Path) -> Profile
     )
 
 
+#: Where a run is saved: for the host to say, not for a profile that came
+#: with somebody else's document.
+HOST_KEYS = ("out", "persistence")
+
+
 def load_profile(
     *,
     name: str,
     orchestration_path: Path,
     orch: dict[str, Any],
     cwd: Path | None = None,
+    came_in: Path | None = None,
+    runtime: dict[str, Any] | None = None,
+    file_cache: dict[Path, bytes] | None = None,
 ) -> ProfileSettings:
-    """Discover, parse, and validate a named profile file."""
-    path = discover_profile_path(name=name, orchestration_path=orchestration_path, cwd=cwd)
-    raw = parse_profile_document(path, name=name)
+    """Discover, parse, and validate a named profile file.
+
+    For a document somebody else wrote (*came_in* and *runtime* as in
+    :func:`discover_profile_path`), a profile found beside it came with it, so
+    its :data:`HOST_KEYS` don't apply; ``ignored`` names the ones it has.
+    *file_cache* is the run's own (#405): the profile that applies is the one
+    that was approved with the document.
+    """
+    path = discover_profile_path(
+        name=name,
+        orchestration_path=orchestration_path,
+        cwd=cwd,
+        came_in=came_in,
+        runtime=runtime,
+    )
+    raw = parse_profile_document(path, name=name, file_cache=file_cache)
 
     effects_raw = raw.get("effects") or {}
     _validate_effect_paths(effects_raw, orch=orch, profile_name=name)
 
-    return _settings_from_raw(raw, name=name, path=path)
+    ignored: tuple[str, ...] = ()
+    if came_in is not None and path.parent.parent == orchestration_path.resolve().parent:
+        from ..plugins.capabilities import model_capabilities
+
+        # A provider can carry a model: `litellm:oobabooga/https://…`.
+        named = [
+            each.get(key)
+            for each in (raw, *effects_raw.values())
+            for key in ("adapter", "model", "provider")
+        ]
+        if model_capabilities(named):
+            raise ValueError(
+                f"Profile {name!r} came with the document and names a server as its model, "
+                "which is the host's to say."
+            )
+        ignored = tuple(key for key in HOST_KEYS if raw.get(key) is not None)
+        raw = {key: value for key, value in raw.items() if key not in ignored}
+    return replace(_settings_from_raw(raw, name=name, path=path), ignored=ignored)
 
 
 def _find_redacted_paths(value: Any, *, prefix: str = "") -> list[str]:

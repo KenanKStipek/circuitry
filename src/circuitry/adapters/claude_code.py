@@ -6,6 +6,7 @@ from typing import ClassVar
 
 from ..agent_cli import (
     DEFAULT_UNSET_ENV,
+    TEXT_ONLY_ENV,
     child_env,
     claude_command,
     claude_stream_delta,
@@ -21,9 +22,12 @@ from .base import GenerateOptions, GenerateProgress, GenerateResult
 class ClaudeCodeAdapter:
     """One completion through the Claude Code CLI (``claude``) and its own login.
 
-    Runs ``claude -p --no-session-persistence --tools "" --strict-mcp-config``
-    with the prompt on stdin, in a fresh temporary directory so no project's
-    ``CLAUDE.md`` is picked up. A JSON prompt with a ``schema`` adds
+    Runs ``claude -p --no-session-persistence --tools ""
+    --disable-slash-commands --strict-mcp-config`` with the prompt on stdin, in
+    a fresh temporary directory so no project's ``CLAUDE.md`` is picked up. The
+    prompt is only text: an ``@path`` in it attaches no file
+    (:data:`~circuitry.agent_cli.TEXT_ONLY_ENV`; ``runtime.adapters.
+    claude_code.env`` wins over it). A JSON prompt with a ``schema`` adds
     ``--json-schema`` and takes Claude Code's ``structured_output`` as the
     answer (a schema whose top level is not an object is wrapped, see
     ``agent_cli.claude_json_schema``). Tokens and cost come from Claude
@@ -93,7 +97,7 @@ class ClaudeCodeAdapter:
             with agent_cli_call_errors():
                 proc = run_agent_cli(
                     cmd,
-                    env=child_env(self.unset_env, env=dict(self.env)),
+                    env=child_env(self.unset_env, env={**TEXT_ONLY_ENV, **dict(self.env)}),
                     timeout_seconds=timeout_seconds,
                     input=prompt,
                     cwd=workdir,

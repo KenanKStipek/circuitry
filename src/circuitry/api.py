@@ -110,7 +110,9 @@ def run_orchestration(
     ``trust_document=False`` for a path you did not choose yourself (fetched,
     generated, or picked by a tool or network caller): the document may then
     only set ``runtime.complexity`` and ``runtime.state``, and anything else
-    is ignored with a warning. ``trust_document=True`` (the default) is still
+    is ignored with a warning. That is about settings: what the document's own
+    steps do isn't asked about unless it came from a library, so read it first.
+    ``trust_document=True`` (the default) is still
     overridden back to limited when *orchestration_path* itself resolves
     inside a configured library source's own cache directory — the same
     fetched content a library-name run already limits, regardless of what
@@ -121,8 +123,9 @@ def run_orchestration(
     failed run — *pretty* matches ``--pretty``.
 
     *allow_capabilities* pre-approves capabilities (``"shell"``,
-    ``"python_eval"``, ``"fs-write"``, ``"network"``) a document that is not
-    the user's own may need — a ``use: ref:`` child, reached regardless of
+    ``"python_eval"``, ``"fs-write"``, ``"fs-read"``, ``"network"``,
+    ``"env"``) a document that is not the user's own may need — a
+    ``use: ref:`` child, reached regardless of
     *trust_document* (#275, #334). Embedding code is the host, so this is the
     SDK's own consent, never persisted to ``cof trust``'s store and never
     read from the document or its input; it approves this one call, the same
@@ -186,7 +189,8 @@ def run_shared_orchestration(
     the capability consent gate (#275, #334): refused unless its digest was
     already consented via ``cof trust``, or pre-approved here with
     *allow_capabilities* (``"shell"``, ``"python_eval"``, ``"fs-write"``,
-    ``"network"``) — the embedding host's own consent for this one call,
+    ``"fs-read"``, ``"network"``, ``"env"``) — the embedding host's own
+    consent for this one call,
     never persisted and never read from the asset or its input.
 
     *out_path* is written to disk the same way ``cof run --out`` writes it,

@@ -82,11 +82,12 @@ class WebFetchPlugin:
         fail_on_error = _as_bool(params.get("fail_on_error"), default=True)
 
         try:
-            resp = requests.get(
-                url.strip(),
-                headers={"User-Agent": ua},
-                timeout=max(0.1, timeout_ms / 1000.0),
-            )
+            with http_conventions.requests_session(requests) as session:
+                resp = session.get(
+                    url.strip(),
+                    headers={"User-Agent": ua},
+                    timeout=max(0.1, timeout_ms / 1000.0),
+                )
         except requests.exceptions.RequestException as exc:
             # requests' own exception text commonly echoes the full
             # request URL, userinfo included (issue #819).

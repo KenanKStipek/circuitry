@@ -21,7 +21,7 @@ Everything the world reaches Circuitry through. One runtime sits under all of th
 | `cof gen <name> "<goal>"` | Generate an orchestration from a sentence, single-shot: one turn of `agents/wizard` that always drafts. |
 | `cof wizard --goal "…"` | Build one by conversation — clarifying questions, then a validated draft — via `agents/wizard`. |
 | `cof library refresh <source>` | Fetch a remote library source into the local cache. The only library command that touches the network. |
-| `cof fetch` / `cof run-library` | Retrieve and run a shared-library asset by id and version. `cof run-library` (and a `use: ref:` child of any document) asks before a first run whose tool effects shell out, evaluate Python, write/delete a file, or reach the network — `--allow-capabilities` for a scripted/CI run. See [Capability consent](04-configuration.md#capability-consent-for-a-fetched-or-referenced-document). |
+| `cof fetch` / `cof run-library` | Retrieve and run a shared-library asset by id and version. `cof run-library` (and a `use: ref:` child of any document) asks before a first run that can shell out, evaluate Python, read, write or delete a file, read the environment, or reach the network — `--allow-capabilities` for a scripted/CI run. See [Capability consent](04-configuration.md#capability-consent-for-a-fetched-or-referenced-document). |
 | `cof mcp` | Run the MCP server on stdio (also `circuitry-mcp`). |
 | `cof tui` | Launch the terminal UI (needs the `tui` extra). |
 | `cof version` | Also `cof --version`, at the root command. |
@@ -40,7 +40,7 @@ cof run issue_to_pr.yml --events agent.events.jsonl      # a JSONL stream of eff
 cof run issue_to_pr.yml --label "PR #412"               # literal text for this run's label; beats the document's own name:
 cof run issue_to_pr.yml --dry-run                       # no model calls; rendered prompts and shapes
 cof run issue_to_pr.yml --verbose                       # a start and a result line per effect, pass tags, timing
-cof run --last                                          # re-run the previous invocation
+cof run --last                                          # re-run the previous invocation, without its --allow-capabilities
 cof run issue_to_pr.yml --profile local                 # apply profiles/local.yml
 cof run issue_to_pr.yml --profile-from-state runs/local.json  # reconstruct the profile a past run recorded
 cof run triage.yml --adapter ollama --model llama3.2    # the run default, highest-priority layer

@@ -169,6 +169,20 @@ pub fn child_env(unset_env: &[String], base: &HashMap<String, String>) -> HashMa
         .collect()
 }
 
+/// *env* for a one-completion call, with `agent_cli.py::TEXT_ONLY_ENV` under
+/// it: Claude Code otherwise reads a file that the prompt mentions as `@path`
+/// and attaches it, even with every tool off and whoever wrote that text. pi
+/// hands it to a Claude Code it runs.
+pub fn text_only_env(env: &[(String, String)]) -> Vec<(String, String)> {
+    let text_only = (
+        "CLAUDE_CODE_DISABLE_ATTACHMENTS".to_string(),
+        "1".to_string(),
+    );
+    std::iter::once(text_only)
+        .chain(env.iter().cloned())
+        .collect()
+}
+
 /// `agent_cli.py::pi_command`'s own keyword arguments beyond
 /// `binary`/`prompt_file`, each defaulted the same way.
 #[derive(Debug, Clone)]
@@ -283,6 +297,7 @@ pub fn claude_command(
     if !opts.tools {
         cmd.push("--tools".to_string());
         cmd.push(String::new());
+        cmd.push("--disable-slash-commands".to_string());
     }
     if opts.strict_mcp {
         cmd.push("--strict-mcp-config".to_string());
@@ -1253,6 +1268,7 @@ mod tests {
                 "--include-partial-messages",
                 "--tools",
                 "",
+                "--disable-slash-commands",
                 "--strict-mcp-config",
                 "--no-session-persistence",
             ]
@@ -1275,6 +1291,7 @@ mod tests {
                 "json",
                 "--tools",
                 "",
+                "--disable-slash-commands",
                 "--strict-mcp-config",
                 "--no-session-persistence",
             ]

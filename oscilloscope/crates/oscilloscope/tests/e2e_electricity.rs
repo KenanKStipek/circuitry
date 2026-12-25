@@ -31,6 +31,43 @@ use support::{
     wait_with_timeout_capturing_stdout, wait_with_timeout_capturing_stdout_and_stderr, write_doc,
 };
 
+/// What a document says can't tell the terminal anything, but `ESC c`,
+/// say, would clear it.
+#[test]
+fn the_log_only_shows_what_a_document_says() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        concat!(
+            "name: \"n\\u202e\"\neffects:\n",
+            "  - {type: report, message: \"done\\ec\\e]52;c;aGk=\\a\\u202e\"}\n",
+        ),
+    );
+    let config = write_doc(work.path(), "config.json", ELECTRICITY_CONFIG);
+    let child = osi_electricity_command(&home)
+        .arg(&doc)
+        .arg(&config)
+        .arg("--out-dir")
+        .arg(work.path().join("run"))
+        .arg("--log")
+        .current_dir(work.path())
+        .spawn()
+        .expect("spawn osi");
+    let (status, stdout) = wait_with_timeout_capturing_stdout(child, Duration::from_secs(30));
+    assert!(status.success(), "stdout:\n{stdout}");
+    assert!(stdout.contains("▸ donec]52;c;aGk=\n"), "stdout:\n{stdout}");
+    assert!(
+        !stdout.contains(['\u{1b}', '\u{7}', '\u{202e}']),
+        "stdout:\n{stdout:?}"
+    );
+}
+
 #[test]
 fn a_simple_run_succeeds_and_prints_the_log() {
     if !e2e_electricity_enabled() {

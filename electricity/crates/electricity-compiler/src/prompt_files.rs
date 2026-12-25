@@ -17,26 +17,6 @@
 //!
 //! # Known divergences
 //!
-//! - `core/prompt_files.py::resolve_prompt_file_path` lets a
-//!   confinement root's own `Path.resolve(strict=False)` raise an
-//!   *uncaught* `RuntimeError` (only the candidate path's own resolve
-//!   is wrapped in a `PromptFileError`) — effectively a latent bug,
-//!   reachable only by a confinement root itself behind a symlink
-//!   *loop* (on CPython 3.11, that is the only case `resolve(strict=
-//!   False)` raises in at all; a merely dangling/broken chain with no
-//!   cycle resolves fine, leaving the missing target as a literal
-//!   trailing path segment — see [`resolve_non_strict`]'s own tests).
-//!   This port wraps both the same way, as a `CompileError` rather than
-//!   an uncaught panic, since Rust has no equivalent of letting an
-//!   arbitrary exception type propagate out of a `Result`-returning
-//!   function. Not pinned by a corpus case: the exact OS error text
-//!   this produces is errno-message dependent even in CPython itself.
-//! - [`resolve_non_strict`] caps a symlink chain at 40 hops (looping or
-//!   not), failing with "too many levels of symbolic links" past that —
-//!   an approximation of the OS's own `ELOOP`, not a byte-for-byte port
-//!   of CPython's own structural loop detection (which raises
-//!   `RuntimeError` as soon as it revisits a path, regardless of chain
-//!   length) or its error text.
 //! - [`resolve_prompt_file`]'s "could not be read" message reports the
 //!   OS error text verbatim after that prefix — `std::io::Error`'s own
 //!   `Display`, never a byte-for-byte match for Python's
@@ -50,11 +30,13 @@
 
 use crate::{CompileError, DocumentOrigin};
 use electricity_bytecode::DispatchFile;
+use electricity_config::strerror;
 use electricity_value::Value;
 use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::ffi::OsString;
+use std::fmt;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -166,14 +148,16 @@ fn no_file_of_its_own(field: &str) -> CompileError {
 /// The resolved, confined filesystem path a `{file: <path_str>}` names,
 /// plus *path_str* itself (every caller needs it again for a later
 /// error message) -- `core/prompt_files.py::resolve_prompt_file_path`.
+/// `None` for *confinement_root* leaves out whether it is inside: for naming
+/// the file, never for reading it into a run.
 pub(crate) fn resolve_prompt_file_path(
     file_value: &Value,
     field: &str,
     document_dir: &Path,
-    confinement_root: &Path,
+    confinement_root: Option<&Path>,
 ) -> Result<(String, PathBuf), CompileError> {
     let path_str = match file_value {
-        Value::Str(s) if !s.trim().is_empty() => s.clone(),
+        Value::Str(s) if !electricity_value::pycompat::py_strip(s).is_empty() => s.clone(),
         _ => {
             return Err(CompileError(format!(
                 "{field}: 'file' must be a non-empty string path."
@@ -196,25 +180,21 @@ pub(crate) fn resolve_prompt_file_path(
     }
 
     let candidate = document_dir.join(raw);
-    let resolved = resolve_non_strict(&candidate).map_err(|err| {
+    let unresolved = |err: NotFollowed| {
         CompileError(format!(
             "{field}: could not resolve 'file' {}: {err}",
             repr_str(&path_str)
         ))
-    })?;
-    let confinement_resolved = resolve_non_strict(confinement_root).map_err(|err| {
-        CompileError(format!(
-            "{field}: could not resolve 'file' {}: {err}",
-            repr_str(&path_str)
-        ))
-    })?;
-
-    if !path_is_inside(&resolved, &confinement_resolved) {
+    };
+    let root = confinement_root.map(real_path).transpose();
+    let root = root.map_err(unresolved)?;
+    let resolved = followed_in(root.as_deref(), &candidate).map_err(unresolved)?;
+    if let Some(root) = root.filter(|root| !path_is_inside(&resolved, root)) {
         return Err(CompileError(format!(
             "{field}: 'file' {} resolves outside the project ({}) — 'file:' \
              paths must stay inside it.",
             repr_str(&path_str),
-            confinement_resolved.display()
+            root.display()
         )));
     }
     Ok((path_str, resolved))
@@ -229,7 +209,7 @@ fn resolve_prompt_file(
     confinement_root: &Path,
 ) -> Result<String, CompileError> {
     let (path_str, resolved) =
-        resolve_prompt_file_path(file_value, field, document_dir, confinement_root)?;
+        resolve_prompt_file_path(file_value, field, document_dir, Some(confinement_root))?;
 
     if !resolved.exists() {
         return Err(CompileError(format!(
@@ -427,18 +407,15 @@ pub(crate) fn compile_dispatch_file(
         Some(confinement_root.display().to_string())
     };
     if let (Some(within), Some(root)) = (&within, &confine_to) {
-        let resolved_within = resolve_non_strict(Path::new(within)).map_err(|err| {
+        let unresolved = |err: NotFollowed| {
             CompileError(format!(
                 "{field}: could not resolve 'within' {}: {err}",
                 repr_str(within)
             ))
-        })?;
-        let resolved_root = resolve_non_strict(Path::new(root)).map_err(|err| {
-            CompileError(format!(
-                "{field}: could not resolve 'within' {}: {err}",
-                repr_str(within)
-            ))
-        })?;
+        };
+        let resolved_root = real_path(Path::new(root)).map_err(unresolved)?;
+        let resolved_within =
+            followed_in(Some(&resolved_root), Path::new(within)).map_err(unresolved)?;
         if !path_is_inside(&resolved_within, &resolved_root) {
             return Err(CompileError(format!(
                 "{field}: 'within' {} resolves outside the project ({}) — a limited \
@@ -529,23 +506,23 @@ pub fn read_dispatch_file(
             repr_str(within_str)
         )));
     }
-    let within_dir = resolve_non_strict(Path::new(within_str)).map_err(|err| {
+    let project = source.confine_to.as_deref().map(Path::new).map(real_path);
+    let project = project
+        .transpose()
+        .map_err(|err| fail(format!("could not resolve the project directory: {err}")))?;
+    let within_dir = followed_in(project.as_deref(), Path::new(within_str)).map_err(|err| {
         fail(format!(
             "could not resolve 'within' {}: {err}",
             repr_str(within_str)
         ))
     })?;
-    if let Some(root) = &source.confine_to {
-        let project = resolve_non_strict(Path::new(root))
-            .map_err(|err| fail(format!("could not resolve the project directory: {err}")))?;
-        if !path_is_inside(&within_dir, &project) {
-            return Err(fail(format!(
-                "'within' {} resolves outside the project ({}) — a limited document's \
-                 'within' must stay inside it.",
-                repr_str(within_str),
-                project.display()
-            )));
-        }
+    if let Some(project) = project.filter(|project| !path_is_inside(&within_dir, project)) {
+        return Err(fail(format!(
+            "'within' {} resolves outside the project ({}) — a limited document's \
+             'within' must stay inside it.",
+            repr_str(within_str),
+            project.display()
+        )));
     }
 
     if raw_path_str.contains('\0') {
@@ -560,7 +537,7 @@ pub fn read_dispatch_file(
     } else {
         within_dir.join(candidate)
     };
-    let resolved = resolve_non_strict(&joined).map_err(|err| {
+    let resolved = followed_in(Some(&within_dir), &joined).map_err(|err| {
         fail(format!(
             "could not resolve file {}: {err}",
             repr_str(raw_path_str)
@@ -663,60 +640,112 @@ fn universal_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// `Path.resolve(strict=False)`: resolves `..`/`.` and every symlink
-/// along *path* that actually exists, leaving any trailing nonexistent
-/// component(s) as literal, normalized path segments rather than
-/// failing -- unlike `fs::canonicalize`, which requires the whole path
-/// to exist.
-///
-/// *path* is made absolute against the current working directory first
-/// if it is not already (matching `Path.resolve`, which always returns
-/// an absolute path regardless of its input). Symlink chains are capped
-/// at 40 hops, erroring instead of looping forever on a cycle -- an
-/// approximation of the OS's own `ELOOP`, not a byte-for-byte port of
-/// CPython's error text for that case (see this module's "Known
-/// divergence").
-pub(crate) fn resolve_non_strict(path: &Path) -> io::Result<PathBuf> {
+/// [`real_path`] didn't get to the end. What `so_far` leads to isn't known, so
+/// nothing is opened because of where that is.
+#[derive(Debug)]
+pub struct NotFollowed {
+    pub so_far: PathBuf,
+    pub why: io::Error,
+}
+
+impl fmt::Display for NotFollowed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&strerror(&self.why))
+    }
+}
+
+/// As many links as one path may lead through. (Linux follows as many, macOS 32.)
+const MAX_LINKS: usize = 40;
+
+/// `core/prompt_files.py::real_path`: where *path* leads, with every link in it
+/// followed, whether there is anything or not -- `fs::canonicalize` needs all of
+/// it to exist. To check where a file is, and then to open that.
+pub fn real_path(path: &Path) -> Result<PathBuf, NotFollowed> {
+    follow(path, None)
+}
+
+/// `core/prompt_files.py::leads_into`: whether *path*, followed to its end, is
+/// in the folder *root*, which is already resolved, and doesn't get there
+/// through another one.
+pub fn leads_into(path: &Path, root: &Path) -> bool {
+    follow(path, Some(root)).is_ok_and(|real| path_is_inside(&real, root))
+}
+
+/// [`real_path`]. *only_in*: the folder that a path somebody else wrote may
+/// lead into. It stops at a `..` out of any other, unless that is above it:
+/// `../there/../lib/x.yml` is a file only where `there` is a folder, so what is
+/// found by it would tell.
+fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowed> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        std::env::current_dir()?.join(path)
+        let here = std::env::current_dir().map_err(|why| NotFollowed {
+            so_far: path.to_path_buf(),
+            why,
+        })?;
+        here.join(path)
     };
 
     let mut queue: VecDeque<OsString> = VecDeque::new();
     push_components(&absolute, &mut queue);
 
     let mut resolved = PathBuf::from("/");
-    let mut link_count = 0usize;
-    const MAX_LINKS: usize = 40;
+    let mut links = 0;
+
+    let is_around =
+        |folder: &Path, root: &Path| path_is_inside(folder, root) || path_is_inside(root, folder);
 
     while let Some(part) = queue.pop_front() {
         if part == ".." {
+            if only_in.is_some_and(|root| !is_around(&resolved, root)) {
+                return Err(NotFollowed {
+                    so_far: resolved.join(part).join(queue.iter().collect::<PathBuf>()),
+                    why: io::Error::other("it leads through another folder"),
+                });
+            }
             resolved.pop();
             continue;
         }
-        let candidate = resolved.join(&part);
-        match std::fs::symlink_metadata(&candidate) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                link_count += 1;
-                if link_count > MAX_LINKS {
-                    return Err(io::Error::other("too many levels of symbolic links"));
-                }
-                let target = std::fs::read_link(&candidate)?;
-                if target.is_absolute() {
-                    resolved = PathBuf::from("/");
-                }
-                let mut target_queue: VecDeque<OsString> = VecDeque::new();
-                push_components(&target, &mut target_queue);
-                target_queue.append(&mut queue);
-                queue = target_queue;
-            }
-            _ => {
-                resolved = candidate;
-            }
+        let here = resolved.join(&part);
+        let found = std::fs::symlink_metadata(&here);
+        if !found.is_ok_and(|meta| meta.file_type().is_symlink()) {
+            resolved = here; // It is no link, or isn't there.
+            continue;
         }
+        links += 1;
+        let target = if links > MAX_LINKS {
+            Err(io::Error::other("Too many levels of symbolic links"))
+        } else {
+            std::fs::read_link(&here)
+        };
+        let target = target.map_err(|why| NotFollowed {
+            so_far: here.join(queue.iter().collect::<PathBuf>()),
+            why,
+        })?;
+        if target.is_absolute() {
+            resolved = PathBuf::from("/");
+        }
+        let mut target_queue: VecDeque<OsString> = VecDeque::new();
+        push_components(&target, &mut target_queue);
+        target_queue.append(&mut queue);
+        queue = target_queue;
     }
     Ok(resolved)
+}
+
+/// [`real_path`], or as far as that got: to compare, not to open.
+pub fn followed(path: &Path) -> PathBuf {
+    real_path(path).unwrap_or_else(|stopped| stopped.so_far)
+}
+
+/// [`real_path`] of *path*, which has to be inside *root*. One that has left it
+/// when a link can't be followed comes back as it is then, so that a path to a
+/// file of the user's gets the same answer whether that is a link or not.
+fn followed_in(root: Option<&Path>, path: &Path) -> Result<PathBuf, NotFollowed> {
+    real_path(path).or_else(|stopped| match root {
+        Some(root) if !path_is_inside(&stopped.so_far, root) => Ok(stopped.so_far),
+        _ => Err(stopped),
+    })
 }
 
 fn push_components(path: &Path, queue: &mut VecDeque<OsString>) {
@@ -1098,18 +1127,94 @@ mod tests {
     }
 
     #[test]
-    fn resolve_non_strict_leaves_a_missing_trailing_component_literal() {
-        let dir = temp_dir("non-strict-missing");
-        let resolved = resolve_non_strict(&dir.join("does/not/exist.md")).unwrap();
+    fn real_path_leaves_a_missing_trailing_component_literal() {
+        let dir = temp_dir("real-path-missing");
+        let resolved = real_path(&dir.join("does/not/exist.md")).unwrap();
         assert_eq!(resolved, dir.join("does/not/exist.md"));
     }
 
     #[test]
-    fn resolve_non_strict_normalizes_dot_dot() {
-        let dir = temp_dir("non-strict-dotdot");
+    fn real_path_normalizes_dot_dot() {
+        let dir = temp_dir("real-path-dotdot");
         fs::create_dir(dir.join("sub")).unwrap();
-        let resolved = resolve_non_strict(&dir.join("sub/../sub/x.md")).unwrap();
+        let resolved = real_path(&dir.join("sub/../sub/x.md")).unwrap();
         assert_eq!(resolved, dir.join("sub/x.md"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_path_stops_where_links_go_in_a_circle() {
+        let dir = temp_dir("real-path-circle");
+        std::os::unix::fs::symlink("circle", dir.join("circle")).unwrap();
+        std::os::unix::fs::symlink("/etc/hosts", dir.join("link")).unwrap();
+        for name in ["circle", "circle/../link", "circle/x"] {
+            let stopped = real_path(&dir.join(name)).unwrap_err();
+            assert_eq!(stopped.to_string(), "Too many levels of symbolic links");
+            assert_eq!(stopped.so_far, dir.join(name));
+            assert_eq!(followed(&dir.join(name)), dir.join(name));
+        }
+    }
+
+    /// `core/prompt_files.py::_followed_in`: a path that has left the folder
+    /// gets one answer, whether what is there is a link or not.
+    #[cfg(unix)]
+    #[test]
+    fn followed_in_does_not_tell_what_is_outside() {
+        let dir = temp_dir("followed-in");
+        let (inside, outside) = (dir.join("inside"), dir.join("outside"));
+        fs::create_dir(&inside).unwrap();
+        for link in 1..MAX_LINKS {
+            let next = format!("l{}", link + 1);
+            std::os::unix::fs::symlink(next, inside.join(format!("l{link}"))).unwrap();
+        }
+        std::os::unix::fs::symlink(&outside, inside.join(format!("l{MAX_LINKS}"))).unwrap();
+        let first = inside.join("l1");
+        assert_eq!(followed_in(Some(&inside), &first).unwrap(), outside);
+        std::os::unix::fs::symlink("elsewhere", &outside).unwrap();
+        assert_eq!(followed_in(Some(&inside), &first).unwrap(), outside);
+        assert!(followed_in(None, &first).is_err());
+        assert!(followed_in(Some(&dir), &first).is_err());
+    }
+
+    /// Through another folder, the system follows a path only where that one
+    /// is there: such a path doesn't lead into its own.
+    #[cfg(unix)]
+    #[test]
+    fn leads_into_goes_through_no_other_folder() {
+        let dir = temp_dir("leads-into");
+        let own = dir.join("own");
+        fs::create_dir(&own).unwrap();
+        std::os::unix::fs::symlink("../other/../own/a", own.join("back")).unwrap();
+        for path in ["a", "a/../b", "../own/a", "a/b/../../../own"] {
+            assert!(leads_into(&own.join(path), &own), "{path}");
+        }
+        for path in ["../other/../own/a", "back", "../../a"] {
+            assert!(!leads_into(&own.join(path), &own), "{path}");
+        }
+        assert_eq!(real_path(&own.join("back")).unwrap(), own.join("a"));
+    }
+
+    /// macOS opens what is behind a link that it lets nobody read.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn real_path_stops_at_a_link_that_cannot_be_read() {
+        let dir = temp_dir("real-path-closed");
+        let link = dir.join("link");
+        fs::write(dir.join("file"), "x").unwrap();
+        std::os::unix::fs::symlink("file", &link).unwrap();
+        let mut chmod = std::process::Command::new("/bin/chmod");
+        assert!(
+            chmod
+                .args(["-h", "000"])
+                .arg(&link)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(fs::read_to_string(&link).unwrap(), "x");
+        let stopped = real_path(&link).unwrap_err();
+        assert_eq!(stopped.to_string(), "Permission denied");
+        assert_eq!(stopped.so_far, link);
     }
 
     #[test]

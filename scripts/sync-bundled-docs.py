@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Make the bundled orchestration reference byte-identical to ``docs/``.
+"""Make the bundled docs byte-identical to ``docs/``.
 
-``docs/orchestration-reference.md`` is the single source of truth; the copy
-shipped in the wheel at ``src/circuitry/bundled/docs/orchestration-reference.md``
-exists only so the installed package carries the reference offline, and must
-never drift from it (#233). This script is the only thing allowed to write
-the bundled copy.
+``docs/`` is the single source of truth; the copies shipped in the wheel under
+``src/circuitry/bundled/docs/`` (the orchestration reference and some of the
+pages in ``plugins/``) exist only so the installed package carries them
+offline, and must never drift from it (#233). This script is the only thing
+allowed to write the bundled copies.
 
     python scripts/sync-bundled-docs.py           # write the bundled copy
     python scripts/sync-bundled-docs.py --check    # exit 1 if it would change
@@ -21,8 +21,17 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-SOURCE = REPO_ROOT / "docs" / "orchestration-reference.md"
-BUNDLED = REPO_ROOT / "src" / "circuitry" / "bundled" / "docs" / "orchestration-reference.md"
+SOURCES = REPO_ROOT / "docs"
+BUNDLED = REPO_ROOT / "src" / "circuitry" / "bundled" / "docs"
+PAGES = (
+    "orchestration-reference.md",
+    "plugins/agent.md",
+    "plugins/binary-tools.md",
+    "plugins/comfyui.md",
+    "plugins/ffmpeg.md",
+    "plugins/service.md",
+    "plugins/systemone.md",
+)
 
 
 def main() -> int:
@@ -30,25 +39,24 @@ def main() -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="exit 1 if the bundled copy would change, without writing it",
+        help="exit 1 if a bundled copy would change, without writing it",
     )
     args = parser.parse_args()
 
-    source_text = SOURCE.read_text(encoding="utf-8")
-    current_text = BUNDLED.read_text(encoding="utf-8") if BUNDLED.exists() else None
-
-    if args.check:
-        if current_text != source_text:
+    stale = []
+    for page in PAGES:
+        source, copy = SOURCES / page, BUNDLED / page
+        if copy.exists() and source.read_bytes() == copy.read_bytes():
+            continue
+        if args.check:
+            stale.append(copy)
             print(
-                f"{BUNDLED} is out of sync with {SOURCE} — "
-                "run scripts/sync-bundled-docs.py",
+                f"{copy} is out of sync with {source} — run scripts/sync-bundled-docs.py",
                 file=sys.stderr,
             )
-            return 1
-        return 0
-
-    BUNDLED.write_text(source_text, encoding="utf-8")
-    return 0
+        else:
+            copy.write_bytes(source.read_bytes())
+    return 1 if stale else 0
 
 
 if __name__ == "__main__":

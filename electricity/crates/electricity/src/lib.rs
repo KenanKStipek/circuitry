@@ -549,26 +549,12 @@ fn orchestration_dir_string(path: &std::path::Path) -> String {
 /// effective_settings.runtime` (confirmed byte-for-byte against the
 /// golden run corpus's own `json_parse_failure` case) -- one value, not
 /// two that could drift apart.
-/// `plugins/capabilities.py::capabilities_of`, unioned over every tool
-/// provider *document*'s own top-level effects reference -- `cli/
-/// document_consent.py::required_capabilities`'s own top-level half
-/// (`use` children are each a separate call, at the two call sites
-/// below, same as the reference's own `ref_child_requirements` loop).
-fn required_capabilities(document: &Value) -> std::collections::BTreeSet<String> {
-    let (_, tools) = electricity_config::walk_orchestration_refs(document, false);
-    let mut required = std::collections::BTreeSet::new();
-    for tool in &tools {
-        required.extend(electricity_config::capabilities_of(tool));
-    }
-    required
-}
-
 fn build_runtime_config(
     effective_runtime: Option<&Value>,
     cfg: &CircuitryConfig,
     orchestration_dir: &str,
     allow_capabilities: &[String],
-    capability_ceiling: Option<&std::collections::BTreeSet<String>>,
+    limits: Option<&electricity_compiler::library::Limits>,
 ) -> Value {
     let mut dict = effective_runtime
         .and_then(Value::as_dict)
@@ -581,8 +567,7 @@ fn build_runtime_config(
     // installed, matching cof's own one-step strip (`cli/runtime_shim.
     // py::run`). Without this, a user-supplied `_capability_ceiling`
     // would survive untouched whenever this run has no real ceiling to
-    // install (the `if let Some(ceiling) = capability_ceiling` arm
-    // below is skipped), and `effective_settings.runtime` would show it.
+    // install, and `effective_settings.runtime` would show it.
     dict.retain(|k, _| !matches!(k, Value::Str(s) if s.starts_with('_')));
     dict.insert(
         Value::Str("_orchestration_dir".to_string()),
@@ -617,19 +602,12 @@ fn build_runtime_config(
                 .collect(),
         ),
     );
-    // `capability_gate.py::install_capability_ceiling`: a document run
-    // outside the library cache directory has no ceiling at all
-    // (`None`, the key popped/never written -- matches this function's
-    // own pre-#728 behavior exactly, unchanged); one run from inside it
-    // gets the consented set actually installed, sorted, even when
-    // that set is empty (a document needing no capability still gets
-    // `_capability_ceiling: []`, not an absent key, once the gate
-    // itself applies).
-    if let Some(ceiling) = capability_ceiling {
-        dict.insert(
-            Value::Str("_capability_ceiling".to_string()),
-            Value::List(ceiling.iter().cloned().map(Value::Str).collect()),
-        );
+    // `capability_gate.py::install_capability_ceiling`: the user's own
+    // document has no ceiling at all (no such key); one from the library
+    // cache gets the consented set, even an empty one, with the files that
+    // were approved with it and the folder it came in.
+    if let Some(limits) = limits {
+        limits.install(&mut dict);
     }
     Value::Dict(dict)
 }
@@ -1245,6 +1223,16 @@ fn report_line_colors_enabled(
     true
 }
 
+/// `output.py::without_controls`: *text* so that a terminal can only show it.
+/// What a document says, a model answers or a file is called could otherwise
+/// hide a line, move the cursor, fill the clipboard, or have the text after it
+/// written the other way round.
+pub fn without_controls(text: &str) -> String {
+    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let shows = |c: &char| !(c.is_control() || turns(*c)) || matches!(c, '\n' | '\t');
+    text.chars().filter(shows).collect()
+}
+
 /// The report console line's text -- `▸ {message}`, wrapped in
 /// `\x1b[33m...\x1b[0m` (cof's own yellow) at `level: warning` when
 /// *colors_enabled*, matching `cof run`'s own `[yellow]...[/yellow]` styling.
@@ -1254,6 +1242,7 @@ fn format_report_line(
     colors_enabled: bool,
 ) -> String {
     let warning = matches!(level, electricity_bytecode::ReportLevel::Warning);
+    let message = without_controls(message);
     if warning && colors_enabled {
         format!("\x1b[33m▸ {message}\x1b[0m")
     } else {
@@ -1644,6 +1633,18 @@ pub async fn run_orchestration_with_config(
             Ok(loaded) => loaded,
             Err(err) => fail!(err.to_string()),
         };
+    // A document inside the library cache directory is one somebody else
+    // wrote, whatever names it (#337, #343): it is limited, and it needs
+    // consent for what it can do. Any other is the user's own.
+    let runtime = cfg.runtime.as_ref();
+    let in_library_cache =
+        electricity_compiler::library::is_cached(&req.orchestration_path, runtime);
+    let loaded = if in_library_cache {
+        let came_in = electricity_compiler::library::library_root(&req.orchestration_path, runtime);
+        loaded.from_the_library_cache(cfg.trust_orchestration_runtime, came_in)
+    } else {
+        loaded
+    };
 
     // PR #441: re-seed `state["input"]` now that the
     // real document is loaded, restoring a declared `type: string`
@@ -1806,6 +1807,8 @@ pub async fn run_orchestration_with_config(
     let allow_errors = electricity_compiler::use_children::allowlist_denials(
         &loaded.document,
         Some(&req.orchestration_path),
+        loaded.came_in.as_deref(),
+        cfg.runtime.as_ref(),
         cfg.enabled_adapters.as_deref(),
         cfg.enabled_tools.as_deref(),
     );
@@ -1816,73 +1819,22 @@ pub async fn run_orchestration_with_config(
         ));
     }
 
-    // Capability consent for a document inside the library cache
-    // directory (issue #337, ported for #728): naming that path
-    // directly must not dodge the same gate a library-name run would
-    // hit. `cli/document_consent.py::enforce_consent`'s own
-    // `gate_whole_document` is also true for a `cof fetch`/`cof
-    // run-library` asset and a remote library-source run by bare
-    // name -- neither has an electricity equivalent (every electricity
-    // run names a document by path), so [`electricity_config::
-    // is_cache_path`] is the only condition that can ever gate a
-    // electricity run. An ordinary path run outside the cache
-    // directory is never gated (`ceiling` stays `None`, same as
-    // today).
-    let capability_ceiling: Option<std::collections::BTreeSet<String>> =
-        if electricity_config::is_cache_path(
-            &req.orchestration_path,
-            &current_env_vars(),
-            std::env::home_dir().as_deref(),
-        ) {
-            let mut required = required_capabilities(&loaded.document);
-            for (_, child) in electricity_compiler::use_children::iter_use_children(
-                &loaded.document,
-                Some(&req.orchestration_path),
-            ) {
-                required.extend(required_capabilities(&child));
-            }
-            if required.is_empty() {
-                Some(std::collections::BTreeSet::new())
-            } else {
-                let allowed: std::collections::BTreeSet<String> =
-                    req.allow_capabilities.iter().cloned().collect();
-                // `document_content_digest`'s own byte identity, minus
-                // its `{file: ...}` prompt-reference extension (#396):
-                // a document that itself names no prompt file digests
-                // identically either way, which covers every document
-                // this gate's own conformance coverage exercises; one
-                // that does would compute a different digest here than
-                // `cof trust` recorded it under, so a past consent for
-                // it would never be found (fails closed, never open).
-                let digest = electricity_config::config_trust::config_digest(
-                    // Shared with the document load above (#405): this gate's own
-                    // digest hashes the exact same bytes `prepare_document` already
-                    // read, through the same cache, never a second, independent
-                    // read that could by then see different bytes.
-                    &electricity_compiler::file_cache::read_cached(&req.orchestration_path)
-                        .unwrap_or_default(),
-                );
-                let consented = std::env::home_dir()
-                    .map(|home| electricity_config::trust_store_path(&home))
-                    .and_then(|store_path| {
-                        electricity_config::consented_capabilities(&digest, &store_path)
-                    })
-                    .unwrap_or_default();
-                let covered: std::collections::BTreeSet<String> =
-                    consented.union(&allowed).cloned().collect();
-                let missing: std::collections::BTreeSet<String> =
-                    required.difference(&covered).cloned().collect();
-                if !missing.is_empty() {
-                    fail!(electricity_config::refusal_message(
-                        &req.orchestration_path.display().to_string(),
-                        &missing,
-                    ));
-                }
-                Some(covered)
-            }
-        } else {
-            None
-        };
+    // Capability consent (issue #337, ported for #728): for a document inside
+    // the library cache directory, which is what a library-name run would
+    // reach, and for any such file that the user's own document names by its
+    // path. A `cof run-library` asset and a library name have no electricity
+    // equivalent: every run and every child here is named by path.
+    let allowed: std::collections::BTreeSet<String> =
+        req.allow_capabilities.iter().cloned().collect();
+    let limits = match electricity_compiler::library::enforce_consent(
+        &req.orchestration_path,
+        &loaded.document,
+        cfg.runtime.as_ref(),
+        &allowed,
+    ) {
+        Ok(limits) => limits,
+        Err(refusal) => fail!(refusal),
+    };
 
     // `--profile <path>` (issue #495): loaded right after the
     // allowlist check and before effective settings (DESIGN §6.11,
@@ -1892,10 +1844,37 @@ pub async fn run_orchestration_with_config(
     // (`fail!`): it has a direct Python equivalent, unlike the two
     // refusals above.
     let profile = match &req.profile_path {
-        Some(path) => match electricity_compiler::profile::load_profile(path, &loaded.document) {
-            Ok(profile) => Some(profile),
-            Err(err) => fail!(err.to_string()),
-        },
+        Some(path) => {
+            // One in the library cache came from there, whatever names it.
+            let runtime = cfg.runtime.as_ref();
+            let of_library = electricity_compiler::library::is_cached(path, runtime);
+            if of_library
+                && !electricity_compiler::library::is_profile_beside(path, &req.orchestration_path)
+            {
+                fail!(format!(
+                    "Profile {} is in the library cache, but it didn't come with this document: \
+                     it isn't in the `profiles` folder beside it.",
+                    path.display()
+                ));
+            }
+            let profile = electricity_compiler::profile::load_profile(path, &loaded.document);
+            match profile.and_then(|profile| match of_library {
+                true => profile.from_a_library(),
+                false => Ok((profile, Vec::new())),
+            }) {
+                Ok((profile, ignored)) => {
+                    warnings.extend(ignored.iter().map(|key| {
+                        format!(
+                            "Ignored {key} from profile {}: it came with the document, and where a \
+                        run is saved is the host's to say (a profile of your own can).",
+                            Value::Str(profile.name.clone()).py_repr()
+                        )
+                    }));
+                    Some(profile)
+                }
+                Err(err) => fail!(err.to_string()),
+            }
+        }
         None => None,
     };
     if let Some(profile) = &profile {
@@ -1948,6 +1927,7 @@ pub async fn run_orchestration_with_config(
         document_name,
         profile.as_ref(),
         req.adapter_override.as_deref(),
+        !in_library_cache,
     ) {
         Ok(effective) => effective,
         Err(err) => fail!(err.0),
@@ -2177,7 +2157,7 @@ pub async fn run_orchestration_with_config(
         &cfg,
         &orchestration_dir,
         &req.allow_capabilities,
-        capability_ceiling.as_ref(),
+        limits.as_ref(),
     );
 
     // Step 12 (part 1): `state.setdefault("runtime", {})` -- Python's
@@ -2324,7 +2304,26 @@ pub async fn run_orchestration_with_config(
             .sources
             .insert("out".to_string(), "cli".to_string());
     }
-    let redacted_runtime = electricity_redaction::redact(runtime_config_value.clone());
+    // What the gate keeps for the run itself is no setting. And a document's
+    // templates can read `runtime`, where the host's settings hold more than
+    // redaction can know: a limited one from a library finds only the keys it
+    // may set (`cli/runtime_shim.py`, `_hides_settings`).
+    let hides_settings = in_library_cache && !cfg.trust_orchestration_runtime;
+    let is_recorded = |key: &Value| match key.as_str() {
+        Some(electricity_config::APPROVED_FILES_KEY)
+        | Some(electricity_compiler::library::LIBRARY_ROOT_KEY) => false,
+        Some("complexity" | "state") => true,
+        _ => !hides_settings,
+    };
+    let recorded_runtime = runtime_config_value.as_dict().map(|runtime| {
+        let kept = runtime.iter().filter(|(key, _)| is_recorded(key));
+        Value::Dict(
+            kept.map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        )
+    });
+    let recorded_runtime = recorded_runtime.unwrap_or_else(|| runtime_config_value.clone());
+    let redacted_runtime = electricity_redaction::redact(recorded_runtime);
     let mut effective_settings_dict = Dict::new();
     effective_settings_dict.insert(
         Value::Str("model".to_string()),
@@ -2347,7 +2346,10 @@ pub async fn run_orchestration_with_config(
         req.out_path
             .clone()
             .or_else(|| effective.out.clone())
-            .map(|p| Value::Str(out::python_path_str(&p)))
+            .map(|p| match hides_settings {
+                true => Value::from(electricity_redaction::REDACTED),
+                false => Value::Str(out::python_path_str(&p)),
+            })
             .unwrap_or(Value::None),
     );
     effective_settings_dict.insert(
@@ -2376,10 +2378,16 @@ pub async fn run_orchestration_with_config(
             Value::Str("name".to_string()),
             Value::Str(profile.name.clone()),
         );
-        profile_dict.insert(
-            Value::Str("content".to_string()),
-            electricity_redaction::redact(profile.raw.clone()),
-        );
+        let mut content = electricity_redaction::redact(profile.raw.clone());
+        if let (true, Value::Dict(content)) = (hides_settings, &mut content) {
+            // Where the user saves runs, with what a database is opened with.
+            for key in electricity_config::HOST_KEYS {
+                if let Some(value) = content.get_mut(&Value::from(key)) {
+                    *value = Value::from(electricity_redaction::REDACTED);
+                }
+            }
+        }
+        profile_dict.insert(Value::Str("content".to_string()), content);
         effective_settings_dict
             .insert(Value::Str("profile".to_string()), Value::Dict(profile_dict));
     }
@@ -2488,6 +2496,8 @@ pub async fn run_orchestration_with_config(
     if let Some(refusal) = electricity_compiler::use_children::first_refused_child(
         &loaded.document,
         Some(&req.orchestration_path),
+        loaded.came_in.as_deref(),
+        cfg.runtime.as_ref(),
         complexity.decomposition.enabled,
         &supported,
     ) {
@@ -2967,6 +2977,14 @@ mod tests {
     }
 
     #[test]
+    fn a_report_line_only_shows() {
+        let message =
+            "R\u{1b}]52;c;aGk=\u{1b}\\\u{7}\u{1b}[2J\r\u{9b}31m\tx\u{202a}\u{202e}\u{2066}\u{2069}";
+        let line = format_report_line(electricity_bytecode::ReportLevel::Info, message, true);
+        assert_eq!(line, "▸ R]52;c;aGk=\\[2J31m\tx");
+    }
+
+    #[test]
     fn report_line_colors_enabled_by_default() {
         assert!(report_line_colors_enabled(None, None));
         assert!(report_line_colors_enabled(
@@ -3067,6 +3085,7 @@ mod tests {
             deterministic: false,
             inputs: None,
             assets: Vec::new(),
+            needs: Default::default(),
             retries: None,
             description: None,
             group: None,

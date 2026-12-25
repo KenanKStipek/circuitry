@@ -20,6 +20,7 @@ Source column.
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
@@ -380,7 +381,7 @@ def detail_lines(
         lines += ["", "Example", f"  {example}"]
     if provenance is not None:
         lines += provenance_lines(entry.source, provenance)
-    lines += ["", f"Press enter to run · e to eject to ./{eject_destination(raw)}"]
+    lines += ["", f"Press enter to run · e to eject to ./{eject_destination(raw, entry.path)}"]
     return lines
 
 
@@ -389,18 +390,18 @@ def option_label(
     *,
     show_source: bool = False,
     ambiguous: set[str] | frozenset[str] = frozenset(),
-) -> str | Text:
+) -> Text:
     """One row in the list: a source badge, then the name.
 
     The name is source-qualified exactly when it is ambiguous, so two entries
     called ``summarize`` never render as the same string. Single-source
-    libraries get the bare name they have always had.
+    libraries get the bare name they have always had. A Rich Text, not a
+    markup string: whoever wrote the library named the entry, and "[hub]" in a
+    markup string would be parsed as a (broken) style tag.
     """
     name = entry.qualified_name if entry.name in ambiguous else entry.name
     if not show_source or not entry.source:
-        return name
-    # A Rich Text, not a markup string: a source is user-named, and "[hub]"
-    # in a markup string would be parsed as a (broken) style tag.
+        return Text(name)
     return Text.assemble((f"[{entry.source}]", "dim"), " ", name)
 
 
@@ -753,7 +754,7 @@ class LibraryScreen(ViewScreen):
         tree.root.data = ""
         tree.root.label = f"{ALL_LABEL} ({len(scoped)})"
         for name, count in categories(scoped):
-            tree.root.add_leaf(f"{name} ({count})", data=name)
+            tree.root.add_leaf(Text(f"{name} ({count})"), data=name)
         tree.root.expand()
 
     def _refresh_list(self) -> None:
@@ -1011,7 +1012,7 @@ class LibraryScreen(ViewScreen):
         if payload is None:
             self._set_status(f"No orchestration file found for {entry.qualified_name}.")
             return
-        dest = eject_destination(entry.raw)
+        dest = eject_destination(entry.raw, entry.path)
         if dest.exists():
 
             def confirmed(answer: bool | None) -> None:
@@ -1026,4 +1027,4 @@ class LibraryScreen(ViewScreen):
             self._set_status(f"Kept {dest} — nothing written.")
             return
         write_ejected(payload, dest)
-        self._set_status(f"Ejected → {dest} (cof run {dest})")
+        self._set_status(f"Ejected → {dest} (cof run {shlex.quote(str(dest))})")

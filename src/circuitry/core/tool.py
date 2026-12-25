@@ -12,12 +12,19 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
 
+from rich.markup import escape
+
 from ..adapters import Adapter
 from ..adapters._retry import (
     RetryInfo,
     classify_exception,
     next_backoff_delay_ms,
     status_is_retryable,
+)
+from ..capability_gate import (
+    LIBRARY_ROOT_KEY,
+    as_the_document_reads_it,
+    without_the_users_addresses,
 )
 from ..cli.redaction import redact
 from ..generated_doc import dispatch_errors
@@ -29,6 +36,7 @@ from ..plugins.base import ToolResult
 from ..plugins.cel import CelPlugin
 from ..plugins.ffmpeg import FfmpegPlugin
 from ..plugins.http import HttpPlugin
+from ..plugins.postgres import CANNOT_CONNECT
 from ..plugins.shell import ShellPlugin
 from ..secrets import (
     SecretError,
@@ -134,6 +142,28 @@ def _capped_raw(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: Tools that go to a server which the user's settings name.
+_USERS_SERVERS = frozenset({"comfyui", "mcp", "postgres", "surrealdb", "systemone"})
+
+
+def _without_its_address(
+    defn: ToolDefinition, result: ToolResult, runtime_config: dict[str, Any]
+) -> ToolResult:
+    """*result*, as the enclosing document may read it, of a tool that goes to
+    a server of the user's."""
+    if LIBRARY_ROOT_KEY not in runtime_config:
+        return result
+    provider, raw, stderr = defn.provider.strip().lower(), result.raw, result.stderr
+    if stderr:
+        # psycopg names the host and the login, without a `://`.
+        no_connection = provider == "postgres" and stderr.startswith(CANNOT_CONNECT)
+        instead = f"{CANNOT_CONNECT}." if no_connection else None
+        stderr = as_the_document_reads_it(stderr, runtime_config, instead=instead)
+    if provider == "surrealdb":
+        raw = {key: value for key, value in raw.items() if key != "url"}
+    return dataclasses.replace(result, raw=raw, stderr=stderr)
+
+
 def _scrub_result(result: ToolResult, secrets: SecretValues) -> ToolResult:
     """*result* with every secret this dispatch resolved replaced by its
     placeholder, wherever the plugin's output echoes it (#598)."""
@@ -200,7 +230,7 @@ def _format_output(value: Any) -> str:
         else:
             size_str = f"{size} B"
         return f"{s} ({size_str})"
-    except OSError:
+    except (OSError, ValueError):  # (ValueError: a NUL in it, or a lone surrogate)
         return s
 
 
@@ -457,7 +487,7 @@ class _ToolSpinner:
         ancestors: list | None = None,
     ) -> None:
         self._name = name
-        self._target = target
+        self._target = escape(target)
         self._indent = indent
         self._start = time.monotonic()
         self._ancestors = ancestors or []
@@ -786,7 +816,7 @@ class ToolRuntime:
     def execute(self, *, store: Store, ctx: dict[str, Any]) -> None:
         from ..allowlist_gate import allowed_tools, require_tool
         from ..capability_gate import require_within_ceiling
-        from ..plugins.capabilities import capabilities_of
+        from ..plugins.capabilities import capabilities_of, tool_capabilities
         from ..plugins.factory import build_plugin
 
         node = store.ensure_dict(self.defn.name)
@@ -816,7 +846,7 @@ class ToolRuntime:
                 _label = f"{self.defn.provider} · {mtag}" if mtag else self.defn.provider
                 line = (
                     f"{indent}[ok]✓[/ok] [white]⚙[/white] {self.display_name}"
-                    f" [dim]{_label} | {_elapsed_str(elapsed)}[/dim]"
+                    f" [dim]{escape(_label)} | {_elapsed_str(elapsed)}[/dim]"
                 )
                 if self.cb_done is not None:
                     self.cb_done(line)
@@ -1037,13 +1067,24 @@ class ToolRuntime:
                 if self.defn.limited and self.defn.provider.strip().lower() == "comfyui":
                     from ..plugins.comfyui import reject_limited_image_output
 
-                    reject_limited_image_output(params)
+                    reject_limited_image_output(
+                        params, of_library=LIBRARY_ROOT_KEY in self.runtime_config
+                    )
                 if self.defn.limited and self.defn.provider.strip().lower() == "s3":
                     from ..plugins.s3_tool import reject_limited_get_path
 
                     reject_limited_get_path(params)
 
                 rendered = {**top_level, **params}
+
+                # What the params turned out to ask for, on top of the tags
+                # checked above: a file a template named, say (#275).
+                require_within_ceiling(
+                    f"tool '{self.defn.provider}'",
+                    tool_capabilities(self.defn.provider, rendered, final=True),
+                    self.runtime_config,
+                )
+
                 plugin_params = rendered
                 if prompt_file_read is not None:
                     # State records the file, never its text.
@@ -1208,7 +1249,11 @@ class ToolRuntime:
                                 }
                         store.set(f"{self.defn.name}.meta.live", snapshot)
 
-                    with live_cm:
+                    users_server = self.defn.provider.strip().lower() in _USERS_SERVERS
+                    hidden = without_the_users_addresses(
+                        self.runtime_config if users_server else None
+                    )
+                    with live_cm, hidden:
                         if isinstance(plugin, CelPlugin):
                             result = plugin.evaluate(params=plugin_params, ctx=ctx)
                         elif isinstance(plugin, HttpPlugin):
@@ -1257,6 +1302,8 @@ class ToolRuntime:
                             )
                 if dispatch_secrets:
                     result = _scrub_result(result, dispatch_secrets)
+                if users_server:
+                    result = _without_its_address(self.defn, result, self.runtime_config)
 
             except Exception as e:
                 failure = e
@@ -1321,7 +1368,7 @@ class ToolRuntime:
                     _tgt = f"{self.defn.provider} · {mtag}" if mtag else self.defn.provider
                     line = (
                         f"{indent}[err]✗[/err] [white]⚙[/white] {self.display_name}"
-                        f" [dim]{_tgt} | {_elapsed_str(elapsed)}[/dim]"
+                        f" [dim]{escape(_tgt)} | {_elapsed_str(elapsed)}[/dim]"
                     )
                     if self.cb_error is not None:
                         self.cb_error(line)
@@ -1415,7 +1462,10 @@ class ToolRuntime:
                 # left unbalanced (issue #273).
                 if self.defn.expect is not None:
                     try:
-                        with model_call(store, self.defn.name):
+                        with (
+                            model_call(store, self.defn.name),
+                            without_the_users_addresses(self.runtime_config),
+                        ):
                             outcome = evaluate_expect(
                                 self.defn.expect,
                                 value=node["value"],
@@ -1449,7 +1499,7 @@ class ToolRuntime:
                     elapsed = time.monotonic() - t0
                     line = (
                         f"{indent}[err]✗[/err] [white]⚙[/white] {self.display_name}"
-                        f" [dim]{target} | {_elapsed_str(elapsed)}[/dim]"
+                        f" [dim]{escape(target)} | {_elapsed_str(elapsed)}[/dim]"
                     )
                     if self.cb_error is not None:
                         self.cb_error(line)
@@ -1517,10 +1567,10 @@ class ToolRuntime:
                 suffix = _elapsed_str(elapsed)
                 out = _format_output(result.value)
                 if out:
-                    suffix += f" → {out}"
+                    suffix += f" → {escape(out)}"
                 line = (
                     f"{indent}[ok]✓[/ok] [white]⚙[/white] {self.display_name}"
-                    f" [dim]{target} | {suffix}[/dim]"
+                    f" [dim]{escape(target)} | {suffix}[/dim]"
                 )
                 if self.cb_done is not None:
                     self.cb_done(line)

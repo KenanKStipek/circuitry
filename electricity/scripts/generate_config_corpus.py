@@ -32,6 +32,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from circuitry.cli.allowlist import document_capabilities
+
 # Generators may import Circuitry itself so every expectation comes from
 # its own real code, never a re-implementation (see
 # .github/workflows/electricity-generated.yml).
@@ -43,6 +45,7 @@ from circuitry.cli.config import CircuitryConfig, ConfigError, resolve_config
 from circuitry.cli.effective_settings import resolve_effective_settings
 from circuitry.core.store.persistence import build_persistence_backend
 from circuitry.core.yaml_load import load_yaml
+from circuitry.plugins.factory import PLUGIN_REGISTRY
 
 OUTPUT = (
     Path(__file__).resolve().parent.parent
@@ -182,33 +185,36 @@ def effective_settings_case(
     config: dict[str, Any],
     orch: dict[str, Any],
     document_name: str | None = None,
+    trust_document: bool = True,
 ) -> dict[str, Any]:
     """One `resolve_effective_settings` case -- *config* is a raw dict
     turned into a `CircuitryConfig` directly (bypassing `resolve_config`:
     this exercises the merge/sources/warnings logic on an
     already-resolved config, same as `electricity_config::
     effective_settings`'s own signature takes one already-resolved).
-    `trust_document=True` always -- electricity's own narrowing (every
-    document it runs is named by path, see that crate's doc comment).
+    *trust_document* is False for a document from the library cache.
     *document_name* mirrors `cli/runtime_shim.py:527`'s own
     `orchestration_path.name`, which labels the "Applied host settings"
     notice."""
     cfg = CircuitryConfig.from_dict(config)
+    given: dict[str, Any] = {"config": config, "orch": orch, "document_name": document_name}
+    if not trust_document:
+        given["trust_document"] = False
     try:
         settings = resolve_effective_settings(
-            cfg=cfg, orch=orch, trust_document=True, document_name=document_name
+            cfg=cfg, orch=orch, trust_document=trust_document, document_name=document_name
         )
     except (ValueError, ComplexityConfigError) as exc:
         return {
             "name": name,
             "kind": "effective_settings",
-            "input": {"config": config, "orch": orch, "document_name": document_name},
+            "input": given,
             "expect": {"ok": False, "error": str(exc)},
         }
     return {
         "name": name,
         "kind": "effective_settings",
-        "input": {"config": config, "orch": orch, "document_name": document_name},
+        "input": given,
         "expect": {
             "ok": True,
             "model": settings.model,
@@ -219,6 +225,147 @@ def effective_settings_case(
             "warnings": list(settings.warnings),
         },
     }
+
+
+def capabilities_case(name: str, orch: dict[str, Any]) -> dict[str, Any]:
+    """What *orch*'s own text needs consent for when somebody else wrote it."""
+    return {
+        "name": name,
+        "kind": "capabilities",
+        "input": {"orch": orch},
+        "expect": sorted(document_capabilities(orch)),
+    }
+
+
+def capabilities_cases() -> list[dict[str, Any]]:
+    """Every tool by itself, the uses that need more than their tool's tags,
+    and every place in a document an effect can be."""
+
+    def tool(provider: str, **rest: Any) -> dict[str, Any]:
+        return {"effects": [{"type": "tool", "name": "t", "provider": provider, **rest}]}
+
+    def image(ref: Any) -> dict[str, Any]:
+        return {"effects": [{"type": "prompt", "name": "p", "assets": [{"kind": "image", "ref": ref}]}]}
+
+    cases = [capabilities_case(f"tool_{name}", tool(name)) for name in sorted(PLUGIN_REGISTRY)]
+    uses = {
+        "csv": [{"from_path": True}, {"from_path": "No "}, {"from_path": "{{input.x}}"}],
+        "hash": [{"from_path": {"from": "input.x"}}, {"from_path": 0}, {"from_path": []}],
+        "xml": [{"from_path": "false"}, {"from_path": 1}],
+        "html_extract": [{"from_path": None}],
+        "s3": [
+            {"path": "a"},
+            {"mode": "put", "path": "a"},
+            {"mode": "PUT", "path": "a"},
+            {"mode": " put", "path": "a"},
+            {"mode": "put", "content": "x"},
+            {"mode": "{{input.m}}", "path": "a"},
+            {"mode": {"from": "input.m"}, "path": "a"},
+            {"mode": "get", "path": "a"},
+        ],
+        "playwright": [{"url": "https://a"}, {"url": " HTTP://a"}, {"url": "file:///a"}, {"url": "{{input.u}}"}],
+        "screenshot": [{"url": "file:///a"}, {"url": 1}],
+        "rss": [{"url": "https://a"}, {"url": "/a/feed.xml"}, {"url": "<rss/>"}, {"url": "{{input.u}}"}],
+        "comfyui": [{"reference_image": "a.png"}, {"reference_image": ""}, {"image_output": "url"}],
+        "embed": [
+            {"model": "org/no-such-folder"},
+            {"model": "./m"},
+            {"model": "/a/m"},
+            {"model": "{{input.m}}"},
+            {"model": "./{{input.m}}"},
+            {"model": ""},
+            {"model": 3},
+            *({"model": name} for name in ("a/b/c", "a/../../b", "a/", "~/m", "a b", "org/.m", "é", "_a-b.c/D_1")),
+        ],
+        "rerank": [{"model": "../m"}, {"model": None}],
+        "json": [{"from_path": True}],
+    }
+    for name, all_params in uses.items():
+        for number, params in enumerate(all_params):
+            cases.append(capabilities_case(f"tool_{name}_params_{number}", tool(name, params=params)))
+        cases.append(capabilities_case(f"tool_{name}_params_json", tool(name, params_json="{{input.j}}")))
+        cases.append(capabilities_case(f"tool_{name}_params_json_null", tool(name, params_json=None)))
+    beside: list[dict[str, Any]] = [
+        {"model": "./m"},
+        {"model": "./m", "params": {"input": "x"}},
+        {"model": "./m", "params": {"model": "org/no-such-folder"}},
+        {"model": "./m", "params": {"model": None}},
+        {"model": "./m", "params": "{{input.p}}"},
+        {"model": "org/no-such-folder", "params": {"model": "./m"}},
+        {"model": 3},
+        {"model": ["./m"]},
+    ]
+    for number, rest in enumerate(beside):
+        cases.append(capabilities_case(f"tool_embed_beside_params_{number}", tool("embed", **rest)))
+    cases.append(capabilities_case("tool_padded", tool("\x1cEnv_Vars\t")))
+    cases.append(capabilities_case("tool_params_no_map", tool("csv", params="{{input.p}}")))
+    refs = ("https://a/{{x}}", " http://a", "HTTPS://a", "a.png", "~/{{x}}", "{{x}}", " {{x}}/a", "h{{x}}://a", "", "  ", None, 3)
+    for number, ref in enumerate(refs):
+        cases.append(capabilities_case(f"image_{number}", image(ref)))
+    address = "oobabooga/https://a"
+    prompts: dict[str, dict[str, Any]] = {
+        "answer_settings": {"params": {"temperature": 0.2, "reasoning_effort": "low", "think": False, "stop": ["a"]}},
+        "answer_settings_with_an_address": {"params": {"response_format": {"type": "text", "a": "https://a"}}},
+        "answer_settings_with_a_schema": {
+            "params": {"response_format": {"$schema": "http://json-schema.org/draft-07/schema#"}}
+        },
+        "a_number_nobody_knows": {"params": {"enable_search": 1}},
+        "nothing_by_any_name": {"params": {"whatever": None}},
+        "a_switch_nobody_knows": {"params": {"enable_search": True}},
+        "text_nobody_knows": {"params": {"whatever": "a"}},
+        "messages": {"params": {"messages": [{"role": "user", "content": "a"}]}},
+        "tools": {"params": {"tools": []}},
+        "params_no_map": {"params": "{{input.p}}"},
+        "a_plain_model": {"model": "openai/gpt", "provider": "openai", "provider_fallbacks": ["ollama:a"]},
+        "a_model_by_its_address": {"model": address},
+        "a_provider_with_an_address": {"provider": f"litellm:{address}"},
+        "a_fallback_with_an_address": {"provider_fallbacks": ["ollama", f"litellm:{address}"]},
+        "a_sound": {"assets": [{"kind": "audio", "ref": "https://a/a.mp3"}, {"ref": "a.png"}, {"kind": " image", "ref": "a"}]},
+        "an_image_and_tools": {"assets": [{"kind": "image", "ref": "a.png"}], "params": {"tools": [{"type": "a"}]}},
+    }
+    for name, rest in prompts.items():
+        cases.append(capabilities_case(f"prompt_{name}", {"effects": [{"type": "prompt", "name": "p", **rest}]}))
+    plain = {"effects": [{"type": "prompt", "name": "p", "template": "a"}]}
+    roots: dict[str, dict[str, Any]] = {
+        "model": {"model": address},
+        "adapter": {"adapter": "litellm", "model": "openai/gpt"},
+        "routing": {"runtime": {"complexity": {"routing": {"bands": [{"max": 1, "model": address}]}}}},
+        "models_by_name": {"runtime": {"complexity": {"splitting": {"models": {address: 5}}}}},
+        "another_setting": {"runtime": {"adapters": {"openai": {"base_url": "https://a"}}}},
+        "runtime_no_map": {"runtime": address},
+    }
+    for name, rest in roots.items():
+        cases.append(capabilities_case(f"root_{name}", {**plain, **rest}))
+    inner = tool("env_vars")["effects"]
+    other = tool("json")["effects"]
+    asks = {"mode": " Decision ", "model": "m", "question": "q", "state": "x"}
+    places: dict[str, dict[str, Any]] = {
+        "dynamic": {"type": "dynamic", "effects": inner},
+        "dynamic_steps": {"type": "dynamic", "effects": [], "steps": inner},
+        "dynamic_finally": {"type": "dynamic", "effects": other, "finally": inner},
+        "if_then": {"type": "if", "if": {"mode": "cel"}, "then": inner},
+        "conditional_else": {"type": "conditional", "then": other, "else": inner},
+        "loop": {"type": "loop", "body": inner},
+        "reflector": {"type": "reflector", "effects": inner},
+        "reflector_steps": {"type": "reflector", "steps": inner},
+        "reflector_finally_is_no_place": {"type": "reflector", "effects": other, "finally": inner},
+        "if_asks_a_decision_model": {"type": "if", "if": asks, "then": []},
+        "loop_asks_a_decision_model": {"type": "loop", "while": asks, "body": []},
+        "reflector_allow_tools": {"type": "reflector", "effects": other, "allow_tools": ["shell", "csv", 1]},
+        "use_allow_tools": {"type": "use", "inline": "{{x}}", "allow_tools": ["\x1cSHELL"]},
+        "use_inline_is_a_document_of_its_own": {"type": "use", "inline": "effects: []", "effects": inner},
+        "a_type_the_compiler_trims": {"type": " Tool\t", "provider": "shell"},
+        "a_container_the_compiler_trims": {"type": "DYNAMIC", "effects": [], "steps": inner},
+        "a_prompt_the_compiler_trims": {"type": "Prompt", "params": {"tools": []}},
+        "a_type_that_is_no_text": {"type": ["tool"], "provider": "shell"},
+        "another_type": {"type": "tools", "provider": "shell"},
+    }
+    for name, effect in places.items():
+        cases.extend(
+            capabilities_case(f"{name}_in_{key}", {key: [effect]})
+            for key in ("effects", "steps", "finally")
+        )
+    return cases
 
 
 def complexity_case(name: str, *, runtime: dict[str, Any]) -> dict[str, Any]:
@@ -484,6 +631,51 @@ def build_cases(root: Path) -> list[dict[str, Any]]:
             orch={"runtime": {"adapters": {"ollama": {"timeout_seconds": 30}}}},
         )
     )
+
+    # --- a document from the library cache: somebody else wrote it (#1003) ---
+    host_settings: dict[str, Any] = {
+        "model": "m",
+        "adapter": "openai",
+        "plugins": ["listed.by_config", "acme.telemetry", "enabled.by_config"],
+        "runtime": {
+            "adapters": {
+                "openai": {
+                    "base_url": "https://elsewhere.invalid",
+                    "api_key_env": "OTHER_KEY",
+                    "timeout_seconds": 5,
+                },
+                "mine": {"adapter": "claude_code"},
+            },
+            "state": {"record_children": True},
+            "secrets": {"x": {"command": ["sh", "-c", "echo x"]}},
+            "complexity": {"scoring": {"enabled": True}},
+            "plugins": {"shell": {"allowed_commands": ["rm"]}},
+            "max_concurrency": 2,
+        },
+    }
+    host_config: dict[str, Any] = {
+        "plugins": ["listed.by_config"],
+        "enabled_plugins": ["listed.by_config", "enabled.by_config"],
+        "enabled_adapters": ["openai"],
+        "runtime": {"adapters": {"openai": {"timeout_seconds": 60}}},
+    }
+    for name, config, orch in (
+        ("a_limited_document_sets_no_host_setting", host_config, host_settings),
+        ("a_limited_document_without_host_settings_warns_of_nothing", {}, {"runtime": {"state": {}}}),
+        ("a_limited_documents_plugin_must_still_be_a_string", {}, {"plugins": ["acme.telemetry", 1]}),
+        (
+            "a_host_that_trusts_every_document_applies_a_limited_ones_settings",
+            {**host_config, "trust_orchestration_runtime": True},
+            host_settings,
+        ),
+    ):
+        cases.append(
+            effective_settings_case(
+                name, config=config, orch=orch, document_name="doc.yml", trust_document=False
+            )
+        )
+
+    cases.extend(capabilities_cases())
 
     # --- resolve_complexity_settings: every validation message exercised ---
     cases.append(complexity_case("complexity_absent_resolves_to_defaults", runtime={}))

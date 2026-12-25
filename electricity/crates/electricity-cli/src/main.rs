@@ -1131,10 +1131,6 @@ fn last_run_stash_args(
     args.insert(Value::Str("tail".to_string()), Value::Bool(false));
     args.insert(Value::Str("skip_preflight".to_string()), Value::Bool(false));
     args.insert(
-        Value::Str("allow_capabilities".to_string()),
-        opt_str(run_args.allow_capabilities.as_ref()),
-    );
-    args.insert(
         Value::Str("profile".to_string()),
         opt_str(run_args.profile.as_ref()),
     );
@@ -1670,12 +1666,21 @@ fn arm_signals(token: CancellationToken) -> SignalGuard {
 /// exit code" -- this is the one place that promise is kept, since
 /// every other caller in this file goes through here rather than the
 /// panicking macros directly.
+///
+/// A terminal gets [`electricity::without_controls`] of it, as from cof: some
+/// of the text is a document's own. For a program it is data, and as it is.
 fn write_stdout(text: &str) {
-    let _ = std::io::stdout().lock().write_all(text.as_bytes());
+    let mut out = std::io::stdout().lock();
+    let _ = match out.is_terminal() {
+        true => out.write_all(electricity::without_controls(text).as_bytes()),
+        false => out.write_all(text.as_bytes()),
+    };
 }
 
-/// [`write_stdout`]'s own stderr counterpart.
+/// [`write_stdout`]'s own stderr counterpart, which only carries words for a
+/// reader.
 fn write_stderr(text: &str) {
+    let text = electricity::without_controls(text);
     let _ = std::io::stderr().lock().write_all(text.as_bytes());
 }
 
@@ -2042,15 +2047,8 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         run_args.events = stash.events_path().map(path_to_string);
         run_args.label = stash.label();
         run_args.quiet = stash.quiet();
-        // `cli/app.py::run_cmd`'s own `stashed.get("allow_capabilities")
-        // or allow_capabilities` -- the stash's own value wins when it has
-        // one, but a stash with none (`cof run`'s own `run-library`
-        // one-time grant is never persisted) leaves this invocation's own
-        // `--allow-capabilities` alone rather than overwriting it with
-        // nothing.
-        run_args.allow_capabilities = stash
-            .allow_capabilities()
-            .or_else(|| run_args.allow_capabilities.clone());
+        // `--allow-capabilities` stays this invocation's own: it approves one
+        // run, and what a library child does may have changed since the last.
         run_args.profile = stash.profile();
         run_args.adapter = stash.adapter();
     }

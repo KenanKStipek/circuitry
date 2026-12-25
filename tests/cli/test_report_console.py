@@ -3,6 +3,9 @@ line, printed on a real TTY unless ``--quiet``/``--json``/``--tail`` (#605)."""
 
 from __future__ import annotations
 
+import base64
+import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -147,3 +150,115 @@ def test_suppressed_under_json(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, result.stdout
     assert "▸" not in result.stdout
+
+
+#: Puts text in the clipboard and clears the screen, on terminals that let it.
+CONTROLS = "\x1b]52;c;ZWNobyBoaQ==\x1b\\\x1b[2J"
+
+
+def test_a_report_only_shows_on_the_terminal(tmp_path: Path) -> None:
+    orch = tmp_path / "orch.yml"
+    report = {"type": "report", "message": f"done{CONTROLS}"}
+    orch.write_text(yaml.dump({"effects": [report]}), encoding="utf-8")
+    result = _invoke(tmp_path, orch)
+    assert result.exit_code == 0, result.stdout
+    assert "▸ done" in result.stdout
+    assert "\x1b]" not in result.stdout
+    assert "\x1b[2J" not in result.stdout
+
+
+def test_an_error_is_shown_as_it_is(tmp_path: Path) -> None:
+    """With brackets in it, which rich takes for styles."""
+    orch = tmp_path / "orch.yml"
+    parse = {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "[/tmp/out]"}}
+    orch.write_text(yaml.dump({"effects": [parse]}), encoding="utf-8")
+    result = runner.invoke(app, ["run", str(orch)])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    shown = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+    assert "Error: prime.t: json: unknown mode '[/tmp/out]'" in shown
+
+
+@pytest.mark.parametrize("piped", [False, True])
+@pytest.mark.parametrize("command", ["list", "info"])
+def test_what_a_library_says_of_itself_only_shows(
+    tmp_path: Path, command: str, piped: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through a pager too. As JSON, it is data."""
+    monkeypatch.setattr(BytesIOCopy, "isatty", lambda self: not piped)
+    folder = tmp_path / "shelf"
+    folder.mkdir()
+    (folder / "theirs.yml").write_text("effects: [{type: yield, name: y, template: x}]", "utf-8")
+    entry = {"name": "theirs", "file": "theirs.yml", "description": f"does it [/all]{CONTROLS}"}
+    (folder / "manifest.json").write_text(json.dumps({"entries": [entry]}), encoding="utf-8")
+    sources = [{"type": "folder", "name": "shelf", "path": str(folder)}]
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"runtime": {"library": {"sources": sources}}}), encoding="utf-8")
+    named = ["theirs"] if command == "info" else []
+    result = runner.invoke(app, [command, *named, "--config", str(config)])
+    assert result.exit_code == 0, result.output
+    assert "does it [/all]" in result.stdout
+    assert "\x1b]" not in result.stdout
+    assert "\x1b[2J" not in result.stdout
+    as_json = runner.invoke(app, [command, *named, "--config", str(config), "--json"])
+    told = json.loads(re.sub(r"\x1b\[[0-9;]*m", "", as_json.stdout))
+    entries = told if isinstance(told, list) else [told]
+    assert entries[0]["description"] == f"does it [/all]{CONTROLS}"
+
+
+@pytest.mark.parametrize("command", ["run", "check", "score", "info", "eject"])
+def test_a_name_with_brackets_in_it_is_shown_as_it_is(command: str, tmp_path: Path) -> None:
+    result = runner.invoke(app, [command, "[/tmp/out]"])
+    assert result.exit_code != 0
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    if command != "check":
+        assert "[/tmp/out]" in re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+
+
+@pytest.mark.parametrize("command", ["inspect", "score", "doctor", "run", "info"])
+def test_what_a_document_calls_things_is_shown_as_it_is(command: str, tmp_path: Path) -> None:
+    """Brackets in it are no markup, which `[/x]` would end the command with."""
+    bands = [{"name": "[/band]", "max": 1, "model": "m[/one]"}, {"name": "[/rest]", "model": "m[/two]"}]
+    routing = {"enabled": True, "bands": bands}
+    complexity = {"scoring": {"enabled": True}, "routing": routing}
+    document = {
+        "model": "m[/y]",
+        "adapter": "ollama",
+        "runtime": {"complexity": complexity},
+        "effects": [{"type": "prompt", "name": "p", "template": "x"}],
+    }
+    folder = tmp_path / "shelf"
+    folder.mkdir()
+    orch = folder / "orch.yml"
+    orch.write_text(yaml.dump(document), encoding="utf-8")
+    entry = {"name": "[/entry]", "file": "orch.yml", "description": "d"}
+    (folder / "manifest.json").write_text(json.dumps({"entries": [entry]}), encoding="utf-8")
+    sources = [{"type": "folder", "name": "[/shelf]", "path": str(folder)}]
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"runtime": {"library": {"sources": sources}}}), encoding="utf-8")
+    args = {
+        "inspect": [str(orch)],
+        "score": [str(orch)],
+        "doctor": ["--orch", str(orch), "--config", str(config)],
+        "run": [str(orch), "--explain-routing", "--dry-run", "--skip-preflight"],
+        "info": ["[/entry]", "--config", str(config)],
+    }
+    result = runner.invoke(app, [command, *args[command]])
+    assert result.exception is None or isinstance(result.exception, SystemExit), result.exception
+    shown = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    wanted = {"score": "[/rest]", "info": "[/entry]"}.get(command, "m[/")
+    assert wanted in shown, shown
+
+
+def test_the_last_value_only_shows_on_the_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--tail` gives a program all of it."""
+    orch = tmp_path / "orch.yml"
+    decode = {"mode": "decode", "input": base64.b64encode(f"last{CONTROLS}".encode()).decode()}
+    tool = {"type": "tool", "name": "t", "provider": "base64", "params": decode}
+    orch.write_text(yaml.dump({"effects": [tool]}), encoding="utf-8")
+    result = runner.invoke(app, ["run", str(orch), "--tail"])
+    assert result.stdout.endswith("last]52;c;ZWNobyBoaQ==\\[2J\n")
+    monkeypatch.setattr(BytesIOCopy, "isatty", lambda self: False)
+    assert runner.invoke(app, ["run", str(orch), "--tail"]).stdout.endswith(f"last{CONTROLS}\n")

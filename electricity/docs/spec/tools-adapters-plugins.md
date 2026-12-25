@@ -172,13 +172,10 @@ registry entry must be in exactly one of the two sets (enforced by
 classified). Tags matter for electricity only insofar as `runtime.plugins.<name>.allowed_commands`-
 style host pins are tag-adjacent; a full capability-consent *prompt* gate
 (`cli.document_consent` + `capability_gate.py`) is a `cof`-side, interactive-trust concept that
-does not apply to electricity's explicit-config-is-trusted model. **Superseded regarding the
-run-time half** this paragraph originally carved out as a need: DESIGN.md §14 settles this
-differently from this document's first draft — a capability ceiling is only ever installed, in
-the reference, for a library-sourced document or a `use: ref:` child reached from one, neither
-of which electricity ever runs (it rejects `ref:` outright, §4 step 4 there), so the ceiling is
-always unrestricted for electricity, including for reflector/decomposition-generated plans; it
-is not a gate electricity enforces.
+does not apply to electricity's explicit-config-is-trusted model. The run-time half does
+apply (DESIGN.md §14): a document run from inside the library cache directory has a capability
+ceiling, what it was consented for, and what a reflector, a decomposition or a prompt writes
+inside it is held to that, as in the reference.
 
 The tools production documents use and their tags, for reference:
 `shell` → `{shell}`; `awk`, `imagemagick`, `ffmpeg` → `{shell}`; `json`, `clock`, `hash`,
@@ -1178,8 +1175,7 @@ never reaches the check at all.
 set, a document's own `runtime.adapters.<name>.adapter` key is dropped before the merge (the
 whole key is dropped, not left behind as an empty `{}` block, when nothing else is left in that
 entry), with the warning `runtime.adapters.<name>.adapter from <document> ignored: with
-enabled_adapters set, only config defines adapter aliases` — every document electricity runs is
-trusted (this module's own doc comment, at the top of `effective_settings.rs`), so without this
+enabled_adapters set, only config defines adapter aliases` — without this
 rule a trusted document could point an allowlisted alias at an adapter the allowlist doesn't
 list. Other keys in the same block (a `base_url` override, say) still apply.
 

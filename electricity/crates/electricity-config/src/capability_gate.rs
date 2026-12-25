@@ -2,10 +2,10 @@
 //! capability ceiling, and the check a `tool`/`use`/decomposition
 //! call makes against it before running.
 //!
-//! All three are pure reads/set-differences of *runtime_config*. The one
-//! caller of [`require_within_ceiling`] is a `mode: decision` condition
-//! (issue #1000), right before it asks; a `tool` effect's own dispatch and
-//! decomposition do not call it yet (`cli/document_consent.py`'s own
+//! All three are pure reads/set-differences of *runtime_config*. A `tool`
+//! effect, a `use` child and a `mode: decision` condition are checked with
+//! [`require_within_ceiling`] before they run, a decomposition plan with
+//! [`capabilities_beyond_ceiling`] (`cli/document_consent.py`'s own
 //! interactive prompt is out of electricity's scope, not just unbuilt).
 
 use electricity_value::Value;
@@ -15,6 +15,16 @@ use std::fmt;
 /// `circuitry.capability_gate.CAPABILITY_CEILING_KEY` -- the
 /// `runtime_config` key holding the run's capability ceiling.
 pub const CAPABILITY_CEILING_KEY: &str = "_capability_ceiling";
+
+/// `circuitry.capability_gate.APPROVED_FILES_KEY`: the files that the
+/// enclosing library document brings along by `use: path:`, as they were
+/// approved with it (resolved path -> content digest). Set by the gate, never
+/// by a document.
+pub const APPROVED_FILES_KEY: &str = "_approved_files";
+
+/// `circuitry.capability_gate.CAPABILITY_ALLOW_KEY`: the capabilities this
+/// one run was given on its command line, whatever document asks.
+pub const CAPABILITY_ALLOW_KEY: &str = "_capability_allow";
 
 /// `circuitry.capability_gate.CapabilityConsentError` -- a document or
 /// generated plan needs a capability nobody consented to.
@@ -49,6 +59,29 @@ pub fn capability_ceiling(runtime_config: &Value) -> Option<BTreeSet<String>> {
     }
 }
 
+/// `circuitry.capability_gate.allowed_for_this_run`: what
+/// [`CAPABILITY_ALLOW_KEY`] holds.
+pub fn allowed_for_this_run(runtime_config: &Value) -> BTreeSet<String> {
+    runtime_config
+        .as_dict()
+        .and_then(|config| config.get(&Value::from(CAPABILITY_ALLOW_KEY))?.as_list())
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|name| name.as_str().map(str::to_string))
+        .collect()
+}
+
+/// `circuitry.capability_gate.is_approved_file`: whether the file at *path*
+/// is one that was approved with the enclosing library document, and still
+/// what it was then.
+pub fn is_approved_file(path: &str, digest: &str, runtime_config: &Value) -> bool {
+    runtime_config
+        .as_dict()
+        .and_then(|config| config.get(&Value::from(APPROVED_FILES_KEY))?.as_dict())
+        .and_then(|files| files.get(&Value::from(path))?.as_str())
+        == Some(digest)
+}
+
 /// `circuitry.capability_gate.capabilities_beyond_ceiling` --
 /// *required* capabilities this run's ceiling (if any) does not cover;
 /// empty when there is no ceiling installed at all (unrestricted).
@@ -62,6 +95,16 @@ pub fn capabilities_beyond_ceiling(
     }
 }
 
+/// `circuitry.capability_gate.allow_hint`: the way past a refusal that `cof
+/// trust` can't help with, because only the run finds out what is needed.
+pub fn allow_hint(capabilities: &BTreeSet<String>) -> String {
+    let names: Vec<&str> = capabilities.iter().map(String::as_str).collect();
+    format!(
+        "To allow it for one run, pass `--allow-capabilities {}`.",
+        names.join(",")
+    )
+}
+
 /// `circuitry.capability_gate.require_within_ceiling`: `Err` unless
 /// *required* fits the run's ceiling.
 pub fn require_within_ceiling(
@@ -73,15 +116,17 @@ pub fn require_within_ceiling(
     if beyond.is_empty() {
         return Ok(());
     }
-    let comma_joined = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>().join(", ");
-    let mut consented = comma_joined(capability_ceiling(runtime_config).unwrap_or_default());
+    let comma_joined =
+        |names: &BTreeSet<String>| names.iter().cloned().collect::<Vec<_>>().join(", ");
+    let mut consented = comma_joined(&capability_ceiling(runtime_config).unwrap_or_default());
     if consented.is_empty() {
         consented = "none".to_string();
     }
     Err(CapabilityConsentError {
         message: format!(
-            "{label} needs {}, beyond this document's consented capabilities ({consented}).",
-            comma_joined(beyond)
+            "{label} needs {}, beyond this document's consented capabilities ({consented}). {}",
+            comma_joined(&beyond),
+            allow_hint(&beyond)
         ),
     })
 }
@@ -111,12 +156,13 @@ mod tests {
         };
         assert_eq!(
             refused(&[]),
-            "tool 'systemone' needs network, beyond this document's consented capabilities (none)."
+            "tool 'systemone' needs network, beyond this document's consented capabilities (none). \
+             To allow it for one run, pass `--allow-capabilities network`."
         );
         assert_eq!(
             refused(&["shell", "fs-write"]),
             "tool 'systemone' needs network, beyond this document's consented capabilities \
-             (fs-write, shell)."
+             (fs-write, shell). To allow it for one run, pass `--allow-capabilities network`."
         );
     }
 

@@ -206,6 +206,10 @@ cof info local:my_pipeline
 cof eject local:my_pipeline --out ./my_pipeline.yml
 ```
 
+Without `--out`, an entry of a folder or a repository is copied to `./<name>.yml`,
+under the name that `cof list` shows. The copy is a file of your own from then on
+and isn't asked about, so read it before you run it.
+
 A colon only acts as a qualifier when the prefix names a configured source, so
 values like `C:/tmp/orch.yml` are never mistaken for a qualified reference.
 A literal path that exists on disk still wins over any library lookup.

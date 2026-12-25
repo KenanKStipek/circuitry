@@ -12,17 +12,12 @@
 //! `--out` CLI flag still ranks above all of it, applied by the
 //! `electricity` crate's own run wiring after this returns.
 //!
-//! The one precedence tier that *is* always populated: `trust_document`
-//! is always `true`. Every document electricity runs is named by path
-//! on its own command line (`electricity <config.json> <doc>`), exactly
-//! `cof run ./my.yml`'s own case (`cli/app.py::_names_a_file`) -- there
-//! is no library-name/remote-source run for electricity to treat
-//! differently (`effective_document_trust`'s own cache-path override
-//! has no electricity-side library registry to narrow against either).
-//! So this module only ever takes `resolve_effective_settings`'s
-//! trusted branch: `_split_orchestration_runtime`/
-//! `_split_orchestration_plugins`'s untrusted branches (dropped keys,
-//! their own warnings) are dead code here and are not ported.
+//! `trust_document` is `true` for a document of the user's own, named by
+//! path on the command line, exactly `cof run ./my.yml`'s own case
+//! (`cli/app.py::_names_a_file`). It is `false` for one inside the library
+//! cache directory (`effective_document_trust`): somebody else wrote that,
+//! so of its `runtime:` block only `complexity` and `state` apply, and of
+//! its `plugins:` only what the config lists.
 
 use crate::complexity::{RoutingSettings, resolve_complexity_settings};
 use crate::config::{CircuitryConfig, ConfigError};
@@ -134,10 +129,9 @@ fn ceiling_intersected_paths(cfg: &CircuitryConfig) -> Vec<String> {
 /// `_strip_document_api_key_env` (#669): drop a document's
 /// `adapters.<name>.api_key_env`, unconditionally -- unlike
 /// [`strip_disallowed_adapter_retargets`], not gated on
-/// `enabled_adapters`, and not restored for a trusted document either
-/// (every document electricity runs is trusted, this module's own doc
-/// comment): only config ever chooses which environment variable an
-/// adapter's key comes from. A document run by path can already set
+/// `enabled_adapters`, and not restored for a trusted document either:
+/// only config ever chooses which environment variable an adapter's key
+/// comes from. A document run by path can already set
 /// `base_url`; letting it also choose `api_key_env` would let it point
 /// an adapter's Bearer header at any variable in the host's
 /// environment, not just that provider's own key (`docs/threat-model.md`).
@@ -187,9 +181,8 @@ fn strip_document_api_key_env(
 /// `_strip_disallowed_adapter_retargets` (#656): drop a document's
 /// `adapters.<name>.adapter` key when `enabled_adapters` is set --
 /// only config may then define or retarget an adapter alias, or a
-/// trusted document (every document electricity runs is trusted --
-/// this module's own doc comment) could point an allowlisted alias at
-/// an adapter the allowlist doesn't list. Without `enabled_adapters`,
+/// trusted document could point an allowlisted alias at an adapter the
+/// allowlist doesn't list. Without `enabled_adapters`,
 /// a document keeps its current power. Other keys in the same block
 /// (a `base_url` override, say) are untouched.
 fn strip_disallowed_adapter_retargets(
@@ -239,6 +232,80 @@ fn strip_disallowed_adapter_retargets(
     (result, warnings)
 }
 
+/// `_split_orchestration_runtime`: the part of a document's `runtime:`
+/// block that applies, and one warning per key that doesn't. A trusted
+/// document keeps all of it but what only config may ever set.
+fn split_orchestration_runtime(
+    orch_runtime: &Dict,
+    trusted: bool,
+    enabled_adapters: Option<&[String]>,
+    document_name: Option<&str>,
+) -> (Dict, Vec<String>) {
+    let (orch_runtime, mut warnings) = strip_document_api_key_env(orch_runtime, document_name);
+    let (orch_runtime, alias_warnings) =
+        strip_disallowed_adapter_retargets(&orch_runtime, enabled_adapters, document_name);
+    warnings.extend(alias_warnings);
+    if trusted {
+        return (orch_runtime, warnings);
+    }
+    let allowed = ORCHESTRATION_RUNTIME_KEYS.map(|key| format!("runtime.{key}"));
+    let mut accepted = Dict::new();
+    for (key, value) in orch_runtime {
+        if key
+            .as_str()
+            .is_some_and(|key| ORCHESTRATION_RUNTIME_KEYS.contains(&key))
+        {
+            accepted.insert(key, value);
+            continue;
+        }
+        warnings.push(format!(
+            "Ignored runtime.{} from the orchestration: it is a host setting and must go in \
+             config.json (an orchestration may only set {}).",
+            key.py_str(),
+            allowed.join(", ")
+        ));
+    }
+    (accepted, warnings)
+}
+
+/// The `plugins:` entries the host config lists.
+fn host_listed_plugins(cfg: &CircuitryConfig) -> HashSet<&str> {
+    cfg.plugins
+        .iter()
+        .filter_map(Value::as_str)
+        .chain(cfg.enabled_plugins.iter().flatten().map(String::as_str))
+        .collect()
+}
+
+/// `_split_orchestration_plugins`: a runtime plugin is code, so a document
+/// that isn't trusted may only name one the host config lists.
+fn split_orchestration_plugins(
+    orch_plugins: Vec<Value>,
+    cfg: &CircuitryConfig,
+    trusted: bool,
+) -> (Vec<Value>, Vec<String>) {
+    if trusted {
+        return (orch_plugins, Vec::new());
+    }
+    let host_listed = host_listed_plugins(cfg);
+    let mut warnings = Vec::new();
+    let accepted = orch_plugins
+        .into_iter()
+        // What isn't text is left for the "Plugins must be strings." error.
+        .filter(|plugin| match plugin.as_str() {
+            Some(id) if !host_listed.contains(id) => {
+                warnings.push(format!(
+                    "Skipped plugin '{id}' from the orchestration: it is not listed in \
+                     config.json 'plugins' or 'enabled_plugins'."
+                ));
+                false
+            }
+            _ => true,
+        })
+        .collect();
+    (accepted, warnings)
+}
+
 /// `_applied_host_settings_notice`.
 fn applied_host_settings_notice(
     orch_runtime: &Dict,
@@ -270,12 +337,7 @@ fn applied_host_settings_notice(
         }
     }
 
-    let host_listed: HashSet<&str> = cfg
-        .plugins
-        .iter()
-        .filter_map(Value::as_str)
-        .chain(cfg.enabled_plugins.iter().flatten().map(String::as_str))
-        .collect();
+    let host_listed = host_listed_plugins(cfg);
     let plugin_ids: Vec<String> = orch_plugins
         .iter()
         .filter_map(Value::as_str)
@@ -457,7 +519,7 @@ pub fn effective_settings(
     document: &Value,
     document_name: Option<&str>,
 ) -> Result<EffectiveSettings, ConfigError> {
-    effective_settings_with_profile(config, document, document_name, None, None)
+    effective_settings_with_profile(config, document, document_name, None, None, true)
 }
 
 /// [`effective_settings`], with a loaded `--profile` layered in at
@@ -467,13 +529,16 @@ pub fn effective_settings(
 /// resolve_effective_settings`'s own `cli` tier) -- there is still no
 /// `--model`/`--out` override flag of electricity's own, so `cli_
 /// adapter` is the only `cli`-tier input this function takes.
+/// *trust_document*: this module's own doc comment.
 pub fn effective_settings_with_profile(
     config: &CircuitryConfig,
     document: &Value,
     document_name: Option<&str>,
     profile: Option<&ProfileSettings>,
     cli_adapter: Option<&str>,
+    trust_document: bool,
 ) -> Result<EffectiveSettings, ConfigError> {
+    let trusted = trust_document || config.trust_orchestration_runtime;
     let empty = Dict::new();
     let doc_dict = document.as_dict().unwrap_or(&empty);
     let mut sources: IndexMap<String, String> = IndexMap::new();
@@ -545,31 +610,27 @@ pub fn effective_settings_with_profile(
 
     let orch_plugins = orchestration_plugins(doc_dict)?;
     let orch_runtime = orchestration_runtime(doc_dict)?;
-    let (orch_runtime, api_key_env_warnings) =
-        strip_document_api_key_env(&orch_runtime, document_name);
-    let (orch_runtime, alias_retarget_warnings) = strip_disallowed_adapter_retargets(
+    let (orch_runtime, runtime_warnings) = split_orchestration_runtime(
         &orch_runtime,
+        trusted,
         config.enabled_adapters.as_deref(),
         document_name,
     );
+    if trusted {
+        warnings.extend(applied_host_settings_notice(
+            &orch_runtime,
+            &orch_plugins,
+            config,
+            document_name,
+        ));
+    }
+    let (orch_plugins, plugin_warnings) =
+        split_orchestration_plugins(orch_plugins, config, trusted);
+    warnings.extend(plugin_warnings);
+    warnings.extend(runtime_warnings);
 
-    // Every document electricity runs is trusted (this module's own doc
-    // comment) -- the "Applied host settings" notice, never the dropped-
-    // key warnings an untrusted document would add. Ahead of the alias-
-    // retarget warnings below, matching `resolve_effective_settings`'s
-    // own order.
-    warnings.extend(applied_host_settings_notice(
-        &orch_runtime,
-        &orch_plugins,
-        config,
-        document_name,
-    ));
-    warnings.extend(api_key_env_warnings);
-    warnings.extend(alias_retarget_warnings);
-
-    // plugins: config's own list, then the orchestration's (trusted, so
-    // kept whole), deduplicated in that order; every entry must be a
-    // string.
+    // plugins: config's own list, then the orchestration's, deduplicated
+    // in that order; every entry must be a string.
     let mut seen: HashSet<String> = HashSet::new();
     let mut plugins: Vec<Value> = Vec::new();
     for candidate in config.plugins.iter().chain(orch_plugins.iter()) {
@@ -592,8 +653,7 @@ pub fn effective_settings_with_profile(
         .to_string(),
     );
 
-    // runtime: config's own block deep-merged with the orchestration's
-    // (trusted, so kept whole).
+    // runtime: config's own block deep-merged with the orchestration's.
     let orch_runtime_value = Value::Dict(orch_runtime.clone());
     let mut runtime = merge_runtime(config.runtime.as_ref(), Some(&orch_runtime_value));
     sources.insert(
@@ -968,6 +1028,7 @@ mod tests {
             None,
             Some(&profile),
             None,
+            true,
         )
         .unwrap();
         assert_eq!(settings.model, Some("profile-model".to_string()));
@@ -988,6 +1049,7 @@ mod tests {
             None,
             Some(&profile),
             None,
+            true,
         )
         .unwrap();
         assert_eq!(settings.adapter, Some("scripted".to_string()));
@@ -1001,9 +1063,15 @@ mod tests {
             out: Some("profile-out.json".to_string()),
             ..empty_profile()
         };
-        let settings =
-            effective_settings_with_profile(&config, &doc(vec![]), None, Some(&profile), None)
-                .unwrap();
+        let settings = effective_settings_with_profile(
+            &config,
+            &doc(vec![]),
+            None,
+            Some(&profile),
+            None,
+            true,
+        )
+        .unwrap();
         assert_eq!(settings.out, Some(PathBuf::from("profile-out.json")));
         assert_eq!(settings.sources.get("out").unwrap(), "profile");
     }
@@ -1021,6 +1089,7 @@ mod tests {
             None,
             Some(&profile),
             Some("claude_code"),
+            true,
         )
         .unwrap();
         assert_eq!(settings.adapter, Some("claude_code".to_string()));
@@ -1061,6 +1130,7 @@ mod tests {
             None,
             Some(&profile),
             None,
+            true,
         )
         .unwrap();
         assert_eq!(settings.sources.get("persistence").unwrap(), "profile");
@@ -1106,6 +1176,7 @@ mod tests {
             None,
             Some(&profile),
             None,
+            true,
         )
         .unwrap();
         assert_eq!(settings.model, Some("pinned-model".to_string()));

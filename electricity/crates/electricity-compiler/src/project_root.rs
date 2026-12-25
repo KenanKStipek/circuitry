@@ -4,6 +4,7 @@
 //! `config.json` at or above the document's directory, else that
 //! directory itself.
 
+use electricity_value::Value;
 use std::path::{Path, PathBuf};
 
 /// Mirrors `circuitry.cli.config.DEFAULT_CONFIG_FILENAMES` (duplicated
@@ -34,6 +35,29 @@ pub fn default_project_root(document_dir: &Path) -> PathBuf {
             Some(parent) if parent != current => current = parent,
             _ => return document_dir.to_path_buf(),
         }
+    }
+}
+
+/// `core/use.py::UseRuntime._confinement_root_for`: the project of a
+/// document in *document_dir* that a `use` effect named by its path. What a
+/// library document brings along stays inside the folder they both came in
+/// (*came_in*, its [`crate::library::library_root`]), and any other file in
+/// the cache inside the tree it was fetched in; never the project of a config
+/// file somewhere above the cache. *runtime* is the run's own `runtime:`
+/// block, for where the cache is.
+pub fn child_confinement_root(
+    document_dir: &Path,
+    runtime: Option<&Value>,
+    came_in: Option<&Path>,
+) -> PathBuf {
+    if let Some(root) = came_in.filter(|root| document_dir.starts_with(root)) {
+        return root.to_path_buf();
+    }
+    if crate::library::is_cached(document_dir, runtime) {
+        crate::library::cached_tree_root(document_dir, runtime)
+            .unwrap_or_else(|| document_dir.to_path_buf())
+    } else {
+        default_project_root(document_dir)
     }
 }
 

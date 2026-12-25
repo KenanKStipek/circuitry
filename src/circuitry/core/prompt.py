@@ -14,6 +14,8 @@ from dataclasses import field as _dataclass_field
 from datetime import datetime, timezone
 from typing import Any, Literal
 
+from rich.markup import escape
+
 from ..adapters import Adapter, build_adapter
 from ..adapters._retry import (
     RetryInfo,
@@ -33,6 +35,7 @@ from ..adapters.base import (
 from ..adapters.factory import configured_timeout_seconds
 from ..agent_live import LivePublisher
 from ..allowlist_gate import AllowlistError, allowed_adapters, require_adapter
+from ..capability_gate import as_the_document_reads_it, without_the_users_addresses
 from ..cli.redaction import redact
 from ..output import console as _console
 from ..output import live_region as _live_region
@@ -401,7 +404,7 @@ class _PromptSpinner:
         ancestors: list | None = None,
     ) -> None:
         self._name = name
-        self._target = target  # e.g. "ollama · model @ host"
+        self._target = escape(target)  # e.g. "ollama · model @ host"
         self._token_hint = token_hint  # e.g. "~374tok ↑"
         self._indent = indent
         self._start = time.monotonic()
@@ -618,6 +621,12 @@ class PromptDefinition:
 
     # Non-text inputs
     assets: Sequence[AssetRefDef] | None = None
+
+    #: What the document has whoever runs the model do
+    #: (``plugins.capabilities.prompt_capabilities`` of the effect as it is
+    #: written): checked against its consent when the prompt runs. A model or
+    #: provider that the user's own profile puts here isn't in it.
+    needs: frozenset[str] = frozenset()
 
     # Reliability
     retries: RetryPolicyDef | None = None
@@ -976,7 +985,7 @@ class PromptRuntime:
                 if self.cb_done is not None:
                     line = (
                         f"{indent}[ok]✓[/ok] [cyan]◆[/cyan] {self.display_name}"
-                        f" [dim]{target} | {_elapsed_str(elapsed)}[/dim]"
+                        f" [dim]{escape(target)} | {_elapsed_str(elapsed)}[/dim]"
                     )
                     self.cb_done(line)
                 else:
@@ -1013,6 +1022,12 @@ class PromptRuntime:
         _attempt = 0
         final_fields: dict[str, Any] = {}
         try:
+            from ..capability_gate import require_within_ceiling
+
+            require_within_ceiling(
+                f"prompt '{self.defn.name}'", self.defn.needs, self.runtime_config
+            )
+
             # Decomposition sits right at the dispatch seam: it either replaces
             # the model call entirely (the merged child result lands at this
             # effect's own path and nothing below runs), falls through to a
@@ -1240,7 +1255,7 @@ class PromptRuntime:
                         completion_target = self._attempts_target(attempts_meta) or target
                         line = (
                             f"{indent}[ok]✓[/ok] [cyan]◆[/cyan] {self.display_name}"
-                            f" [dim]{completion_target} | {suffix}[/dim]"
+                            f" [dim]{escape(completion_target)} | {suffix}[/dim]"
                         )
                         if self.cb_done is not None:
                             self.cb_done(line)
@@ -1317,7 +1332,7 @@ class PromptRuntime:
                     failure_target = self._attempts_target(attempts_meta) or target
                     line = (
                         f"{indent}[err]✗[/err] [cyan]◆[/cyan] {self.display_name}"
-                        f" [dim]{failure_target} | {_elapsed_str(elapsed)}[/dim]"
+                        f" [dim]{escape(failure_target)} | {_elapsed_str(elapsed)}[/dim]"
                     )
                     if self.cb_error is not None:
                         self.cb_error(line)
@@ -1338,7 +1353,7 @@ class PromptRuntime:
                 failure_target = self._attempts_target(attempts_meta) or target
                 line = (
                     f"{indent}[err]✗[/err] [cyan]◆[/cyan] {self.display_name}"
-                    f" [dim]{failure_target} | {_elapsed_str(elapsed)}[/dim]"
+                    f" [dim]{escape(failure_target)} | {_elapsed_str(elapsed)}[/dim]"
                 )
                 if self.cb_error is not None:
                     self.cb_error(line)
@@ -1704,6 +1719,9 @@ class PromptRuntime:
         rest of ``params`` passes through untouched. ``deterministic`` means
         temperature 0 unless ``params`` sets one.
         """
+        from ..capability_gate import require_within_ceiling
+        from ..plugins.capabilities import image_capabilities
+
         params = dict(self.defn.params or {})
         temperature = params.pop("temperature", None)
         max_tokens = params.pop("max_tokens", None)
@@ -1744,6 +1762,13 @@ class PromptRuntime:
                     [f"asset kind {asset.kind!r} is not sent to any adapter; only images are ({ref})"],
                 )
                 continue
+            # The label leaves the ref out: a URL can carry what the
+            # document wanted to send with it (#275).
+            require_within_ceiling(
+                f"prompt '{self.defn.name}': the image at assets[{index}]",
+                image_capabilities(ref),
+                self.runtime_config,
+            )
             image, record = _load_image(ref)
             images.append(image)
             asset_meta.append(record)
@@ -1788,12 +1813,16 @@ class PromptRuntime:
             meta["warnings"] = list(option_warnings)
         else:
             meta.pop("warnings", None)
-        self._add_warnings(meta, warnings)
+        self._add_warnings(meta, warnings, of_the_reply=True)
 
-    def _add_warnings(self, meta: dict[str, Any], warnings: list[str]) -> None:
+    def _add_warnings(
+        self, meta: dict[str, Any], warnings: list[str], *, of_the_reply: bool = False
+    ) -> None:
         for warning in warnings:
             logger.warning("prompt %r: %s", self.defn.name, warning)
-            meta.setdefault("warnings", []).append(warning)
+            # A reply's can quote what the server sent.
+            config = self.runtime_config if of_the_reply else None
+            meta.setdefault("warnings", []).append(as_the_document_reads_it(warning, config))
 
     @contextmanager
     def _live_attempt(
@@ -1993,7 +2022,7 @@ class PromptRuntime:
                     model_name=model_name,
                     prompt=prompt,
                     options=options,
-                ) as live_options:
+                ) as live_options, without_the_users_addresses(self.runtime_config):
                     res = call_generate(
                         adapter,
                         model=model_name,

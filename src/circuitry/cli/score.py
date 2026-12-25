@@ -44,8 +44,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
-from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
+
+from ..output import ResilientConsole, print_text
 
 if TYPE_CHECKING:
     from ..core.compiler import apply_effect_overrides, compile_orchestration
@@ -74,7 +76,7 @@ from .effective_settings import resolve_effective_settings
 from .orchestration_loader import load_orchestration_file
 from .profiles import ProfileError, ProfileSettings, load_profile
 
-console = Console()
+console = ResilientConsole()
 
 
 def _load_compiler_chain() -> None:
@@ -120,7 +122,7 @@ def _load_compiler_chain() -> None:
         UseDefinition=UseDefinition,
         YieldDefinition=YieldDefinition,
     )
-err_console = Console(stderr=True)
+err_console = ResilientConsole(stderr=True)
 
 __all__ = ["ScoredEffect", "register_score", "score_orchestration"]
 
@@ -538,18 +540,18 @@ def _render_table(
         if row.result is not None:
             score_cell = f"{row.result.score:.1f}"
             detail = ", ".join(
-                f"{entry.name} {entry.contribution:.1f}"
+                f"{escape(entry.name)} {entry.contribution:.1f}"
                 for entry in row.dominant_signals()
             ) or "no signal contributes"
         else:
             score_cell = "[dim]—[/dim]"
-            detail = f"[yellow]not scoreable[/yellow] — {row.reason}"
+            detail = f"[yellow]not scoreable[/yellow] — {escape(str(row.reason))}"
 
-        cells = [row.path, row.type, score_cell]
+        cells = [escape(row.path), escape(row.type), score_cell]
         if show_band:
             band = row.band
             cells.append(
-                (band.name or band.model) if band is not None else "[dim]—[/dim]"
+                escape(str(band.name or band.model)) if band is not None else "[dim]—[/dim]"
             )
         cells.append(detail)
         table.add_row(*cells)
@@ -609,7 +611,7 @@ def register_score(app: typer.Typer) -> None:
         try:
             orch = load_orchestration_file(orchestration)
         except ValueError as exc:
-            err_console.print(f"[red]Error:[/red] {exc}")
+            err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
 
         profile_settings: ProfileSettings | None = None
@@ -619,7 +621,7 @@ def register_score(app: typer.Typer) -> None:
                     name=profile, orchestration_path=orchestration, orch=orch
                 )
             except ProfileError as exc:
-                err_console.print(f"[red]Error:[/red] {exc}")
+                err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
                 raise typer.Exit(code=1) from exc
 
         # A path the user named: resolved as `cof run ./file.yml` would.
@@ -646,7 +648,7 @@ def register_score(app: typer.Typer) -> None:
                     )
                 )
             else:
-                err_console.print(f"[yellow]Scoring disabled.[/yellow] {message}")
+                err_console.print(f"[yellow]Scoring disabled.[/yellow] {escape(str(message))}")
             raise typer.Exit(code=1)
 
         from ..core.prompt_files import default_project_root
@@ -664,7 +666,7 @@ def register_score(app: typer.Typer) -> None:
         except ValueError as exc:
             # A tree that will not compile cannot be previewed; report it the
             # way `cof validate` would rather than as a traceback.
-            err_console.print(f"[red]Error:[/red] {exc}")
+            err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
 
         payload = _build_payload(
@@ -678,7 +680,7 @@ def register_score(app: typer.Typer) -> None:
         if json_out:
             # Plain stdout, not ``console.print_json``: a machine-readable
             # payload must not be re-wrapped to the terminal width.
-            typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
+            print_text(json.dumps(payload, indent=2, ensure_ascii=False))
             return
 
         if not rows:

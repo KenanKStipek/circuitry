@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import typer
-from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
@@ -15,6 +14,8 @@ if TYPE_CHECKING:
     from ..core.runtime_plugins import load_plugins
     from ..plugins.factory import PLUGIN_REGISTRY, build_plugin
     from ..preflight import call_check
+from ..allowlist_gate import require_adapter
+from ..output import ResilientConsole
 from .config import (
     GLOBAL_CONFIG_DIR,
     GLOBAL_CONFIG_PATH,
@@ -23,12 +24,14 @@ from .config import (
     find_config_path,
     last_user_env_result,
     resolve_config,
+    trust_store_path,
 )
 from .detect import detect_all
+from .document_consent import enforce_consent
 from .effective_settings import resolve_effective_settings
 from .orchestration_loader import load_orchestration_file
 
-console = Console()
+console = ResilientConsole()
 
 
 def _load_extension_registries() -> None:
@@ -86,6 +89,7 @@ def register_doctor(app: typer.Typer) -> None:
 
         orch_obj = {}
         trust_document = orchestration is not None
+        of_library = False
         if orchestration:
             orch_obj = load_orchestration_file(orchestration)
             # A path inside a library source's own cache directory names the
@@ -107,6 +111,7 @@ def register_doctor(app: typer.Typer) -> None:
             trust_document = effective_document_trust(
                 trust_document, orchestration, library_registry
             )
+            of_library = library_registry.is_cache_path(orchestration)
 
         # `--orch` names a file by path: resolved as `cof run` would run it.
         effective = resolve_effective_settings(
@@ -118,25 +123,25 @@ def register_doctor(app: typer.Typer) -> None:
         table.add_column("Result", overflow="fold")
 
         # Config
-        table.add_row("Config path", str(cfg_path) if cfg_path else "— (defaults)")
+        table.add_row("Config path", escape(str(cfg_path)) if cfg_path else "— (defaults)")
         # A discovered project source is listed here even when skipped for
         # lack of trust, with its trust state as part of the entry — see
         # ConfigSource.note — so there is one row for this, not two.
-        table.add_row("Config sources", describe_config_sources(resolved_cfg.sources))
+        table.add_row("Config sources", escape(describe_config_sources(resolved_cfg.sources)))
         for config_warning in resolved_cfg.resolution_warnings():
-            table.add_row("Config warning", f"[yellow]WARN[/yellow] {config_warning}")
+            table.add_row("Config warning", f"[yellow]WARN[/yellow] {escape(str(config_warning))}")
         table.add_row(
             "Effective adapter",
-            f"{effective.adapter} (source: {effective.sources.get('adapter')})",
+            f"{escape(str(effective.adapter))} (source: {escape(str(effective.sources.get('adapter')))})",
         )
         table.add_row(
             "Effective model",
-            f"{effective.model} (source: {effective.sources.get('model')})",
+            f"{escape(str(effective.model))} (source: {escape(str(effective.sources.get('model')))})",
         )
         for secret_path in (GLOBAL_CONFIG_PATH, GLOBAL_CONFIG_DIR / ".env"):
             warning = _insecure_mode_warning(secret_path)
             if warning:
-                table.add_row("Secrets file mode", f"[yellow]WARN[/yellow] {warning}")
+                table.add_row("Secrets file mode", f"[yellow]WARN[/yellow] {escape(str(warning))}")
         table.add_row("User .env", _describe_user_env(last_user_env_result()))
 
         # Backend detection
@@ -147,7 +152,7 @@ def register_doctor(app: typer.Typer) -> None:
 
         for backend in result.backends:
             status = f"OK ({backend.detail})" if backend.available else f"NOT FOUND ({backend.detail})"
-            table.add_row(backend.name, status)
+            table.add_row(escape(backend.name), escape(status))
 
         # Model check (if Ollama available, check if effective model is present)
         ollama = result.get("ollama")
@@ -155,14 +160,27 @@ def register_doctor(app: typer.Typer) -> None:
             if effective.model in ollama.models:
                 table.add_row("Model present", "YES")
             else:
-                table.add_row("Model present", f"NO (missing: {effective.model})")
+                table.add_row("Model present", f"NO (missing: {escape(str(effective.model))})")
 
         # Generate test
         if generate:
-            adapter = build_adapter(
-                adapter_name=effective.adapter or "", runtime=effective.runtime or {}
-            )
             try:
+                # The document chose the adapter and the model, which can be the
+                # address of a server: a library's gets no more than in a run.
+                if orchestration is not None and of_library:
+                    require_adapter(effective.adapter or "", resolved_cfg.enabled_adapters)
+                    enforce_consent(
+                        orch=orch_obj,
+                        orchestration_path=orchestration,
+                        gate_whole_document=True,
+                        runtime=resolved_cfg.runtime,
+                        store_path=trust_store_path(),
+                        allow_capabilities=None,
+                        prompt=None,
+                    )
+                adapter = build_adapter(
+                    adapter_name=effective.adapter or "", runtime=effective.runtime or {}
+                )
                 if not effective.model:
                     raise RuntimeError(
                         "No model resolved (set default_model or model in orchestration)."
@@ -172,9 +190,9 @@ def register_doctor(app: typer.Typer) -> None:
                     prompt="Say hello in 5 words.",
                     timeout_seconds=15,
                 )
-                table.add_row("Generate test", f"OK ({res.text})")
+                table.add_row("Generate test", f"OK ({escape(str(res.text))})")
             except Exception as e:
-                table.add_row("Generate test", f"FAIL ({e})")
+                table.add_row("Generate test", f"FAIL ({escape(str(e))})")
                 console.print(table)
                 raise typer.Exit(code=1) from e
 
@@ -200,16 +218,16 @@ def _describe_user_env(result: UserEnvResult | None) -> str:
         return "— (not loaded this run)"
     if not result.loaded:
         if result.warning:
-            return f"[yellow]WARN[/yellow] {result.warning}"
-        return f"— (no file at {result.path})"
-    parts = [f"loaded {result.path}"]
+            return f"[yellow]WARN[/yellow] {escape(str(result.warning))}"
+        return f"— (no file at {escape(str(result.path))})"
+    parts = [f"loaded {escape(str(result.path))}"]
     parts.append(f"supplied: {_render_names(result.supplied)}")
     if result.skipped:
         parts.append(f"already set in environment: {_render_names(result.skipped)}")
     if result.invalid:
         parts.append(f"invalid (skipped): {_render_names(result.invalid)}")
     if result.warning:
-        parts.append(f"[yellow]WARN[/yellow] {result.warning}")
+        parts.append(f"[yellow]WARN[/yellow] {escape(str(result.warning))}")
     return "; ".join(parts)
 
 
@@ -254,20 +272,20 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
             try:
                 adapter = build_adapter(adapter_name=name, runtime=runtime_cfg)
             except RuntimeError as exc:
-                table.add_row(name, "[yellow]deferred[/yellow]", str(exc))
+                table.add_row(escape(name), "[yellow]deferred[/yellow]", escape(str(exc)))
                 continue
             except ValueError as exc:
-                table.add_row(name, "[red]unknown[/red]", str(exc))
+                table.add_row(escape(name), "[red]unknown[/red]", escape(str(exc)))
                 any_failed = True
                 continue
             r = call_check(adapter)
             if r.ok:
-                table.add_row(name, "[green]ok[/green]", r.message or "—")
+                table.add_row(escape(name), "[green]ok[/green]", escape(r.message or "—"))
             else:
                 table.add_row(
-                    name,
+                    escape(name),
                     "[red]missing deps[/red]",
-                    f"{r.missing}" + (f" — {r.message}" if r.message else ""),
+                    f"{escape(str(r.missing))}" + (f" — {escape(str(r.message))}" if r.message else ""),
                 )
                 any_failed = True
         console.print(table)
@@ -285,17 +303,17 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
             try:
                 tool = build_plugin(plugin_name=name, runtime=runtime_cfg)
             except (RuntimeError, ValueError) as exc:
-                table.add_row(name, "[red]unknown[/red]", str(exc))
+                table.add_row(escape(name), "[red]unknown[/red]", escape(str(exc)))
                 any_failed = True
                 continue
             r = call_check(tool)
             if r.ok:
-                table.add_row(name, "[green]ok[/green]", r.message or "—")
+                table.add_row(escape(name), "[green]ok[/green]", escape(r.message or "—"))
             else:
                 table.add_row(
-                    name,
+                    escape(name),
                     "[red]missing deps[/red]",
-                    f"{r.missing}" + (f" — {r.message}" if r.message else ""),
+                    f"{escape(str(r.missing))}" + (f" — {escape(str(r.message))}" if r.message else ""),
                 )
                 any_failed = True
         console.print(table)
@@ -314,18 +332,20 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
         ):
             display = load_result.plugin_id
             if load_result.plugin is None:
-                table.add_row(display, "[red]load failed[/red]", str(load_result.error))
+                table.add_row(
+                    escape(display), "[red]load failed[/red]", escape(str(load_result.error))
+                )
                 any_failed = True
                 continue
             r = call_check(load_result.plugin)
             display = getattr(load_result.plugin, "name", display)
             if r.ok:
-                table.add_row(display, "[green]ok[/green]", r.message or "—")
+                table.add_row(escape(display), "[green]ok[/green]", escape(r.message or "—"))
             else:
                 table.add_row(
-                    display,
+                    escape(display),
                     "[red]missing deps[/red]",
-                    f"{r.missing}" + (f" — {r.message}" if r.message else ""),
+                    f"{escape(str(r.missing))}" + (f" — {escape(str(r.message))}" if r.message else ""),
                 )
                 any_failed = True
         console.print(table)
