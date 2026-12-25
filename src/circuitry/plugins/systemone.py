@@ -33,6 +33,7 @@ ToolResult shape:
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import http.client
 import ipaddress
@@ -50,7 +51,12 @@ from pathlib import Path
 from typing import Any
 
 from .. import http_conventions
-from ..core.prompt_files import _WITHIN_INPUT_PATH, path_is_inside
+from ..core.prompt_files import (
+    _WITHIN_INPUT_PATH,
+    TooManyLinks,
+    path_is_inside,
+    real_path,
+)
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool, http_error_excerpt
 
@@ -375,7 +381,7 @@ def static_param_errors(
             and limited
             and confine_to is not None
             and param_reference(params["within"]) is None
-            and not _is_inside(Path(params["within"]), Path(confine_to))
+            and not _is_inside(params["within"], confine_to)
         ):
             errors.append(f"params.within: {_OUTSIDE_PROJECT}")
     if has_file:
@@ -398,9 +404,17 @@ _OUTSIDE_PROJECT = (
 )
 
 
-def _is_inside(path: Path, root: Path) -> bool:
+def _is_inside(path: str, root: str) -> bool:
     """Whether *path* is *root* or under it once symlinks are resolved."""
-    return path_is_inside(path.resolve(strict=False), root.resolve(strict=False))
+    return path_is_inside(_followed(path), _followed(root))
+
+
+def _followed(path: str) -> Path:
+    """:func:`real_path`, or as far as that got: for comparing, not to open."""
+    try:
+        return real_path(path)
+    except TooManyLinks as exc:
+        return exc.so_far
 
 
 def within_param_errors(within: Any) -> list[str]:
@@ -556,24 +570,27 @@ def _read_state_file(
     if "\x00" in path_text:
         raise ValueError("systemone: params.state_file must not contain a null byte")
 
-    within = Path(within_text).resolve(strict=False)
     if limited:
         if confine_to is None:
             raise ValueError(
                 "systemone: this document has no project, so it cannot read a params.state_file"
             )
-        if not _is_inside(within, Path(confine_to)):
+        if not _is_inside(within_text, confine_to):
             raise ValueError(f"systemone: params.within {_OUTSIDE_PROJECT}")
 
     # Where it leads comes first: what is elsewhere gets one answer, whether it
     # is there or not, or a document could tell which files the user has.
-    resolved = Path(os.path.realpath(path_text))
-    if not path_is_inside(resolved, within):
+    if not _is_inside(path_text, within_text):
         raise ValueError(
             f"systemone: params.state_file {path_text!r} resolves outside params.within"
         )
     try:
+        # (One that wasn't followed to its end can still lead out.)
+        resolved = real_path(path_text)
         found = resolved.stat()
+    except TooManyLinks as exc:
+        why = os.strerror(errno.ELOOP)
+        raise ValueError(f"systemone: params.state_file {path_text!r} cannot be read: {why}") from exc
     except OSError as exc:
         raise ValueError(f"systemone: params.state_file {path_text!r} cannot be read: {exc.strerror}") from exc
     if not stat.S_ISREG(found.st_mode):

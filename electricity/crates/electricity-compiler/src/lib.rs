@@ -130,14 +130,6 @@
 //!   a `Result`-returning function); not pinned by a corpus case, since
 //!   the exact OS error text this produces is errno-message dependent
 //!   even in CPython itself.
-//! - [`prompt_files::resolve_non_strict`]'s own symlink-loop handling:
-//!   unlike CPython's `Path.resolve(strict=False)` (which detects a
-//!   cycle structurally and raises `RuntimeError` immediately), this
-//!   port caps any symlink chain -- looping or not -- at 40 hops and
-//!   then fails with an `other`-kind [`std::io::Error`] ("too many
-//!   levels of symbolic links"), an approximation of the OS's own
-//!   `ELOOP`, not a byte-for-byte port of CPython's own loop detection
-//!   or error text.
 //! - A prompt file that exists but cannot be read (permission denied,
 //!   say) reports the OS error text verbatim after "could not be
 //!   read: " -- `std::io::Error`'s own `Display`, which never matches

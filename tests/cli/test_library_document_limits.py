@@ -436,6 +436,23 @@ def test_what_a_library_calls_its_entries_tells_no_file(cache: Path, tmp_path: P
     assert not _run(mine, config=config).ok
 
 
+def test_links_in_a_circle_do_not_open_the_users_files(tmp_path: Path) -> None:
+    """In a library that is a clone, say, which can bring links along. Reading
+    it takes no capability, so nobody would be asked."""
+    private = tmp_path / "private.md"
+    private.write_text("MY PRIVATE TEXT", encoding="utf-8")
+    shelf = tmp_path / "shelf"
+    entry = _write(shelf / "entry.yml", {"type": "yield", "name": "y", "template": {"file": "circle/../link"}})
+    (shelf / "circle").symlink_to("circle")
+    (shelf / "link").symlink_to(private)
+    use = {"type": "use", "name": "u", "ref": "mine:entry", "on_error": "continue"}
+    result = _run(_write(tmp_path / "mine.yml", use), config=_shelf(shelf))
+    assert "MY PRIVATE TEXT" not in str(result.state)
+    error = result.state["prime"]["u"]["meta"]["error"]
+    assert "could not resolve 'file' 'circle/../link': too many levels of symbolic links" in error
+    assert not validate(entry)["ok"]
+
+
 @pytest.mark.parametrize("field", ["path", "orchestration", "ref"])
 def test_a_folder_that_is_closed_to_the_user_gets_the_same_answer(
     cache: Path, tmp_path: Path, field: str

@@ -31,12 +31,6 @@
 //!   arbitrary exception type propagate out of a `Result`-returning
 //!   function. Not pinned by a corpus case: the exact OS error text
 //!   this produces is errno-message dependent even in CPython itself.
-//! - [`resolve_non_strict`] caps a symlink chain at 40 hops (looping or
-//!   not), failing with "too many levels of symbolic links" past that —
-//!   an approximation of the OS's own `ELOOP`, not a byte-for-byte port
-//!   of CPython's own structural loop detection (which raises
-//!   `RuntimeError` as soon as it revisits a path, regardless of chain
-//!   length) or its error text.
 //! - [`resolve_prompt_file`]'s "could not be read" message reports the
 //!   OS error text verbatim after that prefix — `std::io::Error`'s own
 //!   `Display`, never a byte-for-byte match for Python's
@@ -676,19 +670,15 @@ fn universal_newlines(text: &str) -> String {
 ///
 /// *path* is made absolute against the current working directory first
 /// if it is not already (matching `Path.resolve`, which always returns
-/// an absolute path regardless of its input). Symlink chains are capped
-/// at 40 hops, erroring instead of looping forever on a cycle -- an
-/// approximation of the OS's own `ELOOP`, not a byte-for-byte port of
-/// CPython's error text for that case (see this module's "Known
-/// divergence").
+/// an absolute path regardless of its input).
 pub(crate) fn resolve_non_strict(path: &Path) -> io::Result<PathBuf> {
     real_path(path)?.map_err(|_| io::Error::other("too many levels of symbolic links"))
 }
 
-/// `os.path.realpath`: [`resolve_non_strict`], but with the path so far as its
-/// own error where links go in a circle, or on for more than those 40 hops.
-/// What that one leads to isn't known: only a path that is `Ok` may be opened
-/// because of where it is.
+/// `core/prompt_files.py::real_path`: [`resolve_non_strict`], but with the path
+/// so far as its own error where links go in a circle, or on for more than 40
+/// of them. What that one leads to isn't known: only a path that is `Ok` may be
+/// opened because of where it is.
 pub fn real_path(path: &Path) -> io::Result<Result<PathBuf, PathBuf>> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()

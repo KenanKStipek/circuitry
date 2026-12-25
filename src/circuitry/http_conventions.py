@@ -380,15 +380,18 @@ def hide_addresses(text: str, known: Iterable[str] = ()) -> str:
     a key, in its path. That goes for each ``scheme://...``, each IP, and what
     the text repeats of one of the first or of the *known* ones, as a server's
     answer does: its host (but for a plain word, such as ``localhost``), its
-    path, or a part of it that could be a key, cut off or not."""
+    path, or a part of it that could be a key, cut off or not, in either
+    spelling (``+`` or ``%2B``)."""
     addresses = [*addresses_in(text), *known]
     addresses += [urllib.parse.unquote(address) for address in addresses]
-    if "://" in text:
-        text = _EMBEDDED_URL_RE.sub(_hide_address, text)
-    repeats = {each for address in addresses for each in _repeats_of(address)}
-    for what, kind in sorted(repeats, key=lambda each: (-len(each[0]), each)):
-        text = _hide_part(text, what) if kind == "part" else _hide_whole(text, what, kind)
-    return re.sub(r"[\w:.]+", _hide_ip, text, flags=re.ASCII)
+    # All of it is looked for in the text as it is, and only then replaced:
+    # what is taken out first could be the beginning of something else.
+    shown, done = "", -1
+    for start, end in sorted(_repeated(text, addresses)):
+        if start > done:
+            shown += text[max(done, 0) : start] + _HIDDEN
+        done = max(done, end)
+    return shown + text[max(done, 0) :]
 
 
 _HIDDEN = "***REDACTED***"
@@ -403,9 +406,29 @@ _KEY_LENGTH = 8
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
-def _hide_address(found: re.Match[str]) -> str:
-    address = found.group(0)
-    return _HIDDEN + address[len(address.rstrip(".,:;")) :]
+def _repeated(text: str, addresses: Iterable[str]) -> Iterator[tuple[int, int]]:
+    """Where *text* has an address, or repeats one of *addresses*."""
+    if "://" in text:
+        for found in _EMBEDDED_URL_RE.finditer(text):
+            yield found.start(), found.start() + len(found.group(0).rstrip(".,:;"))
+    parts: dict[str, set[str]] = {}
+    for what, kind in {each for address in addresses for each in _repeats_of(address)}:
+        if kind == "part":
+            part = what.translate(_ASCII_LOWER)
+            parts.setdefault(part[:_KEY_LENGTH], set()).add(part)
+            continue
+        before, after = _AROUND[kind]
+        pattern = before + re.escape(what) + after
+        for found in re.finditer(pattern, text, flags=re.ASCII | re.IGNORECASE):
+            yield found.span()
+    lower = text.translate(_ASCII_LOWER)
+    for at in range(len(lower) if parts else 0):
+        for part in parts.get(lower[at : at + _KEY_LENGTH], ()):
+            # As much as there is of it: an answer that is quoted is cut somewhere.
+            yield at, at + len(os.path.commonprefix([part, lower[at : at + len(part)]]))
+    for found in re.finditer(r"[\w:.]+", text, flags=re.ASCII):
+        if length := _ip_length(found.group(0)):
+            yield found.start(), found.start() + length
 
 
 def _repeats_of(address: str) -> Iterator[tuple[str, str]]:
@@ -413,40 +436,25 @@ def _repeats_of(address: str) -> Iterator[tuple[str, str]]:
     netloc = re.split("[/?#]", after, maxsplit=1)[0]
     host = netloc.rpartition("@")[2]
     host = host[1:].partition("]")[0] if host.startswith("[") else host.partition(":")[0]
-    path = re.split("[?#]", after[len(netloc) :], maxsplit=1)[0].rstrip("/")
+    if host and not re.fullmatch("[A-Za-z]+", host):
+        yield host, "host"
+    if path := re.split("[?#]", after[len(netloc) :], maxsplit=1)[0].rstrip("/"):
+        yield path, "path"
+        yield urllib.parse.quote(path, safe="/"), "path"
     for part in re.split("[/?&=#@:.]", after):
         if len(part) >= _KEY_LENGTH and not re.fullmatch("[a-z]+", part):
             yield part, "part"
-    if host and not re.fullmatch("[A-Za-z]+", host):
-        yield host, "host"
-    if path:
-        yield path, "path"
+            yield urllib.parse.quote(part, safe=""), "part"
 
 
-def _hide_whole(text: str, what: str, kind: str) -> str:
-    before, after = _AROUND[kind]
-    return re.sub(before + re.escape(what) + after, _HIDDEN, text, flags=re.ASCII | re.IGNORECASE)
-
-
-def _hide_part(text: str, part: str) -> str:
-    """*text* without *part*, and without the beginning of one: an answer that
-    is quoted is cut somewhere."""
-    lower, part = text.translate(_ASCII_LOWER), part.translate(_ASCII_LOWER)
-    shown, done = "", 0
-    while (at := lower.find(part[:_KEY_LENGTH], done)) >= 0:
-        shown += text[done:at] + _HIDDEN
-        done = at + len(os.path.commonprefix([part, lower[at : at + len(part)]]))
-    return shown + text[done:]
-
-
-def _hide_ip(found: re.Match[str]) -> str:
-    word = found.group(0)
+def _ip_length(word: str) -> int:
+    """How much of *word* is an IP: all of it, or all but a port. 0 for none."""
     address = word.rstrip(".:")
-    for end in (len(address), address.rfind(":")):  # (Without a port, or with one.)
+    for end in (len(address), address.rfind(":")):
         with contextlib.suppress(ValueError):
             if end > 0 and ipaddress.ip_address(address[:end]):
-                return _HIDDEN + word[end:]
-    return word
+                return end
+    return 0
 
 
 def _host_port_text(netloc: str) -> str | None:

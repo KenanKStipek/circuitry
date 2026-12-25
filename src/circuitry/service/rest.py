@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from ..cli.config import CircuitryConfig, load_user_env, resolve_config
 from ..cli.runtime_shim import RunRequest, run
+from ..core.prompt_files import TooManyLinks, real_path
 from ..core.state_ns import migrate_legacy_state
 
 #: A caller-supplied `x-request-id`'s own accepted shape — generous enough
@@ -235,10 +236,7 @@ class RestTriggerService:
         """Resolve *raw* against ``orchestration_root`` when relative; absolute
         paths are resolved as given. Either way, confinement is checked
         separately via :meth:`_is_confined`."""
-        candidate = Path(raw)
-        if candidate.is_absolute():
-            return candidate.resolve()
-        return (self._orchestration_root / candidate).resolve()
+        return real_path(self._orchestration_root / raw)
 
     def _path_confined(self, raw: str) -> bool:
         """Like ``_is_confined(_resolve_under_root(raw))``, but a malformed
@@ -246,7 +244,7 @@ class RestTriggerService:
         rather than raising out of validation."""
         try:
             resolved = self._resolve_under_root(raw)
-        except (OSError, ValueError):
+        except (OSError, ValueError, TooManyLinks):
             return False
         return self._is_confined(resolved)
 

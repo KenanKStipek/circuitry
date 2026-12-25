@@ -32,7 +32,9 @@ document loads. See :class:`DispatchFileSource`.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -103,6 +105,56 @@ def _decode_prompt_text(data: bytes) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+class TooManyLinks(RuntimeError):
+    """:func:`real_path` didn't get to the end. What *so_far* leads to isn't
+    known, so nothing is opened because of where that is."""
+
+    def __init__(self, so_far: Path) -> None:
+        super().__init__("too many levels of symbolic links")
+        self.so_far = so_far
+
+
+#: As many links as one path may lead through: what the system itself follows.
+_MAX_LINKS = 40
+
+
+def real_path(path: str | os.PathLike[str]) -> Path:
+    """Where *path* leads, with every link in it followed, whether there is
+    anything or not. To check where a file is, and then to open that.
+
+    ``Path.resolve`` won't do for it. Where links go in a circle, Python before
+    3.13 returns what it hasn't followed: ``circle/../link`` comes out as
+    ``link``, which looks like a file in that folder and can lead anywhere.
+    """
+    if os.name == "nt":  # It has rules of its own, and not that problem.
+        return Path(path).resolve(strict=False)
+    names = deque(_names_in(path))
+    real = "/" if os.path.isabs(path) else os.path.realpath(os.getcwd())
+    links = 0
+    while names:
+        name = names.popleft()
+        if name == "..":
+            real = os.path.dirname(real)
+            continue
+        here = os.path.join(real, name)
+        try:
+            target = os.readlink(here)
+        except OSError:  # It is no link, or isn't there.
+            real = here
+            continue
+        links += 1
+        if links > _MAX_LINKS:
+            raise TooManyLinks(Path(here, *names))
+        if os.path.isabs(target):
+            real = "/"
+        names.extendleft(reversed(_names_in(target)))
+    return Path(real)
+
+
+def _names_in(path: str | os.PathLike[str]) -> list[str]:
+    return [name for name in os.fspath(path).split("/") if name not in ("", ".")]
+
+
 def path_is_inside(path: Path, root: Path) -> bool:
     """True when *path* is *root* itself or lies under it; both already resolved."""
     return path == root or path.is_relative_to(root)
@@ -160,13 +212,13 @@ def resolve_prompt_file_path(
 
     candidate = document_dir / raw
     try:
-        resolved = candidate.resolve(strict=False)
+        resolved = real_path(candidate)
     except (OSError, ValueError, RuntimeError) as exc:
         # ValueError: a NUL in the name. RuntimeError: a loop of symlinks.
         raise PromptFileError(f"{field}: could not resolve 'file' {path_str!r}: {exc}") from exc
     if confinement_root is None:
         return resolved
-    confinement_resolved = confinement_root.resolve(strict=False)
+    confinement_resolved = real_path(confinement_root)
 
     if not path_is_inside(resolved, confinement_resolved):
         raise PromptFileError(
@@ -384,8 +436,8 @@ def compile_dispatch_file(
     confine_to = None if trusted else str(confinement_root)
     if within is not None and confine_to is not None:
         try:
-            resolved_within = Path(within).resolve(strict=False)
-            resolved_root = Path(confine_to).resolve(strict=False)
+            resolved_within = real_path(within)
+            resolved_root = real_path(confine_to)
         except (OSError, RuntimeError) as exc:
             raise PromptFileError(f"{field}: could not resolve 'within' {within!r}: {exc}") from exc
         if not path_is_inside(resolved_within, resolved_root):
@@ -452,12 +504,12 @@ def read_dispatch_file(
             f"'within' {within_label} resolved to {within_raw!r}; expected an absolute directory path."
         )
     try:
-        within_dir = Path(within_raw).resolve(strict=False)
+        within_dir = real_path(within_raw)
     except (OSError, RuntimeError, ValueError) as exc:
         raise fail(f"could not resolve 'within' {within_raw!r}: {exc}") from exc
     if source.confine_to is not None:
         try:
-            project = Path(source.confine_to).resolve(strict=False)
+            project = real_path(source.confine_to)
         except (OSError, RuntimeError) as exc:
             raise fail(f"could not resolve the project directory: {exc}") from exc
         if not path_is_inside(within_dir, project):
@@ -467,10 +519,7 @@ def read_dispatch_file(
             )
 
     try:
-        candidate = Path(raw_path)
-        resolved = (candidate if candidate.is_absolute() else within_dir / candidate).resolve(
-            strict=False
-        )
+        resolved = real_path(within_dir / raw_path)
     except (OSError, RuntimeError, ValueError) as exc:
         raise fail(f"could not resolve file {raw_path!r}: {exc}") from exc
     if not path_is_inside(resolved, within_dir):

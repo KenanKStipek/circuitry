@@ -23,6 +23,15 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 SOURCES = REPO_ROOT / "docs"
 BUNDLED = REPO_ROOT / "src" / "circuitry" / "bundled" / "docs"
+PAGES = (
+    "orchestration-reference.md",
+    "plugins/agent.md",
+    "plugins/binary-tools.md",
+    "plugins/comfyui.md",
+    "plugins/ffmpeg.md",
+    "plugins/service.md",
+    "plugins/systemone.md",
+)
 
 
 def main() -> int:
@@ -35,9 +44,9 @@ def main() -> int:
     args = parser.parse_args()
 
     stale = []
-    for copy in sorted(BUNDLED.rglob("*.md")):
-        source = SOURCES / copy.relative_to(BUNDLED)
-        if source.read_bytes() == copy.read_bytes():
+    for page in PAGES:
+        source, copy = SOURCES / page, BUNDLED / page
+        if copy.exists() and source.read_bytes() == copy.read_bytes():
             continue
         if args.check:
             stale.append(copy)

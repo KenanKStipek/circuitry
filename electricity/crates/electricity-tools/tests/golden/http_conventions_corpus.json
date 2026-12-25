@@ -418,7 +418,7 @@
         "http://localhost",
         "ws://u:s3cret-pw@[fe80::5]/b"
       ],
-      "hidden": "K3YK3YK and ***REDACTED*** and ***REDACTED******REDACTED*** and ***REDACTED***ö"
+      "hidden": "K3YK3YK and ***REDACTED*** and ***REDACTED*** and ***REDACTED***ö"
     },
     {
       "text": "no aGVsbG8+S2V5WQ==, aGVsbG8%2BS2V5WQ%3D%3D, /größe/x or /gr%C3%B6%C3%9Fe/x",
@@ -428,6 +428,44 @@
         "http://h/%zz%+4%C3%"
       ],
       "hidden": "no ***REDACTED***==, ***REDACTED***, ***REDACTED*** or ***REDACTED***"
+    },
+    {
+      "text": "no /K3YK3YK3%2BREST, /k3yk3yk3%2brest/x, /gr%C3%B6%C3%9FeK3Y1 or /größeK3Y1",
+      "known": [
+        "http://h/K3YK3YK3+REST/v1",
+        "http://h/größeK3Y1"
+      ],
+      "hidden": "no /***REDACTED***, /***REDACTED***/x, ***REDACTED*** or ***REDACTED***"
+    },
+    {
+      "text": "no key sk-proj-MINE4242",
+      "known": [
+        "https://a.test/SECRET_4/v1",
+        "https://b.test/sk-proj-MINE4242/v1"
+      ],
+      "hidden": "no key ***REDACTED***"
+    },
+    {
+      "text": "unknown key acme-prod-K3Y42",
+      "known": [
+        "https://acme-prod-gateway.test/acme-prod-K3Y42/v1"
+      ],
+      "hidden": "unknown key ***REDACTED***"
+    },
+    {
+      "text": "no /K3YK3YK3+REST0123 here",
+      "known": [
+        "http://a.test/K3YK3YK3",
+        "http://b.test/K3YK3YK3+REST0123"
+      ],
+      "hidden": "no ***REDACTED*** here"
+    },
+    {
+      "text": "abcabcabcabcabcabcabc1",
+      "known": [
+        "http://a.test/abcabcabcabcabcabc1"
+      ],
+      "hidden": "***REDACTED***"
     },
     {
       "text": "ollama request failed url=http://ollama:9/x: no route to ollama or Ollama",

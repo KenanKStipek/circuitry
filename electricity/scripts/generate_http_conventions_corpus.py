@@ -239,6 +239,12 @@ def _hide_cases() -> list[dict[str, Any]]:
         ("not found: /K3YK3YK3", gateway),
         ("K3YK3YK and K3YK3YK3 and k3yk3yk3y1k3yk3yk3 and K3YK3YK3ö", gateway),
         ("no aGVsbG8+S2V5WQ==, aGVsbG8%2BS2V5WQ%3D%3D, /größe/x or /gr%C3%B6%C3%9Fe/x", ["http://h/aGVsbG8%2BS2V5WQ%3D%3D/v1", "http://h/gr%C3%B6%C3%9Fe/x", "http://h/%zz%+4%C3%"]),
+        ("no /K3YK3YK3%2BREST, /k3yk3yk3%2brest/x, /gr%C3%B6%C3%9FeK3Y1 or /größeK3Y1", ["http://h/K3YK3YK3+REST/v1", "http://h/größeK3Y1"]),
+        # Two that begin alike: the longer one doesn't take that from the other.
+        ("no key sk-proj-MINE4242", ["https://a.test/SECRET_4/v1", "https://b.test/sk-proj-MINE4242/v1"]),
+        ("unknown key acme-prod-K3Y42", ["https://acme-prod-gateway.test/acme-prod-K3Y42/v1"]),
+        ("no /K3YK3YK3+REST0123 here", ["http://a.test/K3YK3YK3", "http://b.test/K3YK3YK3+REST0123"]),
+        ("abcabcabcabcabcabcabc1", ["http://a.test/abcabcabcabcabcabc1"]),
         # A plain word isn't taken out of a sentence.
         ("ollama request failed url=http://ollama:9/x: no route to ollama or Ollama", ["postgres://u:p@db/app"]),
         ("the db on LOCALHOST and db1 at db.test", ["postgres://u:p@db/x", "http://localhost", "http://db1", "http://db.test"]),

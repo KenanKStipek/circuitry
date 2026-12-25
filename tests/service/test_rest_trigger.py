@@ -281,6 +281,25 @@ def test_rest_trigger_rejects_symlink_escape(tmp_path: Path) -> None:
     assert "orchestration root" in response.body["error"]
 
 
+def test_rest_trigger_rejects_an_escape_behind_links_in_a_circle(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside.yml"
+    _write_orchestration(outside)
+    (root / "link.yml").symlink_to(outside)
+    (root / "circle").symlink_to("circle")
+    svc = RestTriggerService(allow_unauthenticated=True, orchestration_root=root)
+    for name in ("circle/../link.yml", "circle", str(root / "circle" / ".." / "link.yml")):
+        response = svc.handle_http_request(
+            method="POST",
+            path="/v1/triggers/run",
+            headers={},
+            body=json.dumps({"orchestration_path": name}),
+        )
+        assert response.status_code == 400, name
+        assert "orchestration root" in response.body["error"]
+
+
 def test_rest_trigger_rejects_nul_byte_path_as_400_not_raise(tmp_path: Path) -> None:
     svc = RestTriggerService(allow_unauthenticated=True, orchestration_root=tmp_path)
 

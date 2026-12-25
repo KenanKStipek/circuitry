@@ -527,8 +527,8 @@ capability gate works out, statically,
 every capability the compiled document and its reachable `use` children need,
 and gates it: an interactive `cof run`/`cof run-library` lists them and asks
 y/N; anything else (MCP, REST, CI, no TTY) refuses outright, naming
-`cof trust <document>` (extended by #275 to accept a `.yml`/`.yaml` path, not
-just a project config) and the `--allow-capabilities shell,network,...`
+`cof trust <document>` (extended by #275 to accept a document, not just a
+project config) and the `--allow-capabilities shell,network,...`
 scripted/CI escape hatch (never persisted, nor repeated by `cof run --last` — it
 approves one run, not the document). A yes covers the document and all that it uses, as it was: its
 prompt files, every file it names by `use: path:`, every library entry it
@@ -691,9 +691,9 @@ credentials, another project's source, `/etc/passwd`.
 **Mitigation.** The path is a literal relative path (no `{{ }}` — a path
 built at render time can never reach this; it is read at compile time, from
 the document's own text) resolved against the directory of the document
-that names it, then — after symlinks are resolved, so a symlink inside the
-project pointing outside it is still caught — checked against *that
-document's project*: the directory of the nearest
+that names it, then — after symlinks are resolved (`prompt_files.real_path`),
+so a symlink inside the project pointing outside it is still caught, and one
+that goes in a circle is an error — checked against *that document's project*: the directory of the nearest
 `circuitry.config.json`/`config.json` at or above it, or its own directory
 when there is none. A library document (`use: ref:`, `cof run-library`)
 resolves the same way, against *its own* location rather than the parent

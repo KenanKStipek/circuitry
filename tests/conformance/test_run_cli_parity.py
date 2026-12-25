@@ -2677,6 +2677,66 @@ def repeats_the_path() -> Iterator[_RepeatsThePath]:
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_links_in_a_circle_do_not_lead_a_library_document_out(
+    tmp_path: Path, electricity_binary: Path, engine: str, repeats_the_path: _RepeatsThePath
+) -> None:
+    """`circle/../link` isn't `link`: a file that is read there can be any of
+    the user's."""
+    private = tmp_path / "private.md"
+    private.write_text("MY PRIVATE TEXT", encoding="utf-8")
+    folder = "home/.cache/circuitry/library/hub/abc"
+    theirs = tmp_path / folder
+    theirs.mkdir(parents=True)
+    (theirs / "circle").symlink_to("circle")
+    (theirs / "a").symlink_to("b")
+    (theirs / "b").symlink_to("a")
+    (theirs / "link").symlink_to(private)
+    (theirs / "nowhere").symlink_to(tmp_path / "nowhere.md")
+    url = f"http://127.0.0.1:{repeats_the_path.server_port}"
+    config = {
+        "default_adapter": "openai",
+        "default_model": "m",
+        "runtime": {
+            "adapters": {"openai": {"base_url": url}},
+            "plugins": {"systemone": {"base_url": url}},
+        },
+    }
+    question = {"q": {"type": "noul", "instructions": "x"}}
+    interface = {"inputs": {"at": {"type": "string"}}}
+    said = set()
+    for way in ("circle/../", "a/../", "b/x/../../"):
+        for name in ("link", "nowhere"):
+            at = str(theirs) + "/" + way + name
+            asks = [
+                {"type": "yield", "name": "k", "template": {"file": way + name}},
+                {
+                    "type": "prompt", "name": "k", "on_error": "continue",
+                    "template": {"file": {"from": "input.at"}, "within": str(theirs)},
+                },
+                {
+                    "type": "tool", "name": "k", "provider": "systemone", "on_error": "continue",
+                    "params": {
+                        "model": "m", "state_file": at, "within": str(theirs), "questions": question,
+                    },
+                },
+            ]  # fmt: skip
+            for step in asks:
+                result, _ = _run_from_the_library(
+                    tmp_path, engine, electricity_binary,
+                    json.dumps({"interface": interface, "effects": [step]}), folder=folder, config=config,
+                    args=("-e", f"at={at}", "--allow-capabilities", "network"),
+                )  # fmt: skip
+                state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+                error = str((state.get("prime") or {}).get("k", {}).get("meta", {}).get("error"))
+                told = result.stdout + error
+                assert "MY PRIVATE TEXT" not in told + json.dumps(state)
+                assert "too many levels of symbolic links" in told.lower(), (step, told)
+                said.add((step["type"], re.sub(r"[^' ]*/(link|nowhere)", "<at>", error)))
+    assert len(said) == 3, said
+    assert not any(b"MY PRIVATE TEXT" in body for body in repeats_the_path.got)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_a_long_chain_of_links_does_not_lead_a_state_file_out(
     tmp_path: Path, electricity_binary: Path, engine: str, repeats_the_path: _RepeatsThePath
 ) -> None:
@@ -2705,10 +2765,12 @@ def test_a_long_chain_of_links_does_not_lead_a_state_file_out(
         assert result.returncode == 0, result.stdout
         state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
         error = state["prime"]["k"]["meta"]["error"].replace(file, "<file>")
-        assert "resolves outside" in error or "Too many levels of symbolic links" in error
-        if file.startswith("l1/"):
+        if file.startswith("l20/"):
+            assert "resolves outside params.within" in error
+        else:
             said.add(error)
     assert len(said) == 1, said
+    assert "cannot be read: Too many levels of symbolic links" in said.pop()
     assert repeats_the_path.got == []
 
 

@@ -89,7 +89,7 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
     file_cache: dict[Path, bytes] = {}
     try:
         orch = load_orchestration_file(path, file_cache=file_cache)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, ImportError) as exc:  # (ImportError: no TOON here.)
         raise _fail(str(exc)) from exc
 
     cfg = resolve_config(explicit_path=config)
