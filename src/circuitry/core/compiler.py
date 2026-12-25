@@ -18,6 +18,15 @@ from ..secrets import (
 )
 from .cel_eval import validate_cel_syntax
 from .conditional import ConditionalDefinition, ConditionDef
+from .decision import (
+    DECISION_KEYS,
+    DECISION_PROVIDER,
+    DEFAULT_THRESHOLD,
+    QUESTION_ID,
+    ConditionMode,
+    DecisionDef,
+    condition_mode,
+)
 from .dynamic import DynamicDefinition
 from .expect import ExpectDef
 from .loop import LoopDefinition, LoopEachDef, LoopWhileDef
@@ -1113,6 +1122,81 @@ def _compile_effect(
     raise ValueError(f"Unsupported effect type at '{effect_path}': {effect_type!r}")
 
 
+#: The keys each mode of a condition has to itself.
+_CONDITION_KEYS: dict[ConditionMode, tuple[str, ...]] = {
+    "model": ("template",),
+    "cel": ("expr", "strict"),
+    "decision": DECISION_KEYS,
+}
+
+
+def _check_condition_keys(raw: dict[str, Any], *, mode: ConditionMode, where: str) -> None:
+    """Refuse a decision's keys under another mode, and theirs under it
+    (#1000). (``template`` beside ``mode: cel``, and ``expr`` beside
+    ``mode: model``, have always been let through and ignored.)"""
+    for owner, keys in _CONDITION_KEYS.items():
+        if owner == mode or "decision" not in (owner, mode):
+            continue
+        for key in keys:
+            if key in raw:
+                raise ValueError(f"{where}: '{key}' belongs to mode '{owner}', not '{mode}'.")
+
+
+def _compile_decision(
+    raw: dict[str, Any],
+    *,
+    where: str,
+    field: str,
+    effect_path: str,
+    loop_names: frozenset[str],
+) -> DecisionDef:
+    """A condition's ``mode: decision`` (#1000). *where* names the condition in
+    an error; *field* is its key, ``if`` or ``while``."""
+    from ..plugins.systemone import normalize_questions, question_errors
+
+    for key in ("model", "question"):
+        value = raw.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{where}: mode 'decision' requires a '{key}' field.")
+    if raw.get("state") is None:
+        raise ValueError(f"{where}: mode 'decision' requires a 'state' field.")
+    _check_templates(raw["question"], effect_path=effect_path, field=f"{field}.question")
+    _check_param_secrets(
+        {"state": raw["state"]}, label=where, provider=DECISION_PROVIDER, prefix=field
+    )
+    _check_param_leaves(
+        raw["state"],
+        owner=f"{where}:",
+        effect_path=effect_path,
+        field=f"{field}.state",
+        loop_names=loop_names,
+        allow_partials=False,
+    )
+    # YAML reads an unquoted `true:` as a boolean: the tool's own reading of
+    # `criteria` takes it for the text the request carries.
+    question = {"type": "noul", "instructions": raw["question"]}
+    if raw.get("criteria") is not None:
+        question["criteria"] = raw["criteria"]
+    question = normalize_questions({QUESTION_ID: question})[QUESTION_ID]
+    criteria = question.get("criteria")
+    if criteria is not None and (
+        question_errors({QUESTION_ID: question}, static=True)
+        or not all(isinstance(value, str) for value in criteria.values())
+    ):
+        raise ValueError(
+            f"{where}: 'criteria' says what a yes and a no mean: 'true' and 'false', each a string."
+        )
+    _check_templates(criteria, effect_path=effect_path, field=f"{field}.criteria")
+    threshold = raw.get("threshold")
+    return DecisionDef(
+        model=raw["model"].strip(),
+        question=raw["question"],
+        state=raw["state"],
+        criteria=criteria,
+        threshold=DEFAULT_THRESHOLD if threshold is None else float(threshold),
+    )
+
+
 def _compile_conditional(
     effect: dict[str, Any],
     *,
@@ -1139,8 +1223,18 @@ def _compile_conditional(
             "condition definition."
         )
 
-    mode_raw = str(if_def.get("mode") or "model").strip().lower()
-    mode: Literal["model", "cel"] = "cel" if mode_raw == "cel" else "model"
+    mode = condition_mode(if_def)
+    where = f"Conditional at '{effect_path}'"
+    _check_condition_keys(if_def, mode=mode, where=where)
+    decision: DecisionDef | None = None
+    if mode == "decision":
+        if "threshold" in effect:
+            raise ValueError(
+                f"{where}: with mode 'decision', 'threshold' goes inside 'if', next to 'mode'."
+            )
+        decision = _compile_decision(
+            if_def, where=where, field="if", effect_path=effect_path, loop_names=loop_names
+        )
 
     if mode == "model" and not if_def.get("template"):
         raise ValueError(
@@ -1166,6 +1260,7 @@ def _compile_conditional(
         template=if_def.get("template") if mode == "model" else None,
         expr=if_def.get("expr") if mode == "cel" else None,
         strict=bool(if_def.get("strict")) if mode == "cel" else False,
+        decision=decision,
     )
 
     # Parse 'then' branch (required)
@@ -1278,8 +1373,18 @@ def _compile_loop(
     if "while" in effect:
         while_config = effect.get("while")
         if isinstance(while_config, dict):
-            mode_raw = str(while_config.get("mode") or "model").strip().lower()
-            mode: Literal["model", "cel"] = "cel" if mode_raw == "cel" else "model"
+            mode = condition_mode(while_config)
+            where = f"Loop while at '{effect_path}'"
+            _check_condition_keys(while_config, mode=mode, where=where)
+            decision: DecisionDef | None = None
+            if mode == "decision":
+                decision = _compile_decision(
+                    while_config,
+                    where=where,
+                    field="while",
+                    effect_path=effect_path,
+                    loop_names=body_loop_names,
+                )
             if mode == "model" and not while_config.get("template"):
                 raise ValueError(
                     f"Loop while at '{effect_path}': mode 'model' requires a 'template' field."
@@ -1310,6 +1415,7 @@ def _compile_loop(
                 template=while_config.get("template") if mode == "model" else None,
                 expr=while_config.get("expr") if mode == "cel" else None,
                 strict=bool(while_config.get("strict")) if mode == "cel" else False,
+                decision=decision,
             )
 
     if "each" in effect:
@@ -1401,12 +1507,14 @@ def _compile_loop(
 def _check_param_leaves(
     value: Any,
     *,
-    name: str,
+    owner: str,
     effect_path: str,
     field: str,
     loop_names: frozenset[str],
+    allow_partials: bool = True,
 ) -> None:
-    """Walk a tool effect's ``params`` for malformed templates and bad ``{from:}`` roots.
+    """Walk a tool effect's ``params``, or a decision's ``state``, for malformed
+    templates and bad ``{from:}`` roots. *owner* begins an error about a leaf.
 
     A leaf matching ``{from: <path>}`` (optionally with ``default:`` and
     ``as:``) is a by-reference param (#234): its path is checked against the
@@ -1419,18 +1527,18 @@ def _check_param_leaves(
     if ref is not None:
         validate_reference_path(
             ref.path,
-            label=f"Tool effect '{name}' param '{field}'",
+            label=f"{owner} '{field}'",
             effect_path=effect_path,
             loop_names=loop_names,
         )
         validate_reference_as(
             ref.as_format,
-            label=f"Tool effect '{name}' param '{field}'",
+            label=f"{owner} '{field}'",
             effect_path=effect_path,
         )
         return
     if isinstance(value, str):
-        reason = template_syntax_error(value, allow_partials=True)
+        reason = template_syntax_error(value, allow_partials=allow_partials)
         if reason is not None:
             raise ValueError(
                 f"{effect_path}.{field}: malformed Mustache template: {reason}"
@@ -1439,19 +1547,21 @@ def _check_param_leaves(
         for key, item in value.items():
             _check_param_leaves(
                 item,
-                name=name,
+                owner=owner,
                 effect_path=effect_path,
                 field=f"{field}.{key}",
                 loop_names=loop_names,
+                allow_partials=allow_partials,
             )
     elif isinstance(value, list):
         for index, item in enumerate(value):
             _check_param_leaves(
                 item,
-                name=name,
+                owner=owner,
                 effect_path=effect_path,
                 field=f"{field}[{index}]",
                 loop_names=loop_names,
+                allow_partials=allow_partials,
             )
 
 
@@ -1569,7 +1679,7 @@ def _check_runtime_env_secrets(runtime: Any) -> None:
 
 
 def _check_param_secrets(
-    params: dict[str, Any], *, name: str, provider: str, effect_path: str
+    params: dict[str, Any], *, label: str, provider: str, prefix: str = "params"
 ) -> None:
     """``{secret: ...}`` in a tool effect's params (#598): only as a value of
     an ``http`` effect's ``params.headers``, well-formed, and only in a
@@ -1582,7 +1692,6 @@ def _check_param_secrets(
     allowed = (
         {id(value) for value in headers.values()} if isinstance(headers, dict) else set()
     )
-    label = f"Tool effect '{name}' at '{effect_path}'"
 
     def walk(value: Any, field: str) -> None:
         if id(value) in allowed and has_secret_key(value):
@@ -1605,7 +1714,7 @@ def _check_param_secrets(
             for index, item in enumerate(value):
                 walk(item, f"{field}[{index}]")
 
-    walk(params, "params")
+    walk(params, prefix)
 
 
 def collect_named_secrets(node: EffectDef) -> set[str]:
@@ -1703,7 +1812,9 @@ def _compile_tool(
                 f"Tool effect '{name}' (agent) at '{effect_path}': " + "; ".join(problems)
             )
     _check_param_secrets(
-        params, name=str(name), provider=provider.strip().lower(), effect_path=effect_path
+        params,
+        label=f"Tool effect '{name}' at '{effect_path}'",
+        provider=provider.strip().lower(),
     )
     if provider.strip().lower() == "cel":
         _check_cel_params(
@@ -1715,7 +1826,11 @@ def _compile_tool(
         )
     else:
         _check_param_leaves(
-            params, name=str(name), effect_path=effect_path, field="params", loop_names=loop_names
+            params,
+            owner=f"Tool effect '{name}' param",
+            effect_path=effect_path,
+            field="params",
+            loop_names=loop_names,
         )
     for sensitive_key in _SECURITY_SENSITIVE_PARAM_KEYS & params.keys():
         _check_security_sensitive_param_leaf(

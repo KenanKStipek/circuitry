@@ -11,6 +11,13 @@ from ..adapters import Adapter
 from ..output import console as _console
 from .answers import parse_boolean_answer
 from .cancellation import copy_signal_outranked_tag
+from .decision import (
+    Decision,
+    DecisionDef,
+    ask_decision,
+    decision_meta,
+    probability_inputs,
+)
 from .disabled import is_enabled
 from .effect_identity import model_call
 from .label import render_effect_label
@@ -45,9 +52,10 @@ EffectDef = Union[
 class ConditionDef:
     """Defines how a condition is evaluated."""
 
-    mode: Literal["model", "cel"] = "model"
+    mode: Literal["model", "cel", "decision"] = "model"
     template: str | None = None  # for mode: model
     expr: str | None = None  # for mode: cel
+    decision: DecisionDef | None = None  # for mode: decision
     #: mode: cel — raise instead of reading an unset ``state.`` path as
     #: false. For conditions where a missing field must not silently pick
     #: a branch (an order-exit rule, a safety gate).
@@ -73,7 +81,7 @@ class ConditionalDefinition:
     else_effects: Sequence[EffectDef] = ()
 
     # Evaluation behavior
-    threshold: float = 0.5  # for model-based decisions
+    threshold: float = 0.5  # deprecated: recorded, never consulted
     on_error: Literal["fail", "continue", "skip"] = "fail"
 
     # False = skip execution (condition + both branches) and write a disabled
@@ -148,6 +156,8 @@ class ConditionalRuntime:
         self._model_tokens_received: int | None = None
         self._model_tokens_cached_in: int | None = None
         self._model_tokens_cache_write: int | None = None
+        # The last `mode: decision` answer, None when it had none.
+        self._decision: Decision | None = None
 
     def execute(self, *, store: Store, ctx: dict[str, Any]) -> None:
         # Named decision: create a node for this conditional
@@ -174,7 +184,8 @@ class ConditionalRuntime:
             meta["completed_at"] = None
             meta["error"] = None
             meta["mode"] = self.defn.condition.mode
-            meta["threshold"] = self.defn.threshold
+            decision = self.defn.condition.decision
+            meta["threshold"] = decision.threshold if decision else self.defn.threshold
             meta["labels"] = dict(self.defn.labels) if self.defn.labels else None
             label, label_warning = render_effect_label(self.defn.label, ctx)
             if label_warning:
@@ -247,16 +258,7 @@ class ConditionalRuntime:
             if meta:
                 meta["error"] = str(e)
                 meta["completed_at"] = _now_iso()
-                if self.defn.condition.mode == "model":
-                    meta["answer"] = self._model_answer
-                    meta["adapter"] = getattr(self.adapter, "name", "unknown")
-                    meta["model"] = self.model
-                    meta["tokens_sent"] = self._model_tokens_sent
-                    meta["tokens_received"] = self._model_tokens_received
-                    if self._model_tokens_cached_in is not None:
-                        meta["tokens_cached_in"] = self._model_tokens_cached_in
-                    if self._model_tokens_cache_write is not None:
-                        meta["tokens_cache_write"] = self._model_tokens_cache_write
+                self._record_answer(meta)
             if self.defn.on_error == "fail":
                 child_store.fire_decision(
                     None,
@@ -310,16 +312,7 @@ class ConditionalRuntime:
         if meta:
             meta["condition_result"] = result
             meta["branch"] = branch
-            if self.defn.condition.mode == "model":
-                meta["answer"] = self._model_answer
-                meta["adapter"] = getattr(self.adapter, "name", "unknown")
-                meta["model"] = self.model
-                meta["tokens_sent"] = self._model_tokens_sent
-                meta["tokens_received"] = self._model_tokens_received
-                if self._model_tokens_cached_in is not None:
-                    meta["tokens_cached_in"] = self._model_tokens_cached_in
-                if self._model_tokens_cache_write is not None:
-                    meta["tokens_cache_write"] = self._model_tokens_cache_write
+            self._record_answer(meta)
 
         # Written right after the evaluation above and before the chosen
         # branch's effects run -- the exception branches above (fail,
@@ -653,17 +646,40 @@ class ConditionalRuntime:
         """Evaluate the condition and return a boolean result."""
         if self.defn.condition.mode == "cel":
             return self._evaluate_cel(ctx=ctx)
+        if self.defn.condition.decision is not None:
+            return self._evaluate_decision(self.defn.condition.decision, ctx=ctx)
         return self._evaluate_model(store=store, ctx=ctx)
+
+    def _record_answer(self, meta: dict[str, Any]) -> None:
+        """What the model that judged the condition answered, and what that
+        used; nothing for a CEL condition."""
+        if self.defn.condition.mode == "cel":
+            return
+        if self.defn.condition.decision is not None:
+            meta.update(decision_meta(self.defn.condition.decision, self._decision))
+        else:
+            meta["answer"] = self._model_answer
+            meta["adapter"] = getattr(self.adapter, "name", "unknown")
+            meta["model"] = self.model
+        meta["tokens_sent"] = self._model_tokens_sent
+        meta["tokens_received"] = self._model_tokens_received
+        if self._model_tokens_cached_in is not None:
+            meta["tokens_cached_in"] = self._model_tokens_cached_in
+        if self._model_tokens_cache_write is not None:
+            meta["tokens_cache_write"] = self._model_tokens_cache_write
 
     def _decision_inputs(self, *, ctx: dict[str, Any]) -> dict[str, Any]:
         """The ``decision`` line's own inputs (#628): ``answer`` for a
-        model-mode condition, or ``values``/``unset`` for a CEL one,
-        computed from the same *ctx* :meth:`_evaluate_condition` read.
+        model-mode condition, ``probability``/``threshold`` for a decision
+        model's (#1000), or ``values``/``unset`` for a CEL one, computed from
+        the same *ctx* :meth:`_evaluate_condition` read.
 
         Never raises -- an expression that cannot even parse already
         surfaced that as this evaluation's own failure; this bookkeeping
         must not mask it with one of its own.
         """
+        if self.defn.condition.decision is not None:
+            return probability_inputs(self.defn.condition.decision, self._decision)
         if self.defn.condition.mode == "model":
             return {"answer": self._model_answer}
         from .cel_eval import CelError, decision_inputs
@@ -723,6 +739,25 @@ Answer (yes/no):"""
         # Parse response as a lenient yes/no; raises on an answer that
         # doesn't unambiguously read as one (see core.answers).
         return parse_boolean_answer(res.text or "")
+
+    def _evaluate_decision(self, defn: DecisionDef, *, ctx: dict[str, Any]) -> bool:
+        """Cybernetic evaluation by a decision model (#1000)."""
+        self._decision = None
+        self._model_tokens_sent = None
+        self._model_tokens_received = None
+        if self.dry_run:
+            return True  # Default to then branch in dry run
+        self._decision = ask_decision(
+            defn,
+            field="if",
+            effect_label=self.defn.name or "<unnamed>",
+            ctx=ctx,
+            runtime_config=self.runtime_config,
+            timeout_seconds=self.timeout_seconds,
+        )
+        self._model_tokens_sent = self._decision.tokens_sent
+        self._model_tokens_received = self._decision.tokens_received
+        return self._decision.probability >= defn.threshold
 
     def _evaluate_cel(self, *, ctx: dict[str, Any]) -> bool:
         """Deterministic evaluation: evaluate CEL expression against state.

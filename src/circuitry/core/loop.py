@@ -23,6 +23,13 @@ from .cancellation import (
     submit_with_context,
     wait_for_cancelled_branches,
 )
+from .decision import (
+    Decision,
+    DecisionDef,
+    ask_decision,
+    decision_meta,
+    probability_inputs,
+)
 from .disabled import is_disabled_node, is_enabled
 from .effect_identity import model_call, nested_container
 from .label import render_effect_label
@@ -114,9 +121,10 @@ EffectDef = Union[
 class LoopWhileDef:
     """Defines continuation condition for while loops."""
 
-    mode: Literal["model", "cel"] = "model"
+    mode: Literal["model", "cel", "decision"] = "model"
     template: str | None = None  # for mode: model
     expr: str | None = None  # for mode: cel
+    decision: DecisionDef | None = None  # for mode: decision
     #: mode: cel — raise instead of reading an unset ``state.`` path as
     #: false, so a missing field cannot quietly end (or extend) the loop.
     strict: bool = False
@@ -286,6 +294,8 @@ class LoopRuntime:
         self._model_tokens_received_total: int | None = None
         self._model_tokens_cached_in_total: int | None = None
         self._model_tokens_cache_write_total: int | None = None
+        # The last `mode: decision` answer, None when it had none.
+        self._decision: Decision | None = None
 
     def execute(self, *, store: Store, ctx: dict[str, Any]) -> None:
         # Reset at the top of every execute() call, not just __init__: this
@@ -1043,30 +1053,8 @@ class LoopRuntime:
                                     store=child_store,
                                     ctx=eval_ctx,
                                 )
-                                if meta and self.defn.while_def.mode == "model":
-                                    meta["answer"] = self._model_answer
-                                    meta["adapter"] = getattr(self.adapter, "name", "unknown")
-                                    meta["model"] = self.model
-                                    meta["tokens_sent"] = self._model_tokens_sent
-                                    meta["tokens_received"] = self._model_tokens_received
-                                    if self._model_tokens_cached_in is not None:
-                                        meta["tokens_cached_in"] = self._model_tokens_cached_in
-                                    else:
-                                        meta.pop("tokens_cached_in", None)
-                                    if self._model_tokens_cache_write is not None:
-                                        meta["tokens_cache_write"] = self._model_tokens_cache_write
-                                    else:
-                                        meta.pop("tokens_cache_write", None)
-                                    meta["tokens_sent_total"] = self._model_tokens_sent_total
-                                    meta["tokens_received_total"] = self._model_tokens_received_total
-                                    if self._model_tokens_cached_in_total is not None:
-                                        meta["tokens_cached_in_total"] = (
-                                            self._model_tokens_cached_in_total
-                                        )
-                                    if self._model_tokens_cache_write_total is not None:
-                                        meta["tokens_cache_write_total"] = (
-                                            self._model_tokens_cache_write_total
-                                        )
+                                if meta:
+                                    self._record_answer(meta)
 
                                 # Written right after the evaluation above and before the
                                 # chosen outcome's pass or break (#628) -- the exception
@@ -1084,30 +1072,8 @@ class LoopRuntime:
                                     ),
                                 )
                             except Exception as exc:
-                                if meta and self.defn.while_def.mode == "model":
-                                    meta["answer"] = self._model_answer
-                                    meta["adapter"] = getattr(self.adapter, "name", "unknown")
-                                    meta["model"] = self.model
-                                    meta["tokens_sent"] = self._model_tokens_sent
-                                    meta["tokens_received"] = self._model_tokens_received
-                                    if self._model_tokens_cached_in is not None:
-                                        meta["tokens_cached_in"] = self._model_tokens_cached_in
-                                    else:
-                                        meta.pop("tokens_cached_in", None)
-                                    if self._model_tokens_cache_write is not None:
-                                        meta["tokens_cache_write"] = self._model_tokens_cache_write
-                                    else:
-                                        meta.pop("tokens_cache_write", None)
-                                    meta["tokens_sent_total"] = self._model_tokens_sent_total
-                                    meta["tokens_received_total"] = self._model_tokens_received_total
-                                    if self._model_tokens_cached_in_total is not None:
-                                        meta["tokens_cached_in_total"] = (
-                                            self._model_tokens_cached_in_total
-                                        )
-                                    if self._model_tokens_cache_write_total is not None:
-                                        meta["tokens_cache_write_total"] = (
-                                            self._model_tokens_cache_write_total
-                                        )
+                                if meta:
+                                    self._record_answer(meta)
                                 if self.defn.on_error == "fail":
                                     termination_reason = "error"
                                     child_store.fire_decision(
@@ -1430,6 +1396,38 @@ class LoopRuntime:
         logger.warning("Loop collection %s; running zero iterations", error)
         return [], error
 
+    def _record_answer(self, meta: dict[str, Any]) -> None:
+        """What the model that judged this check answered, and what that and
+        all the checks before it used; nothing for a CEL condition."""
+        if self.defn.while_def is None or self.defn.while_def.mode == "cel":
+            return
+        if self.defn.while_def.decision is not None:
+            meta.update(decision_meta(self.defn.while_def.decision, self._decision))
+        else:
+            meta["answer"] = self._model_answer
+            meta["adapter"] = getattr(self.adapter, "name", "unknown")
+            meta["model"] = self.model
+        meta["tokens_sent"] = self._model_tokens_sent
+        meta["tokens_received"] = self._model_tokens_received
+        if self._model_tokens_cached_in is not None:
+            meta["tokens_cached_in"] = self._model_tokens_cached_in
+        else:
+            meta.pop("tokens_cached_in", None)
+        if self._model_tokens_cache_write is not None:
+            meta["tokens_cache_write"] = self._model_tokens_cache_write
+        else:
+            meta.pop("tokens_cache_write", None)
+        meta["tokens_sent_total"] = self._model_tokens_sent_total
+        meta["tokens_received_total"] = self._model_tokens_received_total
+        if self._model_tokens_cached_in_total is not None:
+            meta["tokens_cached_in_total"] = (
+                self._model_tokens_cached_in_total
+            )
+        if self._model_tokens_cache_write_total is not None:
+            meta["tokens_cache_write_total"] = (
+                self._model_tokens_cache_write_total
+            )
+
     def _evaluate_condition(self, *, store: Store, ctx: dict[str, Any]) -> bool:
         """Evaluate the while condition and return a boolean result."""
         if not self.defn.while_def:
@@ -1437,17 +1435,22 @@ class LoopRuntime:
 
         if self.defn.while_def.mode == "cel":
             return self._evaluate_cel(ctx=ctx)
+        if self.defn.while_def.decision is not None:
+            return self._evaluate_decision(self.defn.while_def.decision, ctx=ctx)
         return self._evaluate_model(store=store, ctx=ctx)
 
     def _decision_inputs(self, *, ctx: dict[str, Any]) -> dict[str, Any]:
         """The ``decision`` line's own inputs (#628): ``answer`` for a
-        model-mode condition, or ``values``/``unset`` for a CEL one,
-        computed from the same *ctx* :meth:`_evaluate_condition` read.
+        model-mode condition, ``probability``/``threshold`` for a decision
+        model's (#1000), or ``values``/``unset`` for a CEL one, computed from
+        the same *ctx* :meth:`_evaluate_condition` read.
 
         Never raises -- an expression that cannot even parse already
         surfaced that as this evaluation's own failure; this bookkeeping
         must not mask it with one of its own.
         """
+        if self.defn.while_def and self.defn.while_def.decision is not None:
+            return probability_inputs(self.defn.while_def.decision, self._decision)
         if not self.defn.while_def or self.defn.while_def.mode == "model":
             return {"answer": self._model_answer}
         from .cel_eval import CelError, decision_inputs
@@ -1530,6 +1533,31 @@ Answer (yes/no):"""
         # Parse response as a lenient yes/no; raises on an answer that
         # doesn't unambiguously read as one (see core.answers).
         return parse_boolean_answer(res.text or "")
+
+    def _evaluate_decision(self, defn: DecisionDef, *, ctx: dict[str, Any]) -> bool:
+        """Cybernetic evaluation by a decision model (#1000)."""
+        self._decision = None
+        self._model_tokens_sent = None
+        self._model_tokens_received = None
+        if self.dry_run:
+            return False  # Stop loop in dry run after first iteration
+        self._decision = ask_decision(
+            defn,
+            field="while",
+            effect_label=self.defn.name or "<unnamed>",
+            ctx=ctx,
+            runtime_config=self.runtime_config,
+            timeout_seconds=self.timeout_seconds,
+        )
+        sent, received = self._decision.tokens_sent, self._decision.tokens_received
+        self._model_tokens_sent, self._model_tokens_received = sent, received
+        if sent is not None:
+            self._model_tokens_sent_total = (self._model_tokens_sent_total or 0) + sent
+        if received is not None:
+            self._model_tokens_received_total = (
+                self._model_tokens_received_total or 0
+            ) + received
+        return self._decision.probability >= defn.threshold
 
     def _evaluate_cel(self, *, ctx: dict[str, Any]) -> bool:
         """Deterministic evaluation: evaluate CEL expression against state."""

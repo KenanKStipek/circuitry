@@ -418,8 +418,9 @@ def _iter_template_strings(effect: dict[str, Any]) -> list[tuple[str, str]]:
             found.extend(_nested_strings(value, prefix=field))
     for field in ("while", "if"):
         value = effect.get(field)
-        if isinstance(value, dict) and isinstance(value.get("template"), str):
-            found.append((f"{field}.template", value["template"]))
+        if isinstance(value, dict):
+            for key in ("template", "question", "state", "criteria"):
+                found.extend(_nested_strings(value.get(key), prefix=f"{field}.{key}"))
     return found
 
 
