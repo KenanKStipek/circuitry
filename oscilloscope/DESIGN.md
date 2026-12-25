@@ -497,6 +497,10 @@ Polling, every 100 ms, is preferred over `notify`. The live file is replaced by 
 19:56:27 ■ run ok  5.7s · 12 effects · ↑3 ↓1
 ```
 
+Control characters are left out of a line, here and in `--glance`
+(`format::without_controls`, electricity's own): a document or a model
+writes some of it, and a terminal acts on them.
+
 ### 6.3 TUI
 
 `ratatui` (`=0.30.0`, default features off, `crossterm` + `underline-color`

@@ -275,6 +275,7 @@ def capabilities_cases() -> list[dict[str, Any]]:
             {"model": "./{{input.m}}"},
             {"model": ""},
             {"model": 3},
+            *({"model": name} for name in ("a/b/c", "a/../../b", "a/", "~/m", "a b", "org/.m", "é", "_a-b.c/D_1")),
         ],
         "rerank": [{"model": "../m"}, {"model": None}],
         "json": [{"from_path": True}],

@@ -24,7 +24,8 @@
 use electricity_tools::http::http_url::urlsplit;
 use electricity_tools::http_client::resolve_proxy_checked_with_port;
 use electricity_tools::http_conventions::{
-    check_scheme, redact_proxy_value, redact_request_url, scrub_embedded_urls, strict_port,
+    check_scheme, hide_addresses, redact_proxy_value, redact_request_url, scrub_embedded_urls,
+    strict_port,
 };
 
 fn load_corpus() -> serde_json::Value {
@@ -81,6 +82,8 @@ fn scrub_cases_match_cof() {
         let text = case["text"].as_str().unwrap();
         let expected = case["scrubbed"].as_str().unwrap();
         assert_eq!(scrub_embedded_urls(text), expected, "case: {case:?}");
+        let expected = case["hidden"].as_str().unwrap();
+        assert_eq!(hide_addresses(text), expected, "case: {case:?}");
     }
 }
 

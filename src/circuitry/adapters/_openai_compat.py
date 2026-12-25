@@ -311,6 +311,8 @@ def chat_completion(
             f"Export {cfg.api_key_env}=... in the environment."
         )
 
+    if model in (".", "..") and "{model}" in cfg.chat_completions_path:
+        raise ValueError(f"{model!r} is no name of a model: it would lead to another address.")
     # ``str.format(model=...)`` substitutes the placeholder when present
     # (Azure deployments) and is a no-op otherwise. Quoted, so that a name
     # with a ``../`` or a ``?`` in it can't lead to another address there.

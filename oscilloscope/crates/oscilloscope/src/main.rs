@@ -49,6 +49,7 @@ use oscilloscope_core::diff::Differ;
 use oscilloscope_core::engine::{
     CofEngine, ElectricityEngine, Engine, EngineCaps, EngineError, RunSpec,
 };
+use oscilloscope_core::format::without_controls;
 use oscilloscope_core::model::{ProcessState, RunModel, RunStatus, run_status};
 use oscilloscope_core::observe::{
     EventsTailer, LiveStatePoller, POLL_INTERVAL, TRANSCRIPT_TAIL_BYTES, now_rfc3339, parse_event,
@@ -268,10 +269,8 @@ fn print_discovered_runs() -> ExitCode {
         .collect();
     let names = oscilloscope_core::names::disambiguated_names(&labelled_ids);
     for (run, name) in runs.iter().zip(names.iter()) {
-        println!(
-            "{}",
-            oscilloscope_core::discovery::format_plain_line(run, name.as_deref())
-        );
+        let line = oscilloscope_core::discovery::format_plain_line(run, name.as_deref());
+        println!("{}", without_controls(&line));
     }
     ExitCode::from(0)
 }
@@ -339,9 +338,22 @@ impl Clock {
     }
 }
 
+/// One line of the plain stream. A document or a model may have written
+/// what is in it, so of that only what shows.
 fn print_line(out: &mut impl Write, clock: &mut Clock, ts: Option<&str>, text: &str) {
     let dt = clock.clock_time_for(ts);
-    let _ = writeln!(out, "{} {text}", Clock::format(dt));
+    let _ = writeln!(out, "{} {}", Clock::format(dt), without_controls(text));
+}
+
+/// A line that the engine wrote on its own stderr, without its colours.
+fn print_engine_line(out: &mut impl Write, clock: &mut Clock, line: &str) {
+    let line = oscilloscope_core::engine::strip_ansi_escapes(line);
+    print_line(out, clock, None, &format!("engine: {line}"));
+}
+
+/// [`print_line`] for a notice on stderr, which can quote a document.
+fn print_notice(notice: &str) {
+    eprintln!("osi: {}", without_controls(notice));
 }
 
 /// Prints the `exit <code>` line every path through `do_run` ends
@@ -741,7 +753,7 @@ impl WatchPlan {
     fn settle_plain(&mut self, state: Option<&serde_json::Value>) {
         if self.settle(state) {
             if let Some(notice) = &self.notice {
-                eprintln!("osi: {notice}");
+                print_notice(notice);
             }
         }
     }
@@ -820,7 +832,7 @@ fn supervise_plain(
         }
 
         for line in stderr_rx.try_iter() {
-            print_line(out, clock, None, &format!("engine: {line}"));
+            print_engine_line(out, clock, &line);
         }
         drain_observations(out, clock, live_poller, events_tailer, differ, model, plan);
         registry.ensure_written(model, orchestration);
@@ -900,7 +912,7 @@ fn write_glance_line(
         icon_frame,
         None,
     );
-    let text = oscilloscope_core::screens::header_line_text(&segments);
+    let text = without_controls(&oscilloscope_core::screens::header_line_text(&segments));
     if is_tty {
         // Rewritten in place: `\r` returns to the start of the line,
         // then `\x1b[K` clears to its end so a shorter new line
@@ -1085,7 +1097,7 @@ fn run_glance(
 fn flush_history_notices(history: &history_io::HistoryHandle) {
     print_warnings(history.finish_writing());
     for notice in history.take_notices() {
-        let _ = writeln!(std::io::stderr(), "{notice}");
+        let _ = writeln!(std::io::stderr(), "{}", without_controls(&notice));
     }
 }
 
@@ -1093,7 +1105,7 @@ fn flush_history_notices(history: &history_io::HistoryHandle) {
 /// (issue #940), on stderr: only for a caller with no TUI on screen.
 fn print_warnings(warnings: impl IntoIterator<Item = String>) {
     for warning in warnings {
-        let _ = writeln!(std::io::stderr(), "{warning}");
+        let _ = writeln!(std::io::stderr(), "{}", without_controls(&warning));
     }
 }
 
@@ -1539,7 +1551,7 @@ fn do_run(args: RunArgs) -> ExitCode {
     let tui_mode = !args.glance && !effective_log_mode(args.log);
     if !tui_mode {
         if let Some(notice) = &plan_notice {
-            eprintln!("osi: {notice}");
+            print_notice(notice);
         }
     }
 
@@ -1754,7 +1766,7 @@ fn finish_run(
     // was genuinely aborted (a second signal, SIGKILL, a crash) with
     // no final write.
     for line in stderr_rx.try_iter() {
-        print_line(out, clock, None, &format!("engine: {line}"));
+        print_engine_line(out, clock, &line);
     }
     let (lines, final_state, _) = drain_until_ended(
         &spec.out_path(),
@@ -2827,7 +2839,7 @@ fn run_tui(
             // doing nothing at all until the engine ended on its own.
             eprintln!("osi: couldn't start the TUI ({err}); falling back to the plain stream");
             if let Some(notice) = &plan_notice {
-                eprintln!("osi: {notice}");
+                print_notice(notice);
             }
             let stdout = std::io::stdout();
             let mut out = stdout.lock();
@@ -4562,7 +4574,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
     // same as `osi <doc>`.
     if args.glance {
         if let Some(notice) = &watch_plan.notice {
-            eprintln!("osi: {notice}");
+            print_notice(notice);
         }
         return watch_glance(
             run_dir,
@@ -4614,7 +4626,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
     let mut signals = SignalWatcher::new().ok();
     let mut watch_plan = watch_plan;
     if let Some(notice) = &watch_plan.notice {
-        eprintln!("osi: {notice}");
+        print_notice(notice);
     }
 
     // `osi watch` owns no `Child` for a run it didn't start,
@@ -4803,7 +4815,7 @@ fn run_tui_watch(
             // the run aborted at once with no watching at all.
             eprintln!("osi: couldn't start the TUI ({err}); falling back to the plain stream");
             if let Some(notice) = &watch_plan.notice {
-                eprintln!("osi: {notice}");
+                print_notice(notice);
             }
             let stdout = std::io::stdout();
             let mut out = stdout.lock();
@@ -9738,6 +9750,20 @@ mod tests {
 
     const ONE_EFFECT_EVENTS_START_ONLY: &str = "{\"v\":1,\"seq\":0,\"ts\":\"2026-10-08T23:53:11.497Z\",\"ev\":\"run_start\",\"run_id\":\"r\",\"orchestration\":\"d\",\"engine\":\"cof\",\"pid\":1}\n\
          {\"v\":1,\"seq\":1,\"ts\":\"2026-10-08T23:53:11.500Z\",\"ev\":\"start\",\"id\":1,\"path\":\"prime.hello\"}\n";
+
+    /// A document, a model or the engine wrote it, and the plain
+    /// stream can go to a terminal.
+    #[test]
+    fn a_printed_line_only_shows() {
+        let mut buf: Vec<u8> = Vec::new();
+        let mut clock = Clock::new();
+        let text = "\u{1b}]52;c;aGk=\u{7} \u{1b}c\u{1b}[2J\u{9b}31m\u{202e}";
+        print_line(&mut buf, &mut clock, None, &format!("▸ hi{text}"));
+        print_engine_line(&mut buf, &mut clock, "\u{1b}[33mhi\u{1b}[0m\u{1b}c\u{202e}");
+        let printed = String::from_utf8(buf).unwrap();
+        let lines: Vec<&str> = printed.lines().map(|line| &line[9..]).collect();
+        assert_eq!(lines, ["▸ hi]52;c;aGk= c[2J31m", "engine: hi"]);
+    }
 
     #[test]
     fn the_summary_line_is_last_when_the_events_stream_is_already_complete() {

@@ -40,6 +40,7 @@ import json
 import math
 import os
 import re
+import stat
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -564,17 +565,20 @@ def _read_state_file(
         if not _is_inside(within, Path(confine_to)):
             raise ValueError(f"systemone: params.within {_OUTSIDE_PROJECT}")
 
-    try:
-        resolved = Path(path_text).resolve(strict=True)
-    except OSError as exc:
-        raise ValueError(f"systemone: params.state_file {path_text!r} cannot be read: {exc.strerror}") from exc
-    if resolved != within and not resolved.is_relative_to(within):
+    # Where it leads comes first: what is elsewhere gets one answer, whether it
+    # is there or not, or a document could tell which files the user has.
+    resolved = Path(os.path.realpath(path_text))
+    if not path_is_inside(resolved, within):
         raise ValueError(
             f"systemone: params.state_file {path_text!r} resolves outside params.within"
         )
-    if not resolved.is_file():
+    try:
+        found = resolved.stat()
+    except OSError as exc:
+        raise ValueError(f"systemone: params.state_file {path_text!r} cannot be read: {exc.strerror}") from exc
+    if not stat.S_ISREG(found.st_mode):
         raise ValueError(f"systemone: params.state_file {path_text!r} is not a regular file")
-    if resolved.stat().st_size > MAX_BODY_BYTES:
+    if found.st_size > MAX_BODY_BYTES:
         raise _TooLarge(
             f"systemone: params.state_file {path_text!r} is over the {MAX_BODY_BYTES}-byte request limit"
         )

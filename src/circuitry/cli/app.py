@@ -22,7 +22,7 @@ from ..core.resume import _legacy_document_sha256
 from ..core.saved_state import dumps_saved_state
 from ..core.store import build_persistence_backend
 from ..core.yaml_load import load_yaml
-from ..output import ResilientConsole
+from ..output import ResilientConsole, print_text
 
 # The wizard host (chat's transcript, verdict, and save logic) — `cof wizard`
 # drives the exact same functions `circuitry.tui.chat.ChatScreen` does, so the
@@ -889,7 +889,7 @@ def _do_validate(
     cfg = resolve_config(explicit_path=config)
     if not json_out:
         _print_header("Circuitry · Validate")
-        console.print(f"[bold]Config:[/bold] {describe_config_sources(cfg.sources)}")
+        console.print(f"[bold]Config:[/bold] {escape(str(describe_config_sources(cfg.sources)))}")
     with console.status("[cyan]Validating…[/cyan]") if not json_out else nullcontext():
         # The argument is always a path the user named: trusted like `cof run
         # ./file.yml`, so the report matches what that run would apply.
@@ -962,7 +962,7 @@ def _library_registry(
 
 
 def _warn(message: str) -> None:
-    console.print(f"[yellow]Warning:[/yellow] {message}")
+    console.print(f"[yellow]Warning:[/yellow] {escape(str(message))}")
 
 
 def _print_source_notices(registry: LibraryRegistry) -> None:
@@ -1381,7 +1381,7 @@ def run_cmd(
         except Exception as exc:
             console.print(
                 f"[red]Error:[/red] Could not reapply service profile "
-                f"{stashed_service_profile!r}: {exc}"
+                f"{escape(repr(stashed_service_profile))}: {escape(str(exc))}"
             )
             raise typer.Exit(code=1) from exc
 
@@ -1399,7 +1399,7 @@ def run_cmd(
         on_warning=_warn,
     )
     if orch_path is None:
-        console.print(f"[red]Error:[/red] Orchestration not found: {orchestration}")
+        console.print(f"[red]Error:[/red] Orchestration not found: {escape(str(orchestration))}")
         _print_source_notices(run_registry)
         _print_run_warnings(cfg.resolution_warnings())
         console.print("[dim]Tip: run [bold]cof list[/bold] to see available orchestrations.[/dim]")
@@ -1464,7 +1464,7 @@ def run_cmd(
         try:
             recorded_state = json.loads(profile_from_state.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            console.print(f"[red]Error:[/red] Could not read {profile_from_state}: {escape(str(exc))}")
+            console.print(f"[red]Error:[/red] Could not read {escape(str(profile_from_state))}: {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
         profile_record = (
             recorded_state.get("runtime", {}).get("effective_settings", {}).get("profile")
@@ -1473,7 +1473,7 @@ def run_cmd(
         )
         if not isinstance(profile_record, dict):
             console.print(
-                f"[red]Error:[/red] {profile_from_state} carries no "
+                f"[red]Error:[/red] {escape(str(profile_from_state))} carries no "
                 "runtime.effective_settings.profile record — that run did "
                 "not use --profile, so there is nothing to reconstruct."
             )
@@ -1481,21 +1481,21 @@ def run_cmd(
 
     if not (quiet or json_out):
         _print_header("Circuitry · Run")
-        console.print(f"[bold]Config:[/bold] {describe_config_sources(cfg.sources)}")
+        console.print(f"[bold]Config:[/bold] {escape(str(describe_config_sources(cfg.sources)))}")
         orch_label = orchestration if str(orch_path) == orchestration else f"{orchestration} ({orch_path})"
-        console.print(f"[bold]Orchestration:[/bold] {orch_label}")
-        console.print(f"[bold]State (in):[/bold] {state or '—'}")
-        console.print(f"[bold]State (out):[/bold] {out or '—'}")
+        console.print(f"[bold]Orchestration:[/bold] {escape(str(orch_label))}")
+        console.print(f"[bold]State (in):[/bold] {escape(str(state or '—'))}")
+        console.print(f"[bold]State (out):[/bold] {escape(str(out or '—'))}")
         if live_state:
-            console.print(f"[bold]Live state:[/bold] {live_state}")
+            console.print(f"[bold]Live state:[/bold] {escape(str(live_state))}")
         if events:
-            console.print(f"[bold]Events:[/bold] {events}")
+            console.print(f"[bold]Events:[/bold] {escape(str(events))}")
         if decompose_out:
-            console.print(f"[bold]Decompose out:[/bold] {decompose_out}")
+            console.print(f"[bold]Decompose out:[/bold] {escape(str(decompose_out))}")
         if adapter:
-            console.print(f"[bold]Adapter (override):[/bold] {adapter}")
+            console.print(f"[bold]Adapter (override):[/bold] {escape(str(adapter))}")
         if model:
-            console.print(f"[bold]Model (override):[/bold] {model}")
+            console.print(f"[bold]Model (override):[/bold] {escape(str(model))}")
         for override_label, value in (
             ("Scoring", scoring), ("Routing", routing), ("Decomposition", decompose),
             ("Splitting", split),
@@ -1506,7 +1506,7 @@ def run_cmd(
                 )
         console.print(f"[bold]Dry run:[/bold] {dry_run}")
         if resume:
-            console.print(f"[bold]Resume:[/bold] {resume}{' (--force)' if force else ''}")
+            console.print(f"[bold]Resume:[/bold] {escape(str(resume))}{' (--force)' if force else ''}")
         if label:
             header_line = _label_override_header_line(label)
             if header_line:
@@ -1691,7 +1691,7 @@ def run_cmd(
             )
             console.print(f"[red]Error:[/red] {escape(str(result.error))}")
             if resolved_out:
-                console.print(f"[bold]State written:[/bold] {resolved_out}")
+                console.print(f"[bold]State written:[/bold] {escape(str(resolved_out))}")
             totals_line = _format_run_totals_line(
                 result.state.get("runtime", {}).get("last_run", {}).get("totals")
             )
@@ -1716,11 +1716,11 @@ def run_cmd(
     if tail:
         val = _find_last_effect_value(result.state)
         if val is not None:
-            print(val if isinstance(val, str) else json.dumps(val))
+            print_text(val if isinstance(val, str) else json.dumps(val))
     elif not (quiet or json_out):
         console.print("[green]Run succeeded[/green]")
         if resolved_out:
-            console.print(f"[bold]State written:[/bold] {resolved_out}")
+            console.print(f"[bold]State written:[/bold] {escape(str(resolved_out))}")
         totals_line = _format_run_totals_line(
             result.state.get("runtime", {}).get("last_run", {}).get("totals")
         )
@@ -1780,8 +1780,8 @@ def fetch_cmd(
         console.print_json(json.dumps(payload))
         return
     console.print("[green]Fetch succeeded[/green]")
-    console.print(f"[bold]Asset:[/bold] {asset.asset_id}@{asset.version}")
-    console.print(f"[bold]Written:[/bold] {out}")
+    console.print(f"[bold]Asset:[/bold] {escape(str(asset.asset_id))}@{escape(str(asset.version))}")
+    console.print(f"[bold]Written:[/bold] {escape(str(out))}")
 
 
 @app.command("run-library", help="Fetch and run a shared library orchestration.")
@@ -1952,23 +1952,23 @@ def run_library_cmd(
 
     if not (quiet or json_out):
         _print_header("Circuitry · Run Library")
-        console.print(f"[bold]Asset:[/bold] {asset.asset_id}@{asset.version}")
-        console.print(f"[bold]Source:[/bold] {asset.source}")
-        console.print(f"[bold]Resolved path:[/bold] {asset.file_path}")
-        console.print(f"[bold]Config:[/bold] {describe_config_sources(cfg.sources)}")
+        console.print(f"[bold]Asset:[/bold] {escape(str(asset.asset_id))}@{escape(str(asset.version))}")
+        console.print(f"[bold]Source:[/bold] {escape(str(asset.source))}")
+        console.print(f"[bold]Resolved path:[/bold] {escape(str(asset.file_path))}")
+        console.print(f"[bold]Config:[/bold] {escape(str(describe_config_sources(cfg.sources)))}")
         console.print(
-            f"[bold]Service profile:[/bold] {service_profile or '—'}"
+            f"[bold]Service profile:[/bold] {escape(str(service_profile or '—'))}"
         )
-        console.print(f"[bold]State (in):[/bold] {state or '—'}")
-        console.print(f"[bold]State (out):[/bold] {out or '—'}")
+        console.print(f"[bold]State (in):[/bold] {escape(str(state or '—'))}")
+        console.print(f"[bold]State (out):[/bold] {escape(str(out or '—'))}")
         if live_state:
-            console.print(f"[bold]Live state:[/bold] {live_state}")
+            console.print(f"[bold]Live state:[/bold] {escape(str(live_state))}")
         if events:
-            console.print(f"[bold]Events:[/bold] {events}")
+            console.print(f"[bold]Events:[/bold] {escape(str(events))}")
         if adapter:
-            console.print(f"[bold]Adapter (override):[/bold] {adapter}")
+            console.print(f"[bold]Adapter (override):[/bold] {escape(str(adapter))}")
         if model:
-            console.print(f"[bold]Model (override):[/bold] {model}")
+            console.print(f"[bold]Model (override):[/bold] {escape(str(model))}")
         for label, value in (
             ("Scoring", scoring), ("Routing", routing), ("Decomposition", decompose),
             ("Splitting", split),
@@ -2073,7 +2073,7 @@ def run_library_cmd(
             )
             console.print(f"[red]Error:[/red] {escape(str(result.error))}")
             if resolved_out:
-                console.print(f"[bold]State written:[/bold] {resolved_out}")
+                console.print(f"[bold]State written:[/bold] {escape(str(resolved_out))}")
             totals_line = _format_run_totals_line(
                 result.state.get("runtime", {}).get("last_run", {}).get("totals")
             )
@@ -2136,11 +2136,11 @@ def run_library_cmd(
     if tail:
         val = _find_last_effect_value(result.state)
         if val is not None:
-            print(val if isinstance(val, str) else json.dumps(val))
+            print_text(val if isinstance(val, str) else json.dumps(val))
     elif not (quiet or json_out):
         console.print("[green]Run succeeded[/green]")
         if out:
-            console.print(f"[bold]State written:[/bold] {out}")
+            console.print(f"[bold]State written:[/bold] {escape(str(out))}")
         totals_line = _format_run_totals_line(
             result.state.get("runtime", {}).get("last_run", {}).get("totals")
         )
@@ -2204,8 +2204,8 @@ def list_cmd(
     registry = _library_registry(config)
     if source is not None and registry.get_source(source) is None:
         known = ", ".join(registry.source_names)
-        console.print(f"[red]Error:[/red] Unknown library source: {source}")
-        console.print(f"[dim]Configured sources: {known}[/dim]")
+        console.print(f"[red]Error:[/red] Unknown library source: {escape(str(source))}")
+        console.print(f"[dim]Configured sources: {escape(str(known))}[/dim]")
         raise typer.Exit(code=1)
 
     show_source = registry.is_multi_source
@@ -2222,7 +2222,7 @@ def list_cmd(
     if category:
         library_entries = [e for e in library_entries if e.category == category]
         if not library_entries:
-            console.print(f"[yellow]No orchestrations in category: {category}[/yellow]")
+            console.print(f"[yellow]No orchestrations in category: {escape(str(category))}[/yellow]")
             raise typer.Exit(code=1)
 
     entries = [e.as_dict(include_source=show_source) for e in library_entries]
@@ -2294,8 +2294,8 @@ def _list_models(
                 json.dumps({"adapter": name, "error": "unknown adapter", "models": []})
             )
         else:
-            console.print(f"[red]Error:[/red] Unknown adapter: {adapter_name}")
-            console.print(f"[dim]Known adapters: {known}[/dim]")
+            console.print(f"[red]Error:[/red] Unknown adapter: {escape(str(adapter_name))}")
+            console.print(f"[dim]Known adapters: {escape(str(known))}[/dim]")
         raise typer.Exit(code=1)
 
     names = list_adapter_models(adapter_name=name, runtime=cfg.runtime or {})
@@ -2307,7 +2307,7 @@ def _list_models(
         return
 
     if not names:
-        console.print(f"[yellow]No models reported by {name}.[/yellow]")
+        console.print(f"[yellow]No models reported by {escape(str(name))}.[/yellow]")
         console.print(
             "[dim]The adapter may not enumerate models, or its backend may not "
             "be reachable — run `cof doctor`. Any model string still works with "
@@ -2322,7 +2322,7 @@ def _list_models(
         table.add_row(model_name)
     console.print(table)
     console.print()
-    console.print(f"[dim]Run with:[/dim] cof run <name> --adapter {name} --model <model>")
+    console.print(f"[dim]Run with:[/dim] cof run <name> --adapter {escape(str(name))} --model <model>")
 
 
 def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
@@ -2625,7 +2625,7 @@ def info_cmd(
     registry = _library_registry(config)
     found = _lookup_entry(registry, name)
     if found is None:
-        console.print(f"[red]Error:[/red] Orchestration not found: {name}")
+        console.print(f"[red]Error:[/red] Orchestration not found: {escape(str(name))}")
         _print_source_notices(registry)
         console.print("[dim]Run [bold]cof list[/bold] to see available orchestrations.[/dim]")
         raise typer.Exit(code=1)
@@ -2672,7 +2672,7 @@ def info_cmd(
     console.print(f"[bold]Category:[/bold] {escape(str(entry.get('category', '—')))}")
     console.print(f"[bold]File:[/bold] {escape(str(entry.get('file', '—')))}")
     if show_source:
-        console.print(f"[bold]Source:[/bold] {found.source}")
+        console.print(f"[bold]Source:[/bold] {escape(str(found.source))}")
     console.print(f"[bold]Backends:[/bold] {escape(', '.join(entry.get('backends', [])))}")
 
     inputs = entry.get("inputs", [])
@@ -2724,14 +2724,14 @@ def eject_cmd(
     registry = _library_registry(config)
     found = _lookup_entry(registry, name)
     if found is None:
-        console.print(f"[red]Error:[/red] Orchestration not found: {name}")
+        console.print(f"[red]Error:[/red] Orchestration not found: {escape(str(name))}")
         console.print("[dim]Run [bold]cof list[/bold] to see available orchestrations.[/dim]")
         raise typer.Exit(code=1)
 
     entry = found.metadata
     bundled_path = found.path
     if bundled_path is None or not bundled_path.exists():
-        console.print(f"[red]Error:[/red] Bundled file not found for: {name}")
+        console.print(f"[red]Error:[/red] Bundled file not found for: {escape(str(name))}")
         raise typer.Exit(code=1)
 
     dest = out or eject_destination(entry)
@@ -2741,8 +2741,8 @@ def eject_cmd(
         raise typer.Exit(code=0)
 
     write_ejected(bundled_path.read_text(encoding="utf-8"), dest)
-    console.print(f"[green]Ejected:[/green] {dest}")
-    console.print(f"[dim]Edit freely — this is your local copy. Run with: cof run {dest}[/dim]")
+    console.print(f"[green]Ejected:[/green] {escape(str(dest))}")
+    console.print(f"[dim]Edit freely — this is your local copy. Run with: cof run {escape(str(dest))}[/dim]")
 
 
 library_app = typer.Typer(
@@ -2770,8 +2770,8 @@ def library_refresh_cmd(
     registry = _library_registry(config)
     if source is not None and registry.get_source(source) is None:
         known = ", ".join(registry.source_names)
-        console.print(f"[red]Error:[/red] Unknown library source: {source}")
-        console.print(f"[dim]Configured sources: {known}[/dim]")
+        console.print(f"[red]Error:[/red] Unknown library source: {escape(str(source))}")
+        console.print(f"[dim]Configured sources: {escape(str(known))}[/dim]")
         raise typer.Exit(code=1)
 
     if not json_out:
@@ -2800,7 +2800,7 @@ def library_refresh_cmd(
         )
         if not json_out:
             colour = {"updated": "green", "unchanged": "cyan"}.get(outcome.status, "dim")
-            console.print(f"[{colour}]{outcome.summary()}[/{colour}]")
+            console.print(f"[{colour}]{escape(str(outcome.summary()))}[/{colour}]")
 
     if json_out:
         console.print_json(json.dumps(results, ensure_ascii=False))
@@ -2916,7 +2916,7 @@ def gen_cmd(
     _VALID_FORMATS = {"yaml", "json", "toon"}
     if output_format not in _VALID_FORMATS:
         console.print(
-            f"[red]Error:[/red] Unsupported format: {output_format!r}. "
+            f"[red]Error:[/red] Unsupported format: {escape(repr(output_format))}. "
             f"Supported: {', '.join(sorted(_VALID_FORMATS))}"
         )
         raise typer.Exit(code=1)
@@ -2954,7 +2954,7 @@ def gen_cmd(
     )
 
     if live_state:
-        console.print(f"[bold]Live state:[/bold] {live_state}")
+        console.print(f"[bold]Live state:[/bold] {escape(str(live_state))}")
 
     if not verbose:
         with console.status("[cyan]Generating orchestration…[/cyan]"):
@@ -3147,7 +3147,7 @@ def wizard_cmd(
         except InvalidDraft as exc:
             console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
-        console.print(f"[green]Wrote:[/green] {path} — check it with: cof check {path}")
+        console.print(f"[green]Wrote:[/green] {escape(str(path))} — check it with: cof check {escape(str(path))}")
         wrote = True
 
     if library:
@@ -3156,11 +3156,11 @@ def wizard_cmd(
         except InvalidDraft as exc:
             console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
-        console.print(f"[green]Saved:[/green] {saved.name} -> {saved.path} — run it with: cof run {saved.name}")
+        console.print(f"[green]Saved:[/green] {escape(str(saved.name))} -> {escape(str(saved.path))} — run it with: cof run {escape(str(saved.name))}")
         wrote = True
 
     if not wrote:
-        print(conversation.draft)
+        print_text(conversation.draft)
 
 
 @app.command("init", help="Initialize a new circuitry project in the current directory.")
@@ -3184,7 +3184,7 @@ def init_cmd(
     hello_path = Path.cwd() / "hello.yml"
 
     if config_path.exists():
-        console.print(f"[yellow]Warning:[/yellow] {config_path} already exists. Aborting.")
+        console.print(f"[yellow]Warning:[/yellow] {escape(str(config_path))} already exists. Aborting.")
         raise typer.Exit(code=1)
 
     if yes:
@@ -3219,8 +3219,8 @@ def init_cmd(
     except (TrustStoreError, OSError) as exc:
         trusted = False
         console.print(
-            f"[yellow]Warning:[/yellow] Could not record trust for {config_path.name}: {exc} "
-            f"Run `cof trust {config_path.name}` once this is fixed."
+            f"[yellow]Warning:[/yellow] Could not record trust for {escape(str(config_path.name))}: {escape(str(exc))} "
+            f"Run `cof trust {escape(str(config_path.name))}` once this is fixed."
         )
 
     # No model, no network, no API key: `regex` is a bundled zero-dependency
@@ -3246,8 +3246,8 @@ effects:
     hello_path.write_text(hello_yaml, encoding="utf-8")
 
     suffix = " (trusted)" if trusted else " (not trusted)"
-    console.print(f"[green]Created:[/green] {config_path.name}{suffix}")
-    console.print(f"[green]Created:[/green] {hello_path.name}")
+    console.print(f"[green]Created:[/green] {escape(str(config_path.name))}{suffix}")
+    console.print(f"[green]Created:[/green] {escape(str(hello_path.name))}")
     console.print()
     console.print("Try: [bold]cof run hello.yml -e name=World[/bold]")
 

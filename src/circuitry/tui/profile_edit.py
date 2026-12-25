@@ -609,8 +609,9 @@ def discover_profiles(
 ) -> list[tuple[str, Path]]:
     """Profile files visible to this orchestration, discovery order.
 
-    Same order ``cof run --profile`` resolves in: orchestration-scoped first,
-    then project-level, first name wins.
+    Same order ``cof run --profile`` resolves in for a file that is run by
+    path: orchestration-scoped first, then project-level, first name wins.
+    (For a library's document the project-level one wins there.)
     """
     found: dict[str, Path] = {}
     base = (cwd or Path.cwd()).resolve()

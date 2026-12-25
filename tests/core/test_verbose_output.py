@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import io
+import json
+import re
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+import pytest
 
 from circuitry.adapters.base import GenerateResult
 from circuitry.core.compiler import compile_orchestration
 from circuitry.core.dynamic import DynamicRuntime
 from circuitry.core.store import Store
+from circuitry.output import THEME, ResilientConsole, without_controls
 
 
 @dataclass(frozen=True)
@@ -493,3 +501,61 @@ def test_done_message_includes_icon_and_color_markup() -> None:
     assert any("⬡" in m for m in msgs), msgs
     # Rich color markup present
     assert any("[cyan]" in m or "[blue]" in m for m in msgs), msgs
+
+
+#: Text that rich would take for a style, or for a link that the terminal acts on.
+MARKUP = ("a [/x] b", "[link=x\x1b\\\x1bc]c[/link]", "[bold]d", "e\\", "f\0\ud800")
+
+
+def _shown(orch: dict[str, Any], monkeypatch: pytest.MonkeyPatch, *, dry_run: bool = False) -> str:
+    """What a terminal gets of a verbose run, without its colours."""
+    import circuitry.output as output_mod
+
+    out = io.StringIO()
+    terminal = ResilientConsole(
+        theme=THEME, file=out, force_terminal=True, color_system="standard", width=400
+    )
+    for name, module in list(sys.modules.items()):
+        if name.startswith("circuitry.") and getattr(module, "_console", None) is output_mod.console:
+            monkeypatch.setattr(module, "_console", terminal)
+    root = compile_orchestration(orch=orch, root_name="prime")
+    runtime = DynamicRuntime(
+        root, adapter=EchoAdapter(), model="unit-test", dry_run=dry_run, verbose=True
+    )
+    runtime.execute(store=Store({"input": {"two": [1, 2]}}))
+    return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", out.getvalue())
+
+
+@pytest.mark.parametrize("text", MARKUP)
+def test_what_a_step_gives_is_shown_as_it_is(text: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """And neither fails the step nor tells the terminal anything."""
+    params = {"mode": "parse", "input": json.dumps(text)}
+    tool = {"type": "tool", "name": "t", "provider": "json", "params": params}
+    shown = _shown({"effects": [tool]}, monkeypatch)
+    assert f"→ {without_controls(text)}" in shown
+    assert "\x1b" not in shown
+
+
+@pytest.mark.parametrize("flow", ["chain", "tree"])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_model_or_a_path_is_shown_as_it_is(
+    flow: str, dry_run: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "[" / "a]"
+    folder.mkdir(parents=True)
+    (folder / "kid.yml").write_text("effects: [{type: yield, name: y, template: x}]", "utf-8")
+    steps = [
+        {"type": "prompt", "name": "p", "template": "x", "model": "m[/y]"},
+        {"type": "use", "name": "u", "path": str(folder / "kid.yml")},
+        {"type": "tool", "name": "t", "provider": "json", "model": "n[z]", "params": {"mode": "?"}},
+    ]
+    each = {"in": "input.two", "as": "one"}
+    effects = [
+        {"type": "dynamic", "name": "d", "flow": flow, "effects": steps[:2]},
+        {"type": "loop", "name": "l", "flow": flow, "each": each, "body": steps[:2]},
+        {**steps[2], "on_error": "continue"},
+    ]
+    shown = _shown({"effects": effects}, monkeypatch, dry_run=dry_run)
+    assert shown.count(f"{folder}/kid.yml |") == 3
+    assert "json · n[z] |" in shown
+    assert dry_run or len(re.findall(r"✓ ◆ p(?: \[\d\])? echo · m\[/y\] \|", shown)) == 3

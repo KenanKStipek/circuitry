@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal, Union
 
 from ..adapters import Adapter
+from ..capability_gate import without_the_users_addresses
 from ..output import console as _console
 from .answers import parse_boolean_answer
 from .cancellation import copy_signal_outranked_tag
@@ -724,7 +725,7 @@ Answer (yes/no):"""
         # has one (``Store.child``), so ``model_call`` is passed ``None``
         # rather than ``self.defn.name`` again, which would double it
         # (``prime.gate.gate``) (#370).
-        with model_call(store, None):
+        with model_call(store, None), without_the_users_addresses(self.runtime_config):
             res = self.adapter.generate(
                 model=self.model,
                 prompt=prompt,

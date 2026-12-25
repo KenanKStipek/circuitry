@@ -558,8 +558,12 @@ such a file.) It runs where everything the document may do was given to this one
 run (`--allow-capabilities`). A file is looked for in the document's own folder
 first, so that one of the same name where the user happens to be is never taken
 for it, and what isn't there gets one answer, whether the user has such a file
-or not. What the user approved for a library entry on its own doesn't count for
-a document that uses it, or that one could run it with inputs of its own.
+or not. An error that the document can read (`meta.error`) names none of the
+user's libraries or MCP servers, and leaves out where their model provider or
+another server from their settings is: that address can hold a key
+(`capability_gate.without_the_users_addresses`). What the user approved for a
+library entry on its own doesn't count for a document that uses it, or that one
+could run it with inputs of its own.
 Implementation:
 [`src/circuitry/cli/document_consent.py`](../src/circuitry/cli/document_consent.py),
 [`src/circuitry/capability_gate.py`](../src/circuitry/capability_gate.py),
@@ -585,7 +589,9 @@ and may act on it. `mcp`
 reaches the servers the host configured, whatever those can do; leave it out
 of `enabled_tools` where that is too much. Some tools tell of this machine
 without needing consent (`system_info`, `process_list`), as their answers can
-only go that same way. An entry of a `folder` source is on the user's own disk
+only go that same way. A document also sees its own path, those of the library
+entries it uses (`meta.library_ref`), and the names of the adapter and the model
+it runs with. An entry of a `folder` source is on the user's own disk
 already, so it may read the prompt files of the project around it (§10) and
 name its documents without asking. A file that a document only reaches as it
 runs (a script its `shell` step starts, the prompt text a state path names, §10)
@@ -1098,7 +1104,11 @@ terminals, fill the clipboard.
 
 **Mitigation.** cof, its TUI, electricity and osi leave control characters out of
 what they show, but for a line break and a tab
-(`circuitry.output.without_controls`). JSON and files keep the text as it is.
+(`circuitry.output.without_controls`), and the characters that have the text
+after them written the other way round. That goes for the value that `--tail`
+prints on a terminal, too. Brackets in such a text are only that: they don't
+start a colour, a link or something to click on. JSON, files and what `--tail`
+gives another program keep the text as it is.
 
 ## What Circuitry does NOT defend against
 

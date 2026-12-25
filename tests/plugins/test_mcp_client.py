@@ -449,6 +449,17 @@ def test_unknown_server_lists_configured() -> None:
         McpPlugin(servers=_SERVERS).execute(params={"server": "nope", "tool": "t"})
 
 
+def test_an_unknown_server_does_not_list_them_for_a_limited_document() -> None:
+    runtime = {"plugins": {"mcp": {"servers": {"mine": {"command": "x"}}}}}
+    plugin = build_plugin(plugin_name="mcp", runtime=runtime, limited=True)
+    with pytest.raises(ValueError) as refused:
+        plugin.execute(params={"server": "guess", "tool": "t"})
+    assert str(refused.value) == (
+        "Unknown MCP server: 'guess'. Declare servers under runtime.plugins.mcp.servers "
+        "in config.json."
+    )
+
+
 def test_unknown_server_with_empty_config() -> None:
     with pytest.raises(ValueError, match=r"\(none\)"):
         McpPlugin().execute(params={"server": "any", "tool": "t"})

@@ -6,7 +6,7 @@
                                                                                                     
   Orchestration                                           ├─ ✓ items (1.5s, ↑7 ↓13)                 
   ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ └─ ◐ over_items each                      
-  ▊   demo.yml                                       ▼  ▎    ├─ ✓ iter 0                            
+  ▊  [local] demo.yml                                ▼  ▎    ├─ ✓ iter 0                            
   ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎    │  └─ ✓ handle (1.5s, ↑7 ↓13)          
   No declared inputs — launch runs it as-is.                 └─ ◐ iter 1                            
                                                                 └─ ◐ handle                         

@@ -14,6 +14,8 @@ from dataclasses import field as _dataclass_field
 from datetime import datetime, timezone
 from typing import Any, Literal
 
+from rich.markup import escape
+
 from ..adapters import Adapter, build_adapter
 from ..adapters._retry import (
     RetryInfo,
@@ -33,6 +35,7 @@ from ..adapters.base import (
 from ..adapters.factory import configured_timeout_seconds
 from ..agent_live import LivePublisher
 from ..allowlist_gate import AllowlistError, allowed_adapters, require_adapter
+from ..capability_gate import without_the_users_addresses
 from ..cli.redaction import redact
 from ..output import console as _console
 from ..output import live_region as _live_region
@@ -401,7 +404,7 @@ class _PromptSpinner:
         ancestors: list | None = None,
     ) -> None:
         self._name = name
-        self._target = target  # e.g. "ollama · model @ host"
+        self._target = escape(target)  # e.g. "ollama · model @ host"
         self._token_hint = token_hint  # e.g. "~374tok ↑"
         self._indent = indent
         self._start = time.monotonic()
@@ -982,7 +985,7 @@ class PromptRuntime:
                 if self.cb_done is not None:
                     line = (
                         f"{indent}[ok]✓[/ok] [cyan]◆[/cyan] {self.display_name}"
-                        f" [dim]{target} | {_elapsed_str(elapsed)}[/dim]"
+                        f" [dim]{escape(target)} | {_elapsed_str(elapsed)}[/dim]"
                     )
                     self.cb_done(line)
                 else:
@@ -1252,7 +1255,7 @@ class PromptRuntime:
                         completion_target = self._attempts_target(attempts_meta) or target
                         line = (
                             f"{indent}[ok]✓[/ok] [cyan]◆[/cyan] {self.display_name}"
-                            f" [dim]{completion_target} | {suffix}[/dim]"
+                            f" [dim]{escape(completion_target)} | {suffix}[/dim]"
                         )
                         if self.cb_done is not None:
                             self.cb_done(line)
@@ -1329,7 +1332,7 @@ class PromptRuntime:
                     failure_target = self._attempts_target(attempts_meta) or target
                     line = (
                         f"{indent}[err]✗[/err] [cyan]◆[/cyan] {self.display_name}"
-                        f" [dim]{failure_target} | {_elapsed_str(elapsed)}[/dim]"
+                        f" [dim]{escape(failure_target)} | {_elapsed_str(elapsed)}[/dim]"
                     )
                     if self.cb_error is not None:
                         self.cb_error(line)
@@ -1350,7 +1353,7 @@ class PromptRuntime:
                 failure_target = self._attempts_target(attempts_meta) or target
                 line = (
                     f"{indent}[err]✗[/err] [cyan]◆[/cyan] {self.display_name}"
-                    f" [dim]{failure_target} | {_elapsed_str(elapsed)}[/dim]"
+                    f" [dim]{escape(failure_target)} | {_elapsed_str(elapsed)}[/dim]"
                 )
                 if self.cb_error is not None:
                     self.cb_error(line)
@@ -2015,7 +2018,7 @@ class PromptRuntime:
                     model_name=model_name,
                     prompt=prompt,
                     options=options,
-                ) as live_options:
+                ) as live_options, without_the_users_addresses(self.runtime_config):
                     res = call_generate(
                         adapter,
                         model=model_name,

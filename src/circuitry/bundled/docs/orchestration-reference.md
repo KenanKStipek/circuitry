@@ -1129,7 +1129,8 @@ Some things need consent that are no tool effect:
   your disk already: it may name any file in that source's folder, or in the
   project around it. A library document's own folder is also where it is looked
   for first, ahead of the folder you run it from. A library entry that is a link
-  to a file in none of your libraries is such a file, too.
+  to a file in none of your libraries is such a file, too: without `fs-read` it
+  isn't there.
 - **What steps written at run time may use**, the `allow_tools` of a
   `reflector` or a `use: inline:`, is asked about up front with the rest.
 

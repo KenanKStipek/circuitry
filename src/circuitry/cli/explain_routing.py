@@ -27,6 +27,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from rich.markup import escape
+
 from ..core.complexity import MAX_SCORE
 
 __all__ = ["explain_line", "make_explain_routing_observer"]
@@ -80,8 +82,8 @@ def explain_line(path: str, node: Any) -> str | None:
         routing_bit = "routing off"
 
     return (
-        f"[cyan]▸[/cyan] {path} [dim]score {score:.1f}/{max_score:.0f}"
-        f" · {routing_bit} · model {model_label} · why {reason_label}[/dim]"
+        f"[cyan]▸[/cyan] {escape(str(path))} [dim]score {score:.1f}/{max_score:.0f}"
+        f" · {routing_bit} · model {escape(str(model_label))} · why {escape(str(reason_label))}[/dim]"
     )
 
 

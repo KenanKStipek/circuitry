@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
 
+from rich.markup import escape
+
 from ..adapters import Adapter
 from ..adapters._retry import (
     RetryInfo,
@@ -19,8 +21,10 @@ from ..adapters._retry import (
     next_backoff_delay_ms,
     status_is_retryable,
 )
+from ..capability_gate import LIBRARY_ROOT_KEY, without_the_users_addresses
 from ..cli.redaction import redact
 from ..generated_doc import dispatch_errors
+from ..http_conventions import hide_addresses
 from ..output import console as _console
 from ..output import live_region as _live_region
 from ..plugins._subprocess import GenericSubprocessTool, ParseFailure, ProcessExitError
@@ -134,6 +138,10 @@ def _capped_raw(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: Tools that go to a server which the user's settings name.
+_USERS_SERVERS = frozenset({"comfyui", "mcp", "postgres", "surrealdb", "systemone"})
+
+
 def _scrub_result(result: ToolResult, secrets: SecretValues) -> ToolResult:
     """*result* with every secret this dispatch resolved replaced by its
     placeholder, wherever the plugin's output echoes it (#598)."""
@@ -200,7 +208,7 @@ def _format_output(value: Any) -> str:
         else:
             size_str = f"{size} B"
         return f"{s} ({size_str})"
-    except OSError:
+    except (OSError, ValueError):  # (ValueError: a NUL in it, or a lone surrogate)
         return s
 
 
@@ -457,7 +465,7 @@ class _ToolSpinner:
         ancestors: list | None = None,
     ) -> None:
         self._name = name
-        self._target = target
+        self._target = escape(target)
         self._indent = indent
         self._start = time.monotonic()
         self._ancestors = ancestors or []
@@ -816,7 +824,7 @@ class ToolRuntime:
                 _label = f"{self.defn.provider} · {mtag}" if mtag else self.defn.provider
                 line = (
                     f"{indent}[ok]✓[/ok] [white]⚙[/white] {self.display_name}"
-                    f" [dim]{_label} | {_elapsed_str(elapsed)}[/dim]"
+                    f" [dim]{escape(_label)} | {_elapsed_str(elapsed)}[/dim]"
                 )
                 if self.cb_done is not None:
                     self.cb_done(line)
@@ -1217,7 +1225,11 @@ class ToolRuntime:
                                 }
                         store.set(f"{self.defn.name}.meta.live", snapshot)
 
-                    with live_cm:
+                    users_server = self.defn.provider.strip().lower() in _USERS_SERVERS
+                    hidden = without_the_users_addresses(
+                        self.runtime_config if users_server else None
+                    )
+                    with live_cm, hidden:
                         if isinstance(plugin, CelPlugin):
                             result = plugin.evaluate(params=plugin_params, ctx=ctx)
                         elif isinstance(plugin, HttpPlugin):
@@ -1266,6 +1278,8 @@ class ToolRuntime:
                             )
                 if dispatch_secrets:
                     result = _scrub_result(result, dispatch_secrets)
+                if users_server and LIBRARY_ROOT_KEY in self.runtime_config:
+                    result = dataclasses.replace(result, stderr=hide_addresses(result.stderr))
 
             except Exception as e:
                 failure = e
@@ -1330,7 +1344,7 @@ class ToolRuntime:
                     _tgt = f"{self.defn.provider} · {mtag}" if mtag else self.defn.provider
                     line = (
                         f"{indent}[err]✗[/err] [white]⚙[/white] {self.display_name}"
-                        f" [dim]{_tgt} | {_elapsed_str(elapsed)}[/dim]"
+                        f" [dim]{escape(_tgt)} | {_elapsed_str(elapsed)}[/dim]"
                     )
                     if self.cb_error is not None:
                         self.cb_error(line)
@@ -1424,7 +1438,10 @@ class ToolRuntime:
                 # left unbalanced (issue #273).
                 if self.defn.expect is not None:
                     try:
-                        with model_call(store, self.defn.name):
+                        with (
+                            model_call(store, self.defn.name),
+                            without_the_users_addresses(self.runtime_config),
+                        ):
                             outcome = evaluate_expect(
                                 self.defn.expect,
                                 value=node["value"],
@@ -1458,7 +1475,7 @@ class ToolRuntime:
                     elapsed = time.monotonic() - t0
                     line = (
                         f"{indent}[err]✗[/err] [white]⚙[/white] {self.display_name}"
-                        f" [dim]{target} | {_elapsed_str(elapsed)}[/dim]"
+                        f" [dim]{escape(target)} | {_elapsed_str(elapsed)}[/dim]"
                     )
                     if self.cb_error is not None:
                         self.cb_error(line)
@@ -1526,10 +1543,10 @@ class ToolRuntime:
                 suffix = _elapsed_str(elapsed)
                 out = _format_output(result.value)
                 if out:
-                    suffix += f" → {out}"
+                    suffix += f" → {escape(out)}"
                 line = (
                     f"{indent}[ok]✓[/ok] [white]⚙[/white] {self.display_name}"
-                    f" [dim]{target} | {suffix}[/dim]"
+                    f" [dim]{escape(target)} | {suffix}[/dim]"
                 )
                 if self.cb_done is not None:
                     self.cb_done(line)

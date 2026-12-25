@@ -741,6 +741,32 @@ def test_a_state_file_outside_within_is_refused(server: FakeServer, tmp_path: Pa
     assert server.requests == []
 
 
+def test_a_state_file_elsewhere_gets_one_answer(server: FakeServer, tmp_path: Path) -> None:
+    """Whether it is there or not, or a document could tell which files are."""
+    inside = tmp_path / "inside"
+    closed = tmp_path / "closed"
+    for folder in (inside, closed):
+        folder.mkdir()
+    (tmp_path / "there").write_text("x", encoding="utf-8")
+    (closed / "there").write_text("x", encoding="utf-8")
+    (inside / "link").symlink_to(tmp_path / "nowhere")
+    (tmp_path / "circle").symlink_to(tmp_path / "circle")
+    closed.chmod(0)
+    elsewhere = [
+        tmp_path / "there", tmp_path / "nowhere", tmp_path, closed / "there", inside / "link",
+        inside / ".." / "nowhere", tmp_path / "there" / "x", tmp_path / "circle",
+    ]  # fmt: skip
+    try:
+        for path in elsewhere:
+            with pytest.raises(ValueError) as refused:
+                _plugin(server).execute(params=_file_params(path, inside), timeout_seconds=10)
+            assert str(refused.value) == (
+                f"systemone: params.state_file {str(path)!r} resolves outside params.within"
+            )
+    finally:
+        closed.chmod(0o700)
+
+
 def test_a_sibling_directory_sharing_a_prefix_is_outside(server: FakeServer, tmp_path: Path) -> None:
     inside = tmp_path / "data"
     inside.mkdir()

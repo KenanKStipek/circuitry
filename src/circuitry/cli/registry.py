@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.resources
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -176,7 +177,8 @@ def resolve_bundled(name: str) -> Path | None:
         slashed = name.replace("-", "_")
         for suffix in (".yml", ".yaml"):
             candidate = bundled_dir / f"{slashed}{suffix}"
-            if candidate.exists() and candidate.resolve().is_relative_to(bundled_dir.resolve()):
+            inside = Path(os.path.normpath(candidate)).is_relative_to(os.path.normpath(bundled_dir))
+            if inside and os.path.isfile(candidate):
                 return candidate
 
     return None

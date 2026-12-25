@@ -19,7 +19,7 @@ import yaml
 pytest.importorskip("textual")
 
 from textual.pilot import Pilot
-from textual.widgets import Button, Input, Select, Static
+from textual.widgets import Button, Input, Label, Select, Static
 
 from circuitry.adapters.base import GenerateResult
 from circuitry.cli.config import CircuitryConfig
@@ -335,6 +335,42 @@ BRACKETED_REPORT: dict[str, Any] = {
         {"type": "prompt", "name": "greet", "template": "hello"},
     ],
 }
+
+
+#: Textual takes `[/x]` for the end of a style, which crashes it, and a
+#: `@click` for something to do when one clicks there.
+MARKUP = "[/x][@click=app.screenshot('x.svg')]text[/]"
+
+
+def test_what_a_document_says_is_no_markup(run_app: Any, tmp_path: Path) -> None:
+    """Nor is an error, which quotes a document or a model."""
+    document = {
+        "interface": {"inputs": {MARKUP: {"type": "string", "default": "x"}}},
+        "effects": [{"type": "tool", "name": "t", "provider": "json", "params": {"mode": MARKUP}}],
+    }
+    choice = OrchestrationChoice(
+        key="k", label=MARKUP, path=_write(tmp_path, document), source="local", description=MARKUP
+    )
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[str, str, int]:
+        config = CircuitryConfig(default_model=MARKUP)
+        screen = RunScreen(RUN_SPEC, choices=[choice], adapter=EchoAdapter(), config=config)
+        await _open(pilot, screen)
+        screen.query_one("#run-launch", Button).press()
+        await _settle(pilot, lambda: screen.last_result is not None)
+        await pilot.pause()
+        labels = "\n".join(str(label.render()) for label in screen.query(Label))
+        clicks = sum(
+            "@click" in (segment.style.meta if segment.style else {})
+            for strip in screen._compositor.render_strips()
+            for segment in strip
+        )
+        return labels, screen.status_text, clicks
+
+    labels, status, clicks = run_app(scenario)
+    assert MARKUP in labels
+    assert MARKUP in status
+    assert clicks == 0
 
 
 def test_a_report_containing_brackets_does_not_crash_the_status_line(

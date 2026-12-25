@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import http.client
 import importlib.util
+import io
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -85,7 +86,9 @@ class RssPlugin:
             )
             try:
                 with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
-                    source: Any = resp.read()
+                    # As a file: feedparser takes plain bytes for the name of
+                    # one first, and the server says what they are.
+                    source: Any = io.BytesIO(resp.read())
                     response_headers = dict(resp.headers)
                     response_headers["content-location"] = resp.geturl()
             except (

@@ -681,7 +681,7 @@ fn universal_newlines(text: &str) -> String {
 /// approximation of the OS's own `ELOOP`, not a byte-for-byte port of
 /// CPython's error text for that case (see this module's "Known
 /// divergence").
-pub(crate) fn resolve_non_strict(path: &Path) -> io::Result<PathBuf> {
+pub fn resolve_non_strict(path: &Path) -> io::Result<PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {

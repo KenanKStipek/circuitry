@@ -1000,7 +1000,7 @@ def run(req: RunRequest) -> RunResult:
             remote_library_source=gate_whole_document,
         )
         if came_in is not None:
-            from ..core.use import LIBRARY_ROOT_KEY
+            from ..capability_gate import LIBRARY_ROOT_KEY
 
             runtime_config[LIBRARY_ROOT_KEY] = str(came_in)
         root_def = compile_orchestration(

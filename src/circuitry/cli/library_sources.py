@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -186,9 +187,14 @@ class FolderSource:
     #: A local directory is always current; re-reading it is not a fetch.
     REFRESHABLE = False
 
-    def __init__(self, name: str, path: Path) -> None:
+    def __init__(
+        self, name: str, path: Path, *, hides: Callable[[Path], bool] | None = None
+    ) -> None:
         self.name = name
         self.path = path
+        #: Which files aren't there for whoever asks
+        #: (:meth:`LibraryRegistry.without_links_out`).
+        self._hides = hides
         self._cache: list[Entry] | None = None
 
     @property
@@ -248,7 +254,7 @@ class FolderSource:
         for suffix in FOLDER_SUFFIXES:
             found.extend(self.path.rglob(f"*{suffix}"))
         return sorted(
-            (p for p in found if p.is_file()),
+            (p for p in found if not (self._hides and self._hides(p)) and os.path.isfile(p)),
             key=lambda p: p.relative_to(self.path).as_posix(),
         )
 
@@ -505,6 +511,39 @@ class LibraryRegistry:
     def find_entry(self, ref: str) -> Entry | None:
         resolution = self.resolve(ref)
         return resolution.entry if resolution is not None else None
+
+    def leads_out(self, path: Path) -> bool:
+        """Whether what a source has at *path* is a link to a file that is in
+        none of the libraries. (What a remote source fetched has no links.)"""
+        from ..core.prompt_files import path_is_inside
+        from .document_consent import is_bundled
+
+        file = path.resolve()
+        roots = [getattr(source, "root", None) for source in self.sources]
+        return not (
+            any(root is not None and path_is_inside(file, Path(root).resolve()) for root in roots)
+            or is_bundled(file)
+            or self.is_cache_path(file)
+        )
+
+    def without_links_out(self, came_in: Path) -> LibraryRegistry:
+        """These libraries for a document that came in the folder *came_in*
+        and may not read the user's files. A link to one of those isn't there,
+        whether it leads anywhere or not: or the document could tell which
+        files the user has, by the entry that it gets."""
+        from ..core.prompt_files import path_is_inside
+
+        def hides(path: Path) -> bool:
+            return self.leads_out(path) and not path_is_inside(path.resolve(), came_in)
+
+        return LibraryRegistry(
+            [
+                FolderSource(source.name, source.path, hides=hides)
+                if isinstance(source, FolderSource)
+                else source
+                for source in self.sources
+            ]
+        )
 
     def is_cache_path(self, path: Path) -> bool:
         """Whether *path*, resolved (symlinks followed), lies inside some

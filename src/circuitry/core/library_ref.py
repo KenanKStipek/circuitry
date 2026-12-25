@@ -128,22 +128,7 @@ def resolve_ref(
         sha=sha,
         cache_path=cache_path,
         ambiguous_sources=list(resolution.ambiguous_sources),
-        leads_out=_leads_out(registry, path),
-    )
-
-
-def _leads_out(registry: LibraryRegistry, path: Path) -> bool:
-    """Whether what a source has at *path* is a link to a file that is in none
-    of the libraries. (What a remote source fetched has no links.)"""
-    from ..cli.document_consent import is_bundled
-    from .prompt_files import path_is_inside
-
-    file = path.resolve()
-    roots = [getattr(source, "root", None) for source in registry.sources]
-    return not (
-        any(root is not None and path_is_inside(file, Path(root).resolve()) for root in roots)
-        or is_bundled(file)
-        or registry.is_cache_path(file)
+        leads_out=registry.leads_out(path),
     )
 
 

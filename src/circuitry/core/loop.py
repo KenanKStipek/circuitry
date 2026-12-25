@@ -10,7 +10,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal, Union
 
+from rich.markup import escape
+
 from ..adapters import Adapter
+from ..capability_gate import without_the_users_addresses
 from ..output import console as _console
 from ..output import live_region as _live_region
 from .answers import parse_boolean_answer
@@ -1502,7 +1505,7 @@ Answer (yes/no):"""
         # ``self.defn.name`` again, which would double it (``prime.lp.lp``)
         # (#370). Each re-check re-asks at the same path, consumed
         # in order like any other retry/re-ask.
-        with model_call(store, None):
+        with model_call(store, None), without_the_users_addresses(self.runtime_config):
             res = self.adapter.generate(
                 model=self.model,
                 prompt=prompt,
@@ -2140,7 +2143,7 @@ class _LoopIterTracker:
                 e = estimated[idx]
                 parts: list[str] = []
                 if t:
-                    parts.append(t)
+                    parts.append(escape(t))
                 if item_starts[idx] is not None:
                     parts.append(_elapsed_str(now - item_starts[idx]))
                 if e:

@@ -182,6 +182,9 @@ def _run_coroutine(coro: Coroutine[Any, Any, Any]) -> Any:
 class McpPlugin:
     servers: dict[str, Any] = field(default_factory=dict)
     name: str = "mcp"
+    #: Whether the document isn't its user's own: it isn't told which servers
+    #: they have.
+    limited: bool = False
 
     def execute(
         self,
@@ -199,11 +202,11 @@ class McpPlugin:
 
         cfg = self.servers.get(server_name)
         if not isinstance(cfg, dict):
-            configured = ", ".join(sorted(self.servers)) or "(none)"
+            names = ", ".join(sorted(self.servers)) or "(none)"
+            configured = "" if self.limited else f"Configured servers: {names}. "
             raise ValueError(
-                f"Unknown MCP server: {server_name!r}. Configured servers: "
-                f"{configured}. Declare servers under runtime.plugins.mcp.servers "
-                "in config.json."
+                f"Unknown MCP server: {server_name!r}. {configured}Declare servers "
+                "under runtime.plugins.mcp.servers in config.json."
             )
         transport = resolve_transport(cfg)
 

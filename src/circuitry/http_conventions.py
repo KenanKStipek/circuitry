@@ -347,6 +347,39 @@ def scrub_embedded_urls(text: str) -> str:
     return _EMBEDDED_URL_RE.sub(lambda m: redact_request_url(m.group(0)), text)
 
 
+def hide_addresses(value: Any) -> Any:
+    """*value* with every ``scheme://...`` address in its text replaced, and
+    its host wherever else the text names it, for somebody who isn't to know
+    where that is: what :func:`redact_request_url` leaves of one can still hold
+    a key, in its path."""
+    if isinstance(value, str):
+        hosts = dict.fromkeys(map(_host_of, _EMBEDDED_URL_RE.findall(value)))
+        text = _EMBEDDED_URL_RE.sub(_hide_address, value)
+        for host in filter(None, hosts):
+            word = rf"(?<![\w.-]){re.escape(host)}(?![\w-]|\.\w)"
+            text = re.sub(word, _HIDDEN, text, flags=re.ASCII | re.IGNORECASE)
+        return text
+    if isinstance(value, Mapping):
+        return {key: hide_addresses(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [hide_addresses(item) for item in value]
+    return value
+
+
+_HIDDEN = "***REDACTED***"
+
+
+def _hide_address(found: re.Match[str]) -> str:
+    address = found.group(0)
+    return _HIDDEN + address[len(address.rstrip(".,:;")) :]
+
+
+def _host_of(address: str) -> str:
+    after = address.rstrip(".,:;").partition("://")[2]
+    netloc = re.split("[/?#]", after, maxsplit=1)[0].rpartition("@")[2]
+    return netloc[1:].partition("]")[0] if netloc.startswith("[") else netloc.partition(":")[0]
+
+
 def _host_port_text(netloc: str) -> str | None:
     """The raw port text in *netloc* (userinfo already stripped by the
     caller): ``None`` with no ``:`` separator at all (or none after an

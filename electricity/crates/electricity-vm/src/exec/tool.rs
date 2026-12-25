@@ -180,7 +180,22 @@ pub async fn run_tool(
         limited,
         confine_to,
     };
-    plugin.as_dyn().execute(params, &call).await
+    let result = plugin.as_dyn().execute(params, &call).await;
+    // `core/tool.py::_USERS_SERVERS`, of which electricity has this one.
+    if normalized != "systemone" {
+        return result;
+    }
+    let shown = |text: String| super::error_for_document(runtime_config, text);
+    match result {
+        Ok(mut result) => {
+            result.stderr = result.stderr.map(shown);
+            Ok(result)
+        }
+        Err(mut err) => {
+            err.message = shown(err.message);
+            Err(err)
+        }
+    }
 }
 
 /// `core/tool.py::DEFAULT_TOOL_TIMEOUT_SECONDS`.

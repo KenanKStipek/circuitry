@@ -128,7 +128,7 @@ impl std::error::Error for EngineError {}
 /// which a plain `.contains("--events")` never matches, so detection
 /// silently read every such run as "this binary has no --events" and
 /// fell back to running it with the live-state file only.
-pub(crate) fn strip_ansi_escapes(text: &str) -> String {
+pub fn strip_ansi_escapes(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     // Looked for to the end of `text` once, not for every escape.

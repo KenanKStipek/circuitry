@@ -124,19 +124,19 @@ def register_doctor(app: typer.Typer) -> None:
         # ConfigSource.note — so there is one row for this, not two.
         table.add_row("Config sources", describe_config_sources(resolved_cfg.sources))
         for config_warning in resolved_cfg.resolution_warnings():
-            table.add_row("Config warning", f"[yellow]WARN[/yellow] {config_warning}")
+            table.add_row("Config warning", f"[yellow]WARN[/yellow] {escape(str(config_warning))}")
         table.add_row(
             "Effective adapter",
-            f"{effective.adapter} (source: {effective.sources.get('adapter')})",
+            f"{escape(str(effective.adapter))} (source: {escape(str(effective.sources.get('adapter')))})",
         )
         table.add_row(
             "Effective model",
-            f"{effective.model} (source: {effective.sources.get('model')})",
+            f"{escape(str(effective.model))} (source: {escape(str(effective.sources.get('model')))})",
         )
         for secret_path in (GLOBAL_CONFIG_PATH, GLOBAL_CONFIG_DIR / ".env"):
             warning = _insecure_mode_warning(secret_path)
             if warning:
-                table.add_row("Secrets file mode", f"[yellow]WARN[/yellow] {warning}")
+                table.add_row("Secrets file mode", f"[yellow]WARN[/yellow] {escape(str(warning))}")
         table.add_row("User .env", _describe_user_env(last_user_env_result()))
 
         # Backend detection
@@ -155,7 +155,7 @@ def register_doctor(app: typer.Typer) -> None:
             if effective.model in ollama.models:
                 table.add_row("Model present", "YES")
             else:
-                table.add_row("Model present", f"NO (missing: {effective.model})")
+                table.add_row("Model present", f"NO (missing: {escape(str(effective.model))})")
 
         # Generate test
         if generate:
@@ -172,9 +172,9 @@ def register_doctor(app: typer.Typer) -> None:
                     prompt="Say hello in 5 words.",
                     timeout_seconds=15,
                 )
-                table.add_row("Generate test", f"OK ({res.text})")
+                table.add_row("Generate test", f"OK ({escape(str(res.text))})")
             except Exception as e:
-                table.add_row("Generate test", f"FAIL ({e})")
+                table.add_row("Generate test", f"FAIL ({escape(str(e))})")
                 console.print(table)
                 raise typer.Exit(code=1) from e
 
@@ -200,7 +200,7 @@ def _describe_user_env(result: UserEnvResult | None) -> str:
         return "— (not loaded this run)"
     if not result.loaded:
         if result.warning:
-            return f"[yellow]WARN[/yellow] {result.warning}"
+            return f"[yellow]WARN[/yellow] {escape(str(result.warning))}"
         return f"— (no file at {result.path})"
     parts = [f"loaded {result.path}"]
     parts.append(f"supplied: {_render_names(result.supplied)}")
@@ -209,7 +209,7 @@ def _describe_user_env(result: UserEnvResult | None) -> str:
     if result.invalid:
         parts.append(f"invalid (skipped): {_render_names(result.invalid)}")
     if result.warning:
-        parts.append(f"[yellow]WARN[/yellow] {result.warning}")
+        parts.append(f"[yellow]WARN[/yellow] {escape(str(result.warning))}")
     return "; ".join(parts)
 
 
@@ -267,7 +267,7 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
                 table.add_row(
                     name,
                     "[red]missing deps[/red]",
-                    f"{r.missing}" + (f" — {r.message}" if r.message else ""),
+                    f"{escape(str(r.missing))}" + (f" — {escape(str(r.message))}" if r.message else ""),
                 )
                 any_failed = True
         console.print(table)
@@ -295,7 +295,7 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
                 table.add_row(
                     name,
                     "[red]missing deps[/red]",
-                    f"{r.missing}" + (f" — {r.message}" if r.message else ""),
+                    f"{escape(str(r.missing))}" + (f" — {escape(str(r.message))}" if r.message else ""),
                 )
                 any_failed = True
         console.print(table)
@@ -325,7 +325,7 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
                 table.add_row(
                     display,
                     "[red]missing deps[/red]",
-                    f"{r.missing}" + (f" — {r.message}" if r.message else ""),
+                    f"{escape(str(r.missing))}" + (f" — {escape(str(r.message))}" if r.message else ""),
                 )
                 any_failed = True
         console.print(table)

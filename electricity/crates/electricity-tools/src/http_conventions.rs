@@ -261,6 +261,78 @@ pub fn scrub_embedded_urls(text: &str) -> String {
     out
 }
 
+/// `http_conventions.py::hide_addresses`: *text* with every `scheme://...`
+/// address in it replaced, and its host wherever else the text names it, for
+/// somebody who isn't to know where that is: what [`redact_request_url`]
+/// leaves of one can still hold a key, in its path.
+pub fn hide_addresses(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut hosts: Vec<&str> = Vec::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let len = match embedded_url_len(rest) {
+            Some(len) => {
+                let address = &rest[..len];
+                let end = address.trim_end_matches(['.', ',', ':', ';']).len();
+                out.push_str(HIDDEN);
+                out.push_str(&address[end..]);
+                let host = host_of(&address[..end]);
+                if !host.is_empty() && !hosts.contains(&host) {
+                    hosts.push(host);
+                }
+                len
+            }
+            None => {
+                out.push(first);
+                first.len_utf8()
+            }
+        };
+        rest = &rest[len..];
+    }
+    hosts.iter().fold(out, |text, host| hide_word(&text, host))
+}
+
+const HIDDEN: &str = "***REDACTED***";
+
+fn host_of(address: &str) -> &str {
+    let after = address.split_once("://").map_or("", |(_, after)| after);
+    let netloc = after.split(['/', '?', '#']).next().unwrap_or("");
+    let netloc = netloc.rsplit_once('@').map_or(netloc, |(_, host)| host);
+    match netloc.strip_prefix('[') {
+        Some(host) => host.split(']').next().unwrap_or(""),
+        None => netloc.split(':').next().unwrap_or(""),
+    }
+}
+
+/// *text* with [`HIDDEN`] for each *word* in it, in whatever letter case.
+fn hide_word(text: &str, word: &str) -> String {
+    let (lower, word) = (text.to_ascii_lowercase(), word.to_ascii_lowercase());
+    let letter = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(text.len());
+    let (mut done, mut from) = (0, 0);
+    while let Some(at) = lower[from..].find(&word).map(|at| from + at) {
+        let end = at + word.len();
+        let mut before = lower[..at].chars().rev();
+        let mut after = lower[end..].chars();
+        let goes_on = before
+            .next()
+            .is_some_and(|c| letter(c) || matches!(c, '.' | '-'))
+            || match after.next() {
+                Some('.') => after.next().is_some_and(letter),
+                Some(c) => letter(c) || c == '-',
+                None => false,
+            };
+        if goes_on {
+            from = at + lower[at..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        }
+        out.push_str(&text[done..at]);
+        out.push_str(HIDDEN);
+        (done, from) = (end, end);
+    }
+    out + &text[done..]
+}
+
 /// Any ASCII control character (0x00-0x1F, 0x7F) or ASCII whitespace
 /// (space is 0x20, already inside that first range) -- a URL or proxy
 /// value containing one is refused before any I/O, on both engines,

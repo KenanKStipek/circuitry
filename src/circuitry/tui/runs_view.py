@@ -340,7 +340,7 @@ class RunsScreen(ViewScreen):
         if tree is None:
             return
         tree.clear()
-        tree.root.label = self._root_label()
+        tree.root.label = Text(self._root_label())
         tree.root.data = ""
         tree.root.expand()
         placed: dict[str, Any] = {}

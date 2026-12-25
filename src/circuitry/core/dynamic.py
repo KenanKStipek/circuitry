@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal, Union
 
+from rich.markup import escape
+
 from ..adapters import Adapter
 from ..output import console as _console
 from ..output import live_region as _live_region
@@ -1646,7 +1648,7 @@ class _TreeStatus:
                 e = estimated.get(name, 0)
                 parts: list[str] = []
                 if t:
-                    parts.append(t)
+                    parts.append(escape(t))
                 if name in item_starts:
                     parts.append(_elapsed_str(now - item_starts[name]))
                 if e:

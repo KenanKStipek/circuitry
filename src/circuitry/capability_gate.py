@@ -18,8 +18,11 @@ document stays unrestricted, matching the rest of #275's scope).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any
+
+from .http_conventions import hide_addresses
 
 #: ``runtime_config`` key holding the run's capability ceiling: a list of
 #: capability names, or absent entirely when no ceiling applies. Mirrors
@@ -31,6 +34,12 @@ CAPABILITY_CEILING_KEY = "_capability_ceiling"
 #: uses, as it was approved with it (resolved path -> content digest). Set by
 #: the consent gate, never by a document.
 APPROVED_FILES_KEY = "_approved_files"
+
+#: ``runtime_config`` key: the folder that the enclosing library document came
+#: in (``cli.library_sources.library_root``, resolved). Absent for the user's
+#: own. Set by the run for its own document, and by ``core.use`` for a library
+#: entry, never by a document.
+LIBRARY_ROOT_KEY = "_library_root"
 
 #: ``runtime_config`` key: the capabilities this one run was given on its
 #: command line or by its caller, whatever document asks.
@@ -116,3 +125,21 @@ def require_within_ceiling(
             f"consented capabilities ({', '.join(sorted(ceiling)) or 'none'}). "
             f"{allow_hint(beyond)}"
         )
+
+
+@contextmanager
+def without_the_users_addresses(runtime_config: Mapping[str, Any] | None) -> Iterator[None]:
+    """For a call to the user's model provider or to another server of
+    theirs. Its error is for the enclosing document to read (``meta.error``),
+    and to a library's it doesn't say where that server is: that is one of the
+    user's settings, and can hold a key."""
+    try:
+        yield
+    except Exception as exc:
+        said = str(exc)
+        shown = hide_addresses(said) if LIBRARY_ROOT_KEY in (runtime_config or {}) else said
+        if shown != said:
+            exc.args = (shown,)
+            if str(exc) != shown:
+                raise RuntimeError(shown) from None
+        raise

@@ -10,13 +10,18 @@ shrinks.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, TypeVar, cast
+
+from rich.text import Text
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from textual.dom import DOMNode
     from textual.events import Resize
     from textual.geometry import Size
     from textual.widget import Widget
+
+Value = TypeVar("Value")
 
 #: Below this width the layout drops padding, borders and secondary copy.
 COMPACT_WIDTH = 48
@@ -104,3 +109,11 @@ class ResponsiveLayout:
     def on_resize(self, event: Resize) -> None:
         """Textual message handler: re-stamp classes for the new size."""
         self.apply_size_classes(event.size)
+
+
+def as_text(options: Iterable[tuple[str, Value]]) -> list[tuple[Text, Value]]:
+    """Dropdown *options* whose words are shown as they are. Textual takes a
+    plain string for markup, which can crash the app or carry a link that runs
+    one of its actions, and these are names from documents, libraries and
+    model lists."""
+    return [(Text(words), value) for words, value in options]

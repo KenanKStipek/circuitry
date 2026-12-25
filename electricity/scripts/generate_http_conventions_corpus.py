@@ -219,7 +219,8 @@ def _redaction_cases() -> list[dict[str, Any]]:
 
 def _scrub_cases() -> list[dict[str, Any]]:
     """`scrub_embedded_urls`: every `scheme://...` URL found anywhere
-    inside a larger piece of text, redacted in place.
+    inside a larger piece of text, redacted in place. `hide_addresses`:
+    the same ones, gone.
     """
     texts = [
         # U+001F ends an embedded URL (`_EMBEDDED_URL_BOUNDARY`, what
@@ -231,8 +232,23 @@ def _scrub_cases() -> list[dict[str, Any]]:
         "bad url http://h/a\x1fb:c@d",
         "cannot connect to ws://alice:hiddencredentialvalue@host:8000/rpc (ConnectionRefusedError)",
         "no url here at all",
+        "openai request failed (curl exit 7) model='m' url=https://gw.test/K3Y/v1: curl: (7) no",
+        "('https://a/b'), <http://c/d>; see ftp://e/f., x://y",
+        "://a a:// é://b é-http://größe/ü... https://",
+        "url=http://gw.test/K3Y: curl: (6) Could not resolve host: gw.test",
+        "http://u:p@GW.test:8000: no (GW.TEST) or gw.test. but my-gw.test, gw.test.org, gw.testy, x.gw.test",
+        "ws://[::1]:9/x and http://größe?q: port 9 on ::1, fe80::1, größe, größer",
+        "http://a http://a.b file:///a a a.b b http://, http://. http://aa aaa aa",
+        "",
     ]
-    return [{"text": text, "scrubbed": http_conventions.scrub_embedded_urls(text)} for text in texts]
+    return [
+        {
+            "text": text,
+            "scrubbed": http_conventions.scrub_embedded_urls(text),
+            "hidden": http_conventions.hide_addresses(text),
+        }
+        for text in texts
+    ]
 
 
 def _proxy_redaction_cases() -> list[dict[str, Any]]:

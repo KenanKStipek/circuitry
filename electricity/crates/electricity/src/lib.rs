@@ -1225,9 +1225,11 @@ fn report_line_colors_enabled(
 
 /// `output.py::without_controls`: *text* so that a terminal can only show it.
 /// What a document says, a model answers or a file is called could otherwise
-/// hide a line, move the cursor or fill the clipboard.
+/// hide a line, move the cursor, fill the clipboard, or have the text after it
+/// written the other way round.
 pub fn without_controls(text: &str) -> String {
-    let shows = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let shows = |c: &char| !(c.is_control() || turns(*c)) || matches!(c, '\n' | '\t');
     text.chars().filter(shows).collect()
 }
 
@@ -2976,7 +2978,8 @@ mod tests {
 
     #[test]
     fn a_report_line_only_shows() {
-        let message = "R\u{1b}]52;c;aGk=\u{1b}\\\u{7}\u{1b}[2J\r\u{9b}31m\tx";
+        let message =
+            "R\u{1b}]52;c;aGk=\u{1b}\\\u{7}\u{1b}[2J\r\u{9b}31m\tx\u{202a}\u{202e}\u{2066}\u{2069}";
         let line = format_report_line(electricity_bytecode::ReportLevel::Info, message, true);
         assert_eq!(line, "▸ R]52;c;aGk=\\[2J31m\tx");
     }

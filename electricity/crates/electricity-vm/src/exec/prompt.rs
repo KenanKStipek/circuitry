@@ -808,7 +808,8 @@ async fn generate_with_fallbacks(
         drop(_clear_live);
         *live_attempt += 1;
         match generate_outcome {
-            Err(err) => {
+            Err(mut err) => {
+                err.message = super::error_for_document(run_ctx.runtime_config, err.message);
                 attempts_meta.push(
                     AttemptEntry {
                         adapter: adapter_name.clone(),

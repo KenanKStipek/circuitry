@@ -45,7 +45,6 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
-from textual.markup import escape
 from textual.message import Message
 from textual.widgets import Button, Input, Label, Select, Static
 
@@ -82,6 +81,7 @@ from .launch import (
     model_options,
     placeholder_for,
 )
+from .layout import as_text
 from .screens import ViewScreen, ViewSpec
 from .theme import status_style, theme_colour
 
@@ -378,7 +378,7 @@ class RunScreen(ViewScreen):
         return [
             Label("Orchestration", classes="form-label"),
             Select(
-                [(choice.option, choice.key) for choice in self._choices],
+                as_text((choice.option, choice.key) for choice in self._choices),
                 prompt="Pick an orchestration",
                 id="run-orchestration",
             ),
@@ -390,14 +390,14 @@ class RunScreen(ViewScreen):
             Vertical(id="run-form"),
             Label("Adapter", classes="form-label"),
             Select(
-                _override_options(adapter_options(self._config)),
+                as_text(_override_options(adapter_options(self._config))),
                 value=NO_OVERRIDE,
                 allow_blank=False,
                 id="run-adapter",
             ),
             Label("Model", classes="form-label"),
             Select(
-                _model_options(model_options(self._config)),
+                as_text(_model_options(model_options(self._config))),
                 value=NO_OVERRIDE,
                 allow_blank=False,
                 id="run-model",
@@ -407,7 +407,7 @@ class RunScreen(ViewScreen):
                 id="run-model-custom",
                 classes="hidden",
             ),
-            Static("", id="run-model-note", classes="view-note hidden"),
+            Static("", id="run-model-note", classes="view-note hidden", markup=False),
             Label("Scoring", classes="form-label"),
             Select(_switch_options(), value=NO_OVERRIDE, allow_blank=False, id="run-scoring"),
             Label("Routing", classes="form-label"),
@@ -421,7 +421,8 @@ class RunScreen(ViewScreen):
                 Button("Cancel run", id="run-cancel", disabled=True),
                 id="run-actions",
             ),
-            Static(IDLE, id="run-status"),
+            # markup=False: an error quotes what a document or a model said.
+            Static(IDLE, id="run-status", markup=False),
         ]
 
     def _execution_pane(self) -> list[Any]:
@@ -468,7 +469,7 @@ class RunScreen(ViewScreen):
             )
             self._choices = [choice, *self._choices]
             select: Select[str] = self.query_one("#run-orchestration", Select)
-            select.set_options([(c.option, c.key) for c in self._choices])
+            select.set_options(as_text((c.option, c.key) for c in self._choices))
         self._pending_trust = (choice.key, trust)
         self._pending_remote_library_source = (choice.key, remote_library_source)
         self.query_one("#run-orchestration", Select).value = choice.key
@@ -538,9 +539,9 @@ class RunScreen(ViewScreen):
                 id=f"run-field-{index}",
             )
             await container.mount(
-                Label(spec.label, classes="form-label"),
+                Label(spec.label, classes="form-label", markup=False),
                 box,
-                Static("", id=f"run-error-{index}", classes="field-error"),
+                Static("", id=f"run-error-{index}", classes="field-error", markup=False),
             )
             self._fields.append((spec, box))
 
@@ -552,7 +553,7 @@ class RunScreen(ViewScreen):
         options = _model_options(
             model_options(self._config, orch, extra=self._adapter_models)
         )
-        select.set_options(options)
+        select.set_options(as_text(options))
         values = {value for _, value in options}
         # ``set_options`` resets the selection; put the user's choice back
         # when it survived the repaint.
@@ -1017,13 +1018,7 @@ class RunScreen(ViewScreen):
         status.remove_class("-failed", "-done")
         if self._status_class:
             status.add_class(self._status_class)
-        # A report's message is free text (#615): escaping only that part
-        # keeps a literal bracket in it from being parsed as markup and
-        # crashing the app, without touching the status line's own markup.
-        markup = self._status_base
-        if self._latest_report:
-            markup = f"{markup}\n\u25b8 {escape(self._latest_report)}"
-        status.update(markup)
+        status.update(text)
         self._status_text = text
 
     @property

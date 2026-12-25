@@ -343,8 +343,14 @@ fn loads_a_folder(name: &str, params: &Dict, stage: Params) -> bool {
     if stage != Params::Final && model.contains("{{") {
         return false;
     }
-    let path = std::path::Path::new(&model);
-    model.starts_with('.') || path.is_absolute() || path.exists()
+    // (A model's name is `name` or `owner/name`. Only for one of those is it
+    // looked at what is here, or a document could ask about any file.)
+    let word = |part: &str| {
+        let starts = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        part.starts_with(starts) && part.chars().all(|c| starts(c) || matches!(c, '.' | '-'))
+    };
+    let (owner, name) = model.split_once('/').unwrap_or(("_", &model));
+    !(word(owner) && word(name)) || Path::new(&model).exists()
 }
 
 /// `plugins/capabilities.py::written_params`: what a `tool` effect gives its

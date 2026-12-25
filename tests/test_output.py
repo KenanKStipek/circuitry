@@ -110,7 +110,7 @@ def test_print_does_not_swallow_a_full_disk() -> None:
 
 
 #: Puts text in the clipboard, clears the screen, starts a colour.
-CONTROLS = "\x1b]52;c;ZWNobyBoaQ==\x1b\\\x07\x1b[2J\r\x9b31m\x7f"
+CONTROLS = "\x1b]52;c;ZWNobyBoaQ==\x1b\\\x07\x1b[2J\r\x9b31m\x7f\u202e\u2066"
 
 
 def test_what_is_printed_only_shows_on_a_terminal() -> None:
@@ -129,6 +129,14 @@ def test_what_is_printed_only_shows_on_a_terminal() -> None:
     assert {c for c in words if not c.isprintable()} == {"\n"}
     for word in ("error]52;c;", "cell]52;c;", "# source]52;c;"):
         assert word in words
+
+
+def test_a_link_in_a_style_does_not_reach_the_terminal() -> None:
+    """Its address is written as it is, and the terminal acts on it."""
+    shown = io.StringIO()
+    console = ResilientConsole(file=shown, force_terminal=True, color_system="standard", width=80)
+    console.print("[red link=x\x1b\\\x1bc]a[/] [link=https://x.test]b[/link]")
+    assert shown.getvalue() == "\x1b[31ma\x1b[0m b\n"
 
 
 def test_data_that_goes_elsewhere_is_left_as_it_is() -> None:

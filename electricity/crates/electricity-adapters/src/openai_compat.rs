@@ -375,6 +375,13 @@ pub async fn chat_completion(
         });
     }
 
+    if matches!(model, "." | "..") && cfg.chat_completions_path.contains("{model}") {
+        return Err(AdapterError {
+            message: format!("'{model}' is no name of a model: it would lead to another address."),
+            retry: RetryInfo::not_retryable(),
+            py_class: PyExc::ValueError,
+        });
+    }
     // Quoted, so that a name with a `../` or a `?` in it can't lead to another
     // address there.
     let model_in_path = electricity_value::pycompat::quote(model);

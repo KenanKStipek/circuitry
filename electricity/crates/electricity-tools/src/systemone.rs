@@ -874,22 +874,18 @@ fn read_state_file(
             ))));
         }
     }
-    let resolved = match Path::new(path_text).canonicalize() {
-        Ok(p) => p,
-        Err(err) => {
-            return Err(StateFailure::Error(value_error(format!(
-                "systemone: params.state_file {} cannot be read: {}",
-                Value::Str(path_text.to_string()).py_repr(),
-                strerror(&err)
-            ))));
-        }
-    };
-    if resolved != within && !resolved.starts_with(&within) {
+    // Where it leads comes first: what is elsewhere gets one answer, whether it
+    // is there or not, or a document could tell which files the user has.
+    let resolved = electricity_compiler::prompt_files::resolve_non_strict(Path::new(path_text));
+    let resolved = resolved
+        .ok()
+        .filter(|resolved| resolved.starts_with(&within));
+    let Some(resolved) = resolved else {
         return Err(StateFailure::Error(value_error(format!(
             "systemone: params.state_file {} resolves outside params.within",
             Value::Str(path_text.to_string()).py_repr()
         ))));
-    }
+    };
     let metadata = match resolved.metadata() {
         Ok(m) => m,
         Err(err) => {
@@ -1863,6 +1859,34 @@ mod tests {
             err.message
                 .contains("this document has no project, so it cannot read a params.state_file")
         );
+    }
+
+    /// Whether it is there or not, or a document could tell which files are.
+    #[test]
+    fn a_state_file_elsewhere_gets_one_answer() {
+        let (project, outside) = (TempDir::new(), TempDir::new());
+        std::fs::write(outside.0.join("there"), "x").unwrap();
+        std::os::unix::fs::symlink(outside.0.join("nowhere"), project.0.join("link")).unwrap();
+        std::os::unix::fs::symlink(outside.0.join("circle"), outside.0.join("circle")).unwrap();
+        for path in [
+            outside.0.join("there"),
+            outside.0.join("nowhere"),
+            outside.0.join("there/x"),
+            outside.0.join("circle"),
+            outside.0.clone(),
+            project.0.join("link"),
+        ] {
+            let within = project.0.to_str();
+            let refused = read_state_file(path.to_str().unwrap(), within, true, within);
+            let Err(StateFailure::Error(err)) = refused else {
+                panic!("expected a plain error for {path:?}");
+            };
+            let named = Value::Str(path.display().to_string()).py_repr();
+            assert_eq!(
+                err.message,
+                format!("systemone: params.state_file {named} resolves outside params.within")
+            );
+        }
     }
 
     #[test]

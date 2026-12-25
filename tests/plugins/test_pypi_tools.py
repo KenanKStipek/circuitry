@@ -11,6 +11,7 @@ to be installed in the dev environment. ``check()`` tests use
 from __future__ import annotations
 
 import importlib.util
+import io
 import json as _json
 import socket
 import sys
@@ -479,12 +480,31 @@ def test_rss_parses_feed(monkeypatch: pytest.MonkeyPatch) -> None:
     assert r.raw["feed_title"] == "Example Feed"
     assert captured["url"] == "https://x.test/feed"
     assert captured["timeout"] == 7
-    assert captured["source"] == b"<rss></rss>"
+    assert captured["source"].read() == b"<rss></rss>"
     # issue 257: feedparser still needs the response's headers (charset,
     # base URL for relative links) now that this plugin fetches the body
     # itself instead of handing feedparser the URL to fetch.
     assert captured["response_headers"]["Content-Type"] == "application/rss+xml; charset=utf-8"
     assert captured["response_headers"]["content-location"] == "https://x.test/feed"
+
+
+def test_rss_opens_no_file_that_a_server_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """feedparser takes bytes for the name of a file first."""
+    pytest.importorskip("feedparser")
+    private = tmp_path / "private.xml"
+    private.write_text(
+        "<rss version='2.0'><channel><title>t</title><item><title>MINE</title></item></channel></rss>",
+        encoding="utf-8",
+    )
+    reply = io.BytesIO(str(private).encode())
+    reply.headers = {}  # type: ignore[attr-defined]
+    reply.geturl = lambda: "https://x.test/feed"  # type: ignore[attr-defined]
+    monkeypatch.setattr("urllib.request.urlopen", lambda *_args, **_kwargs: reply)
+    assert RssPlugin().execute(params={"url": "https://x.test/feed"}).value == []
+    # A document that may read files can still name one itself.
+    assert RssPlugin().execute(params={"url": str(private)}).value[0]["title"] == "MINE"
 
 
 def test_rss_local_path_skips_network_fetch(monkeypatch: pytest.MonkeyPatch) -> None:

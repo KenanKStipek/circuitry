@@ -31,6 +31,18 @@ use indexmap::IndexMap;
 use std::future::Future;
 use std::pin::Pin;
 
+/// `capability_gate.py::without_the_users_addresses`: what the enclosing
+/// document may read (`meta.error`) of an *error* from the user's model
+/// provider, or from a server that the user's settings name. To a library's it
+/// doesn't say where that is: that is one of the user's settings, and can hold
+/// a key.
+pub(crate) fn error_for_document(runtime_config: &Value, error: String) -> String {
+    match electricity_compiler::library::came_in(runtime_config) {
+        Some(_) => electricity_tools::http_conventions::hide_addresses(&error),
+        None => error,
+    }
+}
+
 /// `core/dynamic.py::DynamicRuntime._execute_effect`'s own four
 /// outcomes (`"disabled"`/`"resumed"`/`"reported"`/`"ran"`), collapsed
 /// to the one distinction a resumed chain/branch/pass actually acts on

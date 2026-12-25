@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import logging
+import os
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -13,8 +14,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from rich.markup import escape
+
 from ..adapters import Adapter
 from ..adapters._retry import RetryInfo, next_backoff_delay_ms
+from ..capability_gate import LIBRARY_ROOT_KEY, without_the_users_addresses
 from ..output import console as _console
 from .cancellation import (
     RunCancelledBySignal,
@@ -710,18 +714,14 @@ def resolve_filesystem_use_path(
     """
     from .prompt_files import path_is_inside
 
+    # (`os.path.isfile`: a folder that the user can't enter has no files, where
+    # `Path.is_file` would tell that it is there.)
     if came_in is not None and document_dir is not None:
         own = document_dir / value
-        if own.is_file() and path_is_inside(own.resolve(), came_in):
+        if os.path.isfile(own) and path_is_inside(own.resolve(), came_in):
             return own
-    candidate = Path(value)
-    if candidate.exists() and candidate.is_file():
-        return candidate
-    if document_dir is not None:
-        relative = document_dir / value
-        if relative.exists() and relative.is_file():
-            return relative
-    return None
+    candidates = [Path(value), *([document_dir / value] if document_dir is not None else [])]
+    return next((candidate for candidate in candidates if os.path.isfile(candidate)), None)
 
 
 def path_not_found_message(name: str, value: str) -> str:
@@ -745,13 +745,6 @@ def orchestration_not_found_message(name: str, value: str) -> str:
         "Provide a valid file path or a bundled orchestration name "
         "(run `cof list` to see available names)."
     )
-
-
-#: ``runtime_config`` key: the folder that the enclosing library document came
-#: in (``cli.library_sources.library_root``, resolved). Absent for the user's
-#: own. Set by the run for its own document and here for a library entry,
-#: never by a document.
-LIBRARY_ROOT_KEY = "_library_root"
 
 
 @dataclass(frozen=True)
@@ -899,9 +892,11 @@ class UseRuntime:
             resolved = self._resolve_library_ref(self.defn.ref)
             if resolved is not None:
                 return resolved
+            # Which libraries the user has is not for a library's document.
+            names = f" ({self._source_names()})" if self._came_in() is None else ""
             raise ValueError(
                 f"Use effect '{self.defn.name}': ref '{self.defn.ref}' did not resolve "
-                f"in any configured library source ({self._source_names()}). "
+                f"in any configured library source{names}. "
                 "Run `cof list` to see available entries."
             )
 
@@ -917,7 +912,9 @@ class UseRuntime:
         legacy = self.defn.orchestration
         if legacy:
             resolved_path = self._find_file(legacy)
-            if resolved_path is None:
+            # (A file that the document may not open is as good as none, or
+            # what runs would tell it that there is one.)
+            if resolved_path is None or not self._may_open(resolved_path):
                 bundled = self._resolve_library_ref(legacy)
                 if bundled is not None:
                     return bundled
@@ -955,18 +952,26 @@ class UseRuntime:
         answer, or the document could tell which files the user has."""
         from ..capability_gate import require_within_ceiling
         from ..plugins.capabilities import FS_READ
-        from .prompt_files import path_is_inside
 
-        came_in = self._came_in()
-        if came_in is None or (
-            resolved is not None and path_is_inside(resolved.resolve(), came_in)
-        ):
+        if self._came_in() is None or (resolved is not None and self._is_its_own(resolved)):
             return
         require_within_ceiling(
             f"use '{self.defn.name}': {value!r}, not in the document's own folder,",
             frozenset({FS_READ}),
             self.runtime_config,
         )
+
+    def _is_its_own(self, file: Path) -> bool:
+        """Whether *file* is in the folder that the enclosing library
+        document came in."""
+        from .prompt_files import path_is_inside
+
+        came_in = self._came_in()
+        return came_in is not None and path_is_inside(file.resolve(), came_in)
+
+    def _may_open(self, file: Path) -> bool:
+        """Whether the enclosing document may open *file*."""
+        return self._came_in() is None or self._is_its_own(file) or self._may_read_files()
 
     def _may_read_files(self) -> bool:
         """Whether the enclosing document may read the user's files."""
@@ -982,19 +987,25 @@ class UseRuntime:
         needed — validate/preflight normally catches that first, so reaching it
         here means the cache went away between check and run.
         """
-        from .library_ref import LibraryRefError, record_pin, resolve_ref
+        from .library_ref import (
+            LibraryRefError,
+            build_registry,
+            record_pin,
+            resolve_ref,
+        )
 
+        registry = build_registry(self.runtime_config)
+        came_in = self._came_in()
+        if came_in is not None and not self._may_read_files():
+            registry = registry.without_links_out(came_in)
         try:
-            resolved = resolve_ref(ref, runtime=self.runtime_config)
+            resolved = resolve_ref(ref, registry=registry)
         except LibraryRefError as exc:
+            if came_in is not None:
+                return None  # Which library isn't there yet isn't its to know.
             raise ValueError(f"Use effect '{self.defn.name}': {exc}") from exc
 
-        # A link to one of the user's files isn't there for a library document
-        # that may not read those: like one that leads nowhere, or the document
-        # could tell which files the user has.
-        if resolved is None or (
-            resolved.is_outside(self._came_in()) and not self._may_read_files()
-        ):
+        if resolved is None:
             return None
 
         record_pin(self.runtime_config, resolved)
@@ -1678,7 +1689,7 @@ class UseRuntime:
                     elapsed = time.monotonic() - t0
                     line = (
                         f"{indent}[ok]✓[/ok] [green]⊕[/green] {self.display_name}"
-                        f" [dim]{label} | {_elapsed_str(elapsed)} (dry)[/dim]"
+                        f" [dim]{escape(label)} | {_elapsed_str(elapsed)} (dry)[/dim]"
                     )
                     if self.cb_done is not None:
                         self.cb_done(line)
@@ -2029,7 +2040,10 @@ class UseRuntime:
                     # A false or unreadable expectation fails this attempt —
                     # retries/on_error apply exactly like any other failure.
                     if self.defn.expect is not None:
-                        with model_call(store, self.defn.name):
+                        with (
+                            model_call(store, self.defn.name),
+                            without_the_users_addresses(self.runtime_config),
+                        ):
                             outcome = evaluate_expect(
                                 self.defn.expect,
                                 value=node["value"],
@@ -2052,7 +2066,7 @@ class UseRuntime:
                         elapsed = time.monotonic() - t0
                         line = (
                             f"{indent}[ok]✓[/ok] [green]⊕[/green] {self.display_name}"
-                            f" [dim]{label} | {_elapsed_str(elapsed)}[/dim]"
+                            f" [dim]{escape(label)} | {_elapsed_str(elapsed)}[/dim]"
                         )
                         if self.cb_done is not None:
                             self.cb_done(line)
@@ -2112,7 +2126,7 @@ class UseRuntime:
                     elapsed = time.monotonic() - t0
                     line = (
                         f"{indent}[err]✗[/err] [green]⊕[/green] {self.display_name}"
-                        f" [dim]{label} | {_elapsed_str(elapsed)}[/dim]"
+                        f" [dim]{escape(label)} | {_elapsed_str(elapsed)}[/dim]"
                     )
                     if self.cb_error is not None:
                         self.cb_error(line)
@@ -2183,7 +2197,7 @@ class UseRuntime:
                 elapsed = time.monotonic() - t0
                 line = (
                     f"{indent}[err]✗[/err] [green]⊕[/green] {self.display_name}"
-                    f" [dim]{label} | {_elapsed_str(elapsed)}[/dim]"
+                    f" [dim]{escape(label)} | {_elapsed_str(elapsed)}[/dim]"
                 )
                 if self.cb_error is not None:
                     self.cb_error(line)

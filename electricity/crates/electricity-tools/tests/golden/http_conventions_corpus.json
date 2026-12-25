@@ -280,15 +280,58 @@
   "scrub_cases": [
     {
       "text": "bad url http://h/a\u001fb:c@d",
-      "scrubbed": "bad url http://h/a\u001fb:c@d"
+      "scrubbed": "bad url http://h/a\u001fb:c@d",
+      "hidden": "bad url ***REDACTED***\u001fb:c@d"
     },
     {
       "text": "cannot connect to ws://alice:hiddencredentialvalue@host:8000/rpc (ConnectionRefusedError)",
-      "scrubbed": "cannot connect to ws://host:8000/rpc (ConnectionRefusedError)"
+      "scrubbed": "cannot connect to ws://host:8000/rpc (ConnectionRefusedError)",
+      "hidden": "cannot connect to ***REDACTED*** (ConnectionRefusedError)"
     },
     {
       "text": "no url here at all",
-      "scrubbed": "no url here at all"
+      "scrubbed": "no url here at all",
+      "hidden": "no url here at all"
+    },
+    {
+      "text": "openai request failed (curl exit 7) model='m' url=https://gw.test/K3Y/v1: curl: (7) no",
+      "scrubbed": "openai request failed (curl exit 7) model='m' url=https://gw.test/K3Y/v1: curl: (7) no",
+      "hidden": "openai request failed (curl exit 7) model='m' url=***REDACTED***: curl: (7) no"
+    },
+    {
+      "text": "('https://a/b'), <http://c/d>; see ftp://e/f., x://y",
+      "scrubbed": "('https://a/b'), <http://c/d>; see ftp://e/f., x://y",
+      "hidden": "('***REDACTED***'), <***REDACTED***>; see ***REDACTED***., ***REDACTED***"
+    },
+    {
+      "text": "://a a:// é://b é-http://größe/ü... https://",
+      "scrubbed": "://a a:// é://b é-http://größe/ü... https://",
+      "hidden": "://a a:// é://b é-***REDACTED***... https://"
+    },
+    {
+      "text": "url=http://gw.test/K3Y: curl: (6) Could not resolve host: gw.test",
+      "scrubbed": "url=http://gw.test/K3Y: curl: (6) Could not resolve host: gw.test",
+      "hidden": "url=***REDACTED***: curl: (6) Could not resolve host: ***REDACTED***"
+    },
+    {
+      "text": "http://u:p@GW.test:8000: no (GW.TEST) or gw.test. but my-gw.test, gw.test.org, gw.testy, x.gw.test",
+      "scrubbed": "http://GW.test:8000: no (GW.TEST) or gw.test. but my-gw.test, gw.test.org, gw.testy, x.gw.test",
+      "hidden": "***REDACTED***: no (***REDACTED***) or ***REDACTED***. but my-gw.test, gw.test.org, gw.testy, x.gw.test"
+    },
+    {
+      "text": "ws://[::1]:9/x and http://größe?q: port 9 on ::1, fe80::1, größe, größer",
+      "scrubbed": "ws://[::1]:9/x and http://größe?q: port 9 on ::1, fe80::1, größe, größer",
+      "hidden": "***REDACTED*** and ***REDACTED***: port 9 on ***REDACTED***, fe80::1, ***REDACTED***, größer"
+    },
+    {
+      "text": "http://a http://a.b file:///a a a.b b http://, http://. http://aa aaa aa",
+      "scrubbed": "http://a http://a.b file:///a a a.b b http://, http://. http://aa aaa aa",
+      "hidden": "***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** b ***REDACTED***, ***REDACTED***. ***REDACTED*** aaa ***REDACTED***"
+    },
+    {
+      "text": "",
+      "scrubbed": "",
+      "hidden": ""
     }
   ],
   "proxy_redaction_cases": [

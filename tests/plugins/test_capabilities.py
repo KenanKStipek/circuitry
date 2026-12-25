@@ -119,6 +119,10 @@ def test_a_model_from_a_folder_can_bring_code(
         assert tool_capabilities(name, by_name) == {NETWORK}, by_name
     for path in ("./m", "../m", str(tmp_path / "m")):
         assert tool_capabilities(name, {"model": path}) == {NETWORK, PYTHON_EVAL}, path
+    # What can't be a model's name isn't looked for, or whoever wrote it could
+    # ask about any file.
+    for path in ("a/b/c", "a/../../b", "a/", "/a", "~/m", "C:\\m", "a b", "org/.m", "é"):
+        assert tool_capabilities(name, {"model": path}) == {NETWORK, PYTHON_EVAL}, path
     # A name that is a folder here is that folder to the loader.
     (tmp_path / "org" / "model").mkdir(parents=True)
     assert tool_capabilities(name, {"model": "org/model"}) == {NETWORK, PYTHON_EVAL}

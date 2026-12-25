@@ -148,6 +148,10 @@ def test_a_deployment_name_stays_one_part_of_the_azure_url(
         adapter.generate(model=name, prompt="ping")
     parts = [url.split("/deployments/")[1].split("/chat/")[0] for url in urls]
     assert parts == ["gpt-4.1_a~b", "..%2F..%2Fadmin%3Fx%3D", "a%20b%23%C3%A9"]
+    for name in (".", ".."):
+        with pytest.raises(ValueError, match="it would lead to another address"):
+            adapter.generate(model=name, prompt="ping")
+    assert len(urls) == 3
 
 
 def test_azure_curl_failure_masks_api_key_sent_via_extra_headers(

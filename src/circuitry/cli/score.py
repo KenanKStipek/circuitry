@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
+from rich.markup import escape
 from rich.table import Table
 
 from ..output import ResilientConsole
@@ -544,7 +545,7 @@ def _render_table(
             ) or "no signal contributes"
         else:
             score_cell = "[dim]—[/dim]"
-            detail = f"[yellow]not scoreable[/yellow] — {row.reason}"
+            detail = f"[yellow]not scoreable[/yellow] — {escape(str(row.reason))}"
 
         cells = [row.path, row.type, score_cell]
         if show_band:
@@ -610,7 +611,7 @@ def register_score(app: typer.Typer) -> None:
         try:
             orch = load_orchestration_file(orchestration)
         except ValueError as exc:
-            err_console.print(f"[red]Error:[/red] {exc}")
+            err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
 
         profile_settings: ProfileSettings | None = None
@@ -620,7 +621,7 @@ def register_score(app: typer.Typer) -> None:
                     name=profile, orchestration_path=orchestration, orch=orch
                 )
             except ProfileError as exc:
-                err_console.print(f"[red]Error:[/red] {exc}")
+                err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
                 raise typer.Exit(code=1) from exc
 
         # A path the user named: resolved as `cof run ./file.yml` would.
@@ -647,7 +648,7 @@ def register_score(app: typer.Typer) -> None:
                     )
                 )
             else:
-                err_console.print(f"[yellow]Scoring disabled.[/yellow] {message}")
+                err_console.print(f"[yellow]Scoring disabled.[/yellow] {escape(str(message))}")
             raise typer.Exit(code=1)
 
         from ..core.prompt_files import default_project_root
@@ -665,7 +666,7 @@ def register_score(app: typer.Typer) -> None:
         except ValueError as exc:
             # A tree that will not compile cannot be previewed; report it the
             # way `cof validate` would rather than as a traceback.
-            err_console.print(f"[red]Error:[/red] {exc}")
+            err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
 
         payload = _build_payload(

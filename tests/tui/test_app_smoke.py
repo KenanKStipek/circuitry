@@ -50,7 +50,7 @@ def test_a_documents_text_only_shows() -> None:
     async def _drive() -> str:
         app = CircuitryApp()
         async with app.run_test() as pilot:
-            theirs = Static("theirs\x1b]52;c;ZWNobyBoaQ==\x1b\\", markup=False)
+            theirs = Static("theirs\x1b]52;c;ZWNobyBoaQ==\x1b\\\u202e", markup=False)
             await app.screen.mount(theirs)
             await pilot.pause()
             return "".join(segment.text for segment in theirs.render_line(0)) + "\n" + "\n".join(
@@ -60,7 +60,7 @@ def test_a_documents_text_only_shows() -> None:
     own, drawn = asyncio.run(_drive()).split("\n", 1)
     assert "\x1b" in own
     assert "theirs]52;c;" in drawn
-    assert "\x1b" not in drawn
+    assert not {"\x1b", "\u202e"} & set(drawn)
 
 
 def test_quit_binding_is_declared() -> None:

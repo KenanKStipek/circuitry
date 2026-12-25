@@ -1666,14 +1666,19 @@ fn arm_signals(token: CancellationToken) -> SignalGuard {
 /// exit code" -- this is the one place that promise is kept, since
 /// every other caller in this file goes through here rather than the
 /// panicking macros directly.
+///
+/// A terminal gets [`electricity::without_controls`] of it, as from cof: some
+/// of the text is a document's own. For a program it is data, and as it is.
 fn write_stdout(text: &str) {
-    let _ = std::io::stdout().lock().write_all(text.as_bytes());
+    let mut out = std::io::stdout().lock();
+    let _ = match out.is_terminal() {
+        true => out.write_all(electricity::without_controls(text).as_bytes()),
+        false => out.write_all(text.as_bytes()),
+    };
 }
 
-/// [`write_stdout`]'s own stderr counterpart.
-///
-/// Never the JSON that stdout carries, but words for a reader, some of them a
-/// document's own: [`electricity::without_controls`].
+/// [`write_stdout`]'s own stderr counterpart, which only carries words for a
+/// reader.
 fn write_stderr(text: &str) {
     let text = electricity::without_controls(text);
     let _ = std::io::stderr().lock().write_all(text.as_bytes());

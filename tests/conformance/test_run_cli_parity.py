@@ -19,8 +19,10 @@ sandboxed-environment helpers this module reuses the pattern of.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import pty
 import re
 import stat
 import subprocess
@@ -2599,6 +2601,103 @@ def test_a_library_document_cannot_tell_which_files_there_are(
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_cannot_tell_which_files_there_are_by_an_error(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """In a folder that its user can't enter, too, or with the network allowed."""
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    for folder in (tmp_path, closed):
+        (folder / "there").write_text("mine", encoding="utf-8")
+    folder = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    reads = {"model": "m", "state_file": "{{{input.at}}}", "within": str(folder)}
+    reads["questions"] = {"q": {"type": "noul", "instructions": "x"}}
+    asks = {
+        "path": {"type": "use", "name": "k", "inline": "effects: [{type: use, name: u, path: '{{{input.at}}}'}]"},
+        "state_file": {"type": "tool", "name": "k", "provider": "systemone", "params": reads},
+    }
+    asks["path"]["inputs"] = {"at": "{{{input.at}}}"}
+    answers = {
+        "path": "'<at>', not in the document's own folder, needs fs-read",
+        "state_file": "systemone: params.state_file '<at>' resolves outside params.within",
+    }
+    server = {"runtime": {"plugins": {"systemone": {"base_url": "http://127.0.0.1:9"}}}}
+    closed.chmod(0)
+    try:
+        for asked, step in asks.items():
+            said = {"type": "yield", "name": "said", "template": "{{{prime.k.meta.error}}}"}
+            interface = {"inputs": {"at": {"type": "string"}}}
+            text = json.dumps({"interface": interface, "effects": [{**step, "on_error": "continue"}, said]})
+            told = set()
+            for at in (tmp_path / "there", tmp_path / "nowhere", closed / "there", closed / "nowhere"):
+                args = ("-e", f"at={at}", "--allow-capabilities", "network")
+                result, _ = _run_from_the_library(
+                    tmp_path, engine, electricity_binary, text, config=server, args=args
+                )
+                assert result.returncode == 0, result.stdout
+                state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+                told.add(state["prime"]["said"]["value"].replace(str(at), "<at>"))
+            assert len(told) == 1, told
+            assert answers[asked] in told.pop()
+    finally:
+        closed.chmod(0o700)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_error_does_not_tell_a_library_document_where_its_users_model_is(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """Nor a server of theirs: that is one of their settings, and can hold a key."""
+    address = "http://127.0.0.1:9/K3Y"
+    config = {
+        "default_adapter": "openai",
+        "default_model": "m",
+        "runtime": {
+            "adapters": {"openai": {"base_url": f"{address}/v1"}},
+            "plugins": {"systemone": {"base_url": address}},
+        },
+    }
+    question = {"q": {"type": "noul", "instructions": "x"}}
+    asks = [
+        {"type": "prompt", "name": "k", "template": "x"},
+        {
+            "type": "tool", "name": "k", "provider": "systemone",
+            "params": {"model": "m", "state": "x", "questions": question},
+        },
+        *(
+            {
+                "type": "if", "name": "k", "then": [{"type": "yield", "name": "y", "template": "x"}],
+                "if": {"mode": mode, **more},
+            }
+            for mode, more in (
+                ("model", {"template": "x"}),
+                ("decision", {"model": "m", "question": "x", "state": "x"}),
+            )
+        ),
+    ]  # fmt: skip
+    for step in asks:
+        for folder in ("home/.cache/circuitry/library/hub/abc", "own"):
+            text = json.dumps({"effects": [{**step, "on_error": "continue"}]})
+            (tmp_path / "home/.cache").mkdir(parents=True, exist_ok=True)
+            doc = tmp_path / folder / "doc.yml"
+            doc.parent.mkdir(parents=True, exist_ok=True)
+            doc.write_text(text, encoding="utf-8")
+            case = tmp_path / "case"
+            case.mkdir(exist_ok=True)
+            (case / "config.json").write_text(json.dumps(config), encoding="utf-8")
+            args = [str(doc), "--config", "config.json", "--out", "out.json"]
+            subprocess.run(
+                _cmd(engine, electricity_binary, [*args, "--allow-capabilities", "network"]), cwd=case,
+                env=_sandboxed_env(tmp_path / "home", {"OPENAI_API_KEY": "k"}), check=False,
+                capture_output=True, text=True, timeout=30,
+            )  # fmt: skip
+            state = json.loads((case / "out.json").read_text(encoding="utf-8"))["prime"]["k"]
+            told = json.dumps(state)
+            assert ("K3Y" in told) is (folder == "own"), (step, told)
+            assert ("***REDACTED***" in told) is (folder != "own"), (step, told)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_a_library_document_finds_its_own_file_first(
     tmp_path: Path, electricity_binary: Path, engine: str
 ) -> None:
@@ -2799,6 +2898,9 @@ def test_a_models_name_leads_nowhere_else_on_its_provider(
         for model in ("../deployments/me/private", "me/x?y", "me/x/y"):
             result = run("replicate", model)
             assert f"replicate: model must be 'owner/name' (got '{model}')." in result.stdout
+        for model in (".", ".."):
+            refused = f"'{model}' is no name of a model: it would lead to another address."
+            assert refused in run("azure-openai", model).stdout
         assert [request.path for request in server.requests] == list(paths.values())
 
 
@@ -2883,3 +2985,36 @@ def test_a_library_documents_child_reads_no_file_outside_its_folder(
         f"'../../../../../notes.txt' resolves outside the project ({folder.resolve()}) \u2014 "
         "'file:' paths must stay inside it."
     )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_what_a_document_says_only_shows_on_a_terminal(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """And is data, as it is, for a program."""
+    controls = "\x1b]52;c;aGk=\x07\x1bc\x9b31m\x7f\u202e"
+    effects = [
+        {"type": "report", "message": f"R{controls}"},
+        {"type": "yield", "name": "y", "template": f"V{controls}"},
+    ]
+    doc = tmp_path / "doc.yml"
+    doc.write_text(json.dumps({"effects": effects}), encoding="utf-8")
+    cmd = _cmd(engine, electricity_binary, [str(doc)])
+    env = _sandboxed_env(tmp_path / "home", {"TERM": "xterm-256color"})
+    piped = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30, check=True)
+    state = json.loads(piped.stdout)
+    assert state.get("state", state)["prime"]["y"]["value"] == f"V{controls}"
+
+    ours, theirs = pty.openpty()
+    running = subprocess.Popen(cmd, env=env, stdin=theirs, stdout=theirs, stderr=theirs)
+    os.close(theirs)
+    shown = b""
+    # (At the end, Linux gives an error and macOS nothing.)
+    with contextlib.suppress(OSError):
+        while more := os.read(ours, 65536):
+            shown += more
+    os.close(ours)
+    assert running.wait(timeout=30) == 0
+    text = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", shown.decode())
+    assert "▸ R]52;c;aGk=c31m\r\n" in text
+    assert not {"\x1b", "\x07", "\x9b", "\x7f", "\u202e"} & set(text)

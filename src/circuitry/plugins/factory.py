@@ -571,8 +571,8 @@ def _build_vector_search(cfg: dict[str, Any]) -> ToolPlugin:
 # MCP client — bridges orchestrations to external Model Context Protocol
 # servers declared under runtime.plugins.mcp.servers. The only builder
 # besides comfyui that consumes per-plugin config.
-def _build_mcp(cfg: dict[str, Any]) -> ToolPlugin:
-    return McpPlugin(servers=dict(cfg.get("servers") or {}))
+def _build_mcp(cfg: dict[str, Any], *, limited: bool = False) -> ToolPlugin:
+    return McpPlugin(servers=dict(cfg.get("servers") or {}), limited=limited)
 
 
 PLUGIN_REGISTRY: dict[str, PluginBuilder] = {
@@ -683,7 +683,8 @@ def build_plugin(
     confine the paths a tool effect names; only ``systemone`` reads them. Three
     states: limited with a project (reads only inside it), limited with no
     project (``confine_to`` is ``None``: refuses every read), and not limited
-    (the default: a trusted document, unconfined).
+    (the default: a trusted document, unconfined). ``mcp`` reads *limited*
+    too, for what an error of its says.
 
     Plugins register themselves in PLUGIN_REGISTRY: a dict from canonical
     lower-case name to a builder callable that takes the per-plugin config
@@ -704,4 +705,6 @@ def build_plugin(
     if plugin_name == "systemone":
         # The one plugin that reads a path the document names.
         return _systemone_mod.build(cfg, limited=limited, confine_to=confine_to)
+    if plugin_name == "mcp":
+        return _build_mcp(cfg, limited=limited)
     return builder(cfg)

@@ -4621,6 +4621,181 @@
     ]
   },
   {
+    "name": "tool_embed_params_7",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "a/b/c"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_params_8",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "a/../../b"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_params_9",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "a/"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_params_10",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "~/m"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_params_11",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "a b"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_params_12",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "org/.m"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_params_13",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "é"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_embed_params_14",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed",
+            "params": {
+              "model": "_a-b.c/D_1"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
     "name": "tool_embed_params_json",
     "kind": "capabilities",
     "input": {
@@ -4960,7 +5135,8 @@
       }
     },
     "expect": [
-      "network"
+      "network",
+      "python_eval"
     ]
   },
   {

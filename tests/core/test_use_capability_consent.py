@@ -14,6 +14,7 @@ import yaml
 
 from circuitry.capability_gate import (
     CAPABILITY_CEILING_KEY,
+    LIBRARY_ROOT_KEY,
     CapabilityConsentError,
     install_capability_ceiling,
 )
@@ -27,7 +28,7 @@ from circuitry.cli.document_consent import (
 )
 from circuitry.cli.orchestration_loader import load_orchestration_file
 from circuitry.core.store import Store
-from circuitry.core.use import LIBRARY_ROOT_KEY, UseDefinition, UseRuntime
+from circuitry.core.use import UseDefinition, UseRuntime
 
 
 def _write_yaml(path: Path, orch: dict) -> Path:

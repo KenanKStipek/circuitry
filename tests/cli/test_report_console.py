@@ -3,6 +3,7 @@ line, printed on a real TTY unless ``--quiet``/``--json``/``--tail`` (#605)."""
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from pathlib import Path
@@ -178,8 +179,13 @@ def test_an_error_is_shown_as_it_is(tmp_path: Path) -> None:
     assert "Error: prime.t: json: unknown mode '[/tmp/out]'" in shown
 
 
+@pytest.mark.parametrize("piped", [False, True])
 @pytest.mark.parametrize("command", ["list", "info"])
-def test_what_a_library_says_of_itself_only_shows(tmp_path: Path, command: str) -> None:
+def test_what_a_library_says_of_itself_only_shows(
+    tmp_path: Path, command: str, piped: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through a pager too. As JSON, it is data."""
+    monkeypatch.setattr(BytesIOCopy, "isatty", lambda self: not piped)
     folder = tmp_path / "shelf"
     folder.mkdir()
     (folder / "theirs.yml").write_text("effects: [{type: yield, name: y, template: x}]", "utf-8")
@@ -194,3 +200,30 @@ def test_what_a_library_says_of_itself_only_shows(tmp_path: Path, command: str) 
     assert "does it [/all]" in result.stdout
     assert "\x1b]" not in result.stdout
     assert "\x1b[2J" not in result.stdout
+    as_json = runner.invoke(app, [command, *named, "--config", str(config), "--json"])
+    told = json.loads(re.sub(r"\x1b\[[0-9;]*m", "", as_json.stdout))
+    entries = told if isinstance(told, list) else [told]
+    assert entries[0]["description"] == f"does it [/all]{CONTROLS}"
+
+
+@pytest.mark.parametrize("command", ["run", "check", "score", "info", "eject"])
+def test_a_name_with_brackets_in_it_is_shown_as_it_is(command: str, tmp_path: Path) -> None:
+    result = runner.invoke(app, [command, "[/tmp/out]"])
+    assert result.exit_code != 0
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    if command != "check":
+        assert "[/tmp/out]" in re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+
+
+def test_the_last_value_only_shows_on_the_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--tail` gives a program all of it."""
+    orch = tmp_path / "orch.yml"
+    decode = {"mode": "decode", "input": base64.b64encode(f"last{CONTROLS}".encode()).decode()}
+    tool = {"type": "tool", "name": "t", "provider": "base64", "params": decode}
+    orch.write_text(yaml.dump({"effects": [tool]}), encoding="utf-8")
+    result = runner.invoke(app, ["run", str(orch), "--tail"])
+    assert result.stdout.endswith("last]52;c;ZWNobyBoaQ==\\[2J\n")
+    monkeypatch.setattr(BytesIOCopy, "isatty", lambda self: False)
+    assert runner.invoke(app, ["run", str(orch), "--tail"]).stdout.endswith(f"last{CONTROLS}\n")

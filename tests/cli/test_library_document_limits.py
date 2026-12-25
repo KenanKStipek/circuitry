@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 import yaml
 
+from circuitry.adapters._retry import AdapterCallError
 from circuitry.adapters.base import GenerateOptions, GenerateResult
 from circuitry.capability_gate import CapabilityConsentError, install_capability_ceiling
 from circuitry.cli.allowlist import document_capabilities
@@ -389,6 +390,107 @@ def test_a_library_name_leads_to_no_file_of_the_users(
     assert told("mine:there", "fs-read") == "MINE"
     mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "u", field: "mine:there"})
     assert _run(mine, config=config).ok
+
+
+def _told(doc: Path, at: str, config: Any, *allow: str) -> str:
+    """What the library document `asks.yml` learns of the name *at*."""
+    result = _run(doc, *allow, config=config, initial_state={"input": {"at": at}})
+    assert result.ok, result.error
+    return str(result.state["prime"]["said"]["value"] or "it ran").replace(at, "<at>")
+
+
+def _asks(cache: Path, field: str) -> Path:
+    """A library document that names, by *field*, whatever it is given."""
+    kid = {"type": "use", "name": "kid", "on_error": "continue", "inputs": {"at": "{{{input.at}}}"}}
+    kid["inline"] = f'effects: [{{type: use, name: u, {field}: "{{{{{{input.at}}}}}}"}}]'
+    said = {"type": "yield", "name": "said", "template": "{{{prime.kid.meta.error}}}"}
+    interface = {"inputs": {"at": {"type": "string"}}}
+    return _write(cache / "asks.yml", kid, said, interface=interface)
+
+
+def test_what_a_library_calls_its_entries_tells_no_file(cache: Path, tmp_path: Path) -> None:
+    """Whoever wrote it can call one like a file of the user's, or put one
+    behind a link to it: what runs then doesn't depend on that file."""
+    shelf = tmp_path / "shelf"
+    there, nowhere = tmp_path / "there", tmp_path / "nowhere"
+    there.write_text("mine", encoding="utf-8")
+    step = {"type": "yield", "name": "y", "template": "x"}
+    for name in ("one", "two", "b/there", "b/nowhere"):
+        _write(shelf / f"{name}.yml", step)
+    called = [{"file": "one.yml", "name": str(there)}, {"file": "two.yml", "name": str(nowhere)}]
+    (shelf / "manifest.json").write_text(json.dumps({"entries": called}), encoding="utf-8")
+    (shelf / "a").mkdir()
+    for file in (there, nowhere):
+        (shelf / "a" / f"{file.name}.yml").symlink_to(file)
+    config = _shelf(shelf)
+
+    by_name = _asks(cache, "orchestration")
+    assert [_told(by_name, str(file), config) for file in (there, nowhere)] == ["it ran"] * 2
+    by_link = _asks(cache, "ref")
+    names = ("mine:there", "mine:nowhere")
+    assert [_told(by_link, name, config) for name in names] == ["it ran"] * 2
+    # For the user, and what may read their files, the first one of a name wins.
+    assert "Unsupported orchestration format" not in _told(by_link, "mine:nowhere", config, "fs-read")
+    mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "u", "ref": "mine:there"})
+    assert not _run(mine, config=config).ok
+
+
+@pytest.mark.parametrize("field", ["path", "orchestration", "ref"])
+def test_a_folder_that_is_closed_to_the_user_gets_the_same_answer(
+    cache: Path, tmp_path: Path, field: str
+) -> None:
+    closed = tmp_path / "closed"
+    _write(closed / "in" / "there.yml", {"type": "yield", "name": "y", "template": "x"})
+    doc = _asks(cache, field)
+    closed.chmod(0)
+    names = (closed / "in" / "there.yml", tmp_path / "nowhere" / "x.yml", tmp_path / ("n" * 300))
+    try:
+        told = {_told(doc, str(name).removesuffix(".yml"), {}) for name in names}
+    finally:
+        closed.chmod(0o700)
+    assert len(told) == 1, told
+
+
+def test_a_document_does_not_learn_which_libraries_its_user_has(cache: Path, tmp_path: Path) -> None:
+    private = {"type": "github", "name": "work", "repo": "acme/PRIVATE"}
+    config = {"library": {"sources": [{"type": "curation"}, private]}}
+    told = _told(_asks(cache, "ref"), "no/such", config)
+    assert "did not resolve in any configured library source. Run" in told
+    mine = _run(_write(tmp_path / "mine.yml", {"type": "use", "name": "u", "ref": "no/such"}), config=config)
+    assert "acme/PRIVATE" in mine.error
+
+
+@pytest.mark.parametrize("asked", ["prompt", "condition", "loop", "expect"])
+def test_an_error_does_not_tell_where_the_users_model_is(
+    cache: Path, tmp_path: Path, asked: str
+) -> None:
+    """Its address is one of their settings, and can hold a key."""
+
+    class Unreachable:
+        name = "gateway"
+
+        def generate(self, **_options: Any) -> GenerateResult:
+            raise AdapterCallError("failed url=https://gw.invalid/K3Y/v1/chat: refused", error_code="e")
+
+    step = {"type": "yield", "name": "y", "template": "x"}
+    condition = {"mode": "model", "template": "x"}
+    asks = {
+        "prompt": {"type": "prompt", "name": "k", "template": "x"},
+        "condition": {"type": "if", "name": "k", "if": condition, "then": [step]},
+        "loop": {"type": "loop", "name": "k", "max_iterations": 1, "while": condition, "body": [step]},
+        "expect": {
+            "type": "tool", "name": "k", "provider": "json",
+            "params": {"mode": "parse", "input": "1"}, "expect": condition,
+        },
+    }  # fmt: skip
+    kid = {"type": "use", "name": "kid", "on_error": "continue", "inline": yaml.safe_dump({"effects": [asks[asked]]})}
+    said = {"type": "yield", "name": "said", "template": "{{{prime.kid.meta.error}}}"}
+    fetched = _run(_write(cache / "doc.yml", kid, said), adapter=Unreachable())
+    told = fetched.state["prime"]["said"]["value"]
+    assert "failed url=***REDACTED***: refused" in told
+    assert "K3Y" not in str(fetched.state)
+    mine = _run(_write(tmp_path / "mine.yml", kid, said), adapter=Unreachable())
+    assert "https://gw.invalid/K3Y/v1/chat" in mine.state["prime"]["said"]["value"]
 
 
 def test_a_link_out_of_a_library_is_one_of_the_users_files(tmp_path: Path) -> None:
@@ -952,7 +1054,7 @@ def test_a_library_that_only_ones_own_document_names_is_asked_about_first(
     assert _run(mine).ok
     # One that somebody else's document names is none of the user's.
     doc = _write(cache / "doc.yml", *steps, runtime=_shelf(shelf))
-    assert "did not resolve in any configured library source (curation)" in _run(doc).error
+    assert "did not resolve in any configured library source." in _run(doc).error
 
 
 def test_a_document_that_may_do_nothing_reads_what_a_template_names(cache: Path) -> None:

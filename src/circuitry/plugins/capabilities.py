@@ -40,6 +40,7 @@ its own parameters and returns a value (``math``, ``regex``, ``json``, ...).
 from __future__ import annotations
 
 import os.path
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -280,7 +281,10 @@ def _loads_a_folder(
     name = str(model)
     if not final and "{{" in name:
         return False
-    return name.startswith(".") or os.path.isabs(name) or os.path.exists(name)
+    # (A model's name is `name` or `owner/name`. Only for one of those is it
+    # looked at what is here, or a document could ask about any file.)
+    is_name = re.fullmatch(r"\w[\w.-]*(/\w[\w.-]*)?", name, re.ASCII)
+    return is_name is None or os.path.exists(name)
 
 
 def written_params(effect: Mapping[str, Any]) -> dict[str, Any]:
@@ -342,7 +346,7 @@ def model_capabilities(*names: Any) -> frozenset[str]:
     """What the models a document names need: ``network`` for the address of a
     server, which some litellm models are (``oobabooga/https://…``) and which
     is then sent the prompt, and ``env``, as litellm can send the user's key
-    along (``huggingface/https://…`` before 1.67). *names* are texts, or lists
+    along (1.61 does for ``huggingface/https://…``). *names* are texts, or lists
     and mappings of them."""
     return frozenset({NETWORK, ENV}) if _names_a_server(list(names)) else frozenset()
 

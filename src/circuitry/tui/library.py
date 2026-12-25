@@ -389,18 +389,18 @@ def option_label(
     *,
     show_source: bool = False,
     ambiguous: set[str] | frozenset[str] = frozenset(),
-) -> str | Text:
+) -> Text:
     """One row in the list: a source badge, then the name.
 
     The name is source-qualified exactly when it is ambiguous, so two entries
     called ``summarize`` never render as the same string. Single-source
-    libraries get the bare name they have always had.
+    libraries get the bare name they have always had. A Rich Text, not a
+    markup string: whoever wrote the library named the entry, and "[hub]" in a
+    markup string would be parsed as a (broken) style tag.
     """
     name = entry.qualified_name if entry.name in ambiguous else entry.name
     if not show_source or not entry.source:
-        return name
-    # A Rich Text, not a markup string: a source is user-named, and "[hub]"
-    # in a markup string would be parsed as a (broken) style tag.
+        return Text(name)
     return Text.assemble((f"[{entry.source}]", "dim"), " ", name)
 
 
@@ -753,7 +753,7 @@ class LibraryScreen(ViewScreen):
         tree.root.data = ""
         tree.root.label = f"{ALL_LABEL} ({len(scoped)})"
         for name, count in categories(scoped):
-            tree.root.add_leaf(f"{name} ({count})", data=name)
+            tree.root.add_leaf(Text(f"{name} ({count})"), data=name)
         tree.root.expand()
 
     def _refresh_list(self) -> None:
