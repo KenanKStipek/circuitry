@@ -261,6 +261,41 @@ fn visit(
     }
 }
 
+/// `core/cycle_check.py::iter_own_files`: every file *document* (at *path*)
+/// brings along by its path -- named in it, in another such file, or in an
+/// `inline:` child's unrendered text. Each once, the root left out.
+pub fn iter_own_files(document: &Value, path: &Path) -> Vec<(PathBuf, Value)> {
+    let root = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let mut seen = HashSet::from([root.clone()]);
+    let mut out = Vec::new();
+    visit_own_files(document, root.parent(), &mut seen, &mut out);
+    out
+}
+
+fn visit_own_files(
+    document: &Value,
+    parent_dir: Option<&Path>,
+    seen: &mut HashSet<PathBuf>,
+    out: &mut Vec<(PathBuf, Value)>,
+) {
+    for value in collect_use_paths(document) {
+        let Some(file) = resolve_reference(&value, parent_dir) else {
+            continue;
+        };
+        if !seen.insert(file.clone()) {
+            continue;
+        }
+        let child = load_child(&file);
+        out.push((file.clone(), child.clone()));
+        visit_own_files(&child, file.parent(), seen, out);
+    }
+    for (_, text) in collect_use_inline(document) {
+        if let Ok(child @ Value::Dict(_)) = electricity_yaml::load_yaml_last_key_wins(&text) {
+            visit_own_files(&child, parent_dir, seen, out);
+        }
+    }
+}
+
 /// `(label, child document)` for every `use` child statically
 /// reachable from *document* -- the root excluded, each path visited
 /// once and each distinct inline text visited once -- ported from

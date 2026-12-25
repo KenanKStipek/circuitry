@@ -59,8 +59,9 @@ pub use allowlist::{
     tool_denial, walk_orchestration_refs,
 };
 pub use capabilities::{
-    FS_WRITE, NETWORK, PYTHON_EVAL, SHELL, cache_root, capabilities_of, consented_capabilities,
-    is_cache_path, refusal_message, required_capabilities,
+    ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, SHELL, cache_root, capabilities_of,
+    consented_capabilities, image_capabilities, is_cache_path, refusal_message,
+    required_capabilities, tool_capabilities,
 };
 pub use capability_gate::{
     CAPABILITY_CEILING_KEY, CapabilityConsentError, capabilities_beyond_ceiling,

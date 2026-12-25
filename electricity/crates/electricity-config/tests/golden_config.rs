@@ -338,6 +338,20 @@ fn run_effective_settings_case(case: &Dict) {
     }
 }
 
+fn run_capabilities_case(case: &Dict) {
+    let input = get(case, "input").and_then(Value::as_dict).unwrap();
+    let needed: Vec<Value> = electricity_config::required_capabilities(get(input, "orch").unwrap())
+        .into_iter()
+        .map(Value::from)
+        .collect();
+    assert_eq!(
+        get(case, "expect"),
+        Some(&Value::List(needed)),
+        "case {}: capabilities",
+        s(case, "name")
+    );
+}
+
 fn run_complexity_case(case: &Dict) {
     let name = s(case, "name");
     let input = get(case, "input").and_then(Value::as_dict).unwrap();
@@ -411,6 +425,7 @@ fn every_case_in_the_corpus_matches_electricity_configs_own_port() {
         match kind.as_str() {
             "resolve_config" => run_resolve_config_case(dict, &root.0),
             "effective_settings" => run_effective_settings_case(dict),
+            "capabilities" => run_capabilities_case(dict),
             "complexity" => run_complexity_case(dict),
             "complexity_yaml" => run_complexity_yaml_case(dict),
             "persistence" => run_persistence_case(dict),
@@ -422,6 +437,7 @@ fn every_case_in_the_corpus_matches_electricity_configs_own_port() {
         std::collections::BTreeSet::from([
             "resolve_config".to_string(),
             "effective_settings".to_string(),
+            "capabilities".to_string(),
             "complexity".to_string(),
             "complexity_yaml".to_string(),
             "persistence".to_string(),

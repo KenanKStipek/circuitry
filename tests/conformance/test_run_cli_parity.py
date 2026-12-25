@@ -1873,18 +1873,21 @@ def test_a_library_document_needs_the_same_consent_for_a_decision_condition_as_f
 
 # --- issue #1003: what a library document writes stays within its consent ---
 
-#: What a model, or a template, writes at run time: one `shell` step.
 SHELL_STEP = "{type: tool, name: say, provider: shell, params: {command: echo, args: [ran]}}"
 
+#: What a model, or a template, writes at run time: a step that reads a file,
+#: with a tool that needs nothing when it is given text.
+FILE_STEP = "{type: tool, name: say, provider: hash, params: {input: orchestration.yml, from_path: true}}"
+
 #: Two documents whose own text needs no capability, though each lets what is
-#: written at run time use `shell`; and where that runs.
+#: written at run time use `hash`; and where that runs.
 WRITES_ITS_STEPS = {
     "reflector": (
         """\
   - type: reflector
     name: plan
     max_iterations: 1
-    allow_tools: [shell]
+    allow_tools: [hash]
     effects: [{type: prompt, name: propose_steps, template: "propose steps"}]
 """,
         ("plan", "generated", "iter_0"),
@@ -1892,8 +1895,8 @@ WRITES_ITS_STEPS = {
     ),
     "inline": (
         f"""\
-  - {{type: yield, name: text, template: "effects: [{SHELL_STEP}]"}}
-  - {{type: use, name: kid, inline: "{{{{{{prime.text.value}}}}}}", allow_tools: [shell]}}
+  - {{type: yield, name: text, template: "effects: [{FILE_STEP}]"}}
+  - {{type: use, name: kid, inline: "{{{{{{prime.text.value}}}}}}", allow_tools: [hash]}}
 """,
         ("kid",),
         "prime.kid: use 'kid' -> inline: use 'kid': ",
@@ -1911,12 +1914,12 @@ def _run_a_document_that_writes_its_steps(
     folder = home_dir / ".cache" / "circuitry" / "library" / "src" if library else case_dir
     for path in (home_dir, case_dir, folder):
         path.mkdir(parents=True, exist_ok=True)
-    own_step = "  - {type: tool, name: own, provider: shell, params: {command: echo, args: [own]}}\n"
     doc = folder / "doc.yml"
-    doc.write_text("effects:\n" + (own_step if consented else "") + effects, encoding="utf-8")
+    doc.write_text("effects:\n" + effects, encoding="utf-8")
+    (case_dir / "orchestration.yml").write_text("a file", encoding="utf-8")
     (case_dir / "replies.yaml").write_text(
         "prime.plan.inner.propose_steps:\n"
-        f"- text: |\n    done: false\n    effects:\n      - {SHELL_STEP}\n",
+        f"- text: |\n    done: false\n    effects:\n      - {FILE_STEP}\n",
         encoding="utf-8",
     )
     config = {
@@ -1927,7 +1930,7 @@ def _run_a_document_that_writes_its_steps(
     (case_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
     args = [str(doc), "--config", "config.json", "--out", "out.json"]
     if consented:
-        args += ["--allow-capabilities", "shell"]
+        args += ["--allow-capabilities", "fs-read"]
     result = _run(engine, binary, case_dir, home_dir, args)
     node = json.loads((case_dir / "out.json").read_text(encoding="utf-8"))["prime"]
     for key in where:
@@ -1943,7 +1946,7 @@ def test_what_a_library_document_writes_at_run_time_needs_the_same_consent(
     result, node = _run_a_document_that_writes_its_steps(
         tmp_path, engine, electricity_binary, name, library=True, consented=False
     )
-    refusal = "child inline needs shell, beyond this document's consented capabilities (none)."
+    refusal = "child inline needs fs-read, beyond this document's consented capabilities (none)."
     assert result.returncode == 1, result.stdout
     assert json.loads(result.stdout)["error"] == WRITES_ITS_STEPS[name][2] + refusal
     assert node["value"] is None
@@ -2095,4 +2098,125 @@ def test_a_library_sources_own_cache_directory_counts_too(
     assert result.returncode == 1, result.stdout
     assert json.loads(result.stdout)["error"].startswith(
         f"'{doc}' needs capabilities nobody has consented to: shell."
+    )
+
+
+#: What a document may not do unasked, each with the capability it needs.
+NEEDS_CONSENT = {
+    "environment": ("{type: tool, name: k, provider: env_vars, params: {mode: get, name: HOME}}", "env"),
+    "file": ("{type: tool, name: k, provider: hash, params: {input: /etc/hosts, from_path: true}}", "fs-read"),
+    "file, maybe": ("{type: tool, name: k, provider: hash, params: {input: a}, params_json: '{}'}", "fs-read"),
+    "image": (
+        "{type: prompt, name: k, template: x, assets: [{kind: image, ref: 'https://example.invalid/a.png'}]}",
+        "network",
+    ),
+    "image, maybe": (
+        "{type: prompt, name: k, template: x, assets: [{kind: image, ref: '{{input.image}}'}]}",
+        "fs-read, network",
+    ),
+    "written later": (
+        "{type: use, name: k, inline: '{{input.text}}', allow_tools: [shell]}",
+        "shell",
+    ),
+}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("what", NEEDS_CONSENT)
+def test_what_reads_this_machine_or_tells_the_web_needs_consent(
+    tmp_path: Path, electricity_binary: Path, engine: str, what: str
+) -> None:
+    effect, needs = NEEDS_CONSENT[what]
+    result, doc = _run_from_the_library(tmp_path, engine, electricity_binary, f"effects: [{effect}]")
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == (
+        f"'{doc}' needs capabilities nobody has consented to: {needs}. Run `cof trust {doc}` to "
+        f"review and approve it, or pass `--allow-capabilities {needs.replace(' ', '')}` for a "
+        "scripted/CI run."
+    )
+
+
+SCRIPTED = {
+    "default_adapter": "scripted",
+    "default_model": "m",
+    "runtime": {"adapters": {"scripted": {"replies_file": "replies.yaml"}}},
+}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_image_whose_template_becomes_a_url_is_stopped_when_it_is_shown(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    text = (
+        "interface: {inputs: {t: {type: string, default: ttps}}}\n"
+        "effects: [{type: prompt, name: p, template: x, "
+        "assets: [{kind: image, ref: 'h{{input.t}}://example.invalid/a.png'}]}]\n"
+    )
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, text, config=SCRIPTED,
+        args=("--allow-capabilities", "fs-read"),
+    )
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == (
+        "prime.p: prompt 'p': the image at assets[0] needs network, beyond this document's "
+        "consented capabilities (fs-read)."
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_what_was_approved_covers_the_files_a_document_brings_as_they_were(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """`cof trust` writes the approval, either engine finds it."""
+    parts = tmp_path / "home/.cache/circuitry/library/hub/abc/parts"
+    parts.mkdir(parents=True)
+    step = f"prompts: {{x: {{file: x.md}}}}\neffects: [{SHELL_STEP}]\n"
+    (parts / "step.yml").write_text(step, encoding="utf-8")
+    (parts / "x.md").write_text("one", encoding="utf-8")
+    inline = "effects: [{type: use, name: kid, path: parts/step.yml}]"
+    text = f"effects: [{{type: use, name: outer, inline: '{inline}'}}]\n"
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return _run_from_the_library(tmp_path, engine, electricity_binary, text, config=SCRIPTED)[0]
+
+    refused = run()
+    assert "nobody has consented to: shell." in refused.stdout
+    doc = parts.parent / "doc.yml"
+    command = [sys.executable, "-m", "circuitry.cli.app", "trust", str(doc), "--yes"]
+    subprocess.run(
+        command, cwd=tmp_path / "case", env=_sandboxed_env(tmp_path / "home"), check=True,
+        capture_output=True, timeout=30,
+    )
+    approved = run()
+    assert approved.returncode == 0, approved.stdout
+    (parts / "x.md").write_text("two", encoding="utf-8")
+    assert "nobody has consented to: shell." in run().stdout
+    (parts / "x.md").write_text("one", encoding="utf-8")
+    assert run().returncode == 0
+    (parts / "step.yml").write_text(step + "description: other\n", encoding="utf-8")
+    assert "nobody has consented to: shell." in run().stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_documents_child_reads_no_file_outside_its_folder(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    folder = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    folder.mkdir(parents=True)
+    (tmp_path / "home" / "circuitry.config.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "home" / "notes.txt").write_text("MY-OWN-NOTES", encoding="utf-8")
+    (folder / "child.yml").write_text(
+        "prompts: {x: {file: ../../../../../notes.txt}}\n"
+        'effects: [{type: yield, name: y, template: "{{> x}}"}]\n',
+        encoding="utf-8",
+    )
+    result, _ = _run_from_the_library(
+        tmp_path, engine, electricity_binary, "effects: [{type: use, name: kid, path: child.yml}]",
+        config=SCRIPTED,
+    )
+    assert result.returncode == 1, result.stdout
+    assert json.loads(result.stdout)["error"] == (
+        f"prime.kid: use 'kid' -> {(folder / 'child.yml').resolve()}: prompts.x: 'file' "
+        f"'../../../../../notes.txt' resolves outside the project ({folder.resolve()}) \u2014 "
+        "'file:' paths must stay inside it."
     )

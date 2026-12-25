@@ -23,15 +23,17 @@
 
 use crate::config_trust;
 use crate::util::{get, is_truthy};
-use electricity_value::Value;
 use electricity_value::pycompat::py_strip;
+use electricity_value::{Dict, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 pub const SHELL: &str = "shell";
 pub const PYTHON_EVAL: &str = "python_eval";
 pub const FS_WRITE: &str = "fs-write";
+pub const FS_READ: &str = "fs-read";
 pub const NETWORK: &str = "network";
+pub const ENV: &str = "env";
 
 /// `plugins/capabilities.py::PLUGIN_CAPABILITIES`, name for name --
 /// unlike `electricity_tools::registry`, this includes every tool
@@ -98,7 +100,19 @@ const PLUGIN_CAPABILITIES: &[(&str, &[&str])] = &[
     ("gdrive", &[NETWORK, FS_WRITE]),
     ("playwright", &[NETWORK]),
     ("screenshot", &[NETWORK, FS_WRITE]),
+    ("embed", &[NETWORK]),
+    ("rerank", &[NETWORK]),
+    ("pdf_extract", &[FS_READ]),
+    ("env_vars", &[ENV]),
 ];
+
+/// `_FROM_PATH_READERS`: tools that read a local file only when their
+/// `from_path` says so.
+const FROM_PATH_READERS: [&str; 4] = ["csv", "xml", "html_extract", "hash"];
+
+/// `_PAGE_OPENERS`: tools that open a web page, or a local file named as
+/// `file://`.
+const PAGE_OPENERS: [&str; 2] = ["playwright", "screenshot"];
 
 /// `plugins/capabilities.py::capabilities_of`: an unrecognized or
 /// untagged name needs none -- the empty set, never an error.
@@ -113,15 +127,157 @@ pub fn capabilities_of(plugin_name: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// The capabilities of every tool *document*'s own text uses: `cli/
-/// document_consent.py::required_capabilities` without its `use` children,
-/// each of which is a document to ask about by itself.
+/// `plugins/base.py::_as_bool`: a string is a no when it reads as one.
+fn says_yes(value: Option<&Value>) -> bool {
+    match value.and_then(Value::as_str) {
+        Some(text) => !matches!(
+            py_strip(text).to_lowercase().as_str(),
+            "false" | "0" | "no" | "off" | "n" | ""
+        ),
+        None => is_truthy(value),
+    }
+}
+
+/// `_reads_a_file`: whether this use of tool *name* reads a local file that
+/// its tags don't tell of. *overlaid*: `params_json` can set any param.
+fn reads_a_file(name: &str, params: &Dict, overlaid: bool) -> bool {
+    let templated = |text: &str| text.contains("{{");
+    let web = |url: &str| {
+        let url = py_strip(url).to_lowercase();
+        url.starts_with("http://") || url.starts_with("https://")
+    };
+    if FROM_PATH_READERS.contains(&name) {
+        return overlaid || says_yes(get(params, "from_path"));
+    }
+    if name == "s3" {
+        if overlaid {
+            return true;
+        }
+        let puts = match get(params, "mode").filter(|mode| is_truthy(Some(mode))) {
+            None => false,
+            Some(Value::Str(mode)) => templated(mode) || mode.to_lowercase() == "put",
+            Some(_) => true,
+        };
+        return puts && get(params, "path").is_some_and(|path| !path.is_none());
+    }
+    // What a template renders to is checked when the tool runs: asking for
+    // this up front would ask it of every page a user names.
+    PAGE_OPENERS.contains(&name)
+        && get(params, "url")
+            .and_then(Value::as_str)
+            .is_some_and(|url| !templated(url) && !web(url))
+}
+
+/// `plugins/capabilities.py::tool_capabilities`: what one use of tool
+/// *plugin_name* needs -- its tags, and `fs-read` when its *params* have it
+/// read a local file. *params* are the document's own, before a template
+/// renders, or a dispatch's final ones; *overlaid* says that `params_json`
+/// can still change them. What can't be known counts as a yes.
+pub fn tool_capabilities(
+    plugin_name: &str,
+    params: Option<&Dict>,
+    overlaid: bool,
+) -> BTreeSet<String> {
+    let name = py_strip(plugin_name).to_lowercase();
+    let mut needed = capabilities_of(&name);
+    if reads_a_file(&name, params.unwrap_or(&Dict::new()), overlaid) {
+        needed.insert(FS_READ.to_string());
+    }
+    needed
+}
+
+/// `plugins/capabilities.py::image_capabilities`: what showing a model the
+/// image at *reference* needs -- `network` for a URL, since whoever runs
+/// the model fetches it and the URL can carry anything the document knows,
+/// `fs-read` for a local path, both for a template that could be either.
+pub fn image_capabilities(reference: &str) -> BTreeSet<String> {
+    let reference = py_strip(reference);
+    let needs: &[&str] = if reference.is_empty() {
+        &[]
+    } else if reference.starts_with("http://") || reference.starts_with("https://") {
+        &[NETWORK]
+    } else if reference.starts_with("{{") {
+        &[FS_READ, NETWORK]
+    } else {
+        &[FS_READ]
+    };
+    needs.iter().map(|need| need.to_string()).collect()
+}
+
+/// `cli/allowlist.py::document_capabilities`: every capability
+/// *document*'s own text needs -- those of its tools, as each is used, of
+/// its `mode: decision` conditions, of the images its prompts show a model,
+/// and of the tools an `allow_tools:` lets steps written at run time use.
+/// Each `use` child is asked about on its own.
 pub fn required_capabilities(document: &Value) -> BTreeSet<String> {
-    let (_, tools) = crate::allowlist::walk_orchestration_refs(document, false);
-    tools
-        .iter()
-        .flat_map(|tool| capabilities_of(tool))
-        .collect()
+    let mut needed = BTreeSet::new();
+    if let Some(document) = document.as_dict() {
+        add_effects(either(document, "effects", "steps"), &mut needed);
+        add_effects(get(document, "finally"), &mut needed);
+    }
+    needed
+}
+
+/// `dict.get(first) or dict.get(second)`.
+fn either<'a>(dict: &'a Dict, first: &str, second: &str) -> Option<&'a Value> {
+    get(dict, first)
+        .filter(|value| is_truthy(Some(value)))
+        .or_else(|| get(dict, second))
+}
+
+fn add_effects(effects: Option<&Value>, needed: &mut BTreeSet<String>) {
+    for effect in effects.and_then(Value::as_list).unwrap_or(&[]) {
+        if let Some(effect) = effect.as_dict() {
+            add_effect(effect, needed);
+        }
+    }
+}
+
+fn add_effect(effect: &Dict, needed: &mut BTreeSet<String>) {
+    let list = |key: &str| get(effect, key).and_then(Value::as_list).unwrap_or(&[]);
+    let effect_type = get(effect, "type").and_then(Value::as_str).unwrap_or("");
+    match effect_type {
+        "tool" => {
+            if let Some(provider) = get(effect, "provider").and_then(Value::as_str) {
+                needed.extend(tool_capabilities(
+                    provider,
+                    get(effect, "params").and_then(Value::as_dict),
+                    get(effect, "params_json").is_some_and(|json| !json.is_none()),
+                ));
+            }
+        }
+        "prompt" => {
+            for asset in list("assets").iter().filter_map(Value::as_dict) {
+                if let Some(reference) = get(asset, "ref").and_then(Value::as_str) {
+                    needed.extend(image_capabilities(reference));
+                }
+            }
+        }
+        "if" | "conditional" | "loop" => {
+            if let Some(tool) = electricity_bytecode::condition_tool(effect) {
+                needed.extend(capabilities_of(tool));
+            }
+        }
+        "reflector" | "use" => {
+            for tool in list("allow_tools").iter().filter_map(Value::as_str) {
+                needed.extend(capabilities_of(tool));
+            }
+        }
+        _ => {}
+    }
+    match effect_type {
+        "dynamic" => {
+            add_effects(either(effect, "effects", "steps"), needed);
+            add_effects(get(effect, "finally"), needed);
+        }
+        "if" | "conditional" => {
+            add_effects(get(effect, "then"), needed);
+            add_effects(get(effect, "else"), needed);
+        }
+        "loop" => add_effects(get(effect, "body"), needed),
+        "reflector" => add_effects(either(effect, "effects", "steps"), needed),
+        _ => {}
+    }
 }
 
 fn expand_user(raw: &str, home: Option<&Path>) -> PathBuf {
@@ -274,11 +430,13 @@ pub fn consented_capabilities(digest: &str, store_path: &Path) -> Option<BTreeSe
 
 /// `cli/document_consent.py::refusal_message`.
 pub fn refusal_message(label: &str, missing: &BTreeSet<String>) -> String {
-    let names = missing.iter().cloned().collect::<Vec<_>>().join(", ");
+    let names = |between: &str| missing.iter().cloned().collect::<Vec<_>>().join(between);
     format!(
-        "'{label}' needs capabilities nobody has consented to: {names}. Run `cof trust {}` to \
-         review and approve it, or pass `--allow-capabilities {names}` for a scripted/CI run.",
-        config_trust::shell_quote(label)
+        "'{label}' needs capabilities nobody has consented to: {}. Run `cof trust {}` to \
+         review and approve it, or pass `--allow-capabilities {}` for a scripted/CI run.",
+        names(", "),
+        config_trust::shell_quote(label),
+        names(","),
     )
 }
 

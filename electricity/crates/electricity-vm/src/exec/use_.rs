@@ -880,8 +880,10 @@ async fn load_child<R: ParamsCtx>(
                 .parent()
                 .unwrap_or(&identity_path)
                 .to_path_buf();
-            let confinement_root =
-                electricity_compiler::project_root::default_project_root(&document_dir);
+            let confinement_root = electricity_compiler::project_root::child_confinement_root(
+                &document_dir,
+                Some(run_ctx.runtime_config),
+            );
             // One on-disk read per file for this child's own
             // load/digest cycle (#405): dropped at this match arm's own
             // closing brace, well before `load_child`'s caller ever

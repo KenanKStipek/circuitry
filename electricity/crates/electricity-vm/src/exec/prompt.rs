@@ -1637,7 +1637,19 @@ pub(crate) async fn execute_prompt(
                 );
             }
         };
-        match options::load_asset(&asset.kind, &rendered_ref) {
+        // The message leaves the ref out: a URL can carry what the document
+        // wanted to send with it.
+        let loaded = match asset.kind.as_str() {
+            "image" => electricity_config::require_within_ceiling(
+                &format!("prompt '{name}': the image at assets[{index}]"),
+                &electricity_config::image_capabilities(&rendered_ref),
+                run_ctx.runtime_config,
+            )
+            .map_err(|err| err.message),
+            _ => Ok(()),
+        }
+        .and_then(|()| options::load_asset(&asset.kind, &rendered_ref));
+        match loaded {
             Ok(options::LoadedAsset::Image { image, record }) => {
                 images.push(image);
                 asset_meta.push(record);

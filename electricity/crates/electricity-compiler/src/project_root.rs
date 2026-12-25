@@ -4,6 +4,8 @@
 //! `config.json` at or above the document's directory, else that
 //! directory itself.
 
+use electricity_value::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Mirrors `circuitry.cli.config.DEFAULT_CONFIG_FILENAMES` (duplicated
@@ -34,6 +36,23 @@ pub fn default_project_root(document_dir: &Path) -> PathBuf {
             Some(parent) if parent != current => current = parent,
             _ => return document_dir.to_path_buf(),
         }
+    }
+}
+
+/// `cli/library_sources.py::child_confinement_root`: the project of a
+/// document in *document_dir* that a `use` effect named by its path. What a
+/// library fetched stays inside its own directory, never the project of a
+/// config file somewhere above the cache. *runtime* is the run's own
+/// `runtime:` block, for where the cache is.
+pub fn child_confinement_root(document_dir: &Path, runtime: Option<&Value>) -> PathBuf {
+    let env: HashMap<String, String> = std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .collect();
+    let home = std::env::home_dir();
+    if electricity_config::is_cache_path(document_dir, &env, home.as_deref(), runtime) {
+        document_dir.to_path_buf()
+    } else {
+        default_project_root(document_dir)
     }
 }
 

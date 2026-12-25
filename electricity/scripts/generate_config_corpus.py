@@ -32,6 +32,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from circuitry.cli.allowlist import document_capabilities
+
 # Generators may import Circuitry itself so every expectation comes from
 # its own real code, never a re-implementation (see
 # .github/workflows/electricity-generated.yml).
@@ -43,6 +45,7 @@ from circuitry.cli.config import CircuitryConfig, ConfigError, resolve_config
 from circuitry.cli.effective_settings import resolve_effective_settings
 from circuitry.core.store.persistence import build_persistence_backend
 from circuitry.core.yaml_load import load_yaml
+from circuitry.plugins.factory import PLUGIN_REGISTRY
 
 OUTPUT = (
     Path(__file__).resolve().parent.parent
@@ -222,6 +225,84 @@ def effective_settings_case(
             "warnings": list(settings.warnings),
         },
     }
+
+
+def capabilities_case(name: str, orch: dict[str, Any]) -> dict[str, Any]:
+    """What *orch*'s own text needs consent for when somebody else wrote it."""
+    return {
+        "name": name,
+        "kind": "capabilities",
+        "input": {"orch": orch},
+        "expect": sorted(document_capabilities(orch)),
+    }
+
+
+def capabilities_cases() -> list[dict[str, Any]]:
+    """Every tool by itself, the uses that need more than their tool's tags,
+    and every place in a document an effect can be."""
+
+    def tool(provider: str, **rest: Any) -> dict[str, Any]:
+        return {"effects": [{"type": "tool", "name": "t", "provider": provider, **rest}]}
+
+    def image(ref: Any) -> dict[str, Any]:
+        return {"effects": [{"type": "prompt", "name": "p", "assets": [{"kind": "image", "ref": ref}]}]}
+
+    cases = [capabilities_case(f"tool_{name}", tool(name)) for name in sorted(PLUGIN_REGISTRY)]
+    uses = {
+        "csv": [{"from_path": True}, {"from_path": "No "}, {"from_path": "{{input.x}}"}],
+        "hash": [{"from_path": {"from": "input.x"}}, {"from_path": 0}, {"from_path": []}],
+        "xml": [{"from_path": "false"}, {"from_path": 1}],
+        "html_extract": [{"from_path": None}],
+        "s3": [
+            {"path": "a"},
+            {"mode": "put", "path": "a"},
+            {"mode": "PUT", "path": "a"},
+            {"mode": " put", "path": "a"},
+            {"mode": "put", "content": "x"},
+            {"mode": "{{input.m}}", "path": "a"},
+            {"mode": {"from": "input.m"}, "path": "a"},
+            {"mode": "get", "path": "a"},
+        ],
+        "playwright": [{"url": "https://a"}, {"url": " HTTP://a"}, {"url": "file:///a"}, {"url": "{{input.u}}"}],
+        "screenshot": [{"url": "file:///a"}, {"url": 1}],
+        "json": [{"from_path": True}],
+    }
+    for name, all_params in uses.items():
+        for number, params in enumerate(all_params):
+            cases.append(capabilities_case(f"tool_{name}_params_{number}", tool(name, params=params)))
+        cases.append(capabilities_case(f"tool_{name}_params_json", tool(name, params_json="{{input.j}}")))
+        cases.append(capabilities_case(f"tool_{name}_params_json_null", tool(name, params_json=None)))
+    cases.append(capabilities_case("tool_padded", tool("\x1cEnv_Vars\t")))
+    cases.append(capabilities_case("tool_params_no_map", tool("csv", params="{{input.p}}")))
+    refs = ("https://a/{{x}}", " http://a", "HTTPS://a", "a.png", "~/{{x}}", "{{x}}", " {{x}}/a", "h{{x}}://a", "", "  ", None, 3)
+    for number, ref in enumerate(refs):
+        cases.append(capabilities_case(f"image_{number}", image(ref)))
+    inner = tool("env_vars")["effects"]
+    other = tool("json")["effects"]
+    asks = {"mode": " Decision ", "model": "m", "question": "q", "state": "x"}
+    places: dict[str, dict[str, Any]] = {
+        "dynamic": {"type": "dynamic", "effects": inner},
+        "dynamic_steps": {"type": "dynamic", "effects": [], "steps": inner},
+        "dynamic_finally": {"type": "dynamic", "effects": other, "finally": inner},
+        "if_then": {"type": "if", "if": {"mode": "cel"}, "then": inner},
+        "conditional_else": {"type": "conditional", "then": other, "else": inner},
+        "loop": {"type": "loop", "body": inner},
+        "reflector": {"type": "reflector", "effects": inner},
+        "reflector_steps": {"type": "reflector", "steps": inner},
+        "reflector_finally_is_no_place": {"type": "reflector", "effects": other, "finally": inner},
+        "if_asks_a_decision_model": {"type": "if", "if": asks, "then": []},
+        "loop_asks_a_decision_model": {"type": "loop", "while": asks, "body": []},
+        "reflector_allow_tools": {"type": "reflector", "effects": other, "allow_tools": ["shell", "csv", 1]},
+        "use_allow_tools": {"type": "use", "inline": "{{x}}", "allow_tools": ["\x1cSHELL"]},
+        "use_inline_is_a_document_of_its_own": {"type": "use", "inline": "effects: []", "effects": inner},
+        "another_type": {"type": "Tool", "provider": "shell"},
+    }
+    for name, effect in places.items():
+        cases.extend(
+            capabilities_case(f"{name}_in_{key}", {key: [effect]})
+            for key in ("effects", "steps", "finally")
+        )
+    return cases
 
 
 def complexity_case(name: str, *, runtime: dict[str, Any]) -> dict[str, Any]:
@@ -530,6 +611,8 @@ def build_cases(root: Path) -> list[dict[str, Any]]:
                 name, config=config, orch=orch, document_name="doc.yml", trust_document=False
             )
         )
+
+    cases.extend(capabilities_cases())
 
     # --- resolve_complexity_settings: every validation message exercised ---
     cases.append(complexity_case("complexity_absent_resolves_to_defaults", runtime={}))

@@ -711,6 +711,7 @@ fn render_tool_call<R: ParamsCtx>(
     ctx: &R,
     declared_prompts: &indexmap::IndexMap<String, String>,
     effect_names: &std::collections::BTreeSet<String>,
+    runtime_config: &Value,
 ) -> Result<Dict, String> {
     let mut rendered: Dict = Dict::new();
     if let Some(prompt) = &tool.prompt {
@@ -769,6 +770,14 @@ fn render_tool_call<R: ParamsCtx>(
     {
         reject_limited_save_to(&params)?;
     }
+    // What the params turned out to ask for, on top of the tool's own tags:
+    // a file a template named, say.
+    electricity_config::require_within_ceiling(
+        &format!("tool '{}'", tool.provider),
+        &electricity_config::tool_capabilities(&tool.provider, Some(&params), false),
+        runtime_config,
+    )
+    .map_err(|err| err.message)?;
     for (key, value) in params {
         rendered.insert(key, value);
     }
@@ -1266,6 +1275,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                 ctx,
                 run_ctx.declared_prompts,
                 run_ctx.effect_names,
+                run_ctx.runtime_config,
             ))
         };
         match render_result {

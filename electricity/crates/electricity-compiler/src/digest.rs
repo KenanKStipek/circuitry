@@ -57,6 +57,44 @@ pub fn document_content_digest(
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+/// `cli/document_consent.py::consent_digest`: what consent for the document
+/// at *path* is recorded under -- its own content digest, and that of every
+/// file it brings along ([`crate::use_children::iter_own_files`]). Such a
+/// file is the document's own content, so what was approved covers it as it
+/// was. A document that brings none keeps the digest of its own bytes.
+///
+/// *runtime* is the config's own `runtime:` block, for where the library
+/// cache is.
+pub fn consent_digest(
+    path: &Path,
+    document: &Value,
+    confinement_root: &Path,
+    runtime: Option<&Value>,
+) -> Result<String, CompileError> {
+    let own = document_content_digest(path, document, confinement_root)?;
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let base = resolved.parent().unwrap_or(&resolved);
+    let mut brought = Vec::new();
+    for (file, child) in crate::use_children::iter_own_files(document, path) {
+        let dir = file.parent().unwrap_or(&file);
+        let root = crate::project_root::child_confinement_root(dir, runtime);
+        let digest = document_content_digest(&file, &child, &root)?;
+        brought.push((relative_label(base, &file), digest));
+    }
+    if brought.is_empty() {
+        return Ok(own);
+    }
+    brought.sort();
+    let mut hasher = Sha256::new();
+    hasher.update(own.as_bytes());
+    for (label, digest) in brought {
+        hasher.update((label.len() as u64).to_be_bytes());
+        hasher.update(label.as_bytes());
+        hasher.update(digest.as_bytes());
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
 /// Best-effort: resolves the document's directory, finds every `{file:
 /// ...}` reference [`referenced_file_values`] turns up (silently
 /// dropping one that doesn't actually resolve -- `core/prompt_compose.

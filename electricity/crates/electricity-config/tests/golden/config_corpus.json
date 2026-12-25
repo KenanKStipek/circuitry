@@ -2122,6 +2122,3568 @@
     }
   },
   {
+    "name": "tool_7z",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "7z"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_agent",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "agent"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-write",
+      "network",
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_awk",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "awk"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_base64",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "base64"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_cel",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "cel"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_clock",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "clock"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_comfyui",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "comfyui"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_csv",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "csv"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_diff_patch",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "diff_patch"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_discord",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "discord"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_dns",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "dns"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_docker",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "docker"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_email_smtp",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "email_smtp"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_embed",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "embed"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_env_vars",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "env_vars"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "tool_exiftool",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "exiftool"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_ffmpeg",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "ffmpeg"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_fs",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "fs"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-write"
+    ]
+  },
+  {
+    "name": "tool_gcalendar",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "gcalendar"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_gdrive",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "gdrive"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-write",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_gh",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "gh"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_git",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "git"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_github",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "github"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_gpg",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "gpg"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_gzip",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "gzip"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-write"
+    ]
+  },
+  {
+    "name": "tool_hash",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "hash"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_hex",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "hex"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_html_extract",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "html_extract"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_http",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "http"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_imagemagick",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "imagemagick"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_jira",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "jira"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "json"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_kubectl",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "kubectl"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_linear",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "linear"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_linter",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "linter"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_math",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "math"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_mcp",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "mcp"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_mediainfo",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "mediainfo"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_notion",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "notion"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_ocr",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "ocr"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_pandoc",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "pandoc"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_pdf_extract",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "pdf_extract"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "tool_pdf_render",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "pdf_render"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_ping",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "ping"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_playwright",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "playwright"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_port_check",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "port_check"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_postgres",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "postgres"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_process_list",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "process_list"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_pytest",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "pytest"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_python_eval",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "python_eval"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "python_eval"
+    ]
+  },
+  {
+    "name": "tool_regex",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "regex"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_rerank",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "rerank"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_ripgrep",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "ripgrep"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_rss",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "rss"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_s3",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "s3"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_screenshot",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "screenshot"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-write",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_sed",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "sed"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_service",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "service"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_shell",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "shell"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_slack",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "slack"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_surrealdb",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "surrealdb"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_system_info",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "system_info"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_systemone",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "systemone"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_tar",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "tar"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-write"
+    ]
+  },
+  {
+    "name": "tool_traceroute",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "traceroute"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_uuid",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "uuid"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_validate_yaml",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "validate_yaml"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_vector_search",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "vector_search"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-write"
+    ]
+  },
+  {
+    "name": "tool_weather",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "weather"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_web_fetch",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "web_fetch"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_web_search",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "web_search"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_webhook",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "webhook"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_whois",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "whois"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_wikipedia",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "wikipedia"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_xml",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "xml"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_yt_dlp",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "yt_dlp"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network",
+      "shell"
+    ]
+  },
+  {
+    "name": "tool_zip",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "zip"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-write"
+    ]
+  },
+  {
+    "name": "tool_csv_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "csv",
+            "params": {
+              "from_path": true
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "tool_csv_params_1",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "csv",
+            "params": {
+              "from_path": "No "
+            }
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_csv_params_2",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "csv",
+            "params": {
+              "from_path": "{{input.x}}"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "tool_csv_params_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "csv",
+            "params_json": "{{input.j}}"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "tool_csv_params_json_null",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "csv",
+            "params_json": null
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_hash_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "hash",
+            "params": {
+              "from_path": {
+                "from": "input.x"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "tool_hash_params_1",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "hash",
+            "params": {
+              "from_path": 0
+            }
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_hash_params_2",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "hash",
+            "params": {
+              "from_path": []
+            }
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_hash_params_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "hash",
+            "params_json": "{{input.j}}"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "tool_hash_params_json_null",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "hash",
+            "params_json": null
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_xml_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "xml",
+            "params": {
+              "from_path": "false"
+            }
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_xml_params_1",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "xml",
+            "params": {
+              "from_path": 1
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "tool_xml_params_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "xml",
+            "params_json": "{{input.j}}"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "tool_xml_params_json_null",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "xml",
+            "params_json": null
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_html_extract_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "html_extract",
+            "params": {
+              "from_path": null
+            }
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_html_extract_params_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "html_extract",
+            "params_json": "{{input.j}}"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "tool_html_extract_params_json_null",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "html_extract",
+            "params_json": null
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_s3_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "s3",
+            "params": {
+              "path": "a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_s3_params_1",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "s3",
+            "params": {
+              "mode": "put",
+              "path": "a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_s3_params_2",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "s3",
+            "params": {
+              "mode": "PUT",
+              "path": "a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_s3_params_3",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "s3",
+            "params": {
+              "mode": " put",
+              "path": "a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_s3_params_4",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "s3",
+            "params": {
+              "mode": "put",
+              "content": "x"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_s3_params_5",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "s3",
+            "params": {
+              "mode": "{{input.m}}",
+              "path": "a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_s3_params_6",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "s3",
+            "params": {
+              "mode": {
+                "from": "input.m"
+              },
+              "path": "a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_s3_params_7",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "s3",
+            "params": {
+              "mode": "get",
+              "path": "a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_s3_params_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "s3",
+            "params_json": "{{input.j}}"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_s3_params_json_null",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "s3",
+            "params_json": null
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_playwright_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "playwright",
+            "params": {
+              "url": "https://a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_playwright_params_1",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "playwright",
+            "params": {
+              "url": " HTTP://a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_playwright_params_2",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "playwright",
+            "params": {
+              "url": "file:///a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_playwright_params_3",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "playwright",
+            "params": {
+              "url": "{{input.u}}"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_playwright_params_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "playwright",
+            "params_json": "{{input.j}}"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_playwright_params_json_null",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "playwright",
+            "params_json": null
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "tool_screenshot_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "screenshot",
+            "params": {
+              "url": "file:///a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "fs-write",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_screenshot_params_1",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "screenshot",
+            "params": {
+              "url": 1
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-write",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_screenshot_params_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "screenshot",
+            "params_json": "{{input.j}}"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-write",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_screenshot_params_json_null",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "screenshot",
+            "params_json": null
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-write",
+      "network"
+    ]
+  },
+  {
+    "name": "tool_json_params_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "json",
+            "params": {
+              "from_path": true
+            }
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_json_params_json",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "json",
+            "params_json": "{{input.j}}"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_json_params_json_null",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "json",
+            "params_json": null
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "tool_padded",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "\u001cEnv_Vars\t"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "tool_params_no_map",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "csv",
+            "params": "{{input.p}}"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "image_0",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": "https://a/{{x}}"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "image_1",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": " http://a"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "image_2",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": "HTTPS://a"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "image_3",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": "a.png"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "image_4",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": "~/{{x}}"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "image_5",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": "{{x}}"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "image_6",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": " {{x}}/a"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "network"
+    ]
+  },
+  {
+    "name": "image_7",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": "h{{x}}://a"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read"
+    ]
+  },
+  {
+    "name": "image_8",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": ""
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "image_9",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": "  "
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "image_10",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "image_11",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "prompt",
+            "name": "p",
+            "assets": [
+              {
+                "kind": "image",
+                "ref": 3
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "dynamic_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "dynamic",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "dynamic_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "dynamic",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "dynamic_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "dynamic",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "dynamic_steps_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "dynamic",
+            "effects": [],
+            "steps": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "dynamic_steps_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "dynamic",
+            "effects": [],
+            "steps": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "dynamic_steps_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "dynamic",
+            "effects": [],
+            "steps": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "dynamic_finally_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "dynamic",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "json"
+              }
+            ],
+            "finally": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "dynamic_finally_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "dynamic",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "json"
+              }
+            ],
+            "finally": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "dynamic_finally_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "dynamic",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "json"
+              }
+            ],
+            "finally": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "if_then_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "if",
+            "if": {
+              "mode": "cel"
+            },
+            "then": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "if_then_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "if",
+            "if": {
+              "mode": "cel"
+            },
+            "then": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "if_then_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "if",
+            "if": {
+              "mode": "cel"
+            },
+            "then": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "conditional_else_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "conditional",
+            "then": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "json"
+              }
+            ],
+            "else": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "conditional_else_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "conditional",
+            "then": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "json"
+              }
+            ],
+            "else": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "conditional_else_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "conditional",
+            "then": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "json"
+              }
+            ],
+            "else": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "loop_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "loop",
+            "body": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "loop_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "loop",
+            "body": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "loop_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "loop",
+            "body": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "reflector_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "reflector",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "reflector_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "reflector",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "reflector_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "reflector",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "reflector_steps_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "reflector",
+            "steps": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "reflector_steps_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "reflector",
+            "steps": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "reflector_steps_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "reflector",
+            "steps": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "env"
+    ]
+  },
+  {
+    "name": "reflector_finally_is_no_place_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "reflector",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "json"
+              }
+            ],
+            "finally": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "reflector_finally_is_no_place_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "reflector",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "json"
+              }
+            ],
+            "finally": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "reflector_finally_is_no_place_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "reflector",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "json"
+              }
+            ],
+            "finally": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "if_asks_a_decision_model_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "if",
+            "if": {
+              "mode": " Decision ",
+              "model": "m",
+              "question": "q",
+              "state": "x"
+            },
+            "then": []
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "if_asks_a_decision_model_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "if",
+            "if": {
+              "mode": " Decision ",
+              "model": "m",
+              "question": "q",
+              "state": "x"
+            },
+            "then": []
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "if_asks_a_decision_model_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "if",
+            "if": {
+              "mode": " Decision ",
+              "model": "m",
+              "question": "q",
+              "state": "x"
+            },
+            "then": []
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "loop_asks_a_decision_model_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "loop",
+            "while": {
+              "mode": " Decision ",
+              "model": "m",
+              "question": "q",
+              "state": "x"
+            },
+            "body": []
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "loop_asks_a_decision_model_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "loop",
+            "while": {
+              "mode": " Decision ",
+              "model": "m",
+              "question": "q",
+              "state": "x"
+            },
+            "body": []
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "loop_asks_a_decision_model_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "loop",
+            "while": {
+              "mode": " Decision ",
+              "model": "m",
+              "question": "q",
+              "state": "x"
+            },
+            "body": []
+          }
+        ]
+      }
+    },
+    "expect": [
+      "network"
+    ]
+  },
+  {
+    "name": "reflector_allow_tools_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "reflector",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "json"
+              }
+            ],
+            "allow_tools": [
+              "shell",
+              "csv",
+              1
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "reflector_allow_tools_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "reflector",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "json"
+              }
+            ],
+            "allow_tools": [
+              "shell",
+              "csv",
+              1
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "reflector_allow_tools_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "reflector",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "json"
+              }
+            ],
+            "allow_tools": [
+              "shell",
+              "csv",
+              1
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "use_allow_tools_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "use",
+            "inline": "{{x}}",
+            "allow_tools": [
+              "\u001cSHELL"
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "use_allow_tools_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "use",
+            "inline": "{{x}}",
+            "allow_tools": [
+              "\u001cSHELL"
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "use_allow_tools_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "use",
+            "inline": "{{x}}",
+            "allow_tools": [
+              "\u001cSHELL"
+            ]
+          }
+        ]
+      }
+    },
+    "expect": [
+      "shell"
+    ]
+  },
+  {
+    "name": "use_inline_is_a_document_of_its_own_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "use",
+            "inline": "effects: []",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "use_inline_is_a_document_of_its_own_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "use",
+            "inline": "effects: []",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "use_inline_is_a_document_of_its_own_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "use",
+            "inline": "effects: []",
+            "effects": [
+              {
+                "type": "tool",
+                "name": "t",
+                "provider": "env_vars"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "another_type_in_effects",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "Tool",
+            "provider": "shell"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "another_type_in_steps",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "steps": [
+          {
+            "type": "Tool",
+            "provider": "shell"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
+    "name": "another_type_in_finally",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "finally": [
+          {
+            "type": "Tool",
+            "provider": "shell"
+          }
+        ]
+      }
+    },
+    "expect": []
+  },
+  {
     "name": "complexity_absent_resolves_to_defaults",
     "kind": "complexity",
     "input": {

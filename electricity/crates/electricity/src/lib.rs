@@ -1836,27 +1836,20 @@ pub async fn run_orchestration_with_config(
         ) {
             required.extend(electricity_config::required_capabilities(&child));
         }
+        let allowed: std::collections::BTreeSet<String> =
+            req.allow_capabilities.iter().cloned().collect();
         if required.is_empty() {
-            Some(std::collections::BTreeSet::new())
+            Some(allowed)
         } else {
-            let allowed: std::collections::BTreeSet<String> =
-                req.allow_capabilities.iter().cloned().collect();
-            // `document_content_digest`'s own byte identity, minus
-            // its `{file: ...}` prompt-reference extension (#396):
-            // a document that itself names no prompt file digests
-            // identically either way, which covers every document
-            // this gate's own conformance coverage exercises; one
-            // that does would compute a different digest here than
-            // `cof trust` recorded it under, so a past consent for
-            // it would never be found (fails closed, never open).
-            let digest = electricity_config::config_trust::config_digest(
-                // Shared with the document load above (#405): this gate's own
-                // digest hashes the exact same bytes `prepare_document` already
-                // read, through the same cache, never a second, independent
-                // read that could by then see different bytes.
-                &electricity_compiler::file_cache::read_cached(&req.orchestration_path)
-                    .unwrap_or_default(),
-            );
+            // The digest `cof trust` records a consent under. A document that
+            // can't be read again matches none (fails closed).
+            let digest = electricity_compiler::consent_digest(
+                &loaded.path,
+                &loaded.document,
+                &loaded.confinement_root,
+                cfg.runtime.as_ref(),
+            )
+            .unwrap_or_default();
             let consented = std::env::home_dir()
                 .map(|home| electricity_config::trust_store_path(&home))
                 .and_then(|store_path| {
