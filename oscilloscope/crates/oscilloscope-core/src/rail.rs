@@ -310,7 +310,8 @@ fn condition_text(path: &str, ctx: &Ctx<'_>) -> Option<String> {
 /// station): the same `state.prime.`/`.value` noise the Tape already
 /// strips, with a CEL expression's whitespace squeezed out too, since
 /// a spaced-out `kind != ""` never fits the station's own width. A
-/// model-mode condition is prose and keeps its spaces (issue #945).
+/// model-mode template or a decision's question is prose and keeps its
+/// spaces (issue #945).
 pub(crate) fn condense_condition(condition: &ConditionInfo) -> String {
     let text = condition
         .text
@@ -318,7 +319,7 @@ pub(crate) fn condense_condition(condition: &ConditionInfo) -> String {
         .replace(".value", "");
     match condition.mode {
         ConditionMode::Cel => text.chars().filter(|c| !c.is_whitespace()).collect(),
-        ConditionMode::Model => text,
+        ConditionMode::Model | ConditionMode::Decision => text,
     }
 }
 
@@ -2613,17 +2614,19 @@ mod tests {
         );
     }
 
-    /// Issue #945: a model-mode condition is prose, so its words stay
-    /// apart.
+    /// Issue #945: a condition put to a model is prose, so its words
+    /// stay apart.
     #[test]
-    fn condense_condition_keeps_a_model_mode_conditions_spaces() {
-        assert_eq!(
-            condense_condition(&ConditionInfo {
-                mode: ConditionMode::Model,
-                text: "Is {{state.prime.kind.value}} a bug?".to_string(),
-            }),
-            "Is {{kind}} a bug?"
-        );
+    fn condense_condition_keeps_the_spaces_of_what_a_model_is_asked() {
+        for mode in [ConditionMode::Model, ConditionMode::Decision] {
+            assert_eq!(
+                condense_condition(&ConditionInfo {
+                    mode,
+                    text: "Is {{state.prime.kind.value}} a bug?".to_string(),
+                }),
+                "Is {{kind}} a bug?"
+            );
+        }
     }
 
     fn flat_from(json: serde_json::Value) -> BTreeMap<String, NodeMeta<'static>> {

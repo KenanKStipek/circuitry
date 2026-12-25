@@ -850,7 +850,7 @@ impl SpendingSource<'_> {
         let asks_model = |condition: &Option<ConditionInfo>| {
             condition
                 .as_ref()
-                .is_some_and(|c| c.mode == ConditionMode::Model)
+                .is_some_and(|c| matches!(c.mode, ConditionMode::Model | ConditionMode::Decision))
         };
         let decisions = self.plan.unnamed_if_decisions().iter();
         let mut calls = decisions
@@ -1374,8 +1374,29 @@ mod tests {
         assert_eq!(rows(&format!("{ASK}{CHECK}")), 40);
         let inner = "      - type: loop\n        name: again\n        each: {in: input.files, as: other}\n        body:\n          - {type: prompt, name: ask, template: hi}\n";
         assert_eq!(rows(&format!("{ASK}{inner}")), 40);
-        let decision = "      - type: if\n        if: {mode: model, template: \"Is it done?\"}\n        then:\n          - {type: tool, name: write, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}\n";
-        assert_eq!(rows(&format!("{ASK}{decision}")), 40);
+        for (named, condition, below) in [
+            ("", "{mode: model, template: \"Is it done?\"}", 40),
+            (
+                "",
+                "{mode: decision, model: m, question: \"Is it done?\", state: x}",
+                40,
+            ),
+            (
+                "        name: done\n",
+                "{mode: decision, model: m, question: \"Is it done?\", state: x}",
+                40,
+            ),
+            ("", "{mode: cel, expr: \"true\"}", 0),
+        ] {
+            let decision = format!(
+                "      - type: if\n{named}        if: {condition}\n        then:\n          - {{type: tool, name: write, provider: shell, params: {{command: \"true\", allowed_commands: [\"true\"]}}}}\n"
+            );
+            assert_eq!(
+                rows(&format!("{ASK}{decision}")),
+                below,
+                "{named}{condition}"
+            );
+        }
     }
 
     /// Ten times the passes take about ten times as long; looking each
