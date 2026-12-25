@@ -708,7 +708,7 @@ pub(crate) fn resolve_non_strict(path: &Path) -> io::Result<PathBuf> {
                 }
                 let mut target_queue: VecDeque<OsString> = VecDeque::new();
                 push_components(&target, &mut target_queue);
-                target_queue.extend(queue.drain(..));
+                target_queue.append(&mut queue);
                 queue = target_queue;
             }
             _ => {
