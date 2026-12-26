@@ -105,7 +105,7 @@ logger = logging.getLogger("circuitry.cli.app")
 # `.runtime_shim` pulls in `core.compiler` -> `core.cel_eval` (a full CEL
 # grammar parser via celpy/lark) and every adapter — real cost for commands
 # that actually run/validate an orchestration, but wasted on `--help`/
-# `version`/every other command that doesn't. These four names keep the same
+# `version`/every other command that doesn't. These five names keep the same
 # module-level, patchable surface (`patch("circuitry.cli.app.run", ...)` in
 # tests) while deferring the import to first call.
 def RunRequest(**kwargs: Any) -> Any:
@@ -124,6 +124,12 @@ def validate(*args: Any, **kwargs: Any) -> Any:
     from .runtime_shim import validate as _validate
 
     return _validate(*args, **kwargs)
+
+
+def print_run_result(*args: Any, **kwargs: Any) -> None:
+    from .run_result import print_run_result as _print_run_result
+
+    _print_run_result(*args, **kwargs)
 
 
 def inspect_orchestration(*args: Any, **kwargs: Any) -> Any:
@@ -1725,6 +1731,8 @@ def run_cmd(
         console.print("[green]Run succeeded[/green]")
         if resolved_out:
             console.print(f"[bold]State written:[/bold] {escape(str(resolved_out))}")
+        if not print_state:
+            print_run_result(console, result, resumed=bool(resume))
         totals_line = _format_run_totals_line(
             result.state.get("runtime", {}).get("last_run", {}).get("totals")
         )
@@ -2145,6 +2153,8 @@ def run_library_cmd(
         console.print("[green]Run succeeded[/green]")
         if out:
             console.print(f"[bold]State written:[/bold] {escape(str(out))}")
+        if not print_state:
+            print_run_result(console, result)
         totals_line = _format_run_totals_line(
             result.state.get("runtime", {}).get("last_run", {}).get("totals")
         )
