@@ -384,6 +384,16 @@ pub fn tokens(template: &str) -> Result<Vec<TokenKind>, TokensError> {
     }
 }
 
+/// Every tag of *template* that isn't a literal, with the bytes of
+/// *template* its key is written in (issue #1024). For a malformed template,
+/// the tags before the mistake: an editor's text is broken half of the time.
+pub fn tags_with_places(template: &str) -> Vec<(TokenKind, std::ops::Range<usize>)> {
+    tokenizer::tags_with_places(template)
+        .into_iter()
+        .map(|(tag, place)| (TokenKind::from(tag), place))
+        .collect()
+}
+
 /// [`TokensError`], with the tokenizer's own raw (un-joined,
 /// un-whitespace-collapsed) message instead of [`TokenizeFailure::describe`]'s
 /// single-line form -- [`RawTokensError`].

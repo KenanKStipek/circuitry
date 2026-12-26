@@ -161,6 +161,7 @@ pub(crate) fn compile_effects_in_scope(
              (over {MAX_COMPILE_DEPTH} levels)."
         )));
     }
+    let around = ctx.at.clone();
     let result = compile_effects_in_scope_inner(
         ctx,
         effects,
@@ -170,6 +171,9 @@ pub(crate) fn compile_effects_in_scope(
         loop_names,
         seen_names,
     );
+    if result.is_ok() {
+        ctx.at = around;
+    }
     ctx.depth -= 1;
     result
 }
@@ -192,6 +196,7 @@ fn compile_effects_in_scope_inner(
     let mut compiled = Vec::with_capacity(items.len());
     for (idx, effect) in items.iter().enumerate() {
         let effect_path = format!("{container_path}[{idx}]");
+        ctx.at = Some(effect_path.clone());
         let Value::Dict(dict) = effect else {
             return Err(CompileError(format!(
                 "Effect at '{effect_path}' must be an object/mapping, got {}.",
@@ -349,6 +354,7 @@ fn compile_effect(
                 effect_path,
                 loop_names,
                 &ctx.origin,
+                ctx.refuse_refs,
             )
         }
         "yield" => {

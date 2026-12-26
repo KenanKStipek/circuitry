@@ -40,6 +40,7 @@ use crate::scalar;
 use crate::text_map::{self, TextMap};
 use electricity_value::{Dict, Value};
 use saphyr_parser::{Event, Marker, Parser, ScalarStyle, Span as ParserSpan, StrInput};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -48,7 +49,7 @@ use std::rc::Rc;
 /// characters (Unicode code points, a leading byte-order mark not
 /// counted); `offset` is in bytes of the text as it was given, `\r\n`
 /// included.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Position {
     pub line: usize,
     pub column: usize,
@@ -56,7 +57,7 @@ pub struct Position {
 }
 
 /// From `start` up to, not including, `end`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Span {
     pub start: Position,
     pub end: Position,
@@ -215,10 +216,14 @@ impl Document {
     /// [`crate::load_yaml`] is what a run reads; this is for a text that
     /// `load_yaml` refuses.
     pub fn value(&self) -> Value {
-        let mut budget = crate::MAX_NODES;
         self.root
             .as_deref()
-            .map_or(Value::None, |root| value_of(root, 0, &mut budget))
+            .map_or(Value::None, |root| self.value_of(root))
+    }
+
+    /// [`Self::value`], of one node.
+    pub fn value_of(&self, node: &Node) -> Value {
+        value_of(node, 0, &mut { crate::MAX_NODES })
     }
 }
 

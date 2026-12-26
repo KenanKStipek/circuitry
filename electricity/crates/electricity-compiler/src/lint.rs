@@ -8,6 +8,7 @@
 //! word.
 
 use crate::compose::partial_references;
+use crate::finding::{Finding, messages};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use regex::Regex;
@@ -74,18 +75,25 @@ struct LoopScope {
 
 /// `core/lint.py::lint_orchestration`.
 pub fn lint_warnings(document: &Value) -> Vec<String> {
-    let mut warnings = Vec::new();
+    messages(lint_findings(document))
+}
+
+/// [`lint_warnings`], each with the effect it is about.
+pub(crate) fn lint_findings(document: &Value) -> Vec<Finding> {
+    let mut found = Vec::new();
     let Some(dict) = document.as_dict() else {
-        return warnings;
+        return found;
     };
 
-    check_flow(dict_get(dict, "flow"), "top level", &mut warnings);
+    let mut own = Vec::new();
+    check_flow(dict_get(dict, "flow"), "top level", &mut own);
+    found.extend(own.into_iter().map(|text| Finding::at("", text)));
 
     let effects = lint_effects_or_steps(dict);
-    walk(effects, "effects", &mut warnings, &[]);
-    walk(dict_get(dict, "finally"), "finally", &mut warnings, &[]);
+    walk(effects, "effects", &mut found, &[]);
+    walk(dict_get(dict, "finally"), "finally", &mut found, &[]);
 
-    warnings
+    found
 }
 
 /// `orch.get("effects")`, falling back to `orch.get("steps")` only when
@@ -128,7 +136,7 @@ fn loop_scope(effect: &Dict) -> LoopScope {
     LoopScope { name, body_names }
 }
 
-fn walk(effects: Option<&Value>, path: &str, warnings: &mut Vec<String>, loops: &[LoopScope]) {
+fn walk(effects: Option<&Value>, path: &str, found: &mut Vec<Finding>, loops: &[LoopScope]) {
     let Some(Value::List(items)) = effects else {
         return;
     };
@@ -148,12 +156,14 @@ fn walk(effects: Option<&Value>, path: &str, warnings: &mut Vec<String>, loops: 
             loops
         };
 
-        check_effect(effect_dict, &here, warnings, inner);
+        let mut own = Vec::new();
+        check_effect(effect_dict, &here, &mut own, inner);
+        found.extend(own.into_iter().map(|text| Finding::at(&here, text)));
         for key in CHILD_KEYS {
             walk(
                 dict_get(effect_dict, key),
                 &format!("{here}.{key}"),
-                warnings,
+                found,
                 inner,
             );
         }

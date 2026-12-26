@@ -1155,6 +1155,41 @@ pub fn state_paths(expr: &str) -> Result<Vec<String>, CelError> {
         .collect())
 }
 
+/// Every `state.` path *expr* reads, with the bytes of *expr* it is written
+/// in (issue #1024), in source order. A macro names its argument more than
+/// once in the parse tree; here each place comes once.
+///
+/// # Errors
+///
+/// An expression that doesn't parse returns `Err`, the same way
+/// [`state_paths`] does.
+pub fn state_reads(expr: &str) -> Result<Vec<(String, std::ops::Range<usize>)>, CelError> {
+    check_pre_parse_safety(expr)?;
+    let env = stdlib_env();
+    let program = compile(&env, expr)?;
+    check_nesting_depth(expr, &program)?;
+    let info = program.source_info();
+    let mut reads: Vec<(String, std::ops::Range<usize>)> = Vec::new();
+    for read in paths::collect_state_paths(program.expression()).paths {
+        let (Some((start, _)), Some((_, dot))) =
+            (info.offset_for(read.ids.0), info.offset_for(read.ids.1))
+        else {
+            continue;
+        };
+        // A selection's own place is its dot; the name may follow white space.
+        let last = read.path.rsplit('.').next().unwrap_or_default();
+        let after_dot = dot as usize + 1;
+        let Some(name) = expr.get(after_dot..).and_then(|rest| rest.find(last)) else {
+            continue;
+        };
+        let end = after_dot + name + last.len();
+        reads.push((read.path, start as usize..end));
+    }
+    reads.sort_by_key(|(_, place)| place.start);
+    reads.dedup();
+    Ok(reads)
+}
+
 /// Every free identifier *expr* reads, in source order -- ported from
 /// `core/cel_eval.py`'s `free_identifiers`, the check-time input
 /// `electricity-compiler`'s own `state_ns::validate_cel_expr` uses the
@@ -2170,6 +2205,25 @@ mod tests {
     fn state_paths_collects_has_guarded_and_plain_reads() {
         let paths = state_paths("has(state.input.n) && state.prime.x.value == 1").unwrap();
         assert_eq!(paths, vec!["state.input.n", "state.prime.x.value"]);
+    }
+
+    #[test]
+    fn state_reads_gives_the_bytes_of_every_path_once() {
+        let expr = "'é' != '' && has(state.input.n) && state.prime.x\n .value.all(i, i == state . prime.y)";
+        let reads = state_reads(expr).unwrap();
+        let written: Vec<(&str, &str)> = reads
+            .iter()
+            .map(|(path, place)| (path.as_str(), &expr[place.clone()]))
+            .collect();
+        assert_eq!(
+            written,
+            vec![
+                ("state.input.n", "state.input.n"),
+                ("state.prime.x.value", "state.prime.x\n .value"),
+                ("state.prime.y", "state . prime.y"),
+            ]
+        );
+        assert!(state_reads("state.a ==").is_err());
     }
 
     #[test]

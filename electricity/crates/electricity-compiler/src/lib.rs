@@ -156,7 +156,9 @@ pub mod cycles;
 pub mod difflib;
 pub mod digest;
 pub mod file_cache;
+mod finding;
 pub mod groups;
+pub mod inspect;
 pub mod library;
 pub mod lint;
 pub mod load;
@@ -173,6 +175,7 @@ pub mod use_children;
 
 pub use compile::compile_document;
 pub use digest::{document_content_digest, legacy_document_sha256};
+pub use inspect::{InspectOptions, Inspection, inspect};
 pub use lint::lint_warnings;
 pub use load::load_document;
 pub use pipeline::{
@@ -207,6 +210,10 @@ pub enum DocumentOrigin {
         document_dir: PathBuf,
         confinement_root: PathBuf,
     },
+    /// The user's own document as a text that is read from nowhere: one in
+    /// an editor ([`inspect`]). Trusted like [`DocumentOrigin::File`]; a
+    /// `{file: ...}` is checked as it is written, never opened.
+    Text,
     /// Generated at run time (a reflector/decompose plan, a `use:
     /// inline` child) or with no path at all — `file:` is a compile
     /// error against this origin.
@@ -226,8 +233,13 @@ impl DocumentOrigin {
                 document_dir,
                 confinement_root,
             } => Some((document_dir, confinement_root)),
-            DocumentOrigin::Generated => None,
+            DocumentOrigin::Text | DocumentOrigin::Generated => None,
         }
+    }
+
+    /// Whether the document is the user's own, not a limited one.
+    pub(crate) fn trusted(&self) -> bool {
+        matches!(self, DocumentOrigin::File { .. } | DocumentOrigin::Text)
     }
 }
 

@@ -121,6 +121,9 @@ fn find_reserved(expr: &Expr) -> Option<String> {
 pub struct StatePath {
     pub path: String,
     pub guarded: bool,
+    /// The parse tree's ids of the first name and of the last selection:
+    /// where the path is written ([`crate::state_reads`]).
+    pub ids: (u64, u64),
 }
 
 /// Every `state.` path *expr* reads, plus whether `state` is also named as
@@ -139,7 +142,7 @@ pub struct Collected {
 /// Walks *expr*'s parse tree, collecting every `state.` path.
 pub fn collect_state_paths(expr: &IdedExpr) -> Collected {
     let mut out = Collected::default();
-    walk(&expr.expr, &mut out, false);
+    walk(expr, &mut out, false);
     out
 }
 
@@ -169,60 +172,69 @@ fn dotted_chain(expr: &Expr) -> Option<Vec<&str>> {
 /// (`crate::macros`) by the time this walks the tree, so that marker
 /// is what turns `guarded` on for everything under it, in place of a
 /// field selection's `test` flag.
-fn walk(expr: &Expr, out: &mut Collected, guarded: bool) {
-    match expr {
+fn walk(node: &IdedExpr, out: &mut Collected, guarded: bool) {
+    match &node.expr {
         Expr::Ident(name) => {
             if name == "state" {
                 out.reads_whole_state = true;
             }
         }
-        Expr::Select(select) => match dotted_chain(expr) {
+        Expr::Select(select) => match dotted_chain(&node.expr) {
             Some(segments) if segments[0] == "state" => {
                 out.paths.push(StatePath {
                     path: segments.join("."),
                     guarded,
+                    ids: (first_id(node), node.id),
                 });
             }
             Some(_) => {}
-            None => walk(&select.operand.expr, out, guarded),
+            None => walk(&select.operand, out, guarded),
         },
         Expr::Call(call) => {
             let guarded = guarded || macros::is_has_guard(&call.func_name);
             if let Some(target) = &call.target {
-                walk(&target.expr, out, guarded);
+                walk(target, out, guarded);
             }
             for arg in &call.args {
-                walk(&arg.expr, out, guarded);
+                walk(arg, out, guarded);
             }
         }
         Expr::Comprehension(c) => {
-            walk(&c.iter_range.expr, out, guarded);
-            walk(&c.accu_init.expr, out, guarded);
-            walk(&c.loop_cond.expr, out, guarded);
-            walk(&c.loop_step.expr, out, guarded);
-            walk(&c.result.expr, out, guarded);
+            walk(&c.iter_range, out, guarded);
+            walk(&c.accu_init, out, guarded);
+            walk(&c.loop_cond, out, guarded);
+            walk(&c.loop_step, out, guarded);
+            walk(&c.result, out, guarded);
         }
         Expr::List(list) => {
             for item in &list.elements {
-                walk(&item.expr, out, guarded);
+                walk(item, out, guarded);
             }
         }
         Expr::Map(map) => {
             for entry in &map.entries {
                 if let EntryExpr::MapEntry(e) = &entry.expr {
-                    walk(&e.key.expr, out, guarded);
-                    walk(&e.value.expr, out, guarded);
+                    walk(&e.key, out, guarded);
+                    walk(&e.value, out, guarded);
                 }
             }
         }
         Expr::Struct(s) => {
             for entry in &s.entries {
                 if let EntryExpr::StructField(f) = &entry.expr {
-                    walk(&f.value.expr, out, guarded);
+                    walk(&f.value, out, guarded);
                 }
             }
         }
         Expr::Literal(_) | Expr::Unspecified => {}
+    }
+}
+
+/// The id of the name a chain of selections starts with.
+fn first_id(node: &IdedExpr) -> u64 {
+    match &node.expr {
+        Expr::Select(select) => first_id(&select.operand),
+        _ => node.id,
     }
 }
 
@@ -821,6 +833,7 @@ mod tests {
             &[StatePath {
                 path: "state.a.b".to_string(),
                 guarded: false,
+                ids: (0, 0),
             }],
         );
         assert_eq!(
@@ -841,10 +854,12 @@ mod tests {
                 StatePath {
                     path: "state.a.b".to_string(),
                     guarded: false,
+                    ids: (0, 0),
                 },
                 StatePath {
                     path: "state.a.c".to_string(),
                     guarded: false,
+                    ids: (0, 0),
                 },
             ],
         );
@@ -870,10 +885,12 @@ mod tests {
                 StatePath {
                     path: "state.p.v".to_string(),
                     guarded: false,
+                    ids: (0, 0),
                 },
                 StatePath {
                     path: "state.p.v.price".to_string(),
                     guarded: true,
+                    ids: (0, 0),
                 },
             ],
         );
@@ -896,10 +913,12 @@ mod tests {
                 StatePath {
                     path: "state.a.n".to_string(),
                     guarded: false,
+                    ids: (0, 0),
                 },
                 StatePath {
                     path: "state.a.n.x".to_string(),
                     guarded: true,
+                    ids: (0, 0),
                 },
             ],
         );
@@ -918,6 +937,7 @@ mod tests {
         let paths = vec![StatePath {
             path: "state.a.b".into(),
             guarded: false,
+            ids: (0, 0),
         }];
         assert_eq!(first_unresolved(&paths, &state), Some("state.a.b"));
     }
@@ -932,6 +952,7 @@ mod tests {
         let paths = vec![StatePath {
             path: "state.a.b".into(),
             guarded: false,
+            ids: (0, 0),
         }];
         assert_eq!(first_unresolved(&paths, &state), None);
     }
@@ -944,6 +965,7 @@ mod tests {
         let paths = vec![StatePath {
             path: "state.a".into(),
             guarded: false,
+            ids: (0, 0),
         }];
         assert_eq!(first_unresolved(&paths, &state), Some("state.a"));
     }
@@ -954,6 +976,7 @@ mod tests {
         let paths = vec![StatePath {
             path: "state.a".into(),
             guarded: true,
+            ids: (0, 0),
         }];
         assert_eq!(first_unresolved(&paths, &state), None);
     }
