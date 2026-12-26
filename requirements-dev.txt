@@ -17,3 +17,6 @@ mongomock==4.3.0
 # packages (plus an exporter) via the `opentelemetry` extra.
 opentelemetry-api==1.45.2
 opentelemetry-sdk==1.45.2
+# Pure Python over httpx: tests/plugins/test_notion.py drives the real client
+# against a local server. quality.yml runs that file with version 2 as well.
+notion-client==3.1.0

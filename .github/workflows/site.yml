@@ -1,0 +1,73 @@
+name: site
+
+# The home page, https://kenankstipek.github.io/circuitry/. scripts/build-site.sh puts it together; nothing is built.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "scripts/build-site.sh"
+      - "scripts/install.sh"
+      - "docs/guidebook/circuitry-guidebook.pdf"
+      - "docs/guidebook/circuitry-guidebook.epub"
+      - "docs/assets/brand/favicon/**"
+      - "docs/assets/brand/social/**"
+      - ".github/workflows/site.yml"
+  pull_request:
+    paths:
+      - "site/**"
+      - "scripts/build-site.sh"
+      - "tests/site/**"
+      - ".github/workflows/site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    name: Open it in three browsers
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Put the page together
+        run: scripts/build-site.sh --no-video "$RUNNER_TEMP/site"
+      - name: Install the browsers
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.65.1
+          npx playwright install --with-deps chromium firefox webkit
+      - name: Look at the page
+        run: node tests/site/check.mjs "$RUNNER_TEMP/site"
+
+  publish:
+    needs: look
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # One at a time, and never stop one halfway.
+    concurrency:
+      group: site
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put the page together
+        run: scripts/build-site.sh _site
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v5
