@@ -175,6 +175,42 @@ describe("the commands", () => {
     expect(studio.paletteOpen()).toBe(true);
   });
 
+  it("can't be started past an open dialog, except the one that opened it", async () => {
+    const { press, chooseInMenu, studio } = await open();
+    for (const [opener, isOpen] of [
+      ["palette.open", studio.paletteOpen],
+      ["help.open", studio.helpOpen],
+    ] as const) {
+      await chooseInMenu(opener);
+      expect(isOpen()).toBe(true);
+      for (const { id } of menuCommands().filter(({ id }) => id !== opener)) await chooseInMenu(id);
+      fireEvent.click(within(screen.getByLabelText("Keys")).getByText("Next Theme"));
+      await press("o", { ctrlKey: true });
+      expect([studio.paletteOpen(), studio.helpOpen()].filter(Boolean)).toHaveLength(1);
+      expect([heading(), background(), studio.folder()]).toEqual(["Runs", colorOf("catppuccin-mocha"), null]);
+      await chooseInMenu(opener);
+      expect(isOpen()).toBe(false);
+    }
+  });
+
+  it("don't run from the native menu for a key press that the page ignores", async () => {
+    const { press, chooseInMenu, studio } = await open();
+    // The key is held down.
+    await press("k", { ctrlKey: true, repeat: true });
+    await chooseInMenu("palette.open");
+    expect(studio.paletteOpen()).toBe(false);
+    // Something in the page used the key.
+    const use = (event: Event) => event.preventDefault();
+    document.body.addEventListener("keydown", use);
+    await press(",", { ctrlKey: true });
+    document.body.removeEventListener("keydown", use);
+    await chooseInMenu("settings.open");
+    expect(heading()).toBe("Runs");
+    // A dialog is open, and the page keeps the key from the system.
+    await press("k", { ctrlKey: true });
+    expect(fireEvent.keyDown(document.activeElement!, { key: "o", ctrlKey: true })).toBe(false);
+  });
+
   it("run from the native menu", async () => {
     const { chooseInMenu } = await open();
     await chooseInMenu("screen.flow");

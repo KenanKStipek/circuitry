@@ -101,6 +101,18 @@ export function isAvailable(command: Command, studio: Studio): boolean {
   return (command.screen === undefined || command.screen === studio.screen()) && (command.when?.(studio) ?? true);
 }
 
+/** Whether the command can be started now. While a dialog is open, only the command that opened it can. */
+export function canRun(command: Command, studio: Studio): boolean {
+  const opener = studio.paletteOpen() ? "palette.open" : studio.helpOpen() ? "help.open" : null;
+  return command.run !== undefined && isAvailable(command, studio) && (opener === null || command.id === opener);
+}
+
+/** Starts a command, if that can be done now. The keyboard, the native menu, the palette and the key line all do it here. */
+export function runCommand(id: string, studio: Studio) {
+  const command = COMMANDS.find((command) => command.id === id);
+  if (command && canRun(command, studio)) command.run?.(studio);
+}
+
 /** The commands in the key line now. */
 export function keyLineCommands(studio: Studio): Command[] {
   return COMMANDS.filter(
