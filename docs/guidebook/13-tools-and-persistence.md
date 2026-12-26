@@ -253,7 +253,7 @@ The `mcp` provider is the client-side complement to the MCP *server* in [Surface
       title: "Follow-up: {{prime.follow_up.value}}"
 ```
 
-Transport is inferred from the shape (`command` → stdio, `url` → HTTP). The value is the tool's structured content when the server sends it; otherwise, under the default `parse: auto`, its text is parsed as JSON when it is a JSON object or array, and kept as text when not. `operation: list_tools` returns a server's catalogue — a way for an orchestration, or a reflector, to discover capabilities at run time.
+Transport is inferred from the shape (`command` → stdio, `url` → HTTP). The value is the tool's structured content when the server sends it; otherwise, under the default `parse: auto`, its text is parsed as JSON when it is a JSON object or array, and kept as text when not. A server built with the Python SDK also sends a tool's plain return value (a string, a number, a list) as structured content, wrapped as `{"result": …}`: read `value.result`, or set `parse: text` for the bare text. A call the server reports as failed fails the effect; with `fail_on_error: false` it doesn't, and `meta.raw.is_error` says so. `operation: list_tools` returns a server's whole catalogue, each tool with its `input_schema` — a way for an orchestration, or a reflector, to discover capabilities at run time.
 
 ## Adapters
 
