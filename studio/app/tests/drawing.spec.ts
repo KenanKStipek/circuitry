@@ -1,4 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
+import { TEXT_FONTS, type TextStyle } from "../src/drawing/measure";
 
 /** Every test fails for what the page's policy blocks and for any error in the page. */
 const test = base.extend<{ problems: string[] }>({
@@ -61,6 +62,27 @@ for (const name of ["issue", "loops", "big-branches", "long-names", "agents/agen
     );
     expect(outside).toEqual([]);
   });
+
+test("every text has the type that it is measured in", async ({ page }) => {
+  await open(page, "issue&run=ended");
+  const places: Record<TextStyle, string> = {
+    title: ".step:not(.written) .title",
+    small: ".step.written .title",
+    question: ".question .title",
+    note: ".step .line",
+    frame: ".frame .title",
+    aside: ".frame .aside",
+    label: ".drawing-label.yes",
+    answer: ".answer-text",
+  };
+  for (const [style, place] of Object.entries(places)) {
+    const type = await page.evaluate((place) => {
+      const { fontWeight, fontSize, fontFamily } = getComputedStyle(document.querySelector(`.drawing ${place}`)!);
+      return `${fontWeight} ${fontSize} ${fontFamily.split(",")[0]!.replaceAll(/["']/g, "")}`;
+    }, place);
+    expect(type, place).toBe(TEXT_FONTS[style as TextStyle].replaceAll("'", ""));
+  }
+});
 
 test("a drawing that fits is neither zoomed nor moved", async ({ page }) => {
   await open(page, "one-step");

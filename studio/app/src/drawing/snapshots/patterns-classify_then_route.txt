@@ -1,10 +1,10 @@
 930x736
 step effects[0] at 10,16 194x62 "triage" "use · classify"
-question effects[1] at 256,14 444x66 "state.prime.triage.value.confidence < 0.5" "answer · if"
+question effects[1] at 256,14 444x66 "state.prime.triage.v…ue.confidence < 0.5" "answer · if"
 step effects[1].then[0] at 10,136 194x62 "response" "yield"
-question effects[1].else[0] at 10,278 444x66 "state.prime.triage.va…label == 'definition'" "if"
+question effects[1].else[0] at 10,278 444x66 "state.prime.triage.va…abel == 'definition'" "if"
 step effects[1].else[0].then[0] at 10,400 194x62 "response" "prompt"
-question effects[1].else[0].else[0] at 10,542 330x66 "state.prime.…'comparison'" "if"
+question effects[1].else[0].else[0] at 10,542 330x66 "state.prime.…comparison'" "if"
 step effects[1].else[0].else[0].else[0] at 412,544 150x62 "response" "prompt"
 step effects[1].else[0].else[0].then[0] at 100,664 150x62 "response" "prompt"
 wire effects[0] next effects[1]: 204,47 253,47

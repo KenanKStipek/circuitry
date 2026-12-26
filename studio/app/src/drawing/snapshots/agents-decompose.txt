@@ -4,7 +4,7 @@ step effects[1] at 256,14 234x62 "check" "tool · validate_yaml"
 frame effects[2] at 10,132 910x166 "loop" "up to 3 passes" passes 3
 step effects[2].body[0] in effects[2] at 38,166 153.5x62 "plan" "prompt"
 step effects[2].body[1] in effects[2] at 243.5,166 193.5x62 "check" "tool · validate_yaml"
-question effects[2].while in effects[2] at 488.5,164 403.5x66 "state.prime.check…alue.chunks) < 2" "while"
+question effects[2].while in effects[2] at 488.5,164 403.5x66 "state.prime.chec…alue.chunks) < 2" "while"
 step effects[3] at 10,354 194x62 "result_path" "tool · json"
 step effects[4] at 256,354 194x62 "done" "tool · cel"
 wire effects[0] next effects[1]: 204,45 253,45

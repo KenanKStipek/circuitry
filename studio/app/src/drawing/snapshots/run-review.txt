@@ -4,19 +4,19 @@ question effects[1] at 256,14 280x66 "Is this a bug?" "triage · if"
 frame effects[1].else[0] at 608,16 206x122 "answer" ""
 step effects[1].else[0].effects[0] in effects[1].else[0] at 636,48 150x62 "reply" "prompt"
 frame effects[1].then[0] at 10,194 910x166 "fix" "up to 5 passes" passes 5
-step effects[1].then[0].body[0] in effects[1].then[0] at 38,228 168.5x62 "patch" "prompt"
-step effects[1].then[0].body[1] in effects[1].then[0] at 258.5,228 168.5x62 "review" "prompt"
-question effects[1].then[0].while in effects[1].then[0] at 478.5,226 413.5x66 "Does this review ask for a change?" "while"
+step effects[1].then[0].body[0] in effects[1].then[0] at 38,228 166.5x62 "patch" "prompt"
+step effects[1].then[0].body[1] in effects[1].then[0] at 256.5,228 166.5x62 "review" "prompt"
+question effects[1].then[0].while in effects[1].then[0] at 475.5,226 416.5x66 "Does this review ask for a change?" "while"
 frame effects[1].then[1] at 10,416 910x166 "follow_up" "up to 3 plans, 4 steps each" passes 3
-question effects[1].then[1].effects[0] in effects[1].then[1] at 38,448 269x66 "What comes next?" "reflector"
-place effects[1].then[1].place in effects[1].then[1] at 339,450 553x62 "the model writes these steps" ""
+question effects[1].then[1].effects[0] in effects[1].then[1] at 38,448 275x66 "What comes next?" "reflector"
+place effects[1].then[1].place in effects[1].then[1] at 345,450 547x62 "the model writes these steps" ""
 wire effects[0] next effects[1]: 204,47 253,47
-wire effects[1].then[0].body[0] next effects[1].then[0].body[1]: 206.5,259 255.5,259
-wire effects[1].then[0].body[1] next effects[1].then[0].while: 426.5,259 475.5,259
-wire effects[1].then[0].while again effects[1].then[0].body[0]: 685.5,292 685.5,334 122,334 122,293
+wire effects[1].then[0].body[0] next effects[1].then[0].body[1]: 204.5,259 253.5,259
+wire effects[1].then[0].body[1] next effects[1].then[0].while: 423.5,259 472.5,259
+wire effects[1].then[0].while again effects[1].then[0].body[0]: 683.5,292 683.5,334 121.5,334 121.5,293
 wire effects[1].then[0] next effects[1].then[1]: 574.5,360 574.5,413
 wire effects[1] yes effects[1].then[0]: 396,80 396,191
 wire effects[1] no effects[1].else[0]: 536,47 605,47
-label yes: again of effects[1].then[0].while again effects[1].then[0].body[0] at 404,339
+label yes: again of effects[1].then[0].while again effects[1].then[0].body[0] at 403,339
 label yes of effects[1] at 418,161
 label no of effects[1] at 556,38

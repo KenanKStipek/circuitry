@@ -1,7 +1,7 @@
 930x1532
 frame effects[0] at 10,14 910x1508 "turn" "one after the other"
 step effects[0].effects[0] in effects[0] at 38,48 194x62 "interpret" "prompt"
-question effects[0].effects[1] in effects[0] at 284,46 417x66 "state.input.always_draft == true" "if"
+question effects[0].effects[1] in effects[0] at 284,46 423x66 "state.input.always_draft == true" "if"
 frame effects[0].effects[1].then[0] in effects[0] at 38,168 814x462 "decide" "one after the other"
 step effects[0].effects[1].then[0].effects[0] in effects[0].effects[1].then[0] at 66,200 150x62 "respond" "prompt"
 step effects[0].effects[1].then[0].effects[1] in effects[0].effects[1].then[0] at 268,200 190x62 "check" "tool · validate_yaml"
@@ -10,7 +10,7 @@ step effects[0].effects[1].then[0].effects[2].body[0] in effects[0].effects[1].t
 step effects[0].effects[1].then[0].effects[2].body[1] in effects[0].effects[1].then[0].effects[2] at 296,350 190x62 "check" "tool · validate_yaml"
 question effects[0].effects[1].then[0].effects[2].while in effects[0].effects[1].then[0].effects[2] at 94,468 400x66 "state.prime.turn.…value.ok == false" "while"
 step effects[0].effects[1].then[0].effects[3] in effects[0].effects[1].then[0] at 574,318 150x62 "done" "tool · cel"
-question effects[0].effects[1].else[0] in effects[0] at 38,710 286x66 "draft this turn?" "decide · if"
+question effects[0].effects[1].else[0] in effects[0] at 38,710 292x66 "draft this turn?" "decide · if"
 step effects[0].effects[1].else[0].then[0] in effects[0] at 38,832 194x62 "respond" "prompt"
 step effects[0].effects[1].else[0].then[1] in effects[0] at 284,832 194x62 "done" "tool · cel"
 step effects[0].effects[1].else[0].else[0] in effects[0] at 38,974 194x62 "respond" "prompt"
@@ -27,7 +27,7 @@ wire effects[0].effects[1].then[0].effects[2].body[1] next effects[0].effects[1]
 wire effects[0].effects[1].then[0].effects[2].while again effects[0].effects[1].then[0].effects[2].body[0]: 294,534 294,576 77,576 77,381 91,381
 wire effects[0].effects[1].then[0].effects[1] next effects[0].effects[1].then[0].effects[2]: 345,262 345,315
 wire effects[0].effects[1].then[0].effects[2] next effects[0].effects[1].then[0].effects[3]: 522,349 571,349
-wire effects[0].effects[1] yes effects[0].effects[1].then[0]: 492.5,112 492.5,165
+wire effects[0].effects[1] yes effects[0].effects[1].then[0]: 495.5,112 495.5,165
 wire effects[0].effects[1].else[0].then[0] next effects[0].effects[1].else[0].then[1]: 232,863 281,863
 wire effects[0].effects[1].else[0] yes effects[0].effects[1].else[0].then[0]: 135,776 135,829
 wire effects[0].effects[1].else[0].else[0] next effects[0].effects[1].else[0].else[1]: 232,1005 281,1005
@@ -36,11 +36,11 @@ wire effects[0].effects[1].else[0].else[2].body[1] next effects[0].effects[1].el
 wire effects[0].effects[1].else[0].else[2].while again effects[0].effects[1].else[0].else[2].body[0]: 266,1308 266,1350 49,1350 49,1155 63,1155
 wire effects[0].effects[1].else[0].else[1] next effects[0].effects[1].else[0].else[2]: 401,1036 401,1089
 wire effects[0].effects[1].else[0].else[2] next effects[0].effects[1].else[0].else[3]: 135,1376 135,1429
-wire effects[0].effects[1].else[0] no effects[0].effects[1].else[0].else[0]: 324,743 498,743 498,948 135,948 135,971
-wire effects[0].effects[1] no effects[0].effects[1].else[0]: 701,79 872,79 872,684 181,684 181,707
+wire effects[0].effects[1].else[0] no effects[0].effects[1].else[0].else[0]: 330,743 498,743 498,948 135,948 135,971
+wire effects[0].effects[1] no effects[0].effects[1].else[0]: 707,79 872,79 872,684 184,684 184,707
 label yes: again of effects[0].effects[1].then[0].effects[2].while again effects[0].effects[1].then[0].effects[2].body[0] at 186,581
-label yes of effects[0].effects[1] at 515,135
-label no of effects[0].effects[1] at 721,70
+label yes of effects[0].effects[1] at 518,135
+label no of effects[0].effects[1] at 727,70
 label yes of effects[0].effects[1].else[0] at 157,799
-label no of effects[0].effects[1].else[0] at 344,734
+label no of effects[0].effects[1].else[0] at 350,734
 label yes: again of effects[0].effects[1].else[0].else[2].while again effects[0].effects[1].else[0].else[2].body[0] at 158,1355

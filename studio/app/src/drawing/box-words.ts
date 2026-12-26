@@ -16,7 +16,7 @@ export const HEAD_WIDEST = 320;
 export const HEAD_END = 90;
 export const QUESTION_START = 43;
 /** Room for the answer, up to `done`, at the end of a question. */
-export const QUESTION_END = 80;
+export const QUESTION_END = 86;
 export const QUESTION_WIDEST = 400;
 
 export const titleStyle = (box: Pick<Box, "shape" | "written">): TextStyle =>

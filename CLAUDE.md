@@ -131,9 +131,12 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
-The page's types for the app (`src/core/bindings.ts`) and its recorded themes
-(`src/core/recorded-themes.json`) are written by the Rust tests:
-`UPDATE_BINDINGS=1 UPDATE_RECORDED=1 cargo test --workspace`. The workspace
+The page's types for the app (`src/core/bindings.ts`), its recorded themes and
+its recorded documents (`src/core/recorded-*.json`) are written by the Rust
+tests: `UPDATE_BINDINGS=1 UPDATE_RECORDED=1 cargo test --workspace`. A change to
+a bundled document in `src/circuitry/curation` makes the recorded documents
+stale too, and the drawing's snapshots with them (`pnpm exec vitest run -u`,
+from `studio/app`). The workspace
 `version` in `studio/Cargo.toml` must always equal `pyproject.toml`'s, like the
 other two; bump all four together.
 

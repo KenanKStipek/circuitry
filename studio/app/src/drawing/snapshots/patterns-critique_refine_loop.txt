@@ -4,7 +4,7 @@ frame effects[1] at 10,132 910x284 "review" "up to 3 passes" passes 3
 step effects[1].body[0] in effects[1] at 38,164 150x62 "current" "yield"
 step effects[1].body[1] in effects[1] at 240,164 155x62 "critique_step" "use · critique"
 step effects[1].body[2] in effects[1] at 447,164 150x62 "refine_step" "use · refine"
-question effects[1].while in effects[1] at 38,282 400x66 "Does this paragraph still need sub…" "while"
+question effects[1].while in effects[1] at 38,282 400x66 "Does this paragraph still need su…" "while"
 step effects[2] at 10,472 194x62 "final" "yield"
 wire effects[1].body[0] next effects[1].body[1]: 188,195 237,195
 wire effects[1].body[1] next effects[1].body[2]: 395,195 444,195

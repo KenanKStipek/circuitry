@@ -1,6 +1,6 @@
 930x608
 step effects[0] at 10,14 284x62 "a_name_of_eighty_characte…" "prompt"
-question effects[1] at 10,132 444x66 "Would you say that this question goes o…" "WideWideWideWideWideWideWideWideWideWi…"
+question effects[1] at 10,132 444x66 "Would you say that this question goes…" "WideWideWideWideWideWideWideWideWideW…"
 step effects[1].else[0] at 526,134 240x62 "WideWideWideWideWi…" "prompt"
 frame effects[1].then[0] at 10,254 870x166 "WideWideWideWideWideWideWide…" "up to 5 passes" passes 5
 step effects[1].then[0].body[0] in effects[1].then[0] at 38,288 284x62 "MMMMMMMMMMMMMMM…" "tool · a_tool_with_a_long_name…"

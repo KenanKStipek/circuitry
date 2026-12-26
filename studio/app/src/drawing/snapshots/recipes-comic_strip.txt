@@ -14,7 +14,7 @@ step effects[7].body[1] in effects[7] at 240,460 150x62 "backdrop" "tool · comf
 step effects[7].body[2] in effects[7] at 442,460 150x62 "characters" "tool · comfyui"
 step effects[7].body[3] in effects[7] at 644,460 150x62 "composite" "tool · ffmpeg"
 step effects[7].body[4] in effects[7] at 38,578 150x62 "final" "tool · ffmpeg"
-question effects[8] at 10,724 444x66 "state.prime.write_c…ue.panel_count == 2" "combine_2 · if"
+question effects[8] at 10,724 444x66 "state.prime.write_c…e.panel_count == 2" "combine_2 · if"
 step effects[8].then[0] at 10,846 194x62 "strip" "tool · ffmpeg"
 question effects[8].else[0] at 50,988 330x66 "state.prime.…l_count == 3" "combine_3 · if"
 step effects[8].else[0].else[0] at 452,990 150x62 "strip" "tool · ffmpeg"
