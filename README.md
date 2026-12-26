@@ -22,6 +22,17 @@ cof list                            # the bundled library: learn, utilities, pat
 cof tui                             # or do all of it in the terminal UI
 ```
 
+On a terminal, a run that went well ends with its result, and with where that is in the state:
+
+```
+Run succeeded
+
+prime.greet.value
+Hello, World. I've been told I have a personality. …
+
+Totals: 2.6s  ·  2 effects  ·  ↑17 ↓79 tok
+```
+
 The script installs the newest `main`. [Releases](https://github.com/KenanKStipek/circuitry/releases) have a wheel of each version, and two previews as single binaries for macOS and Linux: `osi`, which shows a run in the terminal, and `electricity`, which runs many orchestrations without Python.
 
 `man cof` (or `cof man [COMMAND]`, which works even where `MANPATH` doesn't reach the installed pages) has the full reference: every command's own page, with its options, environment variables, files, exit status, and examples.

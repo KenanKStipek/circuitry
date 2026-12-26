@@ -283,10 +283,17 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
             "orchestration's saved arguments. Config resolution runs first "
             "(the global config, then a trusted project config layered on "
             "top of it; CIRCUITRY_CONFIG or --config, if set, replaces both "
-            "instead), then the document's effects run in order."
+            "instead), then the document's effects run in order. On a terminal, "
+            "a run that ended well shows its result: the declared "
+            "interface.outputs, or else the value of the last effect that "
+            "ran, with its path in the state."
         ),
         examples=(
-            ("cof run hello-world", "Runs a bundled orchestration by name."),
+            (
+                "cof run learn/hello -e name=World",
+                ("Runs a bundled orchestration by name. On a terminal, it "
+                "ends with what the model said, under prime.greet.value."),
+            ),
             (
                 "cof run my-flow.yml -e name=world --out state.json",
                 ("Runs a local document with one input, writing the final "
