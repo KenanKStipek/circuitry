@@ -127,12 +127,12 @@ Two separate ladders answer two separate questions: which layer's
 *complexity settings* apply, and which *model* a given effect actually
 dispatches on. The router only ever answers the second question.
 
-**Settings layer** — where `scoring`/`routing`/`decomposition` and their
-sub-fields (weights, bands, threshold, …) come from:
+**Settings layer** — where `scoring`, `routing`, `decomposition`, `splitting`
+and their sub-fields (weights, bands, threshold, …) come from:
 
 ```
---scoring/--routing/--decompose   >   orchestration runtime.complexity   >
-config runtime.complexity          >   defaults
+--scoring/--routing/--decompose/--split   >   orchestration runtime.complexity   >
+config runtime.complexity                  >   defaults
 ```
 
 The merge is shallow: an orchestration-level `complexity` block replaces the

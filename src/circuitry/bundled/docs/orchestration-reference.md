@@ -956,7 +956,7 @@ Executes a non-LLM side-effect via a named plugin. The plugin runs synchronously
 |-------|------|----------|---------|-------------|
 | `type` | `"tool"` | yes | — | |
 | `name` | string | yes | — | Pattern `^[A-Za-z_][A-Za-z0-9_]*$`; `iter_<N>` reserved; `value`/`meta`/`input`/`prime`/`runtime` reserved |
-| `provider` | string | yes | — | Plugin name: `ffmpeg`, `comfyui` |
+| `provider` | string | yes | — | Plugin name, such as `shell`, `http`, `fs` or `ffmpeg`. An unknown one is an error that lists them all |
 | `prompt` | string | no | — | Primary input text. Mustache-rendered. For comfyui: the image generation prompt |
 | `model` | string | no | — | Model/checkpoint name. For comfyui: checkpoint filename |
 | `params` | object | no | `{}` | Plugin-specific parameters. All string values support Mustache rendering. A leaf anywhere in `params` (any depth, in objects and lists), `{from: <path>}`, passes the value at that path unchanged instead of rendering it (see [Params by reference](#params-by-reference)). Takes precedence over top-level `prompt`/`model`. Quote every `args` entry: an unquoted `0x1`, `off` or `-0` reaches the tool as `1`, `False`, `0` (`cof check` warns) |
@@ -2831,7 +2831,7 @@ unresolved read that decides the result raises instead:
   then:
     - type: tool
       name: close_position
-      tool: webhook
+      provider: webhook
 ```
 
 Without `strict`, a `tick` that failed to produce a `price` would evaluate the
