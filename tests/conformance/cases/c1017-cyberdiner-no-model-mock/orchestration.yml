@@ -1,0 +1,9 @@
+name: c1017-cyberdiner-no-model-mock
+effects:
+  - type: prompt
+    name: run_adapter
+    template: "one"
+  - type: prompt
+    name: alias
+    provider: quick
+    template: "two"

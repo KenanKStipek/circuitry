@@ -4,7 +4,8 @@
 //! the reference); no conformance case (issue #503).
 
 use crate::config::{
-    cfg_str_or, cfg_value_or, resolve_required_api_key_env, rstrip_base_url, value_is_truthy,
+    DefaultModel, cfg_str_or, cfg_value_or, default_model, resolve_required_api_key_env,
+    rstrip_base_url, value_is_truthy,
 };
 use crate::curl_text::{classify_curl_outcome_with_error_code, curl_failure_message};
 use crate::transport::{TransportFailure, run_curl};
@@ -187,7 +188,7 @@ pub struct WatsonXAdapter {
     /// `generate()`, after the IAM token exchange, matching Python's
     /// own call order: `_resolve_base_url` runs after `_get_token`).
     pub base_url: Value,
-    pub default_model: String,
+    pub default_model: DefaultModel,
     pub api_version: String,
     pub api_key_env: String,
     iam_url: String,
@@ -249,11 +250,7 @@ impl Adapter for WatsonXAdapter {
             call.timeout_seconds,
         )
         .await?;
-        let target_model = if model.is_empty() {
-            self.default_model.as_str()
-        } else {
-            model
-        };
+        let target_model = self.default_model.or(model);
         let api_version = {
             let env_version = std::env::var("WATSONX_API_VERSION").unwrap_or_default();
             if env_version.is_empty() {
@@ -306,11 +303,14 @@ impl Adapter for WatsonXAdapter {
                 "",
                 &[&api_key, &token],
             );
-            return Err(AdapterError {
+            let failure = Err(AdapterError {
                 message,
                 retry: classify_curl_outcome_with_error_code(&outcome, &[&api_key, &token]),
                 py_class: PyExc::AdapterCallError,
             });
+            return self
+                .default_model
+                .explain(failure, &self.name, model, &outcome.stdout);
         }
 
         let raw = electricity_json::loads(&outcome.stdout).map_err(|_| AdapterError {
@@ -385,7 +385,7 @@ pub fn build_watsonx(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Adapte
     Ok(Box::new(WatsonXAdapter {
         name: name.to_string(),
         base_url: cfg_value_or(cfg, "base_url", ""),
-        default_model: cfg_str_or(cfg, "default_model", "meta-llama/llama-3-3-70b-instruct"),
+        default_model: default_model(cfg, "watsonx"),
         api_version: cfg_str_or(cfg, "api_version", "2024-03-14"),
         api_key_env: resolve_required_api_key_env(cfg, "WATSONX_API_KEY", name)?,
         iam_url: "https://iam.cloud.ibm.com/identity/token".to_string(),
@@ -465,7 +465,7 @@ mod tests {
         let adapter = WatsonXAdapter {
             name: "watsonx".to_string(),
             base_url: Value::Str(format!("http://{gen_addr}")),
-            default_model: "m".to_string(),
+            default_model: DefaultModel::default(),
             api_version: "2024-03-14".to_string(),
             api_key_env: "WATSONX_API_KEY".to_string(),
             iam_url: format!("http://{iam_addr}/identity/token"),
@@ -590,7 +590,7 @@ mod tests {
             let adapter = WatsonXAdapter {
                 name: "watsonx".to_string(),
                 base_url: Value::Str(format!("http://{gen_addr}")),
-                default_model: "m".to_string(),
+                default_model: DefaultModel::default(),
                 api_version: "2024-03-14".to_string(),
                 api_key_env: "WATSONX_API_KEY".to_string(),
                 iam_url: format!("http://{iam_addr}/identity/token"),
@@ -646,7 +646,7 @@ mod tests {
         let adapter_a = WatsonXAdapter {
             name: "watsonx".to_string(),
             base_url: Value::Str(format!("http://{gen_addr}")),
-            default_model: "m".to_string(),
+            default_model: DefaultModel::default(),
             api_version: "2024-03-14".to_string(),
             api_key_env: "WATSONX_API_KEY".to_string(),
             iam_url: format!("http://{iam_addr}/identity/token"),
@@ -655,7 +655,7 @@ mod tests {
         let adapter_b = WatsonXAdapter {
             name: "watsonx".to_string(),
             base_url: Value::Str(format!("http://{gen_addr}")),
-            default_model: "m".to_string(),
+            default_model: DefaultModel::default(),
             api_version: "2024-03-14".to_string(),
             api_key_env: "WATSONX_API_KEY".to_string(),
             iam_url: format!("http://{iam_addr}/identity/token"),
@@ -701,7 +701,7 @@ mod tests {
         let adapter = WatsonXAdapter {
             name: "watsonx".to_string(),
             base_url: Value::from(5i64),
-            default_model: "m".to_string(),
+            default_model: DefaultModel::default(),
             api_version: "2024-03-14".to_string(),
             api_key_env: "WATSONX_API_KEY".to_string(),
             iam_url: format!("http://{iam_addr}/identity/token"),

@@ -2,7 +2,9 @@
 //! predictions API (`Prefer: wait=N` for a synchronous-feeling call),
 //! over [`crate::transport`].
 
-use crate::config::{cfg_str_or, cfg_value_or, resolve_required_api_key_env, rstrip_base_url};
+use crate::config::{
+    DefaultModel, cfg_value_or, default_model, resolve_required_api_key_env, rstrip_base_url,
+};
 use crate::curl_text::{classify_curl_outcome_with_error_code, curl_failure_message};
 use crate::transport::{TransportFailure, run_curl};
 use async_trait::async_trait;
@@ -164,7 +166,7 @@ pub struct ReplicateAdapter {
     /// Raw -- see `openai.rs::OpenAiAdapter::base_url`'s own doc
     /// comment.
     pub base_url: Value,
-    pub default_model: String,
+    pub default_model: DefaultModel,
     pub api_key_env: String,
 }
 
@@ -189,12 +191,7 @@ impl Adapter for ReplicateAdapter {
                 py_class: PyExc::RuntimeError,
             });
         }
-        let raw_model = if model.is_empty() {
-            self.default_model.as_str()
-        } else {
-            model
-        };
-        let target_model = electricity_value::pycompat::py_strip(raw_model);
+        let target_model = electricity_value::pycompat::py_strip(self.default_model.or(model));
         if !is_owner_and_name(target_model) {
             return Err(AdapterError {
                 message: format!(
@@ -236,7 +233,7 @@ impl Adapter for ReplicateAdapter {
         let outcome = run_curl(&url, &headers, Some(&body), call.timeout_seconds)
             .await
             .map_err(transport_failure_error)?;
-        interpret_outcome(
+        let result = interpret_outcome(
             &self.name,
             &outcome,
             target_model,
@@ -244,7 +241,9 @@ impl Adapter for ReplicateAdapter {
             &api_token,
             wait,
             options,
-        )
+        );
+        self.default_model
+            .explain(result, &self.name, model, &outcome.stdout)
     }
 
     async fn check(&self) -> CheckResult {
@@ -268,7 +267,7 @@ pub fn build_replicate(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Adap
     Ok(Box::new(ReplicateAdapter {
         name: name.to_string(),
         base_url: cfg_value_or(cfg, "base_url", "https://api.replicate.com/v1"),
-        default_model: cfg_str_or(cfg, "default_model", "meta/meta-llama-3-70b-instruct"),
+        default_model: default_model(cfg, "replicate"),
         api_key_env: resolve_required_api_key_env(cfg, "REPLICATE_API_TOKEN", name)?,
     }))
 }

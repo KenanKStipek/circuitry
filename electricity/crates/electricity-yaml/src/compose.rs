@@ -152,13 +152,6 @@ pub fn load_yaml_last_key_wins(text: &str) -> Result<Value, YamlError> {
 /// non-control, non-surrogate, non-noncharacter codepoint above that
 /// (0xA0-0xD7FF, 0xE000-0xFFFD, 0x10000-0x10FFFF).
 pub(crate) fn reject_non_printable(text: &str) -> Result<(), YamlError> {
-    fn is_printable(c: char) -> bool {
-        matches!(c, '\u{09}' | '\u{0A}' | '\u{0D}' | '\u{85}')
-            || ('\u{20}'..='\u{7E}').contains(&c)
-            || ('\u{A0}'..='\u{D7FF}').contains(&c)
-            || ('\u{E000}'..='\u{FFFD}').contains(&c)
-            || ('\u{10000}'..='\u{10FFFF}').contains(&c)
-    }
     if let Some((byte, ch)) = text.char_indices().find(|(_, c)| !is_printable(*c)) {
         let mut line = 0;
         let mut column = 0;
@@ -179,6 +172,15 @@ pub(crate) fn reject_non_printable(text: &str) -> Result<(), YamlError> {
         });
     }
     Ok(())
+}
+
+/// Whether a YAML text may hold *c* as it is.
+pub(crate) fn is_printable(c: char) -> bool {
+    matches!(c, '\u{09}' | '\u{0A}' | '\u{0D}' | '\u{85}')
+        || ('\u{20}'..='\u{7E}').contains(&c)
+        || ('\u{A0}'..='\u{D7FF}').contains(&c)
+        || ('\u{E000}'..='\u{FFFD}').contains(&c)
+        || ('\u{10000}'..='\u{10FFFF}').contains(&c)
 }
 
 /// PyYAML's `Scanner.scan_to_next_token` (`scanner.py`): "the byte order

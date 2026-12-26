@@ -38,9 +38,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -429,6 +431,13 @@ def _content_is_current(
     return True
 
 
+def _try_case(case_dir: Path) -> dict[str, bytes] | Exception:
+    try:
+        return generate_case(case_dir)
+    except Exception as exc:
+        return exc
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -440,6 +449,12 @@ def main() -> int:
         "case",
         nargs="*",
         help="case directory name(s) to regenerate (default: all cases)",
+    )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=os.cpu_count() or 1,
+        help="how many cases to run at the same time (default: one for each core)",
     )
     args = parser.parse_args()
 
@@ -460,6 +475,7 @@ def main() -> int:
 
     stale: list[str] = []
     failed = False
+    to_run: list[tuple[Path, dict[str, Any]]] = []
     for case_dir in case_dirs:
         metadata = harness.load_case(case_dir)
         python_runner_versions = metadata["python_runner_versions"]
@@ -477,11 +493,15 @@ def main() -> int:
                     file=sys.stderr,
                 )
                 continue
+        to_run.append((case_dir, metadata))
 
-        try:
-            files = generate_case(case_dir)
-        except Exception as exc:  # keep going, so one run reports every failing case
-            print(f"FAIL {case_dir.name}: {exc}", file=sys.stderr)
+    # Every case is a process of its own, in a folder of its own.
+    with ThreadPoolExecutor(max_workers=max(args.jobs, 1)) as pool:
+        outcomes = list(pool.map(_try_case, [case_dir for case_dir, _ in to_run]))
+
+    for (case_dir, metadata), files in zip(to_run, outcomes, strict=True):
+        if isinstance(files, Exception):  # keep going, so one run reports every failing case
+            print(f"FAIL {case_dir.name}: {files}", file=sys.stderr)
             failed = True
             continue
 

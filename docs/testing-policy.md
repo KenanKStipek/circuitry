@@ -33,7 +33,7 @@ During coding:
 
 Before moving story status to `review`:
 
-1. Run `pytest`.
+1. Run `pytest -n auto`.
 2. Run `ruff check .`.
 3. Run `mypy src`.
 4. Confirm all new tests pass.

@@ -188,7 +188,7 @@ def _no_such_option_core(stderr: str) -> str:
     # Rich colours the panel where it decides the output supports it
     # (CI runners do), so drop ANSI styling before searching.
     plain = re.sub(r"\x1b\[[0-9;]*m", "", stderr)
-    joined = " ".join(plain.split())
+    joined = " ".join(plain.replace("│", " ").split())
     match = re.search(r"No such option: \S+", joined)
     assert match, f"no 'No such option: ...' text in stderr: {stderr!r}"
     return match.group(0)
@@ -1191,7 +1191,8 @@ def test_last_with_a_corrupted_stash_fails_the_same_way_on_both_engines(
 
     result = _run(engine, electricity_binary, case_dir, home_dir, ["--last"])
     assert result.returncode == 2, (engine, result.stdout, result.stderr)
-    collapsed = " ".join(result.stderr.split())
+    # `cof` puts the error in a frame, whose sides can fall between two words.
+    collapsed = " ".join(result.stderr.replace("│", " ").split())
     assert "is not valid JSON" in collapsed and "Expecting value." in collapsed, (
         engine, collapsed,
     )

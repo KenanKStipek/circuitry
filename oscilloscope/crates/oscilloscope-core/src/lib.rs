@@ -11,6 +11,7 @@
 pub mod biggest_calls;
 pub mod changes;
 pub mod clock;
+mod command_line;
 pub mod config_discovery;
 pub mod data_store;
 pub mod diff;
@@ -44,6 +45,7 @@ pub mod spending_screen;
 pub mod step_name;
 pub mod summary;
 pub mod supervise;
+pub mod theme;
 pub mod timeline;
 pub mod track;
 pub mod transcript;

@@ -29,9 +29,11 @@ from ..curl_support import (
     run_curl,
     run_curl_streaming,
 )
+from ..default_models import unknown_default_model_hint
 from ..line_split import skipped_stream_lines_warning, split_json_lines
 from ..preflight import CheckResult
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit, status_is_retryable
+from ._temperature import without_refused_temperature
 from .base import GenerateOptions, GenerateProgress, GenerateResult, last_user_index
 
 
@@ -56,6 +58,10 @@ class OpenAICompatibleConfig:
     #: Whether this adapter sends ``stream: true`` by default; an instance
     #: can build this ``False`` from ``runtime.adapters.<name>.stream``.
     streams: bool = True
+    #: The adapter's own name, or its alias's, for a warning or a hint.
+    name: str = "OpenAI-compatible"
+    #: ``default_model`` while it is the adapter's built-in one, else ``""``.
+    built_in_default: str = ""
 
 
 def chat_messages(prompt: str, options: GenerateOptions) -> list[dict[str, Any]]:
@@ -302,7 +308,9 @@ def chat_completion(
     family accepts one (``params: {seed: ...}`` sends one explicitly).
     """
     options = options or GenerateOptions()
+    asked_for = model
     model = model or cfg.default_model
+    options, option_warnings = without_refused_temperature(cfg.name, model, options)
     api_key = os.environ.get(cfg.api_key_env, "") if cfg.api_key_env else ""
 
     if cfg.api_key_env and not api_key:
@@ -364,12 +372,22 @@ def chat_completion(
         except FileNotFoundError as e:
             raise RuntimeError("curl is not installed or not on PATH") from e
 
+    def hint(status: int | None, body: str) -> str:
+        return unknown_default_model_hint(
+            cfg.name,
+            asked_for=asked_for,
+            built_in=cfg.built_in_default,
+            status=status,
+            body=body,
+        )
+
     if proc.returncode != 0:
         # On the streaming path, a non-22 failure leaves whatever the
         # provider had already answered in `proc.stdout` (curl's
         # `--no-buffer` flushes it there as it arrives) -- only a complete
         # HTTP response (22) has a body worth reporting.
         stdout_for_message = proc.stdout if (proc.returncode == 22 or not cfg.streams) else ""
+        retry_info = classify_curl_exit(proc.returncode, proc.stderr)
         raise AdapterCallError(
             curl_failure_message(
                 source="OpenAI-compatible",
@@ -378,9 +396,10 @@ def chat_completion(
                 returncode=proc.returncode,
                 stdout=stdout_for_message,
                 stderr=proc.stderr,
+                hint=hint(retry_info.status, stdout_for_message),
                 secrets=secrets,
             ),
-            retry_info=classify_curl_exit(proc.returncode, proc.stderr),
+            retry_info=retry_info,
             error_code=curl_error_code(stdout_for_message, secrets),
         )
 
@@ -391,6 +410,7 @@ def chat_completion(
 
         if stream_error is not None:
             error_body = json.dumps({"error": stream_error})
+            retry_info = stream_error_retry_info(stream_error)
             raise AdapterCallError(
                 curl_failure_message(
                     source="OpenAI-compatible",
@@ -399,9 +419,10 @@ def chat_completion(
                     returncode=22,
                     stdout=error_body,
                     stderr="",
+                    hint=hint(retry_info.status, error_body),
                     secrets=secrets,
                 ),
-                retry_info=stream_error_retry_info(stream_error),
+                retry_info=retry_info,
                 error_code=curl_error_code(error_body, secrets),
             )
 
@@ -430,7 +451,7 @@ def chat_completion(
         return GenerateResult(
             text=text.strip(),
             raw=raw,
-            warnings=(warning,) if warning else (),
+            warnings=(*option_warnings, *((warning,) if warning else ())),
             tokens_sent=tokens_sent,
             tokens_received=tokens_received,
             tokens_cached_in=tokens_cached_in,
@@ -463,6 +484,7 @@ def chat_completion(
         else None,
         tokens_cached_in=tokens_cached_in,
         finish_reason=finish_reason,
+        warnings=option_warnings,
     )
 
 

@@ -126,7 +126,7 @@ Runtime exception that includes the failed `RunResult` as `.result`.
 
 ### `RunResult`
 
-The dataclass `run_orchestration` and `run_shared_orchestration` return (`ok`, `state`, `error`, `warnings`, `out_path`).
+The dataclass `run_orchestration` and `run_shared_orchestration` return: `ok`, `state`, `error`, `warnings`, `out_path`, `interrupted` (with `sigterm` or `sighup` when a signal other than Ctrl-C did it), and, for a run that ended well, `declared_outputs` (each name in the document's `interface.outputs` with its path in the state) and `cleanup_effects` (the names of the effects in a `finally:`).
 
 - Module: `src/circuitry/cli/runtime_shim.py`
 

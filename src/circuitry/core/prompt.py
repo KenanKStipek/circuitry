@@ -12,7 +12,7 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from dataclasses import field as _dataclass_field
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from rich.markup import escape
 
@@ -37,6 +37,7 @@ from ..agent_live import LivePublisher
 from ..allowlist_gate import AllowlistError, allowed_adapters, require_adapter
 from ..capability_gate import as_the_document_reads_it, without_the_users_addresses
 from ..cli.redaction import redact
+from ..default_models import UNCHOSEN_MODEL_KEY, model_argument, unchosen_model
 from ..output import console as _console
 from ..output import live_region as _live_region
 from .answers import AnswerParseError, parse_boolean_answer, parse_number_answer
@@ -97,6 +98,16 @@ def _elapsed_str(seconds: float) -> str:
     return f"{seconds * 1000:.0f}ms"
 
 
+class _Attempt(NamedTuple):
+    """One entry of a prompt's chain of adapters to try."""
+
+    adapter: str
+    #: The model that runs, ``""`` when the adapter picks one itself.
+    model: str
+    #: Whether nobody chose ``model``: it is the adapter's built-in default.
+    model_is_built_in: bool = False
+
+
 def _adapter_target(adapter: Any, model: str) -> str:
     """Return a human-readable 'adapter · model @ host' string."""
     from urllib.parse import urlparse
@@ -113,7 +124,7 @@ def _adapter_target(adapter: Any, model: str) -> str:
             str(base_url)
         )
         return f"{adapter_name} · {model} @ {host}"
-    return f"{adapter_name} · {model}"
+    return f"{adapter_name} · {model}" if model else str(adapter_name)
 
 
 def _decode_failure_status(exc: Exception) -> str:
@@ -868,11 +879,21 @@ class PromptRuntime:
         # value rather than recomputing it — the resolution rule has exactly
         # one place to live.
         resolved_model = self.defn.model or self.model
+        # Nobody chose a model: each adapter in the chain gets its own default,
+        # and the record names the one tried first.
+        unchosen = (
+            None if self.defn.model else self.runtime_config.get(UNCHOSEN_MODEL_KEY)
+        )
+        recorded_adapter = getattr(self.adapter, "name", "unknown")
+        if unchosen is not None:
+            recorded_adapter, resolved_model, _ = self._build_attempts(
+                default_model=resolved_model, unchosen=unchosen
+            )[0]
 
         # Record metadata
         meta["created_at"] = _now_iso()
         meta["completed_at"] = None
-        meta["adapter"] = getattr(self.adapter, "name", "unknown")
+        meta["adapter"] = recorded_adapter
         meta["model"] = resolved_model
         # "explicit" when this effect names its own model (a per-effect
         # ``model:`` or a profile override overlaid onto the definition),
@@ -945,6 +966,8 @@ class PromptRuntime:
         # the provider/provider_fallbacks chain — reads that same variable, so
         # a routed model behaves exactly like one the effect had named itself.
         if routed_model is not None:
+            unchosen = None
+            meta["adapter"] = getattr(self.adapter, "name", "unknown")
             resolved_model = routed_model
             meta["model"] = resolved_model
             meta["model_reason"] = "router"
@@ -969,7 +992,7 @@ class PromptRuntime:
         indent = "  " * self.depth
         estimated_out = len(prompt_sent) // 4
         t0 = time.monotonic()
-        target = self._pre_dispatch_target(resolved_model) if self.verbose else ""
+        target = self._pre_dispatch_target(resolved_model, unchosen) if self.verbose else ""
 
         if self.verbose and self.cb_start is not None:
             self.cb_start()
@@ -1077,6 +1100,7 @@ class PromptRuntime:
                     )
                 if decomposition.fallback_model:
                     dispatch_model = decomposition.fallback_model
+                    unchosen = None
 
             # Acquired fresh each attempt below and released before this
             # iteration's end (backoff sleep included) — a retried/
@@ -1101,7 +1125,7 @@ class PromptRuntime:
                 ctx=effective_ctx, messages=messages, meta=meta
             )
             option_warnings = list(meta.get("warnings", []))
-            attempts = self._build_attempts(default_model=dispatch_model)
+            attempts = self._build_attempts(default_model=dispatch_model, unchosen=unchosen)
 
             next_delay_ms = backoff_ms
             # Numbers meta.live.attempt across every (adapter, model) this
@@ -1639,40 +1663,50 @@ class PromptRuntime:
             display_depth=self.depth,
         )
 
-    def _build_attempts(self, *, default_model: str) -> list[tuple[str, str]]:
-        attempts: list[tuple[str, str]] = []
+    def _build_attempts(
+        self, *, default_model: str, unchosen: str | None = None
+    ) -> list[_Attempt]:
+        """The adapters to try, in order, each with its model.
 
-        primary_adapter = getattr(self.adapter, "name", "unknown")
-        attempts.append((primary_adapter, default_model))
+        One that names no model gets *default_model*. When nobody chose that
+        one, *unchosen* is the global default, and each gets its adapter's own
+        (:func:`~circuitry.default_models.unchosen_model`).
+        """
+        run_adapter = getattr(self.adapter, "name", "unknown")
 
+        def attempt(token: str) -> _Attempt:
+            adapter_name, model_name = self._parse_provider_token(token)
+            if model_name:
+                return _Attempt(adapter_name, model_name)
+            if unchosen is None:
+                return _Attempt(adapter_name, default_model)
+            if adapter_name == run_adapter:
+                sent = model_argument(self.adapter, self.model, self.runtime_config)
+                return _Attempt(adapter_name, self.model, sent != self.model)
+            choice = unchosen_model(adapter_name, self.runtime_config, unchosen)
+            return _Attempt(adapter_name, choice.model, choice.built_in)
+
+        tokens = [run_adapter, *(self.defn.provider_fallbacks or ())]
         if self.defn.provider:
-            attempts.insert(
-                0, self._parse_provider_token(self.defn.provider, default_model)
-            )
+            tokens.insert(0, self.defn.provider)
+        attempts = [attempt(token) for token in tokens]
 
-        attempts.extend(
-            self._parse_provider_token(provider_token, default_model)
-            for provider_token in self.defn.provider_fallbacks or ()
-        )
-
-        deduped: list[tuple[str, str]] = []
+        deduped: list[_Attempt] = []
         seen: set[tuple[str, str]] = set()
-        for attempt in attempts:
-            if attempt not in seen:
-                seen.add(attempt)
-                deduped.append(attempt)
+        for entry in attempts:
+            if entry[:2] not in seen:
+                seen.add(entry[:2])
+                deduped.append(entry)
         return deduped
 
-    def _parse_provider_token(self, token: str, default_model: str) -> tuple[str, str]:
+    def _parse_provider_token(self, token: str) -> tuple[str, str]:
+        """``adapter`` or ``adapter:model`` as ``(adapter, model)``, the model
+        empty when the token names none; an empty token is the run's adapter."""
         parsed = (token or "").strip()
         if not parsed:
-            return (getattr(self.adapter, "name", "unknown"), default_model)
-        if ":" not in parsed:
-            return (parsed, default_model)
-        adapter_name, model_name = parsed.split(":", 1)
-        adapter_name = adapter_name.strip()
-        model_name = model_name.strip() or default_model
-        return (adapter_name, model_name)
+            return (getattr(self.adapter, "name", "unknown"), "")
+        adapter_name, _, model_name = parsed.partition(":")
+        return (adapter_name.strip(), model_name.strip())
 
     def _adapter_configured_timeout_seconds(self, adapter_name: str) -> int | None:
         """``runtime.adapters.<adapter_name>.timeout_seconds``, or ``None`` if
@@ -1726,7 +1760,8 @@ class PromptRuntime:
         temperature = params.pop("temperature", None)
         max_tokens = params.pop("max_tokens", None)
         stop = params.pop("stop", None)
-        if self.defn.deterministic and temperature is None:
+        temperature_is_from_deterministic = self.defn.deterministic and temperature is None
+        if temperature_is_from_deterministic:
             temperature = 0
         if temperature is not None and (
             isinstance(temperature, bool) or not isinstance(temperature, (int, float))
@@ -1789,6 +1824,7 @@ class PromptRuntime:
             messages=messages,
             images=tuple(images),
             json_schema=json_schema,
+            temperature_is_from_deterministic=temperature_is_from_deterministic,
         )
 
     def _record_reply(
@@ -1968,7 +2004,7 @@ class PromptRuntime:
         self,
         *,
         prompt: str,
-        attempts: list[tuple[str, str]],
+        attempts: list[_Attempt],
         meta: dict[str, Any],
         option_warnings: list[str],
         timeout_ms: int | None = None,
@@ -2011,7 +2047,7 @@ class PromptRuntime:
         last_error: Exception | None = None
         options = options or GenerateOptions()
 
-        for adapter_name, model_name in attempts:
+        for adapter_name, model_name, model_is_built_in in attempts:
             try:
                 adapter = self._resolve_adapter(adapter_name)
                 with self._live_attempt(
@@ -2025,7 +2061,9 @@ class PromptRuntime:
                 ) as live_options, without_the_users_addresses(self.runtime_config):
                     res = call_generate(
                         adapter,
-                        model=model_name,
+                        # Empty, the adapter fills in the same name and knows
+                        # that nobody asked for it (`model_argument`).
+                        model="" if model_is_built_in else model_name,
                         prompt=prompt,
                         timeout_seconds=self._attempt_timeout_seconds(adapter_name, timeout_ms),
                         options=live_options,
@@ -2113,7 +2151,7 @@ class PromptRuntime:
         require_adapter(adapter_name, allowed_adapters(self.runtime_config))
         return build_adapter(adapter_name=adapter_name, runtime=self.runtime_config)
 
-    def _pre_dispatch_target(self, model: str) -> str:
+    def _pre_dispatch_target(self, model: str, unchosen: str | None = None) -> str:
         """Verbose label for the adapter this effect will try first.
 
         Reads the same chain ``_build_attempts`` hands to dispatch — a
@@ -2128,7 +2166,9 @@ class PromptRuntime:
         the balanced start/complete pair) entirely. Fall back to a plain
         label; the real build, and its real error, happen at dispatch time.
         """
-        adapter_name, model_name = self._build_attempts(default_model=model)[0]
+        adapter_name, model_name, _ = self._build_attempts(
+            default_model=model, unchosen=unchosen
+        )[0]
         try:
             adapter = self._resolve_adapter(adapter_name)
         except Exception:

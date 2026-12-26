@@ -24,7 +24,7 @@ from circuitry.adapters.conformance import validate_generate_result
 from circuitry.adapters.cyberdiner import CyberdinerAdapter, _resolve_tier
 from circuitry.adapters.factory import build_adapter
 from circuitry.api import run_orchestration
-from circuitry.cli.config import CircuitryConfig
+from circuitry.cli.config import CircuitryConfig, resolve_config
 from circuitry.cli.redaction import REDACTED
 from circuitry.cli.registry import resolve_bundled
 from circuitry.cli.runtime_shim import RunRequest, run
@@ -1194,6 +1194,40 @@ def test_token_is_redacted_in_effective_settings(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Bundled example — the demo, against a fake expo
 # ---------------------------------------------------------------------------
+
+
+def test_a_run_without_a_model_submits_the_configured_default_tier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody chose a model: `default_tier` decides, not Ollama's default (#1017)."""
+    monkeypatch.delenv("CIRCUITRY_MODEL", raising=False)
+    _install_clock(monkeypatch)
+    submitted: list[dict[str, Any]] = []
+
+    def fake_urlopen(req: Any, timeout: float = 0) -> _FakeResponse:
+        if req.data:
+            submitted.append(_json.loads(req.data.decode("utf-8")))
+        body = _job(jobId="job-1", status="complete", result="hi")
+        return _FakeResponse(status=200, body=_json.dumps(body).encode("utf-8"))
+
+    _patch_opener_open(monkeypatch, fake_urlopen)
+    entry = {"expo_url": "https://expo.example.test", "token": "ck_test", "default_tier": "good"}
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        _json.dumps(
+            {"default_adapter": "cyberdiner", "runtime": {"adapters": {"cyberdiner": entry}}}
+        ),
+        encoding="utf-8",
+    )
+    orch_path = tmp_path / "ask.yml"
+    orch_path.write_text("effects:\n  - {type: prompt, name: ask, template: hi}\n", encoding="utf-8")
+
+    result = run_orchestration(
+        orchestration_path=orch_path, config=resolve_config(explicit_path=config_path)
+    )
+
+    assert result.ok is True
+    assert [job["tierName"] for job in submitted] == ["good"]
 
 
 def test_bundled_example_puts_a_real_tier_on_the_wire(

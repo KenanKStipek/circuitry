@@ -1,6 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { createEffect, For, onSettled, Show } from "solid-js";
-import { COMMANDS, isAvailable, menuCommands } from "./commands/commands";
+import { canRun, COMMANDS, isAvailable, menuCommands, runCommand } from "./commands/commands";
 import { CommandPalette } from "./commands/CommandPalette";
 import { HelpSheet } from "./commands/HelpSheet";
 import { isTyping, matchesKeys } from "./commands/keys";
@@ -30,28 +30,28 @@ export function App(props: AppProps) {
   const studio = useStudio();
 
   let last = { id: "", from: "", at: 0 };
-  const run = (id: string, from: "keys" | "menu") => {
-    const command = COMMANDS.find((command) => command.id === id);
+  const run = (id: string, from: "keys" | "menu", ignored = false) => {
     const again = last.id === id && last.from !== from && performance.now() - last.at < SAME_PRESS_MS;
-    if (!command?.run || !isAvailable(command, studio) || again) return;
+    if (again) return;
     last = { id, from, at: performance.now() };
-    command.run(studio);
+    if (!ignored) runCommand(id, studio);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented) return;
     const command = COMMANDS.find(
       ({ keys, run, ...rest }) =>
         run && keys && isAvailable({ ...rest }, studio) && matchesKeys(event, keys, studio.info.platform),
     );
     if (!command?.keys) return;
-    const plain = !command.keys.startsWith("mod+");
-    // An open dialog has the keyboard: only the keys that opened it work, and Escape is its own.
-    const inDialog = studio.paletteOpen() || studio.helpOpen();
-    if (inDialog && !(command.id === (studio.paletteOpen() ? "palette.open" : "help.open"))) return;
-    if (plain && (isTyping(event.target) || (studio.drawerOpen() && command.keys === "escape"))) return;
+    if (!command.keys.startsWith("mod+")) {
+      // A dialog, a drawer and a text field have plain keys of their own.
+      const theirs = !canRun(command, studio) || (studio.drawerOpen() && command.keys === "escape");
+      if (event.defaultPrevented || theirs || isTyping(event.target)) return;
+    }
+    // The native menu can have the same shortcut, so one that is ignored here is still counted.
+    const ignored = event.defaultPrevented || event.repeat;
     event.preventDefault();
-    if (!event.repeat) run(command.id, "keys");
+    run(command.id, "keys", ignored);
   };
 
   const press = createPressSwitch();

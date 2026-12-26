@@ -170,7 +170,7 @@ fn every_refused_effect_is_listed_in_document_order() {
          \x20   each: {in: input.items}\n\
          \x20   body:\n\
          \x20     - {type: tool, name: b, provider: json, params: {operation: parse, text: x}}\n\
-         \x20     - {type: tool, name: c, provider: git, params: {operation: status}}\n\
+         \x20     - {type: tool, name: c, provider: playwright, params: {url: x}}\n\
          finally:\n\
          \x20 - {type: yield, name: d, template: x}\n",
     );

@@ -24,9 +24,28 @@ fn page_interface() -> Builder<tauri::Wry> {
         .events(collect_events![menu::MenuChosen])
 }
 
+/// Windows gives a program with a window no console, not even the one it was started from. Output
+/// that is redirected already has somewhere to go.
+#[cfg(windows)]
+fn use_the_terminal() {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType};
+    use windows_sys::Win32::System::Console::{
+        ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+    };
+    // SAFETY: the three take and give plain values, and a handle that isn't one is of an unknown
+    // type. Attaching fails when there is no console, and then nothing is lost.
+    unsafe {
+        if GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_UNKNOWN {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
 fn main() {
     let has = |flag: &str| std::env::args().skip(1).any(|arg| arg == flag);
     if has("--version") {
+        #[cfg(windows)]
+        use_the_terminal();
         println!("circuitry-studio {}", env!("CARGO_PKG_VERSION"));
         return;
     }
@@ -42,14 +61,19 @@ fn main() {
             .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
                 window::bring_to_front(app);
             }))
-            .plugin(tauri_plugin_window_state::Builder::default().build());
+            // `window::open` restores the window itself, once it has its colour.
+            .plugin(
+                tauri_plugin_window_state::Builder::default()
+                    .skip_initial_state("main")
+                    .build(),
+            );
     }
     app.invoke_handler(interface.invoke_handler())
         .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()))
         .setup(move |app| {
             interface.mount_events(app)?;
             app.manage(commands::Studio::new(smoke)?);
-            window::open(app)?;
+            window::open(app, smoke)?;
             Ok(())
         })
         .run(tauri::generate_context!())

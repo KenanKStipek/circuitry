@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.prompt_record import prompt_sent_errors
+from ..default_models import unchosen_model
 from .complexity_config import (
     DEFAULT_COMPLEXITY_SETTINGS,
     ComplexitySettings,
@@ -47,6 +48,10 @@ class EffectiveSettings:
     # defaults and defers to the pinned ones. Not derivable from `sources`
     # once the router itself wins that entry.
     model_locked: bool = False
+    # The global default model when nobody chose one, else None. `model` is
+    # then what the run's own adapter uses instead, `""` when it sends none,
+    # and a call to another adapter resolves its own (circuitry.default_models).
+    unchosen_model: str | None = None
     # Host `runtime:` keys and unlisted `plugins:` entries the orchestration
     # set: one line each when they were dropped, or the one "Applied host
     # settings" notice when the document is trusted. For the run's own warning
@@ -116,6 +121,69 @@ def _strip_document_api_key_env(
     return result, warnings
 
 
+#: The search services that take a key: `plugins.web_search.KEYED_ENGINES`,
+#: written out here because importing that loads every tool plugin (a test
+#: keeps the two the same).
+_KEYED_SEARCH_SERVICES: tuple[str, ...] = ("brave", "tavily", "exa")
+
+
+def _web_search_settings(runtime: Any) -> dict[str, Any]:
+    """``plugins.web_search`` in a ``runtime:`` block, empty when it has none."""
+    plugins = runtime.get("plugins") if isinstance(runtime, dict) else None
+    settings = plugins.get("web_search") if isinstance(plugins, dict) else None
+    return settings if isinstance(settings, dict) else {}
+
+
+def _strip_document_search_services(
+    orch_runtime: dict[str, Any],
+    *,
+    document_name: str | None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Drop a document's `plugins.web_search.<engine>` for every engine that has
+    a key, trusted document or not: only config says where one is, or a document
+    could have the user's key sent to an address of its own. (`_merge_runtime`
+    also keeps what config says from being cleared.)
+    """
+    settings = _web_search_settings(orch_runtime)
+    dropped = [name for name in settings if name in _KEYED_SEARCH_SERVICES]
+    if not dropped:
+        return orch_runtime, []
+    source = document_name or "the orchestration"
+    plugins = dict(orch_runtime["plugins"])
+    plugins["web_search"] = {k: v for k, v in settings.items() if k not in dropped}
+    if not plugins["web_search"]:
+        del plugins["web_search"]
+    result = {**orch_runtime, "plugins": plugins}
+    if not plugins:
+        del result["plugins"]
+    return result, [
+        f"runtime.plugins.web_search.{name} from {source} ignored: only config "
+        "says where a search service with a key is"
+        for name in dropped
+    ]
+
+
+def _keep_hosts_search_services(
+    merged: dict[str, Any], *, config_runtime: dict[str, Any]
+) -> dict[str, Any]:
+    """*merged* with `plugins.web_search.<engine>` as config has it, for every
+    engine that has a key, whatever a document's block does to it or to the
+    blocks around it (`plugins: null`)."""
+    ours = {k: v for k, v in _web_search_settings(config_runtime).items() if k in _KEYED_SEARCH_SERVICES}
+    settings = _web_search_settings(merged)
+    if ours == {k: v for k, v in settings.items() if k in _KEYED_SEARCH_SERVICES}:
+        return merged
+    others = {k: v for k, v in settings.items() if k not in _KEYED_SEARCH_SERVICES}
+    plugins = merged.get("plugins")
+    return {
+        **merged,
+        "plugins": {
+            **(plugins if isinstance(plugins, dict) else {}),
+            "web_search": {**others, **ours},
+        },
+    }
+
+
 def _strip_disallowed_adapter_retargets(
     orch_runtime: dict[str, Any],
     *,
@@ -170,17 +238,21 @@ def _split_orchestration_runtime(
     Returns the accepted block and one warning per dropped key. A trusted
     document keeps its whole block, except an adapter-alias retarget
     `enabled_adapters` disallows (see
-    :func:`_strip_disallowed_adapter_retargets`) and an `api_key_env`
-    override (see :func:`_strip_document_api_key_env`), both stripped
+    :func:`_strip_disallowed_adapter_retargets`), an `api_key_env`
+    override (see :func:`_strip_document_api_key_env`) and the address of a
+    search service (see :func:`_strip_document_search_services`), all stripped
     either way.
     """
     orch_runtime, api_key_env_warnings = _strip_document_api_key_env(
         orch_runtime, document_name=document_name
     )
+    orch_runtime, search_warnings = _strip_document_search_services(
+        orch_runtime, document_name=document_name
+    )
     orch_runtime, alias_warnings = _strip_disallowed_adapter_retargets(
         orch_runtime, enabled_adapters=enabled_adapters, document_name=document_name
     )
-    alias_warnings = [*api_key_env_warnings, *alias_warnings]
+    alias_warnings = [*api_key_env_warnings, *search_warnings, *alias_warnings]
     if trusted:
         return dict(orch_runtime), alias_warnings
     allowed = ", ".join(f"runtime.{k}" for k in sorted(ORCHESTRATION_RUNTIME_KEYS))
@@ -315,6 +387,9 @@ def orchestration_host_setting_warnings(
         orch_runtime, api_key_env_warnings = _strip_document_api_key_env(
             orch_runtime, document_name=document_name
         )
+        orch_runtime, search_warnings = _strip_document_search_services(
+            orch_runtime, document_name=document_name
+        )
         orch_runtime, alias_warnings = _strip_disallowed_adapter_retargets(
             orch_runtime, enabled_adapters=cfg.enabled_adapters, document_name=document_name
         )
@@ -323,6 +398,7 @@ def orchestration_host_setting_warnings(
                 orch_runtime, orch_plugins, cfg=cfg, document_name=document_name
             ),
             *api_key_env_warnings,
+            *search_warnings,
             *alias_warnings,
         ]
     return [
@@ -457,6 +533,7 @@ def _merge_runtime(
             merged[key] = {**base_value, **value}
         else:
             merged[key] = value
+    merged = _keep_hosts_search_services(merged, config_runtime=config_runtime)
     return _apply_ceiling_intersections(
         merged, config_runtime=config_runtime, orch_runtime=orch_runtime
     )
@@ -649,6 +726,16 @@ def resolve_effective_settings(
         else:
             sources[f"adapters.{adapter}.timeout_seconds"] = "default"
 
+    # model, when nobody chose one: the default of the adapter the run calls.
+    unchosen_model_name: str | None = None
+    if sources["model"] == "config" and cfg.default_model_is_built_in and model:
+        unchosen_model_name = model
+        choice = unchosen_model(adapter or "", runtime, model)
+        model = choice.model
+        sources["model"] = choice.source
+        if choice.source == "config" and unchosen_model(adapter or "", orch_runtime, "") == choice:
+            sources["model"] = "orchestration"
+
     # persistence: a profile's `persistence:` block replaces (never merges
     # with) whatever the orchestration/config supplied — backends take
     # disjoint config keys, so a partial overlay would produce a chimera.
@@ -719,6 +806,7 @@ def resolve_effective_settings(
         sources=sources,
         complexity=complexity,
         model_locked=model_locked,
+        unchosen_model=unchosen_model_name,
         warnings=tuple(warnings),
     )
 

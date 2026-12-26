@@ -1,6 +1,6 @@
 # Issue to pull request
 
-Every part of the language, in one document: the agent that takes a bug report and returns a pull request. It starts where `triage.yml` ends, with an issue that is a bug, and it works in a checkout of the repository on a fresh branch. Two files: the agent, and the test-running circuit it calls twice.
+The language at work in one document: the agent that takes a bug report and returns a pull request. It starts where `triage.yml` ends, with an issue that is a bug, and it works in a checkout of the repository on a fresh branch. Two files: the agent, and the test-running circuit it calls twice.
 
 ```yaml
 # run_tests.yml — the child: a typed interface, two tools, and a recorded decision

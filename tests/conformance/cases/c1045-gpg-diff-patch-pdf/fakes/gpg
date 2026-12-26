@@ -1,0 +1,21 @@
+#!/bin/sh
+# Stands in for gpg: "encrypts" by turning letters around, and complains with
+# the passphrase it got.
+pass=none
+mode=none
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --passphrase) pass="$2"; shift ;;
+    --encrypt|--decrypt|--sign|--detach-sign) mode="$1" ;;
+  esac
+  shift
+done
+if [ "$pass" != "$PASS_1045" ]; then
+  echo "gpg: no passphrase" >&2
+  exit 2
+fi
+echo "gpg: got $pass" >&2
+if [ "$mode" = --sign ]; then
+  exit 2
+fi
+tr 'a-zA-Z' 'n-za-mN-ZA-M'

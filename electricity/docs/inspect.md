@@ -259,7 +259,9 @@ name is listed only if it means a step or a loop's value.
 and `timeout_ms` where they are whole numbers.
 
 A text that doesn't parse has an outline as far as it can be read. `read_to`
-is where that ends; for a text that parses, it is `null`.
+is where that ends; for a text that parses, it is `null`. The one
+exception is a JSON text with more than 255 lists and objects inside each
+other, which is read as far as the 255th.
 
 ## `inputs`
 

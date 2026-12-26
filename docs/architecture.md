@@ -111,9 +111,9 @@ Orchestration YAML
 ```
 circuitry/
 ├── src/circuitry/            the package (import circuitry; CLI cof)
-│   ├── core/                 compiler, runtime, and the seven effects
+│   ├── core/                 compiler, runtime, and the nine effects
 │   │   ├── compiler.py       YAML → typed definitions, Draft-07 schema validation, static rules
-│   │   ├── prompt.py · dynamic.py · conditional.py · loop.py · reflector.py · use.py · tool.py
+│   │   ├── prompt.py · dynamic.py · conditional.py · loop.py · reflector.py · use.py · tool.py · yield_effect.py · report.py
 │   │   ├── store/            hierarchical state with deterministic path resolution
 │   │   ├── complexity.py · router.py · decompose.py    the complexity layer
 │   │   └── primes.py         the planning directives (reflector, wizard, decomposition)

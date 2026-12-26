@@ -17,6 +17,7 @@ allowlist is enforced at plugin load time in
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -127,6 +128,41 @@ def _add_condition_tool(effect: dict[str, Any], tools: set[str]) -> None:
         tools.add(tool)
 
 
+def effects_in(orch: Any) -> Iterator[dict[str, Any]]:
+    """Every effect in *orch*'s own text, containers and what they hold, as
+    :func:`walk_orchestration_refs` walks: not into a ``use`` child."""
+
+    def walk(effects: Any) -> Iterator[dict[str, Any]]:
+        for effect in effects if isinstance(effects, list) else ():
+            if not isinstance(effect, dict):
+                continue
+            yield effect
+            etype = _type_of(effect)
+            for children in _CHILD_EFFECTS.get(etype, ()):
+                yield from walk(effect.get(children))
+            if etype in ("dynamic", "reflector") and not effect.get("effects"):
+                yield from walk(effect.get("steps"))
+
+    if isinstance(orch, dict):
+        yield from walk(orch.get("effects") or orch.get("steps"))
+        yield from walk(orch.get("finally"))
+
+
+def tool_params_in(orch: Any, tool_name: str) -> list[tuple[dict[str, Any], bool]]:
+    """The ``params`` of every effect in *orch* that uses tool *tool_name*, as
+    written, and whether a ``params_json`` can still set any of them when the
+    effect runs."""
+    return [
+        (
+            effect["params"] if isinstance(effect.get("params"), dict) else {},
+            effect.get("params_json") is not None,
+        )
+        for effect in effects_in(orch)
+        if _type_of(effect) == "tool"
+        and str(effect.get("provider") or "").strip().lower() == tool_name
+    ]
+
+
 def document_capabilities(orch: Any) -> frozenset[str]:
     """Every capability *orch*'s own text needs (#275): those of its tools,
     as each is used, of its ``mode: decision`` conditions, of what its prompts
@@ -145,35 +181,26 @@ def document_capabilities(orch: Any) -> frozenset[str]:
     )
 
     needed: set[str] = set()
-
-    def walk(effects: Any) -> None:
-        for effect in effects if isinstance(effects, list) else ():
-            if not isinstance(effect, dict):
-                continue
-            etype = _type_of(effect)
-            if etype == "tool" and isinstance(effect.get("provider"), str):
-                needed.update(
-                    tool_capabilities(
-                        effect["provider"],
-                        written_params(effect),
-                        overlaid=effect.get("params_json") is not None,
-                    )
+    for effect in effects_in(orch):
+        etype = _type_of(effect)
+        if etype == "tool" and isinstance(effect.get("provider"), str):
+            needed.update(
+                tool_capabilities(
+                    effect["provider"],
+                    written_params(effect),
+                    overlaid=effect.get("params_json") is not None,
                 )
-            elif etype == "prompt":
-                needed.update(prompt_capabilities(effect))
-            elif etype in ("if", "conditional", "loop"):
-                asks_through = condition_tool(effect)
-                if asks_through is not None:
-                    needed.update(capabilities_of(asks_through))
-            allowed = effect.get("allow_tools") if etype in ("reflector", "use") else None
-            for name in allowed if isinstance(allowed, list) else ():
-                if isinstance(name, str):
-                    needed.update(capabilities_of(name))
-            for children in _CHILD_EFFECTS.get(etype, ()):
-                walk(effect.get(children))
-            if etype in ("dynamic", "reflector") and not effect.get("effects"):
-                walk(effect.get("steps"))
-
+            )
+        elif etype == "prompt":
+            needed.update(prompt_capabilities(effect))
+        elif etype in ("if", "conditional", "loop"):
+            asks_through = condition_tool(effect)
+            if asks_through is not None:
+                needed.update(capabilities_of(asks_through))
+        allowed = effect.get("allow_tools") if etype in ("reflector", "use") else None
+        for name in allowed if isinstance(allowed, list) else ():
+            if isinstance(name, str):
+                needed.update(capabilities_of(name))
     if isinstance(orch, dict):
         runtime = orch.get("runtime")
         needed.update(
@@ -183,8 +210,6 @@ def document_capabilities(orch: Any) -> frozenset[str]:
                 runtime.get("complexity") if isinstance(runtime, dict) else None,
             )
         )
-        walk(orch.get("effects") or orch.get("steps"))
-        walk(orch.get("finally"))
     return frozenset(needed)
 
 

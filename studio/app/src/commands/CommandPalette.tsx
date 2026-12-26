@@ -1,8 +1,8 @@
 import { Command as Palette, CommandEmpty, CommandInput, CommandItem, CommandList } from "@ui-sdk/solid/command";
-import { For, Show } from "solid-js";
+import { flush, For, Show } from "solid-js";
 import { Dialog } from "../kit/dialog";
 import { useStudio } from "../studio";
-import { COMMANDS, isAvailable, pressOf } from "./commands";
+import { COMMANDS, isAvailable, pressOf, runCommand } from "./commands";
 import { showKeys } from "./keys";
 
 /** Every command that can be done now, found by typing some of its letters. */
@@ -12,7 +12,9 @@ export function CommandPalette() {
     COMMANDS.filter((command) => command.run && command.id !== "palette.open" && isAvailable(command, studio));
   const run = (id: string) => {
     studio.setPaletteOpen(false);
-    COMMANDS.find((command) => command.id === id)?.run?.(studio);
+    // Nothing else can be started before the palette is closed.
+    flush();
+    runCommand(id, studio);
   };
   return (
     <Dialog open={studio.paletteOpen()} onClose={() => studio.setPaletteOpen(false)} title="Commands" class="palette">

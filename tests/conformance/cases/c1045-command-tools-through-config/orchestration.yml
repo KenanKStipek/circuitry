@@ -1,0 +1,23 @@
+name: c1045-command-tools-through-config
+interface:
+  inputs:
+    word: {type: string, required: true}
+effects:
+  - {type: tool, name: run_7z, provider: 7z, params: {args: [7z, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_awk, provider: awk, params: {args: [awk, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_docker, provider: docker, params: {args: [docker, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_exiftool, provider: exiftool, params: {args: [exiftool, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_gh, provider: gh, params: {args: [gh, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_git, provider: git, params: {args: [git, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_imagemagick, provider: imagemagick, params: {args: [imagemagick, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_kubectl, provider: kubectl, params: {args: [kubectl, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_linter, provider: linter, params: {args: [linter, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_mediainfo, provider: mediainfo, params: {args: [mediainfo, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_ocr, provider: ocr, params: {args: [ocr, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_pandoc, provider: pandoc, params: {args: [pandoc, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_ping, provider: ping, params: {args: [ping, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_pytest, provider: pytest, params: {args: [pytest, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_ripgrep, provider: ripgrep, params: {args: [ripgrep, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_sed, provider: sed, params: {args: [sed, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_traceroute, provider: traceroute, params: {args: [traceroute, "{{{input.word}}}", 7, "", "$HOME *"]}}
+  - {type: tool, name: run_yt_dlp, provider: yt_dlp, params: {args: [yt_dlp, "{{{input.word}}}", 7, "", "$HOME *"]}}

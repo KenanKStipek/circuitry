@@ -428,7 +428,8 @@ class EventLog:
         added to the run's totals (#855): ``tokens_sent``/
         ``tokens_received``/``tokens_cached_in``/``tokens_cache_write``/
         ``cost_usd``, each present only when ``_effect_totals_fields``
-        finds it there, in that order, after ``ms``/``error``.
+        finds it there, in that order, after ``ms``/``error``. A tool's
+        ``meta.warnings`` come last, when it has any.
         """
         if self._disabled:
             return
@@ -468,6 +469,10 @@ class EventLog:
                 if error is not None:
                     payload["error"] = _truncate_error(str(error))
                 payload.update(_effect_totals_fields(meta))
+                # A tool's only (`meta.raw` is what tells one): a prompt's own
+                # `meta.warnings` stay in state.
+                if isinstance(meta, dict) and "raw" in meta and meta.get("warnings"):
+                    payload["warnings"] = meta["warnings"]
                 self._write_line(payload)
         except Exception as exc:
             self._disable("end", exc)

@@ -105,7 +105,7 @@ logger = logging.getLogger("circuitry.cli.app")
 # `.runtime_shim` pulls in `core.compiler` -> `core.cel_eval` (a full CEL
 # grammar parser via celpy/lark) and every adapter — real cost for commands
 # that actually run/validate an orchestration, but wasted on `--help`/
-# `version`/every other command that doesn't. These four names keep the same
+# `version`/every other command that doesn't. These five names keep the same
 # module-level, patchable surface (`patch("circuitry.cli.app.run", ...)` in
 # tests) while deferring the import to first call.
 def RunRequest(**kwargs: Any) -> Any:
@@ -124,6 +124,12 @@ def validate(*args: Any, **kwargs: Any) -> Any:
     from .runtime_shim import validate as _validate
 
     return _validate(*args, **kwargs)
+
+
+def print_run_result(*args: Any, **kwargs: Any) -> None:
+    from .run_result import print_run_result as _print_run_result
+
+    _print_run_result(*args, **kwargs)
 
 
 def inspect_orchestration(*args: Any, **kwargs: Any) -> Any:
@@ -939,6 +945,8 @@ def _do_validate(
                     "Hint: a secret not defined here may still be defined by a "
                     "parent that runs this document as a use: path: child."
                 )
+        if result.get("web_search"):
+            console.print(f"[bold]Web search:[/bold] {escape('; '.join(result['web_search']))}")
     else:
         console.print("[red]Invalid[/red]")
         for e in result.get("errors", []):
@@ -1725,6 +1733,8 @@ def run_cmd(
         console.print("[green]Run succeeded[/green]")
         if resolved_out:
             console.print(f"[bold]State written:[/bold] {escape(str(resolved_out))}")
+        if not print_state:
+            print_run_result(console, result, resumed=bool(resume))
         totals_line = _format_run_totals_line(
             result.state.get("runtime", {}).get("last_run", {}).get("totals")
         )
@@ -2145,6 +2155,8 @@ def run_library_cmd(
         console.print("[green]Run succeeded[/green]")
         if out:
             console.print(f"[bold]State written:[/bold] {escape(str(out))}")
+        if not print_state:
+            print_run_result(console, result)
         totals_line = _format_run_totals_line(
             result.state.get("runtime", {}).get("last_run", {}).get("totals")
         )
@@ -2395,16 +2407,20 @@ def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
 
 def _detect_backends(cfg: CircuitryConfig) -> set[str]:
     """Best-effort detection of which backends are actually reachable."""
-    from .detect import detect_all
+    from .detect import LLM_BACKENDS, detect_all
 
     ollama_url = cfg.runtime.get("adapters", {}).get("ollama", {}).get("base_url", "http://localhost:11434")
     comfyui_url = cfg.runtime.get("plugins", {}).get("comfyui", {}).get("base_url", "http://localhost:8188")
 
-    result = detect_all(ollama_url=ollama_url, comfyui_url=comfyui_url)
+    llamacpp_url = cfg.runtime.get("adapters", {}).get("llamacpp", {}).get("base_url") or ""
+
+    result = detect_all(
+        ollama_url=ollama_url, comfyui_url=comfyui_url, llamacpp_url=llamacpp_url
+    )
     available = result.available_names
 
     # Map specific LLM backends to the generic 'llm' tag used in index.yml
-    if available & {"ollama", "openai", "anthropic"}:
+    if available & LLM_BACKENDS:
         available.add("llm")
 
     return available

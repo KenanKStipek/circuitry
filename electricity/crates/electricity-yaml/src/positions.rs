@@ -34,13 +34,16 @@
 //! up to there is a good prefix. The parser underneath can't resume after
 //! an error, so nothing after it is in the tree.
 
-use crate::compose::{Composer, container_tag, pull, reject_non_printable, scalar_tag};
+use crate::compose::{
+    Composer, container_tag, is_printable, pull, reject_non_printable, scalar_tag,
+};
 use crate::error::{Mark, YamlError};
 use crate::scalar;
 use crate::text_map::{self, TextMap};
 use electricity_value::{Dict, Value};
 use saphyr_parser::{Event, Marker, Parser, ScalarStyle, Span as ParserSpan, StrInput};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -284,18 +287,34 @@ fn merge_into(dict: &mut Dict, pairs: &[(Rc<Node>, Rc<Node>)], depth: usize, bud
 /// *text*, composed, with the place of every node. Never fails: a text that
 /// doesn't parse gives what was read of it (the module's own docs).
 pub fn compose_with_positions(text: &str) -> Document {
+    compose(text, false)
+}
+
+/// [`compose_with_positions`] for a JSON text: the same tree, but what a
+/// string or a number says is read by JSON's rules, not by YAML's.
+pub fn compose_json_with_positions(text: &str) -> Document {
+    compose(text, true)
+}
+
+fn compose(text: &str, is_json: bool) -> Document {
     let (text, lines) = Lines::read(text);
+    let parsed = if is_json {
+        Cow::Owned(json_as_yaml(&text))
+    } else {
+        Cow::Borrowed(text.as_str())
+    };
     let mut reader = Reader {
-        text: &text,
-        composer: Composer::new(&text),
-        parser: Parser::new_from_str(&text),
+        text: &parsed,
+        json: is_json.then_some(text.as_str()),
+        composer: Composer::new(&parsed),
+        parser: Parser::new_from_str(&parsed),
         last_event_end: Marker::new(0, 1, 0),
         event_before: Marker::new(0, 1, 0),
         cursor: 0,
         anchors: HashMap::new(),
         error: None,
     };
-    let root = match reject_non_printable(&text) {
+    let root = match reject_non_printable(&parsed) {
         Ok(()) => reader.document(),
         Err(err) => {
             reader.error = Some(err);
@@ -313,6 +332,37 @@ pub fn compose_with_positions(text: &str) -> Document {
     }
 }
 
+/// *json* with a stand-in, as long in bytes and in characters, for each thing
+/// a JSON string may hold and a YAML text may not: half of a surrogate pair
+/// (`"\ud83d\ude00"` is one character) and a character that doesn't print.
+/// [`Reader::json`] has what the string says.
+fn json_as_yaml(json: &str) -> String {
+    let mut yaml = String::with_capacity(json.len());
+    let mut chars = json.char_indices();
+    while let Some((at, ch)) = chars.next() {
+        if ch == '\\' {
+            yaml.push(ch);
+            let digits = json[at + 1..].strip_prefix('u').and_then(|u| u.get(..4));
+            let code = digits.and_then(|digits| u32::from_str_radix(digits, 16).ok());
+            if code.is_some_and(|code| (0xd800..=0xdfff).contains(&code)) {
+                yaml.push_str("ufffd");
+                chars.nth(4);
+            } else if let Some((_, escaped)) = chars.next() {
+                yaml.push(escaped);
+            }
+        } else if ch < ' ' || is_printable(ch) {
+            yaml.push(ch);
+        } else {
+            yaml.push(match ch.len_utf8() {
+                1 => '?',
+                2 => '\u{a0}',
+                _ => '\u{fffd}',
+            });
+        }
+    }
+    yaml
+}
+
 /// Where a node stands in the collection around it, which says what sign
 /// comes before it.
 #[derive(Clone, Copy, PartialEq)]
@@ -325,6 +375,8 @@ enum Slot {
 
 struct Reader<'t> {
     text: &'t str,
+    /// The text itself, if it is JSON and `text` is its [`json_as_yaml`].
+    json: Option<&'t str>,
     composer: Composer<'t>,
     parser: Parser<'t, StrInput<'t>>,
     last_event_end: Marker,
@@ -385,8 +437,8 @@ impl<'t> Reader<'t> {
         let (before, start) = node_start(self.text, self.cursor, slot, anchor != 0 || has_tag);
         let node = match event {
             Event::Scalar(text, style, _, tag) => {
-                let tag = scalar_tag(&text, style, tag.as_deref());
-                let text = self.composer.fix_block_scalar_eof(
+                let mut tag = scalar_tag(&text, style, tag.as_deref());
+                let mut text = self.composer.fix_block_scalar_eof(
                     text.into_owned(),
                     style,
                     span,
@@ -402,6 +454,13 @@ impl<'t> Reader<'t> {
                 let end = self.composer.byte_offset(span.end);
                 let range = scalar_range(self.text, before, start, end, &text, style);
                 self.cursor = range.end;
+                let json = self.json.map(|json| &json[range.clone()]);
+                match &json.map(electricity_json::loads) {
+                    Some(Ok(Value::Str(read))) => text.clone_from(read),
+                    Some(Ok(Value::Int(_))) => tag = scalar::TAG_INT.to_string(),
+                    Some(Ok(Value::Float(_))) => tag = scalar::TAG_FLOAT.to_string(),
+                    _ => {}
+                }
                 Node {
                     range,
                     kind: Kind::Scalar { text, style, tag },

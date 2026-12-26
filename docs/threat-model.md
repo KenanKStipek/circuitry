@@ -234,6 +234,16 @@ document itself controls. Keeping the choice of *which* variable a
 config-only decision means a document can at most misuse a key the
 host already intended that adapter to send.
 
+**A search service's key goes only to that service.** `web_search` reads
+`BRAVE_API_KEY`, `TAVILY_API_KEY` and `EXA_API_KEY` from the environment, and an
+effect that names one of these engines and a `base_url` is refused. Where one of
+them is (`runtime.plugins.web_search.<engine>`) is honoured only from config: in a
+document's own `runtime:` block it is ignored with a warning, trusted or not, and
+no document can clear what config says
+(`cli/effective_settings.py::_strip_document_search_services`). A redirect is
+never followed, so no key travels with one. A `base_url` without an `engine` is
+asked without any key.
+
 **Mitigation — error masking.** Every curl failure raises through
 [`circuitry/curl_support.py`](../src/circuitry/curl_support.py)'s
 `curl_failure_message()`, which never echoes the curl command line — the
@@ -1116,10 +1126,10 @@ terminals, fill the clipboard.
 **Mitigation.** cof, its TUI, electricity and osi leave control characters out of
 what they show, but for a line break and a tab
 (`circuitry.output.without_controls`), and the characters that have the text
-after them written the other way round. That goes for the value that `--tail`
-prints on a terminal, too. Brackets in such a text are only that: they don't
-start a colour, a link or something to click on. JSON, files and what `--tail`
-gives another program keep the text as it is.
+after them written the other way round. That goes for the result that a run ends
+with and the value that `--tail` prints on a terminal, too. Brackets in such a
+text are only that: they don't start a colour, a link or something to click on.
+JSON, files and what `--tail` gives another program keep the text as it is.
 
 ## What Circuitry does NOT defend against
 

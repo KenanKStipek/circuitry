@@ -52,7 +52,7 @@ Service profiles can be defined for per-service runtime overrides without editin
       "service_profiles": {
         "svc-a": {
           "default_adapter": "openai",
-          "default_model": "gpt-4o-mini",
+          "default_model": "gpt-6-luna",
           "runtime": {
             "adapters": {
               "openai": {"timeout_seconds": 15}

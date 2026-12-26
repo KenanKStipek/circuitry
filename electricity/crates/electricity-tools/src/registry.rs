@@ -7,11 +7,11 @@
 //! retried like any other non-HTTP failure, never treated as a document
 //! error caught up front.
 //!
-//! `builders()` has an entry for every native-tool
-//! provider (`json`, plus `sleep`/`fail`/`flaky_build` under the
-//! `test-tools` feature, plus `shell`/`awk`/`imagemagick`/`ffmpeg`/`fs`/
-//! `env_vars`/`hash`/`uuid`/`clock`/`regex`/`http`/`validate_yaml`),
-//! each one returning that
+//! Every command tool is built from the generated table
+//! ([`electricity_bytecode::command_tools`]), and `builders()` has an entry for
+//! every other provider (`json`, `shell`, `fs`, `http`, ..., plus
+//! `sleep`/`fail`/`flaky_build` under the `test-tools` feature), each one
+//! returning that
 //! provider's own stub plugin (whose own `execute` still fails with a
 //! not-implemented message) rather than this function's own
 //! "Unknown plugin" text -- so adding a new provider only
@@ -31,7 +31,9 @@
 //! golden unit tests that call it directly, and for a genuinely
 //! unimplemented (M2-scope) name like `mcp`.
 
+use crate::subprocess_tool::GenericSubprocessTool;
 use crate::{ToolError, ToolPlugin};
+use electricity_bytecode::command_tools::{COMMAND_TOOLS, command_tool_candidates};
 use electricity_value::Value;
 use std::collections::HashMap;
 
@@ -71,19 +73,16 @@ fn builders() -> HashMap<&'static str, Builder> {
         |cfg: &Value| -> Result<Box<dyn ToolPlugin>, ToolError> { crate::shell::make_plugin(cfg) },
     );
     map.insert(
-        "awk",
-        |cfg: &Value| -> Result<Box<dyn ToolPlugin>, ToolError> { crate::awk::make_plugin(cfg) },
-    );
-    map.insert(
-        "imagemagick",
-        |cfg: &Value| -> Result<Box<dyn ToolPlugin>, ToolError> {
-            crate::imagemagick::make_plugin(cfg)
-        },
-    );
-    map.insert(
         "ffmpeg",
         |cfg: &Value| -> Result<Box<dyn ToolPlugin>, ToolError> { crate::ffmpeg::make_plugin(cfg) },
     );
+    map.insert("gpg", |_cfg| Ok(Box::new(crate::gpg::GpgPlugin)));
+    map.insert("diff_patch", |_cfg| {
+        Ok(Box::new(crate::diff_patch::DiffPatchPlugin))
+    });
+    map.insert("pdf_render", |_cfg| {
+        Ok(Box::new(crate::pdf_render::PdfRenderPlugin))
+    });
     map.insert(
         "fs",
         |_cfg: &Value| -> Result<Box<dyn ToolPlugin>, ToolError> {
@@ -139,10 +138,6 @@ fn builders() -> HashMap<&'static str, Builder> {
         },
     );
     map.insert(
-        "gh",
-        |cfg: &Value| -> Result<Box<dyn ToolPlugin>, ToolError> { crate::gh::make_plugin(cfg) },
-    );
-    map.insert(
         "systemone",
         |cfg: &Value| -> Result<Box<dyn ToolPlugin>, ToolError> {
             crate::systemone::make_plugin(cfg)
@@ -177,13 +172,14 @@ fn builders() -> HashMap<&'static str, Builder> {
     map
 }
 
-/// Every name *this crate* actually has a builder for in
-/// [`builders`], sorted -- [`electricity_vm::adapter::AdapterRegistry::
+/// Every name *this crate* can build, sorted -- [`electricity_vm::adapter::AdapterRegistry::
 /// supported_names`]'s own tool-side counterpart, used the same way:
 /// a caller that needs to know what's buildable right now, as opposed
 /// to [`crate::plugin_names::PLUGIN_NAMES`], Circuitry's full registry.
 pub fn supported_names() -> Vec<String> {
-    let mut names: Vec<String> = builders().keys().map(|s| s.to_string()).collect();
+    let commands = COMMAND_TOOLS.iter().map(|(name, _)| name.to_string());
+    let others = builders().into_keys().map(str::to_string);
+    let mut names: Vec<String> = commands.chain(others).collect();
     names.sort();
     names
 }
@@ -216,6 +212,11 @@ pub fn build_plugin(
     runtime_config: &Value,
 ) -> Result<Box<dyn ToolPlugin>, ToolError> {
     let normalized = electricity_value::pycompat::py_strip(plugin_name).to_lowercase();
+    let cfg = plugin_config_slice(runtime_config, &normalized);
+    if let Some(candidates) = command_tool_candidates(&normalized) {
+        let tool = GenericSubprocessTool::from_config(&normalized, candidates, &cfg)?;
+        return Ok(Box::new(tool));
+    }
     let table = builders();
     let builder = table.get(normalized.as_str()).ok_or_else(|| {
         let supported = crate::plugin_names::PLUGIN_NAMES.join(", ");
@@ -228,13 +229,13 @@ pub fn build_plugin(
             cause: crate::ErrorCause::None,
         }
     })?;
-    let cfg = plugin_config_slice(runtime_config, &normalized);
     builder(&cfg)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_value::Dict;
 
     #[test]
     fn build_plugin_builds_json_with_no_config_needed() {
@@ -355,33 +356,27 @@ mod tests {
     }
 
     #[test]
-    fn every_m1_native_provider_builds_its_own_still_not_implemented_stub() {
-        // `builders()` now has an entry for every M1 native-tool
-        // provider, each returning its own stub
-        // plugin -- `execute()` still
-        // fails with that plugin's own "not implemented yet" message,
-        // but `build_plugin` itself no longer reports it as unknown.
-        for name in [
-            "shell",
-            "awk",
-            "imagemagick",
-            "ffmpeg",
-            "fs",
-            "env_vars",
-            "hash",
-            "uuid",
-            "clock",
-            "regex",
-            "http",
-            "validate_yaml",
-            "gh",
-            "systemone",
-            "service",
-            "agent",
-        ] {
-            let plugin = build_plugin(name, &Value::None)
-                .unwrap_or_else(|err| panic!("{name}: expected a stub plugin, got {err:?}"));
+    fn every_supported_name_builds_the_plugin_of_that_name() {
+        for name in supported_names() {
+            let plugin = build_plugin(&name, &Value::None)
+                .unwrap_or_else(|err| panic!("{name}: expected a plugin, got {err:?}"));
             assert_eq!(plugin.name(), name);
+        }
+    }
+
+    #[test]
+    fn a_command_tool_reads_its_own_config_slice() {
+        for (name, _) in COMMAND_TOOLS {
+            let env = Dict::from_iter([(Value::from("env"), Value::from("nope"))]);
+            let plugins = Dict::from_iter([(Value::from(*name), Value::Dict(env))]);
+            let runtime = Dict::from_iter([(Value::from("plugins"), Value::Dict(plugins))]);
+            let err = build_plugin(name, &Value::Dict(runtime)).err().unwrap();
+            assert!(
+                err.message
+                    .starts_with(&format!("runtime.plugins.{name}.env must be")),
+                "{}",
+                err.message
+            );
         }
     }
 }

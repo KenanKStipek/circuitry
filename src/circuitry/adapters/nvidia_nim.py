@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import ClassVar
 
+from ..default_models import DEFAULT_MODELS, built_in_default
 from ..preflight import CheckResult
 from ._openai_compat import (
     OpenAICompatibleConfig,
@@ -33,7 +34,7 @@ class NvidiaNimAdapter:
     distinguishes_thinking: ClassVar[bool] = True
     name: str = "nvidia-nim"
     base_url: str = "https://integrate.api.nvidia.com/v1"
-    default_model: str = "meta/llama-3.3-70b-instruct"
+    default_model: str = DEFAULT_MODELS["nvidia-nim"]
     # Cloud catalog requires auth; self-hosted deployments can override
     # to "" via runtime.adapters.nvidia-nim.api_key_env in config.json.
     api_key_env: str = "NIM_API_KEY"
@@ -45,6 +46,8 @@ class NvidiaNimAdapter:
             base_url=self.base_url,
             api_key_env=self.api_key_env,
             default_model=self.default_model,
+            name=self.name,
+            built_in_default=built_in_default(self),
             streams=self.streams,
         )
 

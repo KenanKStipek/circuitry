@@ -35,6 +35,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from circuitry.adapters._retry import AdapterCallError, classify_curl_exit  # noqa: E402
+from circuitry.adapters._temperature import without_refused_temperature  # noqa: E402
 from circuitry.adapters.anthropic import AnthropicAdapter  # noqa: E402
 from circuitry.adapters.base import (  # noqa: E402
     ChatMessage,
@@ -53,6 +54,7 @@ from circuitry.curl_support import (  # noqa: E402
     parse_error_body,
     parse_error_code,
 )
+from circuitry.default_models import unknown_default_model_hint  # noqa: E402
 
 OUTPUT = (
     Path(__file__).resolve().parent.parent
@@ -1126,6 +1128,116 @@ def _replicate_outcome_cases() -> list[dict[str, Any]]:
     return cases
 
 
+def _temperature_cases() -> list[dict[str, Any]]:
+    """What `deterministic: true` sends to one model: `without_refused_temperature`."""
+    specs: list[tuple[str, dict[str, Any]]] = [
+        *(
+            (model, {})
+            for model in (
+                "claude-sonnet-5",
+                "claude-opus-5-6",
+                "claude-opus-4-7",
+                "claude-opus-4-6",
+                "claude-opus-4-6-20260101",
+                "claude-opus-4-20250514",
+                "claude-haiku-4-5-20251001",
+                "claude-3-5-sonnet-20241022",
+                "claude-mythos-preview",
+                "claude-opus-10",
+                "anthropic/claude-opus-4.8:beta",
+                "anthropic/claude-3.5-sonnet",
+                "~anthropic/claude-sonnet-latest",
+                "gpt-6-luna",
+                " GPT-6-Luna ",
+                "ft:gpt-6-luna:acme::A1",
+                "ft:gpt-4o-mini-2024-07-18:acme::A1",
+                "openai/gpt-6-luna",
+                "~openai/gpt-luna-latest",
+                "gpt-5",
+                "gpt-5-mini",
+                "gpt-5.1",
+                "gpt-5.2-2025-12-11",
+                "gpt-5.4-mini",
+                "gpt-5.5",
+                "gpt-7",
+                "gpt-4.1",
+                "gpt-4o-latest",
+                "gpt-latest",
+                "~openai/gpt-latest",
+                "chat-latest",
+                "openai/gpt-chat-latest",
+                "gpt-3.5-turbo",
+                "gpt-35-turbo",
+                "openai/gpt-oss-120b",
+                "EleutherAI/gpt-neox-20b",
+                "llama3.1:8b",
+                "it's gpt-6",
+                "",
+            )
+        ),
+        ("claude-opus-4-6", {"thinking": {"type": "enabled", "budget_tokens": 1024}}),
+        ("claude-opus-4-6", {"thinking": {"type": "disabled"}}),
+        ("claude-opus-4-6", {"thinking": None, "top_p": 0.9}),
+        ("claude-opus-4-6", {"thinking": None, "top_p": None}),
+        ("gpt-6-luna", {"reasoning_effort": "none"}),
+        ("gpt-6-luna", {"reasoning_effort": "low"}),
+        ("gpt-5.4", {"reasoning_effort": "high"}),
+        ("gpt-5.4", {"reasoning_effort": None}),
+        ("openai/gpt-6-luna", {"reasoning": {"effort": "none"}}),
+        ("openai/gpt-5.4", {"reasoning": {"effort": "high"}}),
+        ("openai/gpt-6-luna", {"reasoning": "none"}),
+    ]
+    cases = []
+    for model, params in specs:
+        for from_deterministic in (True, False):
+            options, warnings = without_refused_temperature(
+                "a",
+                model,
+                GenerateOptions(
+                    temperature=0.0,
+                    params=params,
+                    deterministic=True,
+                    temperature_is_from_deterministic=from_deterministic,
+                ),
+            )
+            cases.append(
+                {
+                    "model": model,
+                    "params": params,
+                    "from_deterministic": from_deterministic,
+                    "temperature": options.temperature,
+                    "warnings": list(warnings),
+                }
+            )
+    return cases
+
+
+def _unknown_default_model_hint_cases() -> list[dict[str, Any]]:
+    specs: list[tuple[str, str, int | None, str]] = [
+        ("", "m", 404, ""),
+        ("mine", "m", 404, ""),
+        ("", "", 404, ""),
+        ("", "m", None, "model_not_found"),
+        ("", "m", 401, "model_not_found"),
+        ("", "m", 400, '{"error": {"code": "model_decommissioned"}}'),
+        ("", "m", 400, '{"error": {"message": "Model Not Exist"}}'),
+        ("", "m", 400, '{"error": {"message": "x is not a valid model ID", "code": 400}}'),
+        ("", "m", 400, '{"error": {"message": "temperature is not supported with this model"}}'),
+    ]
+    return [
+        {
+            "asked_for": asked_for,
+            "built_in": built_in,
+            "status": status,
+            "body": body,
+            "hint": unknown_default_model_hint(
+                "it's", asked_for=asked_for, built_in=built_in, status=status, body=body
+            ),
+        }
+        for asked_for, built_in, status, body in specs
+    ]
+
+
 def build_corpus() -> dict[str, Any]:
     return {
         "parse_error_body_cases": _parse_error_body_cases(),
@@ -1147,6 +1259,8 @@ def build_corpus() -> dict[str, Any]:
         "anthropic_streaming_outcome_cases": _anthropic_streaming_outcome_cases(),
         "replicate_request_cases": _replicate_request_cases(),
         "replicate_outcome_cases": _replicate_outcome_cases(),
+        "temperature_cases": _temperature_cases(),
+        "unknown_default_model_hint_cases": _unknown_default_model_hint_cases(),
     }
 
 

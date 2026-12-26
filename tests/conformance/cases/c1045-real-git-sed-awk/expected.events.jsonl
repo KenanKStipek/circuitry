@@ -1,0 +1,18 @@
+{"v":1,"seq":0,"ts":"2026-12-26T22:30:59.867Z","ev":"run_start","run_id":"9face5a7-0b74-485c-b657-760b67ac1e54","orchestration":"orchestration.yml","label":"c1045-real-git-sed-awk","config":null,"engine":"cof 0.2.2","pid":83738}
+{"v":1,"seq":1,"ts":"2026-12-26T22:30:59.869Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-26T22:30:59.869Z","ev":"start","id":1,"path":"prime.blob"}
+{"v":1,"seq":3,"ts":"2026-12-26T22:30:59.882Z","ev":"end","id":1,"path":"prime.blob","ok":true,"ms":13}
+{"v":1,"seq":4,"ts":"2026-12-26T22:30:59.882Z","ev":"start","id":2,"path":"prime.setting"}
+{"v":1,"seq":5,"ts":"2026-12-26T22:30:59.893Z","ev":"end","id":2,"path":"prime.setting","ok":true,"ms":11}
+{"v":1,"seq":6,"ts":"2026-12-26T22:30:59.894Z","ev":"start","id":3,"path":"prime.unset"}
+{"v":1,"seq":7,"ts":"2026-12-26T22:30:59.905Z","ev":"end","id":3,"path":"prime.unset","ok":false,"ms":11,"error":"<FAKES_DIR>/git failed (exit 1): "}
+{"v":1,"seq":8,"ts":"2026-12-26T22:30:59.905Z","ev":"start","id":4,"path":"prime.changed"}
+{"v":1,"seq":9,"ts":"2026-12-26T22:30:59.919Z","ev":"end","id":4,"path":"prime.changed","ok":true,"ms":13}
+{"v":1,"seq":10,"ts":"2026-12-26T22:30:59.919Z","ev":"start","id":5,"path":"prime.edited"}
+{"v":1,"seq":11,"ts":"2026-12-26T22:30:59.927Z","ev":"end","id":5,"path":"prime.edited","ok":true,"ms":8}
+{"v":1,"seq":12,"ts":"2026-12-26T22:30:59.927Z","ev":"start","id":6,"path":"prime.piped"}
+{"v":1,"seq":13,"ts":"2026-12-26T22:30:59.935Z","ev":"end","id":6,"path":"prime.piped","ok":true,"ms":8}
+{"v":1,"seq":14,"ts":"2026-12-26T22:30:59.935Z","ev":"start","id":7,"path":"prime.counted"}
+{"v":1,"seq":15,"ts":"2026-12-26T22:30:59.943Z","ev":"end","id":7,"path":"prime.counted","ok":true,"ms":8}
+{"v":1,"seq":16,"ts":"2026-12-26T22:30:59.943Z","ev":"end","id":0,"path":"prime","ok":true,"ms":74}
+{"v":1,"seq":17,"ts":"2026-12-26T22:30:59.943Z","ev":"run_end","ok":true}

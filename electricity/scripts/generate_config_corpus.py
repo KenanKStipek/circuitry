@@ -29,6 +29,7 @@ import re
 import sys
 import tempfile
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -106,6 +107,7 @@ def _redact(text: str, root: str) -> str:
 def encode_config(cfg: CircuitryConfig) -> dict[str, Any]:
     return {
         "default_model": cfg.default_model,
+        "default_model_is_built_in": cfg.default_model_is_built_in,
         "default_adapter": cfg.default_adapter,
         "plugins": list(cfg.plugins),
         "enabled_adapters": cfg.enabled_adapters,
@@ -186,6 +188,7 @@ def effective_settings_case(
     orch: dict[str, Any],
     document_name: str | None = None,
     trust_document: bool = True,
+    nobody_chose_a_model: bool = False,
 ) -> dict[str, Any]:
     """One `resolve_effective_settings` case -- *config* is a raw dict
     turned into a `CircuitryConfig` directly (bypassing `resolve_config`:
@@ -195,11 +198,16 @@ def effective_settings_case(
     *trust_document* is False for a document from the library cache.
     *document_name* mirrors `cli/runtime_shim.py:527`'s own
     `orchestration_path.name`, which labels the "Applied host settings"
-    notice."""
-    cfg = CircuitryConfig.from_dict(config)
+    notice. With *nobody_chose_a_model* the config's `default_model` is the
+    global built-in one."""
+    cfg = replace(
+        CircuitryConfig.from_dict(config), default_model_is_built_in=nobody_chose_a_model
+    )
     given: dict[str, Any] = {"config": config, "orch": orch, "document_name": document_name}
     if not trust_document:
         given["trust_document"] = False
+    if nobody_chose_a_model:
+        given["nobody_chose_a_model"] = True
     try:
         settings = resolve_effective_settings(
             cfg=cfg, orch=orch, trust_document=trust_document, document_name=document_name
@@ -218,6 +226,7 @@ def effective_settings_case(
         "expect": {
             "ok": True,
             "model": settings.model,
+            "unchosen_model": settings.unchosen_model,
             "adapter": settings.adapter,
             "plugins": settings.plugins,
             "runtime": settings.runtime,
@@ -225,6 +234,52 @@ def effective_settings_case(
             "warnings": list(settings.warnings),
         },
     }
+
+
+def unchosen_model_cases() -> list[dict[str, Any]]:
+    """The run's own model when nobody chose one, by the adapter it calls."""
+    routing = {"enabled": True, "bands": [{"name": "all", "model": "routed"}]}
+    adapters = {
+        "xai": {"default_model": "from-config"},
+        "fast": {"adapter": " Groq "},
+        "cli": {"adapter": "pi"},
+        "tiers": {"adapter": "cyberdiner", "default_tier": "good"},
+        "empty": {"adapter": "groq", "default_model": ""},
+    }
+    cases = [
+        effective_settings_case(
+            f"unchosen_model_{adapter.replace(' ', '_') or 'no_adapter'}",
+            config={
+                "default_model": "llama3.1:8b",
+                "default_adapter": adapter,
+                "runtime": {"adapters": adapters},
+            },
+            orch={},
+            nobody_chose_a_model=True,
+        )
+        for adapter in (
+            "", "ollama", "groq", " GROQ ", "xai", "fast", "cli", "empty", "claude_code", "vllm",
+            "bogus", "cyberdiner", "host_claude", "tiers",
+        )
+    ]
+    config = {"default_model": "llama3.1:8b", "default_adapter": "groq"}
+    from_document = {"runtime": {"adapters": {"groq": {"default_model": "from-document"}}}}
+    for name, orch in (
+        ("the_document_names_the_model", {"model": "mine"}),
+        ("the_document_names_the_adapter", {"adapter": "mistral"}),
+        ("the_document_sets_the_adapters_default", from_document),
+        (
+            "routed",
+            {"runtime": {"complexity": {"scoring": {"enabled": True}, "routing": routing}}},
+        ),
+    ):
+        cases.append(
+            effective_settings_case(
+                f"unchosen_model_{name}", config=config, orch=orch, nobody_chose_a_model=True
+            )
+        )
+    cases.append(effective_settings_case("a_chosen_llama_is_sent_to_groq", config=config, orch={}))
+    return cases
 
 
 def capabilities_case(name: str, orch: dict[str, Any]) -> dict[str, Any]:
@@ -551,6 +606,8 @@ def build_cases(root: Path) -> list[dict[str, Any]]:
             },
         )
     )
+
+    cases.extend(unchosen_model_cases())
 
     # --- resolve_effective_settings: sources order, warnings, router precedence ---
     cases.append(

@@ -45,6 +45,13 @@ electricity-value = { path = "../../../electricity/crates/electricity-value" }
 # ratatui's own transitive dependency, so this adds no new crate to
 # the build.
 unicode-width = "0.2"
+# theme: the folder of Circuitry's user config (`global_config_path`).
+electricity-config = { path = "../../../electricity/crates/electricity-config" }
+# theme: a theme file's own keys and colours, with the line of each.
+# "parse" alone: `to_toml` writes the two kinds of line a theme file
+# has itself. Builds two more crates, `toml` and `serde_spanned`; the
+# parser underneath was already in the lock file.
+toml = { version = "1.1", default-features = false, features = ["std", "parse"] }
 
 [dev-dependencies]
 insta = "1"

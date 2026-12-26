@@ -3,10 +3,13 @@
 //! ahead of text, and `stop_reason`'s own truncation signal.
 
 use crate::config::{
-    cfg_str_or, cfg_value_or, resolve_required_api_key_env, rstrip_base_url, stream_flag,
+    DefaultModel, cfg_value_or, default_model, resolve_required_api_key_env, rstrip_base_url,
+    stream_flag,
 };
 use crate::curl_text::{classify_curl_outcome, curl_error_code, curl_failure_message};
+use crate::temperature::without_refused_temperature;
 use crate::transport::{TransportFailure, run_curl, run_curl_streaming};
+use crate::with_warnings;
 use async_trait::async_trait;
 use electricity_json::WriteMode;
 use electricity_value::pycompat::{py_int, py_strip, split_json_lines};
@@ -841,7 +844,7 @@ pub struct AnthropicAdapter {
     /// Raw -- see `openai.rs::OpenAiAdapter::base_url`'s own doc
     /// comment.
     pub base_url: Value,
-    pub default_model: String,
+    pub default_model: DefaultModel,
     pub max_tokens: i64,
     /// Whether this instance sends `stream: true`; the instance-level
     /// override for `runtime.adapters.<name>.stream: false`.
@@ -862,11 +865,9 @@ impl Adapter for AnthropicAdapter {
         options: &GenerateOptions,
         call: &CallContext<'_>,
     ) -> Result<GenerateResult, AdapterError> {
-        let model = if model.is_empty() {
-            self.default_model.as_str()
-        } else {
-            model
-        };
+        let asked_for = model;
+        let model = self.default_model.or(asked_for);
+        let (options, option_warnings) = without_refused_temperature(&self.name, model, options);
         let api_key = std::env::var(&self.api_key_env).unwrap_or_default();
         if api_key.is_empty() {
             return Err(AdapterError {
@@ -881,7 +882,7 @@ impl Adapter for AnthropicAdapter {
         }
 
         let url = format!("{}/v1/messages", rstrip_base_url(&self.base_url)?);
-        let payload = build_request_body(model, prompt, self.max_tokens, options, self.streams);
+        let payload = build_request_body(model, prompt, self.max_tokens, &options, self.streams);
         let body =
             // `json.dumps(payload)` raises Python's own `TypeError` for a
             // value it can't serialize, uncaught -- never `RuntimeError`.
@@ -894,7 +895,7 @@ impl Adapter for AnthropicAdapter {
             })?;
 
         let headers = request_headers(&api_key);
-        if self.streams {
+        let (outcome, result) = if self.streams {
             let tokens_sent = Cell::new(None);
             let on_progress = call.on_progress;
             let mut on_line = |line: &str| stream_on_line_progress(line, on_progress, &tokens_sent);
@@ -907,13 +908,18 @@ impl Adapter for AnthropicAdapter {
             )
             .await
             .map_err(transport_failure_error)?;
-            interpret_streaming_outcome(&self.name, &outcome, model, &url, &api_key)
+            let result = interpret_streaming_outcome(&self.name, &outcome, model, &url, &api_key);
+            (outcome, result)
         } else {
             let outcome = run_curl(&url, &headers, Some(&body), call.timeout_seconds)
                 .await
                 .map_err(transport_failure_error)?;
-            interpret_outcome(&outcome, model, &url, &api_key)
-        }
+            let result = interpret_outcome(&outcome, model, &url, &api_key);
+            (outcome, result)
+        };
+        self.default_model
+            .explain(result, &self.name, asked_for, &outcome.stdout)
+            .map(|result| with_warnings(result, option_warnings))
     }
 
     fn streams(&self) -> bool {
@@ -963,7 +969,7 @@ pub fn build_anthropic(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Adap
     Ok(Box::new(AnthropicAdapter {
         name: name.to_string(),
         base_url: cfg_value_or(cfg, "base_url", "https://api.anthropic.com"),
-        default_model: cfg_str_or(cfg, "default_model", "claude-sonnet-5"),
+        default_model: default_model(cfg, "anthropic"),
         max_tokens,
         streams: stream_flag(cfg, name)?,
         api_key_env: resolve_required_api_key_env(cfg, "ANTHROPIC_API_KEY", name)?,
@@ -1492,7 +1498,7 @@ mod tests {
         let adapter = AnthropicAdapter {
             name: "anthropic".to_string(),
             base_url: Value::Str(format!("http://{addr}")),
-            default_model: "claude-sonnet-5".to_string(),
+            default_model: DefaultModel::default(),
             max_tokens: 4096,
             streams: true,
             api_key_env: "ANTHROPIC_API_KEY".to_string(),
@@ -1539,7 +1545,7 @@ mod tests {
         let adapter = AnthropicAdapter {
             name: "anthropic".to_string(),
             base_url: Value::Str(format!("http://{addr}")),
-            default_model: "claude-sonnet-5".to_string(),
+            default_model: DefaultModel::default(),
             max_tokens: 4096,
             streams: true,
             api_key_env: "ANTHROPIC_API_KEY".to_string(),
@@ -1600,7 +1606,7 @@ mod tests {
         let adapter = AnthropicAdapter {
             name: "anthropic".to_string(),
             base_url: Value::Str(format!("http://{addr}")),
-            default_model: "claude-sonnet-5".to_string(),
+            default_model: DefaultModel::default(),
             max_tokens: 4096,
             streams: true,
             api_key_env: "ANTHROPIC_API_KEY".to_string(),
@@ -1638,7 +1644,7 @@ mod tests {
         let adapter = AnthropicAdapter {
             name: "anthropic".to_string(),
             base_url: Value::Str(format!("http://{addr}")),
-            default_model: "claude-sonnet-5".to_string(),
+            default_model: DefaultModel::default(),
             max_tokens: 4096,
             streams: true,
             api_key_env: "ANTHROPIC_API_KEY".to_string(),
@@ -1685,7 +1691,7 @@ mod tests {
         let adapter = AnthropicAdapter {
             name: "anthropic".to_string(),
             base_url: Value::Str(format!("http://{addr}")),
-            default_model: "claude-sonnet-5".to_string(),
+            default_model: DefaultModel::default(),
             max_tokens: 4096,
             streams: true,
             api_key_env: "ANTHROPIC_API_KEY".to_string(),
@@ -1798,7 +1804,7 @@ mod tests {
         let adapter = AnthropicAdapter {
             name: "anthropic".to_string(),
             base_url: Value::Str("http://127.0.0.1:1".to_string()),
-            default_model: "claude-sonnet-5".to_string(),
+            default_model: DefaultModel::default(),
             max_tokens: 4096,
             streams: true,
             api_key_env: "ANTHROPIC_API_KEY".to_string(),

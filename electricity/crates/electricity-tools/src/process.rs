@@ -924,19 +924,23 @@ fn unregister_cleanup_process(pid: u32) {
 /// call only from the signal-handling thread, only for a genuine
 /// *second* SIGINT/SIGTERM, mirroring `core/cancellation.py::
 /// CancellationToken.kill_cleanup_processes_too`.
+///
+/// The caller must end this process next. The registry stays locked: a
+/// thread whose step's process dies here waits for it in
+/// [`unregister_cleanup_process`], so nothing records that step's end,
+/// or goes on after it.
 pub fn kill_every_cleanup_process() {
-    let procs: Vec<CleanupProcess> = cleanup_processes()
+    let registry = cleanup_processes()
         .lock()
-        .expect("cleanup-process registry lock poisoned")
-        .drain(..)
-        .collect();
-    for p in procs {
+        .expect("cleanup-process registry lock poisoned");
+    for p in registry.iter() {
         if p.isolated {
             repeat_group_kill(p.pid);
         } else {
             kill_process_group(p.pid);
         }
     }
+    std::mem::forget(registry);
 }
 
 /// `core/cancellation.py::kill_process_group` -- best-effort `SIGKILL`

@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { keyLineCommands, pressOf, type Command } from "../commands/commands";
+import { keyLineCommands, pressOf, runCommand, type Command } from "../commands/commands";
 import { showKeys } from "../commands/keys";
 import { Button } from "../kit/button";
 import { useStudio } from "../studio";
@@ -19,12 +19,10 @@ export function KeyLine() {
         </span>
       }
     >
-      {(run) => (
-        <Button data-press={pressOf(command)} onClick={() => run()(studio)}>
-          {keys(command)}
-          {command.name}
-        </Button>
-      )}
+      <Button data-press={pressOf(command)} onClick={() => runCommand(command.id, studio)}>
+        {keys(command)}
+        {command.name}
+      </Button>
     </Show>
   );
   return (

@@ -1,0 +1,19 @@
+prime.plan_it.inner.propose_steps:
+  - text: |
+      done: false
+      effects:
+        - {type: prompt, name: refused_first_step, template: "This never runs."}
+        - {type: use, name: parse, path: parser.yml}
+    tokens_sent: 10
+    tokens_received: 20
+  - text: |
+      done: false
+      effects:
+        - {type: prompt, name: first_step, template: "This runs."}
+        - {type: use, name: parse, path: child.yml}
+    tokens_sent: 11
+    tokens_received: 21
+prime.plan_it.generated.iter_0.first_step:
+  - text: "It ran."
+    tokens_sent: 1
+    tokens_received: 2

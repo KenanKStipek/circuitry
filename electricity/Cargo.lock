@@ -408,6 +408,7 @@ dependencies = [
  "async-trait",
  "base64",
  "electricity-bytecode",
+ "electricity-config",
  "electricity-json",
  "electricity-redaction",
  "electricity-tools",
@@ -654,6 +655,7 @@ name = "electricity-yaml"
 version = "0.2.2"
 dependencies = [
  "chrono",
+ "electricity-json",
  "electricity-value",
  "num-bigint 0.5.1",
  "num-traits",

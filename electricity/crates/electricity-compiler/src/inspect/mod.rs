@@ -24,7 +24,7 @@ use electricity_bytecode::{
     runtime_plugins_reason,
 };
 use electricity_value::{Value, pycompat::py_strip};
-use electricity_yaml::{Span, compose_with_positions};
+use electricity_yaml::{Span, compose_json_with_positions, compose_with_positions};
 use outline::Tree;
 use place::{At, problem_place};
 use serde::Serialize;
@@ -168,7 +168,10 @@ pub fn inspect(text: &str, options: &InspectOptions) -> Inspection {
             }],
         };
     }
-    let document = compose_with_positions(text);
+    let document = match options.format {
+        Format::Json => compose_json_with_positions(text),
+        _ => compose_with_positions(text),
+    };
     let root = At::root(&document);
     let mut tree = Tree::read(root.clone());
 
@@ -419,7 +422,7 @@ fn last_name(path: &EffectPath) -> String {
 }
 
 /// The adapter a run is refused for, if *at* names it: by its own name, as
-/// `provider/model`, or by an alias under `runtime.adapters`.
+/// `provider:model`, or by an alias under `runtime.adapters`.
 fn refused_adapter(at: &At<'_>, runtime: Option<&Value>) -> Option<String> {
     let text = at.text()?;
     let name = if at.path == "adapter" {

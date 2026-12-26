@@ -147,6 +147,21 @@ fn tape_status_text(status: RunStatus) -> &'static str {
     }
 }
 
+/// What a header with `room` cells to spare says for
+/// [`DrawCtx::theme_banner`]. A theme's name can be as long as a file's,
+/// so it is cut, and left out where next to nothing of it would show:
+/// the clock after it always stays whole.
+pub(crate) fn theme_banner_text(ctx: &DrawCtx, room: usize) -> String {
+    let cells = room.saturating_sub("  theme:   ".len()).min(24);
+    match ctx.theme_banner {
+        Some(name) if cells >= 4 => {
+            let name = oscilloscope_core::names::truncate_display_width(name, cells);
+            format!("  theme: {name}  ")
+        }
+        _ => String::new(),
+    }
+}
+
 /// The header band (§3.1): ` osi  <where> · <status>` on the left, on
 /// `statusbar.bg`; the screen chip and the clock on the right.
 fn draw_tape_header_band(
@@ -228,22 +243,10 @@ fn draw_tape_header_band(
             Style::default().fg(ctx.theme.text).bg(bg),
         ),
     ];
-    // `t`'s own banner (issue #535), now `T`'s: shown for about 2
-    // seconds after a theme switch, reserved out of `pad` the same
-    // way the old one-line header did so it never overflows the
-    // band together with the clock.
-    let banner_text = ctx
-        .theme_banner
-        .map(|name| format!("theme: {name}  "))
-        .unwrap_or_default();
     let clock_text =
         oscilloscope_core::format::format_clock_time(now, ctx.zone).unwrap_or_default();
     let chip_text = format!("  {chip}  ");
-    let right_width = banner_text.chars().count()
-        + chip_text.chars().count()
-        + 2
-        + clock_text.chars().count()
-        + 1;
+    let clock_width = chip_text.chars().count() + 2 + clock_text.chars().count() + 1;
     // Issue #908: the run's own name (its label: the document's
     // rendered `name:`, or `--label`) stands where the document's
     // file name otherwise does; with no name the file name stays.
@@ -258,6 +261,19 @@ fn draw_tape_header_band(
             .iter()
             .map(|s| s.content.chars().count())
             .sum::<usize>();
+    // `t`'s own banner (issue #535), now `T`'s: shown for about 2
+    // seconds after a theme switch. A file name stays whole beside it,
+    // a long run name keeps a few cells.
+    let kept = where_width.min(if header.label.is_some() {
+        12
+    } else {
+        usize::MAX
+    });
+    let banner_text = theme_banner_text(
+        ctx,
+        (area.width as usize).saturating_sub(fixed_width + kept + 1 + clock_width),
+    );
+    let right_width = oscilloscope_core::names::display_width(&banner_text) + clock_width;
     // A long run name is cut with `⋯` by display cell, only once the
     // generated name below has already been dropped, so the clock on
     // the right is never clipped for it. A file name is never cut.
@@ -936,10 +952,18 @@ mod header_label_tests {
     }
 
     fn header_band_text(header: &oscilloscope_core::render::Header, width: u16) -> String {
+        header_band_text_with_banner(header, width, None)
+    }
+
+    fn header_band_text_with_banner(
+        header: &oscilloscope_core::render::Header,
+        width: u16,
+        theme_banner: Option<&str>,
+    ) -> String {
         let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Terminal);
         let ctx = DrawCtx {
             theme: &theme,
-            theme_banner: None,
+            theme_banner,
             zone: &test_zone(),
             no_animation: true,
         };
@@ -979,6 +1003,37 @@ mod header_label_tests {
             assert!(row.starts_with(expected), "{width}: {row:?}");
             assert!(!row.contains("do-thing.yml"), "{width}: {row:?}");
             assert!(row.ends_with("TAPE    00:00:05"), "{width}: {row:?}");
+        }
+    }
+
+    /// A theme of your own can have a name as long as a file's, of
+    /// characters that take two cells each.
+    #[test]
+    fn a_long_theme_name_never_takes_the_clocks_place() {
+        let long = "墨".repeat(40);
+        for label in [
+            None,
+            Some("ticket 42"),
+            Some("a run with quite a long name of its own"),
+        ] {
+            let header = header_with_label(label);
+            for name in ["catppuccin-mocha", long.as_str()] {
+                for width in FRAME_WIDTHS {
+                    let text = header_band_text_with_banner(&header, width, Some(name));
+                    // After a row with wide characters `TestBackend` says so.
+                    let row = text.split('"').nth(1).unwrap().trim_end();
+                    assert!(row.ends_with("TAPE    00:00:05"), "{width}: {row:?}");
+                    assert!(!row.contains("0stheme"), "{width}: {row:?}");
+                    if width >= 120 {
+                        let shown = if name == long {
+                            "theme: 墨"
+                        } else {
+                            "theme: catppuccin-mocha"
+                        };
+                        assert!(row.contains(shown), "{width}: {row:?}");
+                    }
+                }
+            }
         }
     }
 

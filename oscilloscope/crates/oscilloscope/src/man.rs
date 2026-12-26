@@ -203,8 +203,8 @@ const WATCH_EXAMPLES: &[(&str, &str)] = &[
 const ENVIRONMENT: &[(&str, &str)] = &[
     (
         "OSI_THEME",
-        "The colour theme, when --theme isn't given. terminal (today's \
-         look) otherwise.",
+        "The colour theme, a built-in one or one of your own, when \
+         --theme isn't given. terminal (today's look) otherwise.",
     ),
     (
         "OSI_HISTORY",
@@ -240,6 +240,12 @@ const ENVIRONMENT: &[(&str, &str)] = &[
 ];
 
 const FILES: &[(&str, &str)] = &[
+    (
+        "~/.config/circuitry/themes/<name>.toml",
+        "A colour theme of your own: base names the theme it starts \
+         from, and [colors] has the roles it changes, as #rrggbb. osi \
+         themes lists every theme, and the roles are in osi's README.",
+    ),
     (
         "~/.local/state/circuitry/osi/history/",
         "Per-document run history: one record per finished run, read \

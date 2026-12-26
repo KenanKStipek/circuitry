@@ -146,6 +146,7 @@ def apply_service_profile(
     return replace(
         cfg,
         default_model=profile.default_model or cfg.default_model,
+        default_model_is_built_in=cfg.default_model_is_built_in and not profile.default_model,
         default_adapter=profile.default_adapter or cfg.default_adapter,
         plugins=merged_plugins,
         runtime=merged_runtime,

@@ -1285,7 +1285,7 @@ fn record_op_entry(
             }
             LeafKind::Tool(tool) => {
                 provider = Some(tool.provider.clone());
-                tool_command = static_tool_command(&tool.params);
+                tool_command = static_tool_command(&tool.provider, &tool.params);
                 if tool.provider == "http" {
                     http_call = static_http_call(&tool.params);
                 }
@@ -1454,10 +1454,11 @@ fn default_inputs(child: &Program) -> Vec<(String, UseInput)> {
 }
 
 /// [`PlanEntry::tool_command`]: `command` and `args` read straight
-/// off the compiled `params`, when every one of them is a plain
-/// literal -- `None` the moment any part needs a run's own state
-/// (a `{{...}}` template, a `{from: ...}` reference).
-fn static_tool_command(params: &electricity_bytecode::ParamNode) -> Option<String> {
+/// off the compiled `params`. With an argument that needs a run's own
+/// state (a `{{...}}` template, a `{from: ...}` reference) it is the
+/// command alone, which says enough of a step that waits; `None` when
+/// the command itself needs it.
+fn static_tool_command(provider: &str, params: &electricity_bytecode::ParamNode) -> Option<String> {
     use electricity_bytecode::ParamNode;
     use electricity_value::Value;
     let ParamNode::Map(map) = params else {
@@ -1470,13 +1471,17 @@ fn static_tool_command(params: &electricity_bytecode::ParamNode) -> Option<Strin
     // that case, never rendered mustache syntax.
     let literal_str = |node: &ParamNode| match node {
         ParamNode::Literal(Value::Str(s)) => Some(s.clone()),
+        ParamNode::Literal(number @ (Value::Int(_) | Value::Float(_))) => Some(number.py_str()),
         ParamNode::Template(t) if !t.source.contains("{{") => Some(t.source.clone()),
         _ => None,
     };
-    let command = map
-        .iter()
-        .find(|(k, _)| matches!(k, Value::Str(s) if s == "command"))
-        .and_then(|(_, v)| literal_str(v))?;
+    let command = match crate::command_line::command_tool_program(provider) {
+        Some(program) => program.to_string(),
+        None => map
+            .iter()
+            .find(|(k, _)| matches!(k, Value::Str(s) if s == "command"))
+            .and_then(|(_, v)| literal_str(v))?,
+    };
     let args = map
         .iter()
         .find(|(k, _)| matches!(k, Value::Str(s) if s == "args"))
@@ -1485,11 +1490,7 @@ fn static_tool_command(params: &electricity_bytecode::ParamNode) -> Option<Strin
             _ => None,
         })
         .unwrap_or_default();
-    if args.is_empty() {
-        Some(command)
-    } else {
-        Some(format!("{command} {}", args.join(" ")))
-    }
+    Some(crate::command_line::join(command, args.into_iter()))
 }
 
 /// [`PlanEntry::http_call`]: `url` and `method` read straight off
@@ -4372,6 +4373,23 @@ effects:
             format_http_call(Some("post"), "http://host/items"),
             Some("POST host/items".to_string())
         );
+    }
+
+    #[test]
+    fn a_command_tool_shows_its_command_before_it_runs() {
+        let doc = "effects:\n  - {name: log, type: tool, provider: git, params: {args: [log, -n, 5]}}\n  - {name: one, type: tool, provider: git, params: {args: [show, '{{input.commit}}']}}\n  - {name: some, type: tool, provider: git, params: {args: {from: input.args}}}\n  - {name: each, type: tool, provider: shell, params: {command: ls, args: ['{{input.folder}}']}}\n  - {name: status, type: tool, provider: git}\n  - {name: list, type: tool, provider: shell, params: {command: ls, args: [-la]}}\n  - {name: sign, type: tool, provider: gpg, params: {mode: sign, input: hi}}\n";
+        let plan = plan_of_documents(&[("d.yml", doc)]);
+        let command = |path: &str| {
+            let found = plan.match_path(path).expect("a planned step");
+            found.entries[0].tool_command.clone()
+        };
+        assert_eq!(command("prime.log").as_deref(), Some("git log -n 5"));
+        assert_eq!(command("prime.list").as_deref(), Some("ls -la"));
+        assert_eq!(command("prime.sign"), None);
+        // An argument that only the run knows leaves the program alone.
+        assert_eq!(command("prime.one").as_deref(), Some("git"));
+        assert_eq!(command("prime.some").as_deref(), Some("git"));
+        assert_eq!(command("prime.each").as_deref(), Some("ls"));
     }
 
     /// [`PlanEntry::http_call`]: a templated plan `url` is never set

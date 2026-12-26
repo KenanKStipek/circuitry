@@ -159,6 +159,11 @@ fn run_resolve_config_case(case: &Dict, root: &Path) {
                 "case {name}: default_model"
             );
             assert_eq!(
+                Some(cfg.default_model_is_built_in),
+                get(expected_config, "default_model_is_built_in").and_then(Value::as_bool),
+                "case {name}: default_model_is_built_in"
+            );
+            assert_eq!(
                 cfg.default_adapter,
                 get(expected_config, "default_adapter")
                     .and_then(Value::as_str)
@@ -236,6 +241,7 @@ fn config_from_corpus(value: &Value) -> CircuitryConfig {
             .unwrap_or("dev")
             .to_string(),
         runtime: get(dict, "runtime").cloned(),
+        default_model_is_built_in: false,
         trust_orchestration_runtime: get(dict, "trust_orchestration_runtime")
             .and_then(Value::as_bool)
             .unwrap_or(false),
@@ -249,7 +255,10 @@ fn run_effective_settings_case(case: &Dict) {
         .expect("effective_settings case needs input");
     let expect = get(case, "expect").and_then(Value::as_dict).unwrap();
 
-    let config = config_from_corpus(get(input, "config").unwrap());
+    let config = CircuitryConfig {
+        default_model_is_built_in: get(input, "nobody_chose_a_model").is_some(),
+        ..config_from_corpus(get(input, "config").unwrap())
+    };
     let orch = get(input, "orch").unwrap().clone();
     let document_name = get(input, "document_name").and_then(Value::as_str);
 
@@ -272,6 +281,11 @@ fn run_effective_settings_case(case: &Dict) {
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 "case {name}: model"
+            );
+            assert_eq!(
+                settings.unchosen_model.as_deref(),
+                get(expect, "unchosen_model").and_then(Value::as_str),
+                "case {name}: unchosen_model"
             );
             assert_eq!(
                 settings.adapter,
@@ -444,6 +458,30 @@ fn every_case_in_the_corpus_matches_electricity_configs_own_port() {
         ]),
         "every case kind this test knows how to run should appear at least once"
     );
+}
+
+/// What a tool that starts a command needs a yes for, as Circuitry's own
+/// table says it (the corpus asks that table for every plugin).
+#[test]
+fn every_command_tool_needs_the_capability_circuitry_gives_it() {
+    let corpus = load_corpus();
+    let commands = electricity_bytecode::command_tools::COMMAND_TOOLS.iter();
+    let names = commands.map(|(name, _)| *name);
+    for name in names.chain(["gpg", "diff_patch", "pdf_render"]) {
+        let case = format!("tool_{name}");
+        let case = corpus
+            .iter()
+            .map(case_dict)
+            .find(|dict| s(dict, "name") == case)
+            .unwrap_or_else(|| panic!("the corpus has no case for {name}"));
+        assert_eq!(s(case, "kind"), "capabilities");
+        assert_ne!(
+            get(case, "expect"),
+            Some(&Value::List(vec![])),
+            "{name} needs nothing"
+        );
+        run_capabilities_case(case);
+    }
 }
 
 #[test]

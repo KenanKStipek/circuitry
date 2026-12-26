@@ -5,6 +5,7 @@
 //! callback (`electricity_tools::ToolCall::on_live`) instead of an
 //! adapter's streaming progress.
 
+use electricity_bytecode::command_tools::is_command_tool;
 use electricity_tools::process::LiveTail;
 use electricity_value::{Dict, Value};
 
@@ -17,16 +18,13 @@ fn now_iso_string() -> String {
     chrono::Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false)
 }
 
-/// The five providers `meta.live` is published for (#741) -- every
-/// process-backed provider that runs through
-/// `electricity_tools::process::run_tracked`, except the agent CLIs
-/// (which get the agent tool's own #636 live summary instead) and
-/// `http` (which has no running subprocess output to publish at all).
-/// *provider* must already be normalized (`py_strip`'d and
-/// lowercased) the way [`super::resolve_plugin`]'s own caller already
-/// normalizes it before this check.
+/// The providers `meta.live` is published for (#741): `shell`, `ffmpeg` and
+/// every command tool, as `core/tool.py` does. `gpg`, `diff_patch` and
+/// `pdf_render` run a process too and publish nothing on either engine; the
+/// agent CLIs get the agent tool's own #636 live summary instead.
+/// *provider* must already be normalized (`py_strip`'d and lowercased).
 pub(crate) fn publishes_live(provider: &str) -> bool {
-    matches!(provider, "shell" | "awk" | "imagemagick" | "ffmpeg" | "gh")
+    matches!(provider, "shell" | "ffmpeg") || is_command_tool(provider)
 }
 
 /// One dispatch attempt's own `meta.live`, fixed at `started_at` and
@@ -77,11 +75,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn publishes_live_matches_exactly_the_five_process_backed_providers() {
-        for provider in ["shell", "awk", "imagemagick", "ffmpeg", "gh"] {
+    fn shell_ffmpeg_and_every_command_tool_publish_live() {
+        let commands = electricity_bytecode::command_tools::COMMAND_TOOLS;
+        let names = commands.iter().map(|(name, _)| *name);
+        for provider in names.chain(["shell", "ffmpeg"]) {
             assert!(publishes_live(provider), "{provider} should publish live");
         }
-        for provider in ["json", "http", "cel", "agent", "service", "systemone"] {
+        for provider in [
+            "json",
+            "http",
+            "cel",
+            "agent",
+            "service",
+            "systemone",
+            "gpg",
+            "diff_patch",
+            "pdf_render",
+        ] {
             assert!(
                 !publishes_live(provider),
                 "{provider} should not publish live"

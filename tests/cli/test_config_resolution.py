@@ -288,3 +288,37 @@ def test_resolve_config_malformed_circuitry_config_is_a_hard_error(
     with patch("circuitry.cli.config.GLOBAL_CONFIG_PATH", fake_global):
         with pytest.raises(ConfigError, match=re.escape(str(broken))):
             resolve_config(cwd=tmp_path)
+
+
+# default_model_is_built_in: whether somebody chose the model
+
+
+@pytest.mark.parametrize("layer", ["nobody", "global", "project", "--config", "CIRCUITRY_CONFIG", "CIRCUITRY_MODEL"])
+@pytest.mark.parametrize("model", [SANE_DEFAULTS["default_model"], "mine", None])
+def test_only_the_sane_defaults_model_counts_as_nobodys(
+    layer: str, model: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when a layer names the very model that is the default."""
+    chosen = tmp_path / "chosen.json"
+    chosen.write_text(json.dumps({"default_model": model}), encoding="utf-8")
+    without = tmp_path / "without.json"
+    without.write_text(json.dumps({"default_adapter": "groq"}), encoding="utf-8")
+    cwd = tmp_path / "project"
+    cwd.mkdir()
+    for variable in ("CIRCUITRY_CONFIG", "CIRCUITRY_MODEL"):
+        monkeypatch.delenv(variable, raising=False)
+    if layer == "project":
+        monkeypatch.setenv("CIRCUITRY_TRUST_PROJECT_CONFIG", "1")
+        chosen.rename(cwd / "circuitry.config.json")
+    elif layer == "CIRCUITRY_CONFIG":
+        monkeypatch.setenv(layer, str(chosen))
+    elif layer == "CIRCUITRY_MODEL":
+        monkeypatch.setenv(layer, model or "")
+
+    global_config = chosen if layer == "global" else without
+    with patch("circuitry.cli.config.GLOBAL_CONFIG_PATH", global_config):
+        config = resolve_config(explicit_path=chosen if layer == "--config" else None, cwd=cwd)
+
+    nobody = layer == "nobody" or (layer == "CIRCUITRY_MODEL" and model is None)
+    assert config.default_model_is_built_in is nobody
+    assert config.default_model == (SANE_DEFAULTS["default_model"] if nobody else model)

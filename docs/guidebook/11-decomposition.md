@@ -2,7 +2,7 @@
 
 Everything above, composed. "Move the parser, the command line and the docs to the new config format" is too much for one prompt — a single model call asked to change three parts of a codebase at once does all of them badly — and when that prompt scores over the decomposition threshold, the runtime *knows* it. What it does next uses every part of the language so far: the prompt goes to a **planner that is itself an orchestration** (chapter 8's reflector, purpose-built); the planner emits a fan-out-and-merge document (chapter 2's tree and chain); the document is validated and run as an isolated child (chapter 9's `use`); the merged result is written back at the original prompt's own state path (chapter 3's determinism), so the effect after it reads `{{prime.<name>.value}}` and never knows the fix was ever in pieces.
 
-This is the third of the three complexity switches, and it needs the first: decomposition consumes scores, so `scoring.enabled` must be on.
+This is the third of the four complexity switches, and it needs the first: decomposition consumes scores, so `scoring.enabled` must be on.
 
 ## Turning it on
 

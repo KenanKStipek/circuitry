@@ -3,7 +3,7 @@
 //! with `WRITE_INSPECT_SNAPSHOTS=1 cargo test -p electricity-compiler --test
 //! inspect` after a deliberate change, then review the diff.
 
-use electricity_compiler::inspect::{Format, Severity, Step, UnsupportedKind};
+use electricity_compiler::inspect::{Code, Format, Severity, Step, UnsupportedKind};
 use electricity_compiler::{CheckOptions, InspectOptions, Inspection, check_report, inspect};
 use electricity_yaml::Span;
 use std::fmt::Write as _;
@@ -507,6 +507,71 @@ fn json_and_toon_texts() {
     assert_eq!(found.unsupported[0].kind, UnsupportedKind::Format);
 }
 
+/// `json.dumps` writes an emoji as two escapes that YAML refuses.
+#[test]
+fn a_json_text_with_escaped_emoji_has_all_its_steps() {
+    let text = r#"{"name": "\ud83d\ude00", "interface": {"inputs": {"x": {"default": 1e5}}}, "effects": [
+  {"type": "yield", "name": "a", "template": "\\ud83d \ud83d\ude00 {{input.x}}"},
+  {"type": "tool", "name": "b", "provider": "web_fetch", "params": {"url": "{{prime.a.value}}"}}]}"#;
+    let options = InspectOptions {
+        format: Format::Json,
+        ..InspectOptions::default()
+    };
+    let found = inspect(text, &options);
+    let at = |span: &Span| &text[span.start.offset..span.end.offset];
+    assert_eq!(found.problems, []);
+    assert_eq!(found.outline.read_to, None);
+    let name = found.outline.name.unwrap();
+    assert_eq!(
+        (name.text.as_str(), at(&name.span)),
+        ("😀", r#""\ud83d\ude00""#)
+    );
+    let [first, second] = &found.outline.steps[..] else {
+        panic!("{:?}", found.outline.steps);
+    };
+    assert_eq!(at(&first.reads[0].span), "input.x");
+    assert_eq!(at(&second.reads[0].span), "prime.a.value");
+    assert_eq!(second.reads[0].step.as_deref(), Some("effects[0]"));
+    assert_eq!(found.inputs[0].default, 1e5);
+    let refused = &found.unsupported[0];
+    assert_eq!(refused.document_path, "effects[1].provider");
+    assert_eq!(at(&refused.span.unwrap()), "\"web_fetch\"");
+}
+
+#[test]
+fn only_a_text_that_is_no_yaml_has_a_syntax_error() {
+    let levels = (0..2000).map(|level| format!("{}a:\n", " ".repeat(level)));
+    let deep: String = levels.collect();
+    for (text, code) in [
+        ("a: [1", Code::YamlSyntax),
+        ("a: b: c", Code::YamlSyntax),
+        ("a: !nobody x", Code::Other),
+        ("a: 1\na: 2", Code::Other),
+        ("--- {a: 1}\n--- {b: 2}\n", Code::Other),
+        (&deep, Code::Other),
+    ] {
+        let problems = inspect(text, &InspectOptions::default()).problems;
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].code, code, "{}", problems[0].message);
+    }
+}
+
+#[test]
+fn a_limit_is_the_number_a_run_reads() {
+    let text = "\
+effects:
+  - {type: loop, name: a, max_iterations: 1_000, timeout_ms: 0x10, body: []}
+  - {type: loop, name: b, max_iterations: '5', timeout_ms: 1.5, body: []}
+";
+    let found = inspect(text, &InspectOptions::default());
+    let limits = |step: usize| -> Vec<i64> {
+        let limits = found.outline.steps[step].limits.iter();
+        limits.map(|limit| limit.value).collect()
+    };
+    assert_eq!(limits(0), [1000, 16]);
+    assert!(limits(1).is_empty());
+}
+
 /// A few lines of aliases that stand for billions of steps.
 #[test]
 fn a_text_that_grows_without_end_is_given_up_on() {
@@ -572,8 +637,9 @@ fn a_thousand_lines_are_quick() {
         "{} lines: {first:?}, then {quickest:?}",
         text.lines().count()
     );
-    // Ten times what each build takes: 10 ms are promised for an optimized
-    // one.
+    // 10 ms are promised for an optimized build. Five times that, and ten
+    // times what a debug build takes, leave room for a busy machine; the
+    // workflow runs this test in both.
     assert_eq!(inspect(&text, &options).problems, []);
     let limit = if cfg!(debug_assertions) { 300 } else { 50 };
     assert!(quickest.as_millis() < limit, "{quickest:?}");

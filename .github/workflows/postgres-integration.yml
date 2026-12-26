@@ -13,6 +13,12 @@ on:
       - "tests/integration/test_postgres_persistence_integration.py"
       - ".github/workflows/postgres-integration.yml"
 
+# A push to a pull request ends the runs of the commit it replaces. On main
+# every commit keeps its own run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   postgres-integration:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}

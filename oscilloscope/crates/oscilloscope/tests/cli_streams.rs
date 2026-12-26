@@ -395,3 +395,96 @@ fn man_watch_roff_prints_the_real_page_piped() {
     assert!(stdout.contains(".TH OSI-WATCH 1"), "{stdout}");
     assert!(stdout.contains("osi-watch \\- "), "{stdout}");
 }
+
+/// `osi` with these theme files, `(name, text)`, in its config folder.
+fn run_with_themes(files: &[(&str, &str)], args: &[&str]) -> (std::process::Output, String) {
+    let home = tempfile::tempdir().expect("temp home");
+    let themes = home.path().join(".config/circuitry/themes");
+    std::fs::create_dir_all(&themes).expect("themes dir");
+    for (name, text) in files {
+        std::fs::write(themes.join(name), text).expect("write theme");
+    }
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_osi"));
+    cmd.args(args)
+        .env("HOME", home.path())
+        .env("OSI_PROCESS_SCAN", "0")
+        .env_remove("OSI_THEME");
+    isolate_history(&mut cmd, home.path());
+    let out = cmd.stdin(Stdio::null()).output().expect("spawn osi");
+    let themes = themes.to_str().expect("a UTF-8 temp path").to_string();
+    (out, themes)
+}
+
+const PAPER: (&str, &str) = ("paper.toml", "base = \"solarized-light\"\n");
+const BAD: (&str, &str) = (
+    "bad.toml",
+    "base = \"nord\"\n[colors]\naccnt = \"#ffffff\"\n",
+);
+
+#[test]
+fn themes_lists_every_theme_with_where_it_is_from() {
+    let (out, themes) = run_with_themes(&[PAPER, BAD], &["themes"]);
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 12, "{stdout}");
+    assert_eq!(lines[0], "terminal          -      built in");
+    assert_eq!(lines[1], "dracula           dark   built in");
+    assert_eq!(
+        lines[11],
+        format!("paper             light  {themes}/paper.toml")
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr,
+        format!("osi: {themes}/bad.toml:3: there is no role \"accnt\"\n")
+    );
+}
+
+#[test]
+fn themes_json_has_the_same_list_and_the_problems() {
+    let (out, themes) = run_with_themes(&[PAPER, BAD], &["themes", "--json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let listing: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let listed = listing["themes"].as_array().expect("themes");
+    assert_eq!(listed.len(), 12);
+    assert_eq!(
+        listed[0],
+        serde_json::json!({"name": "terminal", "dark": null, "origin": "built_in"})
+    );
+    assert_eq!(
+        listed[11],
+        serde_json::json!({
+            "name": "paper",
+            "dark": false,
+            "origin": {"file": format!("{themes}/paper.toml")},
+        })
+    );
+    assert_eq!(
+        listing["problems"],
+        serde_json::json!([{
+            "path": format!("{themes}/bad.toml"),
+            "line": 3,
+            "message": "there is no role \"accnt\"",
+        }])
+    );
+}
+
+/// A theme of one's own is taken by name, an unknown name lists it, and
+/// one whose file is bad is reported while osi goes on.
+#[test]
+fn theme_takes_an_own_theme_by_name() {
+    let themed = |name| run_with_themes(&[PAPER, BAD], &["--log", "--theme", name]).0;
+    assert_eq!(themed("paper").status.code(), Some(0));
+
+    let unknown = themed("bogus");
+    assert_eq!(unknown.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&unknown.stderr);
+    assert!(stderr.contains("unknown theme \"bogus\""), "{stderr}");
+    assert!(stderr.trim_end().ends_with("one-dark, paper"), "{stderr}");
+
+    let bad = themed("bad");
+    assert_eq!(bad.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(stderr.contains("bad.toml:3: "), "{stderr}");
+}

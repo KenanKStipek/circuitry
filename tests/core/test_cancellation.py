@@ -38,7 +38,6 @@ from circuitry.core.cancellation import (
     acquire_promptly,
     as_completed_promptly,
     deferred_signal_region,
-    get_token,
     kill_process_group,
     kill_tracked_process,
     poll_promptly,
@@ -46,26 +45,6 @@ from circuitry.core.cancellation import (
     submit_with_context,
     wait_for_cancelled_branches,
 )
-
-
-@pytest.fixture(autouse=True)
-def _restore_process_signal_state():
-    """Same fixture as `tests.cli.test_interrupts`: this file's own
-    `sigterm_as_interrupt`/real-SIGINT test mutates process-wide signal
-    handlers and the module-level `CancellationToken` singleton --
-    undo both after every test here,
-    regardless of what the test itself left behind, so this file can
-    never leak state into a test that runs after it (e.g. a later `cof
-    run` subprocess test finding SIGHUP still `SIG_IGN`).
-    """
-    sigs = [signal.SIGINT, signal.SIGTERM]
-    if hasattr(signal, "SIGHUP"):
-        sigs.append(signal.SIGHUP)
-    previous = {sig: signal.getsignal(sig) for sig in sigs}
-    yield
-    for sig, handler in previous.items():
-        signal.signal(sig, handler)
-    get_token().reset()
 
 
 class _FakeTrackedProc:
@@ -363,6 +342,32 @@ def test_kill_cleanup_processes_too_kills_a_spared_process(
             assert killed == []
             token.kill_cleanup_processes_too()
             assert killed == [proc]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
+def test_a_step_that_a_second_signal_kills_gets_no_further() -> None:
+    """The handler kills the step's process and then ends this one. Between
+    the two, another thread's step must not go on from its dead process: it
+    would record an end, and what comes after it."""
+    token = CancellationToken()
+    started, went_on = threading.Event(), threading.Event()
+
+    def step() -> None:
+        with token.cleanup():
+            proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+            with token.track(proc):
+                started.set()
+                proc.wait()
+        went_on.set()
+
+    thread = threading.Thread(target=step)
+    thread.start()
+    assert started.wait(10)
+    token.kill_cleanup_processes_too(then_exit=True)
+    assert not went_on.wait(0.5)
+    token._lock.release()  # in place of `os._exit`, for this process goes on
+    thread.join(10)
+    assert went_on.is_set()
 
 
 def test_cleanup_exit_raises_the_parked_signal_only_once_the_outermost_scope_exits(
