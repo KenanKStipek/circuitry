@@ -1554,6 +1554,23 @@ def test_a_profile_that_came_with_a_document_does_not_say_where_to_save(
     assert "Profile 'only-there' not found." in _run(doc, profile_name="only-there").error
 
 
+@pytest.mark.parametrize("readable", [True, False])
+def test_a_library_behind_a_link_finds_its_own_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, readable: bool
+) -> None:
+    """Which the user need not be able to read (#1010)."""
+    shelf = tmp_path / "shelf"
+    _write(shelf / "shared" / "x.yml", {"type": "yield", "name": "y", "template": {"file": "../voice.md"}})
+    _write(shelf / "a" / "doc.yml", {"type": "use", "name": "u", "path": "../shared/x.yml"})
+    (shelf / "voice.md").write_text("a voice", encoding="utf-8")
+    (tmp_path / "link").symlink_to(shelf)
+    if not readable:
+        forbid_reading(tmp_path / "link", monkeypatch)
+    mine = _write(tmp_path / "mine" / "doc.yml", {"type": "use", "name": "u", "ref": "mine:a/doc"})
+    result = _run(mine, config=_shelf(tmp_path / "link"))
+    assert result.ok, result.error
+
+
 @pytest.fixture
 def two_profiles(cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A library document with the prompts `a` and `b`, and two profiles called

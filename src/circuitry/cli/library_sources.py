@@ -521,7 +521,7 @@ class LibraryRegistry:
         from .document_consent import is_bundled
 
         folders = [getattr(source, "root", None) for source in self.sources]
-        roots = [Path(folder).resolve() for folder in folders if folder is not None]
+        roots = [document_path(Path(folder)) for folder in folders if folder is not None]
         try:
             file = real_path(in_its_folder(path), only_in=roots)
         except NotFollowed:
@@ -601,7 +601,7 @@ class LibraryRegistry:
 
         for cache_dir in candidate_dirs:
             try:
-                cache_stat = cache_dir.resolve().stat()
+                cache_stat = cache_dir.stat()
             except OSError:
                 continue
             if any(
@@ -640,7 +640,7 @@ class LibraryRegistry:
             if entries_dir is None:
                 continue
             try:
-                entries_resolved = Path(entries_dir).resolve()
+                entries_resolved = document_path(Path(entries_dir))
             except OSError:
                 continue
             if resolved == entries_resolved or entries_resolved in resolved.parents:
@@ -761,11 +761,8 @@ def library_root(path: Path, *, runtime: dict[str, Any] | None) -> Path:
     if registry.is_cache_path(document):
         return registry.cached_tree_root(document) or document.parent
     roots = [getattr(source, "root", None) for source in registry.sources]
-    around = [
-        root.resolve()
-        for root in roots
-        if root is not None and path_is_inside(document, root.resolve())
-    ]
+    folders = [document_path(root) for root in roots if root is not None]
+    around = [folder for folder in folders if path_is_inside(document, folder)]
     if not around:
         return document.parent
     innermost = max(around, key=lambda root: len(root.parts))

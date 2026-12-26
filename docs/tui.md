@@ -665,7 +665,7 @@ set `out:` keeps it across a save.
 
 | Key | Action |
 | --- | --- |
-| `Ctrl-S` | Save to `<orchestration_dir>/profiles/<name>.yml`, or for a library's document to `./profiles/<name>.yml`, the one that a run takes (nothing is saved into a library) |
+| `Ctrl-S` | Save to `<orchestration_dir>/profiles/<name>.yml`, or for a document in the library cache to `./profiles/<name>.yml`, the one that a run takes (nothing is saved into the cache) |
 | `Ctrl-D` | Duplicate under a fresh name (`fast` → `fast-copy`) |
 | `Ctrl-O` | Drop every orphan override |
 | `Ctrl-R` | Save if needed, then open Run pre-loaded with this profile |

@@ -2861,6 +2861,25 @@ def test_a_document_behind_a_link_that_cannot_be_read_stays_whose_it_is(
     assert (case_dir / "from-the-profile.json").is_file()
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="links have no permissions here")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_library_cache_is_one_behind_a_link_that_cannot_be_read(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    home_dir, case_dir, disk = tmp_path / "home", tmp_path / "case", tmp_path / "disk"
+    tree = "circuitry/library/hub/abc"
+    (disk / tree).mkdir(parents=True)
+    home_dir.mkdir()
+    _write_case(case_dir, "effects: []")
+    (disk / tree / "doc.yml").write_text(f"effects: [{SHELL_STEP}]", encoding="utf-8")
+    (home_dir / ".cache").symlink_to(disk)
+    for mode in (0o755, 0):
+        os.lchmod(home_dir / ".cache", mode)
+        for document in (home_dir / ".cache" / tree / "doc.yml", disk / tree / "doc.yml"):
+            result = _run(engine, electricity_binary, case_dir, home_dir, [str(document), "--config", "config.json"])
+            assert "needs capabilities nobody has consented to: shell." in result.stdout, (mode, document)
+
+
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_library_document_cannot_tell_which_folders_there_are(
     tmp_path: Path, electricity_binary: Path, engine: str

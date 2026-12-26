@@ -241,7 +241,7 @@ def _bundled(file: Path) -> str:
     from ..core.prompt_compose import relative_label
     from .registry import _curation_dir
 
-    return f"bundled {relative_label(_curation_dir().resolve(), file)}"
+    return f"bundled {relative_label(document_path(_curation_dir()), file)}"
 
 
 def is_bundled(path: Path) -> bool:
@@ -250,7 +250,7 @@ def is_bundled(path: Path) -> bool:
     document uses it."""
     from .registry import _curation_dir
 
-    return path_is_inside(path, _curation_dir().resolve())
+    return path_is_inside(path, document_path(_curation_dir()))
 
 
 def _profiles_of(path: Path, *, file_cache: dict[Path, bytes] | None) -> list[str]:

@@ -668,7 +668,7 @@ pub fn cached_tree_root(
         let index = std::fs::read_to_string(dir.join("index.json")).ok()?;
         let index = electricity_json::loads(&index).ok()?;
         let commit = get(index.as_dict()?, "sha")?.as_str()?.to_string();
-        dir.join(commit).canonicalize().ok()
+        crate::located(&dir.join(commit)).ok()
     };
     github_sources(runtime, home)
         .into_iter()
