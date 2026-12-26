@@ -97,7 +97,8 @@ slack = ["slack-sdk>=3.21"]
 discord = ["discord.py>=2.3"]
 github = ["PyGithub>=2.1"]
 jira = ["atlassian-python-api>=3.41"]
-notion = ["notion-client>=2.0"]
+# CI runs its tests with 2.0-2.5, 2.6+ and 3 (see quality.yml).
+notion = ["notion-client>=2.0,<4"]
 linear = ["requests>=2.28"]
 
 # Cloud SaaS.
@@ -192,7 +193,7 @@ tools-all = [
     "discord.py>=2.3",
     "PyGithub>=2.1",
     "atlassian-python-api>=3.41",
-    "notion-client>=2.0",
+    "notion-client>=2.0,<4",
     "google-api-python-client>=2.100",
     "google-auth>=2.20",
     "boto3>=1.28",
