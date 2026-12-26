@@ -16,7 +16,7 @@ Prompt ::= { type: 'prompt', name: NAME,
              assets?: Asset*, retries?: Retry,
              timeout_ms?: INT | {from: PATH, default?: INT}, deterministic?: BOOL,
              group?: STRING,                             — names a runtime.concurrency_groups key; leaf only
-             split?: Split,                              — cuts up input over a token budget (chapter 11)
+             split?: Split,                              — for long input, see chapter 11
              on_error?: 'fail'|'skip'|'continue',
              label?: TEMPLATE, description?: STRING }
 ```

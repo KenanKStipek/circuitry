@@ -11,11 +11,11 @@ Orchestrations as organs. The curation library is the organ bank. And — the re
 ```
 Use ::= { type: 'use', name: NAME,
           ref: LIBRARY_REF ⊕ path: FILE_PATH ⊕ inline: TEMPLATE,
-          validate?: BOOL,                               — default true; checks the child as cof check does
+          validate?: BOOL,                               — default true: check the child
           inputs?: { NAME: value | TEMPLATE | {from: PATH} … },   — become the child's input.*
           outputs?: { NAME: OutputDecl … },              — omitted ⇒ full child namespace exposed
-          allow_tools?: PLUGIN_NAME*,                    — more tools a generated inline child may use
-          retries?: Retry, expect?: Expect,              — a retry runs the whole child again (chapter 5)
+          allow_tools?: PLUGIN_NAME*,                    — for a generated inline child
+          retries?: Retry, expect?: Expect,              — see chapter 5
           resume?: 'continue' | 'restart',               — default continue (chapter 13)
           on_error?: 'fail'|'skip'|'continue',
           label?: TEMPLATE, description?: STRING }

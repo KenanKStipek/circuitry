@@ -15,7 +15,7 @@ Reflector ::= { type: 'reflector', name: NAME, effects: Effect+,   — the plann
                 max_effects?: INT≥1,                     — effects per plan; default 8
                 stop_on_done?: BOOL,                     — default true
                 generated_key?: STRING,                  — default generated
-                allow_tools?: PLUGIN_NAME*,              — tools the plan may use beyond the document's own
+                allow_tools?: PLUGIN_NAME*,              — more tools for the plan
                 prime_template?: STRING, flow?: Flow,
                 label?: TEMPLATE, description?: STRING }
 ```

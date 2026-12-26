@@ -11,7 +11,7 @@ Tool ::= { type: 'tool', name: NAME, provider: PLUGIN_NAME,
            params_json?: TEMPLATE,                       — rendered, parsed as JSON, deep-merged over params
            group?: STRING,                               — names a runtime.concurrency_groups key; leaf only
            timeout_ms?: INT | {from: PATH, default?: INT},
-           retries?: Retry, expect?: Expect,             — run it again, check its result (chapter 5)
+           retries?: Retry, expect?: Expect,             — see chapter 5
            on_error?: 'fail'|'skip'|'continue',
            label?: TEMPLATE, description?: STRING }
 ```

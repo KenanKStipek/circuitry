@@ -35,19 +35,18 @@ Orchestration ::= { effects: Effect+,                  — required, executed in
                     interface?: Interface,
                     flow?: Flow,                        — root topology, default chain
                     prompts?: { NAME: TemplateOrFile … }, — named text for {{> name}}
-                    name?: TEMPLATE,                     — what it is called, the run's label; reads input. only
+                    name?: TEMPLATE,                     — the run's label; input. only
                     description?: STRING,                — changes nothing about a run
                     version?: STRING,                   — author's own; runtime ignores
                     adapter?: STRING, model?: STRING,    — legal, discouraged: capability
                                                           belongs to config/router
-                    runtime?: MAP,                       — run settings, see Static semantics 6
+                    runtime?: MAP,                       — run settings, see rule 6 below
                     plugins?: STRING* }                  — runtime plugins to load
 
 TemplateOrFile ::= TEMPLATE
-               | { file: FILE_PATH }                     — a template file, read when the document loads
+               | { file: FILE_PATH }                     — read when the document loads
 PromptText    ::= TemplateOrFile
-               | { file: REF, within: FILE_PATH | REF }  — read at dispatch, sent as it is; within: a folder,
-                                                          an absolute path or {from: input.<name>}
+               | { file: REF, within: FILE_PATH | REF }  — read at dispatch, sent as is
 
 Flow          ::= 'chain' | 'tree'
 OnError       ::= 'fail' | 'skip' | 'continue'          — effects
@@ -57,13 +56,13 @@ Interface     ::= { inputs?:  { NAME: InputDecl … },
                     outputs?: { NAME: OutputDecl … } }
 InputDecl     ::= { type?: 'string'|'number'|'integer'|'boolean'|'array'|'object',
                     required?: BOOL,                     — default false
-                    default?: JSON,                      — used when the caller omits the input
+                    default?: JSON,                      — used when the caller omits it
                     description?: STRING }
 OutputDecl    ::= { path: STATE_PATH, type?: STRING, description?: STRING }
                 | STATE_PATH                            — shorthand for {path: …}
 ```
 
-`runtime` and `plugins` are not in the schema, which allows other keys at the top level: the run reads them itself.
+`runtime` and `plugins` are not in the schema, which allows other keys at the top level: the run reads them itself. A `within` is an absolute path or `{from: input.<name>}`.
 
 ## Effect — discriminated by `type`, nine productions
 
@@ -141,7 +140,7 @@ Loop ::= { type: 'loop', body: Effect+,
                                                            fails at start unless each.truncate
            min_iterations?: INT,                        — while loops only
            on_error?: OnErrorLoop, labels?: MAP,
-           label?: TEMPLATE, description?: STRING }      — label: rendered for every pass, names the pass
+           label?: TEMPLATE, description?: STRING }      — label: names each pass
 ```
 
 Read grammar (post-loop unless noted): `prime.<step>.value` (this pass, body/while only) ·
@@ -175,12 +174,12 @@ Expect ::= CEL                                           — shorthand for {mode
 Use ::= { type: 'use', name: NAME,
           ref: LIBRARY_REF ⊕ path: FILE_PATH ⊕ inline: TEMPLATE   — inline renders to YAML at runtime
           ⊕ orchestration: STRING,                       — deprecated: write ref or path
-          validate?: BOOL,                               — default true; checks the child as cof check does
+          validate?: BOOL,                               — default true: check the child
           inputs?: { NAME: value|TEMPLATE|REF … },       — become the child's input.*; TEMPLATE arrives as text
           outputs?: { NAME: OutputDecl … },              — omitted ⇒ full child namespace exposed
           retries?: Retry,                               — a retry re-runs the whole child from scratch
           expect?: Expect,                                — over this effect's own mapped value/meta, plus state
-          allow_tools?: PLUGIN_NAME*,                    — more tools a generated inline child may use; literal
+          allow_tools?: PLUGIN_NAME*,                    — for a generated inline child
           resume?: 'continue' | 'restart',               — as on Dynamic
           on_error?: OnError, label?: TEMPLATE, description?: STRING }
 
@@ -197,16 +196,16 @@ Reflector ::= { type: 'reflector', name: NAME, effects: Effect+,   — base temp
                 stop_on_done?: BOOL,                     — default true
                 max_effects?: INT≥1,                     — default 8
                 max_steps?: INT≥1,                       — another name for max_effects
-                allow_tools?: PLUGIN_NAME*,              — more tools the plan may use; a literal list
+                allow_tools?: PLUGIN_NAME*,              — more tools for the plan
                 prime_template?: STRING, flow?: Flow,
                 label?: TEMPLATE, description?: STRING } — no on_error
 ```
 
-### Yield — a template rendered to text, no model call → `prime.<name>.value`
+### Yield — text from a template → `prime.<name>.value`
 
 ```
 Yield ::= { type: 'yield', name: NAME, template: TemplateOrFile,
-            inputs?: MAP,                                — template vars for this effect only
+            inputs?: MAP,                                — this effect's own variables
             on_error?: OnError, label?: TEMPLATE, description?: STRING }
 ```
 
@@ -214,11 +213,11 @@ Yield ::= { type: 'yield', name: NAME, template: TemplateOrFile,
 
 ```
 Report ::= { type: 'report', message: TEMPLATE,
-             name?: NAME,                                — named ⇒ {message, level, data} at prime.<name>.value;
+             name?: NAME,                                — named ⇒ kept as a node's value;
                                                           unnamed ⇒ no node
-             data?: MAP,                                 — a leaf is a literal, a TEMPLATE or a REF
+             data?: MAP,                                 — literals, TEMPLATEs and REFs
              level?: 'info' | 'warning',                 — default info
-             description?: STRING }                      — never fails the run: no on_error, no retries
+             description?: STRING }                      — no on_error, no retries
 ```
 
 ## Static semantics (beyond shape)
