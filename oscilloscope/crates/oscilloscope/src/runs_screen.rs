@@ -867,14 +867,18 @@ fn draw_header_band(frame: &mut Frame, area: Rect, screen: &RunsScreen, now: &st
         }
         out
     };
-    let mut right = Spans::new();
-    if let Some(name) = ctx.theme_banner {
-        right.push((format!("theme: {name}  "), fg(theme.dim)));
-    }
     let chip = fg(theme.on_accent).bg(theme.accent_secondary);
-    right.push(("  RUNS  ".to_string(), chip));
     let clock = format::format_clock_time(now, ctx.zone).unwrap_or_default();
-    right.push((format!("  {clock} "), fg(theme.statusbar_fg)));
+    let mut right: Spans = vec![
+        ("  RUNS  ".to_string(), chip),
+        (format!("  {clock} "), fg(theme.statusbar_fg)),
+    ];
+    let spare =
+        (area.width as usize).saturating_sub(spans_width(&right) + spans_width(&left(false)) + 1);
+    right.insert(
+        0,
+        (crate::tui::theme_banner_text(ctx, spare), fg(theme.dim)),
+    );
     let room = (area.width as usize).saturating_sub(spans_width(&right));
     let mut spans = left(true);
     if spans_width(&spans) >= room {
@@ -1284,6 +1288,34 @@ mod tests {
         .into_iter()
         .map(|end| end.unwrap() - start)
         .collect()
+    }
+
+    #[test]
+    fn a_long_theme_name_never_takes_the_clocks_place() {
+        let theme = Theme::for_name(crate::theme::ThemeName::Terminal);
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let screen = RunsScreen::default();
+        for name in ["catppuccin-mocha".to_string(), "墨".repeat(40)] {
+            let ctx = DrawCtx {
+                theme: &theme,
+                theme_banner: Some(&name),
+                zone: &zone,
+                no_animation: true,
+            };
+            for width in [50, 60, 80, 120] {
+                let backend = ratatui::backend::TestBackend::new(width, 1);
+                let mut terminal = ratatui::Terminal::new(backend).unwrap();
+                terminal
+                    .draw(|f| draw_header_band(f, f.area(), &screen, "2026-01-01T00:00:05Z", &ctx))
+                    .unwrap();
+                let text = terminal.backend().to_string();
+                // After a row with wide characters `TestBackend` says so.
+                let row = text.split('"').nth(1).unwrap().trim_end();
+                assert!(row.contains("  RUNS  "), "{width}: {row:?}");
+                assert!(row.ends_with("00:00:05"), "{width}: {row:?}");
+                assert_eq!(row.contains("  theme: "), width >= 80, "{width}: {row:?}");
+            }
+        }
     }
 
     #[test]

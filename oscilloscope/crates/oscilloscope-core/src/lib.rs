@@ -44,6 +44,7 @@ pub mod spending_screen;
 pub mod step_name;
 pub mod summary;
 pub mod supervise;
+pub mod theme;
 pub mod timeline;
 pub mod track;
 pub mod transcript;

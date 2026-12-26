@@ -617,7 +617,7 @@ enum RunsAction {
 /// mode and the alternate screen off and on again was observed to leave
 /// a real terminal's write side returning an I/O error for the rest of
 /// the process ([`run_tui_watch`]'s `manage_terminal`).
-pub fn run_runs(theme_name: theme::ThemeName, no_animation: bool, no_history: bool) -> ExitCode {
+pub fn run_runs(theme_name: theme::ThemeChoice, no_animation: bool, no_history: bool) -> ExitCode {
     let guard = match TerminalGuard::enter() {
         Ok(guard) => guard,
         Err(err) => {
@@ -674,9 +674,9 @@ pub fn run_runs(theme_name: theme::ThemeName, no_animation: bool, no_history: bo
 fn run_runs_leg(
     runs: &mut Runs,
     state: &mut keys::RunsState,
-    mut theme_name: theme::ThemeName,
+    mut theme_name: theme::ThemeChoice,
     event_rx: EventReader,
-) -> (RunsAction, EventReader, theme::ThemeName) {
+) -> (RunsAction, EventReader, theme::ThemeChoice) {
     let mut terminal = match terminal::FullScreenTerminal::new() {
         Ok(terminal) => terminal,
         Err(err) => {
@@ -687,7 +687,7 @@ fn run_runs_leg(
     // The screen still has what an opened run drew last.
     let _ = terminal.clear();
     let color_mode = theme::ColorMode::from_env();
-    let mut theme = theme::resolve(theme_name, color_mode).theme;
+    let mut theme = theme::resolve(theme_name.name, color_mode).theme;
     let mut theme_banner_until: Option<Instant> = None;
     let mut signals = SignalWatcher::new().ok();
     let mut lost_terminal = false;
@@ -777,7 +777,7 @@ fn run_runs_leg(
                     keys::RunsKeyOutcome::Clock => switch_clock(state, &runs.screen),
                     keys::RunsKeyOutcome::CycleTheme => {
                         theme_name = theme_name.next();
-                        theme = theme::resolve(theme_name, color_mode).theme;
+                        theme = theme::resolve(theme_name.name, color_mode).theme;
                         theme_banner_until = Some(Instant::now() + Duration::from_secs(2));
                     }
                 }
