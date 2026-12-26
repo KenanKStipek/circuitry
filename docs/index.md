@@ -39,6 +39,7 @@ Start with the [README](../README.md) for install, first run, and the mental mod
 - [`service` tool plugin](./plugins/service.md) — start a background process, wait until it is ready, and stop exactly what was started (ownership records, port holders, `finally:` stop).
 - [`systemone` tool plugin](./plugins/systemone.md) — typed decisions (`noul`, `choice`, `score`) about a piece of state: host settings, `state_file` confinement, answer validation, error kinds and retries.
 - [`postgres` tool plugin](./plugins/postgres.md) — parameter-bound SQL and transactions via psycopg 3, jsonb binding, JSON-safe type conversion, env-only credentials, and `sqlstate`-carrying errors.
+- [`web_search` tool plugin](./plugins/web_search.md) — search with Brave, Tavily, Exa or your own SearXNG: which engine is used, the common options, and where a key goes.
 
 ## Project
 

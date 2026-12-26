@@ -110,8 +110,8 @@ def service(start: Callable[[], Service]) -> Service:
 
 
 @pytest.fixture(autouse=True)
-def _nothing_set_up(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in (*KEY_ENV.values(), "SEARXNG_URL", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+def _no_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
         monkeypatch.delenv(name, raising=False)
 
 

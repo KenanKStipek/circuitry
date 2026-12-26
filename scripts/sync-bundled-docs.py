@@ -31,6 +31,7 @@ PAGES = (
     "plugins/ffmpeg.md",
     "plugins/service.md",
     "plugins/systemone.md",
+    "plugins/web_search.md",
 )
 
 

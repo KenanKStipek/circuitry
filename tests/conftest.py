@@ -167,6 +167,14 @@ def _hermetic_global_config(
 
 
 @pytest.fixture(autouse=True)
+def _no_search_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``web_search`` asks the service whose key is in the environment: a test
+    is not to spend the developer's searches, or to depend on them."""
+    for name in ("BRAVE_API_KEY", "TAVILY_API_KEY", "EXA_API_KEY", "SEARXNG_URL"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _reset_circuitry_logger() -> Any:
     """Undo whatever a CLI invocation did to the ``circuitry`` logger.
 

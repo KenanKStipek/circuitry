@@ -339,7 +339,8 @@ csv          mode: parse|write, *input, delimiter
 http         *url, method, headers, params (query), json, body,
              parse: auto|json|text
 web_fetch    *url, mode: text|markdown|html|json. A page's main content.
-web_search   *query. DuckDuckGo instant answers.
+web_search   *query. A web search: a list of {title, url, text, date}, or
+             DuckDuckGo's instant answers when no search service is set up.
 html_extract *input (HTML), *selector (CSS), mode: text|html|attr, attribute
 rss          *url, limit. A feed's entries.
 wikipedia    *title, mode: summary|text|sections, language
