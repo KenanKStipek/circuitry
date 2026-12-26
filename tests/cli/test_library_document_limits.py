@@ -1604,3 +1604,15 @@ def test_a_score_reads_no_prompt_file_out_of_a_library(cache: Path, tmp_path: Pa
     scored = CliRunner().invoke(cli, ["score", str(doc), "--json", "-c", str(config)])
     assert scored.exit_code == 1
     assert "resolves outside the project" in " ".join(scored.output.split())
+
+
+@pytest.mark.parametrize("trusts", [False, True])
+def test_a_score_trusts_what_a_run_trusts(cache: Path, tmp_path: Path, trusts: bool) -> None:
+    params = {"url": "http://127.0.0.1:9/x", "save_to": "x.bin"}
+    doc = _write(cache / "doc.yml", {"type": "tool", "name": "k", "provider": "http", "params": params})
+    config = tmp_path / "config.json"
+    settings = {"runtime": {"complexity": {"scoring": {"enabled": True}}}, "trust_orchestration_runtime": trusts}
+    config.write_text(json.dumps(settings), encoding="utf-8")
+    scored = CliRunner().invoke(cli, ["score", str(doc), "--json", "-c", str(config)])
+    assert (scored.exit_code == 0) is trusts, scored.output
+    assert trusts or "save_to" in scored.output

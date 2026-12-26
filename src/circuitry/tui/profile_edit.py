@@ -55,7 +55,6 @@ __all__ = [
     "load_draft",
     "orphan_paths",
     "profile_dir_for",
-    "profile_path_for",
     "valid_profile_name",
 ]
 
@@ -590,21 +589,18 @@ def profile_dir_for(
     cwd: Path | None = None,
     came_in: Path | None = None,
     runtime: dict[str, Any] | None = None,
-) -> Path:
+) -> Path | None:
     """Where a profile saved for this orchestration lands.
 
     The first of :func:`~circuitry.cli.profiles.profile_folders`, because that
     is the one that wins discovery — a profile saved here is the one
     ``--profile`` finds: beside the orchestration, but for a library's document
-    (*came_in*, *runtime*) in the user's own folder.
+    (*came_in*, *runtime*) in the folder the user is in. ``None`` when that is
+    a part of the library as well: what is in there goes when it is fetched
+    again.
     """
-    return profile_folders(
-        orchestration_path, cwd=cwd, came_in=came_in, runtime=runtime
-    )[0]
-
-
-def profile_path_for(orchestration_path: Path, name: str) -> Path:
-    return profile_dir_for(orchestration_path) / f"{name}.yml"
+    folders = profile_folders(orchestration_path, cwd=cwd, came_in=came_in, runtime=runtime)
+    return folders[0] if came_in is None or len(folders) > 1 else None
 
 
 def _profiles_in(directory: Path) -> Iterator[tuple[str, Path]]:

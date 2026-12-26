@@ -699,6 +699,9 @@ fn safe_dir_name(name: &str) -> String {
 /// same reason the reference does: a case-altered or firmlinked path to
 /// the exact same cache directory must not skip the gate on a
 /// case-insensitive filesystem.
+///
+/// A path that can't be followed could lead into one: macOS opens what is
+/// behind a link that nobody may read. It counts as if it did.
 pub fn is_cache_path(
     path: &Path,
     env: &HashMap<String, String>,
@@ -706,7 +709,7 @@ pub fn is_cache_path(
     runtime: Option<&Value>,
 ) -> bool {
     let Ok(resolved) = path.canonicalize() else {
-        return false;
+        return path.exists();
     };
     let mut ancestor_stats = Vec::new();
     let mut current = Some(resolved.as_path());

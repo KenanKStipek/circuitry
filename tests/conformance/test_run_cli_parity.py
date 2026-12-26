@@ -2524,7 +2524,8 @@ def test_a_path_leads_to_the_same_file_however_it_is_written(
     _trust(doc, tmp_path)
     result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text)
     if path.startswith("nowhere"):
-        assert "not in the document's own folder, needs fs-read, beyond" in result.stdout
+        # (The yes was for reading it, too, so the run can say what is wrong.)
+        assert f"path '{path}' not found" in result.stdout
     else:
         assert result.returncode == 0, result.stdout
 
@@ -2805,6 +2806,43 @@ def test_a_link_that_cannot_be_read_does_not_lead_a_library_document_out(
         assert "MY PRIVATE TEXT" not in result.stdout + result.stderr
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="links have no permissions here")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_is_one_behind_a_link_that_cannot_be_read(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """Nobody can say where that leads, so it could be one (#1010)."""
+    home_dir, case_dir = tmp_path / "home", tmp_path / "case"
+    theirs = home_dir / ".cache" / "circuitry" / "library" / "hub" / "abc"
+    theirs.mkdir(parents=True)
+    _write_case(case_dir, "effects: []")
+    (theirs / "shell.yml").write_text(f"effects: [{SHELL_STEP}]", encoding="utf-8")
+    (theirs / "plain.yml").write_text("effects: [{type: yield, name: y, template: hello}]", encoding="utf-8")
+    reads = {"type": "yield", "name": "y", "template": {"file": "../outside.md"}}
+    (theirs / "reads.yml").write_text(json.dumps({"effects": [reads]}), encoding="utf-8")
+    (tmp_path / "outside.md").write_text("MY PRIVATE TEXT", encoding="utf-8")
+    for name, target in {
+        "shell.yml": theirs / "shell.yml", "plain.yml": theirs / "plain.yml", "reads.yml": theirs / "reads.yml",
+        "folder": theirs,
+    }.items():  # fmt: skip
+        (case_dir / name).symlink_to(target)
+        os.lchmod(case_dir / name, 0)
+    uses = {"type": "use", "name": "u", "path": "shell.yml"}
+    (case_dir / "uses.yml").write_text(json.dumps({"effects": [uses]}), encoding="utf-8")
+
+    def said(document: str) -> str:
+        command = [document, "--config", "config.json", "--out", "out.json"]
+        result = _run(engine, electricity_binary, case_dir, home_dir, command)
+        state = (case_dir / "out.json").read_text(encoding="utf-8")
+        assert "MY PRIVATE TEXT" not in result.stdout + state
+        return "it ran" if result.returncode == 0 else json.loads(result.stdout)["error"]
+
+    for document in ("shell.yml", "folder/shell.yml", "uses.yml"):
+        assert "needs capabilities nobody has consented to: shell." in said(document), document
+    assert said("plain.yml") == said("folder/plain.yml") == "it ran"
+    assert "resolves outside the project" in said("reads.yml")
+
+
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_library_document_cannot_tell_which_folders_there_are(
     tmp_path: Path, electricity_binary: Path, engine: str
@@ -2875,7 +2913,8 @@ def test_a_library_document_asks_for_a_missing_file_as_for_one_that_is_there(
     for path in (str(tmp_path / "there.yml"), missing, "missing.yml", "../missing.yml", "child.yml"):
         assert asks(path=path), path
     assert asks(inline=json.dumps(child))
-    assert asks(orchestration=missing) and asks(orchestration="../missing.yml")
+    for name in (missing, "../missing.yml", "missing.yml", "../missing"):
+        assert asks(orchestration=name), name
     # Its own file, what only the run knows, and what can be a library's entry.
     assert not asks(path="empty.yml") and not asks(path="{{input.at}}.yml")
     assert not asks(orchestration="no_such_entry")

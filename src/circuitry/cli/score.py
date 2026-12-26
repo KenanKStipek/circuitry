@@ -668,7 +668,7 @@ def register_score(app: typer.Typer) -> None:
                 profile=profile_settings,
                 document_dir=_document_dir,
                 confinement_root=came_in or default_project_root(_document_dir),
-                trusted=came_in is None,
+                trusted=came_in is None or cfg.trust_orchestration_runtime,
             )
         except ValueError as exc:
             # A tree that will not compile cannot be previewed; report it the

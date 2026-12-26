@@ -12,9 +12,7 @@
 
 use crate::CompileError;
 use crate::compose::{CHILD_LISTS, dict_get, effects_or_steps, finally_list};
-use crate::prompt_files::{
-    MAX_PROMPT_FILE_BYTES, file_shaped, real_path, resolve_prompt_file_path,
-};
+use crate::prompt_files::{MAX_PROMPT_FILE_BYTES, file_shaped, resolve_prompt_file_path, resolved};
 use electricity_value::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -55,8 +53,8 @@ pub fn document_content_digest(
     let mut hasher = Sha256::new();
     hasher.update(&document_bytes);
 
-    let resolved = real_path(resolved_path).map_err(|stopped| unreadable(stopped.why))?;
-    let document_dir = resolved.parent().unwrap_or(&resolved);
+    let document_path = resolved(resolved_path);
+    let document_dir = document_path.parent().unwrap_or(&document_path);
     let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
     for (_, file_value) in referenced_files(document) {
         let root = Some(confinement_root);
@@ -121,29 +119,24 @@ pub fn legacy_document_sha256(
     let mut hasher = Sha256::new();
     hasher.update(&document_bytes);
 
-    if let Ok(document_dir) = real_path(resolved_path) {
-        if let Some(document_dir) = document_dir.parent() {
-            let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
-            for value in referenced_file_values(document) {
-                let Some(file_value) = file_shaped(value) else {
-                    continue;
-                };
-                if let Ok((_, resolved)) = resolve_prompt_file_path(
-                    file_value,
-                    "file",
-                    document_dir,
-                    Some(confinement_root),
-                ) {
-                    paths.insert(resolved);
-                }
+    if let Some(document_dir) = resolved(resolved_path).parent() {
+        let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
+        for value in referenced_file_values(document) {
+            let Some(file_value) = file_shaped(value) else {
+                continue;
+            };
+            if let Ok((_, resolved)) =
+                resolve_prompt_file_path(file_value, "file", document_dir, Some(confinement_root))
+            {
+                paths.insert(resolved);
             }
-            for prompt_file in paths {
-                // A file that fails to read is skipped, not fatal --
-                // `_legacy_document_sha256`'s own per-file `except
-                // OSError: continue`.
-                if let Ok(data) = crate::file_cache::read_cached(&prompt_file) {
-                    hasher.update(&data);
-                }
+        }
+        for prompt_file in paths {
+            // A file that fails to read is skipped, not fatal --
+            // `_legacy_document_sha256`'s own per-file `except
+            // OSError: continue`.
+            if let Ok(data) = crate::file_cache::read_cached(&prompt_file) {
+                hasher.update(&data);
             }
         }
     }

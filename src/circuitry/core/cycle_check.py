@@ -382,14 +382,16 @@ def names_a_missing_file(orch: dict[str, Any], *, folder: Path, came_in: Path) -
     in an ``inline:`` child, that isn't there. The run looks for it where its
     user is, too, and has the same answer for it as for one of the user's
     (``core.use.UseRuntime._check_file_reach``). An ``orchestration:`` that is
-    no file can be the name of a library entry, unless it is a whole path or
-    has a ``..`` in it. *folder* is where its paths lead from, *came_in* the one
-    it came in."""
+    no file can be the name of a library entry, unless it ends like a file's, is
+    a whole path or has a ``..`` in it. *folder* is where its paths lead from,
+    *came_in* the one it came in."""
+    from ..cli.orchestration_loader import ORCHESTRATION_SUFFIXES
     from .use import resolve_filesystem_use_path
 
     for effect in _use_effects(orch):
         path, legacy = _text_in(effect, "path"), Path(_text_in(effect, "orchestration"))
-        if not path and (legacy.is_absolute() or ".." in legacy.parts):
+        is_a_file = legacy.suffix.lower() in ORCHESTRATION_SUFFIXES
+        if not path and (is_a_file or legacy.is_absolute() or ".." in legacy.parts):
             path = str(legacy)
         if not path or "{{" in path or _text_in(effect, "ref"):
             continue

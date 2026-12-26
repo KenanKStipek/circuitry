@@ -335,7 +335,7 @@ class ProfileScreen(ViewScreen):
                 orch=orch,
                 document_dir=_document_dir,
                 confinement_root=came_in or default_project_root(_document_dir),
-                trusted=came_in is None,
+                trusted=came_in is None or self._config.trust_orchestration_runtime,
             )
         except Exception as exc:
             self._choice = None
@@ -764,7 +764,7 @@ class ProfileScreen(ViewScreen):
 
     def action_save(self) -> Path | None:
         """Validate the draft and write it next to the orchestration, or for a
-        library's document in the user's own folder."""
+        library's document where the user is."""
         if self._choice is None:
             self._set_status("Pick an orchestration first.", "-failed")
             return None
@@ -776,13 +776,17 @@ class ProfileScreen(ViewScreen):
             problems.append(
                 f"orphan override(s) {', '.join(orphans)} — Ctrl-O drops them."
             )
-        if problems:
+        folder = profile_dir_for(self._choice.path, **self._where_profiles_are())
+        if folder is None:
+            problems.append(
+                "This came from a library, and so did the folder you are in: "
+                "start cof tui in one of yours to save a profile for it."
+            )
+        if folder is None or problems:
             self._set_status(problems[0], "-failed")
             return None
         try:
-            path = self.draft.save(
-                profile_dir_for(self._choice.path, **self._where_profiles_are())
-            )
+            path = self.draft.save(folder)
         except OSError as exc:
             self._set_status(f"Could not write the profile: {exc}", "-failed")
             return None

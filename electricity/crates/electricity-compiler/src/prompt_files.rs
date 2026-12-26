@@ -698,8 +698,10 @@ fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowed> {
     while let Some(part) = queue.pop_front() {
         if part == ".." {
             if only_in.is_some_and(|root| !is_around(&resolved, root)) {
+                resolved.push(part);
+                resolved.extend(queue);
                 return Err(NotFollowed {
-                    so_far: resolved.join(part).join(queue.iter().collect::<PathBuf>()),
+                    so_far: resolved,
                     why: io::Error::other("it leads through another folder"),
                 });
             }
@@ -718,10 +720,15 @@ fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowed> {
         } else {
             std::fs::read_link(&here)
         };
-        let target = target.map_err(|why| NotFollowed {
-            so_far: here.join(queue.iter().collect::<PathBuf>()),
-            why,
-        })?;
+        let target = match target {
+            Ok(target) => target,
+            Err(why) => {
+                // (`join` of nothing would leave a `/` at the end.)
+                let mut so_far = here;
+                so_far.extend(queue);
+                return Err(NotFollowed { so_far, why });
+            }
+        };
         if target.is_absolute() {
             resolved = PathBuf::from("/");
         }
@@ -736,6 +743,12 @@ fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowed> {
 /// [`real_path`], or as far as that got: to compare, not to open.
 pub fn followed(path: &Path) -> PathBuf {
     real_path(path).unwrap_or_else(|stopped| stopped.so_far)
+}
+
+/// Where the document at *path* is, links followed, or as far as that goes.
+/// Never relative: everything is inside an empty folder.
+pub(crate) fn resolved(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| followed(path))
 }
 
 /// [`real_path`] of *path*, which has to be inside *root*. One that has left it
@@ -1150,7 +1163,7 @@ mod tests {
         for name in ["circle", "circle/../link", "circle/x"] {
             let stopped = real_path(&dir.join(name)).unwrap_err();
             assert_eq!(stopped.to_string(), "Too many levels of symbolic links");
-            assert_eq!(stopped.so_far, dir.join(name));
+            assert_eq!(stopped.so_far.as_os_str(), dir.join(name).as_os_str());
             assert_eq!(followed(&dir.join(name)), dir.join(name));
         }
     }

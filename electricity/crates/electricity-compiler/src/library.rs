@@ -9,7 +9,7 @@
 
 use crate::CompileError;
 use crate::digest::{prompt_file_bytes, referenced_files, relative_label};
-use crate::prompt_files::resolve_prompt_file_path;
+use crate::prompt_files::{resolve_prompt_file_path, resolved};
 use crate::use_children::{
     iter_own_files, iter_use_children, names_a_library_entry, names_a_missing_file, own_files,
 };
@@ -60,7 +60,7 @@ pub(crate) fn cached_tree_root(path: &Path, runtime: Option<&Value>) -> Option<P
 /// the user's. That is the tree it was fetched in, or its own directory where
 /// that isn't known.
 pub fn library_root(path: &Path, runtime: Option<&Value>) -> PathBuf {
-    let document = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let document = resolved(path);
     cached_tree_root(&document, runtime)
         .unwrap_or_else(|| document.parent().unwrap_or(&document).to_path_buf())
 }
@@ -94,7 +94,7 @@ pub fn approval_for(
     runtime: Option<&Value>,
 ) -> Result<Approval, CompileError> {
     let came_in = library_root(path, runtime);
-    let root = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let root = resolved(path);
     let folder = folder_of(path);
     let mut files = BTreeMap::new();
     let mut used: BTreeSet<[String; 3]> = BTreeSet::new();
@@ -190,8 +190,8 @@ fn digest_of<'a>(kind: &'a str, parts: impl Iterator<Item = &'a [u8]>) -> String
 
 /// The folder that the document at *path* is in, links followed.
 fn folder_of(path: &Path) -> PathBuf {
-    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    resolved.parent().unwrap_or(&resolved).to_path_buf()
+    let document = resolved(path);
+    document.parent().unwrap_or(&document).to_path_buf()
 }
 
 /// `cli/profiles.py::profiles_beside`: every profile that came with a document
