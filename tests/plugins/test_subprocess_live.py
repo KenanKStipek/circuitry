@@ -398,18 +398,6 @@ sys.stderr.flush()
     assert with_live_stdin.stdout == "from stdin\n"
 
 
-@pytest.fixture(autouse=True)
-def _restore_process_signal_state() -> Any:
-    sigs = [signal.SIGINT, signal.SIGTERM]
-    previous = {sig: signal.getsignal(sig) for sig in sigs}
-    yield
-    for sig, handler in previous.items():
-        signal.signal(sig, handler)
-    from circuitry.core.cancellation import get_token
-
-    get_token().reset()
-
-
 @pytest.mark.skipif(os.name != "posix", reason="process groups and real signals are POSIX-only")
 def test_cancelling_a_running_subprocess_clears_meta_live(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

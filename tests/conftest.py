@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -164,6 +165,32 @@ def _hermetic_global_config(
     monkeypatch.setattr(setup_module, "GLOBAL_CONFIG_DIR", fake_dir)
     monkeypatch.setattr(setup_module, "GLOBAL_CONFIG_PATH", fake_config_path)
     monkeypatch.setattr(doctor_module, "GLOBAL_CONFIG_PATH", fake_config_path)
+
+
+_SIGNALS = [
+    getattr(signal, name) for name in ("SIGHUP", "SIGINT", "SIGTERM") if hasattr(signal, name)
+]
+
+
+@pytest.fixture(autouse=True)
+def _restore_process_signal_state() -> Any:
+    """Undo what a cancelled run leaves behind in this process.
+
+    ``cli.interrupts`` leaves SIGHUP ignored when a cancelled run ends, which
+    is right for a ``cof`` that is about to exit. Here a later test's
+    subprocess would inherit it, and a hangup would no longer reach that one.
+    Which tests share a process, and in which order, differs from run to run
+    (``pytest -n``), so this is for every test, not for the files that cancel
+    runs. The process-wide ``CancellationToken`` is reset with it.
+    """
+    previous = {sig: signal.getsignal(sig) for sig in _SIGNALS}
+    yield
+    from circuitry.core.cancellation import get_token
+
+    for sig, handler in previous.items():
+        if signal.getsignal(sig) is not handler:
+            signal.signal(sig, handler)
+    get_token().reset()
 
 
 @pytest.fixture(autouse=True)
