@@ -1,0 +1,8 @@
+name "hello {{input.name}}" 11:7-11:29
+prompt greet 23:11-23:16 [effects[0]] 22:5-24:63
+    state prime.greet
+    field type 22:5-22:9 = 22:11-22:17
+    field name 23:5-23:9 = 23:11-23:16
+    field template 24:5-24:13 = 24:15-24:63
+    reads input.name 24:31-24:41 in effects[0].template -> -
+input name string required 16:5-16:9

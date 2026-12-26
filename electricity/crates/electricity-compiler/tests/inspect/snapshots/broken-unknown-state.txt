@@ -1,0 +1,26 @@
+dynamic outer 3:11-3:16 [effects[0]] 2:5-13:27
+    state prime.outer
+    field type 2:5-2:9 = 2:11-2:18
+    field name 3:5-3:9 = 3:11-3:16
+    field effects 4:5-4:12 = 5:7-13:27
+    Effects
+      prompt first 6:15-6:20 [effects[0].effects[0]] 5:9-7:36
+          state prime.outer.first
+          field type 5:9-5:13 = 5:15-5:21
+          field name 6:9-6:13 = 6:15-6:20
+          field template 7:9-7:17 = 7:19-7:36
+          reads input.topic 7:22-7:33 in effects[0].effects[0].template -> -
+    Effects
+      if - [effects[0].effects[1]] 8:9-13:27
+          field type 8:9-8:13 = 8:15-8:17
+          field if 9:9-9:11 = 9:13-9:56
+          field then 10:9-10:13 = 11:11-13:27
+          if cel "state.first.value == 'x'" 9:31-9:55
+          Then
+            yield done 12:19-12:23 [effects[0].effects[1].then[0]] 11:13-13:27
+                state prime.outer.done
+                field type 11:13-11:17 = 11:19-11:24
+                field name 12:13-12:17 = 12:19-12:23
+                field template 13:13-13:21 = 13:23-13:27
+undeclared input topic - 7:22-7:33
+Error Other [effects[0].effects[1]] 8:9-13:27 CEL expression at 'prime.effects[0].effects[1]': 'state.first' does not name a state namespace ('state' binds to the state root). Write 'state.input.first' for caller-supplied values or 'state.prime.first' for effect outputs.

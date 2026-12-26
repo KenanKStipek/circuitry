@@ -1,0 +1,5 @@
+effects:
+  - type: prompt
+    name: a
+    template: hi
+   name: b

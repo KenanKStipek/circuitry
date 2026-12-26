@@ -15,6 +15,8 @@
 //! (`"malformed Mustache template"` vs. `"could not render"`) based on
 //! exception *type*, not on how early the failure happened.
 
+use std::ops::Range;
+
 /// A tokenized Mustache tag, mirroring chevron's `(tag_type, tag_key)`
 /// pairs. `Literal` carries raw template text; every other variant carries
 /// the tag's (already-stripped) key.
@@ -81,6 +83,7 @@ impl TokenizeFailure {
 }
 
 struct Tokenizer<'a> {
+    template: &'a str,
     /// The remaining, not-yet-consumed template text.
     rest: &'a str,
     l_del: String,
@@ -90,6 +93,10 @@ struct Tokenizer<'a> {
     open_sections: Vec<String>,
     is_standalone: bool,
     tokens: Vec<Tag>,
+    /// Where in the template the key of the tag just parsed is written.
+    key_place: Range<usize>,
+    /// `key_place` of every tag in `tokens` that isn't a literal, in order.
+    key_places: Vec<Range<usize>>,
 }
 
 /// Tokenize a Mustache template with chevron's default behavior: `{{`/`}}`
@@ -98,16 +105,7 @@ struct Tokenizer<'a> {
 /// reject partials -- that's Circuitry's own policy, layered on top (see
 /// the module docs).
 pub(crate) fn tokenize(template: &str) -> Result<Vec<Tag>, TokenizeError> {
-    let mut t = Tokenizer {
-        rest: template,
-        l_del: "{{".to_string(),
-        r_del: "}}".to_string(),
-        current_line: 1,
-        last_tag_line: 0,
-        open_sections: Vec::new(),
-        is_standalone: true,
-        tokens: Vec::new(),
-    };
+    let mut t = Tokenizer::new(template);
     match t.run() {
         Ok(()) => Ok(t.tokens),
         Err(failure) => Err(TokenizeError {
@@ -117,7 +115,35 @@ pub(crate) fn tokenize(template: &str) -> Result<Vec<Tag>, TokenizeError> {
     }
 }
 
+/// Every tag of *template* that isn't a literal, with the bytes its key is
+/// written in; for a malformed template, those before the mistake.
+pub(crate) fn tags_with_places(template: &str) -> Vec<(Tag, Range<usize>)> {
+    let mut t = Tokenizer::new(template);
+    let _ = t.run();
+    let tags = t
+        .tokens
+        .into_iter()
+        .filter(|t| !matches!(t, Tag::Literal(_)));
+    tags.zip(t.key_places).collect()
+}
+
 impl<'a> Tokenizer<'a> {
+    fn new(template: &'a str) -> Self {
+        Tokenizer {
+            template,
+            rest: template,
+            l_del: "{{".to_string(),
+            r_del: "}}".to_string(),
+            current_line: 1,
+            last_tag_line: 0,
+            open_sections: Vec::new(),
+            is_standalone: true,
+            tokens: Vec::new(),
+            key_place: 0..0,
+            key_places: Vec::new(),
+        }
+    }
+
     fn run(&mut self) -> Result<(), TokenizeFailure> {
         while !self.rest.is_empty() {
             let (literal, after_literal) = self.grab_literal();
@@ -202,6 +228,7 @@ impl<'a> Tokenizer<'a> {
                     // no-op here for the same reason.
                     _ => continue,
                 });
+                self.key_places.push(self.key_place.clone());
             }
         }
 
@@ -274,6 +301,7 @@ impl<'a> Tokenizer<'a> {
                 )));
             }
         };
+        let tag_start = self.template.len() - self.rest.len();
         self.rest = after;
 
         let first = tag_text
@@ -314,7 +342,11 @@ impl<'a> Tokenizer<'a> {
             tag_type = "no escape";
         }
 
-        Ok((tag_type.to_string(), owned_tag.trim().to_string()))
+        let key = owned_tag.trim();
+        let before_key = rest_of_tag.len() - rest_of_tag.trim_start().len();
+        let key_start = tag_start + tag_text.len() - rest_of_tag.len() + before_key;
+        self.key_place = key_start..key_start + key.len();
+        Ok((tag_type.to_string(), key.to_string()))
     }
 }
 
@@ -339,6 +371,29 @@ mod tests {
                 Tag::Literal("hello ".to_string()),
                 Tag::Variable("name".to_string()),
                 Tag::Literal("!".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn every_tag_has_the_place_of_its_key() {
+        let template =
+            "é {{ a.b }}\n  {{#c}}\n{{{ d }}} {{& e}}{{! no }}{{/c}}{{=<% %>=}}<% f %> <%";
+        let found: Vec<(Tag, &str)> = tags_with_places(template)
+            .into_iter()
+            .map(|(tag, place)| (tag, &template[place]))
+            .collect();
+        let tag = |make: fn(String) -> Tag, key: &'static str| (make(key.to_string()), key);
+        assert_eq!(
+            found,
+            vec![
+                tag(Tag::Variable, "a.b"),
+                tag(Tag::Section, "c"),
+                tag(Tag::NoEscape, "d"),
+                tag(Tag::NoEscape, "e"),
+                tag(Tag::End, "c"),
+                tag(Tag::SetDelimiter, "<% %>"),
+                tag(Tag::Variable, "f"),
             ]
         );
     }

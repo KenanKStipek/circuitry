@@ -1,0 +1,14 @@
+name "critique" 8:7-8:15
+reads prime.critique.value 24:13-24:33 in interface.outputs.critique.path -> effects[0]
+prompt critique 29:11-29:19 [effects[0]] 28:5-67:24
+    state prime.critique
+    field type 28:5-28:9 = 28:11-28:17
+    field name 29:5-29:9 = 29:11-29:19
+    field prompt_type 30:5-30:16 = 30:18-30:22
+    field retries 33:5-33:12 = 34:7-35:22
+    field schema 36:5-36:11 = 37:7-52:81
+    field template 53:5-53:13 = 53:15-67:24
+    reads input.criteria 54:60-54:74 in effects[0].template -> -
+    reads input.content 67:9-67:22 in effects[0].template -> -
+input content string required 13:5-13:12
+input criteria string required 17:5-17:13

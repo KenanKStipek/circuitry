@@ -1,0 +1,27 @@
+name "prompt" 12:7-12:13
+prompt greeting 18:11-18:19 [effects[0]] 17:5-19:52
+    state prime.greeting
+    field type 17:5-17:9 = 17:11-17:17
+    field name 18:5-18:9 = 18:11-18:19
+    field template 19:5-19:13 = 19:15-19:52
+prompt entities 23:11-23:19 [effects[1]] 22:5-35:63
+    state prime.entities
+    field type 22:5-22:9 = 22:11-22:17
+    field name 23:5-23:9 = 23:11-23:19
+    field prompt_type 24:5-24:16 = 24:18-24:22
+    field schema 25:5-25:11 = 26:7-32:24
+    field template 33:5-33:13 = 33:15-35:63
+prompt word_count 39:11-39:21 [effects[2]] 38:5-41:106
+    state prime.word_count
+    field type 38:5-38:9 = 38:11-38:17
+    field name 39:5-39:9 = 39:11-39:21
+    field prompt_type 40:5-40:16 = 40:18-40:24
+    field template 41:5-41:13 = 41:15-41:106
+    reads prime.greeting.value 41:83-41:103 in effects[2].template -> effects[0]
+prompt is_short 45:11-45:19 [effects[3]] 44:5-47:87
+    state prime.is_short
+    field type 44:5-44:9 = 44:11-44:17
+    field name 45:5-45:9 = 45:11-45:19
+    field prompt_type 46:5-46:16 = 46:18-46:25
+    field template 47:5-47:13 = 47:15-47:87
+    reads prime.greeting.value 47:64-47:84 in effects[3].template -> effects[0]

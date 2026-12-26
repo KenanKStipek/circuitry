@@ -1,0 +1,21 @@
+adapter: litellm
+plugins: [my_plugin]
+runtime:
+  adapters:
+    mine: {adapter: litellm}
+  persistence: {backend: jsonl-file, enabled: true}
+effects:
+  - type: tool
+    name: search
+    provider: " Web_Search "
+    params: {query: "{{input.q}}"}
+  - type: loop
+    name: every
+    each: {in: input.items}
+    body:
+      - {type: tool, name: page, provider: web_fetch, params: {url: "{{item}}"}}
+      - {type: tool, name: same, provider: web_fetch, params: {url: "{{item}}"}}
+      - {type: prompt, name: ask, provider: mine/some-model, provider_fallbacks: [ollama, litellm/x], template: hi}
+  - type: use
+    name: child
+    ref: utilities/critique

@@ -76,8 +76,8 @@ fn golden_corpus() {
                 )),
             },
             Expected::DuplicateKeyError { message } => match result {
-                Err(YamlError::DuplicateKey { message: got }) if got == *message => {}
-                Err(YamlError::DuplicateKey { message: got }) => failures.push(format!(
+                Err(YamlError::DuplicateKey { message: got, .. }) if got == *message => {}
+                Err(YamlError::DuplicateKey { message: got, .. }) => failures.push(format!(
                     "case {i} ({:?}): duplicate-key message mismatch:\n  expected {message:?}\n  got      {got:?}",
                     case.yaml
                 )),

@@ -1,0 +1,22 @@
+name "http {{input.url}}" 28:7-28:27
+tool fetch 40:11-40:16 [effects[0]] 39:5-46:48
+    state prime.fetch
+    field type 39:5-39:9 = 39:11-39:15
+    field name 40:5-40:9 = 40:11-40:16
+    field provider 41:5-41:13 = 41:15-41:19
+    field params 42:5-42:11 = 43:7-43:29
+    field expect 44:5-44:11 = 44:13-44:38
+    field retries 46:5-46:12 = 46:14-46:48
+    reads input.url 43:19-43:28 in effects[0].params.url.from -> -
+tool response 52:11-52:19 [effects[1]] 51:5-62:10
+    state prime.response
+    field type 51:5-51:9 = 51:11-51:15
+    field name 52:5-52:9 = 52:11-52:19
+    field provider 53:5-53:13 = 53:15-53:18
+    field params 54:5-54:11 = 55:7-62:10
+    reads prime.fetch.meta.status_code 57:21-57:55 in effects[1].params.expr -> effects[0]
+    reads prime.fetch.meta.raw.headers 58:31-58:65 in effects[1].params.expr -> effects[0]
+    reads prime.fetch.meta.raw.headers 59:36-59:70 in effects[1].params.expr -> effects[0]
+    reads prime.fetch.meta.raw.headers 60:15-60:49 in effects[1].params.expr -> effects[0]
+    reads prime.fetch.value 61:19-61:42 in effects[1].params.expr -> effects[0]
+input url string required 33:5-33:8

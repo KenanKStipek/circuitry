@@ -1,0 +1,13 @@
+effects:
+  - type: dynamic
+    name: outer
+    effects:
+      - type: prompt
+        name: first
+        template: "{{input.topic}}"
+      - type: if
+        if: {mode: cel, expr: state.first.value == 'x'}
+        then:
+          - type: yield
+            name: done
+            template: done

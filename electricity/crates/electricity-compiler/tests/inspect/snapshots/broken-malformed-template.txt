@@ -1,0 +1,12 @@
+prompt open 3:11-3:15 [effects[0]] 2:5-7:18
+    state prime.open
+    field type 2:5-2:9 = 2:11-2:17
+    field name 3:5-3:9 = 3:11-3:15
+    field template 4:5-4:13 = 4:15-7:18
+    reads input.a 5:13-5:20 in effects[0].template -> -
+    reads input.b 6:10-6:17 in effects[0].template -> -
+    reads input.c 7:9-7:16 in effects[0].template -> -
+undeclared input a - 5:13-5:20
+undeclared input b - 6:10-6:17
+undeclared input c - 7:9-7:16
+Error Other [effects[0]] 2:5-7:18 prime.effects[0].template: malformed Mustache template: Unexpected EOF the tag "input.b" was never closed was opened at line 2

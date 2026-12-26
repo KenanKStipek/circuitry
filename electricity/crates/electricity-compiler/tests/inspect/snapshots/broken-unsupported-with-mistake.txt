@@ -1,0 +1,56 @@
+tool search 9:11-9:17 [effects[0]] 8:5-12:35
+    state prime.search
+    field type 8:5-8:9 = 8:11-8:15
+    field name 9:5-9:9 = 9:11-9:17
+    field provder 10:5-10:12 = 10:14-10:15
+    field provider 11:5-11:13 = 11:15-11:29
+    field params 12:5-12:11 = 12:13-12:35
+    reads input.q 12:24-12:31 in effects[0].params.query -> -
+loop every 14:11-14:16 [effects[1]] 13:5-19:116
+    state prime.every
+    field type 13:5-13:9 = 13:11-13:15
+    field name 14:5-14:9 = 14:11-14:16
+    field each 15:5-15:9 = 15:11-15:28
+    field body 16:5-16:9 = 17:7-19:116
+    reads input.items 15:16-15:27 in effects[1].each.in -> -
+    Body
+      tool page 17:28-17:32 [effects[1].body[0]] 17:9-17:81
+          state prime.every.iter_<N>.page
+          field type 17:10-17:14 = 17:16-17:20
+          field name 17:22-17:26 = 17:28-17:32
+          field provider 17:34-17:42 = 17:44-17:53
+          field params 17:55-17:61 = 17:63-17:80
+          reads item 17:72-17:76 in effects[1].body[0].params.url -> effects[1]
+    Body
+      tool same 18:28-18:32 [effects[1].body[1]] 18:9-18:81
+          state prime.every.iter_<N>.same
+          field type 18:10-18:14 = 18:16-18:20
+          field name 18:22-18:26 = 18:28-18:32
+          field provider 18:34-18:42 = 18:44-18:53
+          field params 18:55-18:61 = 18:63-18:80
+          reads item 18:72-18:76 in effects[1].body[1].params.url -> effects[1]
+    Body
+      prompt ask 19:30-19:33 [effects[1].body[2]] 19:9-19:116
+          state prime.every.iter_<N>.ask
+          field type 19:10-19:14 = 19:16-19:22
+          field name 19:24-19:28 = 19:30-19:33
+          field provider 19:35-19:43 = 19:45-19:60
+          field provider_fallbacks 19:62-19:80 = 19:82-19:101
+          field template 19:103-19:111 = 19:113-19:115
+use child 21:11-21:16 [effects[2]] 20:5-22:28
+    state prime.child
+    field type 20:5-20:9 = 20:11-20:14
+    field name 21:5-21:9 = 21:11-21:16
+    field ref 22:5-22:8 = 22:10-22:28
+    uses Ref "utilities/critique" 22:10-22:28
+undeclared input q - 12:24-12:31
+undeclared input items - 15:16-15:27
+Error Other [effects[0].provder] 10:5-10:12 effects[0]: unknown key 'provder' on a 'tool' effect — did you mean 'provider'? As written it is ignored.
+Warning Other [] - Applied host settings from unsupported-with-mistake.yml: runtime.adapters.mine.adapter, runtime.persistence.backend, runtime.persistence.enabled, plugins: my_plugin
+unsupported Adapter "litellm" [adapter] 1:10-1:17 electricity <version> is a preview and can't run this orchestration: adapter 'litellm' has no electricity builder and is refused permanently; use `cof run` instead
+unsupported Field "plugins" [plugins] 2:1-2:8 electricity <version> is a preview and can't run this orchestration: runtime plugins (my_plugin) is not supported until a later milestone; use `cof run` instead
+unsupported Field "runtime.persistence" [runtime.persistence] 6:3-6:14 electricity <version> is a preview and can't run this orchestration: runtime.persistence is not supported until a later milestone; use `cof run` instead
+unsupported Tool "web_search" [effects[0].provider] 11:15-11:29 electricity <version> is a preview and can't run this orchestration: prime.search is a tool effect with provider "web_search"; use `cof run` instead
+unsupported Tool "web_fetch" [effects[1].body[0].provider] 17:44-17:53 electricity <version> is a preview and can't run this orchestration: prime.every.<pass of loop #0>.page is a tool effect with provider "web_fetch"; use `cof run` instead
+unsupported Tool "web_fetch" [effects[1].body[1].provider] 18:44-18:53 electricity <version> is a preview and can't run this orchestration: prime.every.<pass of loop #0>.same is a tool effect with provider "web_fetch"; use `cof run` instead
+unsupported Field "ref" [effects[2].ref] 22:5-22:8 Use effect 'child' at 'prime.effects[2]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.

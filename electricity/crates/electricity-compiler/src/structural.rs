@@ -10,6 +10,7 @@
 //! that function's own doc comment.
 
 use crate::difflib;
+use crate::finding::{Finding, messages};
 use crate::schema_instance::to_schema_instance;
 use electricity_value::Value;
 use std::collections::BTreeSet;
@@ -43,6 +44,9 @@ const EXTRA_TOP_LEVEL_KEYS: [&str; 4] = ["runtime", "plugins", "steps", "strateg
 /// `label:` is refused, since the orchestration's own `name:` is the
 /// run's label (#908). An effect's own `label:` (#861) is unrelated.
 const TOP_LEVEL_LABEL_ERROR: &str = "top level: key 'label' is now 'name' — use name: instead.";
+
+/// How a sentence names the document itself.
+const TOP_LEVEL: &str = "top level";
 
 /// `core/document_check.py::_MISTAKEN_FOR`.
 const MISTAKEN_FOR: [(&str, &str); 1] = [("adapter", "provider")];
@@ -128,19 +132,28 @@ fn report_unknown_key(
     known: &BTreeSet<String>,
     where_: &str,
     owner: &str,
-    errors: &mut Vec<String>,
-    warnings: &mut Vec<String>,
+    errors: &mut Vec<Finding>,
+    warnings: &mut Vec<Finding>,
 ) {
+    let path = if where_ == TOP_LEVEL { "" } else { where_ };
+    let place = Finding {
+        path: path.to_string(),
+        key: key.as_str().map(str::to_string),
+        ..Finding::default()
+    };
     let label = key_label(key);
     let near = match key.as_str() {
         Some(s) => near_miss(s, known),
         None => None,
     };
     match near {
-        Some(matched) => errors.push(format!(
-            "{where_}: unknown key {label} on {owner} — did you mean '{matched}'? \
-             As written it is ignored."
-        )),
+        Some(matched) => errors.push(Finding {
+            message: format!(
+                "{where_}: unknown key {label} on {owner} — did you mean '{matched}'? \
+                 As written it is ignored."
+            ),
+            ..place
+        }),
         None => {
             let known_sorted: Vec<&String> = known.iter().collect();
             let known_list = known_sorted
@@ -148,9 +161,12 @@ fn report_unknown_key(
                 .map(|s| s.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
-            warnings.push(format!(
-                "{where_}: unknown key {label} on {owner} is ignored. Known keys: {known_list}."
-            ));
+            warnings.push(Finding {
+                message: format!(
+                    "{where_}: unknown key {label} on {owner} is ignored. Known keys: {known_list}."
+                ),
+                ..place
+            });
         }
     }
 }
@@ -187,8 +203,8 @@ fn effects_or_steps(dict: &electricity_value::Dict) -> Option<&Value> {
 fn walk_unknown_keys(
     effects: Option<&Value>,
     path: &str,
-    errors: &mut Vec<String>,
-    warnings: &mut Vec<String>,
+    errors: &mut Vec<Finding>,
+    warnings: &mut Vec<Finding>,
 ) {
     let Some(Value::List(items)) = effects else {
         return;
@@ -227,7 +243,8 @@ fn walk_unknown_keys(
     }
 }
 
-fn unknown_keys(document: &Value) -> (Vec<String>, Vec<String>) {
+/// The errors and the warnings about keys nothing reads, in one walk.
+pub(crate) fn unknown_keys(document: &Value) -> (Vec<Finding>, Vec<Finding>) {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let Some(dict) = document.as_dict() else {
@@ -238,7 +255,8 @@ fn unknown_keys(document: &Value) -> (Vec<String>, Vec<String>) {
         let key_str = key.as_str();
         // Compared the way a near miss is, so `Label:` or `LABEL:` is refused too.
         if key_str.is_some_and(|s| s.trim().to_lowercase().replace('-', "_") == "label") {
-            errors.push(TOP_LEVEL_LABEL_ERROR.to_string());
+            let key = key_str.unwrap_or_default();
+            errors.push(Finding::at("", TOP_LEVEL_LABEL_ERROR.to_string()).with_key(key));
             continue;
         }
         let is_known = key_str.is_some_and(|s| TOP_LEVEL_KNOWN_KEYS.contains(s));
@@ -246,7 +264,7 @@ fn unknown_keys(document: &Value) -> (Vec<String>, Vec<String>) {
             report_unknown_key(
                 key,
                 &TOP_LEVEL_KNOWN_KEYS,
-                "top level",
+                TOP_LEVEL,
                 "the document",
                 &mut errors,
                 &mut warnings,
@@ -268,27 +286,38 @@ fn unknown_keys(document: &Value) -> (Vec<String>, Vec<String>) {
 
 /// `core/document_check.py::unknown_key_errors`.
 pub fn unknown_key_errors(document: &Value) -> Vec<String> {
-    unknown_keys(document).0
+    messages(unknown_keys(document).0)
 }
 
 /// `core/document_check.py::unknown_key_warnings`.
 pub fn unknown_key_warnings(document: &Value) -> Vec<String> {
-    unknown_keys(document).1
+    messages(unknown_keys(document).1)
 }
 
 /// `core/document_check.py::schema_errors`, text and order included --
 /// see `electricity_schema::orchestration_errors`'s own doc comment for
 /// how.
 pub fn schema_errors(document: &Value) -> Vec<String> {
+    messages(schema_findings(document))
+}
+
+fn schema_findings(document: &Value) -> Vec<Finding> {
     let instance = to_schema_instance(document);
     electricity_schema::orchestration_errors(document, &instance)
         .into_iter()
-        .map(|e| e.describe())
+        .map(|err| {
+            let message = err.describe();
+            Finding::at(err.location, message)
+        })
         .collect()
 }
 
 /// `core/document_check.py::group_field_errors`.
 pub fn group_field_errors(document: &Value) -> Vec<String> {
+    messages(group_field_findings(document))
+}
+
+fn group_field_findings(document: &Value) -> Vec<Finding> {
     let mut errors = Vec::new();
     let Some(dict) = document.as_dict() else {
         return errors;
@@ -303,7 +332,7 @@ pub fn group_field_errors(document: &Value) -> Vec<String> {
     errors
 }
 
-fn walk_group_fields(effects: Option<&Value>, path: &str, errors: &mut Vec<String>) {
+fn walk_group_fields(effects: Option<&Value>, path: &str, errors: &mut Vec<Finding>) {
     let Some(Value::List(items)) = effects else {
         return;
     };
@@ -317,11 +346,12 @@ fn walk_group_fields(effects: Option<&Value>, path: &str, errors: &mut Vec<Strin
             && is_known_effect_type(&effect_type)
             && !LEAF_EFFECT_TYPES.contains(&effect_type.as_str())
         {
-            errors.push(format!(
+            let message = format!(
                 "{here}: 'group' is only allowed on tool/prompt effects (it names a \
                  concurrency-group slot a leaf effect holds at dispatch) — found on a \
                  '{effect_type}' effect."
-            ));
+            );
+            errors.push(Finding::at(&here, message).with_key("group"));
         }
         for child_key in CHILD_KEYS {
             walk_group_fields(
@@ -357,6 +387,10 @@ fn iface_inputs(document: &Value) -> Option<&electricity_value::Dict> {
 
 /// `core/document_check.py::interface_unknown_type_errors`.
 pub fn interface_unknown_type_errors(document: &Value) -> Vec<String> {
+    messages(interface_unknown_type_findings(document))
+}
+
+fn interface_unknown_type_findings(document: &Value) -> Vec<Finding> {
     let mut errors = Vec::new();
     let Some(inputs) = iface_inputs(document) else {
         return errors;
@@ -374,11 +408,13 @@ pub fn interface_unknown_type_errors(document: &Value) -> Vec<String> {
                 continue;
             }
         }
-        errors.push(format!(
+        let message = format!(
             "interface.inputs.{}.type: {} is not a recognized type — expected one of {allowed}.",
             key.py_str(),
             declared_type.py_repr(),
-        ));
+        );
+        let path = format!("interface.inputs.{}", key.py_str());
+        errors.push(Finding::at(path, message).with_key("type"));
     }
     errors
 }
@@ -397,6 +433,10 @@ fn unquote_hint(value: &str, declared_type: &str) -> String {
 
 /// `core/document_check.py::interface_default_type_errors`.
 pub fn interface_default_type_errors(document: &Value) -> Vec<String> {
+    messages(interface_default_type_findings(document))
+}
+
+fn interface_default_type_findings(document: &Value) -> Vec<Finding> {
     let mut errors = Vec::new();
     let Some(inputs) = iface_inputs(document) else {
         return errors;
@@ -419,13 +459,15 @@ pub fn interface_default_type_errors(document: &Value) -> Vec<String> {
             Value::Str(s) => unquote_hint(s, declared_type),
             _ => String::new(),
         };
-        errors.push(format!(
+        let message = format!(
             "interface.inputs.{}.default: declared type '{}' but {} is {}{hint}.",
             key.py_str(),
             declared_type,
             default_value.py_repr(),
             py_class_name(default_value),
-        ));
+        );
+        let path = format!("interface.inputs.{}", key.py_str());
+        errors.push(Finding::at(path, message).with_key("default"));
     }
     errors
 }
@@ -435,11 +477,17 @@ pub fn interface_default_type_errors(document: &Value) -> Vec<String> {
 /// placement, then an `interface.inputs` unrecognized type, then a
 /// default that doesn't match its (recognized) type.
 pub fn structural_errors(document: &Value) -> Vec<String> {
-    let mut errors = unknown_key_errors(document);
-    errors.extend(schema_errors(document));
-    errors.extend(group_field_errors(document));
-    errors.extend(interface_unknown_type_errors(document));
-    errors.extend(interface_default_type_errors(document));
+    let (errors, _) = unknown_keys(document);
+    messages(structural_findings(document, errors))
+}
+
+/// [`structural_errors`], each with its place. *errors* are
+/// [`unknown_keys`]'s own, which a check has already.
+pub(crate) fn structural_findings(document: &Value, mut errors: Vec<Finding>) -> Vec<Finding> {
+    errors.extend(schema_findings(document));
+    errors.extend(group_field_findings(document));
+    errors.extend(interface_unknown_type_findings(document));
+    errors.extend(interface_default_type_findings(document));
     errors
 }
 

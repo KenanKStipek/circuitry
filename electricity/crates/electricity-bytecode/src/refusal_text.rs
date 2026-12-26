@@ -15,6 +15,7 @@
 //! move (every existing CLI/refusal test keeps passing unmodified).
 
 use crate::refusal::{Refusal, RefusalReason};
+use electricity_value::Value;
 
 /// This crate's own version -- see this module's own doc comment for
 /// why it is always identical to `electricity` (lib)'s own `VERSION`.
@@ -71,6 +72,46 @@ pub fn format_refusal(refusal: &Refusal) -> String {
         "electricity {VERSION} {PREVIEW_MARKER}: {} is {}; use `cof run` instead",
         refusal.path,
         refusal_reason_text(&refusal.reason)
+    )
+}
+
+/// The preview-marker refusal for a document/config that configures
+/// persistence or runtime plugins (issue #431's "Out of scope"
+/// section: "refused with the preview marker, after the step-6/9
+/// validation" -- PR #441) -- *reason* names what was
+/// configured ("runtime.persistence"/"runtime plugins (...)"). No
+/// `EffectPath` to report, unlike [`format_refusal`]'s own per-effect
+/// refusals: this is a run-level setting, not a node in the compiled
+/// tree.
+pub fn format_config_refusal(reason: &str) -> String {
+    format!(
+        "electricity {VERSION} {PREVIEW_MARKER}: {reason} is not \
+         supported until a later milestone; use `cof run` instead"
+    )
+}
+
+/// What [`format_config_refusal`] is told about a document's `plugins:`.
+pub fn runtime_plugins_reason(plugins: &[Value]) -> String {
+    let names: Vec<String> = plugins.iter().map(Value::py_str).collect();
+    format!("runtime plugins ({})", names.join(", "))
+}
+
+/// The adapters Circuitry knows and electricity has no builder for, ever.
+/// A run asks its own adapter registry; this list is for a caller without
+/// one, and a test in `electricity` (lib) keeps the two the same.
+pub const PERMANENTLY_REFUSED_ADAPTERS: &[&str] = &["litellm"];
+
+/// The preview-marker refusal for a Circuitry-known adapter name this
+/// build has no builder for at all (issue #495) --
+/// unlike [`format_config_refusal`]'s own "later milestone" phrasing,
+/// this one never promises electricity will run it eventually: as of
+/// issue #539, `litellm` is the only such name (it embeds the Python
+/// `litellm` package, which electricity neither embeds nor
+/// reimplements), and stays refused for good.
+pub fn format_permanent_adapter_refusal(name: &str) -> String {
+    format!(
+        "electricity {VERSION} {PREVIEW_MARKER}: adapter '{name}' has no \
+         electricity builder and is refused permanently; use `cof run` instead"
     )
 }
 

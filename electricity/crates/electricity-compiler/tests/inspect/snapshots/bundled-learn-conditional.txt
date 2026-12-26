@@ -1,0 +1,47 @@
+name "conditional" 22:7-22:18
+if access 39:11-39:17 [effects[0]] 38:5-50:55
+    state prime.access
+    field type 38:5-38:9 = 38:11-38:13
+    field name 39:5-39:9 = 39:11-39:17
+    field if 40:5-40:7 = 41:7-42:42
+    field then 43:5-43:9 = 44:7-46:73
+    field else 47:5-47:9 = 48:7-50:55
+    if cel "state.input.role == 'admin'" 42:13-42:42
+    reads input.role 42:14-42:30 in effects[0].if.expr -> -
+    Then
+      yield greeting 45:15-45:23 [effects[0].then[0]] 44:9-46:73
+          state prime.access.greeting
+          field type 44:9-44:13 = 44:15-44:20
+          field name 45:9-45:13 = 45:15-45:23
+          field template 46:9-46:17 = 46:19-46:73
+    Else
+      yield greeting 49:15-49:23 [effects[0].else[0]] 48:9-50:55
+          state prime.access.greeting
+          field type 48:9-48:13 = 48:15-48:20
+          field name 49:9-49:13 = 49:15-49:23
+          field template 50:9-50:17 = 50:19-50:55
+if approval 57:11-57:19 [effects[1]] 56:5-68:76
+    state prime.approval
+    field type 56:5-56:9 = 56:11-56:13
+    field name 57:5-57:9 = 57:11-57:19
+    field if 58:5-58:7 = 59:7-60:93
+    field then 61:5-61:9 = 62:7-64:116
+    field else 65:5-65:9 = 66:7-68:76
+    if model "Does this request change or delete stored data? Request: {{input.request}}" 60:17-60:93
+    reads input.request 60:77-60:90 in effects[1].if.template -> -
+    Then
+      yield reply 63:15-63:20 [effects[1].then[0]] 62:9-64:116
+          state prime.approval.reply
+          field type 62:9-62:13 = 62:15-62:20
+          field name 63:9-63:13 = 63:15-63:20
+          field template 64:9-64:17 = 64:19-64:116
+          reads input.request 64:100-64:113 in effects[1].then[0].template -> -
+    Else
+      prompt reply 67:15-67:20 [effects[1].else[0]] 66:9-68:76
+          state prime.approval.reply
+          field type 66:9-66:13 = 66:15-66:21
+          field name 67:9-67:13 = 67:15-67:20
+          field template 68:9-68:17 = 68:19-68:76
+          reads input.request 68:60-68:73 in effects[1].else[0].template -> -
+input role string required 27:5-27:9
+input request string required 31:5-31:12
