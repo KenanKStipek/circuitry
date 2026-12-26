@@ -672,18 +672,11 @@ def run(req: RunRequest) -> RunResult:
             choice = unchosen_model(
                 req.adapter.name, effective.runtime, effective.unchosen_model
             )
-            effective = replace(
-                effective,
-                model=getattr(req.adapter, "default_model", "") or choice.model,
-                sources={
-                    **effective.sources,
-                    **(
-                        {"model": choice.source}
-                        if effective.sources.get("model") != "router"
-                        else {}
-                    ),
-                },
-            )
+            model = getattr(req.adapter, "default_model", "") or choice.model
+            sources = dict(effective.sources)
+            if sources.get("model") != "router":
+                sources["model"] = choice.source if model == choice.model else "config"
+            effective = replace(effective, model=model, sources=sources)
         warnings.extend(effective.warnings)
         resolved_out = effective.out
 

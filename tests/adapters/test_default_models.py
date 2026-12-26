@@ -265,5 +265,7 @@ def test_an_injected_adapter_uses_its_own_default(
         adapter = _adapter("groq", monkeypatch, **config)
         result = _run(tmp_path, MODEL_CALLS["prompt"], {}, adapter=adapter)
         assert sent.pop()["model"] == model
-        assert result.state["runtime"]["effective_settings"]["model"] == model
+        settings = result.state["runtime"]["effective_settings"]
+        assert settings["model"] == model
+        assert settings["sources"]["model"] == ("config" if config else "default")
         assert ("nobody chose a model" in str(result.error)) == (model != "mine")
