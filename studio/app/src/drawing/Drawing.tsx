@@ -275,7 +275,7 @@ function BoxShape(props: {
   return (
     <Show when={isStep(box())} fallback={<Mark box={box()} />}>
       <g
-        class={["drawing-box", box().shape, look()?.status, { written: box().written, folded: box().folded }]}
+        class={["drawing-box", `drawing-${box().shape}`, look()?.status, { written: box().written, folded: box().folded }]}
         role="button"
         tabindex={props.tabStop ? 0 : -1}
         data-step={box().id}

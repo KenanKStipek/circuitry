@@ -1,5 +1,6 @@
 /*
- * The drawing of a document. The type of each text is in measure.ts too, which measures it: a test
+ * The drawing of a document. Its shapes are `drawing-step` and so on, for daisyUI and the settings'
+ * preview have a `step` of their own. The type of each text is in measure.ts too, which measures it: a test
  * compares the two.
  */
 @layer components {
@@ -31,10 +32,10 @@
   .drawing-box.written .title {
     font-size: 14.5px;
   }
-  .drawing-box.question .title {
+  .drawing-box.drawing-question .title {
     font-weight: 600;
   }
-  .drawing-box.frame .title {
+  .drawing-box.drawing-frame .title {
     font-size: 16.5px;
     font-weight: 700;
   }
@@ -60,7 +61,7 @@
     fill: var(--c-dim);
     font: 600 15px var(--mono);
   }
-  .drawing-box.frame .sign {
+  .drawing-box.drawing-frame .sign {
     fill: var(--c-fg-muted);
     font-size: 17px;
   }
@@ -73,7 +74,7 @@
   .drawing-box .inside {
     fill: transparent;
   }
-  .drawing-box.frame .body {
+  .drawing-box.drawing-frame .body {
     fill: none;
   }
   .drawing-ground {
@@ -88,11 +89,11 @@
     stroke-width: 1.8;
     stroke-linecap: round;
   }
-  .drawing-box.question .body {
+  .drawing-box.drawing-question .body {
     stroke: color-mix(in oklab, var(--c-accent-secondary) 55%, var(--c-background));
     stroke-width: 2;
   }
-  .drawing-box.question .sign,
+  .drawing-box.drawing-question .sign,
   .drawing-box.written .sign {
     fill: var(--c-accent-secondary);
   }
@@ -128,32 +129,32 @@
   .of-run .drawing-box:is(.waiting, .skipped, .not-taken) .title {
     fill: var(--c-fg-muted);
   }
-  .of-run .drawing-box.question.waiting .sign {
+  .of-run .drawing-box.drawing-question.waiting .sign {
     fill: var(--c-dim);
   }
-  .of-run .drawing-box.frame.waiting .body {
+  .of-run .drawing-box.drawing-frame.waiting .body {
     stroke: var(--c-bg-surface);
   }
   .drawing-box:is(.skipped, .not-taken) > :not(.ring) {
     opacity: 0.55;
   }
-  .of-run .drawing-box.step.done .body {
+  .of-run .drawing-box.drawing-step.done .body {
     stroke: color-mix(in oklab, var(--c-status-done) 45%, var(--c-background));
   }
-  .drawing-box.done:not(.question) .sign {
+  .drawing-box.done:not(.drawing-question) .sign {
     fill: var(--c-status-done);
   }
-  .drawing-box.frame.done .sign {
+  .drawing-box.drawing-frame.done .sign {
     fill: var(--c-fg-muted);
   }
-  .of-run .drawing-box.question.done .body {
+  .of-run .drawing-box.drawing-question.done .body {
     stroke: var(--c-accent-secondary);
   }
   .drawing-box.running .body {
     stroke: var(--c-accent-primary);
     stroke-width: 2.4;
   }
-  .drawing-box.running:not(.frame) .body {
+  .drawing-box.running:not(.drawing-frame) .body {
     fill: color-mix(in oklab, var(--c-accent-primary) 13%, var(--c-background));
   }
   .of-run .drawing-box.running :is(.sign, .title) {

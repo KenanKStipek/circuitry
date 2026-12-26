@@ -30,7 +30,8 @@ test("the table of letter widths is the typeface's", async ({ page }) => {
   if (process.env.UPDATE_WIDTHS) writeFileSync(TABLE, JSON.stringify(widths, null, 1) + "\n");
   const table = JSON.parse(readFileSync(TABLE, "utf8")) as typeof widths;
   expect(Object.keys(table)).toEqual(Object.keys(widths));
+  // Chromium on Linux sets letters on whole pixels, up to half a pixel from where others do.
   for (const [style, letters] of Object.entries(widths))
     for (const [letter, width] of Object.entries(letters))
-      expect(Math.abs(width - table[style]![letter]!), `${style} ${letter}`).toBeLessThan(0.3);
+      expect(Math.abs(width - table[style]![letter]!), `${style} ${letter}`).toBeLessThan(0.51);
 });

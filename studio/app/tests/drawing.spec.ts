@@ -33,7 +33,7 @@ const fits = (page: Page) =>
 
 test.describe("pictures", () => {
   // For a picture Playwright adds a style of its own, which the page's policy refuses.
-  test.use({ bypassCSP: true, viewport: { width: 960, height: 840 } });
+  test.use({ bypassCSP: true, viewport: { width: 1000, height: 860 } });
 
   for (const theme of ["catppuccin-mocha", "gruvbox-light"])
     for (const [name, address] of [
@@ -52,7 +52,7 @@ for (const name of ["issue", "loops", "big-branches", "long-names", "agents/agen
   test(`every text of ${name} is inside its box`, async ({ page }) => {
     await open(page, name);
     const outside = await page.evaluate(() =>
-      Array.from(document.querySelectorAll<SVGGElement>(".drawing-box:not(.frame)")).flatMap((box) => {
+      Array.from(document.querySelectorAll<SVGGElement>(".drawing-box:not(.drawing-frame)")).flatMap((box) => {
         const body = box.querySelector<SVGGraphicsElement>(".body")!.getBBox();
         return Array.from(box.querySelectorAll("text")).flatMap((text) => {
           const words = text.getBBox();
@@ -66,12 +66,12 @@ for (const name of ["issue", "loops", "big-branches", "long-names", "agents/agen
 test("every text has the type that it is measured in", async ({ page }) => {
   await open(page, "issue&run=ended");
   const places: Record<TextStyle, string> = {
-    title: ".step:not(.written) .title",
-    small: ".step.written .title",
-    question: ".question .title",
-    note: ".step .line",
-    frame: ".frame .title",
-    aside: ".frame .aside",
+    title: ".drawing-step:not(.written) .title",
+    small: ".drawing-step.written .title",
+    question: ".drawing-question .title",
+    note: ".drawing-step .line",
+    frame: ".drawing-frame .title",
+    aside: ".drawing-frame .aside",
     label: ".drawing-label.yes",
     answer: ".answer-text",
   };
@@ -82,6 +82,15 @@ test("every text has the type that it is measured in", async ({ page }) => {
     }, place);
     expect(type, place).toBe(TEXT_FONTS[style as TextStyle].replaceAll("'", ""));
   }
+});
+
+test("a step that a model wrote has the sign and the color of a decision until it runs", async ({ page }) => {
+  await open(page, "issue&run=plan");
+  const sign = (name: RegExp) => step(page, name).locator(".sign");
+  const color = (name: RegExp) => sign(name).evaluate((element) => getComputedStyle(element).fill);
+  await expect(sign(/^issue_reply/)).toHaveText("◆");
+  expect(await color(/^issue_reply/)).toBe(await color(/^Is this a bug/));
+  expect(await color(/^changelog_entry/)).not.toBe(await color(/^issue_reply/));
 });
 
 test("a drawing that fits is neither zoomed nor moved", async ({ page }) => {
