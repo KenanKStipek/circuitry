@@ -18,10 +18,16 @@ import typer.testing
 from circuitry.adapters.base import GenerateResult
 from circuitry.cli.app import app
 from circuitry.cli.detect import BackendStatus, DetectionResult
+from circuitry.cli.doctor import _load_extension_registries
 from circuitry.default_models import DEFAULT_MODELS
 from circuitry.preflight import CheckResult
 
 runner = typer.testing.CliRunner()
+
+
+# The tests below put stand-ins in the place of names that `cof doctor` binds on
+# first use.
+_load_extension_registries()
 
 
 def _write_config(tmp_path: Path, **overrides: object) -> Path:

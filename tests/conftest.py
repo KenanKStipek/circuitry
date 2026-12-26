@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import signal
 import sys
 from pathlib import Path
@@ -16,6 +17,13 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
+
+# On Linux, GNU readline (which pytest loads) writes the terminal's size into the
+# environment that child processes inherit, the workers of `pytest -n` among
+# them. A console keeps the width it finds there when it is made, and a test
+# that asks for another one would not get it.
+for _name in ("COLUMNS", "LINES"):
+    os.environ.pop(_name, None)
 
 _CURRENT_TEST_ID = ""
 _ORIG_STORE_ENSURE_DICT: Any = None
