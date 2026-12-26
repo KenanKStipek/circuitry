@@ -8,11 +8,13 @@ The **dynamic** is the answer: composition as a first-class operator. It takes a
 
 ```
 Dynamic ::= { type: 'dynamic', name: NAME, effects: Effect+,
+              finally?: Effect+,                      — cleanup that always runs (chapter 5)
               flow?: 'chain' | 'tree',                — default chain
               max_concurrency?: INT≥1,                — tree only
               stop_on_error?: BOOL,
               on_error?: 'fail'|'skip'|'continue',
-              labels?: MAP, description?: STRING }
+              resume?: 'continue' | 'restart',        — default continue (chapter 13)
+              labels?: MAP, label?: TEMPLATE, description?: STRING }
 ```
 
 `name` and a non-empty `effects` list are required. A dynamic *always* contains effects and *never* decides anything — it is pure structure. That is what separates it from the three cybernetic effects in Part II, which also contain effects but exist to read state and steer.

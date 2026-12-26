@@ -96,13 +96,14 @@ tier names for `cyberdiner`, real model identifiers for local adapters. The
 router does not interpret the string, only resolves which one a score
 selects.
 
-## The three switches
+## The four switches
 
 | Switch | Default | Requires | Turns on |
 | --- | --- | --- | --- |
 | `scoring` | `false` | — | The deterministic scorer, run on every prompt effect. |
 | `routing` | `false` | `scoring` | Band-based model selection from the score. |
 | `decomposition` | `false` | `scoring` | Splitting an over-complex effect into chunks (see [Complexity Configuration §decomposition](complexity-config.md#decomposition)). |
+| `splitting` | `false` | — | Splitting an effect whose rendered input is over a token budget into parts (see [Complexity Configuration §splitting](complexity-config.md#splitting)). |
 
 **Scoring is the substrate.** Routing and decomposition each consume
 scores, so enabling either one without `scoring.enabled: true` fails at
@@ -110,11 +111,13 @@ config resolution with a message naming the missing prerequisite — it is
 not a warning that lets the run continue unrouted. Routing and decomposition
 are otherwise independent of each other: score alone, score + route,
 score + decompose, and all three together are all valid combinations.
+Splitting goes by an estimate of the tokens, not by a score, so it needs none
+of the others.
 
 Per-run flags (`--scoring/--no-scoring`, `--routing/--no-routing`,
-`--decompose/--no-decompose`) force one switch for a single `cof run`
-without touching any file, and the TUI's launch form offers the same three
-switches as tri-state dropdowns. Both are documented in full — including
+`--decompose/--no-decompose`, `--split/--no-split`) force one switch for a
+single `cof run` without touching any file, and the TUI's launch form offers
+the same four switches as tri-state dropdowns. Both are documented in full — including
 the flags' own precedence and the `--no-routing`-overrides-a-pin rule — in
 [Complexity Configuration §Per-run flags](complexity-config.md#per-run-flags-cof-run---scoringroutingdecompose).
 
@@ -317,9 +320,10 @@ A `reflector_generated` effect is planned from its `plan_from_step` prompt's
 output at runtime; nothing exists to score before the run reaches it. A
 `use` effect's referenced orchestration is not compiled until it executes,
 so its children never appear in the frozen tree `cof score` walks. A `tool`
-effect calls a plugin, not a model — there is no prompt to measure. And an
+effect calls a plugin, not a model — there is no prompt to measure — and a
+`yield` or a `report` renders a template without calling a model. And an
 effect a `--profile` disabled will not run at all. `cof score` reports all
-four as rows with `scoreable: false` and a `reason`, never by omitting them
+six as rows with `scoreable: false` and a `reason`, never by omitting them
 — an inventory that silently dropped rows would look complete when it
 is not. See [`cof score` §What the preview cannot know](score-command.md#what-the-preview-cannot-know)
 for the full table and the exact wording each case reports.

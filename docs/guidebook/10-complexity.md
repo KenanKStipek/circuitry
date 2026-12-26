@@ -1,6 +1,6 @@
 # Complexity — scoring and routing
 
-The system measuring itself. Every prompt in a run has a difficulty — a two-line classification is not a forty-reference audit — and a runtime that can *measure* that difficulty can act on it: send the easy prompt to a small, fast, cheap model and the hard one to a large one, and say afterwards which it chose and why. Circuitry does this with three independent switches, all off by default: **scoring** measures, **routing** chooses a model from the measurement, and [**decomposition**](11-decomposition.md) splits what is too big for any one model to do well.
+The system measuring itself. Every prompt in a run has a difficulty — a two-line classification is not a forty-reference audit — and a runtime that can *measure* that difficulty can act on it: send the easy prompt to a small, fast, cheap model and the hard one to a large one, and say afterwards which it chose and why. Circuitry does this with four switches, all off by default: **scoring** measures, **routing** chooses a model from the measurement, [**decomposition**](11-decomposition.md) splits what is too hard for any one model to do well, and [**splitting**](11-decomposition.md#the-other-trigger-size) cuts up input that is too long for the model.
 
 This chapter is the first two. Nothing in it requires a model call: scoring is deterministic and mechanical, and routing is a table lookup.
 
@@ -91,7 +91,7 @@ $ cof score reply.yml --config bands.json
 2 scored, 2 not scoreable, 4 effect(s) total.
 ```
 
-Here `reply.yml` is the reply-and-critique document from [Composition](09-composition.md). `cof score` compiles the document and scores each prompt's *template* with no state available — a static preview, no model calls. Five signals are identical either way; `prompt_size` and `keywords` move once real state is interpolated, usually upward. Four kinds of effect cannot be scored at all and are reported as rows with a reason rather than dropped: a `use` (its child is not compiled until it runs), a `tool` (no prompt), a reflector-generated effect (does not exist yet), and an effect a profile disabled. `--json` gives the same table as data.
+Here `reply.yml` is the reply-and-critique document from [Composition](09-composition.md). `cof score` compiles the document and scores each prompt's *template* with no state available — a static preview, no model calls. Five signals are identical either way; `prompt_size` and `keywords` move once real state is interpolated, usually upward. Six kinds of effect cannot be scored at all and are reported as rows with a reason rather than dropped: a `use` (its child is not compiled until it runs), a `tool`, a `yield` and a `report` (no model call, so no prompt), a reflector-generated effect (does not exist yet), and an effect a profile disabled. `--json` gives the same table as data.
 
 ## Routing
 
@@ -165,17 +165,18 @@ One line per prompt effect, printed the moment before it dispatches, read straig
 cof run issue_to_pr.yml --scoring --routing              # force both on for this run
 cof run issue_to_pr.yml --no-routing                     # off, whatever config says — beats a profile pin too
 cof run issue_to_pr.yml --scoring --decompose --dry-run  # try decomposition without editing config
+cof run issue_to_pr.yml --split                          # cut up oversized input; needs no scoring
 ```
 
 Each flag flips one `enabled` field; the rest of the sub-block (weights, bands, thresholds) is whatever config or the document already set. The block itself rides the normal `runtime.*` precedence — a document's `runtime.complexity` **replaces** the config's wholesale rather than merging, so a document that overrides it must restate everything it still wants:
 
 ```
---scoring/--routing/--decompose  >  orchestration runtime.complexity  >  config runtime.complexity  >  defaults
+--scoring/--routing/--decompose/--split  >  orchestration runtime.complexity  >  config runtime.complexity  >  defaults
 ```
 
-`runtime.effective_settings.sources.complexity` (and `.scoring`, `.routing`, `.decomposition`) records which layer won.
+`runtime.effective_settings.sources.complexity` (and `.scoring`, `.routing`, `.decomposition`, `.splitting`) records which layer won.
 
-Routing and decomposition each require scoring — enabling either without it is a config error naming the prerequisite — but not each other: score only, score + route, score + decompose, and all three are each valid.
+Routing and decomposition each require scoring — enabling either without it is a config error naming the prerequisite — but not each other: score only, score + route, score + decompose, and all three are each valid. Splitting goes by an estimate of the tokens, not by the score, so it needs none of the others.
 
 ## Anti-patterns
 

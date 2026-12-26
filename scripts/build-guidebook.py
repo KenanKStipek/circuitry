@@ -63,7 +63,8 @@ PARTS: list[tuple[str, list[str]]] = [
 ]
 APPENDICES = ["grammar.md"]
 
-HEADING = re.compile(r"^(#{1,5})\s", re.MULTILINE)
+HEADING = re.compile(r"^(#{1,5})\s")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 
 
@@ -71,6 +72,28 @@ def _slug(text: str) -> str:
     """GitHub-style anchor for a heading."""
     text = re.sub(r"[^\w\- ]", "", text.strip().lower())
     return re.sub(r"\s", "-", text)
+
+
+def _shift_headings(md: str) -> str:
+    """Move every heading down one level. A ``#`` line inside a fenced code
+    block is a comment of the example, so it stays as it is."""
+    out: list[str] = []
+    fence = ""  # the marker that opened the block we are in
+    for line in md.splitlines(keepends=True):
+        marker = FENCE.match(line.rstrip("\r\n"))
+        if fence:
+            if (
+                marker
+                and marker.group(1).startswith(fence)
+                and not marker.group(2).strip()
+            ):
+                fence = ""
+        elif marker:
+            fence = marker.group(1)
+        elif HEADING.match(line):
+            out.append("#")
+        out.append(line)
+    return "".join(out)
 
 
 def _pin_chapter_anchor(md: str, anchor: str) -> str:
@@ -159,16 +182,14 @@ def assemble(include_figure: Path | None) -> str:
         out.append(f"# {part_title}\n\n")
         for name in names:
             md = (GUIDEBOOK / name).read_text(encoding="utf-8")
-            md = HEADING.sub(
-                lambda m: "#" + m.group(1) + " ", md
-            )  # shift down one level
+            md = _shift_headings(md)
             md = _pin_chapter_anchor(md, anchors[name])
             out.append(_rewrite_links(md, anchors).strip() + "\n\n")
     # Appendices: LaTeX letters them (A, B, …); other writers ignore the raw block.
     out.append("```{=latex}\n\\appendix\n```\n\n")
     for name in APPENDICES:
         md = (GUIDEBOOK / name).read_text(encoding="utf-8")
-        md = HEADING.sub(lambda m: "#" + m.group(1) + " ", md)
+        md = _shift_headings(md)
         md = _pin_chapter_anchor(md, anchors[name])
         out.append(_rewrite_links(md, anchors).strip() + "\n\n")
     return "".join(out)

@@ -11,15 +11,18 @@ NAME        ::= /^[A-Za-z_][A-Za-z0-9_]*$/          — never iter_<N> (reserved
                                                        reserved everywhere (structural slots)
 STRING, INT(≥0 unless noted), NUMBER, BOOL
 TEMPLATE    ::= STRING with Mustache: {{input.<k>}} {{prime.<path>.value}} {{<loop_var>}} {{_loop_index}}
-                (triple-stache {{{…}}} to skip HTML escaping)
+                (triple-stache {{{…}}} to skip HTML escaping; {{> name}} splices in a declared
+                prompt, or the text of a Yield or a text Prompt)
 CEL         ::= STRING in CEL (cel-python); 'state' bound to the shadow state's root, the only binding;
                 inside a loop's own body also state.<each.as> and state.iter.index;
-                an unset or null state. path makes the whole expression false (unless strict).
+                an unset or null state. read that decides the result makes it false (unless strict).
+                (has(), ?:, && / || and the list macros guard a read, as CEL defines them.)
                 Exception: a Tool/Use Expect's CEL binds 'value' and 'meta' directly (this
                 effect's own result, not state.value/state.meta) plus 'state' as usual.
 STATE_PATH  ::= dot-delimited path rooted at input. | prime. | runtime.
 BINDING_PATH ::= dot-delimited path rooted at an enclosing loop's each.as (or iter)
 REF         ::= { from: STATE_PATH | BINDING_PATH }     — passes the value unchanged
+JSON        ::= any JSON value
 JSONSCHEMA  ::= a JSON-Schema (draft-07) object
 ```
 
@@ -31,9 +34,20 @@ Orchestration ::= { effects: Effect+,                  — required, executed in
                                                           effort on cancellation; also legal on Dynamic
                     interface?: Interface,
                     flow?: Flow,                        — root topology, default chain
+                    prompts?: { NAME: TemplateOrFile … }, — named text for {{> name}}
+                    name?: TEMPLATE,                     — what it is called, the run's label; reads input. only
+                    description?: STRING,                — changes nothing about a run
                     version?: STRING,                   — author's own; runtime ignores
-                    adapter?: STRING, model?: STRING }  — legal, discouraged: capability
+                    adapter?: STRING, model?: STRING,    — legal, discouraged: capability
                                                           belongs to config/router
+                    runtime?: MAP,                       — run settings, see Static semantics 6
+                    plugins?: STRING* }                  — runtime plugins to load
+
+TemplateOrFile ::= TEMPLATE
+               | { file: FILE_PATH }                     — a template file, read when the document loads
+PromptText    ::= TemplateOrFile
+               | { file: REF, within: FILE_PATH | REF }  — read at dispatch, sent as it is; within: a folder,
+                                                          an absolute path or {from: input.<name>}
 
 Flow          ::= 'chain' | 'tree'
 OnError       ::= 'fail' | 'skip' | 'continue'          — effects
@@ -41,24 +55,27 @@ OnErrorLoop   ::= 'fail' | 'break' | 'continue'         — loops
 
 Interface     ::= { inputs?:  { NAME: InputDecl … },
                     outputs?: { NAME: OutputDecl … } }
-InputDecl     ::= { type?: 'string'|'number'|'boolean'|'array'|'object',
-                    required?: BOOL,                    — default false
+InputDecl     ::= { type?: 'string'|'number'|'integer'|'boolean'|'array'|'object',
+                    required?: BOOL,                     — default false
+                    default?: JSON,                      — used when the caller omits the input
                     description?: STRING }
 OutputDecl    ::= { path: STATE_PATH, type?: STRING, description?: STRING }
                 | STATE_PATH                            — shorthand for {path: …}
 ```
 
-## Effect — discriminated by `type`, seven productions
+`runtime` and `plugins` are not in the schema, which allows other keys at the top level: the run reads them itself.
+
+## Effect — discriminated by `type`, nine productions
 
 ```
-Effect ::= Prompt | Dynamic | If | Loop | Tool | Use | Reflector
+Effect ::= Prompt | Dynamic | If | Loop | Tool | Use | Reflector | Yield | Report
 ```
 
 ### Prompt — one model call → `prime.<name>.value`
 
 ```
 Prompt ::= { type: 'prompt', name: NAME,
-             template: TEMPLATE ⊕ messages: Message+,
+             template: PromptText ⊕ messages: Message+,
              prompt_type?: 'text'|'json'|'object'|'array'|'number'|'boolean'|'tool',   — default text
              schema: JSONSCHEMA,                        — REQUIRED iff prompt_type ∈ {json,object,array}
              model?: STRING, provider?: STRING, provider_fallbacks?: STRING*,
@@ -67,9 +84,9 @@ Prompt ::= { type: 'prompt', name: NAME,
              timeout_ms?: INT | {from: PATH, default?: INT}, deterministic?: BOOL,
              group?: STRING,                             — names a runtime.concurrency_groups key; leaf only
              split?: Split,                              — size trigger for decomposition, see below
-             on_error?: OnError, description?: STRING }
+             on_error?: OnError, label?: TEMPLATE, description?: STRING }
 
-Message ::= { role: 'system'|'user'|'assistant'|'tool', content: STRING }
+Message ::= { role: 'system'|'user'|'assistant'|'tool', content: PromptText }
 Asset   ::= { kind: STRING, ref: STRING }
 Retry   ::= { max_attempts?: INT≥1, backoff_ms?: INT }
 Split   ::= { enabled?: BOOL, budget_tokens?: INT≥1, max_parts?: INT≥2,
@@ -84,17 +101,20 @@ Dynamic ::= { type: 'dynamic', name: NAME, effects: Effect+,
                                                           effort on cancellation; always sequential
               flow?: Flow, max_concurrency?: INT≥1,     — tree only
               stop_on_error?: BOOL, on_error?: OnError,
-              labels?: MAP, description?: STRING }
+              resume?: 'continue' | 'restart',           — what --resume does when it did not finish;
+                                                          default continue
+              labels?: MAP, label?: TEMPLATE, description?: STRING }
 ```
 
 ### If — one branch runs
 
 ```
-If        ::= { type: 'if', if: Condition, then: Effect*,
+If        ::= { type: 'if' | 'conditional',              — 'conditional' is a deprecated spelling
+                if: Condition, then: Effect*,
                 else?: Effect*, name?: NAME,             — named ⇒ nested paths + decision meta;
                                                            unnamed ⇒ branch effects merge into parent scope
                 threshold?: NUMBER∈[0,1],                — deprecated, no effect: see If
-                on_error?: OnError, labels?: MAP, description?: STRING }
+                on_error?: OnError, labels?: MAP, label?: TEMPLATE, description?: STRING }
 
 Condition ::= { mode: 'model', template: TEMPLATE }      — LLM answers yes/no
             | { mode: 'cel',   expr: CEL,                — deterministic
@@ -120,7 +140,8 @@ Loop ::= { type: 'loop', body: Effect+,
            max_iterations?: INT≥1,                       — no default (uncapped); each: a longer collection
                                                            fails at start unless each.truncate
            min_iterations?: INT,                        — while loops only
-           on_error?: OnErrorLoop, labels?: MAP, description?: STRING }
+           on_error?: OnErrorLoop, labels?: MAP,
+           label?: TEMPLATE, description?: STRING }      — label: rendered for every pass, names the pass
 ```
 
 Read grammar (post-loop unless noted): `prime.<step>.value` (this pass, body/while only) ·
@@ -141,7 +162,7 @@ Tool ::= { type: 'tool', name: NAME, provider: PLUGIN_NAME,
            params_json?: TEMPLATE,                       — renders to a JSON object; deep-merged over params
            group?: STRING,                               — names a runtime.concurrency_groups key; leaf only
            timeout_ms?: INT | {from: PATH, default?: INT}, retries?: Retry, expect?: Expect,
-           on_error?: OnError, description?: STRING }
+           on_error?: OnError, label?: TEMPLATE, description?: STRING }
 
 Expect ::= CEL                                           — shorthand for {mode: cel, expr: CEL}
          | { mode: 'cel',   expr: CEL }                  — over this effect's own value/meta, plus state
@@ -152,13 +173,16 @@ Expect ::= CEL                                           — shorthand for {mode
 
 ```
 Use ::= { type: 'use', name: NAME,
-          ref: LIBRARY_REF ⊕ path: FILE_PATH ⊕ inline: TEMPLATE,   — inline renders to YAML at runtime
-          validate?: BOOL,                               — default true; schema-gates inline YAML
+          ref: LIBRARY_REF ⊕ path: FILE_PATH ⊕ inline: TEMPLATE   — inline renders to YAML at runtime
+          ⊕ orchestration: STRING,                       — deprecated: write ref or path
+          validate?: BOOL,                               — default true; checks the child as cof check does
           inputs?: { NAME: value|TEMPLATE|REF … },       — become the child's input.*; TEMPLATE arrives as text
           outputs?: { NAME: OutputDecl … },              — omitted ⇒ full child namespace exposed
           retries?: Retry,                               — a retry re-runs the whole child from scratch
           expect?: Expect,                                — over this effect's own mapped value/meta, plus state
-          on_error?: OnError, description?: STRING }
+          allow_tools?: PLUGIN_NAME*,                    — more tools a generated inline child may use; literal
+          resume?: 'continue' | 'restart',               — as on Dynamic
+          on_error?: OnError, label?: TEMPLATE, description?: STRING }
 
 LIBRARY_REF ::= '<category>/<name>' | '<source>:<category>/<name>'
 ```
@@ -172,7 +196,29 @@ Reflector ::= { type: 'reflector', name: NAME, effects: Effect+,   — base temp
                 generated_key?: STRING,                  — default generated
                 stop_on_done?: BOOL,                     — default true
                 max_effects?: INT≥1,                     — default 8
-                prime_template?: STRING, flow?: Flow, description?: STRING }
+                max_steps?: INT≥1,                       — another name for max_effects
+                allow_tools?: PLUGIN_NAME*,              — more tools the plan may use; a literal list
+                prime_template?: STRING, flow?: Flow,
+                label?: TEMPLATE, description?: STRING } — no on_error
+```
+
+### Yield — a template rendered to text, no model call → `prime.<name>.value`
+
+```
+Yield ::= { type: 'yield', name: NAME, template: TemplateOrFile,
+            inputs?: MAP,                                — template vars for this effect only
+            on_error?: OnError, label?: TEMPLATE, description?: STRING }
+```
+
+### Report — a message to whoever watches the run
+
+```
+Report ::= { type: 'report', message: TEMPLATE,
+             name?: NAME,                                — named ⇒ {message, level, data} at prime.<name>.value;
+                                                          unnamed ⇒ no node
+             data?: MAP,                                 — a leaf is a literal, a TEMPLATE or a REF
+             level?: 'info' | 'warning',                 — default info
+             description?: STRING }                      — never fails the run: no on_error, no retries
 ```
 
 ## Static semantics (beyond shape)
@@ -182,7 +228,7 @@ Reflector ::= { type: 'reflector', name: NAME, effects: Effect+,   — base temp
 3. `schema` required ⇔ structured `prompt_type`; `template` required ⇔ `mode: model`; `expr` required ⇔ `mode: cel`; `model`, `question` and `state` required ⇔ `mode: decision`, whose keys no other mode takes.
 4. `collect` must name a body step, and needs a named loop to have anywhere to write — on an unnamed loop this is a `cof check` error naming the fix (give the loop a `name`). Chain-order reads only; tree siblings can't read each other.
 5. `use` cycle guard: an orchestration cannot (transitively) `use` itself.
-6. `runtime.*` in a document merges over config (orch wins) — the complexity block rides this.
+6. A key of a document's `runtime` replaces config's key of the same name whole, `complexity` included, so a document that sets one restates all it still wants. Three merge instead: `plugins` and `adapters` key by key, `secrets` by name. A `shell` or `service` `allowed_commands` that config pins can only be narrowed. A document that is not run by path may set only `complexity` and `state`; its other keys, and `plugins` that config doesn't list, are ignored with a warning.
 7. `finally` is legal only on the document root and on a Dynamic effect — anywhere else is a compile error. It shares its Dynamic's own name scope with `effects` (no separate `finally` namespace), so a `finally` effect's name must not repeat one already used in `effects`. A failure inside `finally` stops the `finally` effects listed after it, the same way a failing body effect stops the rest of `effects`, and never hides the main `effects`' own failure (reported as-is, with the `finally` failure added as a second note); on an otherwise-successful run, a `finally` failure fails it too, unless that `finally` effect's own `on_error` is `skip`/`continue`.
 8. A false or unreadable `expect` fails the attempt (`retries`/`on_error` apply) with `expect failed: <expr or template summary>`.
 

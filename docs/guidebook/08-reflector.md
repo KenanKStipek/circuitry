@@ -1,6 +1,6 @@
 # Reflector
 
-> "Control mechanisms that lay their own plans." — Gordon Pask, *An Approach to Cybernetics* (1961)
+> "…control mechanisms that lay their own plans." — Gordon Pask, *An Approach to Cybernetics* (1961), p. 11
 
 `if` chooses between plans that were written in advance. `loop` repeats one. The **reflector** writes the plan: it asks a model to *generate* the effects to run next, validates what came back against the same schema every hand-written document passes, executes it, and — if asked — does it again with the results in hand. It is the system planning itself, and it is the effect to reach for only when the steps cannot be known up front.
 
@@ -15,7 +15,9 @@ Reflector ::= { type: 'reflector', name: NAME, effects: Effect+,   — the plann
                 max_effects?: INT≥1,                     — effects per plan; default 8
                 stop_on_done?: BOOL,                     — default true
                 generated_key?: STRING,                  — default generated
-                prime_template?: STRING, flow?: Flow, description?: STRING }
+                allow_tools?: PLUGIN_NAME*,              — tools the plan may use beyond the document's own
+                prime_template?: STRING, flow?: Flow,
+                label?: TEMPLATE, description?: STRING }
 ```
 
 `name` and a non-empty `effects` list are required. Among the inner effects, one prompt — `propose_steps` by default, or whatever `plan_from_step` names — is the planner: its output *is* the plan.

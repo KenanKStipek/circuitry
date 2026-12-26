@@ -16,7 +16,9 @@ Prompt ::= { type: 'prompt', name: NAME,
              assets?: Asset*, retries?: Retry,
              timeout_ms?: INT | {from: PATH, default?: INT}, deterministic?: BOOL,
              group?: STRING,                             — names a runtime.concurrency_groups key; leaf only
-             on_error?: 'fail'|'skip'|'continue', description?: STRING }
+             split?: Split,                              — cuts up input over a token budget (chapter 11)
+             on_error?: 'fail'|'skip'|'continue',
+             label?: TEMPLATE, description?: STRING }
 ```
 
 Two fields are required: `name` and exactly one of `template` or `messages`. Everything else is a refinement.
