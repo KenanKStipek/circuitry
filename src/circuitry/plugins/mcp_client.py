@@ -40,21 +40,24 @@ Params:
   - ``arguments`` (optional): mapping of tool arguments. String values
     support Mustache rendering like every tool param.
   - ``operation`` (optional, ``call`` | ``list_tools``, default ``call``):
-    ``list_tools`` returns the server's tool catalog so orchestrations can
-    discover capabilities at runtime (e.g. feed them to a reflector).
+    ``list_tools`` returns the server's whole tool catalog, every page of
+    it, so orchestrations can discover capabilities at runtime (e.g. feed
+    them to a reflector).
   - ``parse`` (optional, ``auto`` | ``json`` | ``text``, default ``auto``):
-    ``auto`` prefers the server's ``structuredContent`` when present, else
+    ``auto`` prefers the server's structured content when present, else
     tries to parse the joined text content as a JSON object or array, else
     falls back to the raw text — structured → JSON-in-text → text. Bare
     JSON scalars (numbers, booleans, ``null``, quoted strings) in text are
     left as text, since a text-only reply is otherwise indistinguishable
-    from a plain string. ``json`` force-parses the
-    text content; on an ``isError`` response it returns ``value: None``
-    instead of raising when the text isn't JSON (the error is still
-    surfaced via ``stderr``/``ok``). ``text`` always returns the raw
-    joined text.
+    from a plain string. A server built with the Python SDK sends a tool's
+    plain return value (a string, a number, a list) as structured content
+    too, wrapped as ``{"result": ...}``; ``text`` gives the unwrapped text.
+    ``json`` force-parses the text content; on an ``is_error`` response it
+    returns ``value: None`` instead of raising when the text isn't JSON (the
+    error is still surfaced via ``stderr``/``ok``). ``text`` always returns
+    the raw joined text.
   - ``fail_on_error`` (optional, bool, default ``True``): the server
-    flagging ``isError`` sets ``ToolResult.ok = False``, which fails the
+    flagging ``is_error`` sets ``ToolResult.ok = False``, which fails the
     effect (``meta.error``, ``on_error`` applies) exactly like a raised
     exception. Set ``false`` to restore the old behaviour of always
     succeeding and letting the orchestration branch on ``raw.is_error``
@@ -66,16 +69,20 @@ ToolResult shape:
   - ``raw``: ``{server, tool, transport, operation, is_error, content,
     structured}``.
   - ``stdout``: ``None``. ``stderr``: the error text when the server flags
-    ``isError`` (surfaced rather than raised — let the orchestration decide,
+    ``is_error`` (surfaced rather than raised — let the orchestration decide,
     mirroring the http plugin's 4xx/5xx policy).
   - ``exit_code``: always ``None`` — this plugin spawns no process (stdio
-    MCP servers are a session, not a one-shot exec). The ``isError`` signal
+    MCP servers are a session, not a one-shot exec). The ``is_error`` signal
     lands on ``ToolResult.ok``, not here.
 
 Lifecycle: one fresh connection per call (subprocess spawn for stdio).
 Deliberately simple — it is correct and thread-safe under tree flow, where
 effects execute on a ThreadPoolExecutor. A per-run session cache is a
 future optimization if stdio spawn overhead matters.
+
+Fields of the SDK's own objects are read as plain attributes, never through
+``getattr`` with a default: a field the SDK renames then fails the effect,
+where a default would hide it (#1014).
 """
 
 from __future__ import annotations
@@ -88,11 +95,19 @@ import shutil
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import http_conventions
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+
+if TYPE_CHECKING:
+    from mcp import ClientSession
+    from mcp.types import CallToolResult, ContentBlock, Tool
+
+#: How many pages of tools ``list_tools`` reads before it gives up: a server
+#: that never ends its list would otherwise keep it busy for the whole budget.
+_MAX_TOOL_PAGES = 1000
 
 _TRANSPORTS = ("stdio", "http", "sse")
 
@@ -133,34 +148,32 @@ def resolve_transport(cfg: dict[str, Any]) -> str:
     return transport
 
 
-def _text_of(block: Any) -> str | None:
-    if getattr(block, "type", None) == "text":
-        text = getattr(block, "text", None)
-        if isinstance(text, str):
-            return text
-    return None
+def _text_of(block: ContentBlock) -> str | None:
+    return block.text if block.type == "text" else None
 
 
-def _dump_block(block: Any) -> dict[str, Any]:
-    dump = getattr(block, "model_dump", None)
-    if callable(dump):
-        try:
-            result = dump(mode="json")
-            if isinstance(result, dict):
-                return result
-        except Exception:
-            # Raw dump is best-effort metadata; fall through to the
-            # hand-rolled shape below rather than failing the tool call.
-            pass
-    return {"type": getattr(block, "type", None), "text": getattr(block, "text", None)}
-
-
-def _describe_tool(tool: Any) -> dict[str, Any]:
+def _describe_tool(tool: Tool) -> dict[str, Any]:
     return {
-        "name": getattr(tool, "name", None),
-        "description": getattr(tool, "description", None),
-        "input_schema": getattr(tool, "inputSchema", None),
+        "name": tool.name,
+        "description": tool.description,
+        "input_schema": tool.input_schema,
     }
+
+
+async def _list_all_tools(session: ClientSession) -> list[Tool] | None:
+    """The tools of every page, or ``None`` if the list doesn't end. It isn't
+    an exception, which the session's task group would wrap in one of its own."""
+    from mcp.types import PaginatedRequestParams
+
+    tools: list[Tool] = []
+    cursor: str | None = None
+    for _ in range(_MAX_TOOL_PAGES):
+        page = await session.list_tools(params=PaginatedRequestParams(cursor=cursor))
+        tools.extend(page.tools)
+        cursor = page.next_cursor
+        if cursor is None:
+            return tools
+    return None
 
 
 def _run_coroutine(coro: Coroutine[Any, Any, Any]) -> Any:
@@ -243,8 +256,7 @@ class McpPlugin:
         async def _go() -> dict[str, Any]:
             async with self._open_session(cfg) as session:
                 if operation == "list_tools":
-                    listed = await session.list_tools()
-                    return {"kind": "list", "tools": list(listed.tools)}
+                    return {"kind": "list", "tools": await _list_all_tools(session)}
                 called = await session.call_tool(tool_name, arguments)
                 return {"kind": "call", "result": called}
 
@@ -272,6 +284,11 @@ class McpPlugin:
             ) from exc
 
         if outcome["kind"] == "list":
+            if outcome["tools"] is None:
+                raise RuntimeError(
+                    f"MCP list_tools on server {server_name!r} failed: its list of "
+                    f"tools did not end after {_MAX_TOOL_PAGES} pages."
+                )
             tools_payload = [_describe_tool(t) for t in outcome["tools"]]
             return ToolResult(
                 value=tools_payload,
@@ -289,11 +306,10 @@ class McpPlugin:
                 exit_code=None,
             )
 
-        result = outcome["result"]
-        content = list(getattr(result, "content", None) or [])
-        structured = getattr(result, "structuredContent", None)
-        is_error = bool(getattr(result, "isError", False))
-        texts = [t for t in (_text_of(c) for c in content) if t is not None]
+        result: CallToolResult = outcome["result"]
+        structured = result.structured_content
+        is_error = result.is_error
+        texts = [t for t in (_text_of(c) for c in result.content) if t is not None]
         text = "\n".join(texts)
 
         value: Any
@@ -302,7 +318,7 @@ class McpPlugin:
                 value = _json.loads(text) if text else None
             except _json.JSONDecodeError as exc:
                 if is_error:
-                    # isError text is conventionally a plain error message,
+                    # An error's text is conventionally a plain error message,
                     # not JSON — surface it via stderr/exit_code below rather
                     # than crashing the effect.
                     value = None
@@ -331,7 +347,7 @@ class McpPlugin:
                 "transport": transport,
                 "operation": "call",
                 "is_error": is_error,
-                "content": [_dump_block(c) for c in content],
+                "content": [c.model_dump(mode="json") for c in result.content],
                 "structured": structured,
             },
             stdout=None,
@@ -352,18 +368,13 @@ class McpPlugin:
         transport = resolve_transport(cfg)
         if transport == "stdio":
             from mcp import StdioServerParameters
-            from mcp.client.stdio import stdio_client
+            from mcp.client.stdio import get_default_environment, stdio_client
 
             env_cfg = cfg.get("env") or None
             env: dict[str, str] | None = None
             if env_cfg is not None:
                 overrides = {str(k): str(v) for k, v in dict(env_cfg).items()}
-                try:
-                    from mcp.client.stdio import get_default_environment
-
-                    env = {**get_default_environment(), **overrides}
-                except ImportError:
-                    env = overrides
+                env = {**get_default_environment(), **overrides}
             kwargs: dict[str, Any] = {
                 "command": str(cfg["command"]),
                 "args": [str(a) for a in (cfg.get("args") or [])],

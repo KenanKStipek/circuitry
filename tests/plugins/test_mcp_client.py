@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,9 +11,16 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from mcp.types import (
+    CallToolResult,
+    ListToolsResult,
+    PaginatedRequestParams,
+    TextContent,
+    Tool,
+)
 
-from circuitry.plugins import build_plugin
-from circuitry.plugins.base import validate_tool_result
+from circuitry.plugins import build_plugin, mcp_client
+from circuitry.plugins.base import ToolResult, validate_tool_result
 from circuitry.plugins.mcp_client import McpPlugin, resolve_transport
 
 _SERVERS: dict[str, Any] = {
@@ -29,20 +37,14 @@ _SERVERS: dict[str, Any] = {
 # ---------------------------------------------------------------------------
 
 
-def _text_block(text: str) -> SimpleNamespace:
-    return SimpleNamespace(type="text", text=text)
-
-
 def _call_result(
     *,
     text: str | None = None,
     structured: Any = None,
     is_error: bool = False,
-) -> SimpleNamespace:
-    content = [_text_block(text)] if text is not None else []
-    return SimpleNamespace(
-        content=content, structuredContent=structured, isError=is_error
-    )
+) -> CallToolResult:
+    content = [TextContent(text=text)] if text is not None else []
+    return CallToolResult(content=content, structured_content=structured, is_error=is_error)
 
 
 class _FakeSession:
@@ -50,7 +52,7 @@ class _FakeSession:
         self,
         *,
         call_result: Any = None,
-        tools: list[Any] | None = None,
+        tools: list[Tool] | None = None,
         delay: float = 0.0,
     ) -> None:
         self.call_result = call_result
@@ -64,10 +66,12 @@ class _FakeSession:
             await asyncio.sleep(self.delay)
         return self.call_result
 
-    async def list_tools(self) -> Any:
+    async def list_tools(
+        self, *, params: PaginatedRequestParams | None = None
+    ) -> ListToolsResult:
         if self.delay:
             await asyncio.sleep(self.delay)
-        return SimpleNamespace(tools=self.tools)
+        return ListToolsResult(tools=self.tools)
 
 
 def _install_fake_session(
@@ -168,7 +172,7 @@ def test_call_tool_prefers_structured_content_in_auto(
 def test_auto_parses_json_text_when_structured_absent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Real servers often omit structuredContent and return JSON as a single
+    """Real servers often omit structured content and return JSON as a single
     text block (e.g. Robinhood MCP) — auto must still parse it to a dict,
     not hand back a raw string that breaks state.value.data.x reads."""
     session = _FakeSession(call_result=_call_result(text='{"a": 1}'))
@@ -249,7 +253,7 @@ def test_parse_json_with_invalid_body_raises(
 def test_parse_json_on_is_error_with_non_json_text_does_not_raise(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """isError text is conventionally a plain error message, not JSON —
+    """An error's text is conventionally a plain error message, not JSON —
     parse='json' must honor the error contract (value None, stderr set,
     ok False) instead of crashing the effect."""
     session = _FakeSession(
@@ -286,7 +290,7 @@ def test_parse_json_on_is_error_with_json_text_still_parses(
 def test_auto_parses_json_text_on_is_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """auto's JSON-in-text fallback applies to isError responses too — the
+    """auto's JSON-in-text fallback applies to error responses too — the
     parsed value and the raw error text/ok are independent."""
     session = _FakeSession(
         call_result=_call_result(text='{"code": 429}', is_error=True)
@@ -351,11 +355,7 @@ def test_is_error_with_fail_on_error_false_keeps_ok_true(
 
 
 def test_multiple_text_blocks_joined(monkeypatch: pytest.MonkeyPatch) -> None:
-    call_result = SimpleNamespace(
-        content=[_text_block("one"), _text_block("two")],
-        structuredContent=None,
-        isError=False,
-    )
+    call_result = CallToolResult(content=[TextContent(text="one"), TextContent(text="two")])
     session = _FakeSession(call_result=call_result)
     _install_fake_session(monkeypatch, session)
 
@@ -409,10 +409,10 @@ def test_connection_failure_scrubs_a_url_in_the_exception_text(
 
 def test_list_tools_returns_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
     tools = [
-        SimpleNamespace(
+        Tool(
             name="create_issue",
             description="Create an issue",
-            inputSchema={"type": "object"},
+            input_schema={"type": "object"},
         )
     ]
     session = _FakeSession(tools=tools)
@@ -433,6 +433,96 @@ def test_list_tools_returns_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.ok is True
     assert result.raw["operation"] == "list_tools"
     assert validate_tool_result(result, plugin_name="mcp") == []
+
+
+# ---------------------------------------------------------------------------
+# A real server, built with the SDK and started over stdio
+# ---------------------------------------------------------------------------
+
+_SERVER_SCRIPT = str(Path(__file__).with_name("_mcp_stdio_server.py"))
+
+
+def _execute_on(server: str, **params: Any) -> ToolResult:
+    plugin = McpPlugin(servers={"real": {"command": sys.executable, "args": [_SERVER_SCRIPT, server]}})
+    result = plugin.execute(params={"server": "real", **params}, timeout_seconds=60)
+    assert validate_tool_result(result, plugin_name="mcp") == []
+    return result
+
+
+def test_a_tool_that_raises_fails_the_call() -> None:
+    result = _execute_on("tools", tool="boom")
+    assert result.ok is False
+    assert result.raw["is_error"] is True
+    assert result.value == result.stderr == "Error executing tool boom"
+
+
+def test_a_tool_that_raises_with_fail_on_error_false_sets_is_error() -> None:
+    result = _execute_on("tools", tool="boom", fail_on_error=False)
+    assert result.ok is True
+    assert result.raw["is_error"] is True
+
+
+def test_a_tool_that_raises_under_parse_json_keeps_its_text_as_the_error() -> None:
+    result = _execute_on("tools", tool="boom", parse="json")
+    assert result.value is None
+    assert result.stderr == "Error executing tool boom"
+    assert result.ok is False
+
+
+def test_structured_output_is_read() -> None:
+    result = _execute_on("tools", tool="structured")
+    assert result.raw["structured"] == {"count": 2}
+    assert result.value == {"count": 2}
+    assert result.ok is True
+
+
+def test_a_plain_return_value_is_wrapped_as_structured_output() -> None:
+    """The SDK's server wraps it as `{"result": ...}`; `parse: text` unwraps it."""
+    arguments = {"who": "world"}
+    assert _execute_on("tools", tool="greet", arguments=arguments).value == {"result": "hello world"}
+    text = _execute_on("tools", tool="greet", arguments=arguments, parse="text")
+    assert text.value == "hello world"
+
+
+def test_json_as_text_is_parsed() -> None:
+    result = _execute_on("tools", tool="json_text")
+    assert result.raw["structured"] is None
+    assert result.value == {"a": 1}
+
+
+def test_an_image_is_kept_in_raw_content() -> None:
+    result = _execute_on("tools", tool="image")
+    assert result.value == ""
+    [block] = result.raw["content"]
+    assert (block["type"], block["mime_type"], block["data"]) == ("image", "image/png", "aW1hZ2U=")
+
+
+def test_list_tools_has_every_input_schema() -> None:
+    tools = {t["name"]: t for t in _execute_on("tools", operation="list_tools").value}
+    assert sorted(tools) == ["boom", "greet", "image", "json_text", "structured"]
+    assert tools["greet"]["input_schema"]["required"] == ["who"]
+    assert all(t["input_schema"]["type"] == "object" for t in tools.values())
+
+
+def test_list_tools_reads_every_page() -> None:
+    result = _execute_on("paged", operation="list_tools")
+    assert [t["name"] for t in result.value] == ["tool_0", "tool_1", "tool_2", "tool_3", "tool_4"]
+
+
+def test_list_tools_gives_up_on_a_list_that_does_not_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(mcp_client, "_MAX_TOOL_PAGES", 3)
+    with pytest.raises(RuntimeError, match="its list of tools did not end after 3 pages"):
+        _execute_on("endless", operation="list_tools")
+
+
+def test_a_field_the_sdk_does_not_have_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The names of version 1: a rename must not turn into a default."""
+    renamed = SimpleNamespace(content=[], structuredContent=None, isError=True)
+    _install_fake_session(monkeypatch, _FakeSession(call_result=renamed))
+    with pytest.raises(AttributeError, match="structured_content"):
+        McpPlugin(servers=_SERVERS).execute(params={"server": "local", "tool": "t"})
 
 
 # ---------------------------------------------------------------------------
