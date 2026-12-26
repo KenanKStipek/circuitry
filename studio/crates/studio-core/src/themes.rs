@@ -5,6 +5,7 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::palettes::{BUILTIN, Palette};
+use crate::settings::Settings;
 
 /// One theme, as the page gets it: its colours are `#rrggbb`, under osi's names for the roles.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -39,13 +40,27 @@ pub struct Colors {
     pub error: String,
 }
 
-/// The theme that osi's screens were designed in.
+/// The theme that osi's screens were designed in. It stands in for one that isn't there.
 pub const DEFAULT_DARK: &str = "catppuccin-mocha";
 pub const DEFAULT_LIGHT: &str = "catppuccin-latte";
 
 /// Every theme there is, in the order in which they are listed.
 pub fn all() -> Vec<Theme> {
     BUILTIN.iter().map(Theme::from).collect()
+}
+
+/// The theme that the page shows with these settings (`shownTheme` in the page's `studio.ts`).
+pub fn shown(settings: &Settings, system_dark: bool) -> Theme {
+    let name = match (settings.follow_system, system_dark) {
+        (false, _) => &settings.theme,
+        (true, true) => &settings.dark_theme,
+        (true, false) => &settings.light_theme,
+    };
+    let named = |name: &str| BUILTIN.iter().find(|palette| palette.name == name);
+    named(name)
+        .or_else(|| named(DEFAULT_DARK))
+        .map(Theme::from)
+        .expect("the default theme is one of the built-in ones")
 }
 
 impl From<&Palette> for Theme {
@@ -133,6 +148,30 @@ mod tests {
         let find = |name: &str| all().into_iter().find(|theme| theme.name == name).unwrap();
         assert!(find(DEFAULT_DARK).dark);
         assert!(!find(DEFAULT_LIGHT).dark);
+    }
+
+    #[test]
+    fn the_theme_shown_is_the_chosen_one_or_the_one_for_the_system() {
+        let mut settings = Settings {
+            theme: "nord".into(),
+            ..Settings::default()
+        };
+        assert_eq!(shown(&settings, false).name, "nord");
+        settings.follow_system = true;
+        assert_eq!(shown(&settings, false).name, DEFAULT_LIGHT);
+        assert_eq!(shown(&settings, true).name, DEFAULT_DARK);
+    }
+
+    #[test]
+    fn a_theme_that_is_not_there_is_shown_as_the_default_one() {
+        let mut settings = Settings {
+            theme: "gone".into(),
+            light_theme: "gone".into(),
+            ..Settings::default()
+        };
+        assert_eq!(shown(&settings, true).name, "catppuccin-mocha");
+        settings.follow_system = true;
+        assert_eq!(shown(&settings, false).name, "catppuccin-mocha");
     }
 
     #[test]

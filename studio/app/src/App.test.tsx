@@ -129,6 +129,15 @@ describe("the themes", () => {
   });
 });
 
+describe("a theme that isn't there", () => {
+  it("is shown as Catppuccin Mocha, and the next one comes after that", async () => {
+    const { press, saved } = await open({ settings: { ...firstSettings, theme: "gone" } });
+    expect(background()).toBe(colorOf("catppuccin-mocha"));
+    await press("T", { shiftKey: true });
+    expect(saved).toHaveBeenCalledWith({ ...firstSettings, theme: "catppuccin-latte" });
+  });
+});
+
 describe("the settings in a narrow window", () => {
   it("have the themes in a drawer that opens with them", async () => {
     windowIsNarrow(true);

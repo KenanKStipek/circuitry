@@ -41,14 +41,19 @@ fn main() {
             .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
                 window::bring_to_front(app);
             }))
-            .plugin(tauri_plugin_window_state::Builder::default().build());
+            // `window::open` restores the window itself, once it has its colour.
+            .plugin(
+                tauri_plugin_window_state::Builder::default()
+                    .skip_initial_state("main")
+                    .build(),
+            );
     }
     app.invoke_handler(interface.invoke_handler())
         .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()))
         .setup(move |app| {
             interface.mount_events(app)?;
             app.manage(commands::Studio::new(smoke)?);
-            window::open(app)?;
+            window::open(app, smoke)?;
             Ok(())
         })
         .run(tauri::generate_context!())

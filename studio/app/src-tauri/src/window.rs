@@ -5,46 +5,48 @@ use std::time::Duration;
 use studio_core::settings::Settings;
 use studio_core::themes;
 use tauri::window::Color;
-use tauri::{App, AppHandle, Manager, Url, WebviewWindow, WebviewWindowBuilder};
+use tauri::{App, AppHandle, Manager, Theme, Url, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_window_state::{StateFlags, WindowExt};
 
 use crate::commands::Studio;
 
 /// Opens the window that `tauri.conf.json` describes. macOS draws its buttons over the page's top
 /// bar, which leaves room for them. Windows and Linux keep the system's own title bar: people
 /// know its buttons, its menus and its snapping, and an imitation gets some of it wrong.
-pub fn open(app: &App) -> Result<(), Box<dyn std::error::Error>> {
+pub fn open(app: &App, smoke: bool) -> Result<(), Box<dyn std::error::Error>> {
     let settings = app.state::<Studio>().file.settings();
     let config = app.config().app.windows.first().ok_or("no window")?;
-    let mut builder =
-        WebviewWindowBuilder::from_config(app.handle(), config)?.on_navigation(is_the_page);
-    // Until the page is drawn, the window has its colour.
-    if let Some(theme) = themes::all().iter().find(|t| t.name == settings.theme) {
-        let (r, g, b) = themes::rgb(&theme.colors.background);
-        builder = builder.background_color(Color(r, g, b, 255));
-    }
+    let builder = WebviewWindowBuilder::from_config(app.handle(), config)?
+        .on_navigation(is_the_page)
+        .visible(false);
+    // In the middle of the top bar, which is 46 pixels high (styles.css).
     #[cfg(target_os = "macos")]
-    {
-        // In the middle of the top bar, which is 46 pixels high (styles.css).
-        builder = builder
-            .title_bar_style(tauri::TitleBarStyle::Overlay)
-            .hidden_title(true)
-            .traffic_light_position(tauri::LogicalPosition::new(16.0, 25.0));
-    }
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(16.0, 25.0));
     let window = builder.build()?;
     follow_theme(&window, &settings);
+    // Until the page is drawn, the window has its colour. Only a window knows whether the system
+    // is dark, so it's shown after that.
+    let system_dark = settings.follow_system && window.theme()? == Theme::Dark;
+    let (r, g, b) = themes::rgb(&themes::shown(&settings, system_dark).colors.background);
+    window.set_background_color(Some(Color(r, g, b, 255)))?;
+    window.show()?;
+    if !smoke {
+        // A size and a place that can't be restored aren't worth failing for.
+        let _ = window.restore_state(StateFlags::all());
+    }
     Ok(())
 }
 
 /// The window's own parts (its title bar, its menus) are light or dark like the theme. When the
 /// system's appearance is followed, the window has it by itself, and the page hears of a change.
 pub fn follow_theme(window: &WebviewWindow, settings: &Settings) {
-    let appearance = themes::all()
-        .iter()
-        .find(|theme| theme.name == settings.theme && !settings.follow_system)
-        .map(|theme| match theme.dark {
-            true => tauri::Theme::Dark,
-            false => tauri::Theme::Light,
-        });
+    let appearance = (!settings.follow_system).then(|| match themes::shown(settings, false).dark {
+        true => Theme::Dark,
+        false => Theme::Light,
+    });
     // Not every Linux desktop can do it, and nothing depends on it.
     let _ = window.set_theme(appearance);
 }

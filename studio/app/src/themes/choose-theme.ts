@@ -1,5 +1,13 @@
 import type { Settings, Theme } from "../core/core";
 
+/** The theme that stands in for one that isn't there (`DEFAULT_DARK` in `studio-core`). */
+const DEFAULT_THEME = "catppuccin-mocha";
+
+/** The theme with this name. Settings can have a name that no theme has: then it's the default one. */
+export function themeNamed(themes: Theme[], name: string): Theme {
+  return (themes.find((theme) => theme.name === name) ?? themes.find((theme) => theme.name === DEFAULT_THEME))!;
+}
+
 /** The name of the theme in use: the chosen one, or the one for the system's appearance now. */
 export function themeInUse(settings: Settings, systemDark: boolean): string {
   if (!settings.follow_system) return settings.theme;
@@ -26,6 +34,6 @@ export function withFollowSystem(settings: Settings, follow: boolean, themes: Th
 /** The theme after the one in use. While the system is followed, only those for its appearance now. */
 export function nextTheme(themes: Theme[], settings: Settings, systemDark: boolean): Theme | undefined {
   const fitting = settings.follow_system ? themes.filter((theme) => theme.dark === systemDark) : themes;
-  const now = fitting.findIndex((theme) => theme.name === themeInUse(settings, systemDark));
+  const now = fitting.indexOf(themeNamed(themes, themeInUse(settings, systemDark)));
   return fitting[(now + 1) % fitting.length];
 }

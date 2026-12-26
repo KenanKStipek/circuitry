@@ -1,7 +1,7 @@
 import { createContext, createSignal, useContext, type Accessor } from "solid-js";
 import type { AppInfo, Core, Settings, Theme } from "./core/core";
 import { toast } from "./kit/toast";
-import { nextTheme, themeInUse, withFollowSystem, withTheme } from "./themes/choose-theme";
+import { nextTheme, themeInUse, themeNamed, withFollowSystem, withTheme } from "./themes/choose-theme";
 
 /** The screens with a tab, in the order of their keys, `0` to `4`. */
 export const TABS = ["runs", "write", "flow", "store", "compare"] as const;
@@ -60,7 +60,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     /** The name of the theme in use. A preview doesn't change it. */
     usedTheme: used,
     /** The theme that the window has now: the previewed one, or the one in use. */
-    shownTheme: () => themes.find((theme) => theme.name === shownName()) ?? themes[0]!,
+    shownTheme: () => themeNamed(themes, shownName()),
     show(next: Tab) {
       setPreviewed(null);
       setDrawerOpen(false);
