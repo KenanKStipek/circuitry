@@ -344,6 +344,32 @@ def test_kill_cleanup_processes_too_kills_a_spared_process(
             assert killed == [proc]
 
 
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
+def test_a_step_that_a_second_signal_kills_gets_no_further() -> None:
+    """The handler kills the step's process and then ends this one. Between
+    the two, another thread's step must not go on from its dead process: it
+    would record an end, and what comes after it."""
+    token = CancellationToken()
+    started, went_on = threading.Event(), threading.Event()
+
+    def step() -> None:
+        with token.cleanup():
+            proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+            with token.track(proc):
+                started.set()
+                proc.wait()
+        went_on.set()
+
+    thread = threading.Thread(target=step)
+    thread.start()
+    assert started.wait(10)
+    token.kill_cleanup_processes_too(then_exit=True)
+    assert not went_on.wait(0.5)
+    token._lock.release()  # in place of `os._exit`, for this process goes on
+    thread.join(10)
+    assert went_on.is_set()
+
+
 def test_cleanup_exit_raises_the_parked_signal_only_once_the_outermost_scope_exits(
     token: CancellationToken,
 ) -> None:
