@@ -127,14 +127,31 @@ jobs:
           app=target/release/circuitry-studio
           "$app" --version | tee version.txt
           grep -qx "circuitry-studio [0-9].*" version.txt
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            # In a terminal nothing is redirected. winpty is one, and prints what is on its screen.
-            winpty -Xallow-non-tty -Xplain "$app.exe" --version | tee terminal.txt
-            grep -q "circuitry-studio [0-9]" terminal.txt
-          fi
           if [[ "$RUNNER_OS" == Linux ]]; then
             # What the desktop starts for the app over D-Bus has to find the same display.
             time xvfb-run --auto-servernum dbus-run-session -- "$app" --smoke
           else
             "$app" --smoke
           fi
+
+      # In a console of its own nothing is redirected. What the app prints is
+      # read back from the console's first line.
+      - name: its version in a Windows terminal
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import pathlib, subprocess, sys
+          in_a_console = r"""
+          import ctypes, msvcrt, os, pathlib, subprocess
+          subprocess.run(["target/release/circuitry-studio.exe", "--version"], timeout=60)
+          screen = msvcrt.get_osfhandle(os.open("CONOUT$", os.O_RDWR))
+          line, read = ctypes.create_unicode_buffer(81), ctypes.c_uint32()
+          ctypes.windll.kernel32.ReadConsoleOutputCharacterW(
+              ctypes.c_void_p(screen), line, 80, ctypes.c_uint32(0), ctypes.byref(read))
+          pathlib.Path("terminal.txt").write_text(line.value.strip())
+          """
+          new = subprocess.CREATE_NEW_CONSOLE
+          subprocess.run([sys.executable, "-c", in_a_console], creationflags=new, check=True, timeout=90)
+          printed = pathlib.Path("terminal.txt").read_text()
+          print("on the screen:", repr(printed))
+          sys.exit(not printed.startswith("circuitry-studio "))
