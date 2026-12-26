@@ -310,9 +310,29 @@ describe("folding", () => {
   });
 });
 
-it("a hundred steps are drawn in no time", () => {
-  const outline = outlineOf("hundred-steps");
-  const start = performance.now();
-  for (let i = 0; i < 20; i++) draw(outline);
-  expect((performance.now() - start) / 20).toBeLessThan(16);
+describe("the time it takes", () => {
+  const time = (outline: Outline) => {
+    draw(outline, { folded: unfolded(outline) });
+    const start = performance.now();
+    for (let i = 0; i < 5; i++) draw(outline, { folded: unfolded(outline), width: 1500 });
+    return (performance.now() - start) / 5;
+  };
+
+  it("is short for a hundred steps", () => expect(time(outlineOf("hundred-steps"))).toBeLessThan(16));
+
+  it("doesn't double with every else in an else, or every tree in a tree", () => {
+    const condition = { field: "if", mode: "cel", text: written("state.x"), span: written("").span };
+    const ladder = (left: number, path: string): Step => {
+      const steps = [aStep("prompt", `${path}.then[0]`, { branch: "then" })];
+      if (left) steps.push({ ...ladder(left - 1, `${path}.else[0]`), branch: "else" });
+      return aStep("if", path, { condition, steps });
+    };
+    const trees = (left: number, path: string): Step => {
+      const steps = [aStep("prompt", `${path}.effects[0]`)];
+      if (left) steps.push(trees(left - 1, `${path}.effects[1]`));
+      return aStep("dynamic", path, { flow: "tree", steps });
+    };
+    expect(time(anOutline([ladder(30, "effects[0]")]))).toBeLessThan(100);
+    expect(time(anOutline([trees(10, "effects[0]")]))).toBeLessThan(100);
+  });
 });

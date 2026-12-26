@@ -35,7 +35,7 @@ import {
 import { arrowHead, round, roundedPath, straightened, type Rect } from "./geometry";
 import { cut, type Measure } from "./measure";
 import type { Overlay, StepId, WrittenStep } from "./overlay";
-import { foldedNote, frameNote, isContainer, mostPasses, noteOf, questionOf, titleOf } from "./words";
+import { countSteps, foldedNote, frameNote, isContainer, mostPasses, noteOf, questionOf, titleOf } from "./words";
 
 export type { Box, Label, Layout, Wire } from "./blocks";
 
@@ -321,9 +321,13 @@ class Drawer {
     const id = step.document_path;
     const lane = goesOn ? LANE : 0;
     const question = this.ifQuestion(step, width - LANE);
+    // One with little in it didn't fit in a row before this. One with much is laid out only once, or
+    // the time would double with each `else` in an `else`.
+    const isTried =
+      onNo.length > 0 && !holdsLittle(step) && countSteps(step.steps.filter(({ branch }) => branch === "else")) <= 8;
     const beside = (x: number) => {
       const room = width - lane - x - question.width - GAP_NO;
-      if (!onNo.length || room < NARROWEST) return null;
+      if (!isTried || room < NARROWEST) return null;
       const block = this.list(onNo, room, level, { goesOn, phases: false, grow: false });
       return block.width <= room && block.height <= 2 * STEP_HEIGHT + GAP_Y + 40 ? block : null;
     };
@@ -628,6 +632,7 @@ class Drawer {
 
 /** Whether an `if` has only a step or two on each side, and none that contains others. */
 function holdsLittle({ steps }: Step): boolean {
+  if (countSteps(steps) > 12) return false;
   const otherwise = steps.filter(({ branch }) => branch === "else").length;
   if (otherwise > 2 || steps.length - otherwise > 2) return false;
   return steps.every((step) => (step.kind === "if" ? holdsLittle(step) : !isContainer(step)));
