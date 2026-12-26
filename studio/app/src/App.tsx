@@ -47,6 +47,7 @@ export function App(props: { core: Core }) {
     if (!event.repeat) run(command.id, "keys");
   };
 
+  const press = createPressSwitch();
   onSettled(() => {
     document.addEventListener("keydown", onKeyDown);
     const width = matchMedia(NARROW);
@@ -61,6 +62,7 @@ export function App(props: { core: Core }) {
       .then(() => props.core.pageReady())
       .catch((error: unknown) => toast.error(String(error)));
     return () => {
+      press.set(false);
       document.removeEventListener("keydown", onKeyDown);
       width.removeEventListener("change", onWidth);
     };
@@ -71,7 +73,6 @@ export function App(props: { core: Core }) {
     (theme) => applyTheme(theme),
   );
 
-  const press = createPressSwitch();
   createEffect(
     () => studio.settings().press_on_mouse_down,
     (on) => press.set(on),

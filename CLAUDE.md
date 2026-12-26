@@ -116,6 +116,27 @@ mapping as electricity's (checked by the same Python test and the release
 workflow's tag check); bump all three together. Build output stays in
 `oscilloscope/target/` (gitignored).
 
+## Studio (`studio/`)
+`studio/` is Circuitry Studio, a desktop app (its own Cargo workspace, and a
+page in `studio/app`); `studio/app/README.md` says how it is put together. Any
+change under `studio/` additionally needs, from `studio/app`:
+```
+pnpm install --frozen-lockfile
+pnpm verify
+pnpm test:browser   # once: pnpm exec playwright install chromium webkit
+```
+and then, from `studio/` (the app holds the built page, so that comes first):
+```
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+The page's types for the app (`src/core/bindings.ts`) and its recorded themes
+(`src/core/recorded-themes.json`) are written by the Rust tests:
+`UPDATE_BINDINGS=1 UPDATE_RECORDED=1 cargo test --workspace`. The workspace
+`version` in `studio/Cargo.toml` must always equal `pyproject.toml`'s, like the
+other two; bump all four together.
+
 ## Changelog — write a fragment, never edit `CHANGELOG.md`
 Every change ships its release note as a **new file**, `changelog.d/<issue-or-pr>.<type>.md`
 (`type` ∈ added / changed / deprecated / removed / fixed / security), containing

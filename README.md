@@ -140,6 +140,7 @@ print(result.ok, result.state["prime"]["reply"]["value"])
 | [docs/index.md](docs/index.md) | everything else: routing, profiles, the TUI, plugins, persistence, security |
 | [electricity](electricity/README.md) | a preview Rust runner for the same orchestrations, aiming at the same final state as `cof run` |
 | [oscilloscope](oscilloscope/README.md) | `osi`, a preview terminal UI that watches an orchestration run on either engine |
+| [studio](studio/app/README.md) | Circuitry Studio, a desktop app that is being built: its window and themes so far |
 
 ## Project
 

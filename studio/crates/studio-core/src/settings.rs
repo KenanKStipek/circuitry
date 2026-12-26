@@ -58,8 +58,7 @@ impl SettingsFile {
     /// `studio.json`, beside the `config.json` of the person with this home folder.
     pub fn in_home(home: &Path) -> Self {
         SettingsFile {
-            path: electricity_config::global_config_path(home)
-                .with_file_name("studio.json"),
+            path: electricity_config::global_config_path(home).with_file_name("studio.json"),
         }
     }
 
@@ -97,8 +96,7 @@ impl SettingsFile {
     /// Writes a new file and puts it in the old one's place, so a crash leaves one of the two. A
     /// file that isn't the Studio's settings any more, after an edit by hand, is kept beside it.
     fn write(&self, stored: &Stored) -> Result<(), String> {
-        let failed =
-            |error: std::io::Error| format!("Can't save {}: {error}", self.path.display());
+        let failed = |error: std::io::Error| format!("Can't save {}: {error}", self.path.display());
         let folder = self.path.parent().unwrap_or(Path::new("."));
         std::fs::create_dir_all(folder).map_err(failed)?;
         if let Ok(old) = std::fs::read_to_string(&self.path)

@@ -24,10 +24,11 @@ pub fn open(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(target_os = "macos")]
     {
+        // In the middle of the top bar, which is 46 pixels high (styles.css).
         builder = builder
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
-            .traffic_light_position(tauri::LogicalPosition::new(16.0, 23.0));
+            .traffic_light_position(tauri::LogicalPosition::new(16.0, 25.0));
     }
     let window = builder.build()?;
     follow_theme(&window, &settings);

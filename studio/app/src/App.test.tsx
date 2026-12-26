@@ -1,0 +1,253 @@
+import { fireEvent, render, screen, within } from "@solidjs/testing-library";
+import { settle } from "@ui-sdk/core/testing";
+import { createSignal } from "solid-js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+import { COMMANDS, menuCommands, pressOf, type Command } from "./commands/commands";
+import type { Core, Settings, Theme } from "./core/core";
+import recordedThemes from "./core/recorded-themes.json";
+import { firstSettings, standInCore } from "./core/stand-in-core";
+import { createStudio, StudioContext, wholePercents } from "./studio";
+
+/** jsdom has no matchMedia: the window is as wide as each test says. */
+function windowIsNarrow(narrow: boolean) {
+  window.matchMedia = () => ({ matches: narrow, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
+}
+
+async function open({ settings = firstSettings, core = {} }: { settings?: Settings; core?: Partial<Core> } = {}) {
+  let menu = (_id: string) => {};
+  const saved = vi.fn<(settings: Settings) => Promise<void>>(async () => {});
+  const all: Core = {
+    ...standInCore(new URLSearchParams("platform=linux")),
+    saveSettings: saved,
+    setMenu: async (_commands, onChosen) => void (menu = onChosen),
+    ...core,
+  };
+  const [systemDark, setSystemDark] = createSignal(true);
+  const studio = createStudio({
+    core: all,
+    themes: recordedThemes as Theme[],
+    settings,
+    info: { version: "1.2.3", platform: "linux", folder: null },
+    systemDark,
+  });
+  render(() => (
+    <StudioContext value={studio}>
+      <App core={all} />
+    </StudioContext>
+  ));
+  await settle();
+  const press = async (key: string, init: KeyboardEventInit = {}) => {
+    fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
+    await settle();
+  };
+  const chooseInMenu = async (id: string) => {
+    menu(id);
+    await settle();
+  };
+  return { studio, saved, press, chooseInMenu, setSystemDark };
+}
+
+const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
+const background = () => document.documentElement.style.getPropertyValue("--c-background");
+const colorOf = (name: string) => (recordedThemes as Theme[]).find((theme) => theme.name === name)!.colors.background;
+
+beforeEach(() => windowIsNarrow(false));
+
+describe("the screens", () => {
+  it("each have a key, one sentence and one action", async () => {
+    const { press } = await open();
+    for (const [key, name] of ["Runs", "Write", "Flow", "Store", "Compare"].entries()) {
+      await press(String(key));
+      expect(heading()).toBe(name);
+      const panel = within(screen.getByRole("tabpanel"));
+      expect(panel.getAllByText(/^[A-Z][^.]*\.$/)).toHaveLength(1);
+      expect(panel.getAllByRole("button")).toHaveLength(1);
+    }
+  });
+
+  it("show the folder once one is open, and keep the old one when the person changes their mind", async () => {
+    const chooseFolder = vi.fn(async () => "~/code/parse-duration" as string | null);
+    const { press } = await open({ core: { chooseFolder } });
+    fireEvent.click(screen.getByRole("button", { name: "Open a Folder to Begin…" }));
+    await settle();
+    expect(screen.getByText("~/code/parse-duration")).toBeTruthy();
+    chooseFolder.mockResolvedValue(null);
+    await press("o", { ctrlKey: true });
+    expect(chooseFolder).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("~/code/parse-duration")).toBeTruthy();
+  });
+
+  it("tell the person when something fails", async () => {
+    await open({ core: { chooseFolder: () => Promise.reject(new Error("Can't save studio.json")) } });
+    fireEvent.click(screen.getByRole("button", { name: "Open a Folder to Begin…" }));
+    await settle();
+    expect(screen.getByText("Can't save studio.json")).toBeTruthy();
+  });
+});
+
+describe("the themes", () => {
+  it("are previewed with the arrow keys and used with Enter", async () => {
+    const { press, saved } = await open();
+    await press(",", { ctrlKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("listbox", { name: "Themes" }));
+    await press("ArrowRight");
+    expect(background()).toBe(colorOf("catppuccin-latte"));
+    expect(saved).not.toHaveBeenCalled();
+    await press("Enter");
+    expect(saved).toHaveBeenCalledWith({ ...firstSettings, theme: "catppuccin-latte" });
+  });
+
+  it("come back when a preview is closed without using it", async () => {
+    const { press, saved } = await open();
+    await press(",", { ctrlKey: true });
+    await press("ArrowUp");
+    expect(background()).toBe(colorOf("gruvbox-dark"));
+    await press("Escape");
+    expect(heading()).toBe("Runs");
+    expect(background()).toBe(colorOf("catppuccin-mocha"));
+    expect(saved).not.toHaveBeenCalled();
+  });
+
+  it("follow the system, with one for its dark and one for its light", async () => {
+    const { press, setSystemDark } = await open({ settings: { ...firstSettings, theme: "nord" } });
+    await press(",", { ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: /Follow the System/ }));
+    await settle();
+    expect(background()).toBe(colorOf("nord"));
+    setSystemDark(false);
+    await settle();
+    expect(background()).toBe(colorOf("catppuccin-latte"));
+    expect(screen.getByRole("option", { name: /Nord/ }).textContent).toContain("✓ Dark");
+    expect(screen.getByRole("option", { name: /Latte/ }).textContent).toContain("✓ Light");
+  });
+
+  it("go on to the next one with T, on every screen", async () => {
+    const { press, saved } = await open();
+    await press("T", { shiftKey: true });
+    expect(saved).toHaveBeenCalledWith({ ...firstSettings, theme: "catppuccin-latte" });
+  });
+});
+
+describe("the settings in a narrow window", () => {
+  it("have the themes in a drawer that opens with them", async () => {
+    windowIsNarrow(true);
+    const { press, studio } = await open();
+    await press(",", { ctrlKey: true });
+    expect(within(screen.getByRole("dialog", { name: "Themes" })).getByRole("listbox")).toBeTruthy();
+    studio.setDrawerOpen(false);
+    await settle();
+    expect(heading()).toBe("Settings");
+    await press("b", { ctrlKey: true });
+    expect(studio.drawerOpen()).toBe(true);
+  });
+});
+
+describe("the commands", () => {
+  it("are found in the palette, which leaves out what can't be done now", async () => {
+    const { press } = await open();
+    await press("k", { ctrlKey: true });
+    const names = screen.getAllByRole("option").map((option) => option.textContent);
+    expect(names).toContain("Settings…Ctrl+,");
+    expect(names.join()).not.toContain("Close");
+    fireEvent.input(screen.getByRole("combobox"), { target: { value: "store" } });
+    await settle();
+    await press("Enter");
+    expect(heading()).toBe("Store");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("leave plain keys to a text field and to an open dialog", async () => {
+    const { press } = await open();
+    await press("k", { ctrlKey: true });
+    await press("3");
+    expect(heading()).toBe("Runs");
+    await press("k", { ctrlKey: true });
+    await press("?", { shiftKey: true });
+    await press("3");
+    expect(heading()).toBe("Runs");
+  });
+
+  it("run once when the native menu hears the same key press", async () => {
+    const { press, chooseInMenu, studio } = await open();
+    await press("k", { ctrlKey: true });
+    await chooseInMenu("palette.open");
+    expect(studio.paletteOpen()).toBe(true);
+  });
+
+  it("run from the native menu", async () => {
+    const { chooseInMenu } = await open();
+    await chooseInMenu("screen.flow");
+    expect(heading()).toBe("Flow");
+  });
+
+  it("are all in the help sheet, with their keys", async () => {
+    const { press } = await open();
+    await press("?", { shiftKey: true });
+    const help = within(screen.getByRole("dialog", { name: "Help" }));
+    for (const { name } of COMMANDS) expect(help.getAllByText(name).length, name).toBeGreaterThan(0);
+    expect(help.getByText("Circuitry Studio 1.2.3")).toBeTruthy();
+  });
+
+  it("have a name in Title Case, an id and keys of their own", () => {
+    const small = /^(a|the|to|of|and|from|here|in)$/;
+    for (const { name } of COMMANDS)
+      for (const [index, word] of name.split(" ").entries())
+        expect(/^[A-Z]/.test(word) || (index > 0 && small.test(word)), name).toBe(true);
+    expect(new Set(COMMANDS.map(({ id }) => id)).size).toBe(COMMANDS.length);
+    expect(new Set(COMMANDS.map(({ keys }) => keys)).size).toBe(COMMANDS.length);
+  });
+
+  it("wait for the release of the mouse button when they are marked so", () => {
+    const stop: Command = { id: "run.stop", name: "Stop", waitsForRelease: true };
+    expect(pressOf(stop)).toBe("off");
+    expect(pressOf({ id: "help", name: "Help" })).toBeUndefined();
+  });
+
+  it("make the native menu", () => {
+    expect(menuCommands()).toContainEqual({
+      id: "folder.open",
+      name: "Open a Folder…",
+      place: "file",
+      accelerator: "CmdOrCtrl+O",
+    });
+    expect(menuCommands()).toContainEqual({ id: "help.open", name: "Help", place: "help", accelerator: null });
+  });
+});
+
+describe("the mouse", () => {
+  const down = (target: Element) =>
+    target.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        button: 0,
+        isPrimary: true,
+        pointerType: "mouse",
+      }),
+    );
+
+  it("acts when its button goes down, until the setting turns that off", async () => {
+    const { studio } = await open();
+    down(screen.getByRole("button", { name: /Help/ }));
+    await settle();
+    expect(studio.helpOpen()).toBe(true);
+    studio.setHelpOpen(false);
+    studio.pressOnMouseDown(false);
+    await settle();
+    down(screen.getByRole("button", { name: /Help/ }));
+    await settle();
+    expect(studio.helpOpen()).toBe(false);
+  });
+});
+
+describe("the sizes of panes", () => {
+  it("are saved in whole percents that add up to 100", async () => {
+    expect(wholePercents([33.3, 33.3, 33.4])).toEqual([33, 33, 34]);
+    const { studio, saved } = await open();
+    studio.rememberPanes("settings", [30.4, 20.2, 49.4]);
+    await settle();
+    expect(saved).toHaveBeenCalledWith({ ...firstSettings, panes: { settings: [30, 20, 50] } });
+  });
+});
