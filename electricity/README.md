@@ -170,9 +170,9 @@ with Unix ones. What is different:
   works where [Git for Windows](https://gitforwindows.org) or the like is
   installed and its `usr\bin` is on `PATH`; so does `awk`. A document that
   is meant for Windows alone can allow a program of its own, like `powershell`.
-- **Batch files.** `cmd.exe` runs a `.bat` or `.cmd`, and takes some arguments
-  apart. One that can't be passed on safely (a line break, for one) fails the
-  step.
+- **Batch files.** `cmd.exe` runs a `.bat` or `.cmd`. electricity quotes the
+  arguments so that each stays one, and one that it can't quote (with a line
+  break) fails the step. What a batch file then does with them is up to the file.
 - **`service`** with `shell: true` has `cmd.exe /d /s /c` run its command, where
   a Unix has `/bin/sh -c`. A service ends with the run that started it. `stop`
   ends it at once, whatever `grace_ms` says, and says `SIGKILL`: Windows can't
@@ -191,7 +191,8 @@ with Unix ones. What is different:
   its owner only on a Unix (mode `0600`), the file is private on Windows because
   it is in the user's profile folder, which other users can't read. One that you
   put elsewhere (`--live-state D:\shared\x.json`) has the rights of that folder.
-- **Paths** in a document can have `/` or `\`. A path that decides what a document
+- **Paths** in a document can have `/` or `\`, and a whole one needs its drive:
+  `within: /srv/work` is an error. A path that decides what a document
   may read is compared by the name that Windows itself has for what is there. A
   library's document can't name another computer (`\\server\share`), a device
   (`NUL`, `COM1`), a file's stream (`a.yml:x`), or a name that Windows would read
