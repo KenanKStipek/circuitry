@@ -1285,7 +1285,7 @@ fn record_op_entry(
             }
             LeafKind::Tool(tool) => {
                 provider = Some(tool.provider.clone());
-                tool_command = static_tool_command(&tool.params);
+                tool_command = static_tool_command(&tool.provider, &tool.params);
                 if tool.provider == "http" {
                     http_call = static_http_call(&tool.params);
                 }
@@ -1457,7 +1457,7 @@ fn default_inputs(child: &Program) -> Vec<(String, UseInput)> {
 /// off the compiled `params`, when every one of them is a plain
 /// literal -- `None` the moment any part needs a run's own state
 /// (a `{{...}}` template, a `{from: ...}` reference).
-fn static_tool_command(params: &electricity_bytecode::ParamNode) -> Option<String> {
+fn static_tool_command(provider: &str, params: &electricity_bytecode::ParamNode) -> Option<String> {
     use electricity_bytecode::ParamNode;
     use electricity_value::Value;
     let ParamNode::Map(map) = params else {
@@ -1473,10 +1473,13 @@ fn static_tool_command(params: &electricity_bytecode::ParamNode) -> Option<Strin
         ParamNode::Template(t) if !t.source.contains("{{") => Some(t.source.clone()),
         _ => None,
     };
-    let command = map
-        .iter()
-        .find(|(k, _)| matches!(k, Value::Str(s) if s == "command"))
-        .and_then(|(_, v)| literal_str(v))?;
+    let command = match crate::command_line::command_tool_program(provider) {
+        Some(program) => program.to_string(),
+        None => map
+            .iter()
+            .find(|(k, _)| matches!(k, Value::Str(s) if s == "command"))
+            .and_then(|(_, v)| literal_str(v))?,
+    };
     let args = map
         .iter()
         .find(|(k, _)| matches!(k, Value::Str(s) if s == "args"))
@@ -1485,11 +1488,7 @@ fn static_tool_command(params: &electricity_bytecode::ParamNode) -> Option<Strin
             _ => None,
         })
         .unwrap_or_default();
-    if args.is_empty() {
-        Some(command)
-    } else {
-        Some(format!("{command} {}", args.join(" ")))
-    }
+    Some(crate::command_line::join(command, args.into_iter()))
 }
 
 /// [`PlanEntry::http_call`]: `url` and `method` read straight off
@@ -4372,6 +4371,19 @@ effects:
             format_http_call(Some("post"), "http://host/items"),
             Some("POST host/items".to_string())
         );
+    }
+
+    #[test]
+    fn a_command_tool_shows_its_command_before_it_runs() {
+        let doc = "effects:\n  - {name: log, type: tool, provider: git, params: {args: [log, --oneline]}}\n  - {name: list, type: tool, provider: shell, params: {command: ls, args: [-la]}}\n  - {name: sign, type: tool, provider: gpg, params: {mode: sign, input: hi}}\n";
+        let plan = plan_of_documents(&[("d.yml", doc)]);
+        let command = |path: &str| {
+            let found = plan.match_path(path).expect("a planned step");
+            found.entries[0].tool_command.clone()
+        };
+        assert_eq!(command("prime.log").as_deref(), Some("git log --oneline"));
+        assert_eq!(command("prime.list").as_deref(), Some("ls -la"));
+        assert_eq!(command("prime.sign"), None);
     }
 
     /// [`PlanEntry::http_call`]: a templated plan `url` is never set

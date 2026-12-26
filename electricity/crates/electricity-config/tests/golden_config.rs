@@ -446,6 +446,30 @@ fn every_case_in_the_corpus_matches_electricity_configs_own_port() {
     );
 }
 
+/// What a tool that starts a command needs a yes for, as Circuitry's own
+/// table says it (the corpus asks that table for every plugin).
+#[test]
+fn every_command_tool_needs_the_capability_circuitry_gives_it() {
+    let corpus = load_corpus();
+    let commands = electricity_bytecode::command_tools::COMMAND_TOOLS.iter();
+    let names = commands.map(|(name, _)| *name);
+    for name in names.chain(["gpg", "diff_patch", "pdf_render"]) {
+        let case = format!("tool_{name}");
+        let case = corpus
+            .iter()
+            .map(case_dict)
+            .find(|dict| s(dict, "name") == case)
+            .unwrap_or_else(|| panic!("the corpus has no case for {name}"));
+        assert_eq!(s(case, "kind"), "capabilities");
+        assert_ne!(
+            get(case, "expect"),
+            Some(&Value::List(vec![])),
+            "{name} needs nothing"
+        );
+        run_capabilities_case(case);
+    }
+}
+
 #[test]
 #[should_panic(expected = "runtime.'y': key order differs")]
 fn assert_same_key_order_catches_a_reordered_nested_dict() {

@@ -11,6 +11,7 @@
 pub mod biggest_calls;
 pub mod changes;
 pub mod clock;
+mod command_line;
 pub mod config_discovery;
 pub mod data_store;
 pub mod diff;

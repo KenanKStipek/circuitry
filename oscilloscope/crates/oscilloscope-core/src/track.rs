@@ -1117,7 +1117,7 @@ fn tool_doing(row: &Row, node: Option<&NodeMeta>) -> Option<String> {
             .tool_live
             .as_ref()
             .and_then(|l| last_line(&l.stdout_tail).or_else(|| last_line(&l.stderr_tail)))
-            .or_else(|| rendered_command(node));
+            .or_else(|| crate::command_line::command_line(node.meta));
     }
     let exit = node
         .meta
@@ -1133,21 +1133,6 @@ fn tool_doing(row: &Row, node: Option<&NodeMeta>) -> Option<String> {
     meta_text("stdout")
         .and_then(last_line)
         .or_else(|| exit.map(|code| format!("exit {code}")))
-}
-
-pub(crate) fn rendered_command(node: &NodeMeta) -> Option<String> {
-    let params = node.meta.get("params_rendered")?;
-    let command = params.get("command")?.as_str()?.to_string();
-    let args = params.get("args").and_then(serde_json::Value::as_array);
-    Some(
-        std::iter::once(command)
-            .chain(args.into_iter().flatten().map(|a| match a.as_str() {
-                Some(text) => text.to_string(),
-                None => a.to_string(),
-            }))
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
 }
 
 /// An agent's open tool, unless its session has been quiet: how long it

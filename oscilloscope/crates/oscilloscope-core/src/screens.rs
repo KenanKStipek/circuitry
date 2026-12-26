@@ -1416,29 +1416,12 @@ pub(crate) fn tool_rendered_command(
     node: Option<&NodeMeta>,
     plan: &PlanTree,
 ) -> Option<String> {
-    node.and_then(|n| {
-        let command = n.meta.pointer("/params_rendered/command")?.as_str()?;
-        let args = n
-            .meta
-            .pointer("/params_rendered/args")
-            .and_then(Value::as_array)
-            .map(|args| {
-                args.iter()
-                    .map(crate::render::display_value)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .filter(|a| !a.is_empty());
-        Some(match args {
-            Some(args) => format!("{command} {args}"),
-            None => command.to_string(),
+    node.and_then(|n| crate::command_line::command_line(n.meta))
+        .or_else(|| {
+            plan.match_path(path)
+                .and_then(|m| m.entries.first())
+                .and_then(|e| e.tool_command.clone())
         })
-    })
-    .or_else(|| {
-        plan.match_path(path)
-            .and_then(|m| m.entries.first())
-            .and_then(|e| e.tool_command.clone())
-    })
 }
 
 /// An `http` tool step's own call, `"POST host/path"` (issue #864
