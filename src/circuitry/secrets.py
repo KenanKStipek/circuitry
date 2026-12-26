@@ -237,7 +237,7 @@ def _json_escaped_variants(text: str) -> tuple[str, ...]:
     .scrub` already looks for) never matches either form, so a secret a JSON
     error body echoes this way would otherwise survive the scrub. Both forms
     equal *text* itself, and each other, when it holds nothing that needs
-    escaping — :meth:`SecretValues._add`'s own de-duplication drops a variant
+    escaping — :meth:`SecretValues.add`'s own de-duplication drops a variant
     that adds nothing then.
     """
     escaped = json.dumps(text)[1:-1]
@@ -261,12 +261,13 @@ class SecretValues:
         if value is None:
             value = resolve_secret(ref.name, runtime_config)
             self.values[ref.name] = value
-            self._add(value, f"[secret:{ref.name}]")
+            self.add(value, f"[secret:{ref.name}]")
         if ref.prefix:
-            self._add(ref.prefix + value, ref.placeholder)
+            self.add(ref.prefix + value, ref.placeholder)
         return ref.prefix + value
 
-    def _add(self, text: str, placeholder: str) -> None:
+    def add(self, text: str, placeholder: str) -> None:
+        """Have :meth:`scrub` replace *text* with *placeholder*."""
         for variant in (text, *_json_escaped_variants(text)):
             if (variant, placeholder) not in self._replacements:
                 self._replacements.append((variant, placeholder))

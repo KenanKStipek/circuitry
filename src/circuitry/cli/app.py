@@ -939,6 +939,8 @@ def _do_validate(
                     "Hint: a secret not defined here may still be defined by a "
                     "parent that runs this document as a use: path: child."
                 )
+        if result.get("web_search"):
+            console.print(f"[bold]Web search:[/bold] {escape('; '.join(result['web_search']))}")
     else:
         console.print("[red]Invalid[/red]")
         for e in result.get("errors", []):
