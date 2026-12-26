@@ -1,0 +1,7 @@
+effects:
+  - type: prompt
+    name: open
+    template: |
+      One {{input.a}}
+      {{#input.b}} never closed
+      {{input.c}}

@@ -1,0 +1,10 @@
+name: Half typed
+effects:
+  - type: tool
+    name: fetch
+    provider: http
+    params: {url: "https://example.com"}
+  - type: prompt
+    name: sum
+    params: {temperature: 0.2
+    template: "{{prime.fetch.value}}"

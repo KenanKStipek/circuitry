@@ -1,0 +1,17 @@
+flow: cot
+runtime:
+  adapters:
+    ollama: {timeout_ms: 5}
+effects:
+  - type: conditional
+    if: {mode: cel, expr: has(state.input.x)}
+    threshold: 0.4
+    then:
+      - {type: yield, name: prompt, template: "x"}
+  - type: loop
+    name: each_one
+    each: {in: input.items, as: thing}
+    min_iterations: 2
+    body:
+      - {type: tool, name: sh, provider: shell, params: {command: ls, args: [1, two]}}
+      - {type: yield, name: said, template: "{{prime.each_one.said.value}} {{thing}}"}

@@ -127,6 +127,9 @@ pub(crate) fn resolve_text_or_file(
         )));
     }
     if let Some(file_value) = file_shaped(value) {
+        if matches!(origin, DocumentOrigin::Text) {
+            return literal_path(file_value, field).map(|_| NOT_READ.to_string());
+        }
         let Some((document_dir, confinement_root)) = origin.file_dirs() else {
             return Err(no_file_of_its_own(field));
         };
@@ -137,6 +140,10 @@ pub(crate) fn resolve_text_or_file(
     )))
 }
 
+/// What stands for a prompt file's text in a document whose files aren't
+/// read ([`DocumentOrigin::Text`]).
+const NOT_READ: &str = "(the text of a file)";
+
 fn no_file_of_its_own(field: &str) -> CompileError {
     CompileError(format!(
         "{field}: 'file:' cannot be used here — this document has no \
@@ -145,17 +152,8 @@ fn no_file_of_its_own(field: &str) -> CompileError {
     ))
 }
 
-/// The resolved, confined filesystem path a `{file: <path_str>}` names,
-/// plus *path_str* itself (every caller needs it again for a later
-/// error message) -- `core/prompt_files.py::resolve_prompt_file_path`.
-/// `None` for *confinement_root* leaves out whether it is inside: for naming
-/// the file, never for reading it into a run.
-pub(crate) fn resolve_prompt_file_path(
-    file_value: &Value,
-    field: &str,
-    document_dir: &Path,
-    confinement_root: Option<&Path>,
-) -> Result<(String, PathBuf), CompileError> {
+/// The path a `{file: <path_str>}` names, once it is a literal relative one.
+fn literal_path(file_value: &Value, field: &str) -> Result<String, CompileError> {
     let path_str = match file_value {
         Value::Str(s) if !electricity_value::pycompat::py_strip(s).is_empty() => s.clone(),
         _ => {
@@ -178,8 +176,22 @@ pub(crate) fn resolve_prompt_file_path(
             repr_str(&path_str)
         )));
     }
+    Ok(path_str)
+}
 
-    let candidate = document_dir.join(raw);
+/// The resolved, confined filesystem path a `{file: <path_str>}` names,
+/// plus *path_str* itself (every caller needs it again for a later
+/// error message) -- `core/prompt_files.py::resolve_prompt_file_path`.
+/// `None` for *confinement_root* leaves out whether it is inside: for naming
+/// the file, never for reading it into a run.
+pub(crate) fn resolve_prompt_file_path(
+    file_value: &Value,
+    field: &str,
+    document_dir: &Path,
+    confinement_root: Option<&Path>,
+) -> Result<(String, PathBuf), CompileError> {
+    let path_str = literal_path(file_value, field)?;
+    let candidate = document_dir.join(&path_str);
     let unresolved = |err: NotFollowed| {
         CompileError(format!(
             "{field}: could not resolve 'file' {}: {err}",
@@ -310,10 +322,9 @@ pub(crate) fn compile_dispatch_file(
     loop_names: &std::collections::BTreeSet<String>,
     origin: &DocumentOrigin,
 ) -> Result<DispatchFile, CompileError> {
-    let Some((_, confinement_root)) = origin.file_dirs() else {
+    if matches!(origin, DocumentOrigin::Generated) {
         return Err(no_file_of_its_own(field));
-    };
-    let trusted = matches!(origin, DocumentOrigin::File { .. });
+    }
     let key = |name: &str| Value::Str(name.to_string());
     let Some(within_raw) = dict.get(&key("within")) else {
         return Err(CompileError(format!(
@@ -401,10 +412,11 @@ pub(crate) fn compile_dispatch_file(
         }
     }
 
-    let confine_to = if trusted {
-        None
-    } else {
-        Some(confinement_root.display().to_string())
+    let confine_to = match origin {
+        DocumentOrigin::LimitedFile {
+            confinement_root, ..
+        } => Some(confinement_root.display().to_string()),
+        _ => None,
     };
     if let (Some(within), Some(root)) = (&within, &confine_to) {
         let unresolved = |err: NotFollowed| {

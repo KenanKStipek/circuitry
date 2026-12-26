@@ -1,0 +1,37 @@
+name "loop" 21:7-21:11
+loop explain 35:11-35:18 [effects[0]] 34:5-45:83
+    state prime.explain
+    field type 34:5-34:9 = 34:11-34:15
+    field name 35:5-35:9 = 35:11-35:18
+    field flow 36:5-36:9 = 36:11-36:15
+    field each 37:5-37:9 = 38:7-39:19
+    field label 40:5-40:10 = 40:12-40:26
+    field collect 41:5-41:12 = 41:14-41:21
+    field body 42:5-42:9 = 43:7-45:83
+    reads input.languages 38:11-38:26 in effects[0].each.in -> -
+    Body
+      prompt summary 44:15-44:22 [effects[0].body[0]] 43:9-45:83
+          state prime.explain.iter_<N>.summary
+          field type 43:9-43:13 = 43:15-43:21
+          field name 44:9-44:13 = 44:15-44:22
+          field template 45:9-45:17 = 45:19-45:83
+          reads language 45:55-45:63 in effects[0].body[0].template -> effects[0]
+loop tagline 53:11-53:18 [effects[1]] 52:5-64:117
+    state prime.tagline
+    field type 52:5-52:9 = 52:11-52:15
+    field name 53:5-53:9 = 53:11-53:18
+    field while 54:5-54:10 = 55:7-56:35
+    field label 57:5-57:10 = 57:12-57:34
+    field collect 58:5-58:12 = 58:14-58:19
+    field body 59:5-59:9 = 60:7-64:117
+    while cel "state.iter.count < 3" 56:13-56:35
+    reads iter.count 56:14-56:30 in effects[1].while.expr -> effects[1]
+    Body
+      prompt draft 61:15-61:20 [effects[1].body[0]] 60:9-64:117
+          state prime.tagline.iter_<N>.draft
+          field type 60:9-60:13 = 60:15-60:21
+          field name 61:9-61:13 = 61:15-61:20
+          field template 62:9-62:17 = 62:19-64:117
+          reads input.languages 63:81-63:96 in effects[1].body[0].template -> -
+          reads prime.tagline.prev.draft.value 64:14-64:44 in effects[1].body[0].template -> effects[1].body[0]
+input languages array required 26:5-26:14

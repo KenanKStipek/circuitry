@@ -183,7 +183,10 @@ pub fn dump_ir(
 // run_orchestration -- issue #431's run-wiring steps 1-19
 // ---------------------------------------------------------------------
 
-use electricity_bytecode::{EffectPath, PREVIEW_MARKER, first_unsupported, format_refusal};
+use electricity_bytecode::{
+    EffectPath, first_unsupported, format_config_refusal, format_permanent_adapter_refusal,
+    format_refusal, runtime_plugins_reason,
+};
 use electricity_config::CircuitryConfig;
 use electricity_value::{Dict, Value};
 use electricity_vm::{Limiter, RunContext, RunObserver, Store};
@@ -462,35 +465,6 @@ fn profile_provider_unbuildable(
         },
         NodeKind::Control(region) => region_find(region, adapters, runtime_config),
     }
-}
-
-/// The preview-marker refusal for a document/config that configures
-/// persistence or runtime plugins (issue #431's "Out of scope"
-/// section: "refused with the preview marker, after the step-6/9
-/// validation" -- PR #441) -- *reason* names what was
-/// configured ("runtime.persistence"/"runtime plugins (...)"). No
-/// `EffectPath` to report, unlike [`format_refusal`]'s own per-effect
-/// refusals: this is a run-level setting, not a node in the compiled
-/// tree.
-fn format_config_refusal(reason: &str) -> String {
-    format!(
-        "electricity {VERSION} {PREVIEW_MARKER}: {reason} is not \
-         supported until a later milestone; use `cof run` instead"
-    )
-}
-
-/// The preview-marker refusal for a Circuitry-known adapter name this
-/// build has no builder for at all (issue #495) --
-/// unlike [`format_config_refusal`]'s own "later milestone" phrasing,
-/// this one never promises electricity will run it eventually: as of
-/// issue #539, `litellm` is the only such name (it embeds the Python
-/// `litellm` package, which electricity neither embeds nor
-/// reimplements), and stays refused for good.
-fn format_permanent_adapter_refusal(name: &str) -> String {
-    format!(
-        "electricity {VERSION} {PREVIEW_MARKER}: adapter '{name}' has no \
-         electricity builder and is refused permanently; use `cof run` instead"
-    )
 }
 
 /// *runtime*'s own `max_concurrency`/`concurrency_groups`, already
@@ -2063,17 +2037,12 @@ pub async fn run_orchestration_with_config(
         };
     }
     if !effective.plugins.is_empty() {
-        let names = effective
-            .plugins
-            .iter()
-            .map(Value::py_str)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let reason = runtime_plugins_reason(&effective.plugins);
         return RunResult {
             ok: false,
             out_path: None,
             state: None,
-            error: Some(format_config_refusal(&format!("runtime plugins ({names})"))),
+            error: Some(format_config_refusal(&reason)),
             warnings,
             signal: None,
             resume_refused: false,

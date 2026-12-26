@@ -1,0 +1,247 @@
+name "comic_strip" 24:7-24:18
+prompt write_concept 45:11-45:24 [effects[0]] 45:5-85:34
+    state prime.write_concept
+    field name 45:5-45:9 = 45:11-45:24
+    field type 46:5-46:9 = 46:11-46:17
+    field prompt_type 47:5-47:16 = 47:18-47:22
+    field template 48:5-48:13 = 48:15-75:8
+    field schema 76:5-76:11 = 77:7-85:34
+    reads input.genre 51:10-51:21 in effects[0].template -> -
+    reads input.genre 51:32-51:43 in effects[0].template -> -
+    reads input.genre 52:10-52:21 in effects[0].template -> -
+    reads input.prompt 54:10-54:22 in effects[0].template -> -
+    reads input.prompt 54:35-54:47 in effects[0].template -> -
+    reads input.prompt 55:10-55:22 in effects[0].template -> -
+    reads input.panel_count 59:10-59:27 in effects[0].template -> -
+    reads input.panel_count 59:59-59:76 in effects[0].template -> -
+    reads input.panel_count 60:10-60:27 in effects[0].template -> -
+prompt design_characters 88:11-88:28 [effects[1]] 88:5-133:37
+    state prime.design_characters
+    field name 88:5-88:9 = 88:11-88:28
+    field type 89:5-89:9 = 89:11-89:17
+    field prompt_type 90:5-90:16 = 90:18-90:22
+    field template 91:5-91:13 = 91:15-118:62
+    field schema 119:5-119:11 = 120:7-133:37
+    reads prime.write_concept.value.title 95:18-95:49 in effects[1].template -> effects[0]
+    reads prime.write_concept.value.genre 96:18-96:49 in effects[1].template -> effects[0]
+    reads prime.write_concept.value.setting 97:20-97:53 in effects[1].template -> effects[0]
+    reads prime.write_concept.value.tone 98:17-98:47 in effects[1].template -> effects[0]
+prompt write_scenes 136:11-136:23 [effects[2]] 136:5-196:39
+    state prime.write_scenes
+    field name 136:5-136:9 = 136:11-136:23
+    field type 137:5-137:9 = 137:11-137:17
+    field prompt_type 138:5-138:16 = 138:18-138:22
+    field template 139:5-139:13 = 139:15-179:82
+    field schema 180:5-180:11 = 181:7-196:39
+    reads prime.write_concept.value.panel_count 140:70-140:107 in effects[2].template -> effects[0]
+    reads prime.write_concept.value.title 143:18-143:49 in effects[2].template -> effects[0]
+    reads prime.write_concept.value.genre 144:18-144:49 in effects[2].template -> effects[0]
+    reads prime.write_concept.value.setting 145:20-145:53 in effects[2].template -> effects[0]
+    reads prime.write_concept.value.tone 146:17-146:47 in effects[2].template -> effects[0]
+    reads prime.design_characters.value.characters 149:10-149:50 in effects[2].template -> effects[1]
+    reads prime.write_concept.value.panel_count 173:19-173:56 in effects[2].template -> effects[0]
+prompt write_image_prompts 200:11-200:30 [effects[3]] 200:5-256:52
+    state prime.write_image_prompts
+    field name 200:5-200:9 = 200:11-200:30
+    field type 201:5-201:9 = 201:11-201:17
+    field prompt_type 202:5-202:16 = 202:18-202:22
+    field template 203:5-203:13 = 203:15-241:69
+    field schema 242:5-242:11 = 243:7-256:52
+    reads prime.write_concept.value.art_style 206:20-206:55 in effects[3].template -> effects[0]
+    reads prime.design_characters.value.characters 209:10-209:50 in effects[3].template -> effects[1]
+    reads prime.write_scenes.value.panels 214:10-214:41 in effects[3].template -> effects[2]
+prompt prepare_overlays 262:11-262:27 [effects[4]] 262:5-347:56
+    state prime.prepare_overlays
+    field name 262:5-262:9 = 262:11-262:27
+    field type 263:5-263:9 = 263:11-263:17
+    field prompt_type 264:5-264:16 = 264:18-264:22
+    field template 265:5-265:13 = 265:15-320:40
+    field schema 321:5-321:11 = 322:7-347:56
+    reads prime.write_scenes.value.panels 270:10-270:41 in effects[4].template -> effects[2]
+    reads prime.write_image_prompts.value.panels 275:10-275:48 in effects[4].template -> effects[3]
+tool resolve_dimensions 350:11-350:29 [effects[5]] 350:5-363:34
+    state prime.resolve_dimensions
+    field name 350:5-350:9 = 350:11-350:29
+    field type 351:5-351:9 = 351:11-351:15
+    field provider 352:5-352:13 = 352:15-352:18
+    field params 353:5-353:11 = 354:7-363:34
+    reads prime.write_concept.value.panel_count 355:19-355:62 in effects[5].params.expr -> effects[0]
+    reads prime.write_concept.value.panel_count 356:19-356:62 in effects[5].params.expr -> effects[0]
+loop gen_characters 366:11-366:25 [effects[6]] 366:5-393:82
+    state prime.gen_characters
+    field name 366:5-366:9 = 366:11-366:25
+    field type 367:5-367:9 = 367:11-367:15
+    field flow 368:5-368:9 = 368:11-368:16
+    field collect 369:5-369:12 = 369:14-369:19
+    field each 370:5-370:9 = 371:7-372:15
+    field body 373:5-373:9 = 374:7-393:82
+    reads prime.design_characters.value.characters 371:11-371:51 in effects[6].each.in -> effects[1]
+    Body
+      tool ref_image 374:15-374:24 [effects[6].body[0]] 374:9-388:22
+          state prime.gen_characters.iter_<N>.ref_image
+          field name 374:9-374:13 = 374:15-374:24
+          field type 375:9-375:13 = 375:15-375:19
+          field provider 376:9-376:17 = 376:19-376:26
+          field prompt 377:9-377:15 = 377:17-377:258
+          field model 378:9-378:14 = 378:16-378:41
+          field params 379:9-379:15 = 380:11-388:22
+          reads prime.write_concept.value.art_style 377:20-377:55 in effects[6].body[0].prompt -> effects[0]
+          reads char.anchor 377:61-377:72 in effects[6].body[0].prompt -> effects[6]
+    Body
+      tool sheet 389:15-389:20 [effects[6].body[1]] 389:9-393:82
+          state prime.gen_characters.iter_<N>.sheet
+          field name 389:9-389:13 = 389:15-389:20
+          field type 390:9-390:13 = 390:15-390:19
+          field provider 391:9-391:17 = 391:19-391:22
+          field params 392:9-392:15 = 393:11-393:82
+          reads char.name 393:27-393:42 in effects[6].body[1].params.expr -> effects[6]
+          reads prime.ref_image.value 393:53-393:80 in effects[6].body[1].params.expr -> effects[6].body[0]
+loop render_panels 397:11-397:24 [effects[7]] 397:5-479:83
+    state prime.render_panels
+    field name 397:5-397:9 = 397:11-397:24
+    field type 398:5-398:9 = 398:11-398:15
+    field flow 399:5-399:9 = 399:11-399:16
+    field collect 400:5-400:12 = 400:14-400:19
+    field each 401:5-401:9 = 402:7-403:16
+    field body 404:5-404:9 = 407:7-479:83
+    reads prime.prepare_overlays.value.panels 402:11-402:46 in effects[7].each.in -> effects[4]
+    Body
+      tool reference 407:15-407:24 [effects[7].body[0]] 407:9-415:33
+          state prime.render_panels.iter_<N>.reference
+          field name 407:9-407:13 = 407:15-407:24
+          field type 408:9-408:13 = 408:15-408:19
+          field provider 409:9-409:17 = 409:19-409:22
+          field params 410:9-410:15 = 411:11-415:33
+          reads prime.gen_characters.collected.value 412:13-412:55 in effects[7].body[0].params.expr -> effects[6]
+          reads panel.character 412:76-412:97 in effects[7].body[0].params.expr -> effects[7]
+          reads prime.gen_characters.collected.value 413:17-413:59 in effects[7].body[0].params.expr -> effects[6]
+          reads panel.character 413:80-413:101 in effects[7].body[0].params.expr -> effects[7]
+          reads prime.gen_characters.collected.value 414:17-414:59 in effects[7].body[0].params.expr -> effects[6]
+    Body
+      tool backdrop 418:15-418:23 [effects[7].body[1]] 418:9-432:62
+          state prime.render_panels.iter_<N>.backdrop
+          field name 418:9-418:13 = 418:15-418:23
+          field type 419:9-419:13 = 419:15-419:19
+          field provider 420:9-420:17 = 420:19-420:26
+          field prompt 421:9-421:15 = 421:17-421:183
+          field model 422:9-422:14 = 422:16-422:41
+          field params 423:9-423:15 = 424:11-432:62
+          reads prime.write_concept.value.art_style 421:20-421:55 in effects[7].body[1].prompt -> effects[0]
+          reads panel.image_prompt_backdrop 421:61-421:88 in effects[7].body[1].prompt -> effects[7]
+          reads prime.resolve_dimensions.value.width 431:21-431:57 in effects[7].body[1].params.width -> effects[5]
+          reads prime.resolve_dimensions.value.height 432:22-432:59 in effects[7].body[1].params.height -> effects[5]
+    Body
+      tool characters 435:15-435:25 [effects[7].body[2]] 435:9-451:62
+          state prime.render_panels.iter_<N>.characters
+          field name 435:9-435:13 = 435:15-435:25
+          field type 436:9-436:13 = 436:15-436:19
+          field provider 437:9-437:17 = 437:19-437:26
+          field prompt 438:9-438:15 = 438:17-438:190
+          field model 439:9-439:14 = 439:16-439:41
+          field params 440:9-440:15 = 441:11-451:62
+          reads panel.image_prompt_characters 438:20-438:49 in effects[7].body[2].prompt -> effects[7]
+          reads prime.reference.value 443:32-443:53 in effects[7].body[2].params.reference_image -> effects[7].body[0]
+          reads prime.resolve_dimensions.value.width 450:21-450:57 in effects[7].body[2].params.width -> effects[5]
+          reads prime.resolve_dimensions.value.height 451:22-451:59 in effects[7].body[2].params.height -> effects[5]
+    Body
+      tool composite 454:15-454:24 [effects[7].body[3]] 454:9-462:92
+          state prime.render_panels.iter_<N>.composite
+          field name 454:9-454:13 = 454:15-454:24
+          field type 455:9-455:13 = 455:15-455:19
+          field provider 456:9-456:17 = 456:19-456:25
+          field params 457:9-457:15 = 458:11-462:92
+          reads backdrop.value 458:21-458:35 in effects[7].body[3].params.input -> effects[7].body[1]
+          reads characters.value 460:18-460:34 in effects[7].body[3].params.extra_inputs[0] -> effects[7].body[2]
+    Body
+      tool final 465:15-465:20 [effects[7].body[4]] 465:9-479:83
+          state prime.render_panels.iter_<N>.final
+          field name 465:9-465:13 = 465:15-465:20
+          field type 466:9-466:13 = 466:15-466:19
+          field provider 467:9-467:17 = 467:19-467:25
+          field params 468:9-468:15 = 469:11-479:83
+          reads composite.value 469:21-469:36 in effects[7].body[4].params.input -> effects[7].body[3]
+          reads panel.drawtext.text 471:22-471:41 in effects[7].body[4].params.vf_drawtext.text -> effects[7]
+          reads panel.drawtext.y 473:19-473:35 in effects[7].body[4].params.vf_drawtext.y -> effects[7]
+          reads panel.drawtext.fontsize 474:26-474:49 in effects[7].body[4].params.vf_drawtext.fontsize -> effects[7]
+          reads panel.drawtext.fontcolor 475:27-475:51 in effects[7].body[4].params.vf_drawtext.fontcolor -> effects[7]
+          reads panel.drawtext.box 476:21-476:39 in effects[7].body[4].params.vf_drawtext.box -> effects[7]
+          reads panel.drawtext.boxcolor 477:26-477:49 in effects[7].body[4].params.vf_drawtext.boxcolor -> effects[7]
+          reads panel.drawtext.boxborderw 478:28-478:53 in effects[7].body[4].params.vf_drawtext.boxborderw -> effects[7]
+if combine_2 484:11-484:20 [effects[8]] 483:5-526:77
+    state prime.combine_2
+    field type 483:5-483:9 = 483:11-483:13
+    field name 484:5-484:9 = 484:11-484:20
+    field if 485:5-485:7 = 486:7-487:63
+    field then 488:5-488:9 = 489:7-497:73
+    field else 498:5-498:9 = 499:7-526:77
+    if cel "state.prime.write_concept.value.panel_count == 2" 487:13-487:63
+    reads prime.write_concept.value.panel_count 487:14-487:57 in effects[8].if.expr -> effects[0]
+    Then
+      tool strip 489:15-489:20 [effects[8].then[0]] 489:9-497:73
+          state prime.combine_2.strip
+          field name 489:9-489:13 = 489:15-489:20
+          field type 490:9-490:13 = 490:15-490:19
+          field provider 491:9-491:17 = 491:19-491:25
+          field params 492:9-492:15 = 493:11-497:73
+    Else
+      if combine_3 500:15-500:24 [effects[8].else[0]] 499:9-526:77
+          state prime.combine_2.combine_3
+          field type 499:9-499:13 = 499:15-499:17
+          field name 500:9-500:13 = 500:15-500:24
+          field if 501:9-501:11 = 502:11-503:67
+          field then 504:9-504:13 = 505:11-514:77
+          field else 515:9-515:13 = 516:11-526:77
+          if cel "state.prime.write_concept.value.panel_count == 3" 503:17-503:67
+          reads prime.write_concept.value.panel_count 503:18-503:61 in effects[8].else[0].if.expr -> effects[0]
+          Then
+            tool strip 505:19-505:24 [effects[8].else[0].then[0]] 505:13-514:77
+                state prime.combine_2.combine_3.strip
+                field name 505:13-505:17 = 505:19-505:24
+                field type 506:13-506:17 = 506:19-506:23
+                field provider 507:13-507:21 = 507:23-507:29
+                field params 508:13-508:19 = 509:15-514:77
+          Else
+            tool strip 516:19-516:24 [effects[8].else[0].else[0]] 516:13-526:77
+                state prime.combine_2.combine_3.strip
+                field name 516:13-516:17 = 516:19-516:24
+                field type 517:13-517:17 = 517:19-517:23
+                field provider 518:13-518:21 = 518:23-518:29
+                field params 519:13-519:19 = 520:15-526:77
+tool pad_for_title 530:11-530:24 [effects[9]] 530:5-536:69
+    state prime.pad_for_title
+    field name 530:5-530:9 = 530:11-530:24
+    field type 531:5-531:9 = 531:11-531:15
+    field provider 532:5-532:13 = 532:15-532:21
+    field params 533:5-533:11 = 534:7-536:69
+tool add_title 538:11-538:20 [effects[10]] 538:5-550:57
+    state prime.add_title
+    field name 538:5-538:9 = 538:11-538:20
+    field type 539:5-539:9 = 539:11-539:15
+    field provider 540:5-540:13 = 540:15-540:21
+    field params 541:5-541:11 = 542:7-550:57
+    reads prime.pad_for_title.value 542:17-542:42 in effects[10].params.input -> effects[9]
+    reads prime.write_concept.value.title 544:18-544:49 in effects[10].params.vf_drawtext.text -> effects[0]
+use caption 557:11-557:18 [effects[11]] 557:5-564:45
+    state prime.caption
+    field name 557:5-557:9 = 557:11-557:18
+    field type 558:5-558:9 = 558:11-558:14
+    field ref 559:5-559:8 = 559:10-559:29
+    field inputs 560:5-560:11 = 561:7-562:20
+    field outputs 563:5-563:12 = 564:7-564:45
+    uses Ref "utilities/summarize" 559:10-559:29
+    reads prime.write_concept.value.title 561:23-561:54 in effects[11].inputs.text -> effects[0]
+    reads prime.write_concept.value.setting 561:69-561:102 in effects[11].inputs.text -> effects[0]
+    reads prime.write_concept.value.tone 561:114-561:144 in effects[11].inputs.text -> effects[0]
+tool remove_work 569:11-569:22 [finally[0]] 569:5-575:22
+    state prime.remove_work
+    field name 569:5-569:9 = 569:11-569:22
+    field type 570:5-570:9 = 570:11-570:15
+    field provider 571:5-571:13 = 571:15-571:17
+    field params 572:5-572:11 = 573:7-575:22
+input prompt string 29:5-29:11
+input panel_count number 33:5-33:16
+input genre string 37:5-37:10
+unsupported Tool "comfyui" [effects[6].body[0].provider] 376:19-376:26 electricity <version> is a preview and can't run this orchestration: prime.gen_characters.<pass of loop #0>.ref_image is a tool effect with provider "comfyui"; use `cof run` instead
+unsupported Tool "comfyui" [effects[7].body[1].provider] 420:19-420:26 electricity <version> is a preview and can't run this orchestration: prime.render_panels.<pass of loop #1>.backdrop is a tool effect with provider "comfyui"; use `cof run` instead
+unsupported Tool "comfyui" [effects[7].body[2].provider] 437:19-437:26 electricity <version> is a preview and can't run this orchestration: prime.render_panels.<pass of loop #1>.characters is a tool effect with provider "comfyui"; use `cof run` instead
+unsupported Field "ref" [effects[11].ref] 559:5-559:8 Use effect 'caption' at 'prime.effects[11]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.

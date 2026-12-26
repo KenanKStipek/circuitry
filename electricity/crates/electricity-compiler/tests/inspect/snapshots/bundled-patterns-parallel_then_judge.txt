@@ -1,0 +1,36 @@
+name "parallel_then_judge" 21:7-21:26
+prompt styles 33:11-33:17 [effects[0]] 32:5-41:34
+    state prime.styles
+    field type 32:5-32:9 = 32:11-32:17
+    field name 33:5-33:9 = 33:11-33:17
+    field prompt_type 34:5-34:16 = 34:18-34:22
+    field schema 35:5-35:11 = 36:7-37:30
+    field template 38:5-38:13 = 38:15-41:34
+    reads input.topic 39:90-39:101 in effects[0].template -> -
+loop variants 44:11-44:19 [effects[1]] 43:5-56:65
+    state prime.variants
+    field type 43:5-43:9 = 43:11-43:15
+    field name 44:5-44:9 = 44:11-44:19
+    field flow 45:5-45:9 = 45:11-45:15
+    field collect 46:5-46:12 = 46:14-46:23
+    field each 47:5-47:9 = 48:7-49:16
+    field body 50:5-50:9 = 51:7-56:65
+    reads prime.styles.value 48:11-48:29 in effects[1].each.in -> effects[0]
+    Body
+      prompt candidate 52:15-52:24 [effects[1].body[0]] 51:9-56:65
+          state prime.variants.iter_<N>.candidate
+          field type 51:9-51:13 = 51:15-51:21
+          field name 52:9-52:13 = 52:15-52:24
+          field template 53:9-53:17 = 53:19-56:65
+          reads angle 54:59-54:64 in effects[1].body[0].template -> effects[1]
+          reads input.topic 55:20-55:31 in effects[1].body[0].template -> -
+use pick 59:11-59:15 [effects[2]] 58:5-63:106
+    state prime.pick
+    field type 58:5-58:9 = 58:11-58:14
+    field name 59:5-59:9 = 59:11-59:15
+    field ref 60:5-60:8 = 60:10-60:25
+    field inputs 61:5-61:11 = 62:7-63:106
+    uses Ref "utilities/judge" 60:10-60:25
+    reads prime.variants.collected.value 62:26-62:56 in effects[2].inputs.candidates.from -> effects[1]
+input topic string required 26:5-26:10
+unsupported Field "ref" [effects[2].ref] 60:5-60:8 Use effect 'pick' at 'prime.effects[2]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.

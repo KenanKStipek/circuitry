@@ -107,7 +107,11 @@ pub use op::{LeafKind, NodeKind, OnError, Op, python_type_name};
 pub use param::ParamNode;
 pub use path::{EffectPath, LoopId, PathSegment};
 pub use program::{DocumentInfo, Program};
-pub use refusal::{Refusal, RefusalReason, Supported, first_unsupported};
-pub use refusal_text::{PREVIEW_MARKER, format_refusal, format_refused_child, refusal_reason_text};
+pub use refusal::{Refusal, RefusalReason, Supported, all_unsupported, first_unsupported};
+pub use refusal_text::{
+    PERMANENTLY_REFUSED_ADAPTERS, PREVIEW_MARKER, format_config_refusal,
+    format_permanent_adapter_refusal, format_refusal, format_refused_child, refusal_reason_text,
+    runtime_plugins_reason,
+};
 pub use region::{Condition, ExpectCondition, LoopFlow, LoopSpec, Region};
 pub use template::{Escape, TemplateText};

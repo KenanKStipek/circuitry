@@ -827,6 +827,18 @@ mod tests {
         assert!(err.message.contains(crate::VERSION));
     }
 
+    /// `inspect` in electricity-compiler has no registry to ask.
+    #[test]
+    fn the_permanently_refused_adapters_are_the_ones_without_a_builder() {
+        let buildable = electricity_adapters::build_registry().supported_names();
+        let refused: Vec<&str> = electricity_vm::adapter_names::ADAPTER_NAMES
+            .iter()
+            .copied()
+            .filter(|name| !buildable.iter().any(|built| built == name))
+            .collect();
+        assert_eq!(refused, electricity_bytecode::PERMANENTLY_REFUSED_ADAPTERS);
+    }
+
     fn prompt_with_image(name: &str, provider: &str) -> Value {
         let mut asset = Dict::new();
         asset.insert(Value::Str("kind".to_string()), Value::from("image"));

@@ -1,0 +1,11 @@
+name "summarize" 8:7-8:16
+reads prime.summarize.value 24:13-24:34 in interface.outputs.summary.path -> effects[0]
+prompt summarize 29:11-29:20 [effects[0]] 28:5-35:21
+    state prime.summarize
+    field type 28:5-28:9 = 28:11-28:17
+    field name 29:5-29:9 = 29:11-29:20
+    field template 30:5-30:13 = 30:15-35:21
+    reads input.max_words 32:17-32:32 in effects[0].template -> -
+    reads input.text 35:9-35:19 in effects[0].template -> -
+input text string required 13:5-13:9
+input max_words number = 20 17:5-17:14
