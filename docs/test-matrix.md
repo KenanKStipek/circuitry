@@ -30,7 +30,7 @@ This matrix defines minimum regression coverage for orchestration execution patt
 
 Every story implementation must pass:
 
-1. `pytest -q`
+1. `pytest -q -n auto`
 2. `ruff check .`
 3. `mypy src`
 

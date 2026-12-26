@@ -12,7 +12,7 @@ and `oscilloscope/DESIGN.md`).
 ## Minimum verification for any change
 ```
 pip install -e ".[tools]" -c electricity/scripts/generator-constraints.txt && pip install -r requirements-dev.txt
-pytest -q -m 'not integration'
+pytest -q -n auto -m 'not integration'
 ruff check .
 mypy src
 bash scripts/smoke-curation.sh

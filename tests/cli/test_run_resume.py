@@ -155,7 +155,7 @@ def test_resume_refuses_a_changed_document_unless_forced(tmp_path: Path) -> None
 
     blocked = runner.invoke(app, ["run", str(orch), "--state", str(out), "--resume", "x"])
     assert blocked.exit_code == 1
-    assert "content hash differs" in blocked.stdout
+    assert "content hash differs" in " ".join(blocked.stdout.split())
 
     forced = runner.invoke(
         app, ["run", str(orch), "--state", str(out), "--resume", "x", "--force"]
@@ -317,7 +317,7 @@ def test_resume_refuses_when_only_a_referenced_prompt_file_changed(tmp_path: Pat
 
     blocked = runner.invoke(app, ["run", str(orch), "--state", str(out), "--resume", "x"])
     assert blocked.exit_code == 1
-    assert "content hash differs" in blocked.stdout
+    assert "content hash differs" in " ".join(blocked.stdout.split())
 
     forced = runner.invoke(
         app, ["run", str(orch), "--state", str(out), "--resume", "x", "--force"]
@@ -408,7 +408,7 @@ def test_resume_refuses_moved_prompt_file_bytes_under_the_new_hash(tmp_path: Pat
 
     blocked = runner.invoke(app, ["run", str(orch), "--state", str(out), "--resume", "x"])
     assert blocked.exit_code == 1
-    assert "content hash differs" in blocked.stdout
+    assert "content hash differs" in " ".join(blocked.stdout.split())
 
     forced = runner.invoke(
         app, ["run", str(orch), "--state", str(out), "--resume", "x", "--force"]
@@ -503,7 +503,7 @@ def test_resume_refuses_a_changed_document_under_the_legacy_hash_too(tmp_path: P
 
     blocked = runner.invoke(app, ["run", str(orch), "--state", str(out), "--resume", "x"])
     assert blocked.exit_code == 1
-    assert "content hash differs" in blocked.stdout
+    assert "content hash differs" in " ".join(blocked.stdout.split())
 
     forced = runner.invoke(
         app, ["run", str(orch), "--state", str(out), "--resume", "x", "--force"]
@@ -535,7 +535,7 @@ def test_resume_refuses_a_changed_prompt_file_under_the_legacy_hash_too(tmp_path
 
     blocked = runner.invoke(app, ["run", str(orch), "--state", str(out), "--resume", "x"])
     assert blocked.exit_code == 1
-    assert "content hash differs" in blocked.stdout
+    assert "content hash differs" in " ".join(blocked.stdout.split())
 
     forced = runner.invoke(
         app, ["run", str(orch), "--state", str(out), "--resume", "x", "--force"]
