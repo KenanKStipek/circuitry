@@ -483,9 +483,10 @@ def test_jira_get_issue_via_fake_atlassian(
     assert r.value["key"] == "ENG-1"
 
 
-def test_notion_query_database_via_fake_sdk(
+def test_notion_query_database_with_a_client_without_data_sources(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """notion-client before 2.6; test_notion.py drives the real one."""
     fake_mod = types.ModuleType("notion_client")
 
     class FakeDatabases:
