@@ -7,6 +7,7 @@ import { anOutline, aStep, randomOutline, written } from "../test/random-outline
 import { tableMeasure } from "../test/table-measure";
 import { EXAMPLE_RUNS } from "./example-runs";
 import { layout, type Box, type Layout } from "./layout";
+import type { Measure } from "./measure";
 import type { Overlay } from "./overlay";
 
 const documents = await recordedDocuments();
@@ -310,15 +311,16 @@ describe("folding", () => {
   });
 });
 
-describe("the time it takes", () => {
-  const time = (outline: Outline) => {
-    draw(outline, { folded: unfolded(outline) });
-    const start = performance.now();
-    for (let i = 0; i < 5; i++) draw(outline, { folded: unfolded(outline), width: 1500 });
-    return (performance.now() - start) / 5;
+describe("the work it takes", () => {
+  /** How often a text is measured: the same on a busy machine. */
+  const work = (outline: Outline) => {
+    let measured = 0;
+    const measure: Measure = (text, style) => (measured++, tableMeasure(text, style));
+    layout(outline, undefined, 1500, { measure, folded: unfolded(outline) });
+    return measured;
   };
 
-  it("is short for a hundred steps", () => expect(time(outlineOf("hundred-steps"))).toBeLessThan(16));
+  it("grows with the number of steps", () => expect(work(outlineOf("hundred-steps"))).toBeLessThan(100 * 40));
 
   it("doesn't double with every else in an else, or every tree in a tree", () => {
     const condition = { field: "if", mode: "cel", text: written("state.x"), span: written("").span };
@@ -332,7 +334,7 @@ describe("the time it takes", () => {
       if (left) steps.push(trees(left - 1, `${path}.effects[1]`));
       return aStep("dynamic", path, { flow: "tree", steps });
     };
-    expect(time(anOutline([ladder(30, "effects[0]")]))).toBeLessThan(100);
-    expect(time(anOutline([trees(10, "effects[0]")]))).toBeLessThan(100);
+    expect(work(anOutline([ladder(30, "effects[0]")]))).toBeLessThan(1500);
+    expect(work(anOutline([trees(10, "effects[0]")]))).toBeLessThan(1500);
   });
 });

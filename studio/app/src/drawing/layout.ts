@@ -47,6 +47,8 @@ export type LayoutOptions = {
 
 const STEP_HEIGHT = 62;
 const QUESTION_HEIGHT = 66;
+/** A step is only narrower than this where there is no room for it. */
+const LEAST_STEP = 150;
 /** Room for `no` between a question and what is beside it. */
 const GAP_NO = 72;
 /** Between the steps that a model wrote. */
@@ -192,7 +194,7 @@ class Drawer {
       ...more,
       height: STEP_HEIGHT,
     };
-    const needs = Math.max(33 + this.measure(box.title, titleStyle(box)) + 16, 28 + this.measure(box.note, "note"), 150);
+    const needs = Math.max(33 + this.measure(box.title, titleStyle(box)) + 16, 28 + this.measure(box.note, "note"), LEAST_STEP);
     return this.box({ ...box, width: Math.max(Math.min(needs, 240, width), 120) });
   }
 
@@ -397,12 +399,15 @@ class Drawer {
 
   // ---- Frames
 
+  private isFolded(step: Step, level: number): boolean {
+    return this.folded[step.document_path] ?? level >= UNFOLDED_LEVELS;
+  }
+
   private frame(step: Step, width: number, level: number, stretch: boolean): Block {
     const id = step.document_path;
     const hasPlace = step.kind === "reflector";
     if (!step.steps.length && !hasPlace) return this.step(step, width, step.kind === "use" ? {} : { note: foldedNote(step) });
-    if (this.folded[id] ?? level >= UNFOLDED_LEVELS)
-      return this.step(step, width, { note: foldedNote(step), folded: true, foldable: true });
+    if (this.isFolded(step, level)) return this.step(step, width, { note: foldedNote(step), folded: true, foldable: true });
 
     const own = step.steps.filter(({ branch }) => branch !== "finally");
     const last = step.steps.filter(({ branch }) => branch === "finally");
@@ -564,6 +569,20 @@ class Drawer {
     return all.block(EMPTY);
   }
 
+  /** Steps beside each other are at least this wide. */
+  private leastBeside(steps: Step[], level: number): number {
+    return steps.reduce((sum, step) => sum + this.leastWidth(step, level) + STACK_GAP, -STACK_GAP);
+  }
+
+  private leastWidth(step: Step, level: number): number {
+    const isFrame = isContainer(step) && step.steps.length > 0 && !this.isFolded(step, level);
+    if (!isFrame) return LEAST_STEP;
+    const isTree = step.kind === "dynamic" && step.flow === "tree";
+    const own = step.steps.filter(({ branch }) => branch !== "finally");
+    const inside = isTree ? this.leastBeside(own, level + 1) : Math.max(...own.map((inner) => this.leastWidth(inner, level + 1)));
+    return 2 * FRAME_PAD + Math.max(inside, LEAST_STEP);
+  }
+
   /** Between two bars: beside each other, or in rows of their own if that is too wide. */
   private tree(own: Step[], id: StepId, width: number, level: number, stretch: boolean): Block {
     const all = new Canvas();
@@ -580,8 +599,9 @@ class Drawer {
         within: null,
       });
 
-    let columns = branches(width);
-    const free = width - columns.reduce((sum, block) => sum + block.width, 0) - (columns.length - 1) * STACK_GAP;
+    // Not even tried where it can't fit, or the work would double with every tree in a tree.
+    let columns = this.leastBeside(own, level) <= width ? branches(width) : [];
+    const free = columns.length ? width - columns.reduce((sum, { width }) => sum + width + STACK_GAP, -STACK_GAP) : -1;
     if (free >= 0) {
       const extra = stretch && columns.every((block) => block.single) ? Math.min(MOST_GROWTH, free / columns.length) : 0;
       if (extra) columns = columns.map((block) => widened(block, extra));
