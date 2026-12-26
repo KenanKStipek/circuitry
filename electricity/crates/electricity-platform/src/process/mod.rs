@@ -14,8 +14,8 @@ mod system;
 mod system;
 
 pub use system::{
-    command, exit_code, file_names, forget, is_executable, kill_group, kill_own_group, let_go,
-    prepare, shell_command, started,
+    command, exit_code, file_names, folders_in, forget, is_executable, kill_group, kill_own_group,
+    let_go, prepare, shell_command, started,
 };
 #[cfg(windows)]
 pub use system::{

@@ -1,7 +1,8 @@
+use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 /// Before *command* starts. *own_session*: apart from this process's terminal
@@ -121,6 +122,12 @@ pub fn is_executable(path: &Path) -> bool {
     };
     // SAFETY: a plain libc `access` syscall on a NUL-free path.
     unsafe { libc::access(c_path.as_ptr(), libc::X_OK) == 0 }
+}
+
+/// The folders in *path_variable*, a `PATH`. An empty entry is the working
+/// directory.
+pub fn folders_in(path_variable: &OsStr) -> Vec<PathBuf> {
+    std::env::split_paths(path_variable).collect()
 }
 
 /// The names that the file of the program *name* can have.

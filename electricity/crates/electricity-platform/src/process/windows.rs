@@ -5,7 +5,7 @@
 //! ends.
 
 use std::collections::HashMap;
-use std::ffi::{OsString, c_void};
+use std::ffi::{OsStr, OsString, c_void};
 use std::io;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -360,6 +360,14 @@ pub fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
+/// The folders in *path_variable*, a `PATH`. An empty entry is none: a program
+/// is never looked for in the working directory just because a `;` is doubled.
+pub fn folders_in(path_variable: &OsStr) -> Vec<PathBuf> {
+    std::env::split_paths(path_variable)
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .collect()
+}
+
 /// The names that the file of the program *name* can have: as it is when it
 /// ends like a program's (`PATHEXT`), or with each such ending.
 pub fn file_names(name: &str) -> Vec<String> {
@@ -406,9 +414,7 @@ fn program(name: &str) -> PathBuf {
         .is_some_and(|parent| !parent.as_os_str().is_empty());
     let folders: Vec<PathBuf> = match has_folder {
         true => vec![PathBuf::new()],
-        false => std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .filter(|folder| !folder.as_os_str().is_empty())
-            .collect(),
+        false => folders_in(&std::env::var_os("PATH").unwrap_or_default()),
     };
     let files = file_names(name);
     folders
@@ -529,6 +535,7 @@ mod tests {
         assert_eq!(file_names("cmd.exe"), ["cmd.exe"]);
         assert!(program("cmd").is_absolute());
         assert_eq!(program("no-such-program"), Path::new("no-such-program"));
+        assert_eq!(folders_in(OsStr::new(r"C:\a;;C:\b;")).len(), 2);
     }
 
     #[test]

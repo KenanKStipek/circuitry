@@ -240,4 +240,22 @@ mod on_windows {
         assert!(cached(library.root.join(r"link\doc.yml").to_str().unwrap()));
         assert!(!cached(library.root.join("secret.yml").to_str().unwrap()));
     }
+
+    /// A variable has one name however it is spelled, for the system and for
+    /// `cof`, which keeps the library's documents where this one says.
+    #[test]
+    fn the_cache_is_where_a_variable_in_any_letter_case_says() {
+        let library = library_with_files("variable");
+        let elsewhere = library.root.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        let path = elsewhere.join("doc.yml");
+        fs::write(&path, "effects: []\n").unwrap();
+        assert!(!is_cached(&path, None));
+        // SAFETY: only this test looks at a cache without a config of its own.
+        unsafe { std::env::set_var("Circuitry_Cache_Dir", &elsewhere) };
+        let cached = is_cached(&path, None);
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("Circuitry_Cache_Dir") };
+        assert!(cached);
+    }
 }

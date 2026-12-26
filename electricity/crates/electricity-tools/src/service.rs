@@ -124,6 +124,7 @@ mod imp {
     use crate::subprocess_tool::{as_bool_param, is_truthy};
     use crate::{ErrorCause, PyExc, ToolCall, ToolError, ToolResult};
     use electricity_json::{WriteMode, dumps, loads};
+    use electricity_platform::environment::variable_name;
     use electricity_platform::paths::{after_home, canonical};
     use electricity_platform::private_files;
     use electricity_platform::process as platform;
@@ -1595,8 +1596,11 @@ mod imp {
         let mut env: HashMap<std::ffi::OsString, std::ffi::OsString> =
             std::env::vars_os().collect();
         for (k, v) in overrides.iter() {
+            // (On Windows the one it replaces can be spelled another way.)
+            let name = variable_name(k.py_str());
+            env.retain(|known, _| variable_name(known.to_string_lossy().into_owned()) != name);
             env.insert(
-                std::ffi::OsString::from(k.py_str()),
+                std::ffi::OsString::from(name),
                 std::ffi::OsString::from(v.py_str()),
             );
         }

@@ -984,7 +984,7 @@ pub fn which(name: &str) -> Option<String> {
     }
     let path_var = std::env::var_os("PATH").unwrap_or_else(|| std::ffi::OsString::from(DEFPATH));
     let names = platform::file_names(name);
-    for dir in std::env::split_paths(&path_var) {
+    for dir in platform::folders_in(&path_var) {
         for name in &names {
             let candidate = dir.join(name);
             if platform::is_executable(&candidate) {

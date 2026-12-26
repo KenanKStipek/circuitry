@@ -4,6 +4,7 @@
 use crate::fs::{as_bool, get, py_truthy, value_error};
 use crate::{CheckResult, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_platform::environment::variable_name;
 use electricity_value::{Dict, Value};
 
 /// `_SECRET_PATTERN = re.compile(r"(?:API[_-]?KEY|TOKEN|PASSWORD|
@@ -84,7 +85,7 @@ impl ToolPlugin for EnvVarsPlugin {
             // `os.environ.items()` decodes with `surrogateescape` and
             // carries on, never raising).
             for (name_os, value_os) in std::env::vars_os() {
-                let name = name_os.to_string_lossy().into_owned();
+                let name = variable_name(name_os.to_string_lossy().into_owned());
                 let value = value_os.to_string_lossy().into_owned();
                 if let Some(prefix) = &prefix {
                     if !name.starts_with(prefix.as_str()) {

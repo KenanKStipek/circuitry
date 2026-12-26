@@ -13,6 +13,7 @@ use crate::process::{self, ProcError, RunOpts};
 use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
 use electricity_json::loads;
+use electricity_platform::environment::variable_name;
 use electricity_platform::paths::{after_home, home};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{CancellationToken, Dict, Value};
@@ -182,9 +183,13 @@ pub(crate) fn merged_env(
     // configured *overrides* themselves (already `String`, never
     // `OsString`) are merged in afterwards regardless.
     let mut merged: HashMap<String, String> = std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .filter_map(|(k, v)| {
+            let k = variable_name(k.into_string().ok()?);
+            Some((k, v.into_string().ok()?))
+        })
         .collect();
-    merged.extend(overrides.iter().map(|(k, v)| (k.clone(), v.clone())));
+    let overrides = overrides.iter();
+    merged.extend(overrides.map(|(k, v)| (variable_name(k.clone()), v.clone())));
     Some(merged)
 }
 
