@@ -201,6 +201,7 @@ mod tests {
         assert_eq!(err.message, "env_vars: unknown mode 'bogus'");
     }
 
+    #[cfg(unix)] // Windows has a variable as Unicode.
     #[tokio::test]
     async fn list_mode_never_panics_on_a_non_utf8_value() {
         // `std::env::vars()`/`std::env::var()` panic on a non-UTF-8

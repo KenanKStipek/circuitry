@@ -29,6 +29,7 @@ use crate::agent_live::LiveTracker;
 use crate::subprocess_tool::expand_and_validate;
 use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_platform::paths::{after_home, canonical, home};
 use electricity_value::pycompat::{py_strip, split_json_lines};
 use electricity_value::{CancellationToken, Dict, Value};
 use std::path::{Path, PathBuf};
@@ -173,7 +174,7 @@ fn trust_project_settings_param(params: &Dict, engine_name: &str) -> Result<bool
 // ---------------- CLAUDE.md ----------------
 
 fn repository_root(cwd: &Path) -> PathBuf {
-    let start = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let start = canonical(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let mut candidate = start.clone();
     loop {
         if candidate.join(".git").exists() {
@@ -193,7 +194,7 @@ fn project_instructions(cwd: &Path) -> Option<(String, String)> {
     if !path.exists() {
         return None;
     }
-    let target = path.canonicalize().ok()?;
+    let target = canonical(&path).ok()?;
     if !target.is_file() || !target.starts_with(&root) {
         return None;
     }
@@ -1397,17 +1398,11 @@ impl Drop for ScratchDir {
 }
 
 fn shellexpand_home(path: &str) -> PathBuf {
-    if let Some(home) = std::env::var_os("HOME") {
-        if path == "~" {
-            return PathBuf::from(home);
-        }
-        if let Some(rest) = path.strip_prefix("~/") {
-            let mut p = PathBuf::from(home);
-            p.push(rest);
-            return p;
-        }
+    match (after_home(path), home()) {
+        (Some(""), Some(home)) => PathBuf::from(home),
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(path),
     }
-    PathBuf::from(path)
 }
 
 /// `followed(cwd_path / path)`: `result_file`/`transcript`, the two params cof

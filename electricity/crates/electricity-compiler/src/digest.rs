@@ -252,7 +252,7 @@ mod tests {
             std::time::SystemTime::now()
         ));
         fs::create_dir_all(&root).unwrap();
-        TempDir(fs::canonicalize(&root).unwrap())
+        TempDir(electricity_platform::paths::canonical(&root).unwrap())
     }
 
     fn file_value_dict(path: &str) -> Value {

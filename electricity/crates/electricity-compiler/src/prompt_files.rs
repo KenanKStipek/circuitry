@@ -30,15 +30,14 @@
 
 use crate::{CompileError, DocumentOrigin};
 use electricity_bytecode::DispatchFile;
-use electricity_config::strerror;
+use electricity_platform::paths::{follow, is_elsewhere, is_whole};
 use electricity_value::Value;
 use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
-use std::ffi::OsString;
-use std::fmt;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+pub use electricity_platform::paths::{NotFollowed, path_is_inside};
 
 /// A prompt file larger than this is rejected at compile time —
 /// `core/prompt_files.py::MAX_PROMPT_FILE_BYTES`.
@@ -172,7 +171,7 @@ pub(crate) fn resolve_prompt_file_path(
         )));
     }
     let raw = Path::new(&path_str);
-    if raw.is_absolute() {
+    if is_whole(raw) {
         return Err(CompileError(format!(
             "{field}: 'file' must be a relative path, got absolute path {}.",
             repr_str(&path_str)
@@ -532,7 +531,7 @@ pub fn read_dispatch_file(
         )));
     }
     let candidate = Path::new(raw_path_str);
-    let joined = if candidate.is_absolute() {
+    let joined = if is_whole(candidate) {
         candidate.to_path_buf()
     } else {
         within_dir.join(candidate)
@@ -626,12 +625,6 @@ pub(crate) fn file_shaped(value: &Value) -> Option<&Value> {
     }
 }
 
-/// `core/prompt_files.py::path_is_inside`: *path* is *root* itself or lies
-/// under it; both already resolved.
-pub(crate) fn path_is_inside(path: &Path, root: &Path) -> bool {
-    path == root || path.starts_with(root)
-}
-
 /// `\r\n` and a lone `\r` both become `\n` -- Python's universal-newline
 /// text-mode translation (`Path.read_text`'s default), applied in two
 /// passes so a run like `\r\r\n` (a lone-CR line ending immediately
@@ -639,23 +632,6 @@ pub(crate) fn path_is_inside(path: &Path, root: &Path) -> bool {
 fn universal_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
-
-/// [`real_path`] didn't get to the end. What `so_far` leads to isn't known, so
-/// nothing is opened because of where that is.
-#[derive(Debug)]
-pub struct NotFollowed {
-    pub so_far: PathBuf,
-    pub why: io::Error,
-}
-
-impl fmt::Display for NotFollowed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&strerror(&self.why))
-    }
-}
-
-/// As many links as one path may lead through. (Linux follows as many, macOS 32.)
-const MAX_LINKS: usize = 40;
 
 /// `core/prompt_files.py::real_path`: where *path* leads, with every link in it
 /// followed, whether there is anything or not -- `fs::canonicalize` needs all of
@@ -671,75 +647,6 @@ pub fn leads_into(path: &Path, root: &Path) -> bool {
     follow(path, Some(root)).is_ok_and(|real| path_is_inside(&real, root))
 }
 
-/// [`real_path`]. *only_in*: the folder that a path somebody else wrote may
-/// lead into. It stops at a `..` out of any other, unless that is above it:
-/// `../there/../lib/x.yml` is a file only where `there` is a folder, so what is
-/// found by it would tell.
-fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowed> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        let here = std::env::current_dir().map_err(|why| NotFollowed {
-            so_far: path.to_path_buf(),
-            why,
-        })?;
-        here.join(path)
-    };
-
-    let mut queue: VecDeque<OsString> = VecDeque::new();
-    push_components(&absolute, &mut queue);
-
-    let mut resolved = PathBuf::from("/");
-    let mut links = 0;
-
-    let is_around =
-        |folder: &Path, root: &Path| path_is_inside(folder, root) || path_is_inside(root, folder);
-
-    while let Some(part) = queue.pop_front() {
-        if part == ".." {
-            if only_in.is_some_and(|root| !is_around(&resolved, root)) {
-                resolved.push(part);
-                resolved.extend(queue);
-                return Err(NotFollowed {
-                    so_far: resolved,
-                    why: io::Error::other("it leads through another folder"),
-                });
-            }
-            resolved.pop();
-            continue;
-        }
-        let here = resolved.join(&part);
-        let found = std::fs::symlink_metadata(&here);
-        if !found.is_ok_and(|meta| meta.file_type().is_symlink()) {
-            resolved = here; // It is no link, or isn't there.
-            continue;
-        }
-        links += 1;
-        let target = if links > MAX_LINKS {
-            Err(io::Error::other("Too many levels of symbolic links"))
-        } else {
-            std::fs::read_link(&here)
-        };
-        let target = match target {
-            Ok(target) => target,
-            Err(why) => {
-                // (`join` of nothing would leave a `/` at the end.)
-                let mut so_far = here;
-                so_far.extend(queue);
-                return Err(NotFollowed { so_far, why });
-            }
-        };
-        if target.is_absolute() {
-            resolved = PathBuf::from("/");
-        }
-        let mut target_queue: VecDeque<OsString> = VecDeque::new();
-        push_components(&target, &mut target_queue);
-        target_queue.append(&mut queue);
-        queue = target_queue;
-    }
-    Ok(resolved)
-}
-
 /// [`real_path`], or as far as that got: to compare, not to open.
 pub fn followed(path: &Path) -> PathBuf {
     real_path(path).unwrap_or_else(|stopped| stopped.so_far)
@@ -753,22 +660,16 @@ pub fn document_path(path: &Path) -> PathBuf {
 
 /// [`real_path`] of *path*, which has to be inside *root*. One that has left it
 /// when a link can't be followed comes back as it is then, so that a path to a
-/// file of the user's gets the same answer whether that is a link or not.
+/// file of the user's gets the same answer whether that is a link or not. So
+/// does one to another computer, which isn't even asked.
 fn followed_in(root: Option<&Path>, path: &Path) -> Result<PathBuf, NotFollowed> {
+    if root.is_some_and(|root| is_elsewhere(path, root)) {
+        return Ok(path.to_path_buf());
+    }
     real_path(path).or_else(|stopped| match root {
         Some(root) if !path_is_inside(&stopped.so_far, root) => Ok(stopped.so_far),
         _ => Err(stopped),
     })
-}
-
-fn push_components(path: &Path, queue: &mut VecDeque<OsString>) {
-    for component in path.components() {
-        match component {
-            Component::Normal(part) => queue.push_back(part.to_os_string()),
-            Component::ParentDir => queue.push_back(OsString::from("..")),
-            Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
-        }
-    }
 }
 
 /// Why *bytes* is not valid UTF-8, formatted exactly like CPython's
@@ -857,10 +758,10 @@ fn utf8_lead_shape(lead: u8) -> Option<(usize, u8, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_platform::test_support::symlink;
     use electricity_value::Dict;
     use std::fs;
     use std::ops::Deref;
-    use std::os::unix::fs::symlink;
 
     fn origin_at(dir: &Path) -> DocumentOrigin {
         DocumentOrigin::File {
@@ -893,7 +794,7 @@ mod tests {
             std::time::SystemTime::now()
         ));
         fs::create_dir_all(&root).unwrap();
-        TempDir(fs::canonicalize(&root).unwrap())
+        TempDir(electricity_platform::paths::canonical(&root).unwrap())
     }
 
     fn prompts_document(entries: Vec<(&str, Value)>) -> Value {
@@ -1086,7 +987,7 @@ mod tests {
         let project = temp_dir("symlink-project");
         let outside = temp_dir("symlink-outside");
         fs::write(outside.join("secret.md"), "shh").unwrap();
-        symlink(outside.join("secret.md"), project.join("link.md")).unwrap();
+        symlink(&outside.join("secret.md"), &project.join("link.md"));
         let document = prompts_document(vec![("voice", file_value("link.md"))]);
         let err = compile_declared_prompts(&document, &origin_at(&project)).unwrap_err();
         assert!(
@@ -1101,7 +1002,7 @@ mod tests {
         let project = temp_dir("symlink-inside");
         fs::create_dir(project.join("sub")).unwrap();
         fs::write(project.join("sub/real.md"), "hi").unwrap();
-        symlink(project.join("sub/real.md"), project.join("link.md")).unwrap();
+        symlink(&project.join("sub/real.md"), &project.join("link.md"));
         let document = prompts_document(vec![("voice", file_value("link.md"))]);
         let result = compile_declared_prompts(&document, &origin_at(&project)).unwrap();
         assert_eq!(result.get("voice").unwrap(), "hi");
@@ -1176,6 +1077,7 @@ mod tests {
         let dir = temp_dir("followed-in");
         let (inside, outside) = (dir.join("inside"), dir.join("outside"));
         fs::create_dir(&inside).unwrap();
+        const MAX_LINKS: usize = electricity_platform::paths::MAX_LINKS;
         for link in 1..MAX_LINKS {
             let next = format!("l{}", link + 1);
             std::os::unix::fs::symlink(next, inside.join(format!("l{link}"))).unwrap();

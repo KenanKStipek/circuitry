@@ -28,13 +28,13 @@
 
 use crate::out::render_state;
 use electricity_bytecode::EffectPath;
+use electricity_platform::private_files;
 use electricity_value::{Dict, Value};
 use electricity_vm::{NodeRef, Store};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -82,12 +82,9 @@ fn create_temp_file(parent: &Path, file_name: &str) -> io::Result<(PathBuf, fs::
     for _ in 0..MAX_TEMP_NAME_ATTEMPTS {
         let counter = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let candidate = parent.join(format!(".{file_name}.{pid}.{counter}.tmp"));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&candidate)
-        {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        match private_files::private(&mut options).open(&candidate) {
             Ok(file) => return Ok((candidate, file)),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(err) => return Err(err),
@@ -120,10 +117,11 @@ fn write_atomic(path: &Path, payload: &str) -> io::Result<()> {
         .and_then(|n| n.to_str())
         .unwrap_or("live-state");
     let (tmp_path, mut file) = create_temp_file(&parent, file_name)?;
-    let result = file
+    let written = file
         .write_all(payload.as_bytes())
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&tmp_path, path));
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| private_files::replace(&tmp_path, path));
     if result.is_err() {
         let _ = fs::remove_file(&tmp_path);
     }
@@ -1048,7 +1046,8 @@ mod tests {
         fs::remove_file(&path).unwrap();
     }
 
-    // PR #441.
+    // PR #441. (On Windows a file has no mode.)
+    #[cfg(unix)]
     #[test]
     fn the_final_file_is_mode_0600() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -1079,7 +1078,7 @@ mod tests {
         let predicted = parent.join(format!(".{file_name}.{pid}.{next_counter}.tmp"));
         let target = temp_path("symlink-attack-target");
         fs::write(&target, "attacker-controlled").unwrap();
-        std::os::unix::fs::symlink(&target, &predicted).unwrap();
+        electricity_platform::test_support::symlink(&target, &predicted);
 
         let mirror = LiveStateMirror::new(path.clone());
         mirror.write_initial(&Value::Dict(Dict::new())).unwrap();

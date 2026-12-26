@@ -2,6 +2,7 @@
 //! ported -- `params.temperature`/`max_tokens`/`stop` validation,
 //! asset rendering/reading, and image-format sniffing.
 
+use electricity_platform::errors::{errno, strerror};
 use electricity_value::{Dict, IntValue, Value};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -186,7 +187,7 @@ fn expand_user_path(raw: &str) -> PathBuf {
     let mut components = path.components();
     if let Some(Component::Normal(first)) = components.next() {
         if first == "~" {
-            if let Ok(home) = std::env::var("HOME") {
+            if let Some(home) = electricity_platform::paths::home() {
                 if !home.is_empty() {
                     let mut buf = PathBuf::from(home);
                     buf.extend(components);
@@ -198,17 +199,9 @@ fn expand_user_path(raw: &str) -> PathBuf {
     path.to_path_buf()
 }
 
-fn strerror(err: &io::Error) -> String {
-    let text = err.to_string();
-    match text.rfind(" (os error ") {
-        Some(idx) if text.ends_with(')') => text[..idx].to_string(),
-        _ => text,
-    }
-}
-
 /// CPython's `OSError.__str__`: `[Errno N] <strerror>: '<path>'`.
 fn os_error_text(err: &io::Error, display: &str) -> String {
-    let errno = err.raw_os_error().unwrap_or(0);
+    let errno = errno(err).unwrap_or(0);
     format!("[Errno {errno}] {}: '{display}'", strerror(err))
 }
 

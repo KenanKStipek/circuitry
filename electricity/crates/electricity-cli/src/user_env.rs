@@ -77,6 +77,7 @@ pub fn user_env_path() -> Option<PathBuf> {
 
 /// Python's `oct(mode)` -- `0o`, then the permission bits in octal, no
 /// leading zero-padding.
+#[cfg(unix)]
 fn mode_octal(mode: u32) -> String {
     format!("0o{mode:o}")
 }

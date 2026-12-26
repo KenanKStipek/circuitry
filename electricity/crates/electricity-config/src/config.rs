@@ -421,15 +421,7 @@ fn read_error(display_path: &str, err: &io::Error, env_var: Option<&str>) -> Con
     }
 }
 
-/// `exc.strerror`: the bare OS error message, without Rust's own
-/// `io::Error::to_string()` " (os error N)" suffix.
-pub fn strerror(err: &io::Error) -> String {
-    let text = err.to_string();
-    match text.rfind(" (os error ") {
-        Some(idx) if text.ends_with(')') => text[..idx].to_string(),
-        _ => text,
-    }
-}
+pub use electricity_platform::errors::strerror;
 
 /// `cli/config.py::_apply_env_vars`, in the same order `CONFIG_ENV_VARS`
 /// lists them.

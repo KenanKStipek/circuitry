@@ -388,6 +388,7 @@ dependencies = [
  "electricity-compiler",
  "electricity-config",
  "electricity-json",
+ "electricity-platform",
  "electricity-redaction",
  "electricity-template",
  "electricity-tools",
@@ -409,6 +410,7 @@ dependencies = [
  "base64",
  "electricity-bytecode",
  "electricity-json",
+ "electricity-platform",
  "electricity-redaction",
  "electricity-tools",
  "electricity-value",
@@ -453,6 +455,7 @@ dependencies = [
  "electricity-bytecode",
  "electricity-config",
  "electricity-json",
+ "electricity-platform",
  "electricity-value",
  "libc",
  "log",
@@ -470,6 +473,7 @@ dependencies = [
  "electricity-cel",
  "electricity-config",
  "electricity-json",
+ "electricity-platform",
  "electricity-pyre",
  "electricity-schema",
  "electricity-template",
@@ -502,11 +506,11 @@ dependencies = [
  "chrono",
  "electricity-bytecode",
  "electricity-json",
+ "electricity-platform",
  "electricity-redaction",
  "electricity-value",
  "electricity-yaml",
  "indexmap",
- "libc",
  "log",
  "regex",
  "sha2",
@@ -520,6 +524,14 @@ dependencies = [
  "electricity-value",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "electricity-platform"
+version = "0.2.2"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -577,6 +589,7 @@ dependencies = [
  "electricity-bytecode",
  "electricity-compiler",
  "electricity-json",
+ "electricity-platform",
  "electricity-pyre",
  "electricity-redaction",
  "electricity-schema",
@@ -631,6 +644,7 @@ dependencies = [
  "electricity-complexity",
  "electricity-config",
  "electricity-json",
+ "electricity-platform",
  "electricity-pyre",
  "electricity-redaction",
  "electricity-schema",

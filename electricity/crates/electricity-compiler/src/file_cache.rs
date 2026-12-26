@@ -143,7 +143,7 @@ mod tests {
             std::time::SystemTime::now()
         ));
         std::fs::create_dir_all(&root).unwrap();
-        TempDir(std::fs::canonicalize(&root).unwrap())
+        TempDir(electricity_platform::paths::canonical(&root).unwrap())
     }
 
     #[test]

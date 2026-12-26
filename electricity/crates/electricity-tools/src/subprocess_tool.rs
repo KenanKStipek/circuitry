@@ -13,6 +13,7 @@ use crate::process::{self, ProcError, RunOpts};
 use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
 use electricity_json::loads;
+use electricity_platform::paths::{after_home, home};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{CancellationToken, Dict, Value};
 use std::collections::HashMap;
@@ -203,18 +204,14 @@ pub(crate) fn expand_and_validate(path_str: &str) -> (String, Option<&'static st
 }
 
 fn expand_user(path_str: &str) -> String {
-    let Some(home) = std::env::var_os("HOME") else {
-        return path_str.to_string();
-    };
-    if path_str == "~" {
-        return home.to_string_lossy().into_owned();
+    match (after_home(path_str), home()) {
+        (Some(""), Some(home)) => home.to_string_lossy().into_owned(),
+        (Some(rest), Some(home)) => PathBuf::from(home)
+            .join(rest)
+            .to_string_lossy()
+            .into_owned(),
+        _ => path_str.to_string(),
     }
-    if let Some(rest) = path_str.strip_prefix("~/") {
-        let mut p = PathBuf::from(home);
-        p.push(rest);
-        return p.to_string_lossy().into_owned();
-    }
-    path_str.to_string()
 }
 
 fn is_executable(path: &Path) -> bool {

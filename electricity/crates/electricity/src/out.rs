@@ -26,24 +26,7 @@ use std::path::Path;
 /// `effective_settings.out`, exactly as a real `cof run` of the same
 /// argument would.
 pub fn python_path_str(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    let absolute = text.starts_with('/');
-    let segments: Vec<&str> = text
-        .split('/')
-        .filter(|segment| !segment.is_empty() && *segment != ".")
-        .collect();
-    if segments.is_empty() {
-        return if absolute {
-            "/".to_string()
-        } else {
-            ".".to_string()
-        };
-    }
-    if absolute {
-        format!("/{}", segments.join("/"))
-    } else {
-        segments.join("/")
-    }
+    electricity_platform::paths::written_by_python(&path.to_string_lossy())
 }
 
 /// *state*'s saved-form JSON text, plus a trailing newline -- the exact
@@ -230,7 +213,7 @@ pub fn write_out(path: &Path, state: &Value, pretty: bool) -> io::Result<()> {
     }
     let body = render_state(state, pretty)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
-    fs::write(path, body)
+    electricity_platform::private_files::write_whole(path, body.as_bytes())
 }
 
 /// The failure payload electricity's own non-TTY stdout contract prints

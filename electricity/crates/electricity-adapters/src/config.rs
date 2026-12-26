@@ -13,6 +13,7 @@
 //! which`, a real `Popen`'s own `cmd[0]`), so falling back silently
 //! here would start the real CLI instead of reporting that failure.
 
+use electricity_platform::paths::after_home;
 use electricity_value::Value;
 use electricity_vm::adapter::{AdapterError, PyExc};
 use electricity_vm::retry::RetryInfo;
@@ -298,13 +299,14 @@ fn resolve_api_key_env_impl(
 /// without its trailing slashes, then the rest. Any other value, or no
 /// home directory at all, is returned unchanged.
 fn expand_leading_home(value: &str) -> String {
-    if !value.starts_with("~/") {
+    if value == "~" || after_home(value).is_none() {
         return value.to_string();
     }
     match std::env::home_dir() {
         Some(home) => format!(
             "{}{}",
-            home.to_string_lossy().trim_end_matches('/'),
+            home.to_string_lossy()
+                .trim_end_matches(std::path::is_separator),
             &value[1..]
         ),
         None => value.to_string(),

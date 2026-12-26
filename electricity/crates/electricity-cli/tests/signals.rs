@@ -28,9 +28,9 @@
 
 #![cfg(feature = "test-tools")]
 
+use electricity_platform::test_support::{end_group, only_home, own_group, signal_group};
 use std::fs;
 use std::io::Write as _;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -75,17 +75,11 @@ struct TestChild {
 }
 
 impl TestChild {
-    fn pgid(&self) -> i32 {
-        self.child.id() as i32
-    }
-
     fn send(&self, signum: i32) {
         // Negative pid: signal the whole process group, not just the
         // one pid -- `process_group(0)` below made this child its own
         // group leader, so this never reaches the test binary itself.
-        unsafe {
-            libc::kill(-self.pgid(), signum);
-        }
+        signal_group(self.child.id(), signum);
     }
 
     fn wait_timeout(&mut self, timeout: Duration) -> Option<std::process::ExitStatus> {
@@ -104,9 +98,7 @@ impl TestChild {
 
 impl Drop for TestChild {
     fn drop(&mut self) {
-        unsafe {
-            libc::kill(-self.pgid(), libc::SIGKILL);
-        }
+        end_group(self.child.id());
         let _ = self.child.wait();
     }
 }
@@ -136,15 +128,14 @@ finally:
 /// regardless of whether a given test cares about its contents.
 fn spawn(home: &TempHome, config: &Path, doc: &Path, extra_args: &[&str]) -> TestChild {
     let mut cmd = Command::new(bin());
-    cmd.env_clear();
-    cmd.env("HOME", &home.path);
+    only_home(&mut cmd, &home.path);
     cmd.env("PATH", std::env::var("PATH").unwrap_or_default());
     cmd.args([config.to_str().unwrap(), doc.to_str().unwrap()]);
     cmd.args(["--live-state", live_state_path(home).to_str().unwrap()]);
     cmd.args(extra_args);
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
-    cmd.process_group(0);
+    own_group(&mut cmd);
     let child = cmd.spawn().expect("spawn electricity");
     TestChild { child }
 }
@@ -305,6 +296,7 @@ effects:
     assert!(meta["exit_code"].is_null(), "{state}");
 }
 
+#[cfg(unix)] // Windows has no such signal.
 #[test]
 fn sigterm_exits_143() {
     let home = TempHome::new("sigterm");
@@ -339,6 +331,7 @@ fn sigterm_exits_143() {
     assert!(run_end.contains("\"SIGTERM\""));
 }
 
+#[cfg(unix)] // Windows has no such signal.
 #[test]
 fn sighup_exits_129() {
     let home = TempHome::new("sighup");
@@ -375,22 +368,23 @@ fn sighup_exits_129() {
 /// `SIG_IGN` on entry) must stay ignored -- a SIGHUP sent to the child
 /// does nothing at all, not even cancel the run; a *different* signal
 /// (SIGINT) still cancels it normally afterwards.
+#[cfg(unix)] // Windows has no such signal.
 #[test]
 fn a_sighup_ignored_on_entry_nohup_never_cancels_the_run() {
+    use std::os::unix::process::CommandExt as _;
     let home = TempHome::new("nohup");
     let config = home.write("config.json", "{}");
     let doc = home.write("doc.yml", LONG_SLEEP_DOC);
     let out = home.path.join("out.json");
     let mut cmd = Command::new(bin());
-    cmd.env_clear();
-    cmd.env("HOME", &home.path);
+    only_home(&mut cmd, &home.path);
     cmd.env("PATH", std::env::var("PATH").unwrap_or_default());
     cmd.args([config.to_str().unwrap(), doc.to_str().unwrap()]);
     cmd.args(["--live-state", live_state_path(&home).to_str().unwrap()]);
     cmd.args(["--out", out.to_str().unwrap()]);
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
-    cmd.process_group(0);
+    own_group(&mut cmd);
     // SIG_IGN on SIGHUP before exec -- exactly what `nohup` itself does,
     // and what `sighup_is_already_ignored` (`main.rs`) checks for; a
     // child's own disposition set this way survives `exec` unchanged.
@@ -422,6 +416,7 @@ fn a_sighup_ignored_on_entry_nohup_never_cancels_the_run() {
     assert!(out.exists());
 }
 
+#[cfg(unix)] // Windows has no such signal.
 #[test]
 fn a_double_sighup_still_exits_129_cleanly() {
     let home = TempHome::new("double-sighup");
@@ -672,7 +667,10 @@ finally:
     provider: sleep
     params: {seconds: 5}
 ";
-    let doc_text = DOC_TEMPLATE.replace("HOME_PATH_PLACEHOLDER", &home.path.display().to_string());
+    let doc_text = DOC_TEMPLATE.replace(
+        "HOME_PATH_PLACEHOLDER",
+        &home.path.display().to_string().replace('\\', "/"),
+    );
     let config = home.write(
         "config.json",
         r#"{"runtime": {"state": {"record_children": true}}}"#,
@@ -726,16 +724,16 @@ finally:
 /// effect type's own support -- a `--help` child isn't long-running, so SIGINT just has to reach it
 /// (or it finishes before the signal does, either is fine) without
 /// hanging or leaking a process.
+#[cfg(unix)] // On Windows, nobody hears an interrupt that is too early.
 #[test]
 fn the_test_harness_can_spawn_and_signal_a_child_without_hanging() {
     let home = TempHome::new("harness-smoke");
     let mut cmd = Command::new(bin());
-    cmd.env_clear();
-    cmd.env("HOME", &home.path);
+    only_home(&mut cmd, &home.path);
     cmd.arg("--help");
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
-    cmd.process_group(0);
+    own_group(&mut cmd);
     let mut child = TestChild {
         child: cmd.spawn().unwrap(),
     };
@@ -787,8 +785,7 @@ fn spawn_with_leftover_export_hook(
 ) -> TestChild {
     let replies = home.write("replies.yaml", LEFTOVER_EXPORT_FIXTURE);
     let mut cmd = Command::new(bin());
-    cmd.env_clear();
-    cmd.env("HOME", &home.path);
+    only_home(&mut cmd, &home.path);
     cmd.env("PATH", std::env::var("PATH").unwrap_or_default());
     cmd.env("ELECTRICITY_TEST_SCRIPTED_REGISTER_REPLIES_FILE", &replies);
     cmd.env("CIRCUITRY_TEST_SCRIPTED_LEFTOVER_REPLIES_FILE", export);
@@ -797,7 +794,7 @@ fn spawn_with_leftover_export_hook(
     cmd.args(extra_args);
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
-    cmd.process_group(0);
+    own_group(&mut cmd);
     TestChild {
         child: cmd
             .spawn()
@@ -842,6 +839,7 @@ fn sigint_exit_writes_the_registered_full_counts() {
 }
 
 /// The same proof as above, for SIGTERM's own handled exit (143).
+#[cfg(unix)] // Windows has no such signal.
 #[test]
 fn sigterm_exit_writes_the_registered_full_counts() {
     let home = TempHome::new("sigterm-export-hook");
@@ -867,6 +865,7 @@ fn sigterm_exit_writes_the_registered_full_counts() {
 }
 
 /// The same proof as above, for SIGHUP's own handled exit (129).
+#[cfg(unix)] // Windows has no such signal.
 #[test]
 fn sighup_exit_writes_the_registered_full_counts() {
     let home = TempHome::new("sighup-export-hook");

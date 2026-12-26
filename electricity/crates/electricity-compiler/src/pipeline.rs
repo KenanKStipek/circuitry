@@ -2007,7 +2007,9 @@ mod tests {
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let doc_path = std::fs::canonicalize(&dir).unwrap().join("doc.yml");
+        let doc_path = electricity_platform::paths::canonical(&dir)
+            .unwrap()
+            .join("doc.yml");
         std::fs::write(
             &doc_path,
             "effects:\n  - type: tool\n    name: s\n    provider: uuid\n",

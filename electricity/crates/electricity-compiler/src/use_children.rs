@@ -46,6 +46,7 @@
 
 use crate::library;
 use crate::prompt_files::{document_path, leads_into};
+use electricity_platform::paths::{is_whole, stays_here};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::HashSet;
@@ -210,6 +211,9 @@ pub(crate) fn resolve_reference(
 ) -> Option<Found> {
     let named = own_file(value, parent_dir, came_in).or_else(|| {
         let candidate = python_path(value);
+        if came_in.is_some_and(|root| !stays_here(&candidate, root)) {
+            return None;
+        }
         let relative = parent_dir.map(|dir| dir.join(&candidate));
         std::iter::once(candidate)
             .chain(relative)
@@ -222,11 +226,12 @@ pub(crate) fn resolve_reference(
 }
 
 /// The file *value* names in the folder that a library's document came in
-/// (*came_in*), seen from the document's own *dir*.
+/// (*came_in*), seen from the document's own *dir*. Never one that the system
+/// would take for something else than a file here, which is not even looked at.
 pub fn own_file(value: &str, dir: Option<&Path>, came_in: Option<&Path>) -> Option<PathBuf> {
-    let own = dir?.join(python_path(value));
-    let is_own = own.is_file() && leads_into(&own, came_in?);
-    is_own.then_some(own)
+    let (own, came_in) = (dir?.join(python_path(value)), came_in?);
+    let is_own = stays_here(Path::new(value), came_in) && own.is_file();
+    (is_own && leads_into(&own, came_in)).then_some(own)
 }
 
 /// *value* as `pathlib.Path` takes it: a doubled or trailing `/` and a `.`
@@ -577,7 +582,7 @@ pub(crate) fn names_a_missing_file(
     let is_surely_a_path = |value: &str| {
         let path = Path::new(value);
         matches!(format_of(path).as_str(), "yml" | "yaml" | "json" | "toon")
-            || path.is_absolute()
+            || is_whole(path)
             || path.components().any(|part| part == Component::ParentDir)
     };
     let is_missing = |effect: &Dict| {

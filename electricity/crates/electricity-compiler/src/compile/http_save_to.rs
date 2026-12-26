@@ -126,7 +126,7 @@ pub(crate) fn http_save_to_errors(
         if !is_param_reference(save_to) {
             match save_to {
                 Value::Str(s) if !s.trim().is_empty() => {
-                    if std::path::Path::new(s).is_absolute() {
+                    if electricity_platform::paths::is_whole(std::path::Path::new(s)) {
                         errors.push(format!(
                             "params.save_to must be a relative path, got {}",
                             save_to.py_repr()
