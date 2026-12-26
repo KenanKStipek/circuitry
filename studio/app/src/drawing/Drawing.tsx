@@ -36,7 +36,8 @@ const DRAG_STARTS = 4;
 
 /**
  * The drawing of a document, with a run on it or without. A click or the arrow keys select a step,
- * Enter and Escape go into a frame and out of it, and the space bar folds one.
+ * Enter and Escape go into a frame and out of it, and the space bar, or a double click on its name,
+ * folds one.
  */
 export function Drawing(props: DrawingProps) {
   const [pane, setPane] = createSignal<HTMLElement>();
@@ -49,9 +50,9 @@ export function Drawing(props: DrawingProps) {
 
   // A run changes the overlay many times a second. The layout only depends on these parts of it.
   const shape = createMemo(() => shapeOf(props.overlay), { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
-  const drawn = createMemo((): Layout => {
-    return layout(props.outline, shape(), room().width || 900, { measure: measure(), folded: folded() });
-  });
+  const drawn = createMemo((): Layout =>
+    layout(props.outline, shape(), room().width || 900, { measure: measure(), folded: folded() }),
+  );
   const byId = createMemo(() => new Map(drawn().boxes.map((box) => [box.id, box])));
   const wiresById = createMemo(() => new Map(drawn().wires.map((wire) => [wire.id, wire])));
   const boxOf = (id: StepId) => byId().get(id);
@@ -96,8 +97,10 @@ export function Drawing(props: DrawingProps) {
     const here = (event.target as Element).closest<SVGGElement>("[data-step]")?.dataset.step;
     if (here === undefined) return;
     if (event.key === "Enter") goInto(here);
-    else if (event.key === " ") fold(here);
-    else if (event.key.startsWith("Arrow")) select(moveAlong(drawn(), here, event.key));
+    else if (event.key === " ") {
+      select(here);
+      fold(here);
+    } else if (event.key.startsWith("Arrow")) select(moveAlong(drawn(), here, event.key));
     else if (event.key === "Escape" && stepOut(drawn(), here) !== undefined) select(stepOut(drawn(), here));
     else return;
     event.preventDefault();
