@@ -49,9 +49,10 @@ Params:
     falls back to the raw text — structured → JSON-in-text → text. Bare
     JSON scalars (numbers, booleans, ``null``, quoted strings) in text are
     left as text, since a text-only reply is otherwise indistinguishable
-    from a plain string. A server built with the Python SDK sends a tool's
-    plain return value (a string, a number, a list) as structured content
-    too, wrapped as ``{"result": ...}``; ``text`` gives the unwrapped text.
+    from a plain string. MCP's structured content has to be an object, so
+    servers wrap a plain return value (a string, a number, a list) as
+    ``{"result": ...}``; ``auto`` takes it out again. ``raw.structured`` has
+    what the server sent.
     ``json`` force-parses the text content; on an ``is_error`` response it
     returns ``value: None`` instead of raising when the text isn't JSON (the
     error is still surfaced via ``stderr``/``ok``). ``text`` always returns
@@ -150,6 +151,15 @@ def resolve_transport(cfg: dict[str, Any]) -> str:
 
 def _text_of(block: ContentBlock) -> str | None:
     return block.text if block.type == "text" else None
+
+
+def _without_wrapper(structured: dict[str, Any]) -> Any:
+    """The value a server wrapped as ``{"result": value}`` because structured
+    content can't be anything but an object, else *structured* itself. An
+    object under ``result`` needed no wrapper, so it is the tool's own."""
+    if set(structured) == {"result"} and not isinstance(structured["result"], dict):
+        return structured["result"]
+    return structured
 
 
 def _describe_tool(tool: Tool) -> dict[str, Any]:
@@ -330,14 +340,14 @@ class McpPlugin:
         elif parse == "text":
             value = text
         else:  # auto
-            if structured is not None:
-                value = structured
-            else:
+            value = text if structured is None else _without_wrapper(structured)
+            if isinstance(value, str):
                 try:
-                    parsed = _json.loads(text)
+                    parsed = _json.loads(value)
                 except _json.JSONDecodeError:
                     parsed = None
-                value = parsed if isinstance(parsed, (dict, list)) else text
+                if isinstance(parsed, (dict, list)):
+                    value = parsed
 
         return ToolResult(
             value=value,

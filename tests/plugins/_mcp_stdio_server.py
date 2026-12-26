@@ -32,6 +32,22 @@ def _serve_tools() -> None:
     def structured() -> dict[str, Any]:
         return {"count": 2}
 
+    @server.tool()
+    def numbers() -> list[int]:
+        return [1, 2]
+
+    @server.tool()
+    def count() -> int:
+        return 3
+
+    @server.tool()
+    def own_result() -> dict[str, Any]:
+        return {"result": {"ok": True}}
+
+    @server.tool()
+    def json_string() -> str:
+        return '{"a": 1}'
+
     @server.tool(structured_output=False)
     def json_text() -> str:
         return '{"a": 1}'

@@ -476,12 +476,28 @@ def test_structured_output_is_read() -> None:
     assert result.ok is True
 
 
-def test_a_plain_return_value_is_wrapped_as_structured_output() -> None:
-    """The SDK's server wraps it as `{"result": ...}`; `parse: text` unwraps it."""
-    arguments = {"who": "world"}
-    assert _execute_on("tools", tool="greet", arguments=arguments).value == {"result": "hello world"}
-    text = _execute_on("tools", tool="greet", arguments=arguments, parse="text")
-    assert text.value == "hello world"
+@pytest.mark.parametrize(
+    ("tool", "arguments", "value"),
+    [
+        ("greet", {"who": "world"}, "hello world"),
+        ("numbers", {}, [1, 2]),
+        ("count", {}, 3),
+        ("json_string", {}, {"a": 1}),
+    ],
+)
+def test_a_plain_return_value_comes_without_its_wrapper(
+    tool: str, arguments: dict[str, Any], value: Any
+) -> None:
+    """Structured content has to be an object, so the SDK's server sends
+    `{"result": ...}` for anything else."""
+    result = _execute_on("tools", tool=tool, arguments=arguments)
+    assert result.value == value
+    assert set(result.raw["structured"]) == {"result"}
+
+
+def test_an_object_under_result_is_the_tools_own() -> None:
+    result = _execute_on("tools", tool="own_result")
+    assert result.value == {"result": {"ok": True}}
 
 
 def test_json_as_text_is_parsed() -> None:
@@ -499,7 +515,17 @@ def test_an_image_is_kept_in_raw_content() -> None:
 
 def test_list_tools_has_every_input_schema() -> None:
     tools = {t["name"]: t for t in _execute_on("tools", operation="list_tools").value}
-    assert sorted(tools) == ["boom", "greet", "image", "json_text", "structured"]
+    assert sorted(tools) == [
+        "boom",
+        "count",
+        "greet",
+        "image",
+        "json_string",
+        "json_text",
+        "numbers",
+        "own_result",
+        "structured",
+    ]
     assert tools["greet"]["input_schema"]["required"] == ["who"]
     assert all(t["input_schema"]["type"] == "object" for t in tools.values())
 
