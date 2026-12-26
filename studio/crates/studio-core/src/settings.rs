@@ -1,0 +1,210 @@
+//! What the Studio remembers between starts: one file, `studio.json`, in the folder of
+//! Circuitry's own config. It holds no keys.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::themes;
+
+/// What the person chose in the page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(default)]
+pub struct Settings {
+    /// The theme's name, when the system's appearance isn't followed.
+    pub theme: String,
+    /// Follow the system's light and dark, with a theme for each.
+    pub follow_system: bool,
+    pub light_theme: String,
+    pub dark_theme: String,
+    /// Buttons act when the mouse button goes down, not when it comes up.
+    pub press_on_mouse_down: bool,
+    /// The sizes of each group of panes, in percent.
+    pub panes: BTreeMap<String, Vec<u32>>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            theme: themes::DEFAULT_DARK.to_string(),
+            follow_system: false,
+            light_theme: themes::DEFAULT_LIGHT.to_string(),
+            dark_theme: themes::DEFAULT_DARK.to_string(),
+            press_on_mouse_down: true,
+            panes: BTreeMap::new(),
+        }
+    }
+}
+
+/// The whole file. The folder isn't one of the page's settings: only the system's own folder
+/// dialog can change it, so the page can't name a path.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Stored {
+    #[serde(flatten)]
+    settings: Settings,
+    folder: Option<PathBuf>,
+}
+
+/// The settings file.
+pub struct SettingsFile {
+    path: PathBuf,
+}
+
+impl SettingsFile {
+    /// `studio.json`, beside the `config.json` of the person with this home folder.
+    pub fn in_home(home: &Path) -> Self {
+        SettingsFile {
+            path: electricity_config::global_config_path(home)
+                .with_file_name("studio.json"),
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.read().settings
+    }
+
+    /// The folder that was opened last, if it is still there.
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.read().folder.filter(|folder| folder.is_dir())
+    }
+
+    pub fn save_settings(&self, settings: Settings) -> Result<(), String> {
+        self.write(&Stored {
+            settings,
+            ..self.read()
+        })
+    }
+
+    pub fn save_folder(&self, folder: &Path) -> Result<(), String> {
+        self.write(&Stored {
+            folder: Some(folder.to_path_buf()),
+            ..self.read()
+        })
+    }
+
+    /// The defaults stand in for a file that is missing or can't be read.
+    fn read(&self) -> Stored {
+        std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// Writes a new file and puts it in the old one's place, so a crash leaves one of the two. A
+    /// file that isn't the Studio's settings any more, after an edit by hand, is kept beside it.
+    fn write(&self, stored: &Stored) -> Result<(), String> {
+        let failed =
+            |error: std::io::Error| format!("Can't save {}: {error}", self.path.display());
+        let folder = self.path.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(folder).map_err(failed)?;
+        if let Ok(old) = std::fs::read_to_string(&self.path)
+            && serde_json::from_str::<Stored>(&old).is_err()
+        {
+            std::fs::rename(&self.path, self.path.with_extension("json.unreadable"))
+                .map_err(failed)?;
+        }
+        let text = serde_json::to_string_pretty(stored).map_err(|error| error.to_string())?;
+        let mut file = tempfile::NamedTempFile::new_in(folder).map_err(failed)?;
+        file.write_all(text.as_bytes()).map_err(failed)?;
+        file.write_all(b"\n").map_err(failed)?;
+        file.persist(&self.path)
+            .map_err(|error| failed(error.error))?;
+        Ok(())
+    }
+}
+
+/// A path as a person writes it: with `~` for the home folder.
+pub fn short_path(path: &Path, home: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => Path::new("~").join(rest).display().to_string(),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file() -> (tempfile::TempDir, SettingsFile) {
+        let home = tempfile::tempdir().unwrap();
+        let file = SettingsFile::in_home(home.path());
+        (home, file)
+    }
+
+    #[test]
+    fn a_first_start_has_the_defaults_and_writes_nothing() {
+        let (home, file) = file();
+        assert_eq!(file.settings(), Settings::default());
+        assert_eq!(file.folder(), None);
+        assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn what_was_saved_is_there_at_the_next_start() {
+        let (home, file) = file();
+        let mut settings = Settings {
+            theme: "nord".into(),
+            press_on_mouse_down: false,
+            ..Settings::default()
+        };
+        settings.panes.insert("settings".into(), vec![33, 22, 45]);
+        file.save_settings(settings.clone()).unwrap();
+        file.save_folder(home.path()).unwrap();
+        let again = SettingsFile::in_home(home.path());
+        assert_eq!(again.settings(), settings);
+        assert_eq!(again.folder().as_deref(), Some(home.path()));
+    }
+
+    #[test]
+    fn saving_settings_keeps_the_folder() {
+        let (home, file) = file();
+        file.save_folder(home.path()).unwrap();
+        file.save_settings(Settings::default()).unwrap();
+        assert_eq!(file.folder().as_deref(), Some(home.path()));
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_is_not_opened_again() {
+        let (home, file) = file();
+        file.save_folder(&home.path().join("gone")).unwrap();
+        assert_eq!(file.folder(), None);
+    }
+
+    #[test]
+    fn a_setting_that_is_missing_has_its_default() {
+        let (_home, file) = file();
+        std::fs::create_dir_all(file.path.parent().unwrap()).unwrap();
+        std::fs::write(&file.path, r#"{"theme": "nord"}"#).unwrap();
+        let settings = file.settings();
+        assert_eq!(settings.theme, "nord");
+        assert!(settings.press_on_mouse_down);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_kept_when_settings_are_saved() {
+        let (_home, file) = file();
+        std::fs::create_dir_all(file.path.parent().unwrap()).unwrap();
+        std::fs::write(&file.path, "{ not json").unwrap();
+        assert_eq!(file.settings(), Settings::default());
+        file.save_settings(Settings::default()).unwrap();
+        let kept = file.path.with_file_name("studio.json.unreadable");
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), "{ not json");
+        assert_eq!(file.settings(), Settings::default());
+    }
+
+    #[test]
+    fn a_path_in_the_home_folder_starts_with_a_tilde() {
+        let home = Path::new("home");
+        assert_eq!(short_path(home, home), "~");
+        assert_eq!(
+            short_path(&home.join("code"), home),
+            Path::new("~").join("code").display().to_string()
+        );
+        assert_eq!(short_path(Path::new("elsewhere"), home), "elsewhere");
+    }
+}

@@ -1,0 +1,119 @@
+import { createContext, createSignal, useContext, type Accessor } from "solid-js";
+import type { AppInfo, Core, Settings, Theme } from "./core/core";
+import { toast } from "./kit/toast";
+import { nextTheme, themeInUse, withFollowSystem, withTheme } from "./themes/choose-theme";
+
+/** The screens with a tab, in the order of their keys, `0` to `4`. */
+export const TABS = ["runs", "write", "flow", "store", "compare"] as const;
+export type Tab = (typeof TABS)[number];
+export type Screen = Tab | "settings";
+
+export const SCREEN_NAMES: Record<Screen, string> = {
+  runs: "Runs",
+  write: "Write",
+  flow: "Flow",
+  store: "Store",
+  compare: "Compare",
+  settings: "Settings",
+};
+
+export type StudioStart = { core: Core; themes: Theme[]; settings: Settings; info: AppInfo; systemDark: Accessor<boolean> };
+
+/** What is on screen, and what a person can do to it. */
+export function createStudio({ core, themes, settings: saved, info, systemDark }: StudioStart) {
+  const [screen, setScreen] = createSignal<Screen>("runs");
+  const [lastTab, setLastTab] = createSignal<Tab>("runs");
+  const [settings, setSettings] = createSignal(saved);
+  const [folder, setFolder] = createSignal(info.folder);
+  const [previewed, setPreviewed] = createSignal<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = createSignal(false);
+  const [helpOpen, setHelpOpen] = createSignal(false);
+  const [narrow, setNarrow] = createSignal(false);
+  const [drawerOpen, setDrawerOpen] = createSignal(false);
+
+  const failed = (error: unknown) => toast.error(String(error instanceof Error ? error.message : error));
+  // One save after the other, so that the last change is the one that stays.
+  let saving: Promise<unknown> = Promise.resolve();
+  const change = (next: Settings) => {
+    setSettings(next);
+    saving = saving.then(() => core.saveSettings(next)).catch(failed);
+  };
+
+  const used = () => themeInUse(settings(), systemDark());
+  const shownName = () => previewed() ?? used();
+
+  return {
+    info,
+    themes,
+    screen,
+    settings,
+    folder,
+    paletteOpen,
+    setPaletteOpen,
+    helpOpen,
+    setHelpOpen,
+    narrow,
+    setNarrow,
+    drawerOpen,
+    setDrawerOpen,
+    systemDark,
+    /** The name of the theme in use. A preview doesn't change it. */
+    usedTheme: used,
+    /** The theme that the window has now: the previewed one, or the one in use. */
+    shownTheme: () => themes.find((theme) => theme.name === shownName()) ?? themes[0]!,
+    show(next: Tab) {
+      setPreviewed(null);
+      setDrawerOpen(false);
+      setLastTab(next);
+      setScreen(next);
+    },
+    openSettings() {
+      setScreen("settings");
+      // In a narrow window the list of themes is in the drawer, and it's what one comes for.
+      setDrawerOpen(narrow());
+    },
+    closeSettings() {
+      setPreviewed(null);
+      setDrawerOpen(false);
+      setScreen(lastTab());
+    },
+    async openFolder() {
+      try {
+        const chosen = await core.chooseFolder();
+        if (chosen !== null) setFolder(chosen);
+      } catch (error) {
+        failed(error);
+      }
+    },
+    /** Shows a theme without choosing it. */
+    preview: (theme: Theme) => setPreviewed(theme.name),
+    useTheme(theme: Theme) {
+      // A theme for the other appearance stays on show, so that one sees what was chosen.
+      change(withTheme(settings(), theme));
+    },
+    nextTheme() {
+      const next = nextTheme(themes, settings(), systemDark());
+      if (!next) return;
+      setPreviewed(null);
+      change(withTheme(settings(), next));
+    },
+    followSystem(follow: boolean) {
+      setPreviewed(null);
+      change(withFollowSystem(settings(), follow, themes, systemDark()));
+    },
+    pressOnMouseDown: (on: boolean) => change({ ...settings(), press_on_mouse_down: on }),
+    rememberPanes: (id: string, sizes: number[]) =>
+      change({ ...settings(), panes: { ...settings().panes, [id]: wholePercents(sizes) } }),
+  };
+}
+
+export type Studio = ReturnType<typeof createStudio>;
+
+export const StudioContext = createContext<Studio>();
+export const useStudio = () => useContext(StudioContext);
+
+/** Sizes in whole percents that still add up to 100. */
+export function wholePercents(sizes: number[]): number[] {
+  const whole = sizes.slice(0, -1).map(Math.round);
+  return [...whole, 100 - whole.reduce((sum, size) => sum + size, 0)];
+}

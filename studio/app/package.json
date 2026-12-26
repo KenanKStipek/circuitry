@@ -1,0 +1,51 @@
+{
+  "name": "circuitry-studio",
+  "private": true,
+  "type": "module",
+  "description": "The page of Circuitry Studio",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --type-aware --deny-warnings",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:browser": "playwright test",
+    "tauri": "tauri",
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@10.33.4",
+  "dependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/geist-mono": "5.3.1",
+    "@solidjs/web": "2.0.4",
+    "@tauri-apps/api": "2.13.0",
+    "@ui-sdk/core": "0.1.0-beta.20",
+    "@ui-sdk/solid": "0.1.0-beta.20",
+    "solid-js": "2.0.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@solidjs/testing-library": "1.0.0-rc.2",
+    "@solidjs/vite-plugin": "3.0.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@tauri-apps/cli": "2.13.1",
+    "@types/node": "24.19.5",
+    "daisyui": "5.8.3",
+    "eslint-plugin-solid": "0.20.1",
+    "jsdom": "31.3.0",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "prettier": "3.10.3",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  }
+}
