@@ -205,6 +205,10 @@ CI runs the conformance cases on Windows as well. These can't run there; each sa
 so in its own `case.json` (`windows_skip`):
 
 <!-- windows-skips -->
+- `c772-reflector-plan-runs-a-command-the-document-allows`: it expects the path that printf has on a Unix.
+- `env-vars-get-and-list`: Windows keeps an environment in an order of its own.
+- `preflight-adapter-and-tool-joined`: its path, /does/not/exist/awk, names no drive, so it is no absolute path.
+- `preflight-tool-binary-not-executable`: its path, /does/not/exist/awk, names no drive, so it is no absolute path.
 <!-- /windows-skips -->
 
 ## Build and test

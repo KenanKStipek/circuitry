@@ -67,7 +67,7 @@ jobs:
 
       - name: cargo test
         working-directory: electricity
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
       - name: cargo test -p electricity-cli --features test-tools --test signals --test signals_loop --test live_state --test leftover_export
         working-directory: electricity

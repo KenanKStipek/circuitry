@@ -562,11 +562,10 @@ fn delta_from_sse_shape(delta: Option<&Value>, has_schema: bool) -> Option<Agent
     }
 }
 
-/// `os.path.basename` on POSIX: the text after the last `/`, or the
-/// whole string when there is none (issue #520's settled question 14:
-/// no Windows work, so no `\`-aware variant).
+/// `os.path.basename`: the text after the last separator, or the whole
+/// string when there is none.
 fn os_path_basename(path: &str) -> &str {
-    match path.rfind('/') {
+    match path.rfind(std::path::is_separator) {
         Some(index) => &path[index + 1..],
         None => path,
     }

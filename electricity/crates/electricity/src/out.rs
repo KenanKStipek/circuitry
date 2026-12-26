@@ -471,6 +471,7 @@ mod tests {
         assert_eq!(
             payload,
             "{\n  \"ok\": false,\n  \"error\": \"boom\",\n  \"warnings\": [\n    \"careful\"\n  ],\n  \"state_out\": \"run/out.json\"\n}\n"
+                .replace('/', if cfg!(windows) { r"\\" } else { "/" })
         );
     }
 
@@ -494,17 +495,19 @@ mod tests {
 
     #[test]
     fn python_path_str_matches_pythons_own_normalization() {
-        assert_eq!(python_path_str(Path::new("./x")), "x");
-        assert_eq!(python_path_str(Path::new("a/./b")), "a/b");
-        assert_eq!(python_path_str(Path::new("a//b")), "a/b");
-        assert_eq!(python_path_str(Path::new("./a/../b")), "a/../b");
-        assert_eq!(python_path_str(Path::new(".")), ".");
-        assert_eq!(python_path_str(Path::new("a/")), "a");
-        assert_eq!(python_path_str(Path::new("/a/./b")), "/a/b");
-        assert_eq!(python_path_str(Path::new("")), ".");
-        assert_eq!(
-            python_path_str(Path::new("orchestration.yml")),
-            "orchestration.yml"
-        );
+        for (given, written) in [
+            ("./x", "x"),
+            ("a/./b", "a/b"),
+            ("a//b", "a/b"),
+            ("./a/../b", "a/../b"),
+            (".", "."),
+            ("a/", "a"),
+            ("/a/./b", "/a/b"),
+            ("", "."),
+            ("orchestration.yml", "orchestration.yml"),
+        ] {
+            let written = written.replace('/', std::path::MAIN_SEPARATOR_STR);
+            assert_eq!(python_path_str(Path::new(given)), written);
+        }
     }
 }

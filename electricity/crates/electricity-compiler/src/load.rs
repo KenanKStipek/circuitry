@@ -89,29 +89,7 @@ pub fn load_document(path: &Path) -> Result<Value, CompileError> {
 /// strips to match (`./doc.yml` -> `doc.yml`, `a/./b.yml` -> `a/b.yml`).
 /// Unlike pathlib, never resolves `..` -- pathlib doesn't either.
 fn pathlib_str(path: &Path) -> String {
-    use std::path::Component;
-    let mut is_absolute = false;
-    let mut parts: Vec<String> = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::RootDir => is_absolute = true,
-            Component::CurDir => {}
-            Component::ParentDir => parts.push("..".to_string()),
-            Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
-            Component::Prefix(prefix) => {
-                parts.push(prefix.as_os_str().to_string_lossy().into_owned())
-            }
-        }
-    }
-    if parts.is_empty() {
-        return ".".to_string();
-    }
-    let joined = parts.join("/");
-    if is_absolute {
-        format!("/{joined}")
-    } else {
-        joined
-    }
+    electricity_platform::paths::written_by_python(&path.to_string_lossy())
 }
 
 fn suffix_lowercase(path: &Path) -> String {

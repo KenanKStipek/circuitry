@@ -639,7 +639,7 @@ def make_windows_fakes(fakes_dir: Path) -> None:
     from pip._vendor.distlib.scripts import ScriptMaker  # type: ignore[import-untyped]
 
     maker = ScriptMaker(str(fakes_dir), str(fakes_dir))
-    maker.clobber = True
+    maker.clobber = maker.force = True
     maker.variants = {""}
     for script in sorted(fakes_dir.iterdir()):
         if not script.suffix and not script.with_suffix(".exe").exists():

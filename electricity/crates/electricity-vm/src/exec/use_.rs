@@ -85,6 +85,7 @@ use electricity_bytecode::{
     EffectPath, ExpectCondition, OnError, Op, Program, ResumeMode, UseOp, UseSource,
 };
 use electricity_compiler::library;
+use electricity_platform::paths::stays_here;
 use electricity_value::pycompat::PyExc;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
@@ -704,8 +705,12 @@ fn resolve_path_child(
         return Ok(own);
     }
     let path = electricity_compiler::use_children::python_path(raw);
+    // (What a library's document names is not looked at where that would mean to
+    // ask another computer or a device.)
+    let may_look = came_in.is_none_or(|root| stays_here(&path, root));
     let candidates = [path.clone(), orchestration_dir.join(path)];
-    let found = candidates.into_iter().find(|path| path.is_file());
+    let mut candidates = candidates.into_iter().filter(|_| may_look);
+    let found = candidates.find(|path| path.is_file());
     if came_in.is_some() {
         // `_check_file_reach`: a file outside the folder that a library
         // document came in is one of the user's, so before it is opened, the

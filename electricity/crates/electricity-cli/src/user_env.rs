@@ -104,13 +104,6 @@ fn invalid_entry_warning(path: &Path, key: &str) -> String {
     )
 }
 
-/// POSIX ownership/mode bits are meaningless on a non-Unix target
-/// (there is no `getuid`, and a file's reported mode there doesn't
-/// reflect a real ACL) -- `cli/config.py::load_user_env`'s own
-/// `hasattr(os, "getuid")` branch. electricity has no Windows support
-/// at all today (DESIGN.md's M1 decisions), but this split is kept the
-/// same shape as the reference's own for any other non-Unix target a
-/// future cross-compile might add.
 /// The pure part of [`permission_refusal`]'s check -- *mode* already
 /// masked to the low 12 bits, *file_uid*/*current_uid* already read
 /// (by [`permission_refusal`]'s own `stat`/`getuid`, or a test's
@@ -160,6 +153,9 @@ fn readable_by_others_warning(metadata: &std::fs::Metadata, path: &Path) -> Opti
     }
 }
 
+/// On Windows a file has no mode, and this one is private by the folder it is
+/// in, the user's own -- `cli/config.py::load_user_env`'s own `hasattr(os,
+/// "getuid")` branch.
 #[cfg(not(unix))]
 fn permission_refusal(_metadata: &std::fs::Metadata, _path: &Path) -> Option<String> {
     None

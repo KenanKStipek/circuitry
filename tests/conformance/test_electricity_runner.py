@@ -559,3 +559,10 @@ def test_split_text_join_cof_and_electricity_agree_live(
         electricity_events.read_text(encoding="utf-8"), cof_events.read_text(encoding="utf-8"), replacements, []
     )
     assert_events_equal(electricity_events_masked, cof_events_masked)
+
+
+def test_the_readme_lists_every_case_that_windows_skips() -> None:
+    readme = (harness.ELECTRICITY_DIR / "README.md").read_text(encoding="utf-8")
+    listed = readme.split("<!-- windows-skips -->\n")[1].split("<!-- /windows-skips -->")[0]
+    skipped = [(case_dir.name, harness.load_case(case_dir)["windows_skip"]) for case_dir in CASE_DIRS]
+    assert listed == "".join(f"- `{name}`: {why}.\n" for name, why in skipped if why)

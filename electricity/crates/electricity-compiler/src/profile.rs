@@ -55,29 +55,7 @@ fn name_repr(name: &str) -> String {
 /// `--profile` paths this double-slash-prefixed are not a realistic
 /// case to begin with, so this isn't corrected.
 fn pathlib_str(path: &Path) -> String {
-    use std::path::Component;
-    let mut is_absolute = false;
-    let mut parts: Vec<String> = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::RootDir => is_absolute = true,
-            Component::CurDir => {}
-            Component::ParentDir => parts.push("..".to_string()),
-            Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
-            Component::Prefix(prefix) => {
-                parts.push(prefix.as_os_str().to_string_lossy().into_owned())
-            }
-        }
-    }
-    if parts.is_empty() {
-        return ".".to_string();
-    }
-    let joined = parts.join("/");
-    if is_absolute {
-        format!("/{joined}")
-    } else {
-        joined
-    }
+    electricity_platform::paths::written_by_python(&path.to_string_lossy())
 }
 
 /// `\r\n` and a lone `\r` both become `\n` -- `read_text`'s own

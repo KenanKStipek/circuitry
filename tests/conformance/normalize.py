@@ -163,7 +163,7 @@ def _normalize_leaf(key: str, value: Any, *, field_path: str | None) -> Any:
     if kind == "path_basename":
         if not isinstance(value, str) or not value:
             raise NormalizationError(f"{key!r}: expected a non-empty path string, got {value!r}")
-        return value.rsplit("/", 1)[-1]
+        return os.path.basename(value)
     if kind == "pid":
         # `value.pgid` is `None` on a `service` stop that found nothing
         # running (`_stop`'s own no-record branch) -- a real absence, not
@@ -1109,6 +1109,18 @@ def canonicalize_http_requests(
     return canonical
 
 
+def _is_same(actual: Any, expected: Any) -> bool:
+    """`==`. For a run on Windows, a path that it writes with `\\` is the one
+    that a POSIX run, which the expected files are from, wrote with `/`."""
+    if os.name != "nt" or not isinstance(actual, str) or not isinstance(expected, str):
+        return bool(actual == expected)
+    return _with_slashes(actual) == _with_slashes(expected)
+
+
+def _with_slashes(text: str) -> str:
+    return re.sub(r"\\+", "/", text)
+
+
 def assert_states_equal(actual: Any, expected: Any, *, path: str = "$") -> None:
     """Order-sensitive structural equality after `normalize()`. Raises
     `AssertionError` naming the first differing path."""
@@ -1142,7 +1154,7 @@ def assert_states_equal(actual: Any, expected: Any, *, path: str = "$") -> None:
         and math.isnan(expected)
     ):
         return
-    if actual != expected:
+    if not _is_same(actual, expected):
         raise AssertionError(f"{path}: {actual!r} != {expected!r}")
 
 
@@ -1196,7 +1208,7 @@ def assert_errors_equal(
     the message (prefix, location, effect name) masking never touches,
     and the fallback's own weaker rule would let it through unnoticed."""
     if byte_for_byte:
-        if actual != expected:
+        if not _is_same(actual, expected):
             raise AssertionError(
                 f"error text differs:\n  actual:   {actual!r}\n  expected: {expected!r}"
             )
@@ -1207,7 +1219,7 @@ def assert_errors_equal(
         raise AssertionError("fixture's expected error message is empty")
     masked_actual = mask_known_third_party_text(actual)
     masked_expected = mask_known_third_party_text(expected)
-    if masked_actual == masked_expected:
+    if _is_same(masked_actual, masked_expected):
         return
     shape_recognised = masked_actual != actual or masked_expected != expected
     if location_pattern is None or shape_recognised:
@@ -1704,6 +1716,10 @@ def assert_events_equal(actual_text: str, expected_text: str) -> None:
     asserted for one of those."""
     _assert_compact_wire_format(actual_text, label="actual")
     _assert_compact_wire_format(expected_text, label="expected")
+    if os.name == "nt":  # See `_is_same`: a line is JSON, with nothing else escaped by `\\`.
+        actual_text, expected_text = (
+            re.sub(r"(?:\\\\)+", "/", text) for text in (actual_text, expected_text)
+        )
     actual = parse_event_lines(actual_text)
     expected = parse_event_lines(expected_text)
     actual_start, actual_middle, actual_end = _split_and_check_order(actual, label="actual")
