@@ -10,7 +10,9 @@ Executes an orchestration document: a bundled name (cof list), a local path,
 or (with --last) the most recently run orchestration's saved arguments. Config
 resolution runs first (the global config, then a trusted project config
 layered on top of it; CIRCUITRY_CONFIG or --config, if set, replaces both
-instead), then the document's effects run in order.
+instead), then the document's effects run in order. On a terminal, a run that
+ended well shows its result: the declared interface.outputs, or else the value
+of the last effect that ran, with its path in the state.
 .SH OPTIONS
 .TP
 .B ORCHESTRATION
@@ -145,8 +147,9 @@ still splits even with this off, and --no-split does not stop it either \(em
 only an effect's split.enabled: false opts it out.
 .SH EXAMPLES
 .TP
-.B cof run hello-world
-Runs a bundled orchestration by name.
+.B cof run learn/hello -e name=World
+Runs a bundled orchestration by name. On a terminal, it ends with what the
+model said, under prime.greet.value.
 .TP
 .B cof run my-flow.yml -e name=world --out state.json
 Runs a local document with one input, writing the final state to a file.

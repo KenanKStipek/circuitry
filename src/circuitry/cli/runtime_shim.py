@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -36,6 +36,7 @@ from ..core.compiler import (
 )
 from ..core.concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
 from ..core.concurrency import RunConcurrencyLimiter
+from ..core.cycle_check import _walk_effects
 from ..core.document_check import (
     name_syntax_error,
     structural_errors,
@@ -45,6 +46,7 @@ from ..core.dynamic import DynamicRuntime
 from ..core.interface_inputs import check_interface_inputs
 from ..core.label import clean_label as _clean_label
 from ..core.label import render_document_label
+from ..core.outputs import normalize_outputs
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.prompt_files import document_folder
 from ..core.prompt_record import prompt_sent_errors
@@ -310,6 +312,38 @@ class RunResult:
     # SIGHUP (a terminal hangup) rather than Ctrl-C/SIGINT or SIGTERM —
     # same resumable shape, but the CLI exits 129 (128 + SIGHUP) instead.
     sighup: bool = False
+    # The document's `interface.outputs`, each name with its path in the
+    # state; empty when it declares none, and for a run that didn't end well.
+    declared_outputs: dict[str, str] = field(default_factory=dict)
+    # The names of the document's effects that clean up (`finally:`), for a
+    # run that ended well: their values aren't what the run was for.
+    cleanup_effects: frozenset[str] = frozenset()
+
+
+def _declared_outputs(orch: dict[str, Any]) -> dict[str, str]:
+    """*orch*'s ``interface.outputs``, name to state path. A declaration no
+    path can be read from (a blank one) never fails the run it belongs to."""
+    interface = orch.get("interface")
+    if not isinstance(interface, dict):
+        return {}
+    try:
+        return normalize_outputs(interface.get("outputs"), context="interface.outputs")
+    except ValueError:
+        return {}
+
+
+def _cleanup_effects(orch: dict[str, Any]) -> frozenset[str]:
+    """The names of *orch*'s effects in a ``finally:``, its own or that of a
+    ``dynamic`` at any depth, without those that an effect elsewhere has too."""
+    main = _walk_effects(orch.get("effects") or orch.get("steps"))
+    every = [*main, *_walk_effects(orch.get("finally"))]
+    lists = [orch.get("finally"), *(effect.get("finally") for effect in main)]
+    cleanup = {id(effect) for effects in lists for effect in _walk_effects(effects)}
+    names: dict[bool, set[str]] = {True: set(), False: set()}
+    for effect in every:
+        if isinstance(effect.get("name"), str):
+            names[id(effect) in cleanup].add(effect["name"])
+    return frozenset(names[True] - names[False])
 
 
 def _now_iso() -> str:
@@ -1418,7 +1452,14 @@ def run(req: RunRequest) -> RunResult:
                 state["runtime"]["persistence"]["error"] = str(e)
                 raise RuntimeError(f"Failed to persist runtime state: {e}") from e
 
-        result = RunResult(ok=True, state=state, warnings=warnings, out_path=resolved_out)
+        result = RunResult(
+            ok=True,
+            state=state,
+            warnings=warnings,
+            out_path=resolved_out,
+            declared_outputs=_declared_outputs(orch),
+            cleanup_effects=_cleanup_effects(orch),
+        )
         return result
 
     except (Exception, KeyboardInterrupt, RunCancelledBySignal) as e:

@@ -2479,6 +2479,8 @@ An input `interface.inputs` doesn't declare is never rejected — undeclared ext
 
 An explicit `outputs:` on the `use` effect takes precedence over the child's `interface.outputs`.
 
+On a terminal, `cof run` and `cof run-library` show the declared outputs when a run ends well, each with its name (`null` for one without a value; nothing when none has one). A document that declares none shows the value of the last effect that ran and has one, with its path in the state; an effect under `finally:` counts only when no other has a value. `--print`, `--json`, `--quiet` and `--tail` turn this off, and output that isn't a terminal never has it.
+
 ---
 
 ## Deprecated spellings
