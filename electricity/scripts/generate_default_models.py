@@ -32,10 +32,12 @@ pub const DEFAULT_MODELS: &[(&str, &str)] = &["""
 def render() -> str:
     lines = [_HEADER]
     for adapter, model in sorted(DEFAULT_MODELS.items()):
-        line = f'    ("{adapter}", "{model}"),'
-        if len(line) > 100:
-            line = f'    (\n        "{adapter}",\n        "{model}",\n    ),'
-        lines.append(line)
+        pair = f'"{adapter}", "{model}"'
+        # rustfmt breaks a tuple wider than this.
+        if len(pair) > 60:
+            lines.append(f'    (\n        "{adapter}",\n        "{model}",\n    ),')
+        else:
+            lines.append(f"    ({pair}),")
     own = ", ".join(f'"{name}"' for name in sorted(CHOOSES_ITS_OWN_MODEL))
     lines += [
         "];",

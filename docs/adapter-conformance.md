@@ -32,6 +32,8 @@ and their result carries one warning naming what they never received.
 - `params` — the rest of the effect's `params:`, for the provider as written.
 - `deterministic` — add a fixed seed (`DETERMINISTIC_SEED`) where the provider
   takes one and `params` names none. Temperature 0 is already set.
+- `temperature_is_from_deterministic` — that `temperature` is this 0 and not one
+  the document set: leave it out, with a warning, for a model that refuses one.
 - `messages` — role-tagged `ChatMessage` turns; when present, send them
   instead of the flattened `prompt`, with `system` in the provider's system slot.
 - `images` — `ImageInput`s (bytes plus `media_type`, or a `url`) for the last
@@ -89,7 +91,7 @@ local-network only:
   timeout; an unreachable daemon returns `[]`.
 - `cyberdiner` — the configured `valid_tiers`, else the seed tier names
   (expo's `tier_service` is the authority).
-- `anthropic` — current model aliases, static; no API key, no round trip.
+- `anthropic` — current model names, static; no API key, no round trip.
 
 An enumeration is never authoritative: the model picker keeps a
 `custom…` free-text option and `cof run --model <anything>` still takes
@@ -118,7 +120,8 @@ Coverage includes:
 ## Onboarding New Adapters
 
 1. Add adapter implementation under `src/circuitry/adapters/`.
-2. Wire adapter in `src/circuitry/adapters/factory.py`.
+2. Wire adapter in `src/circuitry/adapters/factory.py`. A built-in default model
+   goes in `src/circuitry/default_models.py`, nowhere else.
 3. Add conformance test cases in `tests/adapters/test_conformance.py` using mocks/stubs only.
 4. Ensure diagnostics are actionable for both contract mismatch and runtime/provider failures.
 5. Run quality gates:

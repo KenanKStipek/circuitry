@@ -403,7 +403,7 @@ left, the selected node in full on the right.
 │   │   ├── value  "Cybernetics is  │ meta — prime.draft
 │   │   └── ▶ meta  {6 keys}        │   status      ✓ done
 │   ├── ▶ over_items  {3 keys}      │   adapter     openai
-│   └── ▶ gate  {2 keys}            │   model       gpt-4o-mini
+│   └── ▶ gate  {2 keys}            │   model       gpt-6-luna
 ├── topic  "cybernetics"            │   tokens      ↑120 ↓340
 └── ▶ runtime  {2 keys}             │   created     2024-05-01T10:00:00+00:00
                                     │   completed   2024-05-01T10:00:04+00:00  (4.0s)

@@ -190,7 +190,10 @@ def test_detect_urls_from_existing_config_reads_custom_urls() -> None:
         json.dumps(
             {
                 "runtime": {
-                    "adapters": {"ollama": {"base_url": "http://ollama.local:1234"}},
+                    "adapters": {
+                        "ollama": {"base_url": "http://ollama.local:1234"},
+                        "llamacpp": {"base_url": "http://llama.local:9000/v1"},
+                    },
                     "plugins": {"comfyui": {"base_url": "http://comfy.local:8188"}},
                 }
             }
@@ -201,6 +204,7 @@ def test_detect_urls_from_existing_config_reads_custom_urls() -> None:
     ollama_url, comfyui_url, llamacpp_url = cli_setup._detect_urls_from_existing_config()
 
     assert ollama_url == "http://ollama.local:1234"
+    assert llamacpp_url == "http://llama.local:9000/v1"
     assert comfyui_url == "http://comfy.local:8188"
 
 
@@ -377,6 +381,21 @@ def test_build_config_prompts_for_ollama_url_when_not_detected(
     config = cli_setup._build_config("ollama", "llama3", result)
 
     assert config["runtime"]["adapters"]["ollama"]["base_url"] == "http://manual:11434"
+
+
+@pytest.mark.parametrize("url", ["", "http://llama.local:9000/v1"])
+def test_a_llamacpp_server_is_offered_and_only_a_named_address_is_written(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One found on a default port may move to the other: the adapter looks."""
+    monkeypatch.setattr("typer.prompt", lambda label, default=None, **k: default)
+    result = DetectionResult(
+        backends=[BackendStatus(name="llamacpp", available=True, url=url, models=["m.gguf"])]
+    )
+
+    assert cli_setup._pick_adapter_and_model(result) == ("llamacpp", "m.gguf")
+    adapters = cli_setup._build_config("llamacpp", "m.gguf", result)["runtime"]["adapters"]
+    assert adapters == ({"llamacpp": {"base_url": url}} if url else {})
 
 
 def test_build_config_includes_comfyui_plugin_when_available() -> None:
