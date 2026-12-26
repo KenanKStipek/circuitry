@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1045 (the command tools)",
+  "description": "What a command tool's parameters do, each on another tool: `cwd`, `stdin`, the configured `env`, `allow_nonzero`, `parse: json`, and the errors of a command that fails, runs too long, prints no JSON, or gets no list of arguments. One tool's name has other letters in capitals.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success"
+}

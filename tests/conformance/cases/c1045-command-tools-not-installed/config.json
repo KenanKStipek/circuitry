@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "plugins": {
+      "mediainfo": {
+        "binary": "/nonexistent/mediainfo"
+      }
+    }
+  }
+}

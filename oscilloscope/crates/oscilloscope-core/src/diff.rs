@@ -199,20 +199,12 @@ fn summary_for(node: &SeenNode, path: &str, plan: &PlanTree) -> String {
 /// `None` for anything else, which `summary_for` names from the plan.
 fn meta_summary(meta: &Value) -> Option<String> {
     if let Some(provider) = meta.get("provider").and_then(Value::as_str) {
-        if let Some(rendered) = meta.get("params_rendered") {
-            if let Some(command) = rendered.get("command").and_then(Value::as_str) {
-                let args: Vec<String> = rendered
-                    .get("args")
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|v| v.as_str())
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                return Some(format!("{provider} {command} {}", args.join(" ")));
+        if let Some(line) = crate::command_line::command_line(meta) {
+            // A command tool's line starts with its own program.
+            if crate::command_line::command_tool_program(provider).is_some() {
+                return Some(line);
             }
+            return Some(format!("{provider} {line}"));
         }
         return Some(format!("{provider} tool"));
     }
@@ -1436,6 +1428,29 @@ mod tests {
             .find(|l| l.text.starts_with("▶ prime.step1"))
             .expect("start line");
         assert!(step1_line.text.contains("sleep"));
+    }
+
+    #[test]
+    fn a_command_tool_starts_with_its_command_line() {
+        let start = |provider: &str, params: Value| {
+            let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "step1": {"value": null, "meta": {"created_at": "t0", "completed_at": null,
+                    "provider": provider, "params_rendered": params}}
+            }});
+            let lines = Differ::new().diff(&state, &PlanTree::empty());
+            let line = lines
+                .iter()
+                .find(|l| l.text.starts_with("▶ prime.step1"))
+                .expect("start line");
+            line.text.clone()
+        };
+        let git = start("git", json!({"args": ["status", "-s"]}));
+        assert!(git.ends_with(" git status -s"), "{git}");
+        assert!(!git.contains("git git"), "{git}");
+        let shell = start("shell", json!({"command": "ls", "args": ["-la"]}));
+        assert!(shell.ends_with(" shell ls -la"), "{shell}");
+        let gpg = start("gpg", json!({"mode": "encrypt"}));
+        assert!(gpg.ends_with(" gpg tool"), "{gpg}");
     }
 
     /// #433: a `yield` leaf's own `meta` carries neither `provider`

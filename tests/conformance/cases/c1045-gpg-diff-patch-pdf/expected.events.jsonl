@@ -1,0 +1,26 @@
+{"v":1,"seq":0,"ts":"2026-12-26T22:31:08.526Z","ev":"run_start","run_id":"c41a5b06-705e-4692-bb74-f79e281654d1","orchestration":"orchestration.yml","label":"c1045-gpg-diff-patch-pdf","config":null,"engine":"cof 0.2.2","pid":84244}
+{"v":1,"seq":1,"ts":"2026-12-26T22:31:08.527Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-26T22:31:08.528Z","ev":"start","id":1,"path":"prime.locked"}
+{"v":1,"seq":3,"ts":"2026-12-26T22:31:08.539Z","ev":"end","id":1,"path":"prime.locked","ok":true,"ms":12}
+{"v":1,"seq":4,"ts":"2026-12-26T22:31:08.539Z","ev":"start","id":2,"path":"prime.opened"}
+{"v":1,"seq":5,"ts":"2026-12-26T22:31:08.549Z","ev":"end","id":2,"path":"prime.opened","ok":true,"ms":10}
+{"v":1,"seq":6,"ts":"2026-12-26T22:31:08.549Z","ev":"start","id":3,"path":"prime.not_signed"}
+{"v":1,"seq":7,"ts":"2026-12-26T22:31:08.556Z","ev":"end","id":3,"path":"prime.not_signed","ok":false,"ms":7,"error":"gpg failed (exit 2): gpg: got ***"}
+{"v":1,"seq":8,"ts":"2026-12-26T22:31:08.556Z","ev":"start","id":4,"path":"prime.no_passphrase"}
+{"v":1,"seq":9,"ts":"2026-12-26T22:31:08.563Z","ev":"end","id":4,"path":"prime.no_passphrase","ok":false,"ms":6,"error":"gpg failed (exit 2): gpg: no passphrase"}
+{"v":1,"seq":10,"ts":"2026-12-26T22:31:08.563Z","ev":"start","id":5,"path":"prime.diff"}
+{"v":1,"seq":11,"ts":"2026-12-26T22:31:08.563Z","ev":"end","id":5,"path":"prime.diff","ok":true,"ms":0}
+{"v":1,"seq":12,"ts":"2026-12-26T22:31:08.564Z","ev":"start","id":6,"path":"prime.patched"}
+{"v":1,"seq":13,"ts":"2026-12-26T22:31:08.574Z","ev":"end","id":6,"path":"prime.patched","ok":true,"ms":10}
+{"v":1,"seq":14,"ts":"2026-12-26T22:31:08.575Z","ev":"start","id":7,"path":"prime.not_patched"}
+{"v":1,"seq":15,"ts":"2026-12-26T22:31:08.583Z","ev":"end","id":7,"path":"prime.not_patched","ok":false,"ms":8,"error":"diff_patch: patch failed (exit 1): can't find file to patch"}
+{"v":1,"seq":16,"ts":"2026-12-26T22:31:08.583Z","ev":"start","id":8,"path":"prime.page"}
+{"v":1,"seq":17,"ts":"2026-12-26T22:31:08.598Z","ev":"end","id":8,"path":"prime.page","ok":true,"ms":14}
+{"v":1,"seq":18,"ts":"2026-12-26T22:31:08.598Z","ev":"start","id":9,"path":"prime.page_text"}
+{"v":1,"seq":19,"ts":"2026-12-26T22:31:08.598Z","ev":"end","id":9,"path":"prime.page_text","ok":true,"ms":0}
+{"v":1,"seq":20,"ts":"2026-12-26T22:31:08.598Z","ev":"start","id":10,"path":"prime.no_page"}
+{"v":1,"seq":21,"ts":"2026-12-26T22:31:08.608Z","ev":"end","id":10,"path":"prime.no_page","ok":false,"ms":10,"error":"pdf_render: weasyprint failed (exit 1): cannot lay out this page"}
+{"v":1,"seq":22,"ts":"2026-12-26T22:31:08.609Z","ev":"start","id":11,"path":"prime.cleared"}
+{"v":1,"seq":23,"ts":"2026-12-26T22:31:08.609Z","ev":"end","id":11,"path":"prime.cleared","ok":true,"ms":1}
+{"v":1,"seq":24,"ts":"2026-12-26T22:31:08.609Z","ev":"end","id":0,"path":"prime","ok":true,"ms":82}
+{"v":1,"seq":25,"ts":"2026-12-26T22:31:08.609Z","ev":"run_end","ok":true}

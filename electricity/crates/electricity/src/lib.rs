@@ -199,8 +199,8 @@ use std::time::Instant;
 /// every ordinary build -- `electricity-cli`'s own `Cargo.toml` never
 /// enables this feature (that crate's own doc comment). This function
 /// used to return the walker's *entire* provider allow-list
-/// (`&["json"]`); `shell`/`awk`/`imagemagick`/
-/// `ffmpeg`, `fs`/`env_vars`/`hash`/`uuid`/`clock`,
+/// (`&["json"]`); the tools that start a
+/// command, `fs`/`env_vars`/`hash`/`uuid`/`clock`,
 /// `regex` and `http` are now each their own
 /// capability flag on [`electricity_bytecode::refusal::Supported`]
 /// instead, flipped in [`electricity_bytecode::refusal::Supported::
