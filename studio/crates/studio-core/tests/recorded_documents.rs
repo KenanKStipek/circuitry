@@ -147,6 +147,22 @@ fn a_loop_says_how_many_passes_it_makes_before_it_asks() {
     );
 }
 
+#[test]
+fn of_a_key_that_is_there_twice_the_last_is_read() {
+    let found = inspect(
+        "effects:\n\
+         - {type: tool, name: old, provider: old}\n\
+         effects:\n\
+         - {type: tool, name: new, provider: fs}\n\
+         - {type: dynamic, flow: chain, flow: tree, effects: []}\n",
+    );
+    let steps = found.outline.steps;
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0].name.as_ref().unwrap().text, "new");
+    assert_eq!(steps[0].provider.as_deref(), Some("fs"));
+    assert_eq!(steps[1].flow, Flow::Tree);
+}
+
 /// A few lines of aliases that stand for billions of steps, or of mappings to look for a key in.
 #[test]
 fn a_text_that_grows_without_end_is_given_up_on() {

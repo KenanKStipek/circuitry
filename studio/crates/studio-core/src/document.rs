@@ -297,7 +297,8 @@ const MAX_MERGE_DEPTH: usize = 16;
 /// can ask for billions.
 const MAX_MERGED: usize = 1000;
 
-/// The value of a mapping's key, its own before one that `<<` brings in.
+/// The value of a mapping's key, its own before one that `<<` brings in. Of a
+/// key that is there twice it's the last, as in `inspect`.
 fn value<'d>(node: &'d Node, name: &str) -> Option<&'d Node> {
     merged_value(node, name, 0, &mut { MAX_MERGED })
 }
@@ -311,6 +312,7 @@ fn merged_value<'d>(
     let pairs = node.pairs();
     let own = pairs
         .iter()
+        .rev()
         .find(|(key, _)| !key.is_merge_key() && key.text() == Some(name));
     if let Some((_, value)) = own {
         return Some(value.resolved());

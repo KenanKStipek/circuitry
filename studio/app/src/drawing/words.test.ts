@@ -26,6 +26,10 @@ describe("a question", () => {
     ["Read this.\nIs {{{input.a}}} not\n{{input.b}}\nor the like?", "Is … not … or the like?"],
     ["{{input.a}}\nis right?", "… is right?"],
     ["Is it a fruit, e.g. an apple, or no. 1 of Mr. Smith?", "Is it a fruit, e.g. an apple, or no. 1 of Mr. Smith?"],
+    ["Read it. Should we not involve Acme Inc. Legal first?", "Should we not involve Acme Inc. Legal first?"],
+    ["Read it. Did J. Smith of the U.S. Senate refuse?", "Did J. Smith of the U.S. Senate refuse?"],
+    ["Are there no pears, plums, etc. In the basket?", "Are there no pears, plums, etc. In the basket?"],
+    ["This is the plan. Is it done?", "Is it done?"],
     ["Goal: {{input.goal}}\n{{#input.all}}{{.}} {{/input.all}}\nIs it reached?", "Is it reached?"],
   ])("of %j is %j", (text, question) => expect(questionOf(asks(text))).toBe(question));
 

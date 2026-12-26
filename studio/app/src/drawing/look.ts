@@ -67,8 +67,11 @@ export function wasGone(wire: Wire, { wires }: Layout, box: (id: StepId) => Box 
   const intoBranch = ({ from, to }: Wire) => to.startsWith(`${from}.`);
   if (!intoBranch(wire) && others.some((other) => intoBranch(other) && reached(other.to))) return false;
   if (wire.kind === "again") {
-    const passes = overlay.passes[box(wire.from)?.within ?? ""]?.now ?? 1;
-    return passes > 1 && overlay.steps[wire.from]?.status !== "not-taken";
+    const { now, of } = overlay.passes[box(wire.from)?.within ?? ""] ?? { now: 1, of: null };
+    const status = overlay.steps[wire.from]?.status;
+    if (now > 1) return status !== "not-taken";
+    // A loop that asks first goes back to ask after each pass but the last that it can make.
+    return wire.to.endsWith(".while") && (status === "done" || status === "handled") && now !== of;
   }
   if (box(wire.to)?.shape === "bar") return reached(wire.from) && overlay.steps[wire.from]!.status !== "running";
   const from = box(wire.from)?.shape;

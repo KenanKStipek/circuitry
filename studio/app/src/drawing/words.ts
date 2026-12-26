@@ -35,8 +35,12 @@ export const wholeQuestion = (condition: Condition | null) => inOneLine(conditio
  * unless it goes on in small letters.
  */
 const AFTER_WHAT_IS_READ = /(^|\n\s*\n|[.!?:])\s*(?:…\s*)+\n(?!\s*\p{Ll})/gu;
-/** Not at the point in `e.g. a`, `Mr. Smith` or `no. 1`: a piece of a sentence can say its opposite. */
-const BETWEEN_SENTENCES = /(?<=[.!?])(?<!\b(?:Mr|Mrs|Ms|Dr|vs|e\.g|i\.e)\.) (?![\p{Ll}\d])/u;
+/**
+ * Not at the point in `e.g. a`, `Mr. Smith`, `J. Smith` or `no. 1`: a piece of a sentence can say
+ * its opposite. An abbreviation that isn't here (`Sen. Smith`) still ends one.
+ */
+const BETWEEN_SENTENCES =
+  /(?<=[.!?])(?<!(?<![\p{L}\p{N}])(?:\p{Lu}|Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|Inc|Ltd|Corp|Co|vs|etc|e\.g|i\.e)\.) (?![\p{Ll}\d])/u;
 
 /** `state.prime.` and `state.` before what an expression reads, or a text in quotes, which stays. */
 const STATE_OR_QUOTED = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(?<![\w.])state\.(?:prime\.)?/g;
