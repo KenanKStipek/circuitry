@@ -18,7 +18,11 @@ from typing import Any
 import pytest
 
 from . import harness
-from .normalize import assert_states_equal, normalize_for_comparison, redact_runtime_strings
+from .normalize import (
+    assert_states_equal,
+    normalize_for_comparison,
+    redact_runtime_strings,
+)
 
 ENGINES = ("cof", "electricity")
 AGENT_LOOP = Path(__file__).resolve().parents[2] / "src/circuitry/curation/agents/agent_loop.yml"

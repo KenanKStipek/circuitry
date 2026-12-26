@@ -91,8 +91,8 @@ Decisions" instead of citing an external project file repeatedly:
   starts — §6.9).
 - electricity's v1 CLI has no `--dry-run`, `--validate-only`, or `--verbose` flag; the
   `runtime.last_run` fields of the same names (§6.10) are therefore always written `false`.
-- The native tool set for v1 is `shell`, `json`, `fs`, `awk`, `imagemagick`, `ffmpeg`, `gh`,
-  `http`, `clock`, `hash`, `env_vars`, `regex`, `uuid`, `validate_yaml`, `cel`, `mcp`, `surrealdb`,
+- The native tool set for v1 is `shell`, `json`, `fs`, `ffmpeg`, every command tool
+  (`git`, `awk`, `gh`, ...; §8.1), `gpg`, `diff_patch`, `pdf_render`, `http`, `clock`, `hash`, `env_vars`, `regex`, `uuid`, `validate_yaml`, `cel`, `mcp`, `surrealdb`,
   `email_smtp` (§8.1).
 - Models are reached through a native `ollama` adapter, the OpenAI-compatible family (§9.2), a
   native `anthropic` adapter (§9.3), a native `openai` adapter (its own file, reusing the
@@ -177,7 +177,7 @@ electricity-schema       JSON Schema (Draft7) validation against the shared orch
 electricity-compiler     load, structural checks, compile to bytecode (IR)
 electricity-bytecode     the IR types themselves (shared by compiler and vm)
 electricity-vm           the interpreter: frames, scheduler, concurrency limiter, state store
-electricity-tools        native Rust tool plugins (shell, json, fs, awk, imagemagick, ffmpeg,
+electricity-tools        native Rust tool plugins (shell, json, fs, ffmpeg, the command tools,
                           http, clock, hash, env_vars, regex, uuid, surrealdb, email_smtp, mcp)
 electricity-adapters     model adapters (OpenAI-compatible family, anthropic, the vendor
                           adapter, host_claude's stub)
@@ -2014,7 +2014,7 @@ still differ from CPython 3.11's for a code point assigned meaning after Unicode
 ### 8.1 Native tool plugins (v1)
 
 Rust-native implementations of the tools the owner's production documents use: `shell`, `json`,
-`fs`, `awk`, `imagemagick`, `ffmpeg`, `gh`, `http`, `clock`, `hash`, `env_vars`, `regex`, `uuid`,
+`fs`, `ffmpeg`, the command tools, `gpg`, `diff_patch`, `pdf_render`, `http`, `clock`, `hash`, `env_vars`, `regex`, `uuid`,
 `validate_yaml`, `mcp`, `surrealdb`, `email_smtp` (Decisions, §1). Each implements the shared trait mirroring
 `ToolPlugin` (tools-adapters-plugins §1.1):
 
@@ -2043,9 +2043,9 @@ parity-critical points, cited by section):
 | `shell` (§2.1) | command checked bare-alphanumeric before PATH lookup; `allowed_commands` host pin **intersects**, never unions, with the effect's own list; literal-only enforcement (§8.3) runs before rendering. |
 | `json` (§2.2) | `stringify`: `ensure_ascii=False`, `default=str`, `indent` only when set — electricity's `electricity-json` writer is reused here directly. |
 | `fs` (§2.3) | no sandbox — parity means matching the *absence* of a jail, not inventing one; `delete` on a missing path is `value: false`, not an error. |
-| `awk`/`imagemagick` (§2.4) | binary candidates searched in order (`awk, gawk, mawk`; `magick, convert`); `binary`/`env` only from `runtime.plugins.<name>`, never from params. |
+| the command tools (§2.4) | the tools that only pass `params.args` to a command: `git`, `ripgrep`, `awk`, `gh` and 14 more. One table, `electricity-bytecode/src/command_tools.rs`, generated from the Python plugins (`scripts/generate_command_tools.py`), gives each one's name and the commands it looks for, in order (`awk, gawk, mawk`; `magick, convert`), so a tool can't differ from Circuitry's own. The registry, the refusal check, `meta.live` and `osi`'s command line all read it. `binary`/`env` only from `runtime.plugins.<name>`, never from params. |
+| `gpg`, `diff_patch`, `pdf_render` | their own ports, each held to the Python plugin by recorded calls (`scripts/generate_gpg_diff_pdf_corpus.py`). No `binary`/`env` setting and no `meta.live`, as in Circuitry. `gpg`'s passphrase shows as `***` in an error, `meta.stderr` and `meta.raw.args`; `diff_patch`'s `diff` mode is a port of `difflib.unified_diff` and starts no command. |
 | `ffmpeg` (§2.5) | two metacharacter tiers: `flags`/`input`/`output`/`extra_inputs` reject `|`/`;` too; `filter_complex` does not, since those are legitimate filter-graph syntax there. |
-| `gh` | `GenericSubprocessTool`, one binary candidate (`gh`, no fallback name); `params.args` forwarded to it as argv, never a shell; authentication is whatever `gh auth login` already set up outside circuitry, same as `cof run`. |
 | `systemone` | `POST <base_url><path>/v1/systemone` over the shared HTTP client (any path prefix `base_url` names is kept); loopback-only unless `runtime.plugins.systemone.allow_remote`; `CIRCUITRY_SYSTEMONE_URL` overlays `base_url` the same way `CIRCUITRY_COMFYUI_URL` does; a 3xx/4xx/5xx is a returned `ok=false` result (never raised), a connection failure *is* raised, and a body-read failure on a 2xx is raised too (`http`'s own rule for the same case); every answer is checked against its question before it reaches state; tokens come from the response's own `usage` and reach the run's own totals, on a success or a failure alike, like a prompt's do. `state_file`/`within` confinement is checked at compile time and at every dispatch; §13 has this tool's one remaining accepted divergence (`cof check`'s own up-front validation of a malformed `model`/`questions`). |
 | `cel` | Evaluated with the same CEL evaluator and live scope `if`/`while` use; `params` stay literal (never rendered); the result is written as JSON with timestamps and durations as ISO 8601 and map keys in their authored order (the vendored `cel` crate, `electricity/vendor/cel`); `strict` and `schema` as `plugins/cel.py`. |
 | `service` | Same record and `flock` as `cof run` (`<state_dir>/<name>.json`, `<state_dir>/.lock`): a service one engine starts, the other can stop or query. Ownership (pgid, leader start time, boot time) checked identically on macOS and Linux before any signal is ever sent; a port held by a process this plugin didn't start is reported, never signalled. The readiness probe follows redirects the same way cof's own `urllib` opener does, and a start cancelled while waiting for ready tears its group down with the same graceful `SIGTERM`-then-`grace_ms`-then-`SIGKILL` an ordinary `stop` uses, not a bare `SIGKILL`. |
@@ -2672,8 +2672,8 @@ of M0-H's run wiring. **Loop progress** (the second bullet) landed once loop sup
   CLI's own cost figure directly rather than computing one. Until at least one such call runs,
   `cost_usd` **stays `null`, never `0`** (§6.10's correction — the reference's own accumulator
   starts at `None` and only becomes a number once something adds to it).
-- **A running process-backed tool's own `meta.live`** (issue #741): while a `shell`, `awk`,
-  `imagemagick`, `ffmpeg` or `gh` step runs (never the agent CLIs, which get the agent tool's own
+- **A running process-backed tool's own `meta.live`** (issue #741): while a `shell`, `ffmpeg`
+  or command-tool step runs (never `gpg`, `diff_patch` or `pdf_render`; never the agent CLIs, which get the agent tool's own
   #636 live summary instead, or `http`, which has no running subprocess output to publish),
   `electricity_tools::process::run_tracked` feeds a bounded tail of each of stdout/stderr (the
   last 20 lines, at most 4 KiB, decoded the same way the final output is — UTF-8 with invalid
@@ -2821,7 +2821,7 @@ happen to run. Circuitry threads this path through every model-call site via a c
 (`core.effect_identity`), set for the duration of one call and read by the adapter, not derived
 from a global counter. Replies queued for one path are consumed in order, which is what makes a
 retry or an `expect:` re-ask against the same effect deterministic too. Tool fakes split by kind:
-a process-backed tool (`shell`, `ffmpeg`, `awk`, `imagemagick`) is faked by a recorded-stdout/
+a process-backed tool (`shell`, `ffmpeg`, `gpg`, a command tool) is faked by a recorded-stdout/
 exit-code wrapper script the case substitutes for the real binary (both engines invoke whatever
 `binary`/`PATH` resolves to, so pointing that resolution at a fixture script needs no
 engine-specific fake-tool code at all); an HTTP-family tool (`http`, `web_fetch`, `webhook`, `mcp`

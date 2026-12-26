@@ -178,7 +178,8 @@ ceiling, what it was consented for, and what a reflector, a decomposition or a p
 inside it is held to that, as in the reference.
 
 The tools production documents use and their tags, for reference:
-`shell` → `{shell}`; `awk`, `imagemagick`, `ffmpeg` → `{shell}`; `json`, `clock`, `hash`,
+`shell`, `ffmpeg`, `gpg`, `awk` and most command tools → `{shell}`; those that reach the
+network (`git`, `gh`, `docker`, `kubectl`, `ping`, `traceroute`, `yt_dlp`) → `{network, shell}`; `json`, `clock`, `hash`,
 `env_vars`, `regex`, `uuid` → no tag (`NO_CAPABILITIES`); `http` → `{network}`; `mcp`,
 `surrealdb`, `email_smtp` → `{network}`; `python_eval` → `{python_eval}`; `fs` → `{fs-write}`
 (`capabilities.py:50,56-77,88-112`).
@@ -347,12 +348,12 @@ nothing ran yet); every other failure (an unknown codec, or a real `UnicodeEncod
 *after* `mkdir`/open, so a failed `write` still truncates/creates the file first, exactly like
 CPython's own `open(path, "w", encoding=…)` does before `fh.write(content)` can raise.
 
-### 2.4 `awk` / `imagemagick`
+### 2.4 The command tools
 
-Both are `GenericSubprocessTool` instances (`_subprocess.py:225-281`), differing only in
-`binary_candidates`: `awk` → `("awk", "gawk", "mawk")` (`plugins/awk.py:17-23`); `imagemagick`
+`awk`, `imagemagick`, `git`, `gh`, `ripgrep` and 13 more are `GenericSubprocessTool` instances
+(`_subprocess.py`), differing only in their name and `binary_candidates`: `awk` → `("awk", "gawk", "mawk")` (`plugins/awk.py:17-23`); `imagemagick`
 → `("magick", "convert")`, preferring ImageMagick 7's `magick` subcommand form over IM6's
-`convert` (`plugins/imagemagick.py:1-11,20-26`). Both take `args: list[str]` (required),
+`convert` (`plugins/imagemagick.py:1-11,20-26`). All take `args: list[str]` (required),
 `cwd`, `stdin`, `allow_nonzero`, `parse` (as in §2.1); `binary`/`env` come only from
 `runtime.plugins.<name>.binary`/`.env` config, never from params ("a machine-specific
 executable path... belongs in config, not in orchestration YAML", `_subprocess.py:258-262`).

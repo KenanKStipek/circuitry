@@ -49,8 +49,8 @@ subset of the language:
   nor reimplements), as does a `reflector`'s own generated plan naming it.
   Model-mode and decision-mode `if`/`while` conditions and model-mode `expect:`
   run too.
-- **Live progress.** While a `shell`, `awk`, `imagemagick`, `ffmpeg` or `gh`
-  step is running, its node carries a `meta.live` snapshot of its output so
+- **Live progress.** While `shell`, `ffmpeg` or a command tool (`git`,
+  `ripgrep`, `awk`, `gh` and the rest) is running, its node carries a `meta.live` snapshot of its output so
   far (the last 20 lines of each of stdout/stderr, at most 4 KiB each,
   published at most once a second) -- removed again once the step
   finishes, so the final state is unaffected. An `agent` effect's
