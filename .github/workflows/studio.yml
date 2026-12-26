@@ -127,6 +127,11 @@ jobs:
           app=target/release/circuitry-studio
           "$app" --version | tee version.txt
           grep -qx "circuitry-studio [0-9].*" version.txt
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # In a terminal nothing is redirected. winpty is one, and prints what is on its screen.
+            winpty -Xallow-non-tty -Xplain "$app.exe" --version | tee terminal.txt
+            grep -q "circuitry-studio [0-9]" terminal.txt
+          fi
           if [[ "$RUNNER_OS" == Linux ]]; then
             # What the desktop starts for the app over D-Bus has to find the same display.
             time xvfb-run --auto-servernum dbus-run-session -- "$app" --smoke

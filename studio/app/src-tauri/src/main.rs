@@ -23,9 +23,28 @@ fn page_interface() -> Builder<tauri::Wry> {
         .events(collect_events![menu::MenuChosen])
 }
 
+/// Windows gives a program with a window no console, not even the one it was started from. Output
+/// that is redirected already has somewhere to go.
+#[cfg(windows)]
+fn use_the_terminal() {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType};
+    use windows_sys::Win32::System::Console::{
+        ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+    };
+    // SAFETY: the three take and give plain values, and a handle that isn't one is of an unknown
+    // type. Attaching fails when there is no console, and then nothing is lost.
+    unsafe {
+        if GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_UNKNOWN {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
 fn main() {
     let has = |flag: &str| std::env::args().skip(1).any(|arg| arg == flag);
     if has("--version") {
+        #[cfg(windows)]
+        use_the_terminal();
         println!("circuitry-studio {}", env!("CARGO_PKG_VERSION"));
         return;
     }
