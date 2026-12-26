@@ -2253,8 +2253,8 @@ def preflight(
         if isinstance(tool, WebSearchPlugin):
             # What it needs depends on the engine, which an effect can name.
             checked: list[CheckResult] = []
-            for params in tool_params_in(orch, tool.name):
-                result = tool.check(params)
+            for params, overlaid in tool_params_in(orch, tool.name):
+                result = tool.check(params, overlaid=overlaid)
                 if result not in checked:
                     checked.append(result)
             results += [(f"tool:{tool_name}", result) for result in checked]

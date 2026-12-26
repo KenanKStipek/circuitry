@@ -76,7 +76,7 @@ Without that it answers HTTP 403, and the error says so.
 | `recency` | | `day`, `week`, `month` or `year`: only pages that new. |
 | `include_domains` | | A list: only results from these domains. Not with `searxng`. |
 | `exclude_domains` | | A list: no results from these domains. Not with `searxng`. |
-| `extra_params` | | A mapping of the engine's own parameters (`country`, `topic`, `categories`, ...), added to the request. They win over the ones above. |
+| `extra_params` | | A mapping of the engine's own parameters (`country`, `topic`, `categories`, ...), added to the request. They win over the ones above, but `value` never has more than `max_results`. |
 | `base_url` | | With `searxng`: its server. Without an `engine`, or with `duckduckgo`: [any address](#an-address-of-your-own). |
 | `query_param` | `q` | Goes with that address. |
 

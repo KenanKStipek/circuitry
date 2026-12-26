@@ -668,6 +668,15 @@ def test_cof_check_names_the_engine_and_what_it_lacks(
     assert "canary" not in ready.output
 
 
+def test_cof_check_leaves_what_params_json_can_set_to_the_run(tmp_path: Path) -> None:
+    later = "    params_json: '{\"base_url\": \"{{input.server}}\"}'\n"
+    document = _write(tmp_path, "find.yml", DOCUMENT + "      engine: searxng\n" + later)
+    checked = CliRunner().invoke(app, ["check", str(document)])
+    assert checked.exit_code == 0, checked.output
+    assert "SEARXNG_URL" not in checked.output
+    assert "Web search: engine: the one it is given when it runs" in checked.output
+
+
 def test_cof_check_reads_the_engine_that_the_users_own_document_sets(tmp_path: Path) -> None:
     settings = "runtime: {plugins: {web_search: {engine: brave}}}\n"
     document = _write(tmp_path, "find.yml", settings + DOCUMENT)

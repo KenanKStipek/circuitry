@@ -148,11 +148,15 @@ def effects_in(orch: Any) -> Iterator[dict[str, Any]]:
         yield from walk(orch.get("finally"))
 
 
-def tool_params_in(orch: Any, tool_name: str) -> list[dict[str, Any]]:
+def tool_params_in(orch: Any, tool_name: str) -> list[tuple[dict[str, Any], bool]]:
     """The ``params`` of every effect in *orch* that uses tool *tool_name*, as
-    written."""
+    written, and whether a ``params_json`` can still set any of them when the
+    effect runs."""
     return [
-        effect["params"] if isinstance(effect.get("params"), dict) else {}
+        (
+            effect["params"] if isinstance(effect.get("params"), dict) else {},
+            effect.get("params_json") is not None,
+        )
         for effect in effects_in(orch)
         if _type_of(effect) == "tool"
         and str(effect.get("provider") or "").strip().lower() == tool_name

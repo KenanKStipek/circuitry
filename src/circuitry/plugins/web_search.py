@@ -550,12 +550,15 @@ class WebSearchPlugin:
             )
         return _server(address, "SEARXNG_URL")
 
-    def check(self, params: Mapping[str, Any] | None = None) -> CheckResult:
+    def check(
+        self, params: Mapping[str, Any] | None = None, *, overlaid: bool = False
+    ) -> CheckResult:
         """Whether the engine that a search with *params* would use is set up.
-        Without *params*: the engine of a search that names none."""
+        Without *params*: the engine of a search that names none. *overlaid*:
+        a ``params_json`` can still set any of them when the search runs."""
         written = params or {}
         missing = [] if shutil.which("curl") else ["binary:curl"]
-        if _is_filled_in_later(written.get("engine")):
+        if overlaid or _is_filled_in_later(written.get("engine")):
             return CheckResult(
                 ok=not missing, missing=missing, message="engine: the one it is given when it runs"
             )
