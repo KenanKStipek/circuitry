@@ -7,6 +7,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "electricity/**"
+      # electricity-compiler's snapshots are of the bundled documents.
+      - "src/circuitry/curation/**"
       - ".github/workflows/electricity.yml"
       - ".github/workflows/rust-release-build.yml"
       - ".github/workflows/release.yml"
@@ -17,6 +19,7 @@ on:
       - master
     paths:
       - "electricity/**"
+      - "src/circuitry/curation/**"
       - ".github/workflows/electricity.yml"
       - ".github/workflows/rust-release-build.yml"
       - ".github/workflows/release.yml"
@@ -97,6 +100,12 @@ jobs:
         # on a 2 MiB stack, so the limit isn't quietly narrower in
         # release than the debug build this suite otherwise covers.
         run: cargo test --release -p electricity-cel
+
+      - name: cargo test --release -p electricity-compiler --test inspect a_thousand_lines_are_quick
+        working-directory: electricity
+        # An editor asks `inspect` with every key: the limit that counts is
+        # the optimized build's (electricity/docs/inspect.md).
+        run: cargo test --release -p electricity-compiler --test inspect a_thousand_lines_are_quick
 
       - name: cargo test --release -p electricity-vm --test loop_perf -- --ignored
         working-directory: electricity

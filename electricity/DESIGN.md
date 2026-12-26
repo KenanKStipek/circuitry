@@ -195,6 +195,7 @@ electricity-cli           the binary — argument parsing, signal handling, proc
 
 ```
 value → yaml, json, template, cel  (parity primitives, no knowledge of the language)
+json → yaml                        (only for the places in a JSON text)
 value, yaml, json, schema → compiler → bytecode
 bytecode, template, cel, redaction → vm
 tools, adapters, plugin-bridge → vm            (vm defines the trait boundary; these implement it)

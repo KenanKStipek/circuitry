@@ -143,6 +143,8 @@ fn align_flow(source: &str, range: Range<usize>, text: &str, style: Style, out: 
                 }
                 let length = match bytes.get(at + 1) {
                     Some(b'x') => 4,
+                    // JSON's `\ud83d\ude00`: two escapes, one character.
+                    Some(b'u') if text[out.text..].starts_with(|c| c > '\u{ffff}') => 12,
                     Some(b'u') => 6,
                     Some(b'U') => 10,
                     _ => 2,

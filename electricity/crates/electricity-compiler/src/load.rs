@@ -61,7 +61,7 @@ pub(crate) struct ParseError {
     /// Where, if the parser says.
     pub mark: Option<electricity_yaml::Mark>,
     /// Whether the text itself is no YAML, rather than one that says
-    /// something a document can't.
+    /// something a document can't: a key twice, a tag nobody knows.
     pub is_syntax: bool,
 }
 
@@ -69,14 +69,15 @@ pub(crate) struct ParseError {
 /// *path* is what a sentence about it names.
 pub(crate) fn parse_yaml(text: &str, path: Option<&Path>) -> Result<Value, ParseError> {
     let value = electricity_yaml::load_yaml(text).map_err(|err| {
-        let duplicate_key = matches!(err, electricity_yaml::YamlError::DuplicateKey { .. });
+        use electricity_yaml::YamlError;
+        let duplicate_key = matches!(err, YamlError::DuplicateKey { .. });
         ParseError {
             message: match path {
                 Some(path) if duplicate_key => format!("{}: {err}", pathlib_str(path)),
                 _ => err.cof_message(),
             },
             mark: Some(err.place()),
-            is_syntax: !duplicate_key,
+            is_syntax: matches!(err, YamlError::Scan { .. }),
         }
     })?;
     let value = if is_truthy(&value) {

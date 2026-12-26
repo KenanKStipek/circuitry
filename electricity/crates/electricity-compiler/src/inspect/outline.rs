@@ -6,7 +6,7 @@ use super::reads::{Scopes, Written};
 use crate::compile::leaves::ref_refusal;
 use electricity_bytecode::decision::DECISION_PROVIDER;
 use electricity_bytecode::{ConditionMode, EffectPath, LoopId, PathSegment, condition_mode};
-use electricity_value::pycompat::py_strip;
+use electricity_value::{IntValue, Value, pycompat::py_strip};
 use electricity_yaml::{Position, Span};
 use serde::Serialize;
 
@@ -413,9 +413,12 @@ fn condition(at: &At<'_>, field: &str) -> Option<Condition> {
 
 fn limit(at: &At<'_>, name: &str) -> Option<Limit> {
     let at = at.get(name)?.value;
+    let Value::Int(IntValue::Small(value)) = at.value() else {
+        return None;
+    };
     Some(Limit {
         name: name.to_string(),
-        value: at.text()?.trim().parse().ok()?,
+        value,
         span: at.span(),
     })
 }

@@ -1,7 +1,9 @@
 //! [`electricity_yaml::compose_with_positions`]: every node covers its own
 //! characters, in every notation, and a scalar's text leads back to them.
 
-use electricity_yaml::{Document, Kind, Node, Style, compose_with_positions, load_yaml};
+use electricity_yaml::{
+    Document, Kind, Node, Style, compose_json_with_positions, compose_with_positions, load_yaml,
+};
 
 /// Every node as `path: "its characters"`, in document order.
 fn covered(text: &str) -> Vec<String> {
@@ -323,4 +325,37 @@ fn check_scalars(document: &Document, node: &Node) {
             }
         }
     }
+}
+
+/// JSON holds what YAML refuses, half a surrogate pair for one, and reads
+/// some words as something else.
+#[test]
+fn a_json_text_is_read_as_json() {
+    for text in [
+        r#"{"a": "\ud83d\ude00 x \uD83D\uDE00\ud83d\ude01", "b": "after"}"#,
+        r#"{"half": "\ud83d x", "other half": "\ude00", "swapped": "\ude00\ud83d!"}"#,
+        r#"{"no pair": "\\ud83d\\ude00", "one": "\\\ud83d\ude00", "\ud83d\ude00": ["\u00e9\/\"\\"]}"#,
+        "{\"deleted\": \"\u{7f}é\u{80}\u{9f}\u{ffff}\u{fffe}😀\", \"breaks\": \"a\u{85}b\u{2028}c\"}",
+        r#"{"a":1e5,"b":[1E400,-1.5e-3,-7,0,-0],"c":"1e5","d":"12:30","e":"yes","f":null,"g":true}"#,
+        "{\r\n\t\"a\" : [\r\n\t\t1,\t{\"b\": \"  two  spaces \\n\"}\r\n\t],\r\n\t\"<<\": {\"=\": \"# x: y\"}\r\n}\r\n",
+        "\n[]\n",
+    ] {
+        let document = compose_json_with_positions(text);
+        assert_eq!(document.error, None, "{text:?}");
+        assert_eq!(document.read_to().offset, text.len(), "{text:?}");
+        assert_eq!(
+            document.value(),
+            electricity_json::load_json(text).unwrap(),
+            "{text:?}"
+        );
+        check_scalars(&document, document.root.as_ref().unwrap());
+    }
+
+    let text = r#"{"a": "é\ud83d\ude00{{b}}"}"#;
+    let document = compose_json_with_positions(text);
+    let value = &document.root.as_ref().unwrap().pairs()[0].1;
+    assert_eq!(value.text(), Some("é😀{{b}}"));
+    let map = document.text_map(value).unwrap();
+    assert_eq!(&document.text()[map.source(2..6)], r"\ud83d\ude00");
+    assert_eq!(&document.text()[map.source(6..11)], "{{b}}");
 }
