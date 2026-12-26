@@ -102,7 +102,7 @@ class _Attempt(NamedTuple):
     """One entry of a prompt's chain of adapters to try."""
 
     adapter: str
-    #: The model that runs, ``""`` when the adapter's CLI picks one itself.
+    #: The model that runs, ``""`` when the adapter picks one itself.
     model: str
     #: Whether nobody chose ``model``: it is the adapter's built-in default.
     model_is_built_in: bool = False

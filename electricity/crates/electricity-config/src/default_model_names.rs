@@ -29,5 +29,5 @@ pub const DEFAULT_MODELS: &[(&str, &str)] = &[
     ("xai", "grok-4.3"),
 ];
 
-/// `CHOOSES_ITS_OWN_MODEL`: adapters whose CLI picks a model when it is given none.
-pub const CHOOSES_ITS_OWN_MODEL: &[&str] = &["claude_code", "pi"];
+/// `CHOOSES_ITS_OWN_MODEL`: adapters that pick a model when they are given none.
+pub const CHOOSES_ITS_OWN_MODEL: &[&str] = &["claude_code", "cyberdiner", "host_claude", "pi"];

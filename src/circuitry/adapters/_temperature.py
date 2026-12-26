@@ -67,6 +67,9 @@ def temperature_refusal(model: str, params: Mapping[str, Any]) -> str | None:
         if params.get("top_p") is not None:
             return "takes none beside top_p"
         return None
+    # OpenAI's rolling name for ChatGPT's current model.
+    if name == "chat-latest":
+        return "takes none"
     if name.startswith("gpt-") and not name.startswith(_GPT_WITH_TEMPERATURE):
         # `gpt-luna-latest` is a current model; `gpt-neox-20b` isn't OpenAI's.
         if not (name[4:5].isascii() and name[4:5].isdigit()) and not name.endswith("-latest"):

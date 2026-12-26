@@ -34,8 +34,8 @@ from .orchestration_loader import load_orchestration_file
 
 console = ResilientConsole()
 
-#: The effective model of a CLI that picks one itself.
-_NO_MODEL = "— (the CLI's own)"
+#: The effective model of an adapter that picks one itself.
+_NO_MODEL = "— (the adapter's own)"
 
 
 def _load_extension_registries() -> None:

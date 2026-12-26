@@ -153,8 +153,8 @@ If none of these layers names a model, each call uses the default of the adapter
 
 1. `runtime.adapters.<name>.default_model` from config;
 2. else the adapter's built-in default, a model its provider serves (`gpt-6-luna` for `openai`, `claude-sonnet-5` for `anthropic`; [the whole list](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/default_models.py));
-3. else no model at all for `claude_code` and `pi`, which pick one themselves;
-4. else `llama3.1:8b`, for `ollama` and the local servers.
+3. else no model at all for the adapters that pick one themselves: `claude_code` and `pi`, `cyberdiner` (its `default_tier`) and `host_claude` (the model of the Claude session);
+4. else `llama3.1:8b`, for `ollama`, the local servers and every other adapter. `azure-openai` is one of these: its model is the name of your own deployment, so set one.
 
 Providers retire models, so the built-in defaults change between releases of Circuitry, and the same document can then get another model with other prices and other answers. Name the model, in the document or in config, wherever that must not happen. When a provider no longer has a built-in default, the error says that nobody chose it and how to set one.
 

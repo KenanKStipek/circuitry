@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1017",
+  "description": "cyberdiner picks its default_tier when nobody chose a model: the job is submitted with the configured tier, for the run's own adapter and for an alias of it.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml"
+}

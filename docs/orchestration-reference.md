@@ -202,6 +202,7 @@ Some models refuse a request that sets a temperature. For those, the temperature
 | Claude Opus 4.6, Sonnet 4.6, Opus 4.5, Haiku 4.5 and older | only when `params` turns `thinking` on or sets `top_p` |
 | `gpt-5.1`, `gpt-5.2`, `gpt-5.4` (and their `-mini`, `-nano`) | only when `params` sets a reasoning effort other than `none` |
 | `gpt-5`, `gpt-5.5` and every later one | unless `params` sets `reasoning_effort: none`, which some of them don't support |
+| OpenAI's `chat-latest` | always |
 
 The rule goes by the model's name, so it also covers these models behind `openrouter` (`openai/gpt-6-luna`; there the effort can be `reasoning: {effort: none}` too). `litellm` sends no generation options at all, whatever the model.
 

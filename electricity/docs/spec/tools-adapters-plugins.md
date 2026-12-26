@@ -1516,7 +1516,7 @@ dict every subsystem above reads from directly.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `default_model` | `str \| None` | `None` (SANE_DEFAULTS ships `"llama3.1:8b"`, `:49`) | Model used when a prompt effect has no `model:` pin. When nobody set one and only SANE_DEFAULTS' is left, each call uses its adapter's own instead (`circuitry/default_models.py`): `runtime.adapters.<name>.default_model`, else the built-in default, else none for `claude_code`/`pi`, else SANE_DEFAULTS'. |
+| `default_model` | `str \| None` | `None` (SANE_DEFAULTS ships `"llama3.1:8b"`, `:49`) | Model used when a prompt effect has no `model:` pin. When nobody set one and only SANE_DEFAULTS' is left, each call uses its adapter's own instead (`circuitry/default_models.py`): `runtime.adapters.<name>.default_model`, else the built-in default, else none for `claude_code`/`pi`/`cyberdiner`/`host_claude`, which pick one themselves, else SANE_DEFAULTS'. |
 | `default_adapter` | `str \| None` | `None` (SANE_DEFAULTS ships `"ollama"`, `:50`) | Adapter used when a prompt effect has no `provider:`. |
 | `plugins` | `list[str]` | `[]` | Dotted module ids of **runtime plugins** to load (§4.3) — not tool plugins, which need no such list (tool plugins are referenced by `provider:` directly). |
 | `enabled_adapters` | `list[str] \| None` | `None` (default-open) | Allowlist of model-adapter names a run may build. `[]` locks out every adapter. Case-insensitive (lowercased at load, `:177`). |

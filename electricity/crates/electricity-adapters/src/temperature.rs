@@ -56,10 +56,14 @@ fn temperature_refusal(model: &str, params: Option<&Dict>) -> Option<&'static st
         }
         return param(params, "top_p").map(|_| "takes none beside top_p");
     }
+    // OpenAI's rolling name for ChatGPT's current model.
+    if name == "chat-latest" {
+        return Some("takes none");
+    }
     let rest = name.strip_prefix("gpt-")?;
     // `gpt-luna-latest` is a current model; `gpt-neox-20b` isn't OpenAI's.
     if starts_with_one_of(&GPT_WITH_TEMPERATURE)
-        || !(rest.starts_with(|c: char| c.is_ascii_digit()) || rest.ends_with("-latest"))
+        || !(rest.starts_with(|c: char| c.is_ascii_digit()) || name.ends_with("-latest"))
     {
         return None;
     }

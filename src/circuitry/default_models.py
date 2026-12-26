@@ -36,8 +36,11 @@ DEFAULT_MODELS: dict[str, str] = {
     "watsonx": "meta-llama/llama-3-3-70b-instruct",
 }
 
-#: Adapters whose CLI picks a model when it is given none.
-CHOOSES_ITS_OWN_MODEL: frozenset[str] = frozenset({"claude_code", "pi"})
+#: Adapters that pick a model when they are given none: the coding-agent CLIs,
+#: ``cyberdiner`` its ``default_tier``, and ``host_claude`` the host's own model.
+CHOOSES_ITS_OWN_MODEL: frozenset[str] = frozenset(
+    {"claude_code", "cyberdiner", "host_claude", "pi"}
+)
 
 #: ``runtime_config`` key holding the run's global default model
 #: (``SANE_DEFAULTS``) when that is all that is left because nobody chose one;
@@ -62,7 +65,7 @@ def unchosen_model(
     """The model for a call to *adapter_name* when nobody chose one.
 
     ``runtime.adapters.<name>.default_model``, else the adapter's built-in
-    default (an alias has its target's), else none for a CLI that picks one
+    default (an alias has its target's), else none for an adapter that picks one
     itself, else *global_default*.
     """
     name = (adapter_name or "").strip().lower()

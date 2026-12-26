@@ -7,7 +7,7 @@ Google's AI stack). Generated with `aistudio.google.com/apikey`.
 Config options (under ``runtime.adapters.gemini``):
   - ``base_url``: defaults to the OpenAI-compat endpoint; override for
     a region-specific or proxied deployment.
-  - ``default_model``: defaults to ``gemini-2.5-flash``.
+  - ``default_model``: defaults to the entry in ``circuitry.default_models``.
 """
 
 from __future__ import annotations

@@ -30,8 +30,8 @@ pub fn built_in_default(adapter: &str) -> &'static str {
 }
 
 /// `unchosen_model`: `runtime.adapters.<name>.default_model`, else the
-/// adapter's built-in default (an alias has its target's), else none for a CLI
-/// that picks one itself, else *global_default*.
+/// adapter's built-in default (an alias has its target's), else none for an
+/// adapter that picks one itself, else *global_default*.
 pub fn unchosen_model(
     adapter_name: &str,
     runtime: Option<&Value>,

@@ -2534,6 +2534,70 @@
       "warnings": []
     },
     {
+      "model": "gpt-latest",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'gpt-latest' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "gpt-latest",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "~openai/gpt-latest",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model '~openai/gpt-latest' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "~openai/gpt-latest",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "chat-latest",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'chat-latest' takes none, so its replies can differ"
+      ]
+    },
+    {
+      "model": "chat-latest",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "openai/gpt-chat-latest",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'openai/gpt-chat-latest' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "openai/gpt-chat-latest",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
       "model": "gpt-3.5-turbo",
       "params": {},
       "from_deterministic": true,

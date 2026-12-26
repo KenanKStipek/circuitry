@@ -390,7 +390,7 @@ def test_check_extensions_reports_scripted_replies_invalid(
     ("adapter", "sent", "shown"),
     [
         ("groq", "", f"{DEFAULT_MODELS['groq']} (source: default)"),
-        ("claude_code", "", "— (the CLI's own) (source: default)"),
+        ("claude_code", "", "— (the adapter's own) (source: default)"),
         ("lmstudio", "llama3.1:8b", "llama3.1:8b (source: config)"),
     ],
 )

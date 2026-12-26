@@ -42,7 +42,7 @@ def render() -> str:
     lines += [
         "];",
         "",
-        "/// `CHOOSES_ITS_OWN_MODEL`: adapters whose CLI picks a model when it is given none.",
+        "/// `CHOOSES_ITS_OWN_MODEL`: adapters that pick a model when they are given none.",
         f"pub const CHOOSES_ITS_OWN_MODEL: &[&str] = &[{own}];",
         "",
     ]

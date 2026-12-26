@@ -30,7 +30,7 @@ SERVER_URLS = ("http://localhost:9931/v1", "http://localhost:8080/v1")
 _CONNECT_TIMEOUT_SECONDS = 5.0
 
 #: The address :func:`server_url` found, until :func:`forget_server_url`.
-_found: list[str] = []
+_found: str | None = None
 
 
 def _refuses_connections(url: str) -> bool:
@@ -53,18 +53,22 @@ def server_url() -> str:
     answers. An address that was found is kept, so a run asks once and not for
     every prompt.
     """
-    if _found:
-        return _found[0]
+    global _found
+    # Read once: a run that starts in another thread can forget it meanwhile.
+    found = _found
+    if found is not None:
+        return found
     for url in SERVER_URLS:
         if not _refuses_connections(url):
-            _found[:] = [url]
+            _found = url
             return url
     return SERVER_URLS[0]
 
 
 def forget_server_url() -> None:
     """Look again next time: called when a run starts."""
-    _found.clear()
+    global _found
+    _found = None
 
 
 @dataclass(frozen=True)

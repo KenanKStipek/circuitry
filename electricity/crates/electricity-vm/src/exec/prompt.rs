@@ -180,7 +180,7 @@ fn cap_reply_text(text: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Attempt {
     adapter: String,
-    /// The model that runs, empty when the adapter's CLI picks one itself.
+    /// The model that runs, empty when the adapter picks one itself.
     model: String,
     /// Whether nobody chose `model`: it is the adapter's built-in default.
     model_is_built_in: bool,

@@ -243,6 +243,7 @@ def unchosen_model_cases() -> list[dict[str, Any]]:
         "xai": {"default_model": "from-config"},
         "fast": {"adapter": " Groq "},
         "cli": {"adapter": "pi"},
+        "tiers": {"adapter": "cyberdiner", "default_tier": "good"},
         "empty": {"adapter": "groq", "default_model": ""},
     }
     cases = [
@@ -258,7 +259,7 @@ def unchosen_model_cases() -> list[dict[str, Any]]:
         )
         for adapter in (
             "", "ollama", "groq", " GROQ ", "xai", "fast", "cli", "empty", "claude_code", "vllm",
-            "bogus",
+            "bogus", "cyberdiner", "host_claude", "tiers",
         )
     ]
     config = {"default_model": "llama3.1:8b", "default_adapter": "groq"}

@@ -47,6 +47,8 @@ REFUSED: list[tuple[str, dict[str, Any]]] = [
     ("gpt-6-luna", {"reasoning_effort": "low"}),
     ("openai/gpt-6-luna", {}),
     ("~openai/gpt-luna-latest", {}),
+    ("~openai/gpt-latest", {}),
+    ("chat-latest", {}),
     ("gpt-6.3-astra", {}),
     ("gpt-5", {}),
     ("gpt-5.5", {}),

@@ -793,6 +793,10 @@
             "cli": {
               "adapter": "pi"
             },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
             "empty": {
               "adapter": "groq",
               "default_model": ""
@@ -820,6 +824,10 @@
           },
           "cli": {
             "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
           },
           "empty": {
             "adapter": "groq",
@@ -930,6 +938,10 @@
             "cli": {
               "adapter": "pi"
             },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
             "empty": {
               "adapter": "groq",
               "default_model": ""
@@ -957,6 +969,10 @@
           },
           "cli": {
             "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
           },
           "empty": {
             "adapter": "groq",
@@ -1071,6 +1087,10 @@
             "cli": {
               "adapter": "pi"
             },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
             "empty": {
               "adapter": "groq",
               "default_model": ""
@@ -1098,6 +1118,10 @@
           },
           "cli": {
             "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
           },
           "empty": {
             "adapter": "groq",
@@ -1212,6 +1236,10 @@
             "cli": {
               "adapter": "pi"
             },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
             "empty": {
               "adapter": "groq",
               "default_model": ""
@@ -1239,6 +1267,10 @@
           },
           "cli": {
             "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
           },
           "empty": {
             "adapter": "groq",
@@ -1353,6 +1385,10 @@
             "cli": {
               "adapter": "pi"
             },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
             "empty": {
               "adapter": "groq",
               "default_model": ""
@@ -1380,6 +1416,10 @@
           },
           "cli": {
             "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
           },
           "empty": {
             "adapter": "groq",
@@ -1494,6 +1534,10 @@
             "cli": {
               "adapter": "pi"
             },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
             "empty": {
               "adapter": "groq",
               "default_model": ""
@@ -1521,6 +1565,10 @@
           },
           "cli": {
             "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
           },
           "empty": {
             "adapter": "groq",
@@ -1635,6 +1683,10 @@
             "cli": {
               "adapter": "pi"
             },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
             "empty": {
               "adapter": "groq",
               "default_model": ""
@@ -1662,6 +1714,10 @@
           },
           "cli": {
             "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
           },
           "empty": {
             "adapter": "groq",
@@ -1776,6 +1832,10 @@
             "cli": {
               "adapter": "pi"
             },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
             "empty": {
               "adapter": "groq",
               "default_model": ""
@@ -1803,6 +1863,10 @@
           },
           "cli": {
             "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
           },
           "empty": {
             "adapter": "groq",
@@ -1917,6 +1981,10 @@
             "cli": {
               "adapter": "pi"
             },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
             "empty": {
               "adapter": "groq",
               "default_model": ""
@@ -1944,6 +2012,10 @@
           },
           "cli": {
             "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
           },
           "empty": {
             "adapter": "groq",
@@ -2058,6 +2130,10 @@
             "cli": {
               "adapter": "pi"
             },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
             "empty": {
               "adapter": "groq",
               "default_model": ""
@@ -2085,6 +2161,10 @@
           },
           "cli": {
             "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
           },
           "empty": {
             "adapter": "groq",
@@ -2199,6 +2279,10 @@
             "cli": {
               "adapter": "pi"
             },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
             "empty": {
               "adapter": "groq",
               "default_model": ""
@@ -2226,6 +2310,10 @@
           },
           "cli": {
             "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
           },
           "empty": {
             "adapter": "groq",
@@ -2256,6 +2344,453 @@
         ],
         [
           "adapters.bogus.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_cyberdiner",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "cyberdiner",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "cyberdiner",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters.cyberdiner.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_host_claude",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "host_claude",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "host_claude",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters.host_claude.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_tiers",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "tiers",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "tiers": {
+              "adapter": "cyberdiner",
+              "default_tier": "good"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "tiers",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "tiers": {
+            "adapter": "cyberdiner",
+            "default_tier": "good"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters.tiers.timeout_seconds",
           "default"
         ],
         [
