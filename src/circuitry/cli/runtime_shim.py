@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -21,6 +21,7 @@ from ..adapters.factory import (
     configured_timeout_seconds,
     is_known_adapter,
 )
+from ..adapters.llamacpp import forget_server_url
 from ..allowlist_gate import AllowlistError, install_allowlists, require_adapter
 from ..capability_gate import (
     APPROVED_FILES_KEY,
@@ -60,6 +61,7 @@ from ..core.saved_state import compact_last_aliases, link_last_refs
 from ..core.state_ns import migrate_legacy_state
 from ..core.store import Store, build_persistence_backend
 from ..core.store.persistence import PersistenceBackend
+from ..default_models import UNCHOSEN_MODEL_KEY, unchosen_model
 from ..plugins.factory import build_plugin
 from ..preflight import CheckResult, call_check
 from ..secrets import runtime_env_secret_paths
@@ -532,6 +534,7 @@ def run(req: RunRequest) -> RunResult:
     try:
         state = _load_state(req.state_path, req.initial_state)
         cfg = req.config or CircuitryConfig()
+        forget_server_url()
         # A skipped (untrusted) project config, first, so a failing run
         # still says which settings it ran without.
         warnings.extend(cfg.resolution_warnings())
@@ -663,6 +666,24 @@ def run(req: RunRequest) -> RunResult:
             document_name=req.orchestration_path.name,
             resume_default_out=req.resume_default_out if req.resume else None,
         )
+        if req.adapter is not None and effective.unchosen_model is not None:
+            # The injected instance is what a prompt calls, not the config's
+            # adapter; its own default counts as one from config.
+            choice = unchosen_model(
+                req.adapter.name, effective.runtime, effective.unchosen_model
+            )
+            effective = replace(
+                effective,
+                model=getattr(req.adapter, "default_model", "") or choice.model,
+                sources={
+                    **effective.sources,
+                    **(
+                        {"model": choice.source}
+                        if effective.sources.get("model") != "router"
+                        else {}
+                    ),
+                },
+            )
         warnings.extend(effective.warnings)
         resolved_out = effective.out
 
@@ -747,6 +768,8 @@ def run(req: RunRequest) -> RunResult:
             enabled_adapters=cfg.enabled_adapters,
             enabled_tools=cfg.enabled_tools,
         )
+        if effective.unchosen_model is not None:
+            runtime_config[UNCHOSEN_MODEL_KEY] = effective.unchosen_model
         # The ceiling a generated plan (reflector/decompose) inside this
         # document may not exceed (#275 rule 4) — `None` (a path-run or
         # plain library-name document) leaves it unrestricted.
@@ -917,7 +940,7 @@ def run(req: RunRequest) -> RunResult:
         _snapshot_runtime = {
             k: v
             for k, v in effective.runtime.items()
-            if k not in (_CONCURRENCY_LIMITER_KEY, APPROVED_FILES_KEY)
+            if k not in (_CONCURRENCY_LIMITER_KEY, APPROVED_FILES_KEY, UNCHOSEN_MODEL_KEY)
             and (not _hides_settings or k in ORCHESTRATION_RUNTIME_KEYS)
         }
         state["runtime"]["effective_settings"] = {
@@ -2554,14 +2577,14 @@ def _require_resolved_settings(
             "'default_adapter' in config.json. "
             f"(adapter source: {effective.sources.get('adapter')})"
         )
-    if not effective.model:
+    if not effective.model and effective.unchosen_model is None:
         raise ValueError(
             "No model resolved for orchestration "
             f"{orchestration_path}. Set 'model' in the orchestration or "
             "'default_model' in config.json. "
             f"(model source: {effective.sources.get('model')})"
         )
-    return (effective.adapter, effective.model)
+    return (effective.adapter, effective.model or "")
 
 
 def _initialize_plugins(

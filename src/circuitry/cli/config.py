@@ -125,6 +125,10 @@ class CircuitryConfig:
     default_model: str | None = None
     default_adapter: str | None = None
 
+    # Whether default_model is SANE_DEFAULTS' own, which nobody chose: a run
+    # then uses the default of the adapter it calls (circuitry.default_models).
+    default_model_is_built_in: bool = False
+
     # Plugins: keep as a list of dotted paths or simple identifiers
     plugins: list[str] = field(default_factory=list)
 
@@ -671,6 +675,7 @@ def resolve_config(
     ``Config:`` line explains an absence as well as a presence.
     """
     merged = copy.deepcopy(SANE_DEFAULTS)
+    built_in_model = merged.pop("default_model")
     sources: list[ConfigSource] = []
     project_config: ProjectConfigStatus | None = None
 
@@ -730,9 +735,13 @@ def resolve_config(
     # Environment variables always overlay on top
     merged = _apply_env_vars(merged)
     sources.extend(ConfigSource("env", name) for name in _applied_env_vars())
+    nobody_chose_a_model = "default_model" not in merged
+    if nobody_chose_a_model:
+        merged["default_model"] = built_in_model
 
     return replace(
         CircuitryConfig.from_dict(merged),
+        default_model_is_built_in=nobody_chose_a_model,
         project_config=project_config,
         sources=tuple(sources),
     )

@@ -43,6 +43,7 @@ class VllmAdapter:
             base_url=self.base_url,
             api_key_env=self.api_key_env,
             default_model=self.default_model,
+            name=self.name,
     streams=self.streams,
         )
 

@@ -27,6 +27,11 @@ import shutil
 from dataclasses import dataclass
 
 from ..curl_support import curl_error_code, curl_failure_message, run_curl
+from ..default_models import (
+    DEFAULT_MODELS,
+    built_in_default,
+    unknown_default_model_hint,
+)
 from ..preflight import CheckResult
 from ._retry import AdapterCallError, classify_curl_exit
 from .base import GenerateOptions, GenerateResult, ignored_options_warning
@@ -39,7 +44,7 @@ _OWNER_AND_NAME = re.compile(r"(?!\.\.?/)[\w.:-]+/(?!\.\.?$)[\w.:-]+", re.ASCII)
 class ReplicateAdapter:
     name: str = "replicate"
     base_url: str = "https://api.replicate.com/v1"
-    default_model: str = "meta/meta-llama-3-70b-instruct"
+    default_model: str = DEFAULT_MODELS["replicate"]
     api_key_env: str = "REPLICATE_API_TOKEN"
 
     def generate(
@@ -80,6 +85,7 @@ class ReplicateAdapter:
             raise RuntimeError("curl is not installed or not on PATH") from exc
 
         if proc.returncode != 0:
+            retry_info = classify_curl_exit(proc.returncode, proc.stderr)
             raise AdapterCallError(
                 curl_failure_message(
                     source="replicate",
@@ -88,9 +94,16 @@ class ReplicateAdapter:
                     returncode=proc.returncode,
                     stdout=proc.stdout,
                     stderr=proc.stderr,
+                    hint=unknown_default_model_hint(
+                        self.name,
+                        asked_for=model,
+                        built_in=built_in_default(self),
+                        status=retry_info.status,
+                        body=proc.stdout,
+                    ),
                     secrets=[api_token],
                 ),
-                retry_info=classify_curl_exit(proc.returncode, proc.stderr),
+                retry_info=retry_info,
                 error_code=curl_error_code(proc.stdout, [api_token]),
             )
         try:

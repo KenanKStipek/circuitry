@@ -5,6 +5,11 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from ..default_models import (
+    DEFAULT_MODELS,
+    built_in_default,
+    unknown_default_model_hint,
+)
 from ..preflight import CheckResult
 from ._retry import AdapterCallError, classify_litellm_exception
 from .base import GenerateOptions, GenerateResult, ignored_options_warning
@@ -47,11 +52,11 @@ class LiteLLMAdapter:
     through a unified API. Model names follow the format: provider/model-name
 
     Examples:
-      - openai/gpt-4o-mini
-      - anthropic/claude-sonnet-4-20250514
+      - openai/gpt-6-luna
+      - anthropic/claude-sonnet-5-6
       - ollama/llama3.2
-      - azure/gpt-4
-      - huggingface/meta-llama/Llama-2-7b-chat-hf
+      - azure/<deployment name>
+      - huggingface/meta-llama/Llama-3.3-70B-Instruct
 
     Authentication:
       Set appropriate API keys as environment variables (recommended via .env file):
@@ -64,7 +69,8 @@ class LiteLLMAdapter:
       pip install litellm
 
     Config options (in config.json under runtime.adapters.litellm):
-      - default_model: Default model if not specified (defaults to openai/gpt-4o-mini)
+      - default_model: Default model if not specified (defaults to its entry
+        in circuitry.default_models)
       - api_base: Optional API base URL override
       - timeout_seconds: Request timeout in seconds (``timeout`` is accepted
         as a deprecated alias and logs a warning; every other adapter's
@@ -74,7 +80,7 @@ class LiteLLMAdapter:
     """
 
     name: str = "litellm"
-    default_model: str = "openai/gpt-4o-mini"
+    default_model: str = DEFAULT_MODELS["litellm"]
     api_base: str = ""
     timeout: int = 120
 
@@ -93,6 +99,7 @@ class LiteLLMAdapter:
                 "litellm package not installed. Install with: pip install litellm"
             ) from e
 
+        asked_for = model
         model = model or self.default_model
         _check_model_name(model)
         timeout = timeout_seconds or self.timeout
@@ -110,9 +117,17 @@ class LiteLLMAdapter:
         try:
             response = litellm.completion(**kwargs)
         except Exception as e:
+            retry_info = classify_litellm_exception(e)
+            hint = unknown_default_model_hint(
+                self.name,
+                asked_for=asked_for,
+                built_in=built_in_default(self),
+                status=retry_info.status,
+                body=str(e),
+            )
             raise AdapterCallError(
-                f"LiteLLM request failed: {e}",
-                retry_info=classify_litellm_exception(e),
+                f"LiteLLM request failed: {e}" + (f" {hint}" if hint else ""),
+                retry_info=retry_info,
                 error_code=_litellm_error_code(e),
             ) from e
 

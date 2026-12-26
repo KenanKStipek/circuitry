@@ -19,6 +19,7 @@ from rich.markup import escape
 from ..adapters import Adapter
 from ..adapters._retry import RetryInfo, next_backoff_delay_ms
 from ..capability_gate import LIBRARY_ROOT_KEY, without_the_users_addresses
+from ..default_models import model_argument
 from ..output import console as _console
 from .cancellation import (
     RunCancelledBySignal,
@@ -2047,7 +2048,8 @@ class UseRuntime:
                                 meta=meta,
                                 ctx=ctx,
                                 adapter=self.adapter,
-                                model=self.model,
+                                model=self.model
+                    and model_argument(self.adapter, self.model, self.runtime_config),
                                 timeout_seconds=self.timeout_seconds,
                                 effect_label=f"use '{self.defn.name}'",
                             )

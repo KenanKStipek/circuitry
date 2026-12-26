@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.prompt_record import prompt_sent_errors
+from ..default_models import unchosen_model
 from .complexity_config import (
     DEFAULT_COMPLEXITY_SETTINGS,
     ComplexitySettings,
@@ -47,6 +48,10 @@ class EffectiveSettings:
     # defaults and defers to the pinned ones. Not derivable from `sources`
     # once the router itself wins that entry.
     model_locked: bool = False
+    # The global default model when nobody chose one, else None. `model` is
+    # then what the run's own adapter uses instead, `""` when it sends none,
+    # and a call to another adapter resolves its own (circuitry.default_models).
+    unchosen_model: str | None = None
     # Host `runtime:` keys and unlisted `plugins:` entries the orchestration
     # set: one line each when they were dropped, or the one "Applied host
     # settings" notice when the document is trusted. For the run's own warning
@@ -649,6 +654,16 @@ def resolve_effective_settings(
         else:
             sources[f"adapters.{adapter}.timeout_seconds"] = "default"
 
+    # model, when nobody chose one: the default of the adapter the run calls.
+    unchosen_model_name: str | None = None
+    if sources["model"] == "config" and cfg.default_model_is_built_in and model:
+        unchosen_model_name = model
+        choice = unchosen_model(adapter or "", runtime, model)
+        model = choice.model
+        sources["model"] = choice.source
+        if choice.source == "config" and unchosen_model(adapter or "", orch_runtime, "") == choice:
+            sources["model"] = "orchestration"
+
     # persistence: a profile's `persistence:` block replaces (never merges
     # with) whatever the orchestration/config supplied — backends take
     # disjoint config keys, so a partial overlay would produce a chimera.
@@ -719,6 +734,7 @@ def resolve_effective_settings(
         sources=sources,
         complexity=complexity,
         model_locked=model_locked,
+        unchosen_model=unchosen_model_name,
         warnings=tuple(warnings),
     )
 
