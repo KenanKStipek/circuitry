@@ -22,7 +22,11 @@ cof list                            # the bundled library: learn, utilities, pat
 cof tui                             # or do all of it in the terminal UI
 ```
 
-The script installs the newest `main`. [Releases](https://github.com/KenanKStipek/circuitry/releases) have a wheel of each version, and two previews as single binaries for macOS and Linux: `osi`, which shows a run in the terminal, and `electricity`, which runs many orchestrations without Python.
+The script installs the newest `main`. [Releases](https://github.com/KenanKStipek/circuitry/releases) have a wheel of each version, and two previews as single binaries: `osi`, which shows a run in the terminal, for macOS and Linux, and `electricity`, which runs many orchestrations without Python, for macOS, Linux and Windows. On Windows, this installs `electricity` in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/kenankstipek/circuitry/main/scripts/install.ps1 | iex
+```
 
 `man cof` (or `cof man [COMMAND]`, which works even where `MANPATH` doesn't reach the installed pages) has the full reference: every command's own page, with its options, environment variables, files, exit status, and examples.
 

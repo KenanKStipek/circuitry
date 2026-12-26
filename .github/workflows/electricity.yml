@@ -9,6 +9,7 @@ on:
       - "electricity/**"
       - "tests/conformance/**"
       - ".gitattributes"
+      - "scripts/install.ps1"
       - ".github/workflows/electricity.yml"
       - ".github/workflows/rust-release-build.yml"
       - ".github/workflows/release.yml"
@@ -21,6 +22,7 @@ on:
       - "electricity/**"
       - "tests/conformance/**"
       - ".gitattributes"
+      - "scripts/install.ps1"
       - ".github/workflows/electricity.yml"
       - ".github/workflows/rust-release-build.yml"
       - ".github/workflows/release.yml"
@@ -190,3 +192,4 @@ jobs:
       binary-crate: electricity-cli
       binary-name: electricity
       build-image: true
+      windows: true
