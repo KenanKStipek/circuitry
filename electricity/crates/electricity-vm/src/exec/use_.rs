@@ -85,6 +85,7 @@ use electricity_bytecode::{
     EffectPath, ExpectCondition, OnError, Op, Program, ResumeMode, UseOp, UseSource,
 };
 use electricity_compiler::library;
+use electricity_compiler::use_children::NamedUse;
 use electricity_value::pycompat::PyExc;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
@@ -734,6 +735,38 @@ fn resolve_path_child(
             "Use effect '{name}': path '{raw}' not found (checked absolute, cwd-relative, \
              and parent-orchestration-relative)."
         ))
+    }
+}
+
+/// `core/use.py::UseRuntime._check_plan_documents`: refuses a reflector's
+/// *plan* that uses a document which isn't there, before any of its steps
+/// runs. Each one is looked up as its own step would, so that a library's
+/// document reads here what it would read there. A `ref:` in the plan itself
+/// was refused when it compiled; one in an `inline:` child of it, which only
+/// compiles at its turn, is refused here.
+fn check_plan_documents(
+    plan: &Value,
+    orchestration_dir: &Path,
+    runtime_config: &Value,
+) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for named in electricity_compiler::use_children::uses_that_must_resolve(plan) {
+        let NamedUse { name, field, value } = named;
+        if field == "ref" {
+            errors.push(format!(
+                "Use effect '{name}': library refs ('ref:') are not supported by \
+                 electricity; use 'path:' for a filesystem child instead."
+            ));
+            continue;
+        }
+        let legacy = field == "orchestration";
+        let found = resolve_path_child(&name, &value, orchestration_dir, legacy, runtime_config);
+        errors.extend(found.err());
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
     }
 }
 
@@ -1440,6 +1473,15 @@ async fn attempt_once<R: ParamsCtx>(
             &loaded.label,
             &group_errors,
         )));
+    }
+
+    if matches!(use_op.source, UseSource::InlineDocument(_)) {
+        check_plan_documents(
+            &loaded.document,
+            &loaded.document_dir,
+            child_limits.as_ref().unwrap_or(run_ctx.runtime_config),
+        )
+        .map_err(not_retried)?;
     }
 
     // Render `inputs:` -- a top-level `{from:}`/template/literal walk
