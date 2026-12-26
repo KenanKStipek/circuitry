@@ -1,0 +1,144 @@
+"""The home page (`site/`): everything it refers to exists, it loads nothing from other sites, and it is readable without its scripts."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SITE = ROOT / "site"
+VIDEO = "circuitry-in-90-seconds.mp4"  # an asset of the release "site-assets"
+REPOSITORY = "https://github.com/KenanKStipek/circuitry"
+ADDRESS = "https://kenankstipek.github.io/circuitry/"
+
+
+class Page(HTMLParser):
+    """The page's elements, as (name, attributes)."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.elements: list[tuple[str, dict[str, str | None]]] = []
+        self.feed(text)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.elements.append((tag, dict(attrs)))
+
+
+@pytest.fixture(scope="module")
+def page() -> Page:
+    return Page((SITE / "index.html").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    out = tmp_path_factory.mktemp("site") / "out"
+    subprocess.run(
+        [str(ROOT / "scripts" / "build-site.sh"), "--no-video", str(out)],
+        check=True,
+        capture_output=True,
+        env={"PATH": os.environ["PATH"]},
+    )
+    return out
+
+
+def _loaded(page: Page) -> list[str]:
+    """What the browser fetches by itself or shows in the page."""
+    found = []
+    for tag, attrs in page.elements:
+        if tag in {"img", "script", "source", "video", "track", "iframe", "image"}:
+            found.append(attrs.get("src") or attrs.get("href"))
+        elif tag == "link" and attrs.get("rel") != "canonical":
+            found.append(attrs.get("href"))
+    return [value for value in found if value]
+
+
+def test_the_page_loads_only_its_own_files(page: Page, built: Path) -> None:
+    loaded = _loaded(page)
+    assert loaded
+    for value in loaded:
+        assert "//" not in value, f"loaded from another site: {value}"
+        assert (built / value).is_file(), f"{value} is missing"
+    styles = (SITE / "style.css").read_text(encoding="utf-8")
+    for value in re.findall(r"url\(([^)]+)\)", styles):
+        assert (built / value.strip("'\"")).is_file(), f"{value} is missing"
+    assert "@import" not in styles
+
+
+def test_every_link_goes_somewhere(page: Page, built: Path) -> None:
+    ids = {attrs["id"] for _, attrs in page.elements if "id" in attrs}
+    for tag, attrs in page.elements:
+        href = attrs.get("href")
+        if tag not in {"a", "use"} or not href:
+            continue
+        if href.startswith("#"):
+            assert href[1:] in ids, f"no element with the id {href[1:]}"
+        elif href.startswith(f"{REPOSITORY}/blob/main/"):
+            assert (ROOT / href.removeprefix(f"{REPOSITORY}/blob/main/")).is_file(), href
+        elif href.startswith("https://"):
+            assert href.startswith(REPOSITORY), f"an address outside the project: {href}"
+        elif href != VIDEO:
+            assert (built / href).exists(), f"{href} is missing"
+
+
+def test_the_security_policy_allows_no_inline_code(page: Page) -> None:
+    policies = [
+        attrs["content"] or ""
+        for tag, attrs in page.elements
+        if tag == "meta" and attrs.get("http-equiv") == "Content-Security-Policy"
+    ]
+    assert len(policies) == 1
+    assert "default-src 'none'" in policies[0]
+    assert "unsafe" not in policies[0]
+    assert "http" not in policies[0]
+    for tag, attrs in page.elements:
+        assert tag != "style"
+        assert "style" not in attrs, f"an inline style on <{tag}>"
+        assert not [name for name in attrs if name.startswith("on")], f"an inline handler on <{tag}>"
+        if tag == "script":
+            assert attrs.get("src")
+
+
+def test_the_install_command_is_the_script_that_is_published(built: Path) -> None:
+    text = (SITE / "index.html").read_text(encoding="utf-8")
+    match = re.search(r'<code id="install">(.*?)</code>', text)
+    assert match
+    assert match[1].replace("<wbr>", "") == f"curl -fsSL {ADDRESS}install.sh | sh"
+    assert (built / "install.sh").read_bytes() == (ROOT / "scripts" / "install.sh").read_bytes()
+
+
+def test_pictures_have_a_description_or_say_that_they_need_none(page: Page) -> None:
+    for tag, attrs in page.elements:
+        if tag == "img":
+            assert "alt" in attrs, attrs.get("src")
+        if tag == "svg":
+            assert "aria-label" in attrs or attrs.get("aria-hidden") == "true"
+
+
+def test_llms_txt_names_files_that_exist() -> None:
+    text = (SITE / "llms.txt").read_text(encoding="utf-8")
+    raw = "https://raw.githubusercontent.com/KenanKStipek/circuitry/main/"
+    paths = re.findall(re.escape(raw) + r"([^)\s]+)", text)
+    assert paths
+    for path in paths:
+        assert (ROOT / path).is_file(), path
+    assert f"{ADDRESS}install.sh" in text
+
+
+def test_the_build_script_leaves_other_folders_alone(tmp_path: Path) -> None:
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    (mine / "letter.txt").write_text("keep me", encoding="utf-8")
+    result = subprocess.run(
+        [str(ROOT / "scripts" / "build-site.sh"), "--no-video", str(mine)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "isn't empty" in result.stderr
+    assert (mine / "letter.txt").read_text(encoding="utf-8") == "keep me"

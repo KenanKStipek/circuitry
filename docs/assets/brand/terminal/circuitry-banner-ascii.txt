@@ -1,0 +1,7 @@
+     |   |
+  .--+---+--.
+--|  .> -.  |--   circuitry
+  |  | ~ |  |
+--|  '---'  |--   Cybernetic Orchestration Framework
+  '--+---+--'
+     |   |
