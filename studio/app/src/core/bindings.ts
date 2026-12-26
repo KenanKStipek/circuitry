@@ -385,6 +385,8 @@ export type Step_Deserialize = {
 	flow: Flow,
 	/**  What a loop goes over. */
 	each?: Each_Deserialize | null,
+	/**  The passes that a loop makes before its `while` is asked. `None` if that isn't written. */
+	min_iterations?: number | null,
 	/**  The tool that a `tool` runs. */
 	provider?: string | null,
 	/**  What an `if` or a `while` asks. */
@@ -413,6 +415,8 @@ export type Step_Serialize = {
 	flow: Flow,
 	/**  What a loop goes over. */
 	each: Each_Serialize | null,
+	/**  The passes that a loop makes before its `while` is asked. `None` if that isn't written. */
+	min_iterations: number | null,
 	/**  The tool that a `tool` runs. */
 	provider: string | null,
 	/**  What an `if` or a `while` asks. */

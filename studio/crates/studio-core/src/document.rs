@@ -15,7 +15,7 @@ pub fn inspect(text: &str) -> Inspection {
     Inspection {
         outline: Outline {
             name: found.outline.name.map(Text::from),
-            flow: flow(root),
+            flow: flow_or_strategy(root),
             fields: all(found.outline.fields),
             steps: steps(found.outline.steps, root),
             reads: all(found.outline.reads),
@@ -67,6 +67,8 @@ pub struct Step {
     pub flow: Flow,
     /// What a loop goes over.
     pub each: Option<Each>,
+    /// The passes that a loop makes before its `while` is asked. `None` if that isn't written.
+    pub min_iterations: Option<u32>,
     /// The tool that a `tool` runs.
     pub provider: Option<String>,
     /// What an `if` or a `while` asks.
@@ -251,8 +253,15 @@ fn steps(found: Vec<found::Step>, around: Option<&Node>) -> Vec<Step> {
     let one = |step: found::Step| {
         let node = around.and_then(|around| listed(around, &step.document_path));
         Step {
-            flow: flow(node),
+            // A loop doesn't know the old name.
+            flow: match step.kind.as_str() {
+                "loop" => flow(node, &["flow"]),
+                _ => flow_or_strategy(node),
+            },
             each: node.filter(|_| step.kind == "loop").and_then(each),
+            min_iterations: node
+                .filter(|_| step.kind == "loop")
+                .and_then(|node| text(node, "min_iterations")?.parse().ok()),
             provider: node
                 .filter(|_| step.kind == "tool")
                 .and_then(|node| text(node, "provider")),
@@ -278,15 +287,27 @@ fn steps(found: Vec<found::Step>, around: Option<&Node>) -> Vec<Step> {
 fn listed<'d>(around: &'d Node, path: &str) -> Option<&'d Node> {
     let last = path.rsplit('.').next()?;
     let (list, index) = last.strip_suffix(']')?.split_once('[')?;
-    let items = value(around, list, 0)?.items();
+    let items = value(around, list)?.items();
     Some(items.get(index.parse::<usize>().ok()?)?.resolved())
 }
 
 /// How deep `<<` is followed into the mappings it brings in.
 const MAX_MERGE_DEPTH: usize = 16;
+/// The most mappings that are looked at for one key: a few lines of aliases
+/// can ask for billions.
+const MAX_MERGED: usize = 1000;
 
 /// The value of a mapping's key, its own before one that `<<` brings in.
-fn value<'d>(node: &'d Node, name: &str, depth: usize) -> Option<&'d Node> {
+fn value<'d>(node: &'d Node, name: &str) -> Option<&'d Node> {
+    merged_value(node, name, 0, &mut { MAX_MERGED })
+}
+
+fn merged_value<'d>(
+    node: &'d Node,
+    name: &str,
+    depth: usize,
+    budget: &mut usize,
+) -> Option<&'d Node> {
     let pairs = node.pairs();
     let own = pairs
         .iter()
@@ -297,21 +318,36 @@ fn value<'d>(node: &'d Node, name: &str, depth: usize) -> Option<&'d Node> {
     if depth == MAX_MERGE_DEPTH {
         return None;
     }
-    let merged = pairs.iter().filter(|(key, _)| key.is_merge_key());
-    merged
-        .flat_map(|(_, from)| match from.items() {
-            [] => vec![from.resolved()],
-            several => several.iter().map(|one| one.resolved()).collect(),
-        })
-        .find_map(|from| value(from, name, depth + 1))
+    for (_, from) in pairs.iter().filter(|(key, _)| key.is_merge_key()) {
+        let sources = match from.items() {
+            [] => std::slice::from_ref(from),
+            several => several,
+        };
+        for source in sources {
+            *budget = budget.checked_sub(1)?;
+            let found = merged_value(source.resolved(), name, depth + 1, budget);
+            if found.is_some() {
+                return found;
+            }
+        }
+    }
+    None
 }
 
 fn text(node: &Node, name: &str) -> Option<String> {
-    Some(value(node, name, 0)?.text()?.trim().to_string())
+    Some(value(node, name)?.text()?.trim().to_string())
 }
 
-fn flow(node: Option<&Node>) -> Flow {
-    let written = node.and_then(|node| text(node, "flow"));
+/// `flow`, or its old name.
+fn flow_or_strategy(node: Option<&Node>) -> Flow {
+    flow(node, &["flow", "strategy"])
+}
+
+fn flow(node: Option<&Node>, names: &[&str]) -> Flow {
+    let written = node.and_then(|node| {
+        let mut texts = names.iter().filter_map(|name| text(node, name));
+        texts.find(|text| !text.is_empty())
+    });
     match written.unwrap_or_default().to_lowercase().as_str() {
         // With its old names.
         "tree" | "tree_of_thought" | "tot" => Flow::Tree,
@@ -320,7 +356,7 @@ fn flow(node: Option<&Node>) -> Flow {
 }
 
 fn each(node: &Node) -> Option<Each> {
-    let each = value(node, "each", 0)?;
+    let each = value(node, "each")?;
     Some(Each {
         r#in: text(each, "in"),
         r#as: text(each, "as").unwrap_or_else(|| "item".to_string()),

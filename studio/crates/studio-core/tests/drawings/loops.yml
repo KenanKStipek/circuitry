@@ -18,6 +18,29 @@ effects:
       - {type: prompt, name: style, template: "Check the style."}
       - {type: prompt, name: length, template: "Check the length."}
       - {type: prompt, name: review, template: "Review it."}
+  # Asked only after a pass.
+  - type: loop
+    name: until_it_works
+    min_iterations: 1
+    max_iterations: 4
+    while: {mode: cel, expr: "state.prime.test.value != 'passed'"}
+    body:
+      - {type: prompt, name: write, template: "Write it."}
+      - {type: tool, name: test, provider: shell}
+  # Asked first, with two ways back from its last step.
+  - type: loop
+    name: queue
+    max_iterations: 9
+    while: {mode: cel, expr: "size(state.prime.next.value) > 0"}
+    body:
+      - {type: prompt, name: next, template: "Take the next one."}
+      - type: if
+        name: urgent
+        if: {mode: model, template: "Is {{prime.next.value}} urgent?"}
+        then:
+          - {type: prompt, name: page, template: "Page somebody."}
+        else:
+          - {type: prompt, name: note, template: "Note it."}
   # Loops in a loop, and one without a name.
   - type: loop
     name: chapters

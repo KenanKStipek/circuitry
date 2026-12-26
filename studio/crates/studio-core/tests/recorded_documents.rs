@@ -112,6 +112,65 @@ fn a_step_says_how_its_steps_run_what_it_goes_over_and_which_tool_it_runs() {
 }
 
 #[test]
+fn a_flow_is_read_under_its_old_name_where_a_run_does() {
+    let flows = |text: &str| {
+        let outline = inspect(text).outline;
+        let steps = outline.steps.iter().map(|step| step.flow);
+        (outline.flow, steps.collect::<Vec<_>>())
+    };
+    use Flow::{Chain, Tree};
+    let found = flows(
+        "strategy: tree\n\
+         effects:\n\
+         - {type: dynamic, strategy: tot, effects: []}\n\
+         - {type: dynamic, flow: '', strategy: tree, effects: []}\n\
+         - {type: dynamic, flow: chain, strategy: tree, effects: []}\n\
+         - {type: loop, strategy: tree, body: []}\n",
+    );
+    assert_eq!(found, (Tree, vec![Tree, Tree, Chain, Chain]));
+}
+
+#[test]
+fn a_loop_says_how_many_passes_it_makes_before_it_asks() {
+    let found = inspect(
+        "effects:\n\
+         - &l {type: loop, min_iterations: 2, while: {mode: cel, expr: 'true'}, body: []}\n\
+         - {<<: *l, min_iterations: '1'}\n\
+         - {<<: *l, name: same}\n\
+         - {<<: *l, min_iterations: null}\n\
+         - {type: dynamic, min_iterations: 1}\n",
+    );
+    let least = found.outline.steps.iter().map(|step| step.min_iterations);
+    assert_eq!(
+        least.collect::<Vec<_>>(),
+        [Some(2), Some(1), Some(2), None, None]
+    );
+}
+
+/// A few lines of aliases that stand for billions of steps, or of mappings to look for a key in.
+#[test]
+fn a_text_that_grows_without_end_is_given_up_on() {
+    let mut steps = String::from("a0: &a0 {type: loop, name: x, body: []}\n");
+    let mut merges = String::from("m0: &m0 {k: v}\n");
+    for level in 1..40 {
+        let ten = |name: &str| format!("*{name}{}, ", level - 1).repeat(10);
+        steps += &format!(
+            "a{level}: &a{level} {{type: loop, name: x, body: [{}]}}\n",
+            ten("a")
+        );
+        merges += &format!("m{level}: &m{level} {{<<: [{}], k{level}: v}}\n", ten("m"));
+    }
+    steps += "effects: [*a39]\n";
+    merges += "effects: [{type: yield, name: y, <<: *m39}]\n";
+    for text in [steps, merges] {
+        let (answer, answered) = std::sync::mpsc::channel();
+        std::thread::spawn(move || answer.send(inspect(&text).problems.len()));
+        let problems = answered.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(problems, Ok(1));
+    }
+}
+
+#[test]
 fn a_text_with_a_mistake_has_an_outline_as_far_as_it_goes() {
     let found = inspect("effects:\n  - type: prompt\n    name: hello\n    template: \"Hel");
     assert_eq!(found.problems.len(), 1);
