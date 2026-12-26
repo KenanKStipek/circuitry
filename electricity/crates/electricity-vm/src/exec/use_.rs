@@ -3984,6 +3984,41 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
         }
     }
 
+    /// Issue #1020: a refused plan tells a library's document no more than
+    /// its step would, which is the same for a file of the user's as for none.
+    #[test]
+    fn a_refused_plan_does_not_tell_a_library_document_which_files_there_are() {
+        let project = ChildProject::new("refused-plan");
+        let library = project.0.join("library");
+        std::fs::create_dir_all(&library).unwrap();
+        std::fs::write(library.join("part.yml"), "effects: []\n").unwrap();
+        let limited = dict_of(vec![
+            (
+                Value::from(library::LIBRARY_ROOT_KEY),
+                Value::Str(library.display().to_string()),
+            ),
+            (
+                Value::from(electricity_config::CAPABILITY_CEILING_KEY),
+                Value::List(Vec::new()),
+            ),
+        ]);
+        let refusal = |file: &Path, config: &Value| {
+            let file = file.display().to_string();
+            let plan = format!("effects: [{{type: use, name: later, path: '{file}'}}]");
+            let plan = electricity_yaml::load_yaml(&plan).unwrap();
+            let told = check_plan_documents(&plan, &library, config).err();
+            told.map(|told| told.replace(&file, "<file>"))
+        };
+        let (here, nowhere) = (project.0.join("child.yml"), project.0.join("nowhere.yml"));
+        let told = refusal(&here, &limited).unwrap();
+        assert!(told.contains("'<file>', not in the document's own folder, needs fs-read"));
+        assert_eq!(refusal(&nowhere, &limited), Some(told));
+        assert_eq!(refusal(Path::new("part.yml"), &limited), None);
+        let own = Value::Dict(Dict::new());
+        assert_eq!(refusal(&here, &own), None);
+        assert!(refusal(&nowhere, &own).unwrap().contains("not found"));
+    }
+
     /// Issue #578: a child named by `path:` gets its parent's trust, so a
     /// prompt's `file: {from: ...}` in it may name any `within`.
     #[tokio::test]

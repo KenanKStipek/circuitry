@@ -742,10 +742,22 @@ async fn a_generated_use_ref_gives_lane_is_own_compile_error_text() {
     // generated child's own compile error reaches
     // `generated_exec_failed:` like any other `Inline orchestration
     // validation failed:` text -- never a `VmError::Refused`.
-    let plan_reply = "done: false\neffects:\n  \
-        - type: use\n    \
-          name: child\n    \
-          ref: something\n";
+    // Nothing of the plan runs before that, whether the `ref:` is a step
+    // of the plan or one inside its `inline:` child (#1020).
+    let child = "- {type: use, name: child, ref: something}";
+    let in_inline = format!(
+        "- {{type: use, name: outer, inline: 'effects: [{}]'}}",
+        &child[2..]
+    );
+    for step in [child, &in_inline] {
+        assert_a_plan_with_a_use_ref_is_refused(step).await;
+    }
+}
+
+async fn assert_a_plan_with_a_use_ref_is_refused(step: &str) {
+    let plan_reply = format!(
+        "done: false\neffects:\n  - {{type: yield, name: first, template: hello}}\n  {step}\n"
+    );
     let leaf = reflector_leaf(
         "plan_it",
         "propose_steps",
@@ -755,7 +767,15 @@ async fn a_generated_use_ref_gives_lane_is_own_compile_error_text() {
         "plan it",
         8,
     );
-    let (store, _observer, result) = run_reflector(leaf, vec![plan_reply]).await;
+    let (store, observer, result) = run_reflector(leaf, vec![&plan_reply]).await;
+    let started = |path: &str| {
+        let events = observer.events();
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Start(p) if p == path))
+    };
+    assert!(started("prime.plan_it.generated.iter_0"));
+    assert!(!started("prime.plan_it.generated.iter_0.first"));
     let err = result.unwrap_err();
     let text = err.to_string();
     assert!(

@@ -44,7 +44,7 @@ Each planning cycle runs in five phases:
 4. **Decide whether to stop.** An empty `effects` list stops. `done: true` stops when `stop_on_done` is set (the default) — *without executing that cycle's effects*. `done` means "there is nothing left to do", so a planner that still has work to run must say `done: false`; the last useful plan is always a `done: false` one, and the cycle after it says `done: true` with nothing to run.
 5. **Validate and execute** the plan through `use(inline)` — full schema validation, the same allowlists, the same cycle guards — as a state-isolated child under `prime.<name>.generated.iter_<cycle>`. Then, if cycles remain, plan again.
 
-After `max_iterations` cycles, or an earlier stop, the reflector's own `value` is `true`. Any cycle that fails — the planner errored, the plan would not parse, the generated orchestration failed — fails the reflector (`value: false`, the reason recorded in `meta.iterations`) and with it the run: a reflector has no `on_error` of its own, so put one in its own document and call it through a `use` with `on_error: skip` if a failed plan must be survivable.
+After `max_iterations` cycles, or an earlier stop, the reflector's own `value` is `true`. Any cycle that fails — the planner errored, the plan would not parse or was refused, the generated orchestration failed — fails the reflector (`value: false`, the reason recorded in `meta.iterations`) and with it the run: a reflector has no `on_error` of its own, so put one in its own document and call it through a `use` with `on_error: skip` if a failed plan must be survivable.
 
 ## What the plan looks like
 
@@ -69,6 +69,8 @@ effects:
 ```
 
 Every generated effect is an ordinary effect — the plan is a Circuitry orchestration, and it passes the same gate as one you wrote. `max_effects` caps the number of top-level effects per cycle (`8` by default; the alias `max_steps` is accepted) and is enforced, not just suggested to the model: a plan over the cap is an invalid plan, handled the same way a plan that fails to parse is — the cycle's `error` names the count and the cap, and no plan is ever truncated to fit.
+
+A `use` in the plan must name a document that is there. Planners do invent names, and a plan that uses `test_parser` when no library has it is refused before its first step runs, not when its turn comes. The error names the document. To let the planner read it and try again, put the reflector in a `loop` without a name and with `on_error: continue`: each pass then plans in the same node, where `{{#meta.iterations}}{{error}}{{/meta.iterations}}` in `propose_steps` renders why the plans before were refused.
 
 The directive also fixes the plan's *language*: [ASD-STE100 Simplified Technical English](https://www.asd-ste100.org/) — one instruction per sentence, active voice, imperative mood, a twenty-word ceiling on procedural sentences, one meaning per word, no vague verbs, articles never dropped — applied to the plan's step descriptions and to every generated `template`. A narrowed output distribution is what makes generated plans predictable to validate and small planner models sufficient to write them. `prime_template:` replaces the directive wholesale, and with it the constraint; it is the author's choice to keep it.
 
