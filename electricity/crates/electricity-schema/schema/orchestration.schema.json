@@ -171,7 +171,7 @@
         "strict": {
           "type": "boolean",
           "default": false,
-          "description": "mode: cel only. By default an unset 'state.' path makes the whole expression false and logs a WARNING. With strict: true an unresolved path raises instead, so a missing field cannot silently pick a branch."
+          "description": "mode: cel only. By default an unset 'state.' path whose read decides the result makes it false and logs a WARNING. With strict: true such a read raises instead, so a missing field cannot silently pick a branch."
         },
         "model": {
           "type": "string",

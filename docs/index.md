@@ -15,7 +15,7 @@ Start with the [README](../README.md) for install, first run, and the mental mod
 ## Running orchestrations
 
 - [Named Profiles](./profiles.md) — per-run overlays: defaults, inputs, per-effect model/provider/enabled/routing, persistence.
-- [Complexity Configuration](./complexity-config.md) — `runtime.complexity`: the scoring, routing, and decomposition switches, their defaults, precedence, and errors.
+- [Complexity Configuration](./complexity-config.md) — `runtime.complexity`: the scoring, routing, decomposition and splitting switches, their defaults, precedence, and errors.
 - [Routing](./routing.md) — signals, band tables, the full model precedence ladder, a worked example, and what the scorer cannot see.
 - [`cof score`](./score-command.md) — the static per-effect complexity preview.
 - [Terminal UI](./tui.md) — `cof tui`: keymap and every view.

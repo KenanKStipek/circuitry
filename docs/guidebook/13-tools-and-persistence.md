@@ -10,7 +10,10 @@ Tool ::= { type: 'tool', name: NAME, provider: PLUGIN_NAME,
            params?: MAP,                                 — string values Mustache-rendered; a {from: PATH} leaf passes a native value; wins over prompt/model
            params_json?: TEMPLATE,                       — rendered, parsed as JSON, deep-merged over params
            group?: STRING,                               — names a runtime.concurrency_groups key; leaf only
-           timeout_ms?: INT | {from: PATH, default?: INT}, on_error?: 'fail'|'skip'|'continue', description?: STRING }
+           timeout_ms?: INT | {from: PATH, default?: INT},
+           retries?: Retry, expect?: Expect,             — see chapter 5
+           on_error?: 'fail'|'skip'|'continue',
+           label?: TEMPLATE, description?: STRING }
 ```
 
 A tool effect is a plugin call. Reading a file, fetching a URL, querying SQL, sending a Slack message, running ffmpeg — each fits the same monadic shape as a prompt, writes to the same deterministic path, and participates in control flow indistinguishably from one. An `if` can branch on a tool's result; a loop can iterate it; a prompt can read it.
@@ -173,7 +176,7 @@ Two are gated on purpose. `shell` runs a single binary from an allowlist that is
 
 `prime.logo.value` is then `{path, bytes, sha256, content_type, status}`, and the body itself is in the file and nowhere else: not in state, not in events, not in an error. The path is relative to the run's working directory, or to a `within:` directory, and must stay inside it once symlinks are resolved; an existing file is replaced only with `overwrite: true`, and `max_bytes` (100 MiB by default) stops a runaway download. Every path problem fails the effect before the request is sent, a failure leaves no partial file, and a non-2xx response writes nothing. Only a document you run by path may save a file. [The reference](../orchestration-reference.md#saving-a-response-body-to-a-file-https-save_to) has every rule.
 
-`comfyui` and `s3` are two more `network`-tagged providers with a param that saves a file the same unguarded way `save_to` would have (#604): `comfyui`'s `image_output` defaults to `path`, which writes the generated image to `image_dir`, and `s3`'s `mode: get` writes the object to `path` when one is given. Only a document run by path may use either that way; a limited document's `comfyui` effect must set `image_output: base64` or `image_output: url`, and its `s3` effect must omit `path` under `mode: get`.
+`comfyui` and `s3` are two more `network`-tagged providers with a param that saves a file the same unguarded way `save_to` would have (#604): `comfyui`'s `image_output` defaults to `path`, which writes the generated image to `image_dir`, and `s3`'s `mode: get` writes the object to `path` when one is given. Only a document run by path may use either that way; a limited document's `comfyui` effect must set `image_output: base64`, and its `s3` effect must omit `path` under `mode: get`. `image_output: url` also works, except in a document from a library: it would tell that document where your ComfyUI is.
 
 ### Delegating to a coding agent
 
@@ -286,9 +289,10 @@ class MyPlugin:
     def on_run_failure(self, *, state, context, error): ...
     def on_effect_start(self, *, state, context, effect_path, effect_node): ...      # optional
     def on_effect_complete(self, *, state, context, effect_path, effect_result): ... # optional
+    def on_report(self, *, state, context, report): ...                             # optional
 ```
 
-`context` carries `run_id`, `orchestration_path`, `dry_run`, `validate_only`, `runtime_config`, and `environment` (`CircuitryConfig.environment`, feeding the persistence plugins' `store_raw` default). The per-effect pair is balanced — an effect that fires one fires the other, failure included — and namespaced through `use` children. Plugins register in config (`"plugins": ["my_package.plugins:make_plugin"]`, a `module:attr` that may be a zero-argument factory); a plugin that raises is recorded under `runtime.plugins.events` and never fails the run. The contract version is reported at `runtime.plugins.contract_version`.
+`context` carries `run_id`, `orchestration_path`, `dry_run`, `validate_only`, `runtime_config`, and `environment` (`CircuitryConfig.environment`, feeding the persistence plugins' `store_raw` default). The per-effect pair is balanced — an effect that fires one fires the other, failure included — and namespaced through `use` children. A `report` effect fires `on_report` instead of the pair. Plugins register in config (`"plugins": ["my_package.plugins:make_plugin"]`, a `module:attr` that may be a zero-argument factory); a plugin that raises is recorded under `runtime.plugins.events` and never fails the run. The contract version is reported at `runtime.plugins.contract_version`.
 
 Thirty-one ship in-tree, behind the one protocol:
 

@@ -161,7 +161,7 @@ runtime.library_refs                # every ref: a use effect resolved, with its
 
 `runtime.effective_settings.sources` deserves a sentence of its own. For every setting — model, adapter, `out`, the complexity switches — it records `cli`, `profile`, `orchestration`, `config`, `default`, or `router`. Every model decision is auditable after the fact, from the state file alone. [Configuration](04-configuration.md) explains the layers.
 
-A document's own `runtime:` block merges over config: all of it for a file you run by path, only `runtime.complexity` and `runtime.state` for a document that arrives through a library, a fetch or a model ([Configuration](04-configuration.md) has the rule). CEL can read `state.runtime.<key>` and a loop can iterate a `runtime.` path, though there is rarely a reason to.
+A document's own `runtime:` block applies over config, and a key in it replaces config's key of the same name (`plugins`, `adapters` and `secrets` merge with it instead): all of it for a file you run by path, only `runtime.complexity` and `runtime.state` for a document that arrives through a library, a fetch or a model ([Configuration](04-configuration.md) has the rule). CEL can read `state.runtime.<key>` and a loop can iterate a `runtime.` path, though there is rarely a reason to.
 
 ## Watching it fill in
 

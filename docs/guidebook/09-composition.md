@@ -1,6 +1,6 @@
 # Composition
 
-> "Observers are men, animals, or machines able to learn about their environment." — Gordon Pask, *An Approach to Cybernetics* (1961)
+> "Observers are men, animals, or machines able to learn about their environment and impelled to reduce their uncertainty about the events which occur in it, by dint of learning." — Gordon Pask, *An Approach to Cybernetics* (1961), p. 18
 
 Part II closed the loop inside one document. Part III is the machine meeting the world, and the first thing it meets is *other documents*. An orchestration that does one thing well — critique a draft, extract fields, pick one of several candidates — is worth calling from other orchestrations, and calling it should be as safe as calling a function: it gets the inputs you hand it, nothing else; it hands back the outputs it declared, nothing else. That is the `use` effect, and the contract it calls through is the `interface`.
 
@@ -11,10 +11,14 @@ Orchestrations as organs. The curation library is the organ bank. And — the re
 ```
 Use ::= { type: 'use', name: NAME,
           ref: LIBRARY_REF ⊕ path: FILE_PATH ⊕ inline: TEMPLATE,
-          validate?: BOOL,                               — default true; gates inline YAML
+          validate?: BOOL,                               — default true: check the child
           inputs?: { NAME: value | TEMPLATE | {from: PATH} … },   — become the child's input.*
           outputs?: { NAME: OutputDecl … },              — omitted ⇒ full child namespace exposed
-          on_error?: 'fail'|'skip'|'continue', description?: STRING }
+          allow_tools?: PLUGIN_NAME*,                    — for a generated inline child
+          retries?: Retry, expect?: Expect,              — see chapter 5
+          resume?: 'continue' | 'restart',               — default continue (chapter 13)
+          on_error?: 'fail'|'skip'|'continue',
+          label?: TEMPLATE, description?: STRING }
 
 LIBRARY_REF ::= '<category>/<name>' | '<source>:<category>/<name>'
 ```
@@ -78,7 +82,8 @@ An explicit `outputs:` on the `use` wins over the child's `interface.outputs`. F
 ```
 Interface ::= { inputs?:  { NAME: InputDecl … },
                 outputs?: { NAME: OutputDecl … } }
-InputDecl  ::= { type?: 'string'|'number'|'boolean'|'array'|'object', required?: BOOL, description?: STRING }
+InputDecl  ::= { type?: 'string'|'number'|'integer'|'boolean'|'array'|'object',
+                 required?: BOOL, default?: JSON, description?: STRING }
 OutputDecl ::= { path: STATE_PATH, type?: STRING, description?: STRING }
 ```
 
