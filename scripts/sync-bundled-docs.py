@@ -29,6 +29,7 @@ PAGES = (
     "plugins/binary-tools.md",
     "plugins/comfyui.md",
     "plugins/ffmpeg.md",
+    "plugins/notion.md",
     "plugins/service.md",
     "plugins/systemone.md",
 )
