@@ -3,7 +3,7 @@ import type { Condition } from "../core/core";
 import { aStep, written } from "../test/random-outline";
 import { tableMeasure } from "../test/table-measure";
 import { cut } from "./measure";
-import { frameNote, noteOf, questionOf } from "./words";
+import { frameNote, noteOf, questionOf, wholeQuestion } from "./words";
 
 const asks = (text: string, mode = "model"): Condition => ({ field: "if", mode, text: written(text), span: written("").span });
 
@@ -15,10 +15,37 @@ describe("a question", () => {
     ["You are careful. Is {{input.a}} right?\nIs it safe?", "Is it safe?"],
     ["Answer yes if it's safe.", "Answer yes if it's safe."],
     ["{{input.question}}", "{{input.question}}"],
+    // Never only a piece of a sentence, which can say the opposite.
+    [
+      "Should it ask a question instead of writing a\ndraft this turn?\n\nAnswer yes or no.",
+      "Should it ask a question instead of writing a draft this turn?",
+    ],
+    ["Is the score above 0.5?", "Is the score above 0.5?"],
+    ["Does README.md mention it?", "Does README.md mention it?"],
+    ["Is {{input.a}} right?", "Is … right?"],
+    ["Read this.\nIs {{{input.a}}} not\n{{input.b}}\nor the like?", "Is … not … or the like?"],
+    ["{{input.a}}\nis right?", "… is right?"],
+    ["Is it a fruit, e.g. an apple, or no. 1 of Mr. Smith?", "Is it a fruit, e.g. an apple, or no. 1 of Mr. Smith?"],
+    ["Goal: {{input.goal}}\n{{#input.all}}{{.}} {{/input.all}}\nIs it reached?", "Is it reached?"],
   ])("of %j is %j", (text, question) => expect(questionOf(asks(text))).toBe(question));
 
-  it("in CEL is the whole expression, in one line", () => {
-    expect(questionOf(asks("state.input.a == true\n  && state.input.b", "cel"))).toBe("state.input.a == true && state.input.b");
+  it.each([
+    ["state.input.a == true\n  && state.input.b", "input.a == true && input.b"],
+    ["!has(state.prime.look.value) || state.prime.look.value != 'done'", "!has(look.value) || look.value != 'done'"],
+    ["size(state.input.all) > 2 && item.state.open", "size(input.all) > 2 && item.state.open"],
+    [
+      `state.prime.a.value == 'in state.prime.a' || my_state.b == "state.b"`,
+      `a.value == 'in state.prime.a' || my_state.b == "state.b"`,
+    ],
+  ])("in CEL is the expression without what all of them begin with: %j", (text, question) => {
+    expect(questionOf(asks(text, "cel"))).toBe(question);
+  });
+
+  it("is there as a whole too, in one line", () => {
+    expect(wholeQuestion(asks("{{input.a}}\n\nIs it right?\nAnswer yes or no.\n"))).toBe(
+      "{{input.a}} Is it right? Answer yes or no.",
+    );
+    expect(wholeQuestion(null)).toBe("no condition");
   });
 
   it("that isn't written yet says so", () => {

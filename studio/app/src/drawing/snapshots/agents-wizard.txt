@@ -1,46 +1,48 @@
-930x1532
-frame effects[0] at 10,14 910x1508 "turn" "one after the other"
+930x1650
+frame effects[0] at 10,14 910x1626 "turn" "one after the other"
 step effects[0].effects[0] in effects[0] at 38,48 194x62 "interpret" "prompt"
-question effects[0].effects[1] in effects[0] at 284,46 423x66 "state.input.always_draft == true" "if"
-frame effects[0].effects[1].then[0] in effects[0] at 38,168 814x462 "decide" "one after the other"
+question effects[0].effects[1] in effects[0] at 284,46 378x66 "input.always_draft == true" "if"
+frame effects[0].effects[1].then[0] in effects[0] at 38,168 814x580 "decide" "one after the other"
 step effects[0].effects[1].then[0].effects[0] in effects[0].effects[1].then[0] at 66,200 150x62 "respond" "prompt"
 step effects[0].effects[1].then[0].effects[1] in effects[0].effects[1].then[0] at 268,200 190x62 "check" "tool · validate_yaml"
-frame effects[0].effects[1].then[0].effects[2] in effects[0].effects[1].then[0] at 66,318 456x284 "loop" "up to 3 passes" passes 3
-step effects[0].effects[1].then[0].effects[2].body[0] in effects[0].effects[1].then[0].effects[2] at 94,350 150x62 "respond" "prompt"
-step effects[0].effects[1].then[0].effects[2].body[1] in effects[0].effects[1].then[0].effects[2] at 296,350 190x62 "check" "tool · validate_yaml"
-question effects[0].effects[1].then[0].effects[2].while in effects[0].effects[1].then[0].effects[2] at 94,468 400x66 "state.prime.turn.…value.ok == false" "while"
-step effects[0].effects[1].then[0].effects[3] in effects[0].effects[1].then[0] at 574,318 150x62 "done" "tool · cel"
-question effects[0].effects[1].else[0] in effects[0] at 38,710 292x66 "draft this turn?" "decide · if"
-step effects[0].effects[1].else[0].then[0] in effects[0] at 38,832 194x62 "respond" "prompt"
-step effects[0].effects[1].else[0].then[1] in effects[0] at 284,832 194x62 "done" "tool · cel"
-step effects[0].effects[1].else[0].else[0] in effects[0] at 38,974 194x62 "respond" "prompt"
-step effects[0].effects[1].else[0].else[1] in effects[0] at 284,974 234x62 "check" "tool · validate_yaml"
-frame effects[0].effects[1].else[0].else[2] in effects[0] at 38,1092 854x284 "loop" "up to 3 passes" passes 3
-step effects[0].effects[1].else[0].else[2].body[0] in effects[0].effects[1].else[0].else[2] at 66,1124 150x62 "respond" "prompt"
-step effects[0].effects[1].else[0].else[2].body[1] in effects[0].effects[1].else[0].else[2] at 268,1124 190x62 "check" "tool · validate_yaml"
-question effects[0].effects[1].else[0].else[2].while in effects[0].effects[1].else[0].else[2] at 66,1242 400x66 "state.prime.turn.…value.ok == false" "while"
-step effects[0].effects[1].else[0].else[3] in effects[0] at 38,1432 194x62 "done" "tool · cel"
+frame effects[0].effects[1].then[0].effects[2] in effects[0].effects[1].then[0] at 66,318 658x284 "loop" "up to 3 passes" passes 3
+question effects[0].effects[1].then[0].effects[2].while in effects[0].effects[1].then[0].effects[2] at 94,350 400x66 "turn.decide.check…alue.ok == false" "while"
+step effects[0].effects[1].then[0].effects[2].body[0] in effects[0].effects[1].then[0].effects[2] at 546,352 150x62 "respond" "prompt"
+step effects[0].effects[1].then[0].effects[2].body[1] in effects[0].effects[1].then[0].effects[2] at 94,472 190x62 "check" "tool · validate_yaml"
+step effects[0].effects[1].then[0].effects[3] in effects[0].effects[1].then[0] at 66,658 150x62 "done" "tool · cel"
+question effects[0].effects[1].else[0] in effects[0] at 38,828 444x66 "Should the wizard ask ONE clarifying q…" "decide · if"
+step effects[0].effects[1].else[0].then[0] in effects[0] at 38,950 194x62 "respond" "prompt"
+step effects[0].effects[1].else[0].then[1] in effects[0] at 284,950 194x62 "done" "tool · cel"
+step effects[0].effects[1].else[0].else[0] in effects[0] at 38,1092 194x62 "respond" "prompt"
+step effects[0].effects[1].else[0].else[1] in effects[0] at 284,1092 234x62 "check" "tool · validate_yaml"
+frame effects[0].effects[1].else[0].else[2] in effects[0] at 38,1210 854x284 "loop" "up to 3 passes" passes 3
+question effects[0].effects[1].else[0].else[2].while in effects[0].effects[1].else[0].else[2] at 66,1242 400x66 "turn.decide.check…alue.ok == false" "while"
+step effects[0].effects[1].else[0].else[2].body[0] in effects[0].effects[1].else[0].else[2] at 518,1244 150x62 "respond" "prompt"
+step effects[0].effects[1].else[0].else[2].body[1] in effects[0].effects[1].else[0].else[2] at 66,1364 190x62 "check" "tool · validate_yaml"
+step effects[0].effects[1].else[0].else[3] in effects[0] at 38,1550 194x62 "done" "tool · cel"
 wire effects[0].effects[0] next effects[0].effects[1]: 232,79 281,79
 wire effects[0].effects[1].then[0].effects[0] next effects[0].effects[1].then[0].effects[1]: 216,231 265,231
-wire effects[0].effects[1].then[0].effects[2].body[0] next effects[0].effects[1].then[0].effects[2].body[1]: 244,381 293,381
-wire effects[0].effects[1].then[0].effects[2].body[1] next effects[0].effects[1].then[0].effects[2].while: 391,412 391,465
-wire effects[0].effects[1].then[0].effects[2].while again effects[0].effects[1].then[0].effects[2].body[0]: 294,534 294,576 77,576 77,381 91,381
-wire effects[0].effects[1].then[0].effects[1] next effects[0].effects[1].then[0].effects[2]: 345,262 345,315
-wire effects[0].effects[1].then[0].effects[2] next effects[0].effects[1].then[0].effects[3]: 522,349 571,349
-wire effects[0].effects[1] yes effects[0].effects[1].then[0]: 495.5,112 495.5,165
-wire effects[0].effects[1].else[0].then[0] next effects[0].effects[1].else[0].then[1]: 232,863 281,863
-wire effects[0].effects[1].else[0] yes effects[0].effects[1].else[0].then[0]: 135,776 135,829
-wire effects[0].effects[1].else[0].else[0] next effects[0].effects[1].else[0].else[1]: 232,1005 281,1005
-wire effects[0].effects[1].else[0].else[2].body[0] next effects[0].effects[1].else[0].else[2].body[1]: 216,1155 265,1155
-wire effects[0].effects[1].else[0].else[2].body[1] next effects[0].effects[1].else[0].else[2].while: 363,1186 363,1239
-wire effects[0].effects[1].else[0].else[2].while again effects[0].effects[1].else[0].else[2].body[0]: 266,1308 266,1350 49,1350 49,1155 63,1155
-wire effects[0].effects[1].else[0].else[1] next effects[0].effects[1].else[0].else[2]: 401,1036 401,1089
-wire effects[0].effects[1].else[0].else[2] next effects[0].effects[1].else[0].else[3]: 135,1376 135,1429
-wire effects[0].effects[1].else[0] no effects[0].effects[1].else[0].else[0]: 330,743 498,743 498,948 135,948 135,971
-wire effects[0].effects[1] no effects[0].effects[1].else[0]: 707,79 872,79 872,684 184,684 184,707
-label yes: again of effects[0].effects[1].then[0].effects[2].while again effects[0].effects[1].then[0].effects[2].body[0] at 186,581
-label yes of effects[0].effects[1] at 518,135
-label no of effects[0].effects[1] at 727,70
-label yes of effects[0].effects[1].else[0] at 157,799
-label no of effects[0].effects[1].else[0] at 350,734
-label yes: again of effects[0].effects[1].else[0].else[2].while again effects[0].effects[1].else[0].else[2].body[0] at 158,1355
+wire effects[0].effects[1].then[0].effects[2].while yes effects[0].effects[1].then[0].effects[2].body[0]: 494,383 543,383
+wire effects[0].effects[1].then[0].effects[2].body[0] next effects[0].effects[1].then[0].effects[2].body[1]: 621,414 621,444 189,444 189,469
+wire effects[0].effects[1].then[0].effects[2].body[1] again effects[0].effects[1].then[0].effects[2].while: 189,534 189,576 77,576 77,383 91,383
+wire effects[0].effects[1].then[0].effects[1] next effects[0].effects[1].then[0].effects[2]: 363,262 363,315
+wire effects[0].effects[1].then[0].effects[2] next effects[0].effects[1].then[0].effects[3]: 141,602 141,655
+wire effects[0].effects[1] yes effects[0].effects[1].then[0]: 473,112 473,165
+wire effects[0].effects[1].else[0].then[0] next effects[0].effects[1].else[0].then[1]: 232,981 281,981
+wire effects[0].effects[1].else[0] yes effects[0].effects[1].else[0].then[0]: 135,894 135,947
+wire effects[0].effects[1].else[0].else[0] next effects[0].effects[1].else[0].else[1]: 232,1123 281,1123
+wire effects[0].effects[1].else[0].else[2].while yes effects[0].effects[1].else[0].else[2].body[0]: 466,1275 515,1275
+wire effects[0].effects[1].else[0].else[2].body[0] next effects[0].effects[1].else[0].else[2].body[1]: 593,1306 593,1336 161,1336 161,1361
+wire effects[0].effects[1].else[0].else[2].body[1] again effects[0].effects[1].else[0].else[2].while: 161,1426 161,1468 49,1468 49,1275 63,1275
+wire effects[0].effects[1].else[0].else[1] next effects[0].effects[1].else[0].else[2]: 401,1154 401,1207
+wire effects[0].effects[1].else[0].else[2] next effects[0].effects[1].else[0].else[3]: 135,1494 135,1547
+wire effects[0].effects[1].else[0] no effects[0].effects[1].else[0].else[0]: 482,861 502,861 502,1066 135,1066 135,1089
+wire effects[0].effects[1] no effects[0].effects[1].else[0]: 662,79 872,79 872,802 260,802 260,825
+label yes of effects[0].effects[1].then[0].effects[2].while at 514,374
+label again of effects[0].effects[1].then[0].effects[2].body[1] again effects[0].effects[1].then[0].effects[2].while at 133,581
+label yes of effects[0].effects[1] at 495,135
+label no of effects[0].effects[1] at 682,70
+label yes of effects[0].effects[1].else[0] at 157,917
+label no of effects[0].effects[1].else[0] at 502,852
+label yes of effects[0].effects[1].else[0].else[2].while at 486,1266
+label again of effects[0].effects[1].else[0].else[2].body[1] again effects[0].effects[1].else[0].else[2].while at 105,1473

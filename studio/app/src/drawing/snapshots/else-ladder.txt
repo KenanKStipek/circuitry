@@ -1,32 +1,32 @@
 930x1196
-question effects[0] at 10,14 357x66 "state.input.kind == 'bug'" "if"
+question effects[0] at 10,14 312x66 "input.kind == 'bug'" "if"
 step effects[0].then[0] at 10,136 194x62 "bug" "prompt"
-question effects[0].else[0] at 50,278 396x66 "state.input.kind == 'question'" "if"
+question effects[0].else[0] at 50,278 351x66 "input.kind == 'question'" "if"
 step effects[0].else[0].then[0] at 50,400 194x62 "question" "prompt"
-question effects[0].else[0].else[0] at 90,542 360x66 "state.input.kind == 'idea'" "if"
+question effects[0].else[0].else[0] at 90,542 316x66 "input.kind == 'idea'" "if"
 step effects[0].else[0].else[0].then[0] at 90,664 194x62 "idea" "prompt"
-question effects[0].else[0].else[0].else[0] at 130,806 330x66 "state.input.k…d == 'praise'" "if"
-step effects[0].else[0].else[0].else[0].else[0] at 532,808 150x62 "unknown" "report"
-step effects[0].else[0].else[0].else[0].then[0] at 220,928 150x62 "praise" "prompt"
+question effects[0].else[0].else[0].else[0] at 130,806 287x66 "input.kind == 'praise'" "if"
+step effects[0].else[0].else[0].else[0].else[0] at 489,808 150x62 "unknown" "report"
+step effects[0].else[0].else[0].else[0].then[0] at 198.5,928 150x62 "praise" "prompt"
 step effects[1] at 10,1124 194x62 "done" "report"
 wire effects[0] yes effects[0].then[0]: 107,80 107,133
 wire effects[0].else[0] yes effects[0].else[0].then[0]: 147,344 147,397
 wire effects[0].else[0].else[0] yes effects[0].else[0].else[0].then[0]: 187,608 187,661
-wire effects[0].else[0].else[0].else[0] yes effects[0].else[0].else[0].else[0].then[0]: 295,872 295,925
-wire effects[0].else[0].else[0].else[0] no effects[0].else[0].else[0].else[0].else[0]: 460,839 529,839
-wire effects[0].else[0].else[0] no effects[0].else[0].else[0].else[0]: 450,575 470,575 470,780 295,780 295,803
-wire effects[0].else[0] no effects[0].else[0].else[0]: 446,311 466,311 466,516 270,516 270,539
-wire effects[0] no effects[0].else[0]: 367,47 387,47 387,252 248,252 248,275
+wire effects[0].else[0].else[0].else[0] yes effects[0].else[0].else[0].else[0].then[0]: 273.5,872 273.5,925
+wire effects[0].else[0].else[0].else[0] no effects[0].else[0].else[0].else[0].else[0]: 417,839 486,839
+wire effects[0].else[0].else[0] no effects[0].else[0].else[0].else[0]: 406,575 426,575 426,780 273.5,780 273.5,803
+wire effects[0].else[0] no effects[0].else[0].else[0]: 401,311 421,311 421,516 248,516 248,539
+wire effects[0] no effects[0].else[0]: 322,47 342,47 342,252 225.5,252 225.5,275
 wire effects[0].then[0] next effects[1]: 107,198 107,222 30,222 30,1121
 wire effects[0].else[0].then[0] next effects[1]: 147,462 147,486 70,486 70,1096 30,1096 30,1121
 wire effects[0].else[0].else[0].then[0] next effects[1]: 187,726 187,750 110,750 110,1096 30,1096 30,1121
-wire effects[0].else[0].else[0].else[0].then[0] next effects[1]: 295,990 295,1096 30,1096 30,1121
-wire effects[0].else[0].else[0].else[0].else[0] next effects[1]: 682,839 702,839 702,1096 30,1096 30,1121
+wire effects[0].else[0].else[0].else[0].then[0] next effects[1]: 273.5,990 273.5,1096 30,1096 30,1121
+wire effects[0].else[0].else[0].else[0].else[0] next effects[1]: 639,839 659,839 659,1096 30,1096 30,1121
 label yes of effects[0] at 129,103
-label no of effects[0] at 387,38
+label no of effects[0] at 342,38
 label yes of effects[0].else[0] at 169,367
-label no of effects[0].else[0] at 466,302
+label no of effects[0].else[0] at 421,302
 label yes of effects[0].else[0].else[0] at 209,631
-label no of effects[0].else[0].else[0] at 470,566
-label yes of effects[0].else[0].else[0].else[0] at 317,895
-label no of effects[0].else[0].else[0].else[0] at 480,830
+label no of effects[0].else[0].else[0] at 426,566
+label yes of effects[0].else[0].else[0].else[0] at 296,895
+label no of effects[0].else[0].else[0].else[0] at 437,830

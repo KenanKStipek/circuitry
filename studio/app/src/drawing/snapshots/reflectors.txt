@@ -8,7 +8,7 @@ step effects[2].effects[0] in effects[2] at 38,388 150x62 "files" "tool · fs"
 question effects[2].effects[1] in effects[2] at 240,386 275x66 "What comes next?" "reflector"
 place effects[2].place in effects[2] at 547,388 345x62 "the model writes these steps" ""
 step effects[3] at 10,576 194x62 "answer" "prompt"
-wire effects[0] next effects[1]: 107,76 107,104 229.5,104 229.5,129
+wire effects[0] next effects[1]: 107,76 107,104 246.5,104 246.5,129
 wire effects[2].effects[0] next effects[2].effects[1]: 188,419 237,419
-wire effects[1] next effects[2]: 514,298 514,351
+wire effects[1] next effects[2]: 522.5,298 522.5,351
 wire effects[2] next effects[3]: 107,520 107,573

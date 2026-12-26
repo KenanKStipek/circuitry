@@ -2,10 +2,10 @@
 frame effects[0] at 10,14 910x316 "readings" "side by side"
 step effects[0].effects[0] in effects[0] at 38,85 150x62 "summary" "prompt"
 step effects[0].effects[1] in effects[0] at 210,85 150x62 "analogy" "prompt"
-question effects[0].effects[2] in effects[0] at 382,85 252x66 "state.input.long" "if"
-step effects[0].effects[2].then[0] in effects[0] at 433,207 150x62 "outline" "prompt"
-bar effects[0].start in effects[0] at 38,46 636x5 "" ""
-bar effects[0].end in effects[0] at 38,297 636x5 "" ""
+question effects[0].effects[2] in effects[0] at 382,85 236x66 "input.long" "if"
+step effects[0].effects[2].then[0] in effects[0] at 425,207 150x62 "outline" "prompt"
+bar effects[0].start in effects[0] at 38,46 620x5 "" ""
+bar effects[0].end in effects[0] at 38,297 620x5 "" ""
 frame effects[1] at 10,386 910x686 "judges" "side by side, 4 at a time"
 step effects[1].effects[0] in effects[1] at 77,418 150x62 "first" "prompt"
 step effects[1].effects[1] in effects[1] at 77,502 150x62 "second" "prompt"
@@ -21,14 +21,14 @@ bar effects[1].end in effects[1] at 513,418 5x626 "" ""
 frame effects[2] at 10,1128 910x122 "verdict" "one after the other"
 step effects[2].effects[0] in effects[2] at 38,1160 194x62 "count" "prompt"
 step effects[2].effects[1] in effects[2] at 284,1160 194x62 "say" "prompt"
-wire effects[0].effects[2] yes effects[0].effects[2].then[0]: 508,151 508,204
+wire effects[0].effects[2] yes effects[0].effects[2].then[0]: 500,151 500,204
 wire effects[0].start next effects[0].effects[0]: 113,51 113,82
 wire effects[0].effects[0] next effects[0].end: 113,147 113,297
 wire effects[0].start next effects[0].effects[1]: 285,51 285,82
 wire effects[0].effects[1] next effects[0].end: 285,147 285,297
-wire effects[0].start next effects[0].effects[2]: 508,51 508,82
-wire effects[0].effects[2].then[0] next effects[0].end: 508,269 508,297
-wire effects[0].effects[2] no effects[0].end: 634,118 654,118 654,297
+wire effects[0].start next effects[0].effects[2]: 500,51 500,82
+wire effects[0].effects[2].then[0] next effects[0].end: 500,269 500,297
+wire effects[0].effects[2] no effects[0].end: 618,118 638,118 638,297
 wire effects[1].effects[6].effects[0] next effects[1].effects[6].effects[1]: 255,985 304,985
 wire effects[1].start next effects[1].effects[0]: 43,449 74,449
 wire effects[1].effects[0] next effects[1].end: 227,449 513,449
@@ -44,8 +44,8 @@ wire effects[1].start next effects[1].effects[5]: 43,869 74,869
 wire effects[1].effects[5] next effects[1].end: 227,869 513,869
 wire effects[1].start next effects[1].effects[6]: 43,953 74,953
 wire effects[1].effects[6] next effects[1].end: 485,953 513,953
-wire effects[0] next effects[1]: 596,330 596,383
+wire effects[0] next effects[1]: 604.5,330 604.5,383
 wire effects[2].effects[0] next effects[2].effects[1]: 232,1191 281,1191
-wire effects[1] next effects[2]: 583,1072 583,1125
-label yes of effects[0].effects[2] at 530,174
-label no of effects[0].effects[2] at 654,109
+wire effects[1] next effects[2]: 591.5,1072 591.5,1125
+label yes of effects[0].effects[2] at 522,174
+label no of effects[0].effects[2] at 638,109

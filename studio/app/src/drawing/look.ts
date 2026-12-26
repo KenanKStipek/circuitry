@@ -52,16 +52,24 @@ export function sentenceOf(box: Box, look: StepLook | undefined, passes: Overlay
   return [first!, ...rest.map(capital)].join(". ") + (/[.?!…]$/.test(parts.at(-1)!) ? "" : ".");
 }
 
+/** The sentence for the tooltip: of a question it has all that is asked. */
+export const tooltipOf = (box: Box, ...run: [StepLook | undefined, Overlay["passes"][StepId] | undefined]): string =>
+  sentenceOf(box.asks ? { ...box, full: `${box.asks} · ${box.note}` } : box, ...run);
+
 const isReached = (look: StepLook | undefined) =>
   look !== undefined && look.status !== "waiting" && look.status !== "not-taken" && look.status !== "skipped";
 
 /** Whether the run has gone along this wire. */
 export function wasGone(wire: Wire, { wires }: Layout, box: (id: StepId) => Box | undefined, overlay: Overlay): boolean {
   const reached = (id: StepId) => isReached(overlay.steps[id]);
-  if (wire.kind === "again") return (overlay.passes[box(wire.from)?.within ?? ""]?.now ?? 1) > 1;
-  // `no` may lead past `then` to the next step, which is reached both ways.
-  if (wire.kind === "no" && wires.some((other) => other.from === wire.from && other.kind === "yes" && reached(other.to)))
-    return false;
+  // The way past an empty branch leads to where the other branch does too.
+  const others = wires.filter((other) => other.from === wire.from && other !== wire);
+  const intoBranch = ({ from, to }: Wire) => to.startsWith(`${from}.`);
+  if (!intoBranch(wire) && others.some((other) => intoBranch(other) && reached(other.to))) return false;
+  if (wire.kind === "again") {
+    const passes = overlay.passes[box(wire.from)?.within ?? ""]?.now ?? 1;
+    return passes > 1 && overlay.steps[wire.from]?.status !== "not-taken";
+  }
   if (box(wire.to)?.shape === "bar") return reached(wire.from) && overlay.steps[wire.from]!.status !== "running";
   const from = box(wire.from)?.shape;
   return reached(wire.to) && (from === "bar" || from === "line" || reached(wire.from));

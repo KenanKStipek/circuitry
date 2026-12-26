@@ -134,6 +134,16 @@ test("Control and the wheel zoom around the mouse", async ({ page, browserName }
     .toBeLessThan(12);
 });
 
+test("a frame is folded and unfolded with a click on the mark before its name", async ({ page }) => {
+  await open(page, "issue");
+  const mark = step(page, /^fix/).locator(".drawing-fold");
+  await mark.click();
+  await expect(step(page, /^patch/)).toHaveCount(0);
+  await expect(step(page, /^fix/)).toHaveAttribute("aria-expanded", "false");
+  await mark.click();
+  await expect(step(page, /^patch/)).toBeVisible();
+});
+
 test("a large drawing is moved by dragging it, which selects nothing", async ({ page }) => {
   await open(page, "hundred-steps");
   const box = (await step(page, /^step_0_1/).boundingBox())!;

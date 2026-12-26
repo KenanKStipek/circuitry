@@ -3,17 +3,18 @@ step effects[0] at 10,14 284x62 "a_name_of_eighty_characte…" "prompt"
 question effects[1] at 10,132 444x66 "Would you say that this question goes…" "WideWideWideWideWideWideWideWideWideW…"
 step effects[1].else[0] at 526,134 240x62 "WideWideWideWideWi…" "prompt"
 frame effects[1].then[0] at 10,254 870x166 "WideWideWideWideWideWideWide…" "up to 5 passes" passes 5
-step effects[1].then[0].body[0] in effects[1].then[0] at 38,288 284x62 "MMMMMMMMMMMMMMM…" "tool · a_tool_with_a_long_name…"
-question effects[1].then[0].while in effects[1].then[0] at 374,286 444x66 "state.prime.a_name_…te.iter.count < 100" "while"
+question effects[1].then[0].while in effects[1].then[0] at 38,286 444x66 "a_name_of_eighty_c…& iter.count < 100" "while"
+step effects[1].then[0].body[0] in effects[1].then[0] at 534,288 284x62 "MMMMMMMMMMMMMMM…" "tool · a_tool_with_a_long_name…"
 frame effects[2] at 10,476 910x122 "items" "each an_item_with_a_long_name in prime.a_…"
 step effects[2].body[0] in effects[2] at 38,508 194x62 "x" "prompt"
 wire effects[0] next effects[1]: 152,76 152,129
-wire effects[1].then[0].body[0] next effects[1].then[0].while: 322,319 371,319
-wire effects[1].then[0].while again effects[1].then[0].body[0]: 596,352 596,394 180,394 180,353
-wire effects[1] yes effects[1].then[0]: 232,198 232,226 514,226 514,251
+wire effects[1].then[0].while yes effects[1].then[0].body[0]: 482,319 531,319
+wire effects[1].then[0].body[0] again effects[1].then[0].while: 676,350 676,394 260,394 260,355
+wire effects[1] yes effects[1].then[0]: 232,198 232,226 531,226 531,251
 wire effects[1] no effects[1].else[0]: 454,165 523,165
-wire effects[1].then[0] next effects[2]: 671,420 671,473
-wire effects[1].else[0] next effects[2]: 766,165 900,165 900,448 671,448 671,473
-label yes: again of effects[1].then[0].while again effects[1].then[0].body[0] at 388,399
+wire effects[1].then[0] next effects[2]: 679.5,420 679.5,473
+wire effects[1].else[0] next effects[2]: 766,165 900,165 900,448 679.5,448 679.5,473
+label yes of effects[1].then[0].while at 502,310
+label again of effects[1].then[0].body[0] again effects[1].then[0].while at 468,399
 label yes of effects[1] at 254,221
 label no of effects[1] at 474,156

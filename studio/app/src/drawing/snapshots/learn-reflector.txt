@@ -3,4 +3,4 @@ step effects[0] at 10,14 194x62 "goal" "yield"
 frame effects[1] at 10,132 910x166 "plan" "up to 2 plans, 5 steps each" passes 2
 question effects[1].effects[0] in effects[1] at 38,164 275x66 "What comes next?" "reflector"
 place effects[1].place in effects[1] at 345,166 547x62 "the model writes these steps" ""
-wire effects[0] next effects[1]: 107,76 107,104 301.5,104 301.5,129
+wire effects[0] next effects[1]: 107,76 107,104 318.5,104 318.5,129

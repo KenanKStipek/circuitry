@@ -1,4 +1,4 @@
-import type { Outline, Step } from "../core/core";
+import type { Condition, Outline, Step } from "../core/core";
 import {
   blockRight,
   Canvas,
@@ -21,6 +21,7 @@ import {
   type Wire,
 } from "./blocks";
 import {
+  FOLD_ROOM,
   HEAD_END,
   HEAD_GAP,
   HEAD_START,
@@ -30,13 +31,25 @@ import {
   QUESTION_END,
   QUESTION_START,
   QUESTION_WIDEST,
+  STEP_START,
   textRoom,
   titleStyle,
 } from "./box-words";
-import { arrowHead, round, roundedPath, straightened, type Rect } from "./geometry";
+import { arrowHead, round, roundedPath, straightened, type Point, type Rect } from "./geometry";
 import { cut, type Measure } from "./measure";
 import type { Overlay, StepId, WrittenStep } from "./overlay";
-import { countSteps, foldedNote, frameNote, isContainer, mostPasses, noteOf, questionOf, titleOf } from "./words";
+import {
+  asksFirst,
+  countSteps,
+  foldedNote,
+  frameNote,
+  isContainer,
+  mostPasses,
+  noteOf,
+  questionOf,
+  titleOf,
+  wholeQuestion,
+} from "./words";
 
 export type { Box, Label, Layout, Wire } from "./blocks";
 
@@ -100,20 +113,31 @@ class Drawer {
     const { boxes, wires, labels, ...size } = put(inside, MARGIN, MARGIN_TOP);
     return {
       boxes: boxes.map((box) => this.withFittingText(box)),
-      wires: wires.map((wire) => this.finished(wire, labels)),
+      wires: wires.map((wire) => this.finished(wire, wires, labels)),
       labels,
       size: { width: Math.max(width, size.width) + 2 * MARGIN, height: size.height + MARGIN_TOP + MARGIN },
     };
   }
 
-  private finished(wire: Wire, labels: Label[]): Wire {
+  private finished(wire: Wire, wires: Wire[], labels: Label[]): Wire {
     const points = straightened(wire.points).map(({ x, y }) => ({ x: round(x), y: round(y) }));
-    // The word in a way back stands in its line.
-    const word = wire.kind === "again" ? labels.find((label) => label.of === wire.id) : undefined;
-    const half = word ? word.width / 2 + 12 : 0;
-    const level = points.find((point, index) => index > 0 && word && Math.abs(point.y - (word.y - 5)) < 1);
-    const gap = word && level && { from: word.x - half, to: word.x + half, y: level.y };
-    return { ...wire, points, path: roundedPath(points, gap), head: arrowHead(points) };
+    return { ...wire, points, path: roundedPath(points, this.gapForWord(wire, points, wires, labels)), head: arrowHead(points) };
+  }
+
+  /** The word in a way back stands in its line, and in that of every other way back to the same step. */
+  private gapForWord(wire: Wire, points: Point[], wires: Wire[], labels: Label[]) {
+    if (wire.kind !== "again") return;
+    const ids = wires.filter(({ kind, to }) => kind === "again" && to === wire.to).map(({ id }) => id);
+    const word = labels.find((label) => ids.includes(label.of));
+    if (!word) return;
+    const half = word.width / 2 + 12;
+    const [from, to] = [word.x - half, word.x + half];
+    const level = points.find((end, index) => {
+      const start = points[index - 1];
+      if (!start || start.y !== end.y || Math.abs(end.y - (word.y - 5)) >= 1) return false;
+      return Math.min(start.x, end.x) <= from && Math.max(start.x, end.x) >= to;
+    });
+    return level && { from, to, y: level.y };
   }
 
   /** Cuts what doesn't fit into the box. */
@@ -121,19 +145,20 @@ class Drawer {
     const placed = { ...box, x: round(box.x), y: round(box.y), width: round(box.width), height: round(box.height) };
     if (box.shape !== "step" && box.shape !== "question" && box.shape !== "frame") return placed;
     const room = textRoom(box);
+    const full = () => box.full ?? [box.title, box.note].filter(Boolean).join(" · ");
     if (box.shape === "frame") {
       const forNote = Math.min(this.measure(box.note, "aside"), HEAD_WIDEST) + HEAD_GAP;
       const title = cut(box.title, Math.min(Math.max(room * 0.6, room - forNote), HEAD_WIDEST), "frame", this.measure);
       const left = room - HEAD_GAP - this.measure(title, "frame");
       const note = cut(box.note, Math.min(left, HEAD_WIDEST), "aside", this.measure);
       if (title === box.title && note === box.note) return placed;
-      return { ...placed, title, note, full: [box.title, box.note].filter(Boolean).join(" · ") };
+      return { ...placed, title, note, full: full() };
     }
     const isExpression = box.shape === "question" && !box.title.endsWith("?");
     const title = cut(box.title, room, titleStyle(box), this.measure, isExpression);
     const note = cut(box.note, lineRoom(box), "note", this.measure);
     const wasCut = title !== box.title || note !== box.note;
-    return { ...placed, title, note, ...(wasCut && { full: [box.title, box.note].filter(Boolean).join(" · ") }) };
+    return { ...placed, title, note, ...(wasCut && { full: full() }) };
   }
 
   // ---- Boxes
@@ -195,7 +220,12 @@ class Drawer {
       ...more,
       height: STEP_HEIGHT,
     };
-    const needs = Math.max(33 + this.measure(box.title, titleStyle(box)) + 16, 28 + this.measure(box.note, "note"), LEAST_STEP);
+    const start = STEP_START + (box.folded ? FOLD_ROOM : 0);
+    const needs = Math.max(
+      start + this.measure(box.title, titleStyle(box)) + 16,
+      28 + this.measure(box.note, "note"),
+      LEAST_STEP,
+    );
     return this.box({ ...box, width: Math.max(Math.min(needs, 240, width), 120) });
   }
 
@@ -206,9 +236,18 @@ class Drawer {
     return this.box({ id, shape: "question", kind, title, note, width: needs, height: QUESTION_HEIGHT });
   }
 
+  private asked(id: StepId, kind: string, condition: Condition | null, note: string, width: number): Block {
+    const title = questionOf(condition);
+    const whole = wholeQuestion(condition);
+    const block = this.question(id, kind, title, note, width);
+    if (whole === title) return block;
+    const more = condition?.mode === "cel" ? { full: `${whole} · ${note}` } : { asks: whole };
+    return { ...block, boxes: block.boxes.map((box) => ({ ...box, ...more })) };
+  }
+
   private ifQuestion(step: Step, width: number): Block {
     const note = step.name ? `${step.name.text} · if` : "if";
-    return this.question(step.document_path, "if", questionOf(step.condition), note, width);
+    return this.asked(step.document_path, "if", step.condition, note, width);
   }
 
   // ---- Steps in rows
@@ -419,11 +458,15 @@ class Drawer {
       const asks = step.condition?.field === "while" && !step.each;
       const items: Item[] = own.map((inside) => ({ step: inside }));
       const ask = `${id}.while`;
-      const question = () => this.question(ask, "while", questionOf(step.condition), "while", room);
-      if (asks) items.push({ block: question });
-      const body = inner.put(this.list(items, room, level + 1, { goesOn: false, phases: false, grow: stretch }), 0, 0);
+      const question = () => this.asked(ask, "while", step.condition, "while", room);
+      const first = asks && own.length > 0 && asksFirst(step);
+      const toBody = (block: Block) => ({ ...block, exits: block.exits.map((exit) => ({ ...exit, kind: "yes" as const })) });
+      if (first) items.unshift({ block: () => toBody(question()) });
+      else if (asks) items.push({ block: question });
+      const body = inner.put(this.list(items, room, level + 1, { goesOn: first, phases: false, grow: stretch }), 0, 0);
+      if (first) this.yesToBody(inner, ask);
       if (asks && own.length) {
-        this.wayBack(inner, body, ask, "yes: again");
+        this.wayBack(inner, body, first ? "again" : "yes: again");
         bottom = BACK_BOTTOM;
       }
     } else if (step.kind === "reflector") {
@@ -460,12 +503,22 @@ class Drawer {
     };
   }
 
-  /** The way back to a frame's first step: below the row, or beside the rows if there are several. */
-  private wayBack(inner: Canvas, body: Block, from: StepId, text: string) {
-    const last = inner.boxes.find((box) => box.id === from)!;
+  /** The word at the way from a loop's question to its first step: beside it, or in the next row. */
+  private yesToBody(inner: Canvas, ask: StepId) {
+    const [start, next] = inner.wires.find((wire) => wire.from === ask)!.points;
+    const width = this.measure("yes", "label");
+    const beside = start!.y === next!.y;
+    const at = beside ? { x: start!.x + 20, y: start!.y - 9 } : { x: start!.x + 10 + width / 2, y: start!.y + 23 };
+    inner.labels.push({ text: "yes", kind: "yes", of: ask, width, ...at });
+  }
+
+  /**
+   * The ways back from a frame's last step to its first: below the row, or beside the rows if
+   * there are several. An `if` at the end has a way from each of its branches.
+   */
+  private wayBack(inner: Canvas, body: Block, text: string) {
     const first = inner.boxes.find((box) => box.id === body.entry)!;
     const lane = inner.height + BACK_LANE;
-    const start = { x: last.x + last.width / 2, y: last.y + last.height };
     const end = body.openBelow
       ? [
           { x: first.x + first.width / 2, y: lane },
@@ -476,23 +529,35 @@ class Drawer {
           { x: -FRAME_PAD / 2 - 3, y: body.entryY },
           { x: -TIP, y: body.entryY },
         ];
-    const wire = inner.wire({ from, kind: "again" }, [start, { x: start.x, y: lane }, ...end], first.id);
-    const width = text ? this.measure(text, "label") : 0;
-    if (text) inner.labels.push({ text, kind: "again", of: wire.id, width, x: (start.x + end[0]!.x) / 2, y: lane + 5 });
+    const wires = body.exits.map(({ from, kind, down }) => {
+      const wire = inner.wire({ from, kind: "again" }, [...down, { x: down.at(-1)!.x, y: lane }, ...end], first.id);
+      if (kind !== "next") wire.id = `${from} ${kind} again ${first.id}`;
+      return wire;
+    });
+    if (!text) return;
+    // In the longest piece between two ways that come down.
+    const xs = [end[0]!.x, ...body.exits.map(({ down }) => down.at(-1)!.x)].sort((a, b) => a - b);
+    const pieces = xs.slice(1).map((x, index) => ({ from: xs[index]!, to: x }));
+    const longest = pieces.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a));
+    const width = this.measure(text, "label");
+    inner.labels.push({ text, kind: "again", of: wires[0]!.id, width, x: middle(longest), y: lane + 5 });
   }
 
   /** The steps that plan, `What comes next?`, and what the model writes: a place for it, or the steps. */
   private reflector(inner: Canvas, step: Step, own: Step[], room: number, level: number, stretch: boolean) {
     const id = step.document_path;
     const written = this.overlay?.written[id] ?? [];
-    const planning = own.at(-1)?.document_path ?? `${id}.plan`;
-    const items: Item[] = own.slice(0, -1).map((inside) => ({ step: inside }));
+    // The last prompt is the question. A step of another kind stands before it as what it is.
+    const last = own.at(-1);
+    const asking = last?.kind === "prompt" ? last : undefined;
+    const planning = asking?.document_path ?? `${id}.plan`;
+    const items: Item[] = own.filter((inside) => inside !== asking).map((inside) => ({ step: inside }));
     const next = () => this.question(planning, "reflector", "What comes next?", "reflector", room);
     items.push({ block: next });
     if (written.length) {
       for (const one of written) items.push({ block: () => this.written(one, room) });
       const body = inner.put(this.list(items, room, level + 1, { goesOn: false, phases: false, grow: false }), 0, 0);
-      if ((this.overlay?.passes[id]?.now ?? 1) > 1) this.wayBack(inner, body, written.at(-1)!.id, "");
+      if ((this.overlay?.passes[id]?.now ?? 1) > 1) this.wayBack(inner, body, "");
       const first = inner.boxes.find((box) => box.id === written[0]!.id)!;
       const text = "written by the model while it ran";
       const width = this.measure(text, "aside");
@@ -504,10 +569,10 @@ class Drawer {
     const plan = inner.put(this.list(items, room, level + 1, { goesOn: false, phases: false, grow: false }), 0, 0);
     const text = "the model writes these steps";
     const needs = this.measure(text, "aside") + 40;
-    const last = inner.boxes.find((box) => box.id === planning)!;
-    const x = last.x + last.width + 32;
+    const question = inner.boxes.find((box) => box.id === planning)!;
+    const x = question.x + question.width + 32;
     const fits = x + needs <= room;
-    const place = fits ? { x, y: last.y + 2 } : { x: 0, y: plan.height + 24 };
+    const place = fits ? { x, y: question.y + 2 } : { x: 0, y: plan.height + 24 };
     const width = Math.max(Math.min(stretch ? room - place.x : needs, room), 120);
     inner.box({
       id: `${id}.place`,

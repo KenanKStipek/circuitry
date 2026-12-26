@@ -20,5 +20,5 @@ wire effects[1].effects[1] next effects[1].end: 351,325 351,353
 wire effects[1].start next effects[1].effects[2]: 567,229 567,260
 wire effects[1].effects[2] next effects[1].end: 567,325 567,353
 wire effects[1].finally next effects[1].finally[0]: 135,389 135,434
-wire effects[0] next effects[1]: 562.5,136 562.5,189
+wire effects[0] next effects[1]: 571,136 571,189
 label always, at the end of effects[1].finally at 211,412

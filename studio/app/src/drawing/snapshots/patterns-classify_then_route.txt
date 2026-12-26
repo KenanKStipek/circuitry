@@ -1,22 +1,22 @@
 930x736
 step effects[0] at 10,16 194x62 "triage" "use · classify"
-question effects[1] at 256,14 444x66 "state.prime.triage.v…ue.confidence < 0.5" "answer · if"
+question effects[1] at 256,14 398x66 "triage.value.confidence < 0.5" "answer · if"
 step effects[1].then[0] at 10,136 194x62 "response" "yield"
-question effects[1].else[0] at 10,278 444x66 "state.prime.triage.va…abel == 'definition'" "if"
+question effects[1].else[0] at 10,278 414x66 "triage.value.label == 'definition'" "if"
 step effects[1].else[0].then[0] at 10,400 194x62 "response" "prompt"
-question effects[1].else[0].else[0] at 10,542 330x66 "state.prime.…comparison'" "if"
+question effects[1].else[0].else[0] at 10,542 330x66 "triage.value…'comparison'" "if"
 step effects[1].else[0].else[0].else[0] at 412,544 150x62 "response" "prompt"
 step effects[1].else[0].else[0].then[0] at 100,664 150x62 "response" "prompt"
 wire effects[0] next effects[1]: 204,47 253,47
-wire effects[1] yes effects[1].then[0]: 478,80 478,108 107,108 107,133
+wire effects[1] yes effects[1].then[0]: 455,80 455,108 107,108 107,133
 wire effects[1].else[0] yes effects[1].else[0].then[0]: 107,344 107,397
 wire effects[1].else[0].else[0] yes effects[1].else[0].else[0].then[0]: 175,608 175,661
 wire effects[1].else[0].else[0] no effects[1].else[0].else[0].else[0]: 340,575 409,575
-wire effects[1].else[0] no effects[1].else[0].else[0]: 454,311 474,311 474,516 175,516 175,539
-wire effects[1] no effects[1].else[0]: 700,47 720,47 720,252 232,252 232,275
-label yes of effects[1] at 500,103
-label no of effects[1] at 720,38
+wire effects[1].else[0] no effects[1].else[0].else[0]: 424,311 444,311 444,516 175,516 175,539
+wire effects[1] no effects[1].else[0]: 654,47 674,47 674,252 217,252 217,275
+label yes of effects[1] at 477,103
+label no of effects[1] at 674,38
 label yes of effects[1].else[0] at 129,367
-label no of effects[1].else[0] at 474,302
+label no of effects[1].else[0] at 444,302
 label yes of effects[1].else[0].else[0] at 197,631
 label no of effects[1].else[0].else[0] at 360,566

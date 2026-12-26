@@ -1,8 +1,18 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 import type { Outline } from "../core/core";
-import { ANSWER_ROOM, HEAD_GAP, HEAD_START, lineRoom, MOST_PASS_MARKS, PASS_MARK, QUESTION_START } from "./box-words";
+import {
+  ANSWER_ROOM,
+  FOLD_ROOM,
+  HEAD_GAP,
+  HEAD_START,
+  lineRoom,
+  MOST_PASS_MARKS,
+  PASS_MARK,
+  QUESTION_START,
+  STEP_START,
+} from "./box-words";
 import { layout, type Box, type Label, type Layout, type Wire } from "./layout";
-import { lineOf, lookOf, sentenceOf, SIGNS, wasGone } from "./look";
+import { lineOf, lookOf, sentenceOf, SIGNS, tooltipOf, wasGone } from "./look";
 import { canvasMeasure, cut, drawingFontsLoaded, type Measure } from "./measure";
 import { isStep, moveAlong, stepInto, stepOut } from "./moves";
 import type { Overlay, StepId } from "./overlay";
@@ -36,8 +46,8 @@ const DRAG_STARTS = 4;
 
 /**
  * The drawing of a document, with a run on it or without. A click or the arrow keys select a step,
- * Enter and Escape go into a frame and out of it, and the space bar, or a double click on its name,
- * folds one.
+ * Enter and Escape go into a frame and out of it, and the space bar, the mark before its name, or a
+ * double click on the name, folds one.
  */
 export function Drawing(props: DrawingProps) {
   const [pane, setPane] = createSignal<HTMLElement>();
@@ -143,12 +153,16 @@ export function Drawing(props: DrawingProps) {
     const wasDragged = drag?.moved;
     drag = null;
     if (wasDragged) return;
-    select((event.target as Element).closest<SVGGElement>("[data-step]")?.dataset.step);
+    const target = event.target as Element;
+    const id = target.closest<SVGGElement>("[data-step]")?.dataset.step;
+    select(id);
+    if (id !== undefined && target.closest(".drawing-fold")) fold(id);
   };
   const onDblClick = (event: MouseEvent) => {
     const target = event.target as Element;
     const id = target.closest<SVGGElement>("[data-step]")?.dataset.step;
-    if (id === undefined) return;
+    // Each of the two clicks on the mark has done something already.
+    if (id === undefined || target.closest(".drawing-fold")) return;
     if (target.closest(".drawing-head")) fold(id);
     else goInto(id);
   };
@@ -283,7 +297,7 @@ function BoxShape(props: {
         aria-pressed={props.selected ? "true" : "false"}
         aria-expanded={box().foldable ? (box().folded ? "false" : "true") : undefined}
       >
-        <title>{sentence()}</title>
+        <title>{tooltipOf(box(), look(), passes())}</title>
         <rect
           class="ring"
           x={box().x - 5}
@@ -313,7 +327,8 @@ function StepOrQuestion(props: { box: Box; look: Look; measure: Measure }) {
     return status ? SIGNS[status] : "";
   };
   /** Without a run a step has no sign, and its name begins where the line below it does. */
-  const titleX = () => box().x + (isQuestion() ? QUESTION_START : sign() ? 33 : 14);
+  const start = () => box().x + (box().folded ? FOLD_ROOM : 0);
+  const titleX = () => start() + (isQuestion() ? QUESTION_START : sign() ? STEP_START : 14);
   // What a run says may be of any length. The tooltip has all of it.
   const line = () => cut(lineOf(box(), props.look), lineRoom(box()), "note", props.measure);
   const answer = () => cut(props.look?.answer ?? "", ANSWER_ROOM, "answer", props.measure);
@@ -330,9 +345,10 @@ function StepOrQuestion(props: { box: Box; look: Look; measure: Measure }) {
       />
       <Show when={box().folded}>
         <path class="more" d={`M${box().x + 8} ${box().y + box().height - 4} h${box().width - 16}`} />
+        <FoldMark x={box().x + 14} y={box().y + 21} folded />
       </Show>
       <Show when={sign()}>
-        <text class="sign" x={box().x + (isQuestion() ? 21 : 14)} y={isQuestion() ? middle() + 6 : box().y + 26}>
+        <text class="sign" x={start() + (isQuestion() ? 21 : 14)} y={isQuestion() ? middle() + 6 : box().y + 26}>
           {sign()}
         </text>
       </Show>
@@ -359,11 +375,22 @@ function StepOrQuestion(props: { box: Box; look: Look; measure: Measure }) {
   );
 }
 
+/** ▾ or ▸ around the height `y`, drawn so that it is the same in every typeface. It takes clicks beside it too. */
+function FoldMark(props: { x: number; y: number; folded?: boolean }) {
+  const shape = () => (props.folded ? `M${props.x + 2} ${props.y - 5} v10 l7 -5 z` : `M${props.x} ${props.y - 3} h10 l-5 7 z`);
+  return (
+    <g class="drawing-fold">
+      <rect class="inside" x={props.x - 6} y={props.y - 12} width="22" height="24" />
+      <path d={shape()} />
+    </g>
+  );
+}
+
 function Frame(props: { box: Box; look: Look; passes: Overlay["passes"][StepId] | undefined; measure: Measure }) {
   const box = () => props.box;
   const goesRound = () => box().kind === "loop" || box().kind === "reflector";
   const sign = () => (goesRound() ? "⟳" : props.look ? SIGNS[props.look.status] : "");
-  const titleX = () => box().x + (sign() ? HEAD_START : 22);
+  const titleX = () => box().x + (sign() ? HEAD_START : 22 + FOLD_ROOM);
   const note = () => (props.passes ? passNote(props.passes) : box().note);
   const noteX = () => titleX() + props.measure(box().title, "frame") + HEAD_GAP;
   const headEnd = () => noteX() + (note() ? props.measure(note(), "aside") : -HEAD_GAP) + 9;
@@ -384,8 +411,9 @@ function Frame(props: { box: Box; look: Look; passes: Overlay["passes"][StepId] 
       <path class="body" d={border()} />
       <g class="drawing-head">
         <rect class="inside" x={box().x + 14} y={box().y - 12} width={headEnd() - box().x - 14} height="24" />
+        <FoldMark x={box().x + 22} y={box().y} />
         <Show when={sign()}>
-          <text class="sign" x={box().x + 22} y={box().y + 6}>
+          <text class="sign" x={box().x + 22 + FOLD_ROOM} y={box().y + 6}>
             {sign()}
           </text>
         </Show>

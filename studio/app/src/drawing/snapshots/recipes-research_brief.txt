@@ -9,8 +9,8 @@ step effects[3].body[0] in effects[3] at 38,460 194x62 "answer" "prompt"
 step effects[4] at 10,606 194x62 "brief" "prompt"
 step effects[5] at 256,606 194x62 "review" "use · critique"
 wire effects[1].body[0] next effects[1].body[1]: 232,195 281,195
-wire effects[0] next effects[1]: 107,76 107,104 382.5,104 382.5,129
+wire effects[0] next effects[1]: 107,76 107,104 399.5,104 399.5,129
 wire effects[1] next effects[2]: 107,254 107,307
-wire effects[2] next effects[3]: 107,372 107,400 456.5,400 456.5,425
+wire effects[2] next effects[3]: 107,372 107,400 473.5,400 473.5,425
 wire effects[3] next effects[4]: 107,550 107,603
 wire effects[4] next effects[5]: 204,637 253,637

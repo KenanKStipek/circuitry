@@ -1,258 +1,268 @@
 930x5886
 step effects[0] at 10,14 194x62 "ask_0" "prompt"
 frame effects[1] at 10,132 910x284 "round_0" "up to 3 passes" passes 3
-step effects[1].body[0] in effects[1] at 38,164 150x62 "step_0_0" "prompt"
-step effects[1].body[1] in effects[1] at 240,164 150x62 "step_0_1" "prompt"
-step effects[1].body[2] in effects[1] at 442,164 150x62 "step_0_2" "prompt"
-step effects[1].body[3] in effects[1] at 644,164 150x62 "step_0_3" "prompt"
-step effects[1].body[4] in effects[1] at 38,284 150x62 "step_0_4" "prompt"
-step effects[1].body[5] in effects[1] at 240,284 150x62 "step_0_5" "prompt"
-question effects[1].while in effects[1] at 442,282 277x66 "state.iter.count < 3" "while"
-question effects[2] at 10,472 283x66 "state.input.level > 0" "if"
-step effects[2].then[0] at 76.5,594 150x62 "told_0" "report"
-step effects[3] at 385,474 194x62 "ask_1" "prompt"
+question effects[1].while in effects[1] at 38,164 236x66 "iter.count < 3" "while"
+step effects[1].body[0] in effects[1] at 326,166 150x62 "step_0_0" "prompt"
+step effects[1].body[1] in effects[1] at 528,166 150x62 "step_0_1" "prompt"
+step effects[1].body[2] in effects[1] at 730,166 150x62 "step_0_2" "prompt"
+step effects[1].body[3] in effects[1] at 38,286 150x62 "step_0_3" "prompt"
+step effects[1].body[4] in effects[1] at 240,286 150x62 "step_0_4" "prompt"
+step effects[1].body[5] in effects[1] at 442,286 150x62 "step_0_5" "prompt"
+question effects[2] at 10,472 238x66 "input.level > 0" "if"
+step effects[2].then[0] at 54,594 150x62 "told_0" "report"
+step effects[3] at 340,474 194x62 "ask_1" "prompt"
 frame effects[4] at 10,712 910x284 "round_1" "up to 3 passes" passes 3
-step effects[4].body[0] in effects[4] at 38,744 150x62 "step_1_0" "prompt"
-step effects[4].body[1] in effects[4] at 240,744 150x62 "step_1_1" "prompt"
-step effects[4].body[2] in effects[4] at 442,744 150x62 "step_1_2" "prompt"
-step effects[4].body[3] in effects[4] at 644,744 150x62 "step_1_3" "prompt"
-step effects[4].body[4] in effects[4] at 38,864 150x62 "step_1_4" "prompt"
-step effects[4].body[5] in effects[4] at 240,864 150x62 "step_1_5" "prompt"
-question effects[4].while in effects[4] at 442,862 277x66 "state.iter.count < 3" "while"
-question effects[5] at 10,1052 279x66 "state.input.level > 1" "if"
-step effects[5].then[0] at 74.5,1174 150x62 "told_1" "report"
-step effects[6] at 381,1054 194x62 "ask_2" "prompt"
+question effects[4].while in effects[4] at 38,744 236x66 "iter.count < 3" "while"
+step effects[4].body[0] in effects[4] at 326,746 150x62 "step_1_0" "prompt"
+step effects[4].body[1] in effects[4] at 528,746 150x62 "step_1_1" "prompt"
+step effects[4].body[2] in effects[4] at 730,746 150x62 "step_1_2" "prompt"
+step effects[4].body[3] in effects[4] at 38,866 150x62 "step_1_3" "prompt"
+step effects[4].body[4] in effects[4] at 240,866 150x62 "step_1_4" "prompt"
+step effects[4].body[5] in effects[4] at 442,866 150x62 "step_1_5" "prompt"
+question effects[5] at 10,1052 236x66 "input.level > 1" "if"
+step effects[5].then[0] at 53,1174 150x62 "told_1" "report"
+step effects[6] at 338,1054 194x62 "ask_2" "prompt"
 frame effects[7] at 10,1292 910x284 "round_2" "up to 3 passes" passes 3
-step effects[7].body[0] in effects[7] at 38,1324 150x62 "step_2_0" "prompt"
-step effects[7].body[1] in effects[7] at 240,1324 150x62 "step_2_1" "prompt"
-step effects[7].body[2] in effects[7] at 442,1324 150x62 "step_2_2" "prompt"
-step effects[7].body[3] in effects[7] at 644,1324 150x62 "step_2_3" "prompt"
-step effects[7].body[4] in effects[7] at 38,1444 150x62 "step_2_4" "prompt"
-step effects[7].body[5] in effects[7] at 240,1444 150x62 "step_2_5" "prompt"
-question effects[7].while in effects[7] at 442,1442 277x66 "state.iter.count < 3" "while"
-question effects[8] at 10,1632 283x66 "state.input.level > 2" "if"
-step effects[8].then[0] at 76.5,1754 150x62 "told_2" "report"
-step effects[9] at 385,1634 194x62 "ask_3" "prompt"
+question effects[7].while in effects[7] at 38,1324 236x66 "iter.count < 3" "while"
+step effects[7].body[0] in effects[7] at 326,1326 150x62 "step_2_0" "prompt"
+step effects[7].body[1] in effects[7] at 528,1326 150x62 "step_2_1" "prompt"
+step effects[7].body[2] in effects[7] at 730,1326 150x62 "step_2_2" "prompt"
+step effects[7].body[3] in effects[7] at 38,1446 150x62 "step_2_3" "prompt"
+step effects[7].body[4] in effects[7] at 240,1446 150x62 "step_2_4" "prompt"
+step effects[7].body[5] in effects[7] at 442,1446 150x62 "step_2_5" "prompt"
+question effects[8] at 10,1632 238x66 "input.level > 2" "if"
+step effects[8].then[0] at 54,1754 150x62 "told_2" "report"
+step effects[9] at 340,1634 194x62 "ask_3" "prompt"
 frame effects[10] at 10,1872 910x284 "round_3" "up to 3 passes" passes 3
-step effects[10].body[0] in effects[10] at 38,1904 150x62 "step_3_0" "prompt"
-step effects[10].body[1] in effects[10] at 240,1904 150x62 "step_3_1" "prompt"
-step effects[10].body[2] in effects[10] at 442,1904 150x62 "step_3_2" "prompt"
-step effects[10].body[3] in effects[10] at 644,1904 150x62 "step_3_3" "prompt"
-step effects[10].body[4] in effects[10] at 38,2024 150x62 "step_3_4" "prompt"
-step effects[10].body[5] in effects[10] at 240,2024 150x62 "step_3_5" "prompt"
-question effects[10].while in effects[10] at 442,2022 277x66 "state.iter.count < 3" "while"
-question effects[11] at 10,2212 282x66 "state.input.level > 3" "if"
-step effects[11].then[0] at 76,2334 150x62 "told_3" "report"
-step effects[12] at 384,2214 194x62 "ask_4" "prompt"
+question effects[10].while in effects[10] at 38,1904 236x66 "iter.count < 3" "while"
+step effects[10].body[0] in effects[10] at 326,1906 150x62 "step_3_0" "prompt"
+step effects[10].body[1] in effects[10] at 528,1906 150x62 "step_3_1" "prompt"
+step effects[10].body[2] in effects[10] at 730,1906 150x62 "step_3_2" "prompt"
+step effects[10].body[3] in effects[10] at 38,2026 150x62 "step_3_3" "prompt"
+step effects[10].body[4] in effects[10] at 240,2026 150x62 "step_3_4" "prompt"
+step effects[10].body[5] in effects[10] at 442,2026 150x62 "step_3_5" "prompt"
+question effects[11] at 10,2212 238x66 "input.level > 3" "if"
+step effects[11].then[0] at 54,2334 150x62 "told_3" "report"
+step effects[12] at 340,2214 194x62 "ask_4" "prompt"
 frame effects[13] at 10,2452 910x284 "round_4" "up to 3 passes" passes 3
-step effects[13].body[0] in effects[13] at 38,2484 150x62 "step_4_0" "prompt"
-step effects[13].body[1] in effects[13] at 240,2484 150x62 "step_4_1" "prompt"
-step effects[13].body[2] in effects[13] at 442,2484 150x62 "step_4_2" "prompt"
-step effects[13].body[3] in effects[13] at 644,2484 150x62 "step_4_3" "prompt"
-step effects[13].body[4] in effects[13] at 38,2604 150x62 "step_4_4" "prompt"
-step effects[13].body[5] in effects[13] at 240,2604 150x62 "step_4_5" "prompt"
-question effects[13].while in effects[13] at 442,2602 277x66 "state.iter.count < 3" "while"
-question effects[14] at 10,2792 283x66 "state.input.level > 4" "if"
-step effects[14].then[0] at 76.5,2914 150x62 "told_4" "report"
-step effects[15] at 385,2794 194x62 "ask_5" "prompt"
+question effects[13].while in effects[13] at 38,2484 236x66 "iter.count < 3" "while"
+step effects[13].body[0] in effects[13] at 326,2486 150x62 "step_4_0" "prompt"
+step effects[13].body[1] in effects[13] at 528,2486 150x62 "step_4_1" "prompt"
+step effects[13].body[2] in effects[13] at 730,2486 150x62 "step_4_2" "prompt"
+step effects[13].body[3] in effects[13] at 38,2606 150x62 "step_4_3" "prompt"
+step effects[13].body[4] in effects[13] at 240,2606 150x62 "step_4_4" "prompt"
+step effects[13].body[5] in effects[13] at 442,2606 150x62 "step_4_5" "prompt"
+question effects[14] at 10,2792 238x66 "input.level > 4" "if"
+step effects[14].then[0] at 54,2914 150x62 "told_4" "report"
+step effects[15] at 340,2794 194x62 "ask_5" "prompt"
 frame effects[16] at 10,3032 910x284 "round_5" "up to 3 passes" passes 3
-step effects[16].body[0] in effects[16] at 38,3064 150x62 "step_5_0" "prompt"
-step effects[16].body[1] in effects[16] at 240,3064 150x62 "step_5_1" "prompt"
-step effects[16].body[2] in effects[16] at 442,3064 150x62 "step_5_2" "prompt"
-step effects[16].body[3] in effects[16] at 644,3064 150x62 "step_5_3" "prompt"
-step effects[16].body[4] in effects[16] at 38,3184 150x62 "step_5_4" "prompt"
-step effects[16].body[5] in effects[16] at 240,3184 150x62 "step_5_5" "prompt"
-question effects[16].while in effects[16] at 442,3182 277x66 "state.iter.count < 3" "while"
-question effects[17] at 10,3372 283x66 "state.input.level > 5" "if"
-step effects[17].then[0] at 76.5,3494 150x62 "told_5" "report"
-step effects[18] at 385,3374 194x62 "ask_6" "prompt"
+question effects[16].while in effects[16] at 38,3064 236x66 "iter.count < 3" "while"
+step effects[16].body[0] in effects[16] at 326,3066 150x62 "step_5_0" "prompt"
+step effects[16].body[1] in effects[16] at 528,3066 150x62 "step_5_1" "prompt"
+step effects[16].body[2] in effects[16] at 730,3066 150x62 "step_5_2" "prompt"
+step effects[16].body[3] in effects[16] at 38,3186 150x62 "step_5_3" "prompt"
+step effects[16].body[4] in effects[16] at 240,3186 150x62 "step_5_4" "prompt"
+step effects[16].body[5] in effects[16] at 442,3186 150x62 "step_5_5" "prompt"
+question effects[17] at 10,3372 238x66 "input.level > 5" "if"
+step effects[17].then[0] at 54,3494 150x62 "told_5" "report"
+step effects[18] at 340,3374 194x62 "ask_6" "prompt"
 frame effects[19] at 10,3612 910x284 "round_6" "up to 3 passes" passes 3
-step effects[19].body[0] in effects[19] at 38,3644 150x62 "step_6_0" "prompt"
-step effects[19].body[1] in effects[19] at 240,3644 150x62 "step_6_1" "prompt"
-step effects[19].body[2] in effects[19] at 442,3644 150x62 "step_6_2" "prompt"
-step effects[19].body[3] in effects[19] at 644,3644 150x62 "step_6_3" "prompt"
-step effects[19].body[4] in effects[19] at 38,3764 150x62 "step_6_4" "prompt"
-step effects[19].body[5] in effects[19] at 240,3764 150x62 "step_6_5" "prompt"
-question effects[19].while in effects[19] at 442,3762 277x66 "state.iter.count < 3" "while"
-question effects[20] at 10,3952 282x66 "state.input.level > 6" "if"
-step effects[20].then[0] at 76,4074 150x62 "told_6" "report"
-step effects[21] at 384,3954 194x62 "ask_7" "prompt"
+question effects[19].while in effects[19] at 38,3644 236x66 "iter.count < 3" "while"
+step effects[19].body[0] in effects[19] at 326,3646 150x62 "step_6_0" "prompt"
+step effects[19].body[1] in effects[19] at 528,3646 150x62 "step_6_1" "prompt"
+step effects[19].body[2] in effects[19] at 730,3646 150x62 "step_6_2" "prompt"
+step effects[19].body[3] in effects[19] at 38,3766 150x62 "step_6_3" "prompt"
+step effects[19].body[4] in effects[19] at 240,3766 150x62 "step_6_4" "prompt"
+step effects[19].body[5] in effects[19] at 442,3766 150x62 "step_6_5" "prompt"
+question effects[20] at 10,3952 237x66 "input.level > 6" "if"
+step effects[20].then[0] at 53.5,4074 150x62 "told_6" "report"
+step effects[21] at 339,3954 194x62 "ask_7" "prompt"
 frame effects[22] at 10,4192 910x284 "round_7" "up to 3 passes" passes 3
-step effects[22].body[0] in effects[22] at 38,4224 150x62 "step_7_0" "prompt"
-step effects[22].body[1] in effects[22] at 240,4224 150x62 "step_7_1" "prompt"
-step effects[22].body[2] in effects[22] at 442,4224 150x62 "step_7_2" "prompt"
-step effects[22].body[3] in effects[22] at 644,4224 150x62 "step_7_3" "prompt"
-step effects[22].body[4] in effects[22] at 38,4344 150x62 "step_7_4" "prompt"
-step effects[22].body[5] in effects[22] at 240,4344 150x62 "step_7_5" "prompt"
-question effects[22].while in effects[22] at 442,4342 277x66 "state.iter.count < 3" "while"
-question effects[23] at 10,4532 281x66 "state.input.level > 7" "if"
-step effects[23].then[0] at 75.5,4654 150x62 "told_7" "report"
-step effects[24] at 383,4534 194x62 "ask_8" "prompt"
+question effects[22].while in effects[22] at 38,4224 236x66 "iter.count < 3" "while"
+step effects[22].body[0] in effects[22] at 326,4226 150x62 "step_7_0" "prompt"
+step effects[22].body[1] in effects[22] at 528,4226 150x62 "step_7_1" "prompt"
+step effects[22].body[2] in effects[22] at 730,4226 150x62 "step_7_2" "prompt"
+step effects[22].body[3] in effects[22] at 38,4346 150x62 "step_7_3" "prompt"
+step effects[22].body[4] in effects[22] at 240,4346 150x62 "step_7_4" "prompt"
+step effects[22].body[5] in effects[22] at 442,4346 150x62 "step_7_5" "prompt"
+question effects[23] at 10,4532 236x66 "input.level > 7" "if"
+step effects[23].then[0] at 53,4654 150x62 "told_7" "report"
+step effects[24] at 338,4534 194x62 "ask_8" "prompt"
 frame effects[25] at 10,4772 910x284 "round_8" "up to 3 passes" passes 3
-step effects[25].body[0] in effects[25] at 38,4804 150x62 "step_8_0" "prompt"
-step effects[25].body[1] in effects[25] at 240,4804 150x62 "step_8_1" "prompt"
-step effects[25].body[2] in effects[25] at 442,4804 150x62 "step_8_2" "prompt"
-step effects[25].body[3] in effects[25] at 644,4804 150x62 "step_8_3" "prompt"
-step effects[25].body[4] in effects[25] at 38,4924 150x62 "step_8_4" "prompt"
-step effects[25].body[5] in effects[25] at 240,4924 150x62 "step_8_5" "prompt"
-question effects[25].while in effects[25] at 442,4922 277x66 "state.iter.count < 3" "while"
-question effects[26] at 10,5112 283x66 "state.input.level > 8" "if"
-step effects[26].then[0] at 76.5,5234 150x62 "told_8" "report"
-step effects[27] at 385,5114 194x62 "ask_9" "prompt"
+question effects[25].while in effects[25] at 38,4804 236x66 "iter.count < 3" "while"
+step effects[25].body[0] in effects[25] at 326,4806 150x62 "step_8_0" "prompt"
+step effects[25].body[1] in effects[25] at 528,4806 150x62 "step_8_1" "prompt"
+step effects[25].body[2] in effects[25] at 730,4806 150x62 "step_8_2" "prompt"
+step effects[25].body[3] in effects[25] at 38,4926 150x62 "step_8_3" "prompt"
+step effects[25].body[4] in effects[25] at 240,4926 150x62 "step_8_4" "prompt"
+step effects[25].body[5] in effects[25] at 442,4926 150x62 "step_8_5" "prompt"
+question effects[26] at 10,5112 238x66 "input.level > 8" "if"
+step effects[26].then[0] at 54,5234 150x62 "told_8" "report"
+step effects[27] at 340,5114 194x62 "ask_9" "prompt"
 frame effects[28] at 10,5352 910x284 "round_9" "up to 3 passes" passes 3
-step effects[28].body[0] in effects[28] at 38,5384 150x62 "step_9_0" "prompt"
-step effects[28].body[1] in effects[28] at 240,5384 150x62 "step_9_1" "prompt"
-step effects[28].body[2] in effects[28] at 442,5384 150x62 "step_9_2" "prompt"
-step effects[28].body[3] in effects[28] at 644,5384 150x62 "step_9_3" "prompt"
-step effects[28].body[4] in effects[28] at 38,5504 150x62 "step_9_4" "prompt"
-step effects[28].body[5] in effects[28] at 240,5504 150x62 "step_9_5" "prompt"
-question effects[28].while in effects[28] at 442,5502 277x66 "state.iter.count < 3" "while"
-question effects[29] at 10,5692 282x66 "state.input.level > 9" "if"
-step effects[29].then[0] at 76,5814 150x62 "told_9" "report"
-wire effects[1].body[0] next effects[1].body[1]: 188,195 237,195
-wire effects[1].body[1] next effects[1].body[2]: 390,195 439,195
-wire effects[1].body[2] next effects[1].body[3]: 592,195 641,195
-wire effects[1].body[3] next effects[1].body[4]: 719,226 719,254 113,254 113,281
-wire effects[1].body[4] next effects[1].body[5]: 188,315 237,315
-wire effects[1].body[5] next effects[1].while: 390,315 439,315
-wire effects[1].while again effects[1].body[0]: 580.5,348 580.5,390 21,390 21,195 35,195
-wire effects[0] next effects[1]: 107,76 107,104 262.5,104 262.5,129
-wire effects[2] yes effects[2].then[0]: 151.5,538 151.5,591
-wire effects[1] next effects[2]: 151.5,416 151.5,469
-wire effects[2].then[0] next effects[3]: 226.5,625 313,625 313,505 382,505
-wire effects[2] no effects[3]: 293,505 382,505
-wire effects[4].body[0] next effects[4].body[1]: 188,775 237,775
-wire effects[4].body[1] next effects[4].body[2]: 390,775 439,775
-wire effects[4].body[2] next effects[4].body[3]: 592,775 641,775
-wire effects[4].body[3] next effects[4].body[4]: 719,806 719,834 113,834 113,861
-wire effects[4].body[4] next effects[4].body[5]: 188,895 237,895
-wire effects[4].body[5] next effects[4].while: 390,895 439,895
-wire effects[4].while again effects[4].body[0]: 580.5,928 580.5,970 21,970 21,775 35,775
-wire effects[3] next effects[4]: 482,536 482,709
-wire effects[5] yes effects[5].then[0]: 149.5,1118 149.5,1171
-wire effects[4] next effects[5]: 149.5,996 149.5,1049
-wire effects[5].then[0] next effects[6]: 224.5,1205 309,1205 309,1085 378,1085
-wire effects[5] no effects[6]: 289,1085 378,1085
-wire effects[7].body[0] next effects[7].body[1]: 188,1355 237,1355
-wire effects[7].body[1] next effects[7].body[2]: 390,1355 439,1355
-wire effects[7].body[2] next effects[7].body[3]: 592,1355 641,1355
-wire effects[7].body[3] next effects[7].body[4]: 719,1386 719,1414 113,1414 113,1441
-wire effects[7].body[4] next effects[7].body[5]: 188,1475 237,1475
-wire effects[7].body[5] next effects[7].while: 390,1475 439,1475
-wire effects[7].while again effects[7].body[0]: 580.5,1508 580.5,1550 21,1550 21,1355 35,1355
-wire effects[6] next effects[7]: 478,1116 478,1289
-wire effects[8] yes effects[8].then[0]: 151.5,1698 151.5,1751
-wire effects[7] next effects[8]: 151.5,1576 151.5,1629
-wire effects[8].then[0] next effects[9]: 226.5,1785 313,1785 313,1665 382,1665
-wire effects[8] no effects[9]: 293,1665 382,1665
-wire effects[10].body[0] next effects[10].body[1]: 188,1935 237,1935
-wire effects[10].body[1] next effects[10].body[2]: 390,1935 439,1935
-wire effects[10].body[2] next effects[10].body[3]: 592,1935 641,1935
-wire effects[10].body[3] next effects[10].body[4]: 719,1966 719,1994 113,1994 113,2021
-wire effects[10].body[4] next effects[10].body[5]: 188,2055 237,2055
-wire effects[10].body[5] next effects[10].while: 390,2055 439,2055
-wire effects[10].while again effects[10].body[0]: 580.5,2088 580.5,2130 21,2130 21,1935 35,1935
-wire effects[9] next effects[10]: 482,1696 482,1869
-wire effects[11] yes effects[11].then[0]: 151,2278 151,2331
-wire effects[10] next effects[11]: 151,2156 151,2209
-wire effects[11].then[0] next effects[12]: 226,2365 312,2365 312,2245 381,2245
-wire effects[11] no effects[12]: 292,2245 381,2245
-wire effects[13].body[0] next effects[13].body[1]: 188,2515 237,2515
-wire effects[13].body[1] next effects[13].body[2]: 390,2515 439,2515
-wire effects[13].body[2] next effects[13].body[3]: 592,2515 641,2515
-wire effects[13].body[3] next effects[13].body[4]: 719,2546 719,2574 113,2574 113,2601
-wire effects[13].body[4] next effects[13].body[5]: 188,2635 237,2635
-wire effects[13].body[5] next effects[13].while: 390,2635 439,2635
-wire effects[13].while again effects[13].body[0]: 580.5,2668 580.5,2710 21,2710 21,2515 35,2515
-wire effects[12] next effects[13]: 481,2276 481,2449
-wire effects[14] yes effects[14].then[0]: 151.5,2858 151.5,2911
-wire effects[13] next effects[14]: 151.5,2736 151.5,2789
-wire effects[14].then[0] next effects[15]: 226.5,2945 313,2945 313,2825 382,2825
-wire effects[14] no effects[15]: 293,2825 382,2825
-wire effects[16].body[0] next effects[16].body[1]: 188,3095 237,3095
-wire effects[16].body[1] next effects[16].body[2]: 390,3095 439,3095
-wire effects[16].body[2] next effects[16].body[3]: 592,3095 641,3095
-wire effects[16].body[3] next effects[16].body[4]: 719,3126 719,3154 113,3154 113,3181
-wire effects[16].body[4] next effects[16].body[5]: 188,3215 237,3215
-wire effects[16].body[5] next effects[16].while: 390,3215 439,3215
-wire effects[16].while again effects[16].body[0]: 580.5,3248 580.5,3290 21,3290 21,3095 35,3095
-wire effects[15] next effects[16]: 482,2856 482,3029
-wire effects[17] yes effects[17].then[0]: 151.5,3438 151.5,3491
-wire effects[16] next effects[17]: 151.5,3316 151.5,3369
-wire effects[17].then[0] next effects[18]: 226.5,3525 313,3525 313,3405 382,3405
-wire effects[17] no effects[18]: 293,3405 382,3405
-wire effects[19].body[0] next effects[19].body[1]: 188,3675 237,3675
-wire effects[19].body[1] next effects[19].body[2]: 390,3675 439,3675
-wire effects[19].body[2] next effects[19].body[3]: 592,3675 641,3675
-wire effects[19].body[3] next effects[19].body[4]: 719,3706 719,3734 113,3734 113,3761
-wire effects[19].body[4] next effects[19].body[5]: 188,3795 237,3795
-wire effects[19].body[5] next effects[19].while: 390,3795 439,3795
-wire effects[19].while again effects[19].body[0]: 580.5,3828 580.5,3870 21,3870 21,3675 35,3675
-wire effects[18] next effects[19]: 482,3436 482,3609
-wire effects[20] yes effects[20].then[0]: 151,4018 151,4071
-wire effects[19] next effects[20]: 151,3896 151,3949
-wire effects[20].then[0] next effects[21]: 226,4105 312,4105 312,3985 381,3985
-wire effects[20] no effects[21]: 292,3985 381,3985
-wire effects[22].body[0] next effects[22].body[1]: 188,4255 237,4255
-wire effects[22].body[1] next effects[22].body[2]: 390,4255 439,4255
-wire effects[22].body[2] next effects[22].body[3]: 592,4255 641,4255
-wire effects[22].body[3] next effects[22].body[4]: 719,4286 719,4314 113,4314 113,4341
-wire effects[22].body[4] next effects[22].body[5]: 188,4375 237,4375
-wire effects[22].body[5] next effects[22].while: 390,4375 439,4375
-wire effects[22].while again effects[22].body[0]: 580.5,4408 580.5,4450 21,4450 21,4255 35,4255
-wire effects[21] next effects[22]: 481,4016 481,4189
-wire effects[23] yes effects[23].then[0]: 150.5,4598 150.5,4651
-wire effects[22] next effects[23]: 150.5,4476 150.5,4529
-wire effects[23].then[0] next effects[24]: 225.5,4685 311,4685 311,4565 380,4565
-wire effects[23] no effects[24]: 291,4565 380,4565
-wire effects[25].body[0] next effects[25].body[1]: 188,4835 237,4835
-wire effects[25].body[1] next effects[25].body[2]: 390,4835 439,4835
-wire effects[25].body[2] next effects[25].body[3]: 592,4835 641,4835
-wire effects[25].body[3] next effects[25].body[4]: 719,4866 719,4894 113,4894 113,4921
-wire effects[25].body[4] next effects[25].body[5]: 188,4955 237,4955
-wire effects[25].body[5] next effects[25].while: 390,4955 439,4955
-wire effects[25].while again effects[25].body[0]: 580.5,4988 580.5,5030 21,5030 21,4835 35,4835
-wire effects[24] next effects[25]: 480,4596 480,4769
-wire effects[26] yes effects[26].then[0]: 151.5,5178 151.5,5231
-wire effects[25] next effects[26]: 151.5,5056 151.5,5109
-wire effects[26].then[0] next effects[27]: 226.5,5265 313,5265 313,5145 382,5145
-wire effects[26] no effects[27]: 293,5145 382,5145
-wire effects[28].body[0] next effects[28].body[1]: 188,5415 237,5415
-wire effects[28].body[1] next effects[28].body[2]: 390,5415 439,5415
-wire effects[28].body[2] next effects[28].body[3]: 592,5415 641,5415
-wire effects[28].body[3] next effects[28].body[4]: 719,5446 719,5474 113,5474 113,5501
-wire effects[28].body[4] next effects[28].body[5]: 188,5535 237,5535
-wire effects[28].body[5] next effects[28].while: 390,5535 439,5535
-wire effects[28].while again effects[28].body[0]: 580.5,5568 580.5,5610 21,5610 21,5415 35,5415
-wire effects[27] next effects[28]: 482,5176 482,5349
-wire effects[29] yes effects[29].then[0]: 151,5758 151,5811
-wire effects[28] next effects[29]: 151,5636 151,5689
-label yes: again of effects[1].while again effects[1].body[0] at 301,395
-label yes of effects[2] at 174,561
-label no of effects[2] at 313,496
-label yes: again of effects[4].while again effects[4].body[0] at 301,975
-label yes of effects[5] at 172,1141
-label no of effects[5] at 309,1076
-label yes: again of effects[7].while again effects[7].body[0] at 301,1555
-label yes of effects[8] at 174,1721
-label no of effects[8] at 313,1656
-label yes: again of effects[10].while again effects[10].body[0] at 301,2135
-label yes of effects[11] at 173,2301
-label no of effects[11] at 312,2236
-label yes: again of effects[13].while again effects[13].body[0] at 301,2715
-label yes of effects[14] at 174,2881
-label no of effects[14] at 313,2816
-label yes: again of effects[16].while again effects[16].body[0] at 301,3295
-label yes of effects[17] at 174,3461
-label no of effects[17] at 313,3396
-label yes: again of effects[19].while again effects[19].body[0] at 301,3875
-label yes of effects[20] at 173,4041
-label no of effects[20] at 312,3976
-label yes: again of effects[22].while again effects[22].body[0] at 301,4455
-label yes of effects[23] at 173,4621
-label no of effects[23] at 311,4556
-label yes: again of effects[25].while again effects[25].body[0] at 301,5035
-label yes of effects[26] at 174,5201
-label no of effects[26] at 313,5136
-label yes: again of effects[28].while again effects[28].body[0] at 301,5615
-label yes of effects[29] at 173,5781
+question effects[28].while in effects[28] at 38,5384 236x66 "iter.count < 3" "while"
+step effects[28].body[0] in effects[28] at 326,5386 150x62 "step_9_0" "prompt"
+step effects[28].body[1] in effects[28] at 528,5386 150x62 "step_9_1" "prompt"
+step effects[28].body[2] in effects[28] at 730,5386 150x62 "step_9_2" "prompt"
+step effects[28].body[3] in effects[28] at 38,5506 150x62 "step_9_3" "prompt"
+step effects[28].body[4] in effects[28] at 240,5506 150x62 "step_9_4" "prompt"
+step effects[28].body[5] in effects[28] at 442,5506 150x62 "step_9_5" "prompt"
+question effects[29] at 10,5692 237x66 "input.level > 9" "if"
+step effects[29].then[0] at 53.5,5814 150x62 "told_9" "report"
+wire effects[1].while yes effects[1].body[0]: 274,197 323,197
+wire effects[1].body[0] next effects[1].body[1]: 476,197 525,197
+wire effects[1].body[1] next effects[1].body[2]: 678,197 727,197
+wire effects[1].body[2] next effects[1].body[3]: 805,228 805,258 113,258 113,283
+wire effects[1].body[3] next effects[1].body[4]: 188,317 237,317
+wire effects[1].body[4] next effects[1].body[5]: 390,317 439,317
+wire effects[1].body[5] again effects[1].while: 517,348 517,390 21,390 21,197 35,197
+wire effects[0] next effects[1]: 107,76 107,104 279.5,104 279.5,129
+wire effects[2] yes effects[2].then[0]: 129,538 129,591
+wire effects[1] next effects[2]: 129,416 129,469
+wire effects[2].then[0] next effects[3]: 204,625 268,625 268,505 337,505
+wire effects[2] no effects[3]: 248,505 337,505
+wire effects[4].while yes effects[4].body[0]: 274,777 323,777
+wire effects[4].body[0] next effects[4].body[1]: 476,777 525,777
+wire effects[4].body[1] next effects[4].body[2]: 678,777 727,777
+wire effects[4].body[2] next effects[4].body[3]: 805,808 805,838 113,838 113,863
+wire effects[4].body[3] next effects[4].body[4]: 188,897 237,897
+wire effects[4].body[4] next effects[4].body[5]: 390,897 439,897
+wire effects[4].body[5] again effects[4].while: 517,928 517,970 21,970 21,777 35,777
+wire effects[3] next effects[4]: 437,536 437,709
+wire effects[5] yes effects[5].then[0]: 128,1118 128,1171
+wire effects[4] next effects[5]: 128,996 128,1049
+wire effects[5].then[0] next effects[6]: 203,1205 266,1205 266,1085 335,1085
+wire effects[5] no effects[6]: 246,1085 335,1085
+wire effects[7].while yes effects[7].body[0]: 274,1357 323,1357
+wire effects[7].body[0] next effects[7].body[1]: 476,1357 525,1357
+wire effects[7].body[1] next effects[7].body[2]: 678,1357 727,1357
+wire effects[7].body[2] next effects[7].body[3]: 805,1388 805,1418 113,1418 113,1443
+wire effects[7].body[3] next effects[7].body[4]: 188,1477 237,1477
+wire effects[7].body[4] next effects[7].body[5]: 390,1477 439,1477
+wire effects[7].body[5] again effects[7].while: 517,1508 517,1550 21,1550 21,1357 35,1357
+wire effects[6] next effects[7]: 435,1116 435,1289
+wire effects[8] yes effects[8].then[0]: 129,1698 129,1751
+wire effects[7] next effects[8]: 129,1576 129,1629
+wire effects[8].then[0] next effects[9]: 204,1785 268,1785 268,1665 337,1665
+wire effects[8] no effects[9]: 248,1665 337,1665
+wire effects[10].while yes effects[10].body[0]: 274,1937 323,1937
+wire effects[10].body[0] next effects[10].body[1]: 476,1937 525,1937
+wire effects[10].body[1] next effects[10].body[2]: 678,1937 727,1937
+wire effects[10].body[2] next effects[10].body[3]: 805,1968 805,1998 113,1998 113,2023
+wire effects[10].body[3] next effects[10].body[4]: 188,2057 237,2057
+wire effects[10].body[4] next effects[10].body[5]: 390,2057 439,2057
+wire effects[10].body[5] again effects[10].while: 517,2088 517,2130 21,2130 21,1937 35,1937
+wire effects[9] next effects[10]: 437,1696 437,1869
+wire effects[11] yes effects[11].then[0]: 129,2278 129,2331
+wire effects[10] next effects[11]: 129,2156 129,2209
+wire effects[11].then[0] next effects[12]: 204,2365 268,2365 268,2245 337,2245
+wire effects[11] no effects[12]: 248,2245 337,2245
+wire effects[13].while yes effects[13].body[0]: 274,2517 323,2517
+wire effects[13].body[0] next effects[13].body[1]: 476,2517 525,2517
+wire effects[13].body[1] next effects[13].body[2]: 678,2517 727,2517
+wire effects[13].body[2] next effects[13].body[3]: 805,2548 805,2578 113,2578 113,2603
+wire effects[13].body[3] next effects[13].body[4]: 188,2637 237,2637
+wire effects[13].body[4] next effects[13].body[5]: 390,2637 439,2637
+wire effects[13].body[5] again effects[13].while: 517,2668 517,2710 21,2710 21,2517 35,2517
+wire effects[12] next effects[13]: 437,2276 437,2449
+wire effects[14] yes effects[14].then[0]: 129,2858 129,2911
+wire effects[13] next effects[14]: 129,2736 129,2789
+wire effects[14].then[0] next effects[15]: 204,2945 268,2945 268,2825 337,2825
+wire effects[14] no effects[15]: 248,2825 337,2825
+wire effects[16].while yes effects[16].body[0]: 274,3097 323,3097
+wire effects[16].body[0] next effects[16].body[1]: 476,3097 525,3097
+wire effects[16].body[1] next effects[16].body[2]: 678,3097 727,3097
+wire effects[16].body[2] next effects[16].body[3]: 805,3128 805,3158 113,3158 113,3183
+wire effects[16].body[3] next effects[16].body[4]: 188,3217 237,3217
+wire effects[16].body[4] next effects[16].body[5]: 390,3217 439,3217
+wire effects[16].body[5] again effects[16].while: 517,3248 517,3290 21,3290 21,3097 35,3097
+wire effects[15] next effects[16]: 437,2856 437,3029
+wire effects[17] yes effects[17].then[0]: 129,3438 129,3491
+wire effects[16] next effects[17]: 129,3316 129,3369
+wire effects[17].then[0] next effects[18]: 204,3525 268,3525 268,3405 337,3405
+wire effects[17] no effects[18]: 248,3405 337,3405
+wire effects[19].while yes effects[19].body[0]: 274,3677 323,3677
+wire effects[19].body[0] next effects[19].body[1]: 476,3677 525,3677
+wire effects[19].body[1] next effects[19].body[2]: 678,3677 727,3677
+wire effects[19].body[2] next effects[19].body[3]: 805,3708 805,3738 113,3738 113,3763
+wire effects[19].body[3] next effects[19].body[4]: 188,3797 237,3797
+wire effects[19].body[4] next effects[19].body[5]: 390,3797 439,3797
+wire effects[19].body[5] again effects[19].while: 517,3828 517,3870 21,3870 21,3677 35,3677
+wire effects[18] next effects[19]: 437,3436 437,3609
+wire effects[20] yes effects[20].then[0]: 128.5,4018 128.5,4071
+wire effects[19] next effects[20]: 128.5,3896 128.5,3949
+wire effects[20].then[0] next effects[21]: 203.5,4105 267,4105 267,3985 336,3985
+wire effects[20] no effects[21]: 247,3985 336,3985
+wire effects[22].while yes effects[22].body[0]: 274,4257 323,4257
+wire effects[22].body[0] next effects[22].body[1]: 476,4257 525,4257
+wire effects[22].body[1] next effects[22].body[2]: 678,4257 727,4257
+wire effects[22].body[2] next effects[22].body[3]: 805,4288 805,4318 113,4318 113,4343
+wire effects[22].body[3] next effects[22].body[4]: 188,4377 237,4377
+wire effects[22].body[4] next effects[22].body[5]: 390,4377 439,4377
+wire effects[22].body[5] again effects[22].while: 517,4408 517,4450 21,4450 21,4257 35,4257
+wire effects[21] next effects[22]: 436,4016 436,4189
+wire effects[23] yes effects[23].then[0]: 128,4598 128,4651
+wire effects[22] next effects[23]: 128,4476 128,4529
+wire effects[23].then[0] next effects[24]: 203,4685 266,4685 266,4565 335,4565
+wire effects[23] no effects[24]: 246,4565 335,4565
+wire effects[25].while yes effects[25].body[0]: 274,4837 323,4837
+wire effects[25].body[0] next effects[25].body[1]: 476,4837 525,4837
+wire effects[25].body[1] next effects[25].body[2]: 678,4837 727,4837
+wire effects[25].body[2] next effects[25].body[3]: 805,4868 805,4898 113,4898 113,4923
+wire effects[25].body[3] next effects[25].body[4]: 188,4957 237,4957
+wire effects[25].body[4] next effects[25].body[5]: 390,4957 439,4957
+wire effects[25].body[5] again effects[25].while: 517,4988 517,5030 21,5030 21,4837 35,4837
+wire effects[24] next effects[25]: 435,4596 435,4769
+wire effects[26] yes effects[26].then[0]: 129,5178 129,5231
+wire effects[25] next effects[26]: 129,5056 129,5109
+wire effects[26].then[0] next effects[27]: 204,5265 268,5265 268,5145 337,5145
+wire effects[26] no effects[27]: 248,5145 337,5145
+wire effects[28].while yes effects[28].body[0]: 274,5417 323,5417
+wire effects[28].body[0] next effects[28].body[1]: 476,5417 525,5417
+wire effects[28].body[1] next effects[28].body[2]: 678,5417 727,5417
+wire effects[28].body[2] next effects[28].body[3]: 805,5448 805,5478 113,5478 113,5503
+wire effects[28].body[3] next effects[28].body[4]: 188,5537 237,5537
+wire effects[28].body[4] next effects[28].body[5]: 390,5537 439,5537
+wire effects[28].body[5] again effects[28].while: 517,5568 517,5610 21,5610 21,5417 35,5417
+wire effects[27] next effects[28]: 437,5176 437,5349
+wire effects[29] yes effects[29].then[0]: 128.5,5758 128.5,5811
+wire effects[28] next effects[29]: 128.5,5636 128.5,5689
+label yes of effects[1].while at 294,188
+label again of effects[1].body[5] again effects[1].while at 269,395
+label yes of effects[2] at 151,561
+label no of effects[2] at 268,496
+label yes of effects[4].while at 294,768
+label again of effects[4].body[5] again effects[4].while at 269,975
+label yes of effects[5] at 150,1141
+label no of effects[5] at 266,1076
+label yes of effects[7].while at 294,1348
+label again of effects[7].body[5] again effects[7].while at 269,1555
+label yes of effects[8] at 151,1721
+label no of effects[8] at 268,1656
+label yes of effects[10].while at 294,1928
+label again of effects[10].body[5] again effects[10].while at 269,2135
+label yes of effects[11] at 151,2301
+label no of effects[11] at 268,2236
+label yes of effects[13].while at 294,2508
+label again of effects[13].body[5] again effects[13].while at 269,2715
+label yes of effects[14] at 151,2881
+label no of effects[14] at 268,2816
+label yes of effects[16].while at 294,3088
+label again of effects[16].body[5] again effects[16].while at 269,3295
+label yes of effects[17] at 151,3461
+label no of effects[17] at 268,3396
+label yes of effects[19].while at 294,3668
+label again of effects[19].body[5] again effects[19].while at 269,3875
+label yes of effects[20] at 151,4041
+label no of effects[20] at 267,3976
+label yes of effects[22].while at 294,4248
+label again of effects[22].body[5] again effects[22].while at 269,4455
+label yes of effects[23] at 150,4621
+label no of effects[23] at 266,4556
+label yes of effects[25].while at 294,4828
+label again of effects[25].body[5] again effects[25].while at 269,5035
+label yes of effects[26] at 151,5201
+label no of effects[26] at 268,5136
+label yes of effects[28].while at 294,5408
+label again of effects[28].body[5] again effects[28].while at 269,5615
+label yes of effects[29] at 151,5781

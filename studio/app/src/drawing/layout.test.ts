@@ -23,6 +23,12 @@ const wiresOf = (drawn: Layout) => drawn.wires.map(({ id }) => id);
 const allSteps = (steps: Step[]): Step[] => steps.flatMap((step) => [step, ...allSteps(step.steps)]);
 const unfolded = (outline: Outline) => Object.fromEntries(allSteps(outline.steps).map((step) => [step.document_path, false]));
 
+/** Steps that are drawn never, or more than once. */
+const notOnce = (outline: Outline, { boxes }: Layout) =>
+  allSteps(outline.steps)
+    .map((step) => step.document_path)
+    .filter((path) => boxes.filter((box) => box.id === path).length !== 1);
+
 /** The drawing as lines of text, to see in a review what a change does to it. */
 function asText({ boxes, wires, labels, size }: Layout): string {
   const box = (box: Box) => {
@@ -66,8 +72,7 @@ describe("the drawing of every recorded document", () => {
 
   it.each(documents.map(({ name }) => name))("%s shows every step once", (name) => {
     const outline = outlineOf(name);
-    const shown = draw(outline, { folded: unfolded(outline) }).boxes.map((box) => box.id);
-    for (const step of allSteps(outline.steps)) expect(shown.filter((id) => id === step.document_path)).toHaveLength(1);
+    expect(notOnce(outline, draw(outline, { folded: unfolded(outline) }))).toEqual([]);
   });
 });
 
@@ -78,6 +83,13 @@ describe("the drawing of any document", () => {
       const width = 300 + (seed % 14) * 100;
       const folded = seed % 3 ? unfolded(outline) : {};
       expect(faultsOf(draw(outline, { width, folded })), `seed ${seed}, ${width} wide`).toEqual([]);
+    }
+  });
+
+  it("shows every step once", () => {
+    for (let seed = 0; seed < 500; seed++) {
+      const outline = randomOutline(seed);
+      expect(notOnce(outline, draw(outline, { folded: unfolded(outline) })), `seed ${seed}`).toEqual([]);
     }
   });
 
@@ -176,6 +188,46 @@ describe("a loop", () => {
     expect(wiresOf(drawn)).toContain(`${fix}.while again ${fix}.body[0]`);
   });
 
+  it("is asked before its first pass, unless min_iterations says otherwise", () => {
+    const drawn = draw(outlineOf("loops"));
+    const [first, last] = ["effects[3]", "effects[2]"];
+    expect(
+      wiresOf(drawn)
+        .filter((id) => id.startsWith(first!))
+        .sort(),
+    ).toEqual(
+      [
+        `${first}.while yes ${first}.body[0]`,
+        `${first}.body[0] next ${first}.body[1]`,
+        `${first}.body[1] yes ${first}.body[1].then[0]`,
+        `${first}.body[1] no ${first}.body[1].else[0]`,
+        // Back from the end of either branch.
+        `${first}.body[1].then[0] again ${first}.while`,
+        `${first}.body[1].else[0] again ${first}.while`,
+        `${first} next effects[4]`,
+      ].sort(),
+    );
+    expect(boxOf(drawn, `${first}.while`).x).toBeLessThan(boxOf(drawn, `${first}.body[0]`).x);
+    expect(drawn.labels.filter(({ of }) => of.startsWith(`${first}.while`)).map(({ text }) => text)).toEqual(["yes"]);
+    expect(wiresOf(drawn).filter((id) => id.startsWith(last!))).toEqual([
+      `${last}.body[0] next ${last}.body[1]`,
+      `${last}.body[1] next ${last}.while`,
+      `${last}.while again ${last}.body[0]`,
+      `${last} next ${first}`,
+    ]);
+  });
+
+  it("has its word in a gap of every line that passes there", () => {
+    const drawn = draw(outlineOf("loops"), { width: 1100 });
+    const back = drawn.wires.filter(({ id }) => id.endsWith(" again effects[3].while"));
+    expect(back).toHaveLength(2);
+    const word = drawn.labels.find(({ of, kind }) => kind === "again" && back.some(({ id }) => id === of))!;
+    for (const { points, path } of back) {
+      const passes = Math.max(...points.map(({ x }) => x)) > word.x;
+      expect(path.match(/M/g)).toHaveLength(passes ? 2 : 1);
+    }
+  });
+
   it("over a list says what it goes over, and asks nothing", () => {
     const drawn = draw(outlineOf("learn/loop"));
     expect(boxOf(drawn, "effects[0]").note).toBe("each language in input.languages, side by side");
@@ -243,6 +295,15 @@ describe("a reflector", () => {
     expect(after.boxes.filter((box) => !isNew(box))).toEqual(before.boxes.filter((box) => !isNew(box)));
   });
 
+  it("asks after its last step if that isn't a prompt, and shows the steps in it", () => {
+    const inside = aStep("prompt", "effects[0].effects[0].body[0]", { branch: "body", name: written("look") });
+    const loop = aStep("loop", "effects[0].effects[0]", { steps: [inside] });
+    const drawn = draw(anOutline([aStep("reflector", "effects[0]", { steps: [loop] })]));
+    expect(boxOf(drawn, inside.document_path)).toMatchObject({ title: "look", within: loop.document_path });
+    expect(wiresOf(drawn)).toContain(`${loop.document_path} next effects[0].plan`);
+    expect(boxOf(drawn, "effects[0].plan").title).toBe("What comes next?");
+  });
+
   it("goes back to its question for the next plan", () => {
     const back = `${plan}/release_note again ${plan}.effects[0]`;
     expect(wiresOf(draw(outlineOf("issue"), { overlay: EXAMPLE_RUNS.plan }))).not.toContain(back);
@@ -275,7 +336,8 @@ describe("long names", () => {
       if (box.shape === "step") expect(tableMeasure(box.title, "title")).toBeLessThan(box.width - 28);
       if (!box.title.includes("…")) continue;
       expect(box.full).not.toContain("…");
-      expect(box.full!.startsWith(box.title.split("…")[0]!)).toBe(true);
+      // An expression is there as it is written, with its `state.`.
+      expect(box.full).toContain(box.title.split("…")[0]!);
     }
   });
 
@@ -289,7 +351,7 @@ describe("long names", () => {
   it("keep both ends when they are expressions", () => {
     const { boxes } = draw(outlineOf("agents/agent_loop"));
     const questions = boxes.filter((box) => box.shape === "question" && box.title.includes("…")).map((box) => box.title);
-    expect(questions).toEqual(expect.arrayContaining([expect.stringMatching(/^state\..*'git_status'$/)]));
+    expect(questions).toEqual(expect.arrayContaining([expect.stringMatching(/^decide\..*'git_status'$/)]));
   });
 });
 

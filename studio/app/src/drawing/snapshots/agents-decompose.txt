@@ -2,16 +2,17 @@
 step effects[0] at 10,14 194x62 "plan" "prompt"
 step effects[1] at 256,14 234x62 "check" "tool · validate_yaml"
 frame effects[2] at 10,132 910x166 "loop" "up to 3 passes" passes 3
-step effects[2].body[0] in effects[2] at 38,166 153.5x62 "plan" "prompt"
-step effects[2].body[1] in effects[2] at 243.5,166 193.5x62 "check" "tool · validate_yaml"
-question effects[2].while in effects[2] at 488.5,164 403.5x66 "state.prime.chec…alue.chunks) < 2" "while"
+question effects[2].while in effects[2] at 38,164 403.5x66 "check.value.ok ==…alue.chunks) < 2" "while"
+step effects[2].body[0] in effects[2] at 493.5,166 153.5x62 "plan" "prompt"
+step effects[2].body[1] in effects[2] at 698.5,166 193.5x62 "check" "tool · validate_yaml"
 step effects[3] at 10,354 194x62 "result_path" "tool · json"
 step effects[4] at 256,354 194x62 "done" "tool · cel"
 wire effects[0] next effects[1]: 204,45 253,45
-wire effects[2].body[0] next effects[2].body[1]: 191.5,197 240.5,197
-wire effects[2].body[1] next effects[2].while: 436.5,197 485.5,197
-wire effects[2].while again effects[2].body[0]: 690.5,230 690.5,272 114.5,272 114.5,231
+wire effects[2].while yes effects[2].body[0]: 441.5,197 490.5,197
+wire effects[2].body[0] next effects[2].body[1]: 646.5,197 695.5,197
+wire effects[2].body[1] again effects[2].while: 795.5,228 795.5,272 239.5,272 239.5,233
 wire effects[1] next effects[2]: 373,76 373,129
 wire effects[2] next effects[3]: 107,298 107,351
 wire effects[3] next effects[4]: 204,385 253,385
-label yes: again of effects[2].while again effects[2].body[0] at 403,277
+label yes of effects[2].while at 461,188
+label again of effects[2].body[1] again effects[2].while at 518,277

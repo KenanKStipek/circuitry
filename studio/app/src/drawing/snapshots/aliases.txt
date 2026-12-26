@@ -23,9 +23,9 @@ wire effects[1].effects[0].start next effects[1].effects[0].effects[0]: 141,333 
 wire effects[1].effects[0].effects[0] next effects[1].effects[0].end: 141,429 141,457
 wire effects[1].effects[0].start next effects[1].effects[0].effects[1]: 313,333 313,364
 wire effects[1].effects[0].effects[1] next effects[1].effects[0].end: 313,429 313,457
-wire effects[0] next effects[1]: 510.5,208 510.5,261
+wire effects[0] next effects[1]: 519,208 519,261
 wire effects[2].start next effects[2].effects[0]: 135,611 135,642
 wire effects[2].effects[0] next effects[2].end: 135,707 135,735
 wire effects[2].start next effects[2].effects[1]: 351,611 351,642
 wire effects[2].effects[1] next effects[2].end: 351,707 351,735
-wire effects[1] next effects[2]: 574.5,518 574.5,571
+wire effects[1] next effects[2]: 583,518 583,571

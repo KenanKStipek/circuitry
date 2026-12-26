@@ -14,9 +14,9 @@ step effects[7].body[1] in effects[7] at 240,460 150x62 "backdrop" "tool · comf
 step effects[7].body[2] in effects[7] at 442,460 150x62 "characters" "tool · comfyui"
 step effects[7].body[3] in effects[7] at 644,460 150x62 "composite" "tool · ffmpeg"
 step effects[7].body[4] in effects[7] at 38,578 150x62 "final" "tool · ffmpeg"
-question effects[8] at 10,724 444x66 "state.prime.write_c…e.panel_count == 2" "combine_2 · if"
+question effects[8] at 10,724 444x66 "write_concept.value.panel_count == 2" "combine_2 · if"
 step effects[8].then[0] at 10,846 194x62 "strip" "tool · ffmpeg"
-question effects[8].else[0] at 50,988 330x66 "state.prime.…l_count == 3" "combine_3 · if"
+question effects[8].else[0] at 50,988 330x66 "write_conce…_count == 3" "combine_3 · if"
 step effects[8].else[0].else[0] at 452,990 150x62 "strip" "tool · ffmpeg"
 step effects[8].else[0].then[0] at 140,1110 150x62 "strip" "tool · ffmpeg"
 step effects[9] at 10,1254 197x62 "pad_for_title" "tool · ffmpeg"
@@ -30,12 +30,12 @@ wire effects[2] next effects[3]: 631,45 680,45
 wire effects[3] next effects[4]: 794.5,76 794.5,104 104,104 104,129
 wire effects[4] next effects[5]: 198,163 247,163
 wire effects[6].body[0] next effects[6].body[1]: 232,313 281,313
-wire effects[5] next effects[6]: 353.5,194 353.5,222 532,222 532,247
+wire effects[5] next effects[6]: 353.5,194 353.5,222 549,222 549,247
 wire effects[7].body[0] next effects[7].body[1]: 188,491 237,491
 wire effects[7].body[1] next effects[7].body[2]: 390,491 439,491
 wire effects[7].body[2] next effects[7].body[3]: 592,491 641,491
 wire effects[7].body[3] next effects[7].body[4]: 719,522 719,550 113,550 113,575
-wire effects[6] next effects[7]: 707.5,372 707.5,425
+wire effects[6] next effects[7]: 716,372 716,425
 wire effects[7] next effects[8]: 232,668 232,721
 wire effects[8] yes effects[8].then[0]: 107,790 107,843
 wire effects[8].else[0] yes effects[8].else[0].then[0]: 215,1054 215,1107

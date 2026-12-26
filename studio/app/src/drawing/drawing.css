@@ -113,6 +113,16 @@
     fill: var(--c-accent-primary);
   }
 
+  .drawing-fold {
+    cursor: pointer;
+  }
+  .drawing-fold path {
+    fill: var(--c-dim);
+  }
+  .drawing-fold:hover path {
+    fill: var(--c-text);
+  }
+
   .drawing-box .ring {
     fill: none;
     stroke: none;

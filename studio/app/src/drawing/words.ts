@@ -25,20 +25,43 @@ export const foldedNote = (step: Step) => {
   return `${step.kind} · ${count ? several(count, "step") : "no steps"}`;
 };
 
+const inOneLine = (text: string) => text.replaceAll(/\s+/g, " ").trim();
+
+/** All that an `if` or a `while` asks, in one line. */
+export const wholeQuestion = (condition: Condition | null) => inOneLine(condition?.text?.text ?? "") || "no condition";
+
 /**
- * The question of an `if` or a `while` in one line. A prompt often reads something first and asks
- * at its end, so it's the last sentence that asks, without the templates in it.
+ * After a line that only says what is read (`Request: {{input.request}}`) a new sentence begins,
+ * unless it goes on in small letters.
+ */
+const AFTER_WHAT_IS_READ = /(^|\n\s*\n|[.!?:])\s*(?:…\s*)+\n(?!\s*\p{Ll})/gu;
+/** Not at the point in `e.g. a`, `Mr. Smith` or `no. 1`: a piece of a sentence can say its opposite. */
+const BETWEEN_SENTENCES = /(?<=[.!?])(?<!\b(?:Mr|Mrs|Ms|Dr|vs|e\.g|i\.e)\.) (?![\p{Ll}\d])/u;
+
+/** `state.prime.` and `state.` before what an expression reads, or a text in quotes, which stays. */
+const STATE_OR_QUOTED = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(?<![\w.])state\.(?:prime\.)?/g;
+
+/**
+ * The question of an `if` or a `while`, short enough for its box. An expression is without the
+ * `state.` that everything it reads begins with. A prompt often reads something
+ * first and asks at its end, so it's the last sentence that asks, with `…` for a template in it.
  */
 export function questionOf(condition: Condition | null): string {
-  const text = condition?.text?.text.trim() ?? "";
-  if (!text) return "no condition";
-  const inOneLine = (part: string) => part.replaceAll(/\s+/g, " ").trim();
-  if (condition?.mode === "cel") return inOneLine(text);
-  const words = text.replaceAll(/\{\{\{?[^}]*\}?\}\}/g, "\n");
-  const sentences = words.match(/[^.!?\n]+[.!?]*/g)?.map(inOneLine) ?? [];
-  const asked = sentences.filter((sentence) => sentence.endsWith("?")).at(-1);
-  return asked ?? sentences.filter(Boolean).at(-1) ?? inOneLine(text);
+  const whole = wholeQuestion(condition);
+  if (!condition?.text) return whole;
+  if (condition.mode === "cel") return whole.replaceAll(STATE_OR_QUOTED, (_, quoted?: string) => quoted ?? "");
+  const paragraphs = condition.text.text
+    .replaceAll(/\{\{\{?[^}]*\}?\}\}/g, "…")
+    .replaceAll(AFTER_WHAT_IS_READ, "$1\n\n")
+    .split(/\n\s*\n/);
+  const sentences = paragraphs
+    .flatMap((paragraph) => inOneLine(paragraph).split(BETWEEN_SENTENCES))
+    .filter((sentence) => /[\p{L}\p{N}]/u.test(sentence));
+  return sentences.findLast((sentence) => sentence.endsWith("?")) ?? sentences.at(-1) ?? whole;
 }
+
+/** Whether a loop asks its question before the first pass, and not only after it. */
+export const asksFirst = (step: Step) => !step.min_iterations;
 
 const limit = (step: Step, ...names: string[]) => step.limits.find(({ name }) => names.includes(name))?.value;
 

@@ -71,6 +71,23 @@ describe("the drawing", () => {
     ]);
   });
 
+  it("has all that is asked in a question's tooltip", async () => {
+    await open("issue", EXAMPLE_RUNS.review);
+    const tooltip = (name: RegExp) => step(name).querySelector("title")!.textContent;
+    expect(tooltip(/^Is this a bug/)).toBe(
+      "Is this a bug? {{input.issue}} · triage · if. Done, triage · 5.4s. The answer is yes.",
+    );
+    expect(tooltip(/^Does this review/)).toBe("{{prime.review.value}} Does this review ask for a change? · while. Not yet.");
+    expect(tooltip(/^goal/)).toBe("goal · yield. Done.");
+  });
+
+  it("shows an expression without its state., and says all of it", async () => {
+    await open("loops");
+    const asked = step("size(state.prime.next.value) > 0 · while.");
+    expect(asked.querySelector(".title")!.textContent).toBe("size(next.value) > 0");
+    expect(asked.querySelector("title")!.textContent).toBe("size(state.prime.next.value) > 0 · while.");
+  });
+
   it("says how each step is in a run, not only in color", async () => {
     await open("issue", EXAMPLE_RUNS.plan);
     expect(names()).toEqual(
@@ -213,6 +230,22 @@ describe("folding", () => {
     await press("Enter");
     expect(step(/^patch/)).toBeTruthy();
     expect(selected()).toBe("effects[1].then[0]");
+  });
+
+  it("is done and undone with a click on the mark before its name", async () => {
+    const { click, selected, onEnter } = await open("issue");
+    const mark = () => step(/^fix/).querySelector(".drawing-fold path")!;
+    await click(mark());
+    expect(screen.queryByRole("button", { name: /^patch/ })).toBeNull();
+    expect(selected()).toBe("effects[1].then[0]");
+    await click(mark());
+    expect(step(/^patch/)).toBeTruthy();
+    // A double click is two clicks, and no third.
+    fireEvent.dblClick(mark());
+    await settle();
+    expect(step(/^patch/)).toBeTruthy();
+    expect(onEnter).not.toHaveBeenCalled();
+    expect(step(/^patch/).querySelector(".drawing-fold")).toBeNull();
   });
 
   it("is done with a double click on a frame's name", async () => {

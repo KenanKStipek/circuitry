@@ -27,6 +27,7 @@ export function aStep(kind: string, path: string, more: Partial<Step> = {}): Ste
     fields: [],
     flow: "chain",
     each: null,
+    min_iterations: null,
     provider: null,
     condition: null,
     limits: [],
@@ -90,6 +91,7 @@ export function randomOutline(seed: number): Outline {
           ...own,
           each,
           condition: each ? null : asks("while"),
+          min_iterations: chance(0.4) ? 1 : null,
           steps: list(inside, "body", depth + 1, 5),
         });
       }

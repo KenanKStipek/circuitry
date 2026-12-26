@@ -22,6 +22,8 @@ export type Box = Rect & {
   /** Cut to fit. `full` has all of it, if it was cut. */
   title: string;
   full?: string;
+  /** All that a question asks, if its title is only a part of that. */
+  asks?: string;
   note: string;
   /** The frame it is in. */
   within: StepId | null;
