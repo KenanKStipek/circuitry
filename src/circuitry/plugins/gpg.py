@@ -17,13 +17,13 @@ Params:
     signature.
   - ``signature`` (verify, str|path): signature to verify against.
   - ``passphrase`` (optional): for non-interactive operations. Passed
-    via ``--passphrase`` (NOT echoed in error messages).
+    via ``--passphrase``; errors, ``meta.stderr`` and the arguments in
+    ``meta.raw`` show ``***`` in its place.
   - ``from_path`` (bool, default False).
 """
 
 from __future__ import annotations
 
-import shlex
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -37,6 +37,19 @@ from .base import ToolResult, _as_bool
 
 _GPG_CANDIDATES = ("gpg", "gpg2")
 _VALID_MODES = ("encrypt", "decrypt", "sign", "verify")
+_MASK = "***"
+
+
+def _recorded_args(cmd: list[str], passphrase: Any) -> list[str]:
+    """*cmd*'s arguments as ``meta.raw`` records them, without the passphrase."""
+    args = cmd[1:]
+    if passphrase:
+        args[args.index("--passphrase") + 1] = _MASK
+    return args
+
+
+def _masked(text: str, passphrase: Any) -> str:
+    return text.replace(str(passphrase), _MASK) if passphrase else text
 
 
 @dataclass(frozen=True)
@@ -147,6 +160,7 @@ def _run_verify(
     """
     sig = params["signature"]
     payload = params.get("input")
+    passphrase = params.get("passphrase")
     cmd = [*base_cmd, "--verify"]
 
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -168,9 +182,9 @@ def _run_verify(
     # as exit_code rather than raising — orchestration decides.
     return ToolResult(
         value=proc.returncode == 0,
-        raw={"args": cmd[1:], "binary": binary},
+        raw={"args": _recorded_args(cmd, passphrase), "binary": binary},
         stdout=proc.stdout,
-        stderr=proc.stderr,
+        stderr=_masked(proc.stderr, passphrase),
         exit_code=proc.returncode,
     )
 
@@ -184,13 +198,7 @@ def _build_result(
     passphrase: Any,
 ) -> ToolResult:
     if proc.returncode != 0:
-        # Mask passphrase out of error context.
-        masked_cmd = " ".join(shlex.quote(c) for c in cmd)
-        if passphrase:
-            masked_cmd = masked_cmd.replace(str(passphrase), "***")
-        err = (proc.stderr or proc.stdout or "").strip()
-        if passphrase:
-            err = err.replace(str(passphrase), "***")
+        err = _masked((proc.stderr or proc.stdout or "").strip(), passphrase)
         raise ProcessExitError(
             f"gpg failed (exit {proc.returncode}): {err}", exit_code=proc.returncode
         )
@@ -204,8 +212,8 @@ def _build_result(
 
     return ToolResult(
         value=value,
-        raw={"mode": mode, "args": cmd[1:]},
+        raw={"mode": mode, "args": _recorded_args(cmd, passphrase)},
         stdout=proc.stdout,
-        stderr=proc.stderr,
+        stderr=_masked(proc.stderr, passphrase),
         exit_code=proc.returncode,
     )

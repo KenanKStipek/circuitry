@@ -18,8 +18,10 @@ themselves come from:
   ``electricity_bytecode::refusal::Supported::current``'s ``allows_provider``
   gate actually accepts: ``"json"`` (always), plus every ``*_PROVIDERS``
   constant in ``electricity/crates/electricity-bytecode/src/refusal.rs``
-  whose own capability flag is ``true`` in ``current()``. Parsed from that
-  file's own source text, not from which tool providers
+  whose own capability flag is ``true`` in ``current()``, plus the command
+  tools of ``command_tools.rs`` beside it when ``is_command_tool``'s flag is.
+  Parsed from
+  those files' own source text, not from which tool providers
   ``electricity-tools/src/registry.rs`` happens to have a builder for —
   that map's own doc comment says builders may be pre-registered as stubs
   before the work that gates them lands.
@@ -43,6 +45,7 @@ from circuitry.plugins.factory import PLUGIN_REGISTRY  # noqa: E402
 ELECTRICITY_REFUSAL_RS = (
     REPO_ROOT / "electricity" / "crates" / "electricity-bytecode" / "src" / "refusal.rs"
 )
+ELECTRICITY_COMMAND_TOOLS_RS = ELECTRICITY_REFUSAL_RS.with_name("command_tools.rs")
 
 
 def _electricity_tool_names() -> list[str]:
@@ -74,6 +77,10 @@ def _electricity_tool_names() -> list[str]:
         if match is None:
             raise ValueError(f"no definition found for {array_name!r} in {ELECTRICITY_REFUSAL_RS}")
         names.update(re.findall(r'"([a-zA-Z0-9_]+)"', match.group("items")))
+    command_flag = re.search(r"self\.(\w+) && is_command_tool\(name\)", allows_provider_body)
+    if command_flag is not None and command_flag.group(1) in true_flags:
+        table = ELECTRICITY_COMMAND_TOOLS_RS.read_text(encoding="utf-8")
+        names.update(re.findall(r'^    \("(\w+)", ', table, re.MULTILINE))
     return sorted(names)
 
 

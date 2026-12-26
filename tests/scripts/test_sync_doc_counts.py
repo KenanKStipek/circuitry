@@ -9,6 +9,9 @@ from types import ModuleType
 
 import pytest
 
+from circuitry.plugins._subprocess import GenericSubprocessTool
+from circuitry.plugins.factory import PLUGIN_REGISTRY
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "sync-doc-counts.py"
 
@@ -59,6 +62,13 @@ def test_electricity_tool_names_reads_only_flags_true_in_current(tmp_path: Path)
         assert sync_doc_counts._electricity_tool_names() == ["json", "regex"]
     finally:
         sync_doc_counts.ELECTRICITY_REFUSAL_RS = original
+
+
+def test_electricity_tool_names_include_every_command_tool() -> None:
+    built = {name: build({}) for name, build in PLUGIN_REGISTRY.items()}
+    commands = {name for name, tool in built.items() if isinstance(tool, GenericSubprocessTool)}
+    assert "git" in commands
+    assert commands <= set(sync_doc_counts._electricity_tool_names())
 
 
 def test_rewrite_only_touches_recognized_markers() -> None:

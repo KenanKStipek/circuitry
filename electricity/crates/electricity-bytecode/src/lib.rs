@@ -83,6 +83,7 @@
 //!   exceeds the IR's width is out of scope for M0: no known Circuitry
 //!   orchestration sets one anywhere near `u32::MAX`.
 
+pub mod command_tools;
 pub mod decision;
 pub mod defaults;
 pub mod effects;
