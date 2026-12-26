@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -1554,7 +1555,15 @@ def test_a_profile_that_came_with_a_document_does_not_say_where_to_save(
     assert "Profile 'only-there' not found." in _run(doc, profile_name="only-there").error
 
 
-@pytest.mark.parametrize("readable", [True, False])
+@pytest.mark.parametrize(
+    "readable",
+    [
+        True,
+        pytest.param(
+            False, marks=pytest.mark.skipif(sys.platform != "darwin", reason="only macOS says where it is")
+        ),
+    ],
+)
 def test_a_library_behind_a_link_finds_its_own_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, readable: bool
 ) -> None:
