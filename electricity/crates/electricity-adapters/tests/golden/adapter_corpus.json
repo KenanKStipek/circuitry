@@ -2934,7 +2934,7 @@
       "built_in": "m",
       "status": 404,
       "body": "",
-      "hint": "(nobody chose a model, so this is the built-in default of \"it's\": set one with `model:`, `--model` or `runtime.adapters.it's.default_model`)"
+      "hint": "(nobody chose a model, so this is the built-in default of \"it's\": set one with `model:` in the document or `runtime.adapters.it's.default_model` in the config)"
     },
     {
       "asked_for": "mine",
@@ -2969,21 +2969,21 @@
       "built_in": "m",
       "status": 400,
       "body": "{\"error\": {\"code\": \"model_decommissioned\"}}",
-      "hint": "(nobody chose a model, so this is the built-in default of \"it's\": set one with `model:`, `--model` or `runtime.adapters.it's.default_model`)"
+      "hint": "(nobody chose a model, so this is the built-in default of \"it's\": set one with `model:` in the document or `runtime.adapters.it's.default_model` in the config)"
     },
     {
       "asked_for": "",
       "built_in": "m",
       "status": 400,
       "body": "{\"error\": {\"message\": \"Model Not Exist\"}}",
-      "hint": "(nobody chose a model, so this is the built-in default of \"it's\": set one with `model:`, `--model` or `runtime.adapters.it's.default_model`)"
+      "hint": "(nobody chose a model, so this is the built-in default of \"it's\": set one with `model:` in the document or `runtime.adapters.it's.default_model` in the config)"
     },
     {
       "asked_for": "",
       "built_in": "m",
       "status": 400,
       "body": "{\"error\": {\"message\": \"x is not a valid model ID\", \"code\": 400}}",
-      "hint": "(nobody chose a model, so this is the built-in default of \"it's\": set one with `model:`, `--model` or `runtime.adapters.it's.default_model`)"
+      "hint": "(nobody chose a model, so this is the built-in default of \"it's\": set one with `model:` in the document or `runtime.adapters.it's.default_model` in the config)"
     },
     {
       "asked_for": "",

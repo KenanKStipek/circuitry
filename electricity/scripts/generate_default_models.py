@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Copy ``circuitry/default_models.py``'s two lists into electricity-config:
-the built-in default model of each adapter, and the adapters whose CLI picks
-one itself.
+the built-in default model of each adapter, and the adapters that pick one
+themselves.
 
 Usage: python3 generate_default_models.py [--check]
 """

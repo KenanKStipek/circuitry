@@ -130,8 +130,8 @@ pub fn unknown_default_model_hint(
         return String::new();
     }
     format!(
-        "(nobody chose a model, so this is the built-in default of {}: set one with `model:`, \
-         `--model` or `runtime.adapters.{name}.default_model`)",
+        "(nobody chose a model, so this is the built-in default of {}: set one with `model:` \
+         in the document or `runtime.adapters.{name}.default_model` in the config)",
         Value::Str(name.to_string()).py_repr()
     )
 }

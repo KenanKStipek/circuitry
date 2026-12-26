@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 
 DEFAULT_MODELS: dict[str, str] = {
     "openai": "gpt-6-luna",
-    "anthropic": "claude-sonnet-5",
+    "anthropic": "claude-sonnet-5-6",
     "litellm": "openai/gpt-6-luna",
     "gemini": "gemini-3.5-flash-lite",
     "groq": "openai/gpt-oss-120b",
@@ -136,5 +136,6 @@ def unknown_default_model_hint(
         return ""
     return (
         f"(nobody chose a model, so this is the built-in default of {adapter_name!r}: set one "
-        f"with `model:`, `--model` or `runtime.adapters.{adapter_name}.default_model`)"
+        f"with `model:` in the document or `runtime.adapters.{adapter_name}.default_model` in "
+        "the config)"
     )

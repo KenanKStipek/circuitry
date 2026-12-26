@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 from circuitry.cli import setup as cli_setup
 from circuitry.cli.app import app
 from circuitry.cli.detect import BackendStatus, DetectionResult
+from circuitry.default_models import DEFAULT_MODELS
 
 _CANARY_KEY = "sk-CANARYvalueNeverShown1234567890"
 
@@ -331,6 +332,20 @@ def test_pick_adapter_and_model_single_backend_prompts_for_model_only(
     assert adapter == "ollama"
     assert model == "llama3:8b"
     assert prompts == [("Model", "llama3:8b")]
+
+
+@pytest.mark.parametrize("name", ["openai", "anthropic"])
+def test_a_hosted_provider_suggests_its_built_in_default(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not the first of its models, which is the largest one."""
+    monkeypatch.setattr("typer.prompt", lambda label, default=None: default)
+    listed = ["the-largest-one", DEFAULT_MODELS[name]]
+    detected = BackendStatus(name=name, available=True, detail="", models=listed)
+
+    picked = cli_setup._pick_adapter_and_model(DetectionResult(backends=[detected]))
+
+    assert picked == (name, DEFAULT_MODELS[name])
 
 
 def test_pick_adapter_and_model_multiple_backends_prompts_for_backend(

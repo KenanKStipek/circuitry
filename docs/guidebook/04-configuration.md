@@ -152,7 +152,7 @@ The less usual part is that every one of these decisions is recorded. `runtime.e
 If none of these layers names a model, each call uses the default of the adapter it goes to, whether that is the run's own adapter, an effect's `provider:` or an entry of `provider_fallbacks`:
 
 1. `runtime.adapters.<name>.default_model` from config;
-2. else the adapter's built-in default, a model its provider serves (`gpt-6-luna` for `openai`, `claude-sonnet-5` for `anthropic`; [the whole list](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/default_models.py));
+2. else the adapter's built-in default, a model its provider serves (`gpt-6-luna` for `openai`, `claude-sonnet-5-6` for `anthropic`; [the whole list](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/default_models.py));
 3. else no model at all for the adapters that pick one themselves: `claude_code` and `pi`, `cyberdiner` (its `default_tier`) and `host_claude` (the model of the Claude session);
 4. else `llama3.1:8b`, for `ollama`, the local servers and every other adapter. `azure-openai` is one of these: its model is the name of your own deployment, so set one.
 

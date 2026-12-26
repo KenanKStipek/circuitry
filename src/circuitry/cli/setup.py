@@ -14,6 +14,7 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
+from ..default_models import DEFAULT_MODELS
 from ..output import ResilientConsole
 from .config import GLOBAL_CONFIG_DIR, GLOBAL_CONFIG_PATH
 from .detect import LLM_BACKENDS, DetectionResult, detect_all
@@ -111,6 +112,13 @@ def _print_capability_match(result: DetectionResult) -> None:
     console.print(table)
 
 
+def _suggested_model(adapter: str, models: list[str]) -> str:
+    """What to suggest for *adapter*: its built-in default, or for a local
+    server, which has none, the first of the *models* it holds."""
+    built_in = DEFAULT_MODELS.get(adapter.strip().lower())
+    return built_in or (models[0] if models else "llama3:latest")
+
+
 def _pick_adapter_and_model(result: DetectionResult) -> tuple[str, str]:
     """Interactive selection of adapter and model based on what was detected."""
     llm_backends = [b for b in result.backends if b.name in LLM_BACKENDS and b.available]
@@ -119,13 +127,12 @@ def _pick_adapter_and_model(result: DetectionResult) -> tuple[str, str]:
         console.print("[yellow]No LLM backend detected.[/yellow]")
         console.print("Install Ollama (https://ollama.com) or set OPENAI_API_KEY / ANTHROPIC_API_KEY.")
         adapter = typer.prompt("Adapter (ollama/llamacpp/openai/anthropic)", default="ollama")
-        model = typer.prompt("Model", default="llama3:latest")
+        model = typer.prompt("Model", default=_suggested_model(adapter, []))
         return adapter, model
 
     if len(llm_backends) == 1:
         backend = llm_backends[0]
         console.print(f"\n[bold]Detected LLM backend:[/bold] {escape(str(backend.name))}")
-        default_model = backend.models[0] if backend.models else "llama3:latest"
     else:
         console.print(f"\n[bold]Detected LLM backends:[/bold] {escape(', '.join(b.name for b in llm_backends))}")
         choices = [b.name for b in llm_backends]
@@ -134,12 +141,11 @@ def _pick_adapter_and_model(result: DetectionResult) -> tuple[str, str]:
             default=choices[0],
         )
         backend = next((b for b in llm_backends if b.name == backend_name), llm_backends[0])
-        default_model = backend.models[0] if backend.models else "llama3:latest"
 
     if backend.models:
         console.print(f"[dim]Models: {escape(str(', '.join(backend.models[:8])))}[/dim]")
 
-    model = typer.prompt("Model", default=default_model)
+    model = typer.prompt("Model", default=_suggested_model(backend.name, backend.models))
     return backend.name, model
 
 

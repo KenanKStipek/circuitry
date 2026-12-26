@@ -4,7 +4,7 @@
 /// `DEFAULT_MODELS`: each adapter's built-in default model.
 pub const DEFAULT_MODELS: &[(&str, &str)] = &[
     ("ai21", "jamba-large"),
-    ("anthropic", "claude-sonnet-5"),
+    ("anthropic", "claude-sonnet-5-6"),
     (
         "cloudflare-workers-ai",
         "@cf/meta/llama-3.3-70b-instruct-fp8-fast",

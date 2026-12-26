@@ -148,7 +148,9 @@ def test_an_unknown_built_in_default_says_where_it_came_from(
     with pytest.raises(RuntimeError) as nobody_chose:
         adapter.generate(model="", prompt="x")
     assert f"`runtime.adapters.{name}.default_model`" in str(nobody_chose.value)
-    assert "`model:`, `--model`" in str(nobody_chose.value)
+    assert "`model:` in the document" in str(nobody_chose.value)
+    # electricity has the same sentence, and no such option.
+    assert "--model" not in str(nobody_chose.value)
 
     with pytest.raises(RuntimeError) as chosen:
         adapter.generate(model=DEFAULT_MODELS[name], prompt="x")
