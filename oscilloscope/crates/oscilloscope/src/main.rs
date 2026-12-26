@@ -51,11 +51,13 @@ use oscilloscope_core::engine::{
 };
 use oscilloscope_core::format::without_controls;
 use oscilloscope_core::model::{ProcessState, RunModel, RunStatus, run_status};
+use oscilloscope_core::names::display_width;
 use oscilloscope_core::observe::{
     EventsTailer, LiveStatePoller, POLL_INTERVAL, TRANSCRIPT_TAIL_BYTES, now_rfc3339, parse_event,
     read_step_transcript,
 };
 use oscilloscope_core::plan::PlanTree;
+use oscilloscope_core::theme::{Loaded, Origin};
 use oscilloscope_core::transcript::StepTranscript;
 
 use keys::App;
@@ -81,6 +83,8 @@ the runs that finished until they are dismissed and earlier ones from the histor
 
 A run opens on its Flow, its phases and what runs in them, or on its Tape in a terminal narrower than 80 columns. 0 \
 shows the Tape, 1 the Signal, 2 the Flow and 3 the Store; ? lists every key.
+
+osi themes [--json] lists the colour themes, the built-in ones and your own.
 
 osi man [watch] shows this page or osi-watch(1) through man on a terminal, or prints its roff when piped or given --roff.";
 
@@ -127,10 +131,11 @@ struct RunArgs {
     /// still frame in its place instead.
     #[arg(long)]
     no_animation: bool,
-    /// The colour theme. `OSI_THEME` is used when this isn't given;
+    /// The colour theme, a built-in one or one of your own; `osi
+    /// themes` lists them. `OSI_THEME` is used when this isn't given;
     /// `terminal` (today's look) otherwise.
-    #[arg(long, value_enum)]
-    theme: Option<theme::ThemeName>,
+    #[arg(long, value_name = "NAME")]
+    theme: Option<String>,
     /// Turns run history off: nothing is read or written, and no
     /// history directory is created. `OSI_HISTORY=off` does the same.
     #[arg(long)]
@@ -192,13 +197,29 @@ struct WatchArgs {
     /// still frame in its place instead.
     #[arg(long)]
     no_animation: bool,
-    /// The colour theme. `OSI_THEME` is used when this isn't given;
+    /// The colour theme, a built-in one or one of your own; `osi
+    /// themes` lists them. `OSI_THEME` is used when this isn't given;
     /// `terminal` (today's look) otherwise.
-    #[arg(long, value_enum)]
-    theme: Option<theme::ThemeName>,
+    #[arg(long, value_name = "NAME")]
+    theme: Option<String>,
     /// Turns run history off -- see `osi --help`'s `--no-history`.
     #[arg(long)]
     no_history: bool,
+}
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "osi themes",
+    about = "Lists the colour themes: the built-in ones, and your own from their folder.",
+    disable_help_flag = true
+)]
+struct ThemesArgs {
+    /// Print help and exit.
+    #[arg(short = 'h', long = "help", action = ArgAction::HelpLong)]
+    help: Option<bool>,
+    /// Prints the list as JSON.
+    #[arg(long)]
+    json: bool,
 }
 
 /// `--theme`, else `OSI_THEME`, else `terminal` (DESIGN.md §6.3) --
@@ -209,16 +230,92 @@ struct WatchArgs {
 /// environment itself -- a test can then exercise every branch
 /// without mutating process-wide state at all).
 fn resolve_theme_choice(
-    cli_theme: Option<theme::ThemeName>,
+    cli_theme: Option<&str>,
     osi_theme_env: Option<&str>,
-) -> Result<theme::ThemeName, String> {
-    if let Some(t) = cli_theme {
-        return Ok(t);
+    loaded: Loaded,
+) -> Result<theme::ThemeChoice, String> {
+    let name = cli_theme.or(osi_theme_env.filter(|v| !v.is_empty()));
+    theme::ThemeChoice::new(name, loaded)
+}
+
+/// The user's own themes. A bad file is one line on stderr, before
+/// anything is drawn.
+fn load_own_themes() -> Loaded {
+    let loaded = oscilloscope_core::theme::themes_dir()
+        .map(|dir| oscilloscope_core::theme::load_dir(&dir))
+        .unwrap_or_default();
+    for problem in &loaded.problems {
+        eprintln!("osi: {}", without_controls(&problem.to_string()));
     }
-    match osi_theme_env {
-        Some(v) if !v.is_empty() => theme::ThemeName::parse(v),
-        _ => Ok(theme::ThemeName::Terminal),
+    loaded
+}
+
+/// [`resolve_theme_choice`] for this process; an unknown name is a
+/// usage error.
+fn theme_choice(cli_theme: Option<&str>) -> Result<theme::ThemeChoice, ExitCode> {
+    let osi_theme_env = std::env::var("OSI_THEME").ok();
+    resolve_theme_choice(cli_theme, osi_theme_env.as_deref(), load_own_themes()).map_err(
+        |message| {
+            eprintln!("{message}");
+            ExitCode::from(2)
+        },
+    )
+}
+
+/// One theme in `osi themes --json`.
+#[derive(serde::Serialize)]
+struct ListedTheme<'a> {
+    name: &'a str,
+    /// `None` for `terminal`, whose background is the terminal's own.
+    dark: Option<bool>,
+    origin: &'a Origin,
+}
+
+#[derive(serde::Serialize)]
+struct ThemeListing<'a> {
+    themes: Vec<ListedTheme<'a>>,
+    problems: &'a [oscilloscope_core::theme::Problem],
+}
+
+/// `osi themes [--json]`: every theme `--theme` takes, in `T`'s order.
+fn list_themes(args: &ThemesArgs) -> ExitCode {
+    let loaded = load_own_themes();
+    let mut themes = vec![ListedTheme {
+        name: theme::ThemeName::Terminal.as_str(),
+        dark: None,
+        origin: &Origin::BuiltIn,
+    }];
+    let palettes = oscilloscope_core::theme::builtin().iter();
+    themes.extend(palettes.chain(&loaded.themes).map(|p| ListedTheme {
+        name: &p.name,
+        dark: Some(p.dark),
+        origin: &p.origin,
+    }));
+    if args.json {
+        let listing = ThemeListing {
+            themes,
+            problems: &loaded.problems,
+        };
+        let text = serde_json::to_string_pretty(&listing).expect("a listing is plain JSON");
+        println!("{text}");
+        return ExitCode::SUCCESS;
     }
+    let width = |theme: &ListedTheme| display_width(theme.name);
+    let widest = themes.iter().map(width).max().unwrap_or(0);
+    for theme in &themes {
+        let shade = match theme.dark {
+            Some(true) => "dark",
+            Some(false) => "light",
+            None => "-",
+        };
+        let origin = match theme.origin {
+            Origin::BuiltIn => "built in".to_string(),
+            Origin::File(path) => without_controls(&path.display().to_string()),
+        };
+        let pad = " ".repeat(widest - width(theme));
+        println!("{}{pad}  {shade:<5}  {origin}", theme.name);
+    }
+    ExitCode::SUCCESS
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1390,14 +1487,10 @@ fn do_run(args: RunArgs) -> ExitCode {
     // Issue #535: resolved before anything else runs, same spirit as
     // the signal watcher just below -- a bad `OSI_THEME` is a usage
     // error and should exit 2 before this function does anything
-    // else, exactly as an invalid `--theme` already does via clap.
-    let osi_theme_env = std::env::var("OSI_THEME").ok();
-    let theme_name = match resolve_theme_choice(args.theme, osi_theme_env.as_deref()) {
-        Ok(name) => name,
-        Err(message) => {
-            eprintln!("{message}");
-            return ExitCode::from(2);
-        }
+    // else, exactly as an unknown `--theme` does.
+    let theme_name = match theme_choice(args.theme.as_deref()) {
+        Ok(choice) => choice,
+        Err(code) => return code,
     };
     if args.log && args.glance {
         eprintln!("osi: --log and --glance can't be combined");
@@ -2753,7 +2846,7 @@ fn run_tui(
     engine_name: String,
     mut signals: Option<SignalWatcher>,
     no_animation: bool,
-    mut theme_name: theme::ThemeName,
+    mut theme_name: theme::ThemeChoice,
     history: &history_io::HistoryHandle,
     registry: &mut registry_io::RegistryHandle,
 ) -> ExitCode {
@@ -2803,7 +2896,7 @@ fn run_tui(
     // `t` only ever changes which theme is resolved against it, never
     // the mode itself.
     let color_mode = theme::ColorMode::from_env();
-    let mut resolved_theme = theme::resolve(theme_name, color_mode);
+    let mut resolved_theme = theme::resolve(theme_name.name, color_mode);
     if let Some(note) = resolved_theme.downgrade_note.take() {
         push_log_line(
             &mut log_lines,
@@ -3400,7 +3493,7 @@ fn run_tui(
                                 // show.
                                 let previously_applied = resolved_theme.theme.name;
                                 theme_name = theme_name.next();
-                                resolved_theme = theme::resolve(theme_name, color_mode);
+                                resolved_theme = theme::resolve(theme_name.name, color_mode);
                                 if resolved_theme.theme.name != previously_applied {
                                     if let Some(note) = resolved_theme.downgrade_note.take() {
                                         push_log_line(
@@ -4480,13 +4573,9 @@ fn supervise_plain_watch(
 }
 
 fn do_watch(args: WatchArgs) -> ExitCode {
-    let osi_theme_env = std::env::var("OSI_THEME").ok();
-    let theme_name = match resolve_theme_choice(args.theme, osi_theme_env.as_deref()) {
-        Ok(name) => name,
-        Err(message) => {
-            eprintln!("{message}");
-            return ExitCode::from(2);
-        }
+    let theme_name = match theme_choice(args.theme.as_deref()) {
+        Ok(choice) => choice,
+        Err(code) => return code,
     };
     if args.log && args.glance {
         eprintln!("osi: --log and --glance can't be combined");
@@ -4702,7 +4791,7 @@ enum WatchOutcome {
     /// Runs loop it returns to keeps drawing in
     /// whatever the user last cycled to here, rather than
     /// reverting to what it started this leg with.
-    BackToRuns(EventReader, theme::ThemeName),
+    BackToRuns(EventReader, theme::ThemeChoice),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4712,7 +4801,7 @@ fn run_tui_watch(
     mut watch_plan: WatchPlan,
     fallback_document: String,
     no_animation: bool,
-    mut theme_name: theme::ThemeName,
+    mut theme_name: theme::ThemeChoice,
     history: &history_io::HistoryHandle,
     registry: &mut registry_io::RegistryHandle,
     // `None` when `manage_terminal` is also true: this function then
@@ -4766,7 +4855,7 @@ fn run_tui_watch(
     show_warnings(&mut app, registry.take_warning());
 
     let color_mode = theme::ColorMode::from_env();
-    let mut resolved_theme = theme::resolve(theme_name, color_mode);
+    let mut resolved_theme = theme::resolve(theme_name.name, color_mode);
     if let Some(note) = resolved_theme.downgrade_note.take() {
         push_log_line(
             &mut log_lines,
@@ -5457,7 +5546,7 @@ fn run_tui_watch(
                                 // comment above.
                                 let previously_applied = resolved_theme.theme.name;
                                 theme_name = theme_name.next();
-                                resolved_theme = theme::resolve(theme_name, color_mode);
+                                resolved_theme = theme::resolve(theme_name.name, color_mode);
                                 if resolved_theme.theme.name != previously_applied {
                                     if let Some(note) = resolved_theme.downgrade_note.take() {
                                         push_log_line(
@@ -5745,7 +5834,7 @@ fn exit_code_with_signal_priority(received_signal: Option<ForwardSignal>, fallba
 fn attach_discovered_run(
     run: &oscilloscope_core::discovery::DiscoveredRun,
     no_animation: bool,
-    theme_name: theme::ThemeName,
+    theme_name: theme::ThemeChoice,
     no_history: bool,
     event_rx: EventReader,
     starting_screen: oscilloscope_core::screens::Screen,
@@ -5826,7 +5915,7 @@ fn attach_discovered_run(
 fn attach_earlier_run(
     run: &oscilloscope_core::runs::EarlierRun,
     no_animation: bool,
-    theme_name: theme::ThemeName,
+    theme_name: theme::ThemeChoice,
     no_history: bool,
     event_rx: EventReader,
 ) -> WatchOutcome {
@@ -6055,6 +6144,12 @@ fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
         }
     } else if args.get(1).map(String::as_str) == Some("man") {
         run_man(&args[2..])
+    } else if args.get(1).map(String::as_str) == Some("themes") {
+        let themes_args = std::iter::once("osi themes".to_string()).chain(args.into_iter().skip(2));
+        match ThemesArgs::try_parse_from(themes_args) {
+            Ok(args) => list_themes(&args),
+            Err(err) => report_clap_error(err),
+        }
     } else {
         match RunArgs::try_parse_from(args.clone()) {
             Ok(parsed) => do_run(parsed),
@@ -8470,14 +8565,11 @@ mod tests {
     fn theme_flag_parses_a_known_name_and_rejects_an_unknown_one() {
         let parsed = RunArgs::try_parse_from(args(&["--theme", "dracula", "do-thing.yml"]))
             .expect("a known theme name should parse");
-        assert_eq!(parsed.theme, Some(theme::ThemeName::Dracula));
+        assert_eq!(parsed.theme.as_deref(), Some("dracula"));
 
-        let err = RunArgs::try_parse_from(args(&["--theme", "bogus", "do-thing.yml"]))
+        let err = resolve_theme_choice(Some("bogus"), None, Loaded::default())
             .expect_err("an unknown theme name is a usage error");
-        // `--theme` is now a derived `ValueEnum`
-        // (clap's own usage error, not `ThemeName::parse`'s), so
-        // every valid name is listed right there in the error too.
-        assert!(err.to_string().contains("dracula"), "{err}");
+        assert!(err.contains("dracula"), "{err}");
     }
 
     #[test]
@@ -8485,22 +8577,14 @@ mod tests {
         // `resolve_theme_choice` takes its own
         // `OSI_THEME` reading as a plain argument now, so this test
         // never touches the process environment at all.
+        let choose = |cli, env| resolve_theme_choice(cli, env, Loaded::default()).map(|c| c.name);
         assert_eq!(
-            resolve_theme_choice(Some(theme::ThemeName::Dracula), Some("nord")),
+            choose(Some("dracula"), Some("nord")),
             Ok(theme::ThemeName::Dracula)
         );
-        assert_eq!(
-            resolve_theme_choice(None, Some("nord")),
-            Ok(theme::ThemeName::Nord)
-        );
-        assert_eq!(
-            resolve_theme_choice(None, None),
-            Ok(theme::ThemeName::Terminal)
-        );
-        assert_eq!(
-            resolve_theme_choice(None, Some("")),
-            Ok(theme::ThemeName::Terminal)
-        );
+        assert_eq!(choose(None, Some("nord")), Ok(theme::ThemeName::Nord));
+        assert_eq!(choose(None, None), Ok(theme::ThemeName::Terminal));
+        assert_eq!(choose(None, Some("")), Ok(theme::ThemeName::Terminal));
     }
 
     #[test]
