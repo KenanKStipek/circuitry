@@ -36,6 +36,7 @@ from ..core.compiler import (
 )
 from ..core.concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
 from ..core.concurrency import RunConcurrencyLimiter
+from ..core.cycle_check import _walk_effects
 from ..core.document_check import (
     name_syntax_error,
     structural_errors,
@@ -311,6 +312,9 @@ class RunResult:
     # The document's `interface.outputs`, each name with its path in the
     # state; empty when it declares none, and for a run that didn't end well.
     declared_outputs: dict[str, str] = field(default_factory=dict)
+    # The names of the document's effects that clean up (`finally:`), for a
+    # run that ended well: their values aren't what the run was for.
+    cleanup_effects: frozenset[str] = frozenset()
 
 
 def _declared_outputs(orch: dict[str, Any]) -> dict[str, str]:
@@ -323,6 +327,20 @@ def _declared_outputs(orch: dict[str, Any]) -> dict[str, str]:
         return normalize_outputs(interface.get("outputs"), context="interface.outputs")
     except ValueError:
         return {}
+
+
+def _cleanup_effects(orch: dict[str, Any]) -> frozenset[str]:
+    """The names of *orch*'s effects in a ``finally:``, its own or that of a
+    ``dynamic`` at any depth, without those that an effect elsewhere has too."""
+    main = _walk_effects(orch.get("effects") or orch.get("steps"))
+    every = [*main, *_walk_effects(orch.get("finally"))]
+    lists = [orch.get("finally"), *(effect.get("finally") for effect in main)]
+    cleanup = {id(effect) for effects in lists for effect in _walk_effects(effects)}
+    names: dict[bool, set[str]] = {True: set(), False: set()}
+    for effect in every:
+        if isinstance(effect.get("name"), str):
+            names[id(effect) in cleanup].add(effect["name"])
+    return frozenset(names[True] - names[False])
 
 
 def _now_iso() -> str:
@@ -1437,6 +1455,7 @@ def run(req: RunRequest) -> RunResult:
             warnings=warnings,
             out_path=resolved_out,
             declared_outputs=_declared_outputs(orch),
+            cleanup_effects=_cleanup_effects(orch),
         )
         return result
 

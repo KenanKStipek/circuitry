@@ -1,13 +1,15 @@
 """The result that ``cof run`` shows on a terminal when a run ends well (#1040).
 
 The declared ``interface.outputs``, each with its name, or, without any, the
-value of the last effect that ran, with its path in the state.
+value of the last effect that ran, with its path in the state. A ``finally:``
+cleans up, so an effect in one counts only when no other has a value.
 """
 
 from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Collection
 from typing import Any
 
 import yaml  # type: ignore[import-untyped]
@@ -53,9 +55,11 @@ def _is_container(meta: dict[str, Any]) -> bool:
     return "labels" in meta or "iterations" in meta
 
 
-def last_effect_value(state: dict[str, Any], *, resumed: bool = False) -> tuple[str, Any] | None:
+def last_effect_value(
+    state: dict[str, Any], *, cleanup: Collection[str] = (), resumed: bool = False
+) -> tuple[str, Any] | None:
     """The path and the value of the effect that ended last, of those that
-    have a value.
+    have a value; one of the *cleanup* names only when there is no other.
 
     Which one that is, the state itself says (``meta.completed_at``), so it is
     in the branch an ``if`` took and in a loop's last pass. What a ``--state``
@@ -63,11 +67,10 @@ def last_effect_value(state: dict[str, Any], *, resumed: bool = False) -> tuple[
     """
     last_run = state.get("runtime", {}).get("last_run", {})
     since = "" if resumed else last_run.get("started_at") or ""
-    latest: tuple[str, str, Any] | None = None
+    latest: dict[bool, tuple[str, str, Any]] = {}
     seen: set[int] = set()
 
-    def visit(node: Any, path: str) -> None:
-        nonlocal latest
+    def visit(node: Any, path: str, cleans_up: bool) -> None:
         # A loop's `last` is its last `iter_<N>` once more.
         if not isinstance(node, dict) or id(node) in seen or is_disabled_node(node):
             return
@@ -80,16 +83,17 @@ def last_effect_value(state: dict[str, Any], *, resumed: bool = False) -> tuple[
             value = node.get("value")
             if value is not None and not (isinstance(value, str) and not value.strip()):
                 ended = meta.get("completed_at") or ""
-                if ended >= since and (latest is None or ended >= latest[0]):
-                    latest = (ended, f"{path}.value", value)
+                if ended >= since and ended >= latest.get(cleans_up, ("",))[0]:
+                    latest[cleans_up] = (ended, f"{path}.value", value)
                 return
             # A `use` without outputs has its child's effects instead.
         for key, child in node.items():
             if key not in ("value", "meta"):
-                visit(child, f"{path}.{key}")
+                visit(child, f"{path}.{key}", cleans_up or key in cleanup)
 
-    visit(state.get("prime"), "prime")
-    return None if latest is None else latest[1:]
+    visit(state.get("prime"), "prime", False)
+    last = latest.get(False) or latest.get(True)
+    return last and last[1:]
 
 
 def _as_text(value: Any) -> str:
@@ -138,7 +142,7 @@ def print_run_result(console: Console, result: RunResult, *, resumed: bool = Fal
         if all(value is None for _, value in found):
             return
     else:
-        last = last_effect_value(result.state, resumed=resumed)
+        last = last_effect_value(result.state, cleanup=result.cleanup_effects, resumed=resumed)
         if last is None:
             return
         found = [last]

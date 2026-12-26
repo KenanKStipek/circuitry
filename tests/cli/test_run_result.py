@@ -322,7 +322,9 @@ def _last(tmp_path: Path, effects: list[Effect], **request: Any) -> tuple[str, A
         )
     )
     assert result.ok, result.error
-    return last_effect_value(result.state, resumed=request.get("resume", False))
+    return last_effect_value(
+        result.state, cleanup=result.cleanup_effects, resumed=request.get("resume", False)
+    )
 
 
 REPORT = {"type": "report", "name": "told", "message": "Done"}
@@ -368,9 +370,18 @@ def test_the_order_is_that_of_the_run_not_of_the_document(tmp_path: Path) -> Non
     assert last and last[0] == "prime.slow.value"
 
 
-def test_finally_runs_last(tmp_path: Path) -> None:
-    last = _last(tmp_path, [says("a")], document={"finally": [says("cleanup")]})
-    assert last == ("prime.cleanup.value", "from cleanup")
+def test_what_cleans_up_is_the_result_only_when_nothing_else_is(tmp_path: Path) -> None:
+    stops = {"finally": [says("stop")]}
+    assert _last(tmp_path, [says("a")], document=stops) == ("prime.a.value", "from a")
+    # In a `dynamic`, and with a container around what cleans up.
+    group = {**GROUP, "finally": [each("again", [says("stop")])]}
+    assert _last(tmp_path, [says("a"), group]) == ("prime.group.out.value", "from out")
+    # A name that another effect has too doesn't hide that one.
+    other = {**GROUP, "effects": [says("stop")]}
+    assert _last(tmp_path, [says("a"), other], document={"finally": [REPORT]}) == (
+        "prime.group.stop.value", "from stop",
+    )
+    assert _last(tmp_path, [REPORT], document=stops) == ("prime.stop.value", "from stop")
 
 
 def test_a_disabled_effect_did_not_run(tmp_path: Path) -> None:
