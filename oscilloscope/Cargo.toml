@@ -11,7 +11,7 @@ members = ["crates/*"]
 cel = { path = "../electricity/vendor/cel" }
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.86"
 license = "MIT"

@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.2] — 2026-12-25
+
+Fixes found right after 0.2.1. electricity no longer crashes when an environment variable isn't valid text. On macOS, a document in the library cache asks for your consent behind a link that nobody may read, too. Upgrade if you use electricity, or if your library cache is behind such a link.
+
+**When you upgrade**
+
+- A library document that names a file that isn't there with `use: path:` needs `fs-read` now. If you approved one like that before, it asks once more.
+
+### Fixed
+
+- **electricity runs whatever is in the environment (preview).** With any variable
+  that isn't valid UTF-8 text, it stopped with exit code 101 at the first `prompt`
+  or `http` step and wrote no state. Where that variable is the proxy, the step
+  fails and says so, on cof too, which showed a codec's error. (#1006)
+- **A library document that names a file by `use: path:` asks for `fs-read` whether
+  that file is there or not.** It asked only when it was, so one that ran without
+  asking knew that you don't have the file. On cof and electricity. (#1008)
+- electricity finds a path behind a link where cof and the system do. A
+  `result_file` with a `..` in it, in a `cwd` that is a link, was looked for in
+  another folder than the `agent` wrote it to, and `save_to` refused a link that
+  leaves the working directory and comes back to it (preview). (#1009)
+- cof on macOS runs a document behind a link that nobody may read, as the system
+  opens it. With Python before 3.13 it stopped with `Permission denied`. With 3.13,
+  and on electricity, one in the library cache counted as yours behind such a link:
+  now it asks for your consent as it does by its own path. (#1010)
+- `cof score`, `cof info` and the profile editor in `cof tui` take the `--profile` that
+  a run takes. For a library document they took the one that came with it where you
+  have one of that name, and the editor saved yours in the library, where it goes
+  when that is fetched again. (#1011)
+
 ## [0.2.1] — 2026-12-25
 
 A security release: a document from a library asks before it reads your files or your environment, or has anything sent to the web, and what you approved is what runs. A model's name can't have litellm send your key away unasked, and text in a prompt can't make Claude Code open a file. Upgrade if you run other people's documents, or use the `claude_code` or `pi` adapter.
@@ -2776,7 +2806,8 @@ First public release.
 - The PyPI distribution is published as `circuitry-cof` because the `circuitry` name was already taken. The Python import name remains `circuitry` (`from circuitry import run_orchestration`). Install with `pipx install circuitry-cof` once the first release is published, or via the install script for the time being.
 - Circuitry collects no telemetry. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/KenanKStipek/circuitry/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/KenanKStipek/circuitry/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.2.2
 [0.2.1]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.2.1
 [0.2.0]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.2.0
 [0.1.0]: https://github.com/KenanKStipek/circuitry/tree/f68fc85ef0bc645718d74eebab9d50d92109f120
