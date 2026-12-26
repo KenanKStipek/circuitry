@@ -127,7 +127,8 @@ jobs:
           "$app" --version | tee version.txt
           grep -qx "circuitry-studio [0-9].*" version.txt
           if [[ "$RUNNER_OS" == Linux ]]; then
-            xvfb-run --auto-servernum "$app" --smoke
+            # What the desktop starts for the app over D-Bus has to find the same display.
+            time xvfb-run --auto-servernum dbus-run-session -- "$app" --smoke
           else
             "$app" --smoke
           fi

@@ -25,19 +25,25 @@ async function open(page: Page, address = "") {
 const SCREENS = ["Runs", "Write", "Flow", "Store", "Compare"];
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 
-for (const theme of ["catppuccin-mocha", "gruvbox-light"]) {
-  test(`looks as designed in ${theme}`, async ({ page }) => {
-    await open(page, `&theme=${theme}`);
-    for (const [key, name] of SCREENS.entries()) {
-      await page.keyboard.press(String(key));
-      await expect(heading(page)).toHaveText(name);
-      await expect(page).toHaveScreenshot(`${name.toLowerCase()}-${theme}.png`);
-    }
-    await page.keyboard.press("Control+,");
-    await expect(heading(page)).toHaveText("Settings");
-    await expect(page).toHaveScreenshot(`settings-${theme}.png`);
-  });
-}
+test.describe("pictures", () => {
+  // For a picture Playwright adds a style of its own, which the page's policy refuses. The other
+  // tests open every screen under the policy.
+  test.use({ bypassCSP: true });
+
+  for (const theme of ["catppuccin-mocha", "gruvbox-light"]) {
+    test(`looks as designed in ${theme}`, async ({ page }) => {
+      await open(page, `&theme=${theme}`);
+      for (const [key, name] of SCREENS.entries()) {
+        await page.keyboard.press(String(key));
+        await expect(heading(page)).toHaveText(name);
+        await expect(page).toHaveScreenshot(`${name.toLowerCase()}-${theme}.png`);
+      }
+      await page.keyboard.press("Control+,");
+      await expect(heading(page)).toHaveText("Settings");
+      await expect(page).toHaveScreenshot(`settings-${theme}.png`);
+    });
+  }
+});
 
 test("panes are resized with the mouse and the keyboard, and stay so", async ({ page }) => {
   await open(page);
