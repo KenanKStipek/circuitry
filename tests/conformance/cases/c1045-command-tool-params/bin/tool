@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stands in for a command: says what it was started with.
+case "$1" in
+  --pwd) basename "$PWD" ;;
+  --stdin) cat ;;
+  --env) eval "printf '%s\\n' \"\${$2-unset}\"" ;;
+  --print) printf '%s\n' "$2" ;;
+  --fail) echo "half done"; echo "no such thing" >&2; exit "$2" ;;
+  --sleep) exec sleep 60 ;;
+  *) for arg in "$@"; do printf '[%s]\n' "$arg"; done ;;
+esac

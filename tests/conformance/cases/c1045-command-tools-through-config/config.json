@@ -1,0 +1,60 @@
+{
+  "runtime": {
+    "plugins": {
+      "7z": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "awk": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "docker": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "exiftool": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "gh": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "git": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "imagemagick": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "kubectl": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "linter": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "mediainfo": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "ocr": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "pandoc": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "ping": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "pytest": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "ripgrep": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "sed": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "traceroute": {
+        "binary": "__CASE_DIR__/bin/tool"
+      },
+      "yt_dlp": {
+        "binary": "__CASE_DIR__/bin/tool"
+      }
+    }
+  }
+}

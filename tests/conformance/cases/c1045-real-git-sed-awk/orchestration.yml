@@ -1,0 +1,20 @@
+name: c1045-real-git-sed-awk
+effects:
+  - {type: tool, name: blob, provider: git, params: {args: [hash-object, --stdin], stdin: "hello\n"}}
+  - {type: tool, name: setting, provider: git, params: {args: [config, --file, settings.ini, --get, tool.name], cwd: work}}
+  - {type: tool, name: unset, provider: git, on_error: continue, params: {args: [config, --file, settings.ini, --get, tool.color], cwd: work}}
+  - type: tool
+    name: changed
+    provider: git
+    params:
+      args: [diff, --no-index, --no-color, --no-ext-diff, before.txt, after.txt]
+      cwd: work
+      allow_nonzero: true
+  - {type: tool, name: edited, provider: sed, params: {args: [-e, "s/two/2/", work/before.txt]}}
+  - {type: tool, name: piped, provider: sed, params: {args: [-n, 2p], stdin: "{{{prime.edited.value}}}"}}
+  - type: tool
+    name: counted
+    provider: awk
+    params:
+      args: ['END { printf "{\"lines\": %d}\n", NR }', work/before.txt]
+      parse: json

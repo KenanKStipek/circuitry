@@ -1,0 +1,28 @@
+{"v":1,"seq":0,"ts":"2026-12-26T22:30:56.491Z","ev":"run_start","run_id":"bfc7570d-b2a5-428f-9774-81d0b45935ec","orchestration":"orchestration.yml","label":"c1045-command-tool-params","config":"materialized-config.json","engine":"cof 0.2.2","pid":83562}
+{"v":1,"seq":1,"ts":"2026-12-26T22:30:56.492Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-26T22:30:56.493Z","ev":"start","id":1,"path":"prime.cwd"}
+{"v":1,"seq":3,"ts":"2026-12-26T22:30:56.543Z","ev":"end","id":1,"path":"prime.cwd","ok":true,"ms":50}
+{"v":1,"seq":4,"ts":"2026-12-26T22:30:56.543Z","ev":"start","id":2,"path":"prime.stdin"}
+{"v":1,"seq":5,"ts":"2026-12-26T22:30:56.554Z","ev":"end","id":2,"path":"prime.stdin","ok":true,"ms":10}
+{"v":1,"seq":6,"ts":"2026-12-26T22:30:56.554Z","ev":"start","id":3,"path":"prime.env"}
+{"v":1,"seq":7,"ts":"2026-12-26T22:30:56.563Z","ev":"end","id":3,"path":"prime.env","ok":true,"ms":9}
+{"v":1,"seq":8,"ts":"2026-12-26T22:30:56.563Z","ev":"start","id":4,"path":"prime.no_env"}
+{"v":1,"seq":9,"ts":"2026-12-26T22:30:56.570Z","ev":"end","id":4,"path":"prime.no_env","ok":true,"ms":7}
+{"v":1,"seq":10,"ts":"2026-12-26T22:30:56.571Z","ev":"start","id":5,"path":"prime.parsed"}
+{"v":1,"seq":11,"ts":"2026-12-26T22:30:56.578Z","ev":"end","id":5,"path":"prime.parsed","ok":true,"ms":7}
+{"v":1,"seq":12,"ts":"2026-12-26T22:30:56.578Z","ev":"start","id":6,"path":"prime.nonzero"}
+{"v":1,"seq":13,"ts":"2026-12-26T22:30:56.585Z","ev":"end","id":6,"path":"prime.nonzero","ok":true,"ms":7}
+{"v":1,"seq":14,"ts":"2026-12-26T22:30:56.585Z","ev":"start","id":7,"path":"prime.failed"}
+{"v":1,"seq":15,"ts":"2026-12-26T22:30:56.592Z","ev":"end","id":7,"path":"prime.failed","ok":false,"ms":7,"error":"<CASE_DIR>/bin/tool failed (exit 2): no such thing"}
+{"v":1,"seq":16,"ts":"2026-12-26T22:30:56.592Z","ev":"start","id":8,"path":"prime.slow"}
+{"v":1,"seq":17,"ts":"2026-12-26T22:30:57.599Z","ev":"end","id":8,"path":"prime.slow","ok":false,"ms":1007,"error":"'<CASE_DIR>/bin/tool' exceeded timeout of 1s"}
+{"v":1,"seq":18,"ts":"2026-12-26T22:30:57.599Z","ev":"start","id":9,"path":"prime.no_json"}
+{"v":1,"seq":19,"ts":"2026-12-26T22:30:57.608Z","ev":"end","id":9,"path":"prime.no_json","ok":false,"ms":9,"error":"<CASE_DIR>/bin/tool parse: json: stdout is not valid JSON (exit 0): Expecting value: line 1 column 1 (char 0); stdout begins 'nothing here\\n'"}
+{"v":1,"seq":20,"ts":"2026-12-26T22:30:57.608Z","ev":"start","id":10,"path":"prime.no_list"}
+{"v":1,"seq":21,"ts":"2026-12-26T22:30:57.609Z","ev":"end","id":10,"path":"prime.no_list","ok":false,"ms":0,"error":"7z: params['args'] must be a list of strings."}
+{"v":1,"seq":22,"ts":"2026-12-26T22:30:57.609Z","ev":"start","id":11,"path":"prime.no_mode"}
+{"v":1,"seq":23,"ts":"2026-12-26T22:30:57.609Z","ev":"end","id":11,"path":"prime.no_mode","ok":false,"ms":0,"error":"exiftool: params['parse'] must be 'json' (or omitted), got 'yaml'."}
+{"v":1,"seq":24,"ts":"2026-12-26T22:30:57.609Z","ev":"start","id":12,"path":"prime.no_dir"}
+{"v":1,"seq":25,"ts":"2026-12-26T22:30:57.611Z","ev":"end","id":12,"path":"prime.no_dir","ok":false,"ms":2,"error":"binary not found: '<CASE_DIR>/bin/tool' (install it or set runtime.plugins.linter.binary)."}
+{"v":1,"seq":26,"ts":"2026-12-26T22:30:57.611Z","ev":"end","id":0,"path":"prime","ok":true,"ms":1119}
+{"v":1,"seq":27,"ts":"2026-12-26T22:30:57.611Z","ev":"run_end","ok":true}
