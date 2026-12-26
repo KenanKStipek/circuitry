@@ -117,3 +117,6 @@ electricity/target/
 # oscilloscope (Rust workspace build output)
 # ================================
 oscilloscope/target/
+
+# What the conformance suite makes of a fake on Windows.
+tests/conformance/cases/*/fakes/*.exe

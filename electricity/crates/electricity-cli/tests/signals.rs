@@ -30,7 +30,6 @@
 
 use electricity_platform::test_support::{end_group, only_home, own_group, signal_group};
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -747,6 +746,7 @@ fn the_test_harness_can_spawn_and_signal_a_child_without_hanging() {
     // signal-terminated `ExitStatus` reports via `.signal()`, not
     // `.code()`); either is a pass for this smoke test, which only
     // cares that nothing hung and the child is accounted for.
+    use std::io::Write as _;
     use std::os::unix::process::ExitStatusExt as _;
     assert!(status.code().is_some() || status.signal().is_some());
     let _ = std::io::stdout().flush();

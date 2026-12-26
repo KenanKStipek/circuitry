@@ -13,6 +13,7 @@ regression.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -253,7 +254,7 @@ def _run_electricity(
             fake_credentials=metadata.get("fake_credentials"),
         ),
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         timeout=metadata.get("timeout_seconds", harness.DEFAULT_TIMEOUT_SECONDS),
         check=False,
     )
@@ -265,6 +266,8 @@ def test_case(case_dir: Path, tmp_path: Path, electricity_binary: Path | None) -
     metadata = harness.load_case(case_dir)
     if "electricity" not in metadata["engines"]:
         pytest.skip(f"{case_dir.name}: does not apply to the electricity engine")
+    if os.name == "nt" and metadata["windows_skip"]:
+        pytest.skip(f"on Windows: {metadata['windows_skip']}")
     if electricity_binary is None:
         _no_binary()
 

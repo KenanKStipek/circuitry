@@ -43,6 +43,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import re
 from collections import Counter
 from collections.abc import Sequence
@@ -269,8 +270,24 @@ def redact_runtime_strings(value: Any, replacements: Sequence[tuple[str, str]]) 
     if isinstance(value, str):
         for literal, placeholder in replacements:
             value = value.replace(literal, placeholder)
-        return value
+        return _as_on_posix(value) if os.name == "nt" else value
     return value
+
+
+#: A path behind one of `harness.case_redaction_replacements`' placeholders.
+_REDACTED_PATH = re.compile(r"<(?:CASE|FAKES)_DIR>[^\s'\"]*")
+
+
+def _as_on_posix(text: str) -> str:
+    """*text* from a run on Windows with the paths it has behind a placeholder
+    as the expected files have them, which a POSIX run wrote: with `/`, and a
+    fake by its own name rather than its `.exe` (`harness.make_windows_fakes`)."""
+
+    def as_posix(match: re.Match[str]) -> str:
+        path = re.sub(r"\\+", "/", match[0])
+        return re.sub(r"\.exe$", "", path, flags=re.IGNORECASE) if path.startswith("<FAKES") else path
+
+    return _REDACTED_PATH.sub(as_posix, text)
 
 
 def apply_known_divergence(state: Any, *, location: str, value: Any) -> Any:
