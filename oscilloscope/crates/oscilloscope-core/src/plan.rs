@@ -1454,9 +1454,10 @@ fn default_inputs(child: &Program) -> Vec<(String, UseInput)> {
 }
 
 /// [`PlanEntry::tool_command`]: `command` and `args` read straight
-/// off the compiled `params`, when every one of them is a plain
-/// literal -- `None` the moment any part needs a run's own state
-/// (a `{{...}}` template, a `{from: ...}` reference).
+/// off the compiled `params`. With an argument that needs a run's own
+/// state (a `{{...}}` template, a `{from: ...}` reference) it is the
+/// command alone, which says enough of a step that waits; `None` when
+/// the command itself needs it.
 fn static_tool_command(provider: &str, params: &electricity_bytecode::ParamNode) -> Option<String> {
     use electricity_bytecode::ParamNode;
     use electricity_value::Value;
@@ -1483,14 +1484,12 @@ fn static_tool_command(provider: &str, params: &electricity_bytecode::ParamNode)
     };
     let args = map
         .iter()
-        .find(|(k, _)| matches!(k, Value::Str(s) if s == "args"));
-    let args = match args {
-        Some((_, ParamNode::List(items))) => {
-            items.iter().map(literal_str).collect::<Option<Vec<_>>>()?
-        }
-        Some(_) => return None,
-        None => Vec::new(),
-    };
+        .find(|(k, _)| matches!(k, Value::Str(s) if s == "args"))
+        .and_then(|(_, v)| match v {
+            ParamNode::List(items) => items.iter().map(literal_str).collect::<Option<Vec<_>>>(),
+            _ => None,
+        })
+        .unwrap_or_default();
     Some(crate::command_line::join(command, args.into_iter()))
 }
 
@@ -4387,11 +4386,10 @@ effects:
         assert_eq!(command("prime.log").as_deref(), Some("git log -n 5"));
         assert_eq!(command("prime.list").as_deref(), Some("ls -la"));
         assert_eq!(command("prime.sign"), None);
-        // Never a part of a command: what isn't known before the run is
-        // left to the step's own record.
-        for path in ["prime.one", "prime.some", "prime.each"] {
-            assert_eq!(command(path), None, "{path}");
-        }
+        // An argument that only the run knows leaves the program alone.
+        assert_eq!(command("prime.one").as_deref(), Some("git"));
+        assert_eq!(command("prime.some").as_deref(), Some("git"));
+        assert_eq!(command("prime.each").as_deref(), Some("ls"));
     }
 
     /// [`PlanEntry::http_call`]: a templated plan `url` is never set

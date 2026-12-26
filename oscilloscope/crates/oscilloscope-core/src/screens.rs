@@ -1512,14 +1512,19 @@ fn tape_tool_what(
     plan: &PlanTree,
     kept: Option<&crate::model::KeptRowText>,
 ) -> String {
-    let command = (row.kind == RowKind::Tool)
-        .then(|| tool_rendered_command(&row.path, node, plan))
-        .flatten()
-        // A kept row's own rendered command, for
-        // the one case the plan's own static fallback above can't
-        // cover -- a templated tool whose params only the node
-        // itself, now gone from state, ever rendered.
-        .or_else(|| kept.map(|k| k.row_tail.clone()).filter(|v| !v.is_empty()));
+    // The node's own command, else a kept row's, whose node has left
+    // the state: both are whole. The plan's comes last, since it lacks
+    // every argument that only the run knew.
+    let is_tool = row.kind == RowKind::Tool;
+    let command = node
+        .filter(|_| is_tool)
+        .and_then(|n| crate::command_line::command_line(n.meta))
+        .or_else(|| kept.map(|k| k.row_tail.clone()).filter(|v| !v.is_empty()))
+        .or_else(|| {
+            is_tool
+                .then(|| tool_rendered_command(&row.path, None, plan))
+                .flatten()
+        });
     // A running row with no duration at all -- neither the live
     // state nor `--events` has a start for it yet (issue #737: a
     // `LikelyRunning` row the status inference predicts ahead of
@@ -3624,6 +3629,43 @@ mod tests {
             tape_tool_what(&row, None, &plan, Some(&kept)),
             "3.0s · /usr/bin/ls"
         );
+    }
+
+    /// The plan knows the program of a `git` step, and not an argument
+    /// that is a template: the command that ran stays whole.
+    #[test]
+    fn tape_tool_what_prefers_a_kept_command_to_the_plans_own() {
+        let doc = "effects:\n  - name: log\n    type: tool\n    provider: git\n    params: {args: [log, '{{input.range}}']}\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("doc.yml");
+        std::fs::write(&path, doc).unwrap();
+        let program = crate::plan::compile(&path, None, &indexmap::IndexMap::new())
+            .expect("document compiles");
+        let plan = PlanTree::from_program(&program);
+        let row = Row {
+            path: "prime.log".to_string(),
+            depth: 1,
+            label: "log".to_string(),
+            kind: RowKind::Tool,
+            status: RowStatus {
+                kind: StatusKind::Done,
+                skip_reason: None,
+                retrying: false,
+            },
+            duration_s: Some(1.0),
+            loop_progress: None,
+            dim: None,
+            has_children: false,
+        };
+        let kept = crate::model::KeptRowText {
+            row_tail: "git log v1..v2".to_string(),
+            ..crate::model::KeptRowText::default()
+        };
+        assert_eq!(
+            tape_tool_what(&row, None, &plan, Some(&kept)),
+            "1.0s · git log v1..v2"
+        );
+        assert_eq!(tape_tool_what(&row, None, &plan, None), "1.0s · git");
     }
 
     /// Issue #737: a `LikelyRunning` row with no duration at all --
