@@ -119,4 +119,4 @@ electricity/target/
 oscilloscope/target/
 
 # What the conformance suite makes of a fake on Windows.
-tests/conformance/cases/*/fakes/*.exe
+tests/conformance/cases/**/*.exe

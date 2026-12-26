@@ -248,6 +248,7 @@ pub fn load_profile(path: &Path, document: &Value) -> Result<ProfileSettings, Pr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_platform::test_support::with_slashes;
     use std::fs;
     use std::ops::Deref;
     use std::path::PathBuf;
@@ -298,7 +299,7 @@ mod tests {
 
     #[test]
     fn pathlib_str_collapses_repeated_slashes() {
-        assert_eq!(pathlib_str(Path::new("a//b")), "a/b");
+        assert_eq!(with_slashes(&pathlib_str(Path::new("a//b"))), "a/b");
     }
 
     #[test]
@@ -308,12 +309,12 @@ mod tests {
 
     #[test]
     fn pathlib_str_strips_a_trailing_slash() {
-        assert_eq!(pathlib_str(Path::new("a/b/")), "a/b");
+        assert_eq!(with_slashes(&pathlib_str(Path::new("a/b/"))), "a/b");
     }
 
     #[test]
     fn pathlib_str_keeps_parent_dir_segments_unresolved() {
-        assert_eq!(pathlib_str(Path::new("a/../b")), "a/../b");
+        assert_eq!(with_slashes(&pathlib_str(Path::new("a/../b"))), "a/../b");
     }
 
     #[test]

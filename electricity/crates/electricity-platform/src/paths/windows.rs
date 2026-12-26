@@ -314,7 +314,7 @@ fn is_not_there(why: &io::Error) -> bool {
 mod tests {
     use super::super::path_is_inside;
     use super::*;
-    use std::process::Command;
+    use crate::test_support;
 
     /// A folder of its own for a test, by the name that the system has for it.
     struct Scratch(PathBuf);
@@ -343,11 +343,7 @@ mod tests {
         /// A junction, which needs no special right to make.
         fn junction(&self, name: &str, target: &Path) -> PathBuf {
             let link = self.0.join(name);
-            let made = Command::new("cmd")
-                .args(["/d", "/c", "mklink", "/J"])
-                .args([&link, target])
-                .output();
-            assert!(made.unwrap().status.success());
+            test_support::junction(target, &link);
             link
         }
 

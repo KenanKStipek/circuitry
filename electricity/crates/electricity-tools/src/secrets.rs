@@ -556,6 +556,7 @@ mod tests {
     /// is only ever prepended, never removed from the rest of `PATH`,
     /// so nothing else this crate's own tests spawn by bare name (e.g.
     /// `printf`) is affected either way.
+    #[cfg(unix)] // The Keychain is macOS's; the fake is a shell script.
     #[tokio::test]
     async fn resolves_from_the_keychain_through_a_fake_security_binary() {
         let dir = std::env::temp_dir().join(format!(
@@ -574,11 +575,7 @@ mod tests {
             ),
         )
         .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        electricity_platform::test_support::make_executable(&fake);
 
         let original_path = std::env::var_os("PATH");
         let new_path = match &original_path {

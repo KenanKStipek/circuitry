@@ -664,6 +664,7 @@ def _sandboxed_env(
     env["HOME"] = str(home_dir)
     if os.name == "nt":
         env["USERPROFILE"] = str(home_dir)
+        env["PYTHONUTF8"] = "1"  # For the fakes, which write UTF-8 elsewhere anyway.
     # Bypass every proxy explicitly, rather than merely clearing the
     # variables above -- a case subprocess's own loopback request to the
     # mock HTTP server must never depend on, or be routed through, a
@@ -820,7 +821,11 @@ def materialize_config(
     """
     text = (case_dir / config_name).read_text(encoding="utf-8")
     if os.name == "nt":
-        text = re.sub(rf"({CASE_DIR_PLACEHOLDER}/fakes/[\w-]+)(?=\")", r"\1.exe", text)
+        for name in re.findall(rf'{CASE_DIR_PLACEHOLDER}/([\w/-]+)(?=")', text):
+            script = case_dir / name
+            if script.is_file():
+                make_windows_fakes(script.parent)
+                text = text.replace(f'/{name}"', f'/{name}.exe"')
         # (It is JSON.)
         materialized = text.replace(CASE_DIR_PLACEHOLDER, str(case_dir).replace("\\", "\\\\"))
     else:

@@ -3919,7 +3919,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             ));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            let dir = std::fs::canonicalize(&dir).unwrap();
+            let dir = electricity_platform::paths::canonical(&dir).unwrap();
             std::fs::write(dir.join("config.json"), "{}").unwrap();
             std::fs::write(dir.join("child.yml"), "effects: []\n").unwrap();
             ChildProject(dir)

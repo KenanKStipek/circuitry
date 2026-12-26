@@ -194,7 +194,7 @@ fn temp_root(tag: &str) -> PathBuf {
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(&dir).unwrap()
+    electricity_platform::paths::canonical(&dir).unwrap()
 }
 
 #[tokio::test(flavor = "current_thread")]

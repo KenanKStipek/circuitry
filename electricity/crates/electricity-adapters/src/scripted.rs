@@ -1557,6 +1557,7 @@ mod tests {
     #[test]
     fn expand_user_path_normalizes_a_double_slash_and_a_leading_dot_slash() {
         assert_eq!(expand_user_path("./r.yaml").display, "r.yaml");
-        assert_eq!(expand_user_path("a//b.yaml").display, "a/b.yaml");
+        let doubled = expand_user_path("a//b.yaml").display;
+        assert_eq!(doubled.replace(std::path::MAIN_SEPARATOR, "/"), "a/b.yaml");
     }
 }

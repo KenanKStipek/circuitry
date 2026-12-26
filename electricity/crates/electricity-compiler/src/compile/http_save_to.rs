@@ -210,9 +210,10 @@ mod tests {
 
     #[test]
     fn an_absolute_within_is_fine() {
+        let within = electricity_platform::test_support::whole("/tmp/run");
         let params = params_with(&[
             ("save_to", Value::from("a.png")),
-            ("within", Value::from("/tmp/run")),
+            ("within", Value::from(within.as_str())),
         ]);
         assert_eq!(
             http_save_to_errors(&params, None, true),

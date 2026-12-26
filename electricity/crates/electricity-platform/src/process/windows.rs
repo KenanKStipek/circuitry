@@ -550,6 +550,7 @@ mod tests {
     }
 
     /// A batch file is run by `cmd.exe`: an argument stays one, or is refused.
+    /// (What the file itself does with one is its own matter.)
     #[test]
     fn a_batch_file_gets_its_arguments_or_none() {
         let folder = std::env::temp_dir().join(format!("e-batch-{}", std::process::id()));
@@ -557,6 +558,9 @@ mod tests {
         let batch = folder.join("show.cmd");
         std::fs::write(&batch, "@echo off\r\necho [%~1]\r\n").unwrap();
         let batch = batch.to_str().unwrap();
+        let nothing = folder.join("nothing.cmd");
+        std::fs::write(&nothing, "@exit /b 0\r\n").unwrap();
+        let nothing = nothing.to_str().unwrap();
         let planted = folder.join("planted");
         for text in [
             "plain",
@@ -565,7 +569,7 @@ mod tests {
             "\" & echo x> planted & \"",
             "%PATH%",
         ] {
-            let mut show = command(&argv(&[batch, text]), false);
+            let mut show = command(&argv(&[nothing, text]), false);
             show.current_dir(&folder);
             let _ = show.output(); // (An error is fine, too.)
             assert!(!planted.exists(), "{text}");

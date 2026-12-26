@@ -805,7 +805,7 @@ impl ToolPlugin for FsPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use electricity_platform::test_support::symlink;
+    use electricity_platform::test_support::{HOME_VARIABLE, symlink};
     use electricity_value::CancellationToken;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -1158,25 +1158,23 @@ mod tests {
         // of the suite (or another thread) might read concurrently in
         // a way this test would otherwise race.
         let dir = TempDir::new();
-        let previous = std::env::var("HOME").ok();
+        let previous = std::env::var(HOME_VARIABLE).ok();
         unsafe {
-            std::env::set_var("HOME", &dir.0);
+            std::env::set_var(HOME_VARIABLE, &dir.0);
         }
         let resolved = expand_user_path("~/x.txt");
         match previous {
-            Some(home) => unsafe { std::env::set_var("HOME", home) },
-            None => unsafe { std::env::remove_var("HOME") },
+            Some(home) => unsafe { std::env::set_var(HOME_VARIABLE, home) },
+            None => unsafe { std::env::remove_var(HOME_VARIABLE) },
         }
-        assert_eq!(
-            resolved.display,
-            format!("{}/x.txt", dir.0.to_str().unwrap())
-        );
+        assert_eq!(resolved.display, dir.0.join("x.txt").display().to_string());
     }
 
     #[test]
     fn normalize_path_drops_dot_segments_and_trailing_slash() {
         let resolved = expand_user_path("foo/./bar/");
-        assert_eq!(resolved.display, "foo/bar");
+        let written = resolved.display.replace(std::path::MAIN_SEPARATOR, "/");
+        assert_eq!(written, "foo/bar");
     }
 
     #[test]
@@ -1201,6 +1199,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)] // Windows says that such a folder isn't there, so its file is blamed.
     #[tokio::test]
     async fn mkdir_dash_p_through_a_file_names_the_directory_that_actually_failed() {
         // `<root>/file.txt` is a regular file; `mkdir -p

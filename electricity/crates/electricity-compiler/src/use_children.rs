@@ -726,6 +726,7 @@ mod tests {
         allowlist_denials, first_refused_child, iter_use_children, iter_use_path_children,
     };
     use electricity_bytecode::Supported;
+    use electricity_platform::test_support::with_slashes;
     use electricity_value::{Dict, Value};
     use std::fs;
     use std::path::PathBuf;
@@ -964,7 +965,8 @@ mod tests {
             use_effect("b", "b/part.yaml"),
         ]);
         let children = iter_use_children(&document, Some(&dir.join("root.yaml")), None, None, true);
-        let labels: Vec<_> = children.iter().map(|child| child.label.as_str()).collect();
+        let label = |child: &super::Child| with_slashes(&child.label);
+        let labels: Vec<_> = children.iter().map(label).collect();
         assert!(labels.iter().any(|label| label.ends_with("a/helper.yaml")));
         assert!(
             labels.iter().any(|label| label.ends_with("b/helper.yaml")),

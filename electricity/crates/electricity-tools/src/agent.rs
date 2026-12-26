@@ -1991,10 +1991,9 @@ mod tests {
         let real = dir.path().join("real");
         std::fs::create_dir_all(&real).unwrap();
         let link = dir.path().join("link");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&real, &link).unwrap();
+        electricity_platform::test_support::symlink(&real, &link);
 
         let resolved = resolve_relative(&link, "result.json");
-        assert_eq!(resolved, real.canonicalize().unwrap().join("result.json"));
+        assert_eq!(resolved, canonical(&real).unwrap().join("result.json"));
     }
 }

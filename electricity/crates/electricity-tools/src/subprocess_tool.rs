@@ -1022,7 +1022,8 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
         assert_eq!(err.py_class, PyExc::NotADirectoryError);
         assert!(
-            err.message.contains("Not a directory") && err.message.contains(&cwd),
+            err.message.contains("Not a directory")
+                && err.message.contains(&Value::Str(cwd.clone()).py_repr()),
             "message={}",
             err.message
         );
@@ -1198,6 +1199,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)] // Windows says "Not a directory" of a missing one, too.
     #[tokio::test]
     async fn run_binary_reports_not_found_for_a_missing_cwd() {
         // `plugins/_subprocess.py::run_binary`'s own "a FileNotFoundError

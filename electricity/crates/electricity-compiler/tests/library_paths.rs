@@ -83,13 +83,7 @@ mod on_windows {
     use electricity_compiler::library::is_cached;
     use electricity_compiler::use_children::own_file;
     use electricity_compiler::{DocumentOrigin, prompt_files};
-
-    fn junction(link: &Path, target: &Path) {
-        let mut mklink = std::process::Command::new("cmd");
-        mklink.args(["/d", "/c", "mklink", "/J"]);
-        let made = mklink.args([link, target]).output();
-        assert!(made.unwrap().status.success());
-    }
+    use electricity_platform::test_support::junction;
 
     /// Names of a file that is there, or can be, and that the system would
     /// read as something else, or that lie elsewhere.
@@ -128,7 +122,7 @@ mod on_windows {
         let library = Library::new(tag);
         library.write("part.yml", "effects: []\n", "cache/hub/abc");
         library.write("secret.yml", "effects: []\n", "");
-        junction(&library.root.join("cache/hub/abc/out"), &library.root);
+        junction(&library.root, &library.root.join("cache/hub/abc/out"));
         library
     }
 
@@ -218,7 +212,7 @@ mod on_windows {
         let library = library_with_files("cached");
         let path = library.document("effects: []\n");
         let text = path.to_str().unwrap().replace('/', "\\");
-        junction(&library.root.join("link"), path.parent().unwrap());
+        junction(path.parent().unwrap(), &library.root.join("link"));
         let cached = |path: &str| is_cached(Path::new(path), Some(&library.runtime));
         for name in [
             text.clone(),

@@ -249,7 +249,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "electricity-digest-test-{tag}-{}-{:?}",
             std::process::id(),
-            std::time::SystemTime::now()
+            std::time::UNIX_EPOCH.elapsed().unwrap()
         ));
         fs::create_dir_all(&root).unwrap();
         TempDir(electricity_platform::paths::canonical(&root).unwrap())

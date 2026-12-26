@@ -297,7 +297,11 @@ pub fn resolve_config(
 /// path, or a file discovered rather than named).
 fn load_config_file(path: &Path, env_var: Option<&str>) -> Result<Dict, ConfigError> {
     let display_path = pathlib_str(path);
-    let bytes = std::fs::read(path).map_err(|err| read_error(&display_path, &err, env_var))?;
+    let bytes = std::fs::read(path).map_err(|err| match path.is_dir() {
+        // (Windows only says that it can't be opened.)
+        true => read_error(&display_path, &io::ErrorKind::IsADirectory.into(), env_var),
+        false => read_error(&display_path, &err, env_var),
+    })?;
     let text = String::from_utf8(bytes).map_err(|_| {
         config_error_message(
             &display_path,
@@ -760,11 +764,9 @@ mod tests {
 
     #[test]
     fn missing_file_reports_not_found() {
-        let err = resolve_config(Path::new("/no/such/config.json"), &HashMap::new()).unwrap_err();
-        assert_eq!(
-            err.0,
-            "Config file not found: /no/such/config.json".to_string()
-        );
+        let path = ScratchDir::new("not-found").0.join("config.json");
+        let err = resolve_config(&path, &HashMap::new()).unwrap_err();
+        assert_eq!(err.0, format!("Config file not found: {}", path.display()));
     }
 
     #[test]

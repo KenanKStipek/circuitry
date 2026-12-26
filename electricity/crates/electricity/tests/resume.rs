@@ -1028,8 +1028,8 @@ async fn a_finished_reflector_is_skipped_on_resume() {
         &dir,
         "config.json",
         &format!(
-            r#"{{"runtime": {{"adapters": {{"scripted": {{"replies_file": "{}"}}}}}}}}"#,
-            replies_path.display()
+            r#"{{"runtime": {{"adapters": {{"scripted": {{"replies_file": {:?}}}}}}}}}"#,
+            replies_path.to_str().unwrap()
         ),
     );
     let doc = write(
@@ -1092,8 +1092,8 @@ async fn a_reflector_that_failed_then_succeeds_on_resume_clears_its_old_error() 
         &dir,
         "config.json",
         &format!(
-            r#"{{"runtime": {{"adapters": {{"scripted": {{"replies_file": "{}"}}}}}}}}"#,
-            replies_path.display()
+            r#"{{"runtime": {{"adapters": {{"scripted": {{"replies_file": {:?}}}}}}}}}"#,
+            replies_path.to_str().unwrap()
         ),
     );
     let doc = write(

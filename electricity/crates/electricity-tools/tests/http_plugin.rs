@@ -736,7 +736,7 @@ fn save_to_temp_dir(name: &str) -> TempDirGuard {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    TempDirGuard(dir.canonicalize().unwrap())
+    TempDirGuard(electricity_platform::paths::canonical(&dir).unwrap())
 }
 
 #[tokio::test]

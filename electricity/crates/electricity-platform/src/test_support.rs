@@ -1,7 +1,9 @@
 //! For the tests of the crates above this one, which run on both systems.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(unix)]
+use std::{io::Write, process::Stdio};
 
 /// A file that a test wrote can be executed. On Windows, its name says that.
 pub fn make_executable(_path: &Path) {
@@ -12,6 +14,73 @@ pub fn make_executable(_path: &Path) {
     }
 }
 
+/// The variable that says where the user's own folder is.
+pub const HOME_VARIABLE: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+
+/// *path*, which is `/like/this`, as a path that is whole on this system too.
+pub fn whole(path: &str) -> String {
+    match cfg!(windows) {
+        true => format!("C:{}", path.replace('/', "\\")),
+        false => path.to_string(),
+    }
+}
+
+/// *text* with the separators of the paths in it as a Unix has them.
+pub fn with_slashes(text: &str) -> String {
+    match cfg!(windows) {
+        true => text.replace('\\', "/"),
+        false => text.to_string(),
+    }
+}
+
+/// Writes the program *name*, a shell script, into *dir*, and says what to start
+/// for it. On Windows that is a batch file which has Git's `sh` run it.
+pub fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
+    let path = dir.join(name);
+    #[cfg(windows)]
+    {
+        std::fs::write(&path, script).unwrap();
+        let batch = path.with_extension("cmd");
+        std::fs::write(&batch, format!("@sh \"%~dp0{name}\" %*\r\n")).unwrap();
+        batch
+    }
+    // Written by a short-lived child process rather than by this test
+    // process: if another test thread forked while this process held
+    // the file open for writing, the forked child would hold that
+    // handle until its own exec, and exec'ing the script in the
+    // meantime fails with ETXTBSY ("Text file busy") on Linux. A
+    // child's handle is never inherited by this process's forks.
+    #[cfg(unix)]
+    {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 700 \"$1\"", "sh"])
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(script.as_bytes()).unwrap();
+        drop(stdin);
+        assert!(child.wait().unwrap().success(), "writing the fake failed");
+        path
+    }
+}
+
+/// A junction at *link*, which anybody may make.
+#[cfg(windows)]
+pub fn junction(target: &Path, link: &Path) {
+    // (A `/` would start an option.)
+    let [link, target] = [link, target].map(with_backslashes);
+    let mut mklink = Command::new("cmd");
+    let made = mklink.args(["/d", "/c", "mklink", "/J", &link, &target]);
+    assert!(made.output().unwrap().status.success());
+}
+
+#[cfg(windows)]
+fn with_backslashes(path: &Path) -> String {
+    path.to_str().unwrap().replace('/', "\\")
+}
+
 /// A symbolic link at *link*. (On Windows, for a user who may make one: an
 /// administrator, or anybody in developer mode.)
 pub fn symlink(target: &Path, link: &Path) {
@@ -19,6 +88,7 @@ pub fn symlink(target: &Path, link: &Path) {
     std::os::unix::fs::symlink(target, link).unwrap();
     #[cfg(windows)]
     {
+        let target = &PathBuf::from(with_backslashes(target));
         let seen_from_link = link.parent().unwrap_or(link).join(target);
         match seen_from_link.is_dir() {
             true => std::os::windows::fs::symlink_dir(target, link).unwrap(),

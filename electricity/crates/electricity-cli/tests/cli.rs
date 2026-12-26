@@ -8,6 +8,15 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+/// *path* as a message has it in a command: in quotes when a shell would read
+/// it as something else, as every one with a `\`.
+fn quoted(path: &std::path::Path) -> String {
+    match path.to_str().unwrap() {
+        text if text.contains('\\') => format!("'{text}'"),
+        text => text.to_string(),
+    }
+}
+
 fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_electricity"))
 }
@@ -1043,7 +1052,7 @@ fn run_subcommand_refuses_a_shell_document_inside_the_library_cache_path() {
              review and approve it, or pass `--allow-capabilities shell` for a scripted/CI \
              run.",
             doc.display(),
-            doc.display(),
+            quoted(&doc),
         )
     );
 }
@@ -1384,12 +1393,12 @@ fn run_subcommand_skips_an_untrusted_discovered_project_config() {
     // in the path (e.g. macOS's `/var` -> `/private/var`), so the
     // message's own path is compared against the canonicalized form,
     // not the possibly-unresolved one this test built *cwd* from.
-    let resolved = fs::canonicalize(&project_config).unwrap();
+    let resolved = electricity_platform::paths::canonical(&project_config).unwrap();
     let expected = format!(
         "Skipped project config {}: it is not trusted, so none of its settings apply. Review \
          it, then run `cof trust {}` to apply it.",
         resolved.display(),
-        resolved.display(),
+        quoted(&resolved),
     );
     assert!(stderr.contains(&expected), "{stderr}");
     // The skip isn't merely reported -- the skipped file's setting must

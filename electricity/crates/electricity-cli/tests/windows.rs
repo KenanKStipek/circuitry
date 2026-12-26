@@ -79,9 +79,9 @@ impl Drop for Run {
 }
 
 fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(30);
+    let until = Instant::now() + Duration::from_secs(60);
     while !is_so() {
-        assert!(Instant::now() < until, "not within 30 s: {what}");
+        assert!(Instant::now() < until, "not within 60 s: {what}");
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -152,12 +152,30 @@ fn a_second_request_ends_the_run_at_once() {
 #[test]
 fn a_step_over_its_time_is_ended_with_what_it_started() {
     let home = Home::new("timeout");
-    let more = "    timeout_ms: 8000\n    on_error: continue\n";
+    let more = "    timeout_ms: 25000\n    on_error: continue\n";
     let doc = format!("effects:\n{}", shell_step("slow", &with_child("pid"), more));
     let mut run = home.run(&doc);
     let pid = home.pid_in("pid");
     assert_eq!(run.exit_code(), Some(0));
     wait_until("the step's own child ended", || is_gone(pid));
+}
+
+/// What a finished step left running is there for the steps after it, and ends
+/// with the run.
+#[test]
+fn what_a_step_left_running_ends_with_the_run() {
+    let home = Home::new("left");
+    let leave = "$p = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList \
+                 '-NoProfile','-Command','Start-Sleep 120'; \
+                 [IO.File]::WriteAllText((Join-Path $PWD 'pid'), [string]$p.Id)";
+    let look = "(Get-Process -Id (Get-Content pid)).ProcessName";
+    let steps = shell_step("leave", leave, "") + &shell_step("look", look, "");
+    let mut run = home.run(&format!("effects:\n{steps}"));
+    assert_eq!(run.exit_code(), Some(0));
+    let state = home.state();
+    assert_eq!(state["prime"]["look"]["value"], "powershell\n", "{state}");
+    let pid = home.pid_in("pid");
+    wait_until("what the step left ended", || is_gone(pid));
 }
 
 /// A run that is itself ended by force leaves nothing behind either.

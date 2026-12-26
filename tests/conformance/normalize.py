@@ -284,8 +284,7 @@ def _as_on_posix(text: str) -> str:
     fake by its own name rather than its `.exe` (`harness.make_windows_fakes`)."""
 
     def as_posix(match: re.Match[str]) -> str:
-        path = re.sub(r"\\+", "/", match[0])
-        return re.sub(r"\.exe$", "", path, flags=re.IGNORECASE) if path.startswith("<FAKES") else path
+        return re.sub(r"\.exe$", "", _with_slashes(match[0]), flags=re.IGNORECASE)
 
     return _REDACTED_PATH.sub(as_posix, text)
 
@@ -1111,14 +1110,15 @@ def canonicalize_http_requests(
 
 def _is_same(actual: Any, expected: Any) -> bool:
     """`==`. For a run on Windows, a path that it writes with `\\` is the one
-    that a POSIX run, which the expected files are from, wrote with `/`."""
+    that a POSIX run, which the expected files are from, wrote with `/`, and a
+    program named `pi.exe` is `pi`."""
     if os.name != "nt" or not isinstance(actual, str) or not isinstance(expected, str):
         return bool(actual == expected)
     return _with_slashes(actual) == _with_slashes(expected)
 
 
 def _with_slashes(text: str) -> str:
-    return re.sub(r"\\+", "/", text)
+    return re.sub(r"\.exe\b", "", re.sub(r"\\+", "/", text), flags=re.IGNORECASE)
 
 
 def assert_states_equal(actual: Any, expected: Any, *, path: str = "$") -> None:

@@ -164,7 +164,6 @@ mod tests {
     use super::*;
     use electricity_bytecode::EffectPath;
     use electricity_value::{CancellationToken, Dict};
-    use std::io::Write;
 
     fn dict(pairs: &[(&str, Value)]) -> Value {
         let mut d = Dict::new();
@@ -189,28 +188,7 @@ mod tests {
     /// as `--model` (so a test can select a canned behaviour), as
     /// Claude Code's own `--output-format json` result object.
     fn write_fake_claude(dir: &std::path::Path, script: &str) -> String {
-        let path = dir.join("claude");
-        // Written by a short-lived child process rather than by this test
-        // process: if another test thread forked while this process held
-        // the file open for writing, the forked child would hold that
-        // handle until its own exec, and exec'ing the script in the
-        // meantime fails with ETXTBSY ("Text file busy") on Linux. A
-        // child's handle is never inherited by this process's forks.
-        let mut child = std::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg("cat > \"$1\" && chmod 700 \"$1\"")
-            .arg("sh")
-            .arg(&path)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(script.as_bytes())
-            .unwrap();
-        assert!(child.wait().unwrap().success(), "writing the fake failed");
+        let path = electricity_platform::test_support::write_script(dir, "claude", script);
         path.to_string_lossy().into_owned()
     }
 

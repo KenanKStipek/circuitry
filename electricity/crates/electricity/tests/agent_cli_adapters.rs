@@ -9,12 +9,11 @@
 //! uses (`run_wiring.rs`).
 
 use electricity::run::RunRequest;
+use electricity_platform::test_support::write_script;
 use electricity_vm::CancellationToken;
 use indexmap::IndexMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -29,32 +28,6 @@ fn temp_dir(name: &str) -> PathBuf {
 fn write(dir: &Path, name: &str, contents: &str) -> PathBuf {
     let path = dir.join(name);
     fs::write(&path, contents).unwrap();
-    path
-}
-
-fn write_executable(dir: &Path, name: &str, script: &str) -> PathBuf {
-    let path = dir.join(name);
-    // Written by a short-lived child process rather than by this test
-    // process: if another test thread forked while this process held
-    // the file open for writing, the forked child would hold that
-    // handle until its own exec, and exec'ing the script in the
-    // meantime fails with ETXTBSY ("Text file busy") on Linux. A
-    // child's handle is never inherited by this process's forks.
-    let mut child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg("cat > \"$1\" && chmod 700 \"$1\"")
-        .arg("sh")
-        .arg(&path)
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(script.as_bytes())
-        .unwrap();
-    assert!(child.wait().unwrap().success(), "writing the fake failed");
     path
 }
 
@@ -126,7 +99,7 @@ printf '{"result": "claude says hi", "is_error": false, "usage": {"input_tokens"
 #[tokio::test]
 async fn claude_code_runs_end_to_end_through_a_fake_binary() {
     let dir = temp_dir("claude-code");
-    let binary = write_executable(&dir, "claude", FAKE_CLAUDE);
+    let binary = write_script(&dir, "claude", FAKE_CLAUDE);
     let config = write(
         &dir,
         "config.json",
@@ -175,7 +148,7 @@ async fn claude_code_runs_end_to_end_through_a_fake_binary() {
 #[tokio::test]
 async fn claude_code_sums_cost_across_a_chain_of_two_prompts() {
     let dir = temp_dir("claude-code-chain");
-    let binary = write_executable(&dir, "claude", FAKE_CLAUDE);
+    let binary = write_script(&dir, "claude", FAKE_CLAUDE);
     let config = write(
         &dir,
         "config.json",
@@ -217,7 +190,7 @@ printf '{"type": "message_end", "message": {"role": "assistant", "content": "pi 
 #[tokio::test]
 async fn pi_runs_end_to_end_through_a_fake_binary() {
     let dir = temp_dir("pi");
-    let binary = write_executable(&dir, "pi", FAKE_PI);
+    let binary = write_script(&dir, "pi", FAKE_PI);
     let config = write(
         &dir,
         "config.json",
@@ -260,7 +233,7 @@ printf '{"result": "claude says hi", "is_error": false, "usage": {"input_tokens"
 #[tokio::test]
 async fn claude_code_records_cache_reads_and_writes() {
     let dir = temp_dir("claude-code-cache");
-    let binary = write_executable(&dir, "claude", FAKE_CLAUDE_CACHE);
+    let binary = write_script(&dir, "claude", FAKE_CLAUDE_CACHE);
     let config = write(
         &dir,
         "config.json",
@@ -317,7 +290,7 @@ printf '{"type": "message_end", "message": {"role": "assistant", "content": "pi 
 #[tokio::test]
 async fn pi_records_cache_reads_and_writes() {
     let dir = temp_dir("pi-cache");
-    let binary = write_executable(&dir, "pi", FAKE_PI_CACHE);
+    let binary = write_script(&dir, "pi", FAKE_PI_CACHE);
     let config = write(
         &dir,
         "config.json",

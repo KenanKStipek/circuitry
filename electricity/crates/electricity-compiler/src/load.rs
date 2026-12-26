@@ -163,6 +163,7 @@ fn translate_universal_newlines(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{pathlib_str, translate_universal_newlines};
+    use electricity_platform::test_support::with_slashes;
     use std::path::Path;
 
     #[test]
@@ -197,27 +198,36 @@ mod tests {
 
     #[test]
     fn pathlib_str_collapses_repeated_slashes() {
-        assert_eq!(pathlib_str(Path::new("a//b.yml")), "a/b.yml");
+        assert_eq!(with_slashes(&pathlib_str(Path::new("a//b.yml"))), "a/b.yml");
     }
 
     #[test]
     fn pathlib_str_drops_a_mid_path_dot_component() {
-        assert_eq!(pathlib_str(Path::new("./a/./b.yml")), "a/b.yml");
+        assert_eq!(
+            with_slashes(&pathlib_str(Path::new("./a/./b.yml"))),
+            "a/b.yml"
+        );
     }
 
     #[test]
     fn pathlib_str_strips_a_trailing_slash() {
-        assert_eq!(pathlib_str(Path::new("a/b/")), "a/b");
+        assert_eq!(with_slashes(&pathlib_str(Path::new("a/b/"))), "a/b");
     }
 
     #[test]
     fn pathlib_str_does_not_resolve_parent_components() {
-        assert_eq!(pathlib_str(Path::new("a/../b.yml")), "a/../b.yml");
+        assert_eq!(
+            with_slashes(&pathlib_str(Path::new("a/../b.yml"))),
+            "a/../b.yml"
+        );
     }
 
     #[test]
     fn pathlib_str_keeps_a_leading_slash_absolute() {
-        assert_eq!(pathlib_str(Path::new("/a//b.yml")), "/a/b.yml");
+        assert_eq!(
+            with_slashes(&pathlib_str(Path::new("/a//b.yml"))),
+            "/a/b.yml"
+        );
     }
 
     #[test]

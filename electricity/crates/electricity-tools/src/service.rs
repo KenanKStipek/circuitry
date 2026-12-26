@@ -2819,6 +2819,7 @@ mod imp {
         /// plain `stop` does: `SIGTERM` first -- observed through a
         /// trap the child itself installs -- not an unconditional
         /// `SIGKILL`, and the record is gone afterward.
+        #[cfg(unix)] // Windows has nothing like SIGTERM.
         #[tokio::test]
         async fn a_cancelled_start_tears_the_group_down_gracefully() {
             let dir = tempdir();
@@ -2964,6 +2965,7 @@ mod imp {
         /// electricity's own single-threaded dispatch) while B still
         /// holds the lock, so neither branch could ever finish; this
         /// hung 3 runs out of 3 before the fix.
+        #[cfg(unix)] // Windows has nothing like SIGTERM.
         #[tokio::test(flavor = "current_thread")]
         async fn cancelling_a_waiting_start_and_a_locked_stop_together_never_hangs() {
             let dir = tempdir();
