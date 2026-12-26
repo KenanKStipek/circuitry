@@ -49,8 +49,8 @@ unicode-width = "0.2"
 electricity-config = { path = "../../../electricity/crates/electricity-config" }
 # theme: a theme file's own keys and colours, with the line of each.
 # "parse" alone: `to_toml` writes the two kinds of line a theme file
-# has itself. Adds `toml` and `serde_spanned` to the lock file; the
-# parser underneath was already in it.
+# has itself. Builds two more crates, `toml` and `serde_spanned`; the
+# parser underneath was already in the lock file.
 toml = { version = "1.1", default-features = false, features = ["std", "parse"] }
 
 [dev-dependencies]

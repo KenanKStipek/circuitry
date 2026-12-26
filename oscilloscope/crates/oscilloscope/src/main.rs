@@ -134,7 +134,7 @@ struct RunArgs {
     /// The colour theme, a built-in one or one of your own; `osi
     /// themes` lists them. `OSI_THEME` is used when this isn't given;
     /// `terminal` (today's look) otherwise.
-    #[arg(long, value_name = "NAME")]
+    #[arg(long, value_parser = theme::ThemeNameParser)]
     theme: Option<String>,
     /// Turns run history off: nothing is read or written, and no
     /// history directory is created. `OSI_HISTORY=off` does the same.
@@ -200,7 +200,7 @@ struct WatchArgs {
     /// The colour theme, a built-in one or one of your own; `osi
     /// themes` lists them. `OSI_THEME` is used when this isn't given;
     /// `terminal` (today's look) otherwise.
-    #[arg(long, value_name = "NAME")]
+    #[arg(long, value_parser = theme::ThemeNameParser)]
     theme: Option<String>,
     /// Turns run history off -- see `osi --help`'s `--no-history`.
     #[arg(long)]

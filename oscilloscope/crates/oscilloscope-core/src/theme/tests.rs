@@ -337,3 +337,30 @@ fn a_name_that_cannot_be_a_theme_file_is_refused() {
         save(dir.path(), &file(name, "nord", &[])).unwrap();
     }
 }
+
+/// The README's example is a theme, and its table has every role.
+#[test]
+fn the_readme_shows_a_theme_file_and_every_role() {
+    let readme = include_str!("../../../../README.md");
+    let section = readme.split("### Your own themes").nth(1).unwrap();
+    let section = section.split("\n### ").next().unwrap();
+    let example = section.split("```toml\n").nth(1).unwrap();
+    let example = example.split("```").next().unwrap();
+    let ink = ThemeFile::parse(example, Path::new("ink.toml")).unwrap();
+    assert!(ink.resolve(&[], Path::new("ink.toml")).unwrap().dark);
+
+    let row = |role: &Role| {
+        let name = format!("`{}`", role.as_str());
+        let mut rows = section.lines().filter(|line| line.starts_with("| `"));
+        rows.find(|line| line.contains(&name))
+            .unwrap_or_else(|| panic!("{name} isn't in the table"))
+    };
+    for role in Role::ALL {
+        let main = FOLLOWS
+            .iter()
+            .find(|f| f.0 == *role)
+            .map_or(*role, |f| f.1.role);
+        let expected = format!("| `{}` |", main.as_str());
+        assert!(row(role).starts_with(&expected), "{role:?}");
+    }
+}

@@ -16,6 +16,7 @@
 //! [`resolve`].
 
 use clap::ValueEnum;
+use clap::builder::{PossibleValue, StringValueParser, TypedValueParser};
 use oscilloscope_core::theme::{Loaded, Origin, Palette, Rgb, builtin};
 use ratatui::style::Color;
 
@@ -109,6 +110,30 @@ impl ThemeName {
             .skip_while(|t| *t != self)
             .nth(1)
             .unwrap_or(ThemeName::Terminal)
+    }
+}
+
+/// Takes any name for `--theme`, since the user's own themes aren't
+/// known yet ([`ThemeChoice::new`] checks it), and lists osi's own in
+/// `--help`.
+#[derive(Clone)]
+pub struct ThemeNameParser;
+
+impl TypedValueParser for ThemeNameParser {
+    type Value = String;
+
+    fn parse_ref(
+        &self,
+        cmd: &clap::Command,
+        arg: Option<&clap::Arg>,
+        value: &std::ffi::OsStr,
+    ) -> Result<String, clap::Error> {
+        StringValueParser::new().parse_ref(cmd, arg, value)
+    }
+
+    fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> {
+        let names = ThemeName::value_variants().iter();
+        Some(Box::new(names.filter_map(ThemeName::to_possible_value)))
     }
 }
 
