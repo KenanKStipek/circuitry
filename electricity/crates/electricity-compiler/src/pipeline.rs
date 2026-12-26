@@ -307,7 +307,7 @@ fn resolve_document_dir(path: &Path) -> PathBuf {
     } else {
         std::env::current_dir().unwrap_or_default().join(path)
     };
-    let resolved = std::fs::canonicalize(&absolute).unwrap_or(absolute);
+    let resolved = crate::prompt_files::document_path(&absolute);
     resolved.parent().unwrap_or(&resolved).to_path_buf()
 }
 

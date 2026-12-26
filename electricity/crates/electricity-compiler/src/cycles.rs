@@ -26,6 +26,7 @@
 //!   rather than propagating a hard error.
 
 use crate::CompileError;
+use crate::prompt_files::document_path;
 use crate::use_children::{collect_use_paths, follow_use, load_child, start_folder};
 use electricity_value::Value;
 use std::collections::HashMap;
@@ -105,10 +106,7 @@ pub fn detect_cycles(
     runtime: Option<&Value>,
 ) -> Result<(), CompileError> {
     let root_identity = match entry_path {
-        Some(path) => path
-            .canonicalize()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| path.to_string_lossy().into_owned()),
+        Some(path) => document_path(path).to_string_lossy().into_owned(),
         None => "<root>".to_string(),
     };
     let folder = start_folder(entry_path);

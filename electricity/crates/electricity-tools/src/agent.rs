@@ -1410,68 +1410,11 @@ fn shellexpand_home(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// `(cwd_path / path).resolve()`: `result_file`/`transcript`, the two
-/// params cof resolves (`cwd_path` itself stays as `expanduser()` left
-/// it).
+/// `followed(cwd_path / path)`: `result_file`/`transcript`, the two params cof
+/// resolves (`cwd_path` itself stays as `expanduser()` left it). As the system
+/// does for the agent, links first and a `..` after them.
 fn resolve_relative(base: &Path, path: &str) -> PathBuf {
-    let candidate = Path::new(path);
-    let joined = if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        base.join(candidate)
-    };
-    python_resolve(&joined)
-}
-
-fn normalize_lexically(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            std::path::Component::CurDir => {}
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
-/// `pathlib.Path.resolve()`'s own `strict=False` default: every symlink
-/// in the longest existing ancestor is followed (so a symlinked `/tmp`
-/// resolves to `/private/tmp` on macOS), and whatever doesn't exist yet
-/// (a `result_file`/`transcript` effect's own params usually name a
-/// path not yet written) is appended lexically -- `.`/`..` collapsed,
-/// never resolved against the filesystem, exactly as Python leaves a
-/// nonexistent tail.
-fn python_resolve(path: &Path) -> PathBuf {
-    let normalized = normalize_lexically(path);
-    if let Ok(resolved) = normalized.canonicalize() {
-        return resolved;
-    }
-    let mut existing = normalized.clone();
-    let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    loop {
-        match existing.canonicalize() {
-            Ok(resolved) => {
-                let mut out = resolved;
-                for part in tail.iter().rev() {
-                    out.push(part);
-                }
-                return out;
-            }
-            Err(_) => {
-                let Some(name) = existing.file_name().map(|n| n.to_os_string()) else {
-                    return normalized;
-                };
-                tail.push(name);
-                match existing.parent() {
-                    Some(parent) => existing = parent.to_path_buf(),
-                    None => return normalized,
-                }
-            }
-        }
-    }
+    electricity_compiler::prompt_files::followed(&base.join(path))
 }
 
 /// `plugins/agent.py::make_plugin`.

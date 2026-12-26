@@ -43,8 +43,14 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
-from ..core.cycle_check import iter_use_children, load_orch, uses
-from ..core.prompt_files import path_is_inside
+from ..core.cycle_check import (
+    Child,
+    iter_use_children,
+    load_orch,
+    names_a_missing_file,
+    uses,
+)
+from ..core.prompt_files import document_folder, document_path, path_is_inside
 from .allowlist import document_capabilities
 from .config_trust import _read_raw_store
 
@@ -177,10 +183,9 @@ def _approve(
     once; *nested* says that this is one of them."""
     from ..core.library_ref import build_registry
     from ..core.prompt_compose import relative_label
-    from ..core.prompt_files import followed
     from .library_sources import library_root
 
-    root = followed(path)
+    root = document_path(path)
     folder = root.parent
     came_in = library_root(path, runtime=runtime)
     registry = build_registry(runtime)
@@ -236,7 +241,7 @@ def _bundled(file: Path) -> str:
     from ..core.prompt_compose import relative_label
     from .registry import _curation_dir
 
-    return f"bundled {relative_label(_curation_dir().resolve(), file)}"
+    return f"bundled {relative_label(document_path(_curation_dir()), file)}"
 
 
 def is_bundled(path: Path) -> bool:
@@ -245,7 +250,7 @@ def is_bundled(path: Path) -> bool:
     document uses it."""
     from .registry import _curation_dir
 
-    return path_is_inside(path, _curation_dir().resolve())
+    return path_is_inside(path, document_path(_curation_dir()))
 
 
 def _profiles_of(path: Path, *, file_cache: dict[Path, bytes] | None) -> list[str]:
@@ -278,23 +283,30 @@ def not_found(
 
     registry = build_registry(runtime)
     came_in = library_root(path, runtime=runtime)
-    documents = [(orch, path.resolve().parent, came_in)]
-    documents += [
-        (child.orch, child.folder, child.came_in)
-        for child in iter_use_children(
-            orch, root_path=path, came_in=came_in, runtime=runtime, file_cache=file_cache
-        )
-        if child.path is not None and child.folder is not None and child.came_in is not None
-    ]
+    children = iter_use_children(
+        orch, root_path=path, came_in=came_in, runtime=runtime, file_cache=file_cache
+    )
     missing = {
         value
-        for document, folder, root in documents
+        for document, folder, root in _files_of(orch, path, came_in, children)
         for value, found in uses(
             document, folder=folder, came_in=root, registry=registry, runtime=runtime
         )
         if found is None and "{{" not in value
     }
     return sorted(missing)
+
+
+def _files_of(
+    orch: dict[str, Any], path: Path, came_in: Path, children: Iterable[Child]
+) -> list[tuple[dict[str, Any], Path, Path]]:
+    """A library's document at *path* and each of *children* that is a file:
+    its text, the folder its own paths lead from, and the one it came in."""
+    return [(orch, document_folder(path), came_in)] + [
+        (child.orch, child.folder, child.came_in)
+        for child in children
+        if child.path is not None and child.folder is not None and child.came_in is not None
+    ]
 
 
 def file_digest(
@@ -322,13 +334,12 @@ def file_digest(
     )
     from ..core.prompt_files import (
         PromptFileError,
-        followed,
         read_file_cached,
         resolve_prompt_file_path,
     )
 
     data = read_file_cached(path, file_cache)
-    folder = followed(path).parent
+    folder = document_folder(path)
     leads_to: list[str | bytes] = []
     suffix = path.suffix.lower()
     if suffix not in (".yml", ".yaml"):
@@ -379,7 +390,8 @@ def required_capabilities(
     *of_library*: a library's document asks here for itself, so a ``use:
     path:`` to a file outside the folder it came in
     (:func:`~circuitry.cli.library_sources.library_root`) reads one of the
-    user's, ``fs-read``.
+    user's, ``fs-read``. So does one to a file that isn't there: a document
+    that ran only then would know that.
     """
     from ..plugins.capabilities import FS_READ
     from .library_sources import library_root
@@ -388,11 +400,16 @@ def required_capabilities(
     came_in = None
     if of_library and root_path is not None:
         came_in = library_root(root_path, runtime=runtime)
-    for child in iter_use_children(
+    children = iter_use_children(
         orch, root_path=root_path, came_in=came_in, runtime=runtime, file_cache=file_cache
-    ):
+    )
+    for child in children:
         required |= document_capabilities(child.orch)
         if child.outside:
+            required.add(FS_READ)
+    if came_in is not None and root_path is not None:
+        files = _files_of(orch, root_path, came_in, children)
+        if any(names_a_missing_file(each, folder=at, came_in=root) for each, at, root in files):
             required.add(FS_READ)
     return frozenset(required)
 

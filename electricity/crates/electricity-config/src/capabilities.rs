@@ -660,7 +660,7 @@ pub fn cached_tree_root(
     home: Option<&Path>,
     runtime: Option<&Value>,
 ) -> Option<PathBuf> {
-    let resolved = path.canonicalize().ok()?;
+    let resolved = crate::located(path).ok()?;
     let shared = cache_root(env, home);
     let tree = |source: GithubSource| {
         let dir = source.cache_dir.or(shared.clone())?.join(source.folder?);
@@ -668,7 +668,7 @@ pub fn cached_tree_root(
         let index = std::fs::read_to_string(dir.join("index.json")).ok()?;
         let index = electricity_json::loads(&index).ok()?;
         let commit = get(index.as_dict()?, "sha")?.as_str()?.to_string();
-        dir.join(commit).canonicalize().ok()
+        crate::located(&dir.join(commit)).ok()
     };
     github_sources(runtime, home)
         .into_iter()
@@ -705,7 +705,7 @@ pub fn is_cache_path(
     home: Option<&Path>,
     runtime: Option<&Value>,
 ) -> bool {
-    let Ok(resolved) = path.canonicalize() else {
+    let Ok(resolved) = crate::located(path) else {
         return false;
     };
     let mut ancestor_stats = Vec::new();

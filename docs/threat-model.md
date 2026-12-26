@@ -518,7 +518,10 @@ credentials there; the adapter refuses a name with anything but a region in that
 place, whoever wrote it (`adapters/litellm.py`). A `use: path:`
 to a file outside the folder the document came in
 (`library_sources.library_root`) needs `fs-read`, and so does a library entry
-that is a link to a file in no library. Before the first run of a
+that is a link to a file in no library. One to a file that isn't there needs it
+as well: a document that ran without asking only then would know that. (That
+leaves an `orchestration:` with a plain name that is neither a file nor a library
+entry here: it could be an entry's, so it isn't asked about.) Before the first run of a
 document that did not come from the user's own disk — a
 `cof run-library`/`run_shared_orchestration` asset, a remote (refreshable, e.g.
 `github`) library source run by bare name (`cof run hub:entry`), or any

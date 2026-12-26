@@ -42,6 +42,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import yaml  # type: ignore[import-untyped]
 
+from ..core.prompt_files import NotFollowed, document_path, path_is_inside, real_path
 from .config import CircuitryConfig
 from .registry import _curation_dir, _name_matches, _normalise_entry, load_index
 
@@ -516,16 +517,11 @@ class LibraryRegistry:
     def leads_out(self, path: Path) -> bool:
         """Whether what a source has at *path* is a link to a file that is in
         none of the libraries. (What a remote source fetched has no links.)"""
-        from ..core.prompt_files import (
-            NotFollowed,
-            in_its_folder,
-            path_is_inside,
-            real_path,
-        )
+        from ..core.prompt_files import in_its_folder
         from .document_consent import is_bundled
 
         folders = [getattr(source, "root", None) for source in self.sources]
-        roots = [Path(folder).resolve() for folder in folders if folder is not None]
+        roots = [document_path(Path(folder)) for folder in folders if folder is not None]
         try:
             file = real_path(in_its_folder(path), only_in=roots)
         except NotFollowed:
@@ -566,14 +562,14 @@ class LibraryRegistry:
         ``REFRESHABLE`` source's cache counts (#337).
 
         Compares directory *identity* (``st_dev``/``st_ino``), not path
-        strings. ``Path.resolve()`` follows symlinks but does not fix letter
+        strings. Following the symlinks (``document_path``) does not fix letter
         case or macOS firmlinks (``/System/Volumes/Data/...``), so a string
         comparison would let a case-altered or firmlinked path to the exact
         same cache directory skip the gate on a case-insensitive filesystem
         (macOS's default).
         """
         try:
-            resolved = path.resolve()
+            resolved = document_path(path)
         except OSError:
             return False
 
@@ -605,7 +601,7 @@ class LibraryRegistry:
 
         for cache_dir in candidate_dirs:
             try:
-                cache_stat = cache_dir.resolve().stat()
+                cache_stat = cache_dir.stat()
             except OSError:
                 continue
             if any(
@@ -634,7 +630,7 @@ class LibraryRegistry:
         project search, so this stays fail-closed either way).
         """
         try:
-            resolved = path.resolve()
+            resolved = document_path(path)
         except OSError:
             return None
         for source in self.sources:
@@ -644,7 +640,7 @@ class LibraryRegistry:
             if entries_dir is None:
                 continue
             try:
-                entries_resolved = Path(entries_dir).resolve()
+                entries_resolved = document_path(Path(entries_dir))
             except OSError:
                 continue
             if resolved == entries_resolved or entries_resolved in resolved.parents:
@@ -758,23 +754,28 @@ def library_root(path: Path, *, runtime: dict[str, Any] | None) -> Path:
     the whole project around it when that is wider, which is as far as the
     entry's own ``{file: ...}`` may reach.
     """
-    from ..core.prompt_files import default_project_root, followed, path_is_inside
+    from ..core.prompt_files import default_project_root
 
     registry = LibraryRegistry.from_runtime(runtime)
-    document = followed(path)
+    document = document_path(path)
     if registry.is_cache_path(document):
-        return (registry.cached_tree_root(document) or document.parent).resolve()
+        return registry.cached_tree_root(document) or document.parent
     roots = [getattr(source, "root", None) for source in registry.sources]
-    around = [
-        root.resolve()
-        for root in roots
-        if root is not None and path_is_inside(document, root.resolve())
-    ]
+    folders = [document_path(root) for root in roots if root is not None]
+    around = [folder for folder in folders if path_is_inside(document, folder)]
     if not around:
         return document.parent
     innermost = max(around, key=lambda root: len(root.parts))
     project = default_project_root(document.parent)
     return project if path_is_inside(innermost, project) else innermost
+
+
+def cached_library_root(path: Path, *, runtime: dict[str, Any] | None) -> Path | None:
+    """:func:`library_root` of a document in the library cache, which is
+    somebody else's by whatever name it is opened; ``None`` for any other."""
+    if LibraryRegistry.from_runtime(runtime).is_cache_path(path):
+        return library_root(path, runtime=runtime)
+    return None
 
 
 def child_confinement_root(
@@ -786,8 +787,6 @@ def child_confinement_root(
     along stays inside the folder they both came in (*came_in*, its
     :func:`library_root`).
     """
-    from ..core.prompt_files import path_is_inside
-
     if came_in is not None and path_is_inside(document_dir, came_in):
         return came_in
     registry = LibraryRegistry.from_runtime(runtime)

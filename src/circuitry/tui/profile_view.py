@@ -37,6 +37,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Select, Static, Switch
 
 from ..cli.config import CircuitryConfig, resolve_config
+from ..cli.library_sources import cached_library_root
 from ..cli.orchestration_loader import load_orchestration_file
 from ..core.compiler import compile_orchestration
 from .launch import (
@@ -199,6 +200,8 @@ class ProfileScreen(ViewScreen):
             choices if choices is not None else _safe_choices(root)
         )
         self._cwd = cwd
+        #: The folder that the chosen document came in, when it is a library's.
+        self._came_in: Path | None = None
         self._choice: OrchestrationChoice | None = None
         self._orch: dict[str, Any] = {}
         self._tree: list[EffectNode] = []
@@ -324,14 +327,15 @@ class ProfileScreen(ViewScreen):
             # The validate-only path: if it does not compile there is no
             # effect tree to pick models for, and saying so beats rendering
             # a tree built from a file the engine would reject.
-            from ..core.prompt_files import default_project_root
+            from ..core.prompt_files import default_project_root, document_folder
 
-            _document_dir = choice.path.resolve().parent
+            _document_dir = document_folder(choice.path)
+            came_in = cached_library_root(choice.path, runtime=self._config.runtime)
             compile_orchestration(
                 orch=orch,
                 document_dir=_document_dir,
-                confinement_root=default_project_root(_document_dir),
-                trusted=True,
+                confinement_root=came_in or default_project_root(_document_dir),
+                trusted=came_in is None or self._config.trust_orchestration_runtime,
             )
         except Exception as exc:
             self._choice = None
@@ -342,6 +346,7 @@ class ProfileScreen(ViewScreen):
             return
 
         self._choice = choice
+        self._came_in = came_in
         self._orch = orch
         self._tree = build_effect_tree(orch)
         self._refresh_profile_picker()
@@ -354,11 +359,7 @@ class ProfileScreen(ViewScreen):
     def _refresh_profile_picker(self) -> None:
         """List the profiles this orchestration can already see."""
         picker: Select[str] = self.query_one("#profile-picker", Select)
-        names = (
-            [name for name, _ in discover_profiles(self._choice.path, cwd=self._cwd)]
-            if self._choice is not None
-            else []
-        )
+        names = sorted(self._existing_names())
         options = [(NEW_PROFILE, NEW_PROFILE), *((name, name) for name in names)]
         self._picked = self.draft.name if self.draft.name in names else NEW_PROFILE
         picker.set_options(as_text(options))
@@ -376,7 +377,9 @@ class ProfileScreen(ViewScreen):
             return
         name = str(value)
         try:
-            draft = load_draft(name, orchestration_path=self._choice.path, cwd=self._cwd)
+            draft = load_draft(
+                name, orchestration_path=self._choice.path, **self._where_profiles_are()
+            )
         except Exception as exc:
             self._set_status(f"Could not open profile {name!r}: {exc}", "-failed")
             return
@@ -760,7 +763,8 @@ class ProfileScreen(ViewScreen):
             self.action_run_with_profile()
 
     def action_save(self) -> Path | None:
-        """Validate the draft and write it next to the orchestration."""
+        """Validate the draft and write it next to the orchestration, or for a
+        library's document where the user is."""
         if self._choice is None:
             self._set_status("Pick an orchestration first.", "-failed")
             return None
@@ -772,11 +776,17 @@ class ProfileScreen(ViewScreen):
             problems.append(
                 f"orphan override(s) {', '.join(orphans)} — Ctrl-O drops them."
             )
-        if problems:
+        folder = profile_dir_for(self._choice.path, **self._where_profiles_are())
+        if folder is None:
+            problems.append(
+                "This came from a library, and so did the folder you are in: "
+                "start cof tui in one of yours to save a profile for it."
+            )
+        if folder is None or problems:
             self._set_status(problems[0], "-failed")
             return None
         try:
-            path = self.draft.save(profile_dir_for(self._choice.path))
+            path = self.draft.save(folder)
         except OSError as exc:
             self._set_status(f"Could not write the profile: {exc}", "-failed")
             return None
@@ -845,10 +855,15 @@ class ProfileScreen(ViewScreen):
 
     # -- status ------------------------------------------------------------------
 
+    def _where_profiles_are(self) -> dict[str, Any]:
+        """For a document that came from a library, a run looks elsewhere."""
+        return {"cwd": self._cwd, "came_in": self._came_in, "runtime": self._config.runtime}
+
     def _existing_names(self) -> set[str]:
         if self._choice is None:
             return set()
-        return {name for name, _ in discover_profiles(self._choice.path, cwd=self._cwd)}
+        found = discover_profiles(self._choice.path, **self._where_profiles_are())
+        return {name for name, _ in found}
 
     def _refresh_dirty(self) -> None:
         mark = DIRTY_MARK if self.draft.dirty else CLEAN_MARK

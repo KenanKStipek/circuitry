@@ -981,8 +981,7 @@ async fn load_child<R: ParamsCtx>(
                 legacy,
                 run_ctx.runtime_config,
             )?;
-            let identity_path =
-                std::fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
+            let identity_path = electricity_compiler::prompt_files::document_path(&resolved);
             let identity = identity_path.display().to_string();
             let document_dir = identity_path
                 .parent()

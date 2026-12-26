@@ -15,6 +15,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
+from ..core.prompt_files import document_path
 from ..output import ResilientConsole
 from .config import (
     DEFAULT_CONFIG_FILENAMES,
@@ -104,9 +105,9 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
         raise _fail(str(exc)) from exc
     consented = consented_capabilities(approval.as_root, store_path=store)
 
-    console.print(f"[bold]Orchestration:[/bold] {escape(str(path.resolve()))}")
+    console.print(f"[bold]Orchestration:[/bold] {escape(str(document_path(path)))}")
     # What was read is what a yes covers, but for Circuitry's own library.
-    for file in sorted({file.resolve() for file in file_cache} - {path.resolve()}):
+    for file in sorted({document_path(file) for file in file_cache} - {document_path(path)}):
         if not is_bundled(file):
             console.print(f"  with {escape(str(file))}", soft_wrap=True)
     missing = not_found(orch, path=path, runtime=cfg.runtime, file_cache=file_cache)
@@ -139,7 +140,7 @@ def _trust_document(path: Path, *, yes: bool, store: Path, config: Path | None) 
     except OSError as exc:
         raise _fail(str(exc)) from exc
     console.print(
-        f"[green]Consented:[/green] {escape(str(path.resolve()))} "
+        f"[green]Consented:[/green] {escape(str(document_path(path)))} "
         f"(sha256 {entry.sha256[:12]}…) may use {', '.join(entry.capabilities)}. "
         "Applies until any of it changes; then it needs `cof trust` again."
     )

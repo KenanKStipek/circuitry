@@ -506,6 +506,7 @@ dependencies = [
  "electricity-value",
  "electricity-yaml",
  "indexmap",
+ "libc",
  "log",
  "regex",
  "sha2",

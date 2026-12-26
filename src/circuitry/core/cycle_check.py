@@ -29,6 +29,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import yaml  # type: ignore[import-untyped]
 
+from .prompt_files import document_folder, document_path, leads_into, read_file_cached
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..cli.library_sources import LibraryRegistry
 
@@ -61,6 +63,21 @@ def _child_lists(effect: dict[str, Any]) -> list[Any]:
     return [*children, *(effect.get(key) for key in ("then", "else", "body", "finally"))]
 
 
+def _use_effects(orch: dict[str, Any]) -> list[dict[str, Any]]:
+    effects = orch.get("effects") or orch.get("steps") or []
+    return [
+        effect
+        for effect in [*_walk_effects(effects), *_walk_effects(orch.get("finally"))]
+        if (effect.get("type") or "").strip().lower() == "use"
+    ]
+
+
+def _text_in(effect: dict[str, Any], field: str) -> str:
+    """The text of *field*, or none of it."""
+    value = effect.get(field)
+    return value.strip() if isinstance(value, str) else ""
+
+
 def collect_use_refs(orch: dict[str, Any]) -> list[tuple[str, str]]:
     """Return a list of (kind, value) for every `use` effect referencing a file/library entry.
 
@@ -68,19 +85,11 @@ def collect_use_refs(orch: dict[str, Any]) -> list[tuple[str, str]]:
     'orchestration' field, kind is 'path' (we treat it as filesystem-or-bundled).
     """
     out: list[tuple[str, str]] = []
-    effects = orch.get("effects") or orch.get("steps") or []
-    for effect in [*_walk_effects(effects), *_walk_effects(orch.get("finally"))]:
-        if (effect.get("type") or "").strip().lower() != "use":
-            continue
-        ref = effect.get("ref")
-        path_field = effect.get("path")
-        legacy = effect.get("orchestration")
-        if isinstance(ref, str) and ref.strip():
-            out.append(("ref", ref.strip()))
-        elif isinstance(path_field, str) and path_field.strip():
-            out.append(("path", path_field.strip()))
-        elif isinstance(legacy, str) and legacy.strip():
-            out.append(("path", legacy.strip()))
+    for effect in _use_effects(orch):
+        if ref := _text_in(effect, "ref"):
+            out.append(("ref", ref))
+        elif path := _text_in(effect, "path") or _text_in(effect, "orchestration"):
+            out.append(("path", path))
     return out
 
 
@@ -128,7 +137,6 @@ def follow_use(
     path."""
     from ..cli.library_sources import library_root
     from .library_ref import LibraryRefError, resolve_ref
-    from .prompt_files import followed, leads_into
     from .use import resolve_filesystem_use_path
 
     on_disk = None
@@ -139,7 +147,7 @@ def follow_use(
     ):
         outside = came_in is not None and not leads_into(on_disk, came_in)
         return Followed(
-            followed(on_disk), on_disk.absolute(), came_in, is_entry=False, outside=outside
+            document_path(on_disk), on_disk.absolute(), came_in, is_entry=False, outside=outside
         )
     if registry is None:
         return None
@@ -153,7 +161,7 @@ def follow_use(
             return None
         named, outside = found.path, found.is_outside(came_in)
     return Followed(
-        followed(named),
+        document_path(named),
         named.absolute(),
         library_root(named, runtime=runtime),
         is_entry=True,
@@ -197,8 +205,6 @@ def load_orch(path: Path, *, file_cache: dict[Path, bytes] | None = None) -> dic
     bytes a caller sharing it elsewhere already read for this path, not a
     second read.
     """
-    from .prompt_files import read_file_cached
-
     as_run = _load_path_child_orch(path, file_cache=file_cache)
     if as_run:
         return as_run
@@ -268,7 +274,7 @@ def _start(
         return None, came_in
     if came_in is None and registry.is_cache_path(root_path):
         came_in = library_root(root_path, runtime=runtime)
-    return root_path.resolve().parent, came_in
+    return document_folder(root_path), came_in
 
 
 def iter_use_children(
@@ -300,7 +306,7 @@ def iter_use_children(
     # another document under another format or as a library's.
     seen: set[tuple[Any, ...]] = set()
     if root_path is not None:
-        seen.add((root_path.resolve(), root_path.suffix.lower(), came_in, False))
+        seen.add((document_path(root_path), root_path.suffix.lower(), came_in, False))
     out: list[Child] = []
 
     def visit(orch: dict[str, Any], folder: Path | None, came_in: Path | None) -> None:
@@ -371,6 +377,32 @@ def uses(
     return out
 
 
+def names_a_missing_file(orch: dict[str, Any], *, folder: Path, came_in: Path) -> bool:
+    """Whether a library's document *orch* names a file by its path, itself or
+    in an ``inline:`` child, that isn't there. The run looks for it where its
+    user is, too, and has the same answer for it as for one of the user's
+    (``core.use.UseRuntime._check_file_reach``). An ``orchestration:`` that is
+    no file can be the name of a library entry, unless it ends like a file's, is
+    a whole path or has a ``..`` in it. *folder* is where its paths lead from,
+    *came_in* the one it came in."""
+    from ..cli.orchestration_loader import ORCHESTRATION_SUFFIXES
+    from .use import resolve_filesystem_use_path
+
+    for effect in _use_effects(orch):
+        path, legacy = _text_in(effect, "path"), Path(_text_in(effect, "orchestration"))
+        is_a_file = legacy.suffix.lower() in ORCHESTRATION_SUFFIXES
+        if not path and (is_a_file or legacy.is_absolute() or ".." in legacy.parts):
+            path = str(legacy)
+        if not path or "{{" in path or _text_in(effect, "ref"):
+            continue
+        if resolve_filesystem_use_path(path, document_dir=folder, came_in=came_in) is None:
+            return True
+    return any(
+        names_a_missing_file(child, folder=folder, came_in=came_in)
+        for _effect, _text, child in inline_children(orch)
+    )
+
+
 def iter_use_path_children(
     root_orch: dict[str, Any],
     *,
@@ -399,7 +431,7 @@ def iter_use_path_children(
     """
     from .use import resolve_filesystem_use_path
 
-    seen: set[str] = {str(root_path.resolve())} if root_path is not None else set()
+    seen: set[str] = {str(document_path(root_path))} if root_path is not None else set()
     out: list[tuple[str, dict[str, Any], Path | None]] = []
 
     def visit(orch: dict[str, Any], parent_dir: Path | None) -> None:
@@ -407,7 +439,7 @@ def iter_use_path_children(
             if kind != "path":
                 continue
             named = resolve_filesystem_use_path(value, document_dir=parent_dir)
-            resolved = named.resolve() if named is not None else None
+            resolved = document_path(named) if named is not None else None
             if named is None or resolved is None or str(resolved) in seen:
                 continue
             seen.add(str(resolved))
@@ -415,7 +447,7 @@ def iter_use_path_children(
             out.append((str(resolved), child, resolved.parent))
             visit(child, resolved.parent)
 
-    visit(root_orch, root_path.resolve().parent if root_path is not None else None)
+    visit(root_orch, document_folder(root_path) if root_path is not None else None)
     return out
 
 
@@ -587,7 +619,7 @@ def check_use_path_children(
         resolve_filesystem_use_path,
     )
 
-    root_identity = str(root_path.resolve()) if root_path is not None else None
+    root_identity = str(document_path(root_path)) if root_path is not None else None
     seen: set[tuple[str, bool, bool]] = set()
     failures: list[tuple[str, str]] = []
     warnings: list[tuple[str, str]] = []
@@ -678,14 +710,14 @@ def check_use_path_children(
                 continue
 
             # Normalized once here, same as the run's own `identity`
-            # (`UseRuntime.execute`'s `str(resolved_path.resolve())`) --
+            # (`UseRuntime.execute`'s `str(document_path(resolved_path))`) --
             # every later use of *resolved*, including the text embedded
             # in a validation-failure message below, is this same
             # normalized path, not the possibly cwd-relative or
             # `..`-containing one `resolve_filesystem_use_path` returned,
             # so the embedded text stays the same regardless of the
             # caller's own cwd.
-            resolved = resolved.resolve()
+            resolved = document_path(resolved)
             key = str(resolved)
             if key == root_identity:
                 continue
@@ -775,9 +807,9 @@ def check_use_path_children(
         root_came_in = library_root(root_path, runtime=runtime)
     visit(
         root_orch,
-        root_path.resolve().parent if root_path is not None else None,
+        document_folder(root_path) if root_path is not None else None,
         trusted,
-        str(root_path.resolve()) if root_path is not None else None,
+        str(document_path(root_path)) if root_path is not None else None,
         False,
         root_came_in,
     )
@@ -856,6 +888,6 @@ def detect_cycles(
 
         return None
 
-    root_identity = str(root_path.resolve()) if root_path is not None else "<root>"
+    root_identity = str(document_path(root_path)) if root_path is not None else "<root>"
     start = _start(root_path, came_in, registry=registry, runtime=runtime)
     return visit(root_orch, root_identity, *start)

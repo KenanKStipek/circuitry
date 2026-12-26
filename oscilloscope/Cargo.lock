@@ -767,6 +767,7 @@ dependencies = [
  "electricity-redaction",
  "electricity-value",
  "indexmap",
+ "libc",
  "log",
  "regex",
  "sha2",

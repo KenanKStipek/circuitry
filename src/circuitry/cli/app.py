@@ -20,6 +20,7 @@ from typer.core import TyperGroup
 
 from ..core.label import clean_label
 from ..core.prompt_compose import document_content_digest
+from ..core.prompt_files import document_folder, document_path
 from ..core.resume import _legacy_document_sha256
 from ..core.saved_state import dumps_saved_state
 from ..core.store import build_persistence_backend
@@ -64,6 +65,7 @@ from .library_sources import (
     LibraryRegistry,
     LibrarySourceError,
     build_registry,
+    cached_library_root,
 )
 from .logging_setup import configure_cli_logging
 from .man_pages import register_man
@@ -798,7 +800,7 @@ def _resolve_resume_state(
             # digests and compiles are the exact same read, never two.
             candidate_file_cache: dict[Path, bytes] = {}
             current_orch = load_orchestration_file(orch_path, file_cache=candidate_file_cache)
-            document_dir = orch_path.resolve().parent
+            document_dir = document_folder(orch_path)
             confinement_root = confinement_root_for_document(
                 orch_path,
                 document_dir,
@@ -918,7 +920,7 @@ def _do_validate(
             # stays in --json's secret_children).
             from .runtime_shim import _relative_to_root
 
-            root_dir = orchestration.resolve().parent
+            root_dir = document_folder(orchestration)
             parts = []
             for name in result["secrets"]:
                 namers = children.get(name)
@@ -2646,10 +2648,13 @@ def info_cmd(
     try:
         profile_settings: ProfileSettings | None = None
         if profile:
+            document = bundled_path or Path.cwd()
             profile_settings = load_profile(
                 name=profile,
-                orchestration_path=bundled_path or Path.cwd(),
+                orchestration_path=document,
                 orch=orch,
+                came_in=cached_library_root(document, runtime=cfg.runtime),
+                runtime=cfg.runtime,
             )
         effective = resolve_effective_settings(
             cfg=cfg,
@@ -2749,7 +2754,7 @@ def eject_cmd(
 
     write_ejected(bundled_path.read_text(encoding="utf-8"), dest)
     console.print(f"[green]Ejected:[/green] {escape(str(dest))}")
-    if not is_bundled(bundled_path.resolve()):
+    if not is_bundled(document_path(bundled_path)):
         console.print(
             "[yellow]Somebody else wrote it, and the copy counts as yours:[/yellow] "
             "read it before you run it."

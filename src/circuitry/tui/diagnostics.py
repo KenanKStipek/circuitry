@@ -51,6 +51,7 @@ from ..core.document_check import (
     unknown_key_warnings,
 )
 from ..core.lint import lint_orchestration
+from ..core.prompt_files import document_folder
 from ..core.runtime_plugins import load_plugins
 from ..plugins.factory import PLUGIN_REGISTRY, build_plugin
 from ..preflight import CheckResult, call_check
@@ -504,7 +505,7 @@ def validate_report(
     try:
         from ..cli.library_sources import confinement_root_for_document
 
-        _document_dir = path.resolve().parent
+        _document_dir = document_folder(path)
         _confinement_root = confinement_root_for_document(
             path,
             _document_dir,

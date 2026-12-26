@@ -889,9 +889,9 @@ class AgentPlugin:
                 raise ValueError(
                     f"agent: params['result_schema'] is not a valid JSON Schema: {malformed}"
                 )
-        result_file = (cwd_path / result_file_param).resolve() if result_file_param else None
+        result_file = followed(cwd_path / result_file_param) if result_file_param else None
         transcript_param = _optional_str(params, "transcript")
-        transcript_path = (cwd_path / transcript_param).resolve() if transcript_param else None
+        transcript_path = followed(cwd_path / transcript_param) if transcript_param else None
         if transcript_path is not None:
             try:
                 transcript_path.parent.mkdir(parents=True, exist_ok=True)

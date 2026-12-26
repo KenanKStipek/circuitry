@@ -35,6 +35,7 @@ import errno
 import hashlib
 import os
 import re
+import sys
 from collections import deque
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -179,6 +180,42 @@ def leads_into(path: str | os.PathLike[str], root: Path) -> bool:
         return path_is_inside(real_path(path, only_in=(root,)), root)
     except NotFollowed:
         return False
+
+
+def document_path(path: Path) -> Path:
+    """Where the document at *path* is, links followed. macOS opens what is
+    behind a link that can't be read, too, and says itself where that is: for a
+    document, such a link is like any other. (``Path.resolve`` stops there
+    before Python 3.13, and takes the link for a file since.)"""
+    try:
+        return real_path(path)
+    except NotFollowed as exc:
+        return _as_opened(path) or exc.so_far
+
+
+def document_folder(path: Path) -> Path:
+    """The folder that the document at *path* is in, where its own paths lead
+    from."""
+    return document_path(path).parent
+
+
+def _as_opened(path: Path) -> Path | None:
+    """The path that macOS has for what it opens at *path*."""
+    if sys.platform != "darwin":
+        return None
+    import fcntl
+
+    try:
+        opened = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        name = fcntl.fcntl(opened, fcntl.F_GETPATH, bytes(1024))
+    except OSError:
+        return None
+    finally:
+        os.close(opened)
+    return Path(os.fsdecode(name.rstrip(b"\0")))
 
 
 def in_its_folder(entry: Path) -> Path:

@@ -45,7 +45,7 @@
 //! never a hard error.
 
 use crate::library;
-use crate::prompt_files::leads_into;
+use crate::prompt_files::{document_path, leads_into};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::HashSet;
@@ -216,7 +216,7 @@ pub(crate) fn resolve_reference(
             .find(|candidate| candidate.is_file())
     })?;
     Some(Found {
-        path: named.canonicalize().ok()?,
+        path: document_path(&named),
         named: std::path::absolute(&named).unwrap_or(named),
     })
 }
@@ -277,8 +277,7 @@ pub(crate) fn follow_use(
 /// followed as a run does.
 pub(crate) fn start_folder(entry_path: Option<&Path>) -> Option<PathBuf> {
     let entry = entry_path?;
-    let resolved = entry.canonicalize().unwrap_or_else(|_| entry.to_path_buf());
-    resolved.parent().map(Path::to_path_buf)
+    document_path(entry).parent().map(Path::to_path_buf)
 }
 
 /// Universal-newline text read, `None` for any IO/UTF-8 failure --
@@ -388,13 +387,11 @@ impl Walk<'_> {
         entry_path: Option<&Path>,
         came_in: Option<&Path>,
     ) -> Vec<Child> {
-        let root = entry_path.and_then(|path| {
-            Some(Seen::File {
-                path: path.canonicalize().ok()?,
-                format: format_of(path),
-                came_in: came_in.map(PathBuf::from),
-                is_entry: false,
-            })
+        let root = entry_path.map(|path| Seen::File {
+            path: document_path(path),
+            format: format_of(path),
+            came_in: came_in.map(PathBuf::from),
+            is_entry: false,
         });
         let mut seen: HashSet<Seen> = root.into_iter().collect();
         let mut out = Vec::new();
@@ -507,7 +504,7 @@ pub(crate) fn own_files(
 /// once, the root left out. What `cli/document_consent.py::approval_for` walks,
 /// but for library entries.
 pub(crate) fn iter_own_files(document: &Value, path: &Path, came_in: &Path) -> Vec<(Found, Value)> {
-    let root = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let root = document_path(path);
     let mut seen = HashSet::from([root.clone()]);
     let mut out = Vec::new();
     visit_own_files(document, root.parent(), came_in, &mut seen, &mut out);
@@ -563,6 +560,39 @@ pub(crate) fn names_a_library_entry(
             inline_children(document)
                 .find_map(|child| names_a_library_entry(&child, folder, came_in))
         })
+}
+
+/// `core/cycle_check.py::names_a_missing_file`: whether a library's document
+/// names a file by its path, itself or in an `inline:` child, that isn't there.
+/// The run looks for it where its user is, too, and has the same answer for it
+/// as for one of the user's. An `orchestration:` that is no file can be the name
+/// of a library entry, unless it ends like a file's, is a whole path or has a
+/// `..` in it. *folder* is where its paths lead from, *came_in* the one it came
+/// in.
+pub(crate) fn names_a_missing_file(
+    document: &Value,
+    folder: Option<&Path>,
+    came_in: Option<&Path>,
+) -> bool {
+    let is_surely_a_path = |value: &str| {
+        let path = Path::new(value);
+        matches!(format_of(path).as_str(), "yml" | "yaml" | "json" | "toon")
+            || path.is_absolute()
+            || path.components().any(|part| part == Component::ParentDir)
+    };
+    let is_missing = |effect: &Dict| {
+        if trimmed_str_field(effect, "ref").is_some() {
+            return false;
+        }
+        let value = trimmed_str_field(effect, "path").or_else(|| {
+            trimmed_str_field(effect, "orchestration").filter(|value| is_surely_a_path(value))
+        });
+        value.is_some_and(|value| {
+            !value.contains("{{") && resolve_reference(value, folder, came_in).is_none()
+        })
+    };
+    use_effect_dicts(document).into_iter().any(is_missing)
+        || inline_children(document).any(|child| names_a_missing_file(&child, folder, came_in))
 }
 
 /// Every `use` child statically

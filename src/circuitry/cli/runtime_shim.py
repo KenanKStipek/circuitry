@@ -46,6 +46,7 @@ from ..core.interface_inputs import check_interface_inputs
 from ..core.label import clean_label as _clean_label
 from ..core.label import render_document_label
 from ..core.parsed_stdout import parsed_stdout_errors
+from ..core.prompt_files import document_folder
 from ..core.prompt_record import prompt_sent_errors
 from ..core.report import build_report_payload
 from ..core.runtime_plugins import (
@@ -736,7 +737,7 @@ def run(req: RunRequest) -> RunResult:
         # its target isn't absolute or cwd-relative — see `UseRuntime`, which
         # rewrites this per-child as composition descends into subdirectories.
         runtime_config["_orchestration_dir"] = str(
-            req.orchestration_path.resolve().parent
+            document_folder(req.orchestration_path)
         )
         # What every nested runtime builds — `use` children, generated plans,
         # profile provider overrides — is checked against these as it is
@@ -873,7 +874,7 @@ def run(req: RunRequest) -> RunResult:
                 orch,
                 confinement_root=confinement_root_for_document(
                     req.orchestration_path,
-                    req.orchestration_path.resolve().parent,
+                    document_folder(req.orchestration_path),
                     library_registry=library_registry,
                     is_cache_path=document_is_cache_path,
                     remote_library_source=gate_whole_document,
@@ -991,7 +992,7 @@ def run(req: RunRequest) -> RunResult:
         from ..core.prompt_compose import RUNTIME_CONFIG_KEY as _PROMPTS_KEY
         from .library_sources import confinement_root_for_document
 
-        _document_dir = req.orchestration_path.resolve().parent
+        _document_dir = document_folder(req.orchestration_path)
         _confinement_root = confinement_root_for_document(
             req.orchestration_path,
             _document_dir,
@@ -1706,7 +1707,7 @@ def _use_path_child_check_errors(
     """
     from ..core.cycle_check import check_use_path_children
 
-    root_dir = orchestration_path.resolve().parent
+    root_dir = document_folder(orchestration_path)
     failures, soft = check_use_path_children(
         orch,
         root_path=orchestration_path,
@@ -1898,7 +1899,7 @@ def validate(
 
         from .library_sources import confinement_root_for_document
 
-        _document_dir = orchestration_path.resolve().parent
+        _document_dir = document_folder(orchestration_path)
         # Same merge `run()` applies (document `runtime:` key by key over
         # config, trusted document keeps its whole block) — just enough to
         # know the run-wide cap/named groups `cof check` would actually run
