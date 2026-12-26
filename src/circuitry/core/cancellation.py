@@ -444,10 +444,15 @@ class CancellationToken:
             kill_tracked_process(mp_proc)
         return first
 
-    def kill_cleanup_processes_too(self) -> None:
+    def kill_cleanup_processes_too(self, *, then_exit: bool = False) -> None:
         """Kill every process :meth:`request` is sparing because a
         `finally:` started it -- called only by ``cli.interrupts``'s own
         handler, only for a genuine *second* SIGINT/SIGTERM (#796).
+
+        With *then_exit* the caller ends this process next, and
+        :attr:`_lock` is not given back: another thread whose step's
+        process dies here waits for it (:meth:`track`, on its way out), so
+        nothing records that step's end, or goes on after it.
 
         Deliberately a separate method, not another call to
         :meth:`request`: that call's own docstring explains why
@@ -460,6 +465,8 @@ class CancellationToken:
         all -- by the time a second signal's handler calls this, the
         first one already set it.
         """
+        if then_exit:
+            self._lock.acquire()
         with self._lock:
             procs = [p for p, in_cleanup in self._processes.items() if in_cleanup]
             mp_procs = [p for p, in_cleanup in self._mp_processes.items() if in_cleanup]
