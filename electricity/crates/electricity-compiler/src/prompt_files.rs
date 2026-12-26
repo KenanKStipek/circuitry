@@ -745,10 +745,10 @@ pub fn followed(path: &Path) -> PathBuf {
     real_path(path).unwrap_or_else(|stopped| stopped.so_far)
 }
 
-/// Where the document at *path* is, links followed, or as far as that goes.
-/// Never relative: everything is inside an empty folder.
-pub(crate) fn resolved(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| followed(path))
+/// `core/prompt_files.py::document_path`: where the document at *path* is,
+/// links followed, or as far as that goes.
+pub fn document_path(path: &Path) -> PathBuf {
+    electricity_config::located(path).unwrap_or_else(|_| followed(path))
 }
 
 /// [`real_path`] of *path*, which has to be inside *root*. One that has left it

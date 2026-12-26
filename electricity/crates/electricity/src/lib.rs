@@ -532,9 +532,7 @@ fn concurrency_limits(runtime: Option<&Value>) -> (Option<usize>, Vec<(String, u
 /// _orchestration_dir` metadata, never anything this crate's own checks
 /// rely on.
 fn orchestration_dir_string(path: &std::path::Path) -> String {
-    let resolved = path
-        .canonicalize()
-        .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default().join(path));
+    let resolved = electricity_compiler::prompt_files::document_path(path);
     resolved.parent().unwrap_or(&resolved).display().to_string()
 }
 

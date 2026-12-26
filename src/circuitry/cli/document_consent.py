@@ -50,7 +50,7 @@ from ..core.cycle_check import (
     names_a_missing_file,
     uses,
 )
-from ..core.prompt_files import document_folder, followed, path_is_inside
+from ..core.prompt_files import document_folder, document_path, path_is_inside
 from .allowlist import document_capabilities
 from .config_trust import _read_raw_store
 
@@ -185,7 +185,7 @@ def _approve(
     from ..core.prompt_compose import relative_label
     from .library_sources import library_root
 
-    root = followed(path)
+    root = document_path(path)
     folder = root.parent
     came_in = library_root(path, runtime=runtime)
     registry = build_registry(runtime)
@@ -339,7 +339,7 @@ def file_digest(
     )
 
     data = read_file_cached(path, file_cache)
-    folder = followed(path).parent
+    folder = document_folder(path)
     leads_to: list[str | bytes] = []
     suffix = path.suffix.lower()
     if suffix not in (".yml", ".yaml"):

@@ -50,7 +50,7 @@ from textual.widgets import Button, Input, Label, Select, Static
 
 from ..cli.config import CircuitryConfig, resolve_config
 from ..cli.runtime_shim import RunRequest, RunResult
-from ..core.prompt_files import followed
+from ..core.prompt_files import document_path
 from .execution import (
     ExecNode,
     PlanNode,
@@ -460,7 +460,7 @@ class RunScreen(ViewScreen):
         self.app.pending_remote_library_source = False  # type: ignore[attr-defined]
 
         choice = next(
-            (c for c in self._choices if followed(c.path) == followed(path)), None
+            (c for c in self._choices if document_path(c.path) == document_path(path)), None
         )
         if choice is None:
             # Handed a file the picker never scanned (a fresh save, or one

@@ -42,7 +42,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import yaml  # type: ignore[import-untyped]
 
-from ..core.prompt_files import NotFollowed, followed, path_is_inside, real_path
+from ..core.prompt_files import NotFollowed, document_path, path_is_inside, real_path
 from .config import CircuitryConfig
 from .registry import _curation_dir, _name_matches, _normalise_entry, load_index
 
@@ -562,19 +562,14 @@ class LibraryRegistry:
         ``REFRESHABLE`` source's cache counts (#337).
 
         Compares directory *identity* (``st_dev``/``st_ino``), not path
-        strings. Following the symlinks (``real_path``) does not fix letter
+        strings. Following the symlinks (``document_path``) does not fix letter
         case or macOS firmlinks (``/System/Volumes/Data/...``), so a string
         comparison would let a case-altered or firmlinked path to the exact
         same cache directory skip the gate on a case-insensitive filesystem
         (macOS's default).
-
-        A path that can't be followed could lead into one: macOS opens what is
-        behind a link that nobody may read. It counts as if it did.
         """
         try:
-            resolved = real_path(path)
-        except NotFollowed:
-            return True
+            resolved = document_path(path)
         except OSError:
             return False
 
@@ -635,7 +630,7 @@ class LibraryRegistry:
         project search, so this stays fail-closed either way).
         """
         try:
-            resolved = followed(path)
+            resolved = document_path(path)
         except OSError:
             return None
         for source in self.sources:
@@ -762,7 +757,7 @@ def library_root(path: Path, *, runtime: dict[str, Any] | None) -> Path:
     from ..core.prompt_files import default_project_root
 
     registry = LibraryRegistry.from_runtime(runtime)
-    document = followed(path)
+    document = document_path(path)
     if registry.is_cache_path(document):
         return registry.cached_tree_root(document) or document.parent
     roots = [getattr(source, "root", None) for source in registry.sources]

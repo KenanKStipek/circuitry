@@ -9,7 +9,7 @@
 
 use crate::CompileError;
 use crate::digest::{prompt_file_bytes, referenced_files, relative_label};
-use crate::prompt_files::{resolve_prompt_file_path, resolved};
+use crate::prompt_files::{document_path, resolve_prompt_file_path};
 use crate::use_children::{
     iter_own_files, iter_use_children, names_a_library_entry, names_a_missing_file, own_files,
 };
@@ -60,7 +60,7 @@ pub(crate) fn cached_tree_root(path: &Path, runtime: Option<&Value>) -> Option<P
 /// the user's. That is the tree it was fetched in, or its own directory where
 /// that isn't known.
 pub fn library_root(path: &Path, runtime: Option<&Value>) -> PathBuf {
-    let document = resolved(path);
+    let document = document_path(path);
     cached_tree_root(&document, runtime)
         .unwrap_or_else(|| document.parent().unwrap_or(&document).to_path_buf())
 }
@@ -94,7 +94,7 @@ pub fn approval_for(
     runtime: Option<&Value>,
 ) -> Result<Approval, CompileError> {
     let came_in = library_root(path, runtime);
-    let root = resolved(path);
+    let root = document_path(path);
     let folder = folder_of(path);
     let mut files = BTreeMap::new();
     let mut used: BTreeSet<[String; 3]> = BTreeSet::new();
@@ -190,7 +190,7 @@ fn digest_of<'a>(kind: &'a str, parts: impl Iterator<Item = &'a [u8]>) -> String
 
 /// The folder that the document at *path* is in, links followed.
 fn folder_of(path: &Path) -> PathBuf {
-    let document = resolved(path);
+    let document = document_path(path);
     document.parent().unwrap_or(&document).to_path_buf()
 }
 
@@ -217,8 +217,7 @@ pub fn is_profile_beside(profile: &Path, path: &Path) -> bool {
     let Some((folder, name)) = profile.parent().zip(profile.file_name()) else {
         return false;
     };
-    let named = folder.canonicalize().map(|folder| folder.join(name));
-    named.is_ok_and(|named| profiles_beside(&folder_of(path)).contains(&named))
+    profiles_beside(&folder_of(path)).contains(&document_path(folder).join(name))
 }
 
 /// What one library document may do.

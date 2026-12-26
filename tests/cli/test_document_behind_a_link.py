@@ -1,9 +1,10 @@
 """A document behind a link that can't be read. macOS opens it all the same,
-and Python before 3.13 can't say where it leads (#1010)."""
+but Python before 3.13 stopped there (#1010)."""
 
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -13,8 +14,8 @@ from typer.testing import CliRunner
 
 from circuitry.cli.app import app
 from circuitry.cli.config import CircuitryConfig
-from circuitry.cli.library_sources import LibraryRegistry
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run, validate
+from circuitry.core.prompt_files import document_folder, document_path
 
 HELLO = {"type": "yield", "name": "y", "template": "hello"}
 SHELL = {"type": "tool", "name": "say", "provider": "shell", "params": {"command": "echo", "args": ["ran"]}}
@@ -62,14 +63,24 @@ def test_it_runs(folder: Path) -> None:
         assert validate(folder / f"{name}.yml")["ok"]
 
 
-def test_it_counts_as_a_librarys(folder: Path) -> None:
-    """It could be one, and nobody can say."""
-    assert LibraryRegistry([]).is_cache_path(folder / "shell-link.yml")
-    assert not LibraryRegistry([]).is_cache_path(folder / "shell.yml")
-    assert _run(folder / "shell.yml").ok
-    refused = _run(folder / "shell-link.yml")
-    assert not refused.ok and "nobody has consented to: shell." in str(refused.error)
-    assert _run(folder / "shell-link.yml", allow_capabilities=frozenset({"shell"})).ok
+def test_it_is_still_the_users_own(folder: Path) -> None:
+    result = _run(folder / "shell-link.yml")
+    assert result.ok, result.error
+    assert result.state["prime"]["say"]["value"] == "ran\n"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="links have no permissions here")
+def test_the_system_says_where_it_is(folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "in").symlink_to(folder)
+    (tmp_path / "gone").symlink_to("nowhere")
+    for name in ("in", "gone"):
+        forbid_reading(tmp_path / name, monkeypatch)
+    here = folder.resolve()
+    for path in ("hello.yml", "hello-link.yml", "in/hello.yml", "in/hello-link.yml", f"in/../{here.name}/in/hello-link.yml"):
+        assert document_path(folder / path) == here / "hello.yml", path
+        assert document_folder(folder / path) == here
+    # What isn't there is where the link is.
+    assert document_path(folder / "gone") == here / "gone"
 
 
 def test_the_commands_take_it(folder: Path) -> None:

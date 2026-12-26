@@ -2808,39 +2808,57 @@ def test_a_link_that_cannot_be_read_does_not_lead_a_library_document_out(
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="links have no permissions here")
 @pytest.mark.parametrize("engine", ENGINES)
-def test_a_library_document_is_one_behind_a_link_that_cannot_be_read(
+def test_a_document_behind_a_link_that_cannot_be_read_stays_whose_it_is(
     tmp_path: Path, electricity_binary: Path, engine: str
 ) -> None:
-    """Nobody can say where that leads, so it could be one (#1010)."""
-    home_dir, case_dir = tmp_path / "home", tmp_path / "case"
+    """The system says where it is (#1010)."""
+    home_dir, case_dir, own = tmp_path / "home", tmp_path / "case", tmp_path / "own"
     theirs = home_dir / ".cache" / "circuitry" / "library" / "hub" / "abc"
-    theirs.mkdir(parents=True)
     _write_case(case_dir, "effects: []")
-    (theirs / "shell.yml").write_text(f"effects: [{SHELL_STEP}]", encoding="utf-8")
-    (theirs / "plain.yml").write_text("effects: [{type: yield, name: y, template: hello}]", encoding="utf-8")
-    reads = {"type": "yield", "name": "y", "template": {"file": "../outside.md"}}
-    (theirs / "reads.yml").write_text(json.dumps({"effects": [reads]}), encoding="utf-8")
-    (tmp_path / "outside.md").write_text("MY PRIVATE TEXT", encoding="utf-8")
-    for name, target in {
-        "shell.yml": theirs / "shell.yml", "plain.yml": theirs / "plain.yml", "reads.yml": theirs / "reads.yml",
-        "folder": theirs,
-    }.items():  # fmt: skip
-        (case_dir / name).symlink_to(target)
-        os.lchmod(case_dir / name, 0)
-    uses = {"type": "use", "name": "u", "path": "shell.yml"}
-    (case_dir / "uses.yml").write_text(json.dumps({"effects": [uses]}), encoding="utf-8")
+    for folder in (theirs, own / "profiles", case_dir / "sub"):
+        folder.mkdir(parents=True)
+    shell = f"effects: [{SHELL_STEP}]"
+    reads = "effects: [{type: yield, name: y, template: {file: ../private.md}}]"
+    documents = {
+        "plain.yml": "effects: [{type: yield, name: y, template: hello}]", "shell.yml": shell, "reads.yml": reads,
+        "beside.yml": reads.replace("../", ""),
+    }  # fmt: skip
+    for name, text in documents.items():
+        (theirs / name).write_text(text, encoding="utf-8")
+        (case_dir / name).symlink_to(theirs / name)
+        (case_dir / "sub" / name).symlink_to(theirs / name)
+    (own / "shell.yml").write_text(shell, encoding="utf-8")
+    (own / "profiles" / "p.yml").write_text("out: from-the-profile.json", encoding="utf-8")
+    (case_dir / "theirs").symlink_to(theirs)
+    (case_dir / "own.yml").symlink_to(own / "shell.yml")
+    (case_dir / "mine").symlink_to(own)
+    (case_dir / "private.md").write_text("MY PRIVATE TEXT", encoding="utf-8")
+    for link in (*case_dir.iterdir(), *(case_dir / "sub").iterdir()):
+        if link.is_symlink():
+            os.lchmod(link, 0)
 
-    def said(document: str) -> str:
-        command = [document, "--config", "config.json", "--out", "out.json"]
-        result = _run(engine, electricity_binary, case_dir, home_dir, command)
-        state = (case_dir / "out.json").read_text(encoding="utf-8")
-        assert "MY PRIVATE TEXT" not in result.stdout + state
+    def said(document: str, *args: str) -> str:
+        result = _run(engine, electricity_binary, case_dir, home_dir, [document, "--config", "config.json", *args])
+        assert "MY PRIVATE TEXT" not in result.stdout
         return "it ran" if result.returncode == 0 else json.loads(result.stdout)["error"]
 
-    for document in ("shell.yml", "folder/shell.yml", "uses.yml"):
-        assert "needs capabilities nobody has consented to: shell." in said(document), document
-    assert said("plain.yml") == said("folder/plain.yml") == "it ran"
-    assert "resolves outside the project" in said("reads.yml")
+    def used(document: str) -> str:
+        step = {"type": "use", "name": "u", "path": document, "outputs": {"v": "prime.y.value"}}
+        (case_dir / "uses.yml").write_text(json.dumps({"effects": [step]}), encoding="utf-8")
+        return said("uses.yml")
+
+    for document in ("shell.yml", "theirs/shell.yml"):
+        for answer in (said(document), used(document)):
+            assert "needs capabilities nobody has consented to: shell." in answer, document
+    assert said("plain.yml") == said("theirs/plain.yml") == used("plain.yml") == "it ran"
+    for document in ("reads.yml", "sub/reads.yml", "theirs/reads.yml"):
+        assert "resolves outside the project" in said(document) and "resolves outside" in used(document), document
+    # What is beside the link isn't beside the document.
+    assert "'private.md' does not exist" in said("beside.yml")
+    # The user's own.
+    profile = "p" if engine == "cof" else "mine/profiles/p.yml"
+    assert said("own.yml") == said("mine/shell.yml", "--profile", profile) == "it ran"
+    assert (case_dir / "from-the-profile.json").is_file()
 
 
 @pytest.mark.parametrize("engine", ENGINES)

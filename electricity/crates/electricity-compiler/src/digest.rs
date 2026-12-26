@@ -12,7 +12,9 @@
 
 use crate::CompileError;
 use crate::compose::{CHILD_LISTS, dict_get, effects_or_steps, finally_list};
-use crate::prompt_files::{MAX_PROMPT_FILE_BYTES, file_shaped, resolve_prompt_file_path, resolved};
+use crate::prompt_files::{
+    MAX_PROMPT_FILE_BYTES, document_path, file_shaped, resolve_prompt_file_path,
+};
 use electricity_value::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -53,7 +55,7 @@ pub fn document_content_digest(
     let mut hasher = Sha256::new();
     hasher.update(&document_bytes);
 
-    let document_path = resolved(resolved_path);
+    let document_path = document_path(resolved_path);
     let document_dir = document_path.parent().unwrap_or(&document_path);
     let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
     for (_, file_value) in referenced_files(document) {
@@ -119,7 +121,7 @@ pub fn legacy_document_sha256(
     let mut hasher = Sha256::new();
     hasher.update(&document_bytes);
 
-    if let Some(document_dir) = resolved(resolved_path).parent() {
+    if let Some(document_dir) = document_path(resolved_path).parent() {
         let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
         for value in referenced_file_values(document) {
             let Some(file_value) = file_shaped(value) else {

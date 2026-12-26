@@ -28,7 +28,7 @@ from ..cli.orchestration_loader import ORCHESTRATION_SUFFIXES, load_orchestratio
 from ..cli.registry import load_index, resolve_bundled
 from ..cli.runtime_shim import RunRequest, RunResult
 from ..cli.runtime_shim import run as shim_run
-from ..core.prompt_files import followed
+from ..core.prompt_files import document_path
 
 __all__ = [
     "CANCEL_MESSAGE",
@@ -150,7 +150,7 @@ def local_choices(root: Path) -> list[OrchestrationChoice]:
             if not path.is_file() or path.suffix.lower() not in ORCHESTRATION_SUFFIXES:
                 continue
             scanned += 1
-            resolved = followed(path)
+            resolved = document_path(path)
             if resolved in seen:
                 continue
             orch = _try_load(path)

@@ -660,7 +660,7 @@ pub fn cached_tree_root(
     home: Option<&Path>,
     runtime: Option<&Value>,
 ) -> Option<PathBuf> {
-    let resolved = path.canonicalize().ok()?;
+    let resolved = crate::located(path).ok()?;
     let shared = cache_root(env, home);
     let tree = |source: GithubSource| {
         let dir = source.cache_dir.or(shared.clone())?.join(source.folder?);
@@ -699,17 +699,14 @@ fn safe_dir_name(name: &str) -> String {
 /// same reason the reference does: a case-altered or firmlinked path to
 /// the exact same cache directory must not skip the gate on a
 /// case-insensitive filesystem.
-///
-/// A path that can't be followed could lead into one: macOS opens what is
-/// behind a link that nobody may read. It counts as if it did.
 pub fn is_cache_path(
     path: &Path,
     env: &HashMap<String, String>,
     home: Option<&Path>,
     runtime: Option<&Value>,
 ) -> bool {
-    let Ok(resolved) = path.canonicalize() else {
-        return path.exists();
+    let Ok(resolved) = crate::located(path) else {
+        return false;
     };
     let mut ancestor_stats = Vec::new();
     let mut current = Some(resolved.as_path());

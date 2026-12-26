@@ -20,7 +20,7 @@ from typer.core import TyperGroup
 
 from ..core.label import clean_label
 from ..core.prompt_compose import document_content_digest
-from ..core.prompt_files import document_folder, followed
+from ..core.prompt_files import document_folder, document_path
 from ..core.resume import _legacy_document_sha256
 from ..core.saved_state import dumps_saved_state
 from ..core.store import build_persistence_backend
@@ -2754,7 +2754,7 @@ def eject_cmd(
 
     write_ejected(bundled_path.read_text(encoding="utf-8"), dest)
     console.print(f"[green]Ejected:[/green] {escape(str(dest))}")
-    if not is_bundled(followed(bundled_path)):
+    if not is_bundled(document_path(bundled_path)):
         console.print(
             "[yellow]Somebody else wrote it, and the copy counts as yours:[/yellow] "
             "read it before you run it."

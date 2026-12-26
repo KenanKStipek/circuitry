@@ -45,7 +45,7 @@
 //! never a hard error.
 
 use crate::library;
-use crate::prompt_files::{leads_into, resolved};
+use crate::prompt_files::{document_path, leads_into};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::HashSet;
@@ -216,7 +216,7 @@ pub(crate) fn resolve_reference(
             .find(|candidate| candidate.is_file())
     })?;
     Some(Found {
-        path: resolved(&named),
+        path: document_path(&named),
         named: std::path::absolute(&named).unwrap_or(named),
     })
 }
@@ -277,7 +277,7 @@ pub(crate) fn follow_use(
 /// followed as a run does.
 pub(crate) fn start_folder(entry_path: Option<&Path>) -> Option<PathBuf> {
     let entry = entry_path?;
-    resolved(entry).parent().map(Path::to_path_buf)
+    document_path(entry).parent().map(Path::to_path_buf)
 }
 
 /// Universal-newline text read, `None` for any IO/UTF-8 failure --
@@ -388,7 +388,7 @@ impl Walk<'_> {
         came_in: Option<&Path>,
     ) -> Vec<Child> {
         let root = entry_path.map(|path| Seen::File {
-            path: resolved(path),
+            path: document_path(path),
             format: format_of(path),
             came_in: came_in.map(PathBuf::from),
             is_entry: false,
@@ -504,7 +504,7 @@ pub(crate) fn own_files(
 /// once, the root left out. What `cli/document_consent.py::approval_for` walks,
 /// but for library entries.
 pub(crate) fn iter_own_files(document: &Value, path: &Path, came_in: &Path) -> Vec<(Found, Value)> {
-    let root = resolved(path);
+    let root = document_path(path);
     let mut seen = HashSet::from([root.clone()]);
     let mut out = Vec::new();
     visit_own_files(document, root.parent(), came_in, &mut seen, &mut out);

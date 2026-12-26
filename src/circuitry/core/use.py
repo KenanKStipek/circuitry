@@ -39,7 +39,7 @@ from .prompt_compose import (
     known_effect_names,
     render_with_composition,
 )
-from .prompt_files import document_folder, followed, leads_into
+from .prompt_files import document_folder, document_path, leads_into
 from .resume import ResumeMode
 from .saved_state import canonical_key_order
 from .store import Store
@@ -1196,7 +1196,7 @@ class UseRuntime:
         from ..cli.orchestration_loader import load_orchestration_file
 
         resolved_path = self._resolve_orchestration()
-        identity = str(followed(resolved_path))
+        identity = str(document_path(resolved_path))
         # *file_cache* is this call's own load/digest cycle (#405) — shared
         # with the compile step further down `execute` (and with every
         # retry attempt that calls back in here), so neither reads this

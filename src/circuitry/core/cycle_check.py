@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import yaml  # type: ignore[import-untyped]
 
-from .prompt_files import document_folder, followed, leads_into, read_file_cached
+from .prompt_files import document_folder, document_path, leads_into, read_file_cached
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..cli.library_sources import LibraryRegistry
@@ -147,7 +147,7 @@ def follow_use(
     ):
         outside = came_in is not None and not leads_into(on_disk, came_in)
         return Followed(
-            followed(on_disk), on_disk.absolute(), came_in, is_entry=False, outside=outside
+            document_path(on_disk), on_disk.absolute(), came_in, is_entry=False, outside=outside
         )
     if registry is None:
         return None
@@ -161,7 +161,7 @@ def follow_use(
             return None
         named, outside = found.path, found.is_outside(came_in)
     return Followed(
-        followed(named),
+        document_path(named),
         named.absolute(),
         library_root(named, runtime=runtime),
         is_entry=True,
@@ -306,7 +306,7 @@ def iter_use_children(
     # another document under another format or as a library's.
     seen: set[tuple[Any, ...]] = set()
     if root_path is not None:
-        seen.add((followed(root_path), root_path.suffix.lower(), came_in, False))
+        seen.add((document_path(root_path), root_path.suffix.lower(), came_in, False))
     out: list[Child] = []
 
     def visit(orch: dict[str, Any], folder: Path | None, came_in: Path | None) -> None:
@@ -431,7 +431,7 @@ def iter_use_path_children(
     """
     from .use import resolve_filesystem_use_path
 
-    seen: set[str] = {str(followed(root_path))} if root_path is not None else set()
+    seen: set[str] = {str(document_path(root_path))} if root_path is not None else set()
     out: list[tuple[str, dict[str, Any], Path | None]] = []
 
     def visit(orch: dict[str, Any], parent_dir: Path | None) -> None:
@@ -439,7 +439,7 @@ def iter_use_path_children(
             if kind != "path":
                 continue
             named = resolve_filesystem_use_path(value, document_dir=parent_dir)
-            resolved = followed(named) if named is not None else None
+            resolved = document_path(named) if named is not None else None
             if named is None or resolved is None or str(resolved) in seen:
                 continue
             seen.add(str(resolved))
@@ -619,7 +619,7 @@ def check_use_path_children(
         resolve_filesystem_use_path,
     )
 
-    root_identity = str(followed(root_path)) if root_path is not None else None
+    root_identity = str(document_path(root_path)) if root_path is not None else None
     seen: set[tuple[str, bool, bool]] = set()
     failures: list[tuple[str, str]] = []
     warnings: list[tuple[str, str]] = []
@@ -710,14 +710,14 @@ def check_use_path_children(
                 continue
 
             # Normalized once here, same as the run's own `identity`
-            # (`UseRuntime.execute`'s `str(followed(resolved_path))`) --
+            # (`UseRuntime.execute`'s `str(document_path(resolved_path))`) --
             # every later use of *resolved*, including the text embedded
             # in a validation-failure message below, is this same
             # normalized path, not the possibly cwd-relative or
             # `..`-containing one `resolve_filesystem_use_path` returned,
             # so the embedded text stays the same regardless of the
             # caller's own cwd.
-            resolved = followed(resolved)
+            resolved = document_path(resolved)
             key = str(resolved)
             if key == root_identity:
                 continue
@@ -809,7 +809,7 @@ def check_use_path_children(
         root_orch,
         document_folder(root_path) if root_path is not None else None,
         trusted,
-        str(followed(root_path)) if root_path is not None else None,
+        str(document_path(root_path)) if root_path is not None else None,
         False,
         root_came_in,
     )
@@ -888,6 +888,6 @@ def detect_cycles(
 
         return None
 
-    root_identity = str(followed(root_path)) if root_path is not None else "<root>"
+    root_identity = str(document_path(root_path)) if root_path is not None else "<root>"
     start = _start(root_path, came_in, registry=registry, runtime=runtime)
     return visit(root_orch, root_identity, *start)
