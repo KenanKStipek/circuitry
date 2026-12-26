@@ -265,6 +265,8 @@ def host_sensitive_reason(dotted_key: str) -> str | None:
     if section == "plugins":
         if len(parts) > 2 and parts[2] == "mcp":
             return "MCP server: a command Circuitry starts"
+        if parts[2:3] == ["web_search"] and parts[-1] == "base_url":
+            return "search service: where searches and its key are sent"
         if "binary" in parts[2:] or "env" in parts[2:]:
             return "tool binary or environment: what Circuitry executes"
         return "tool plugin setting"

@@ -61,6 +61,7 @@ from ..core.state_ns import migrate_legacy_state
 from ..core.store import Store, build_persistence_backend
 from ..core.store.persistence import PersistenceBackend
 from ..plugins.factory import build_plugin
+from ..plugins.web_search import WebSearchPlugin
 from ..preflight import CheckResult, call_check
 from ..secrets import runtime_env_secret_paths
 from .allowlist import (
@@ -72,6 +73,7 @@ from .allowlist import (
     profile_provider_denials,
     soft_dependency_outcomes,
     spare_effect_names,
+    tool_params_in,
     walk_orchestration_refs,
 )
 from .config import CircuitryConfig, trust_store_path
@@ -81,6 +83,7 @@ from .effective_settings import (
     EffectiveSettings,
     _merge_runtime,
     _split_orchestration_runtime,
+    _web_search_settings,
     orchestration_host_setting_warnings,
     resolve_effective_settings,
     secret_definition_sources,
@@ -2077,6 +2080,7 @@ def validate(
         # without an environment-resolved config don't hit network probes.
         # ``skip_preflight`` lets offline / structure-only contexts (CI
         # smoke tests, ``cof check --skip-preflight``) bypass it.
+        web_search_engines: list[str] = []
         if config is not None and not skip_preflight:
             preflight_runtime = with_document_aliases(config.runtime, merged_runtime)
             preflight_results = preflight(
@@ -2101,6 +2105,11 @@ def validate(
                     "warnings": lint_warnings,
                 }
             lint_warnings = [*lint_warnings, *format_preflight_warnings(soft_results)]
+            web_search_engines = [
+                result.message
+                for label, result in preflight_results
+                if label == "tool:web_search" and result.message
+            ]
 
         return {
             "ok": True,
@@ -2109,6 +2118,7 @@ def validate(
             "secrets": named_secrets,
             "secret_sources": secret_sources,
             "secret_children": secret_children,
+            **({"web_search": web_search_engines} if web_search_engines else {}),
         }
     except Exception as e:
         return {"ok": False, "errors": [str(e)], "warnings": lint_warnings}
@@ -2117,7 +2127,8 @@ def validate(
 def with_document_aliases(
     config_runtime: dict[str, Any] | None, run_runtime: dict[str, Any] | None
 ) -> dict[str, Any]:
-    """*config_runtime* plus the adapter aliases *run_runtime* defines.
+    """*config_runtime* plus the adapter aliases *run_runtime* defines, and its
+    settings for ``web_search``, which say the engine that has to be set up.
 
     Preflight builds adapters from the config alone, not from the run's merge
     of config and a trusted document's ``runtime:``. An alias that only the
@@ -2130,6 +2141,9 @@ def with_document_aliases(
     aliases = {name: adapters[name] for name in alias_names(run_runtime)}
     if aliases:
         base["adapters"] = {**(base.get("adapters") or {}), **aliases}
+    web_search = _web_search_settings(run_runtime)
+    if web_search:
+        base["plugins"] = {**(base.get("plugins") or {}), "web_search": web_search}
     return base
 
 
@@ -2235,6 +2249,15 @@ def preflight(
                     CheckResult(ok=False, missing=[], message=str(exc)),
                 )
             )
+            continue
+        if isinstance(tool, WebSearchPlugin):
+            # What it needs depends on the engine, which an effect can name.
+            checked: list[CheckResult] = []
+            for params in tool_params_in(orch, tool.name):
+                result = tool.check(params)
+                if result not in checked:
+                    checked.append(result)
+            results += [(f"tool:{tool_name}", result) for result in checked]
             continue
         results.append((f"tool:{tool_name}", call_check(tool)))
 
