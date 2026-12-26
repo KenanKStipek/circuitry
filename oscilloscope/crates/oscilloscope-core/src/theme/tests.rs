@@ -246,7 +246,7 @@ fn a_bad_file_never_stops_the_others() {
     write("loop.toml", "base = \"round\"\n");
     write("round.toml", "base = \"loop\"\n");
     write("Dracula.toml", "base = \"nord\"\n");
-    std::fs::write(dir.path().join("latin.toml"), b"base = \"\xe9\"\n").unwrap();
+    std::fs::write(dir.path().join("latin.toml"), b"base = \"nord\"\n# \xe9\n").unwrap();
     std::fs::create_dir(dir.path().join("folder.toml")).unwrap();
     write(".hidden.toml", "nonsense");
     write("notes.txt", "nonsense");
@@ -270,7 +270,7 @@ fn a_bad_file_never_stops_the_others() {
         ("Dracula.toml", None),
         ("bad.toml", Some(2)),
         ("folder.toml", None),
-        ("latin.toml", None),
+        ("latin.toml", Some(2)),
         ("loop.toml", Some(1)),
         ("lost.toml", Some(2)),
         ("round.toml", Some(1)),
@@ -317,6 +317,20 @@ fn a_saved_theme_that_is_a_link_stays_one() {
     assert!(themes.join("mine.toml").is_symlink());
     let text = std::fs::read_to_string(&kept).unwrap();
     assert!(text.starts_with("base = \"dracula\""), "{text}");
+}
+
+#[test]
+fn a_theme_never_replaces_one_whose_name_differs_in_case_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    for (first, second) in [("ink", "Ink"), ("Größe", "GRÖßE")] {
+        let path = save(dir.path(), &file(first, "nord", &[])).unwrap();
+        let problem = save(dir.path(), &file(second, "dracula", &[])).unwrap_err();
+        assert!(problem.message.contains(first), "{}", problem.message);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("base = \"nord\""), "{text}");
+        // Its own name still replaces it.
+        save(dir.path(), &file(first, "nord", &[])).unwrap();
+    }
 }
 
 #[test]

@@ -514,11 +514,6 @@ pub struct Loaded {
 /// problem and never stops the others.
 pub fn load_dir(dir: &Path) -> Loaded {
     let mut loaded = Loaded::default();
-    let unreadable = |path: &Path, err: &std::io::Error| Problem {
-        path: path.to_path_buf(),
-        line: None,
-        message: format!("it can't be read: {err}"),
-    };
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) => {
@@ -541,9 +536,7 @@ pub fn load_dir(dir: &Path) -> Loaded {
     let mut files = Vec::new();
     let mut origins = Vec::new();
     for path in paths {
-        let read = read_text(&path)
-            .map_err(|err| unreadable(&path, &err))
-            .and_then(|text| parse_with_base_line(&text, &path));
+        let read = read_text(&path).and_then(|text| parse_with_base_line(&text, &path));
         match read {
             Ok((file, base_line)) => {
                 files.push(file);
@@ -566,17 +559,48 @@ pub fn load_dir(dir: &Path) -> Loaded {
     loaded
 }
 
-/// Reads a regular file's text: opening a pipe would wait for a writer.
-fn read_text(path: &Path) -> std::io::Result<String> {
-    if !std::fs::metadata(path)?.is_file() {
-        return Err(std::io::Error::other("it isn't a file"));
+fn unreadable(path: &Path, err: &std::io::Error) -> Problem {
+    Problem {
+        path: path.to_path_buf(),
+        line: None,
+        message: format!("it can't be read: {err}"),
     }
-    std::fs::read_to_string(path)
+}
+
+/// Reads a regular file's text: opening a pipe would wait for a writer.
+fn read_text(path: &Path) -> Result<String, Problem> {
+    let read = || {
+        if !std::fs::metadata(path)?.is_file() {
+            return Err(std::io::Error::other("it isn't a file"));
+        }
+        std::fs::read(path)
+    };
+    let bytes = read().map_err(|err| unreadable(path, &err))?;
+    String::from_utf8(bytes).map_err(|err| {
+        let before = &err.as_bytes()[..err.utf8_error().valid_up_to()];
+        Problem {
+            path: path.to_path_buf(),
+            line: Some(before.iter().filter(|&&byte| byte == b'\n').count() + 1),
+            message: "it isn't UTF-8 text".to_string(),
+        }
+    })
+}
+
+/// The theme in `dir` whose name is `name` in other letters (`Ink` for
+/// `ink`): most disks of macOS and Windows take both for one file.
+fn same_but_for_case(dir: &Path, name: &str) -> Option<String> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut names = entries.flatten().filter_map(|entry| {
+        let file = entry.file_name().into_string().ok()?;
+        Some(file.strip_suffix(".toml")?.to_string())
+    });
+    names.find(|other| other != name && other.to_lowercase() == name.to_lowercase())
 }
 
 /// Writes a theme file into `dir`, over the one with its name if there
 /// is one, and returns its path. A reader sees the old file or the new
-/// one, never a part of it.
+/// one, never a part of it. A name that another theme has in capitals or
+/// small letters is refused.
 pub fn save(dir: &Path, file: &ThemeFile) -> Result<PathBuf, Problem> {
     let problem = |path: &Path, message: String| Problem {
         path: path.to_path_buf(),
@@ -585,6 +609,12 @@ pub fn save(dir: &Path, file: &ThemeFile) -> Result<PathBuf, Problem> {
     };
     check_name(&file.name).map_err(|message| problem(dir, message))?;
     let path = dir.join(format!("{}.toml", file.name));
+    if let Some(other) = same_but_for_case(dir, &file.name) {
+        return Err(problem(
+            &path,
+            format!("there is a theme {other:?}, and not every system tells the two names apart"),
+        ));
+    }
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
         // A theme that is a link into another folder stays one.
