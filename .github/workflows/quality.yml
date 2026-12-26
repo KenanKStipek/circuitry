@@ -106,6 +106,16 @@ jobs:
           name: coverage-report
           path: coverage.xml
 
+      # requirements-dev.txt has version 3, which the run above used. Before
+      # 2.6 the client queries databases, from 2.6 on their data sources.
+      - name: Run the notion tests with notion-client 2
+        if: matrix.python-version == '3.11'
+        run: |
+          for client in "notion-client>=2.0,<2.6" "notion-client>=2.6,<3"; do
+            pip install "$client"
+            pytest -q tests/plugins/test_notion.py
+          done
+
   lint-typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 10

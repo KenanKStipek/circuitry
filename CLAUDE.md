@@ -47,7 +47,7 @@ install can pass or fail on findings CI won't reproduce.
 To bump one of `requirements-dev.txt`'s own pins: change the version there,
 reinstall (`pip install -e ".[tools]" -c electricity/scripts/generator-constraints.txt && pip install -r requirements-dev.txt`),
 and run the gate above. `requirements-dev.txt` pins the dev *tools*
-(pytest, mypy, ruff, textual, mongomock, opentelemetry-*) — never the
+(pytest, mypy, ruff, textual, mongomock, notion-client, opentelemetry-*) — never the
 reference libraries the conformance suite and electricity's generated-files
 job compare `cof`'s behaviour against (jsonschema, PyYAML, chevron,
 cel-python, and the libraries underneath them), which are
