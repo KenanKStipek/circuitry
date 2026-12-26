@@ -1,6 +1,6 @@
 # The Studio's app
 
-Circuitry Studio's window: a [Tauri](https://tauri.app) shell in `src-tauri/`, and a page in `src/` (SolidJS 2, Tailwind 4 with daisyUI 5, [UI SDK](https://ui-sdk.dev) for behavior). What the app knows and does without a window is in `../crates/studio-core`.
+Circuitry Studio's window: a [Tauri](https://tauri.app) shell in `src-tauri/`, and a page in `src/` (SolidJS 2, Tailwind 4 with daisyUI 5, [UI SDK](https://ui-sdk.dev) for behavior). What the app knows and does without a window is in `../crates/studio-core`. [The design](../DESIGN.md) says what it will be.
 
 So far it has the frame (tabs, panes, commands, help, menus) and the themes. The screens are empty, and there is nothing to install yet.
 
