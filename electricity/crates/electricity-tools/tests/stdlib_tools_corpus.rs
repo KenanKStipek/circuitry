@@ -77,12 +77,20 @@ impl From<TaggedValue> for Value {
     }
 }
 
+/// *text* with *root* for its `<root>`, and what is behind that with the
+/// system's own separators.
+fn at_root(text: &str, root: &str) -> String {
+    let separator = std::path::MAIN_SEPARATOR_STR;
+    let text = text.replace("<root>/", &format!("<root>{separator}"));
+    text.replace("<root>", root)
+}
+
 /// Replaces `<root>` with *root* in every string leaf of a decoded
 /// [`TaggedValue`] -- the reverse of the generator's own redaction.
 fn substitute_root(tagged: TaggedValue, root: &str) -> TaggedValue {
     match tagged {
         TaggedValue::Str { v } => TaggedValue::Str {
-            v: v.replace("<root>", root),
+            v: at_root(&v, root),
         },
         TaggedValue::List { v } => TaggedValue::List {
             v: v.into_iter().map(|t| substitute_root(t, root)).collect(),
@@ -172,7 +180,7 @@ async fn run_case(
             }
         }
         (Err(err), None, None, Some(expected)) => {
-            let expected = expected.replace("<root>", root);
+            let expected = at_root(&expected, root);
             if err.message != expected {
                 failures.push(format!(
                     "{name}/{}: expected err {expected:?}, got {:?}",

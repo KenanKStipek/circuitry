@@ -187,7 +187,7 @@ mod tests {
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("claude");
+        let path = dir.join(format!("claude{}", std::env::consts::EXE_SUFFIX));
         std::fs::write(&path, "#!/bin/sh\n").unwrap();
         make_executable(&path);
         let result = check_binary("claude_code", &path.to_string_lossy());

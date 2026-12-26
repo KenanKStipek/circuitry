@@ -1718,7 +1718,8 @@ def assert_events_equal(actual_text: str, expected_text: str) -> None:
     _assert_compact_wire_format(expected_text, label="expected")
     if os.name == "nt":  # See `_is_same`: a line is JSON, with nothing else escaped by `\\`.
         actual_text, expected_text = (
-            re.sub(r"(?:\\\\)+", "/", text) for text in (actual_text, expected_text)
+            re.sub(r"\.exe\b", "", re.sub(r"(?:\\\\)+", "/", text), flags=re.IGNORECASE)
+            for text in (actual_text, expected_text)
         )
     actual = parse_event_lines(actual_text)
     expected = parse_event_lines(expected_text)

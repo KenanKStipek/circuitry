@@ -193,5 +193,5 @@ fn line_location(line: &str) -> &str {
 /// compares equal to the golden file's own `<root>`-normalized text.
 pub fn normalize(actual: &str, root: &Path) -> String {
     let actual = actual.replace(&*root.to_string_lossy(), "<root>");
-    electricity_platform::test_support::with_slashes(&actual)
+    electricity_platform::test_support::with_slashes_behind(&actual, "<root>")
 }

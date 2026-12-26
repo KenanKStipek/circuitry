@@ -174,7 +174,8 @@ mod tests {
     fn call_ctx<'a>(path: &'a EffectPath, token: &'a CancellationToken) -> CallContext<'a> {
         CallContext {
             path,
-            timeout_seconds: 5,
+            // (Git's `sh` takes a while to start on a busy Windows.)
+            timeout_seconds: if cfg!(windows) { 60 } else { 5 },
             token,
             on_progress: None,
         }
@@ -285,7 +286,7 @@ mod tests {
         let on_progress = |p: GenerateProgress| deltas.borrow_mut().push((p.kind, p.delta_text));
         let call = CallContext {
             path: &path,
-            timeout_seconds: 5,
+            timeout_seconds: if cfg!(windows) { 60 } else { 5 },
             token: &token,
             on_progress: Some(&on_progress),
         };

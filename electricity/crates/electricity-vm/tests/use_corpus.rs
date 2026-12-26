@@ -792,10 +792,11 @@ fn normalize_temp_paths(value: &mut Value, replacements: &[String]) {
     ordered.sort_by_key(|s| std::cmp::Reverse(s.len()));
     match value {
         Value::Str(s) => {
+            *s = electricity_platform::test_support::with_slashes(s);
             for old in ordered {
+                let old = electricity_platform::test_support::with_slashes(old);
                 if s.contains(old.as_str()) {
                     *s = s.replace(old.as_str(), "<temp>");
-                    *s = electricity_platform::test_support::with_slashes(s);
                 }
             }
         }

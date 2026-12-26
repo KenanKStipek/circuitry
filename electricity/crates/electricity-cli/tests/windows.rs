@@ -86,22 +86,16 @@ fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
     }
 }
 
-/// A command that starts another PowerShell, writes the pid of that to the file
+/// A script for Git's `sh` that starts a `sleep`, writes its pid to the file
 /// *name*, and waits for it.
 fn with_child(name: &str) -> String {
-    format!(
-        "$p = Start-Process powershell -NoNewWindow -PassThru -ArgumentList \
-         '-NoProfile','-Command','Start-Sleep 120'; \
-         [IO.File]::WriteAllText((Join-Path $PWD '{name}'), [string]$p.Id); $p.WaitForExit()"
-    )
+    format!("sleep 300 & cat /proc/$!/winpid > {name}; wait")
 }
 
 fn shell_step(name: &str, script: &str, more: &str) -> String {
-    let script = script.replace('\'', "''");
     format!(
         "  - name: {name}\n    type: tool\n    provider: shell\n{more}    params:\n      \
-         command: powershell\n      allowed_commands: [powershell]\n      \
-         args: ['-NoProfile', '-Command', '{script}']\n"
+         command: sh\n      allowed_commands: [sh]\n      args: ['-c', '{script}']\n"
     )
 }
 
@@ -152,7 +146,7 @@ fn a_second_request_ends_the_run_at_once() {
 #[test]
 fn a_step_over_its_time_is_ended_with_what_it_started() {
     let home = Home::new("timeout");
-    let more = "    timeout_ms: 25000\n    on_error: continue\n";
+    let more = "    timeout_ms: 10000\n    on_error: continue\n";
     let doc = format!("effects:\n{}", shell_step("slow", &with_child("pid"), more));
     let mut run = home.run(&doc);
     let pid = home.pid_in("pid");
@@ -165,15 +159,14 @@ fn a_step_over_its_time_is_ended_with_what_it_started() {
 #[test]
 fn what_a_step_left_running_ends_with_the_run() {
     let home = Home::new("left");
-    let leave = "$p = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList \
-                 '-NoProfile','-Command','Start-Sleep 120'; \
-                 [IO.File]::WriteAllText((Join-Path $PWD 'pid'), [string]$p.Id)";
-    let look = "(Get-Process -Id (Get-Content pid)).ProcessName";
+    let leave = "sleep 300 > /dev/null 2>&1 & cat /proc/$!/winpid > pid";
+    let look = "touch looking; until test -e seen; do sleep 0.1; done";
     let steps = shell_step("leave", leave, "") + &shell_step("look", look, "");
     let mut run = home.run(&format!("effects:\n{steps}"));
+    wait_until("the next step started", || home.0.join("looking").exists());
+    assert!(!is_gone(home.pid_in("pid")));
+    fs::write(home.0.join("seen"), "").unwrap();
     assert_eq!(run.exit_code(), Some(0));
-    let state = home.state();
-    assert_eq!(state["prime"]["look"]["value"], "powershell\n", "{state}");
     let pid = home.pid_in("pid");
     wait_until("what the step left ended", || is_gone(pid));
 }

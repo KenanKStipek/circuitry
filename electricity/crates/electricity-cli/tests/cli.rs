@@ -1393,7 +1393,11 @@ fn run_subcommand_skips_an_untrusted_discovered_project_config() {
     // in the path (e.g. macOS's `/var` -> `/private/var`), so the
     // message's own path is compared against the canonicalized form,
     // not the possibly-unresolved one this test built *cwd* from.
-    let resolved = electricity_platform::paths::canonical(&project_config).unwrap();
+    // (Windows leaves it as it was given.)
+    let resolved = match cfg!(windows) {
+        true => project_config,
+        false => fs::canonicalize(&project_config).unwrap(),
+    };
     let expected = format!(
         "Skipped project config {}: it is not trusted, so none of its settings apply. Review \
          it, then run `cof trust {}` to apply it.",

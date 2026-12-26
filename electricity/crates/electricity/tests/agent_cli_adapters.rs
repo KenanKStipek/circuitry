@@ -104,8 +104,8 @@ async fn claude_code_runs_end_to_end_through_a_fake_binary() {
         &dir,
         "config.json",
         &format!(
-            r#"{{"runtime": {{"adapters": {{"claude_code": {{"binary": "{}"}}}}}}}}"#,
-            binary.display()
+            r#"{{"runtime": {{"adapters": {{"claude_code": {{"binary": {:?}}}}}}}}}"#,
+            binary.to_str().unwrap()
         ),
     );
     let doc = write(
@@ -153,8 +153,8 @@ async fn claude_code_sums_cost_across_a_chain_of_two_prompts() {
         &dir,
         "config.json",
         &format!(
-            r#"{{"runtime": {{"adapters": {{"claude_code": {{"binary": "{}"}}}}}}}}"#,
-            binary.display()
+            r#"{{"runtime": {{"adapters": {{"claude_code": {{"binary": {:?}}}}}}}}}"#,
+            binary.to_str().unwrap()
         ),
     );
     let doc = write(
@@ -195,8 +195,8 @@ async fn pi_runs_end_to_end_through_a_fake_binary() {
         &dir,
         "config.json",
         &format!(
-            r#"{{"runtime": {{"adapters": {{"pi": {{"binary": "{}"}}}}}}}}"#,
-            binary.display()
+            r#"{{"runtime": {{"adapters": {{"pi": {{"binary": {:?}}}}}}}}}"#,
+            binary.to_str().unwrap()
         ),
     );
     let doc = write(
@@ -238,8 +238,8 @@ async fn claude_code_records_cache_reads_and_writes() {
         &dir,
         "config.json",
         &format!(
-            r#"{{"runtime": {{"adapters": {{"claude_code": {{"binary": "{}"}}}}}}}}"#,
-            binary.display()
+            r#"{{"runtime": {{"adapters": {{"claude_code": {{"binary": {:?}}}}}}}}}"#,
+            binary.to_str().unwrap()
         ),
     );
     let doc = write(
@@ -295,8 +295,8 @@ async fn pi_records_cache_reads_and_writes() {
         &dir,
         "config.json",
         &format!(
-            r#"{{"runtime": {{"adapters": {{"pi": {{"binary": "{}"}}}}}}}}"#,
-            binary.display()
+            r#"{{"runtime": {{"adapters": {{"pi": {{"binary": {:?}}}}}}}}}"#,
+            binary.to_str().unwrap()
         ),
     );
     let doc = write(

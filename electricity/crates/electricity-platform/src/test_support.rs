@@ -33,6 +33,21 @@ pub fn with_slashes(text: &str) -> String {
     }
 }
 
+/// *text* with the separators of the paths in it that are behind *root* as a
+/// Unix has them.
+pub fn with_slashes_behind(text: &str, root: &str) -> String {
+    let mut parts = text.split(root);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let ends = |c: char| c.is_whitespace() || matches!(c, '\'' | '"' | ':' | ')');
+        let (path, rest) = part.split_at(part.find(ends).unwrap_or(part.len()));
+        out.push_str(root);
+        out.push_str(&with_slashes(path));
+        out.push_str(rest);
+    }
+    out
+}
+
 /// Writes the program *name*, a shell script, into *dir*, and says what to start
 /// for it. On Windows that is a batch file which has Git's `sh` run it.
 pub fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
