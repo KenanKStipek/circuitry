@@ -1470,6 +1470,7 @@ fn static_tool_command(provider: &str, params: &electricity_bytecode::ParamNode)
     // that case, never rendered mustache syntax.
     let literal_str = |node: &ParamNode| match node {
         ParamNode::Literal(Value::Str(s)) => Some(s.clone()),
+        ParamNode::Literal(number @ (Value::Int(_) | Value::Float(_))) => Some(number.py_str()),
         ParamNode::Template(t) if !t.source.contains("{{") => Some(t.source.clone()),
         _ => None,
     };
@@ -1482,12 +1483,14 @@ fn static_tool_command(provider: &str, params: &electricity_bytecode::ParamNode)
     };
     let args = map
         .iter()
-        .find(|(k, _)| matches!(k, Value::Str(s) if s == "args"))
-        .and_then(|(_, v)| match v {
-            ParamNode::List(items) => items.iter().map(literal_str).collect::<Option<Vec<_>>>(),
-            _ => None,
-        })
-        .unwrap_or_default();
+        .find(|(k, _)| matches!(k, Value::Str(s) if s == "args"));
+    let args = match args {
+        Some((_, ParamNode::List(items))) => {
+            items.iter().map(literal_str).collect::<Option<Vec<_>>>()?
+        }
+        Some(_) => return None,
+        None => Vec::new(),
+    };
     Some(crate::command_line::join(command, args.into_iter()))
 }
 
@@ -4375,15 +4378,20 @@ effects:
 
     #[test]
     fn a_command_tool_shows_its_command_before_it_runs() {
-        let doc = "effects:\n  - {name: log, type: tool, provider: git, params: {args: [log, --oneline]}}\n  - {name: list, type: tool, provider: shell, params: {command: ls, args: [-la]}}\n  - {name: sign, type: tool, provider: gpg, params: {mode: sign, input: hi}}\n";
+        let doc = "effects:\n  - {name: log, type: tool, provider: git, params: {args: [log, -n, 5]}}\n  - {name: one, type: tool, provider: git, params: {args: [show, '{{input.commit}}']}}\n  - {name: some, type: tool, provider: git, params: {args: {from: input.args}}}\n  - {name: each, type: tool, provider: shell, params: {command: ls, args: ['{{input.folder}}']}}\n  - {name: status, type: tool, provider: git}\n  - {name: list, type: tool, provider: shell, params: {command: ls, args: [-la]}}\n  - {name: sign, type: tool, provider: gpg, params: {mode: sign, input: hi}}\n";
         let plan = plan_of_documents(&[("d.yml", doc)]);
         let command = |path: &str| {
             let found = plan.match_path(path).expect("a planned step");
             found.entries[0].tool_command.clone()
         };
-        assert_eq!(command("prime.log").as_deref(), Some("git log --oneline"));
+        assert_eq!(command("prime.log").as_deref(), Some("git log -n 5"));
         assert_eq!(command("prime.list").as_deref(), Some("ls -la"));
         assert_eq!(command("prime.sign"), None);
+        // Never a part of a command: what isn't known before the run is
+        // left to the step's own record.
+        for path in ["prime.one", "prime.some", "prime.each"] {
+            assert_eq!(command(path), None, "{path}");
+        }
     }
 
     /// [`PlanEntry::http_call`]: a templated plan `url` is never set

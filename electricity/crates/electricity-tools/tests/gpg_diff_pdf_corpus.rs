@@ -122,7 +122,7 @@ async fn every_recorded_call_answers_as_circuitry_does() {
         unsafe { std::env::set_var("PATH", format!("{root}/{}", text(case, "folder"))) };
         let params = replace(field(case, "params"), &|text| text.replace("<root>", root));
         let call = ToolCall {
-            timeout_seconds: 1,
+            timeout_seconds: field(case, "timeout").py_str().parse().unwrap(),
             config: &Value::None,
             token: &token,
             armed: true,

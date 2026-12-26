@@ -21,6 +21,7 @@
    "provider": "gpg",
    "params": {},
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "gpg encrypt: params['recipient'] required.",
@@ -33,6 +34,7 @@
     "mode": "explode"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "gpg: mode must be one of ('encrypt', 'decrypt', 'sign', 'verify'), got 'explode'",
@@ -45,6 +47,7 @@
     "mode": 5
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "gpg: mode must be one of ('encrypt', 'decrypt', 'sign', 'verify'), got '5'",
@@ -59,6 +62,7 @@
     "input": "h\u00e9llo\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--batch\n--yes\n--quiet\n--armor\n--recipient\nstdin@x\n[h\u00e9llo\n]\n--encrypt\n",
     "raw": {
@@ -85,6 +89,7 @@
     "recipient": "stdin@x"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--batch\n--yes\n--quiet\n--armor\n--recipient\nstdin@x\n[]\n--encrypt\n",
     "raw": {
@@ -113,6 +118,7 @@
     "input": "x"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "stdin.gpg",
     "raw": {
@@ -142,6 +148,7 @@
     "input": "x"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--batch\n--yes\n--quiet\n--armor\n--recipient\na@x\n--encrypt\n",
     "raw": {
@@ -168,6 +175,7 @@
     "input": "x"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "gpg encrypt: params['recipient'] required.",
@@ -181,6 +189,7 @@
     "input": "x"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "gpg encrypt: params['recipient'] required.",
@@ -194,6 +203,7 @@
     "input": 5
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "gpg in-memory mode: params['input'] must be str.",
@@ -207,6 +217,7 @@
     "from_path": true
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "gpg: from_path=True requires params['input'] path.",
@@ -222,6 +233,7 @@
     "passphrase": "hunter2"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--armor\n--recipient\na@x\n--encrypt\n<root>/home/plain.txt\n",
     "raw": {
@@ -253,6 +265,7 @@
     "input": "x"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "embedded null byte",
@@ -267,6 +280,7 @@
     "passphrase": "hunter2"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ProcessExitError",
     "message": "gpg failed (exit 3): no: ***",
@@ -280,6 +294,7 @@
     "input": "x"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ProcessExitError",
     "message": "gpg failed (exit 3): no: hunter2",
@@ -294,6 +309,7 @@
     "passphrase": "hunter2"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ProcessExitError",
     "message": "gpg failed (exit 4): --batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\n***\n--armor\n--recipient\nmute@x",
@@ -308,6 +324,7 @@
     "passphrase": "hunter2"
    },
    "folder": "first",
+   "timeout": 1,
    "answer": {
     "error": "RuntimeError",
     "message": "gpg exceeded timeout of 1s",
@@ -322,6 +339,7 @@
     "passphrase": "hunter2"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--decrypt\n",
     "raw": {
@@ -352,6 +370,7 @@
     "passphrase": "hunter2"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "stdin.txt",
     "raw": {
@@ -382,6 +401,7 @@
     "passphrase": 12
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\n12\n--decrypt\n",
     "raw": {
@@ -410,6 +430,7 @@
     "passphrase": ""
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--batch\n--yes\n--quiet\n--decrypt\n",
     "raw": {
@@ -436,6 +457,7 @@
     "passphrase": "hunter2"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--armor\n--local-user\nstdin@x\n[x]\n--detach-sign\n",
     "raw": {
@@ -468,6 +490,7 @@
     "detached": 0
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--batch\n--yes\n--quiet\n--armor\n--sign\n",
     "raw": {
@@ -493,6 +516,7 @@
     "from_path": true
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "gpg: from_path=True requires params['input'] path.",
@@ -506,6 +530,7 @@
     "input": "x"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "gpg verify: params['signature'] required.",
@@ -521,6 +546,7 @@
     "passphrase": "hunter2"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": true,
     "raw": {
@@ -551,6 +577,7 @@
     "input": 5
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": true,
     "raw": {
@@ -576,6 +603,7 @@
     "signature": "SIG"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": true,
     "raw": {
@@ -603,6 +631,7 @@
     "from_path": true
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": true,
     "raw": {
@@ -631,6 +660,7 @@
     "passphrase": "hunter2"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": false,
     "raw": {
@@ -663,6 +693,7 @@
     "output": "slow"
    },
    "folder": "first",
+   "timeout": 1,
    "answer": {
     "error": "RuntimeError",
     "message": "gpg exceeded timeout of 1s",
@@ -676,6 +707,7 @@
     "input": "x"
    },
    "folder": "second",
+   "timeout": 60,
    "answer": {
     "value": "--batch\n--yes\n--quiet\n--armor\n--recipient\na@x\n--encrypt\n",
     "raw": {
@@ -702,6 +734,7 @@
     "input": "x"
    },
    "folder": "none",
+   "timeout": 60,
    "answer": {
     "error": "RuntimeError",
     "message": "gpg: binary not found on PATH.",
@@ -712,6 +745,7 @@
    "provider": "pdf_render",
    "params": {},
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "pdf_render: params['output'] required.",
@@ -724,6 +758,7 @@
     "output": ""
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "pdf_render: params['output'] required.",
@@ -737,6 +772,7 @@
     "input": "<h1>Gr\u00fc\u00dfe</h1>\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "pdf_render: params['output'] required.",
@@ -749,6 +785,7 @@
     "output": "a.pdf"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "pdf_render: params['input'] must be a string.",
@@ -762,6 +799,7 @@
     "input": 5
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "pdf_render: params['input'] must be a string.",
@@ -775,6 +813,7 @@
     "output": "<root>/pages/new/page.pdf"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "<root>/pages/new/page.pdf",
     "raw": {
@@ -797,6 +836,7 @@
     "base_url": "https://example.com/"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "<root>/pages/new/page.pdf",
     "raw": {
@@ -821,6 +861,7 @@
     "base_url": 5
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "<root>/pages/new/page.pdf",
     "raw": {
@@ -843,6 +884,7 @@
     "from_path": true
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "<root>/pages/new/page.pdf",
     "raw": {
@@ -865,6 +907,7 @@
     "from_path": true
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ProcessExitError",
     "message": "pdf_render: weasyprint failed (exit 3): no: hunter2",
@@ -879,6 +922,7 @@
     "from_path": true
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ProcessExitError",
     "message": "pdf_render: weasyprint failed (exit 4): mute.html",
@@ -893,6 +937,7 @@
     "from_path": true
    },
    "folder": "first",
+   "timeout": 1,
    "answer": {
     "error": "TimeoutExpired",
     "message": "Command '['<root>/first/weasyprint', 'slow.html', '<root>/pages/new/page.pdf']' timed out after 1 seconds",
@@ -907,6 +952,7 @@
     "from_path": true
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "embedded null byte",
@@ -920,6 +966,7 @@
     "output": "<root>/first/gpg/page.pdf"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "FileExistsError",
     "message": "[Errno 17] File exists: '<root>/first/gpg'",
@@ -934,6 +981,7 @@
     "base_url": "u"
    },
    "folder": "second",
+   "timeout": 60,
    "answer": {
     "value": "<root>/pages/new/page.pdf",
     "raw": {
@@ -955,6 +1003,7 @@
     "output": "<root>/pages/new/page.pdf"
    },
    "folder": "none",
+   "timeout": 60,
    "answer": {
     "error": "RuntimeError",
     "message": "pdf_render: none of ['weasyprint', 'wkhtmltopdf'] on PATH.",
@@ -967,6 +1016,7 @@
     "output": "a.pdf"
    },
    "folder": "none",
+   "timeout": 60,
    "answer": {
     "error": "RuntimeError",
     "message": "pdf_render: none of ['weasyprint', 'wkhtmltopdf'] on PATH.",
@@ -980,6 +1030,7 @@
     "to": ""
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "",
     "raw": {
@@ -998,6 +1049,7 @@
     "to": "a\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -0,0 +1 @@\n+a\n",
     "raw": {
@@ -1016,6 +1068,7 @@
     "to": ""
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1 +0,0 @@\n-a\n",
     "raw": {
@@ -1034,6 +1087,7 @@
     "to": "a\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "",
     "raw": {
@@ -1052,6 +1106,7 @@
     "to": "a\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1 +1 @@\n-a+a\n",
     "raw": {
@@ -1070,6 +1125,7 @@
     "to": "a\nx\nc\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1,3 +1,3 @@\n a\n-b\n+x\n c\n",
     "raw": {
@@ -1088,6 +1144,7 @@
     "to": "a\nb\rc\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1,3 +1,3 @@\n-a\r\n+a\n b\r c\n",
     "raw": {
@@ -1106,6 +1163,7 @@
     "to": "a\u000bb\fX\u001cd\u001de\u001ef\u0085g\u2028Y\u2029i"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1,9 +1,9 @@\n a\u000b b\f-c\u001c+X\u001c d\u001d e\u001e f\u0085 g\u2028-h\u2029+Y\u2029 i",
     "raw": {
@@ -1124,6 +1182,7 @@
     "to": "line 0\nline 1\nline 2\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nnew\nnewer\nline 26\nline 27\nline 28\nline 29\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1,7 +1,6 @@\n line 0\n line 1\n line 2\n-line 3\n line 4\n line 5\n line 6\n@@ -23,7 +22,8 @@\n line 22\n line 23\n line 24\n-line 25\n+new\n+newer\n line 26\n line 27\n line 28\n",
     "raw": {
@@ -1142,6 +1201,7 @@
     "to": "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nx\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\ny\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -8,14 +8,14 @@\n line 7\n line 8\n line 9\n-line 10\n+x\n line 11\n line 12\n line 13\n line 14\n line 15\n line 16\n-line 17\n+y\n line 18\n line 19\n line 20\n",
     "raw": {
@@ -1160,6 +1220,7 @@
     "to": "0\n0\n2\n1\n1\n0\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1,8 +1,6 @@\n-2\n 0\n-2\n-2\n+0\n 2\n 1\n 1\n-1\n+0\n",
     "raw": {
@@ -1178,6 +1239,7 @@
     "to": "4\n4\n2\n4\n0\n2\n4\n4\n2\n0\n3\n2\n4\n0\n1\n4\n3\n2\n3\n0\n3\n2\n2\n2\n4\n0\n2\n2\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -4,9 +4,9 @@\n 4\n 0\n 2\n-1\n 4\n-1\n+4\n+2\n 0\n 3\n 2\n@@ -15,16 +15,14 @@\n 1\n 4\n 3\n-4\n-1\n-4\n-0\n-1\n+2\n+3\n 0\n 3\n 2\n-1\n 2\n-3\n+2\n+4\n 0\n 2\n+2\n",
     "raw": {
@@ -1196,6 +1258,7 @@
     "to": "3\n9\n1\n4\n6\n7\n9\n3\n5\n3\n5\n0\n9\n3\n7\n3\n0\n6\n6\n11\n10\n4\n1\n4\n4\n5\n2\n5\n10\n5\n6\n1\n7\n0\n10\n5\n3\n7\n2\n11\n1\n5\n5\n9\n6\n7\n8\n9\n7\n0\n10\n3\n0\n2\n8\n9\n7\n0\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -2,19 +2,19 @@\n 9\n 1\n 4\n-0\n+6\n 7\n 9\n 3\n 5\n 3\n 5\n-3\n+0\n 9\n 3\n 7\n-2\n-9\n+3\n+0\n 6\n 6\n 11\n@@ -24,37 +24,35 @@\n 4\n 4\n 5\n-1\n+2\n 5\n-4\n+10\n 5\n 6\n 1\n 7\n-4\n+0\n 10\n 5\n-8\n-9\n-4\n+3\n+7\n+2\n 11\n-0\n-8\n-0\n+1\n+5\n+5\n 9\n 6\n 7\n 8\n+9\n+7\n 0\n-4\n-4\n 10\n 3\n+0\n+2\n 8\n 9\n-2\n-11\n-2\n+7\n 0\n-9\n-7\n",
     "raw": {
@@ -1214,6 +1277,7 @@
     "to": "2\n7\n11\n13\n19\n5\n1\n15\n13\n0\n12\n9\n0\n12\n8\n14\n2\n9\n18\n9\n16\n9\n19\n9\n18\n9\n3\n2\n16\n15\n10\n9\n6\n19\n4\n14\n7\n10\n8\n2\n19\n9\n5\n17\n13\n18\n4\n11\n2\n11\n18\n16\n15\n8\n10\n13\n3\n16\n7\n1\n4\n14\n5\n1\n14\n9\n4\n1\n18\n5\n10\n19\n10\n9\n11\n2\n2\n10\n3\n17\n12\n10\n16\n16\n9\n2\n7\n13\n8\n13\n9\n16\n3\n12\n11\n6\n0\n0\n5\n15\n16\n17\n11\n19\n13\n3\n16\n16\n1\n13\n7\n16\n8\n17\n2\n7\n16\n4\n7\n9\n11\n9\n8\n17\n6\n13\n18\n7\n3\n11\n11\n13\n7\n8\n10\n3\n14\n3\n4\n11\n8\n19\n13\n17\n10\n13\n15\n11\n4\n10\n19\n6\n0\n10\n18\n15\n13\n16\n14\n3\n1\n18\n15\n1\n0\n4\n14\n14\n6\n1\n19\n9\n14\n1\n10\n16\n15\n8\n16\n4\n6\n4\n8\n15\n9\n19\n3\n14\n4\n6\n16\n3\n10\n9\n15\n11\n18\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1,18 +1,18 @@\n 2\n 7\n-0\n-16\n+11\n+13\n 19\n-10\n+5\n 1\n-5\n+15\n 13\n 0\n 12\n 9\n 0\n-13\n-11\n+12\n+8\n 14\n 2\n 9\n@@ -21,29 +21,29 @@\n 16\n 9\n 19\n-3\n+9\n 18\n 9\n-16\n+3\n 2\n 16\n 15\n 10\n 9\n-15\n-16\n+6\n+19\n 4\n 14\n-18\n+7\n 10\n 8\n 2\n 19\n 9\n-19\n-2\n-12\n-9\n+5\n+17\n+13\n+18\n 4\n 11\n 2\n@@ -51,14 +51,14 @@\n 18\n 16\n 15\n-2\n+8\n+10\n 13\n-13\n+3\n 16\n-16\n-2\n-6\n+7\n 1\n+4\n 14\n 5\n 1\n@@ -66,59 +66,56 @@\n 9\n 4\n 1\n-9\n+18\n 5\n 10\n 19\n 10\n-7\n+9\n 11\n 2\n-13\n+2\n 10\n 3\n 17\n 12\n-3\n+10\n 16\n 16\n 9\n-1\n+2\n 7\n 13\n 8\n 13\n-19\n-15\n+9\n+16\n 3\n-16\n+12\n 11\n-13\n+6\n 0\n 0\n 5\n-14\n+15\n 16\n 17\n-7\n+11\n 19\n 13\n-7\n+3\n 16\n 16\n 1\n 13\n-10\n-18\n+7\n+16\n 8\n 17\n 2\n-15\n-8\n-14\n 7\n 16\n-13\n+4\n 7\n 9\n 11\n@@ -128,17 +125,17 @@\n 6\n 13\n 18\n-6\n+7\n 3\n 11\n 11\n 13\n 7\n 8\n-19\n-1\n+10\n+3\n 14\n-12\n+3\n 4\n 11\n 8\n@@ -148,33 +145,33 @@\n 10\n 13\n 15\n-9\n+11\n 4\n 10\n 19\n 6\n 0\n-19\n-12\n-7\n+10\n+18\n+15\n 13\n-12\n+16\n 14\n 3\n-3\n+1\n 18\n-14\n-0\n+15\n+1\n 0\n 4\n 14\n-8\n+14\n 6\n 1\n 19\n 9\n 14\n-7\n+1\n 10\n 16\n 15\n@@ -186,14 +183,15 @@\n 8\n 15\n 9\n-18\n+19\n 3\n 14\n-1\n+4\n 6\n-4\n+16\n 3\n 10\n 9\n 15\n 11\n+18\n",
     "raw": {
@@ -1232,6 +1296,7 @@
     "to": "13\n0\n15\n6\n13\n18\n13\n17\n8\n1\n10\n5\n5\n15\n10\n14\n19\n18\n13\n1\n2\n11\n8\n8\n7\n2\n19\n7\n16\n7\n4\n19\n7\n19\n8\n7\n14\n14\n13\n18\n11\n15\n16\n15\n11\n0\n14\n5\n1\n13\n15\n11\n2\n15\n8\n0\n9\n18\n1\n0\n16\n17\n2\n19\n0\n2\n15\n6\n1\n12\n15\n6\n0\n7\n4\n6\n10\n7\n8\n0\n11\n3\n19\n1\n12\n12\n14\n6\n0\n8\n2\n9\n3\n10\n4\n14\n2\n17\n15\n8\n15\n9\n16\n19\n6\n6\n6\n1\n7\n17\n10\n5\n4\n12\n18\n1\n5\n8\n12\n16\n19\n7\n11\n2\n4\n1\n17\n19\n3\n11\n0\n0\n8\n6\n16\n7\n15\n10\n0\n5\n0\n9\n6\n3\n7\n7\n9\n2\n8\n18\n5\n6\n14\n18\n19\n17\n15\n14\n7\n2\n9\n16\n7\n11\n16\n10\n1\n18\n2\n16\n18\n4\n17\n11\n3\n0\n11\n18\n4\n12\n0\n0\n11\n11\n9\n15\n6\n19\n9\n17\n15\n6\n2\n17\n9\n19\n8\n13\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1,42 +1,39 @@\n 13\n 0\n 15\n-17\n-13\n-4\n 6\n 13\n-10\n-15\n+18\n+13\n+17\n 8\n-8\n-17\n+1\n 10\n 5\n 5\n 15\n-16\n-11\n+10\n+14\n 19\n 18\n-6\n+13\n 1\n 2\n 11\n 8\n 8\n-0\n-3\n+7\n+2\n 19\n 7\n 16\n 7\n 4\n+19\n 7\n-3\n 19\n 8\n-16\n+7\n 14\n 14\n 13\n@@ -56,15 +53,15 @@\n 2\n 15\n 8\n-1\n+0\n 9\n-16\n+18\n 1\n 0\n-13\n 16\n+17\n 2\n-9\n+19\n 0\n 2\n 15\n@@ -77,41 +74,41 @@\n 7\n 4\n 6\n-17\n+10\n 7\n 8\n-1\n+0\n 11\n-6\n+3\n 19\n 1\n 12\n-18\n+12\n 14\n-4\n 6\n 0\n-17\n+8\n+2\n 9\n 3\n-17\n+10\n 4\n 14\n-9\n+2\n 17\n 15\n 8\n 15\n 9\n-13\n+16\n 19\n 6\n 6\n-8\n+6\n 1\n 7\n 17\n-15\n+10\n 5\n 4\n 12\n@@ -123,26 +120,26 @@\n 16\n 19\n 7\n+11\n 2\n-2\n-11\n+4\n 1\n 17\n+19\n+3\n 11\n-3\n-10\n 0\n 0\n-2\n-14\n-15\n+8\n+6\n+16\n 7\n 15\n-19\n+10\n 0\n 5\n 0\n-2\n+9\n 6\n 3\n 7\n@@ -152,7 +149,7 @@\n 8\n 18\n 5\n-17\n+6\n 14\n 18\n 19\n@@ -171,30 +168,31 @@\n 18\n 2\n 16\n-1\n-6\n+18\n+4\n 17\n-12\n+11\n 3\n 0\n-13\n+11\n 18\n 4\n 12\n 0\n-5\n+0\n 11\n 11\n 9\n-18\n-6\n-13\n-9\n-5\n 15\n 6\n-1\n+19\n+9\n+17\n+15\n+6\n+2\n 17\n 9\n 19\n-4\n+8\n+13\n",
     "raw": {
@@ -1250,6 +1315,7 @@
     "to": "52\n0\n49\n66\n24\n44\n52\n1\n6\n80\n65\n68\n76\n7\n53\n67\n33\n28\n54\n38\n15\n24\n5\n31\n20\n59\n72\n46\n65\n64\n56\n32\n47\n86\n5\n15\n11\n24\n33\n10\n29\n77\n64\n81\n47\n73\n32\n47\n12\n60\n7\n22\n40\n22\n40\n87\n87\n48\n37\n36\n51\n62\n7\n79\n45\n1\n41\n27\n45\n14\n24\n65\n57\n69\n33\n1\n78\n78\n88\n66\n18\n38\n67\n77\n9\n78\n69\n19\n29\n0\n67\n20\n71\n43\n24\n34\n35\n7\n30\n82\n81\n27\n37\n80\n7\n65\n5\n28\n37\n32\n54\n27\n76\n53\n56\n37\n5\n46\n78\n54\n36\n3\n89\n61\n16\n42\n88\n64\n76\n45\n15\n75\n74\n38\n81\n45\n79\n42\n37\n80\n35\n61\n78\n84\n84\n58\n11\n60\n79\n84\n40\n4\n55\n10\n29\n42\n34\n77\n25\n81\n64\n21\n35\n27\n15\n14\n75\n26\n67\n65\n30\n7\n75\n2\n19\n73\n28\n63\n10\n17\n51\n50\n9\n31\n47\n36\n88\n86\n85\n89\n83\n12\n70\n35\n87\n57\n57\n15\n31\n12\n12\n70\n65\n41\n80\n11\n66\n40\n84\n20\n22\n69\n28\n64\n21\n21\n73\n88\n65\n50\n53\n2\n18\n79\n31\n49\n20\n46\n86\n72\n33\n21\n66\n21\n63\n31\n22\n22\n50\n15\n20\n47\n80\n51\n23\n55\n22\n76\n62\n75\n78\n24\n1\n15\n40\n1\n33\n12\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1,84 +1,84 @@\n 52\n-43\n-59\n+0\n+49\n 66\n 24\n 44\n 52\n 1\n-74\n+6\n 80\n 65\n 68\n 76\n 7\n-64\n+53\n 67\n 33\n 28\n 54\n-4\n+38\n 15\n 24\n 5\n 31\n 20\n 59\n-18\n+72\n 46\n 65\n 64\n 56\n-23\n-84\n+32\n+47\n 86\n 5\n 15\n-85\n+11\n 24\n 33\n 10\n 29\n 77\n 64\n-37\n-70\n+81\n+47\n 73\n-64\n+32\n 47\n 12\n 60\n 7\n 22\n-23\n+40\n 22\n 40\n 87\n 87\n 48\n 37\n-23\n+36\n 51\n 62\n 7\n-7\n-17\n-20\n+79\n+45\n+1\n 41\n 27\n 45\n-68\n-24\n-70\n-39\n+14\n+24\n+65\n+57\n 69\n 33\n-15\n-78\n-78\n-88\n-81\n-33\n+1\n+78\n+78\n+88\n+66\n+18\n 38\n 67\n 77\n@@ -86,59 +86,59 @@\n 78\n 69\n 19\n-61\n-31\n+29\n+0\n 67\n 20\n 71\n-47\n+43\n 24\n 34\n-66\n+35\n 7\n 30\n 82\n 81\n 27\n-30\n-80\n-7\n-65\n-5\n-77\n+37\n+80\n+7\n+65\n+5\n+28\n 37\n 32\n 54\n 27\n-89\n+76\n 53\n 56\n 37\n 5\n-29\n-24\n+46\n+78\n 54\n 36\n-41\n+3\n 89\n 61\n 16\n 42\n-43\n-64\n-76\n-71\n-15\n-75\n-0\n+88\n+64\n+76\n+45\n+15\n+75\n+74\n 38\n 81\n-41\n-14\n-50\n-37\n-21\n-23\n+45\n+79\n+42\n+37\n+80\n+35\n 61\n 78\n 84\n@@ -147,7 +147,7 @@\n 11\n 60\n 79\n-46\n+84\n 40\n 4\n 55\n@@ -165,39 +165,36 @@\n 15\n 14\n 75\n-11\n-64\n-41\n 26\n-41\n-65\n-35\n-7\n-50\n-10\n+67\n+65\n+30\n+7\n+75\n+2\n 19\n 73\n 28\n-21\n+63\n 10\n 17\n 51\n 50\n-77\n-73\n-64\n-44\n-57\n-3\n-67\n+9\n+31\n+47\n+36\n+88\n+86\n+85\n 89\n-85\n+83\n 12\n 70\n 35\n 87\n 57\n-67\n+57\n 15\n 31\n 12\n@@ -205,36 +202,36 @@\n 70\n 65\n 41\n-89\n+80\n+11\n+66\n+40\n+84\n+20\n+22\n+69\n+28\n+64\n+21\n+21\n+73\n+88\n+65\n 50\n-24\n-47\n-84\n-20\n-42\n-69\n-28\n-64\n-21\n-21\n-73\n-88\n-65\n-85\n 53\n 2\n-79\n-79\n-40\n+18\n+79\n+31\n 49\n-86\n-54\n+20\n+46\n 86\n 72\n 33\n 21\n 66\n-54\n+21\n 63\n 31\n 22\n@@ -243,18 +240,19 @@\n 15\n 20\n 47\n-65\n+80\n 51\n 23\n 55\n-42\n+22\n 76\n 62\n-49\n-70\n-30\n-1\n-15\n-40\n-1\n-39\n+75\n+78\n+24\n+1\n+15\n+40\n+1\n+33\n+12\n",
     "raw": {
@@ -1270,6 +1336,7 @@
     "context": 0
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -4 +3,0 @@\n-line 3\n@@ -26 +25,2 @@\n-line 25\n+new\n+newer\n",
     "raw": {
@@ -1290,6 +1357,7 @@
     "context": 1
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -3,3 +3,2 @@\n line 2\n-line 3\n line 4\n@@ -25,3 +24,4 @@\n line 24\n-line 25\n+new\n+newer\n line 26\n",
     "raw": {
@@ -1310,6 +1378,7 @@
     "context": 2
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -2,5 +2,4 @@\n line 1\n line 2\n-line 3\n line 4\n line 5\n@@ -24,5 +23,6 @@\n line 23\n line 24\n-line 25\n+new\n+newer\n line 26\n line 27\n",
     "raw": {
@@ -1330,6 +1399,7 @@
     "context": 12
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1,30 +1,30 @@\n line 0\n line 1\n line 2\n-line 3\n line 4\n line 5\n line 6\n line 7\n line 8\n line 9\n line 10\n line 11\n line 12\n line 13\n line 14\n line 15\n line 16\n line 17\n line 18\n line 19\n line 20\n line 21\n line 22\n line 23\n line 24\n-line 25\n+new\n+newer\n line 26\n line 27\n line 28\n line 29\n",
     "raw": {
@@ -1350,6 +1420,7 @@
     "context": 100
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1,30 +1,30 @@\n line 0\n line 1\n line 2\n-line 3\n line 4\n line 5\n line 6\n line 7\n line 8\n line 9\n line 10\n line 11\n line 12\n line 13\n line 14\n line 15\n line 16\n line 17\n line 18\n line 19\n line 20\n line 21\n line 22\n line 23\n line 24\n-line 25\n+new\n+newer\n line 26\n line 27\n line 28\n line 29\n",
     "raw": {
@@ -1370,6 +1441,7 @@
     "context": -1
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -5,-1 +5,-1 @@\n@@ -5,-1 +5,-2 @@\n-line 3\n@@ -27,-1 +25,0 @@\n-line 25\n+new\n+newer\n",
     "raw": {
@@ -1390,6 +1462,7 @@
     "context": -4
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -8,-4 +8,-4 @@\n@@ -8,-7 +8,-8 @@\n-line 3\n@@ -30,-7 +29,-6 @@\n-line 25\n+new\n+newer\n",
     "raw": {
@@ -1410,6 +1483,7 @@
     "context": "2"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -2,5 +2,4 @@\n line 1\n line 2\n-line 3\n line 4\n line 5\n@@ -24,5 +23,6 @@\n line 23\n line 24\n-line 25\n+new\n+newer\n line 26\n line 27\n",
     "raw": {
@@ -1430,6 +1504,7 @@
     "context": " 1 "
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -3,3 +3,2 @@\n line 2\n-line 3\n line 4\n@@ -25,3 +24,4 @@\n line 24\n-line 25\n+new\n+newer\n line 26\n",
     "raw": {
@@ -1450,6 +1525,7 @@
     "context": true
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -3,3 +3,2 @@\n line 2\n-line 3\n line 4\n@@ -25,3 +24,4 @@\n line 24\n-line 25\n+new\n+newer\n line 26\n",
     "raw": {
@@ -1470,6 +1546,7 @@
     "context": 1.9
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -3,3 +3,2 @@\n line 2\n-line 3\n line 4\n@@ -25,3 +24,4 @@\n line 24\n-line 25\n+new\n+newer\n line 26\n",
     "raw": {
@@ -1490,6 +1567,7 @@
     "context": null
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "TypeError",
     "message": "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'",
@@ -1505,6 +1583,7 @@
     "context": "two"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "invalid literal for int() with base 10: 'two'",
@@ -1520,6 +1599,7 @@
     "context": []
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "TypeError",
     "message": "int() argument must be a string, a bytes-like object or a real number, not 'list'",
@@ -1535,6 +1615,7 @@
     "to_label": 5
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- old.txt\n+++ 5\n@@ -1 +1 @@\n-a\n+b\n",
     "raw": {
@@ -1555,6 +1636,7 @@
     "to_label": null
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b\n",
     "raw": {
@@ -1572,6 +1654,7 @@
     "to": "b"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "diff_patch: params['from'] must be a string.",
@@ -1584,6 +1667,7 @@
     "from": "a"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "diff_patch: params['to'] must be a string.",
@@ -1598,6 +1682,7 @@
     "context": "two"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "diff_patch: params['from'] must be a string.",
@@ -1613,6 +1698,7 @@
     "to_path": "no"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1,12 +1 @@\n-#!/bin/sh\n-for arg in \"$@\"; do\n-  printf '%s\\n' \"$arg\"\n-  case \"$arg\" in\n-    *.patch|*/sig.asc|*/data.txt|*/input.html) printf '['; /bin/cat \"$arg\"; printf ']\\n';;\n-    *stdin*) printf '['; /bin/cat; printf ']\\n';;\n-    *slow*) exec /bin/sleep 20;;\n-    *mute*) exit 4;;\n-    *fail*) printf ' no: hunter2 \\n' >&2; exit 3;;\n-  esac\n-done\n-printf 'note: hunter2\\n' >&2\n+b\n",
     "raw": {
@@ -1632,6 +1718,7 @@
     "to_path": "1"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1 +1,3 @@\n-a\n+b\n+c\n+d\n",
     "raw": {
@@ -1651,6 +1738,7 @@
     "to_path": true
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "UnicodeDecodeError",
     "message": "'utf-8' codec can't decode byte 0xe9 in position 3: invalid continuation byte",
@@ -1665,6 +1753,7 @@
     "from_path": true
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "FileNotFoundError",
     "message": "[Errno 2] No such file or directory: 'missing/a.txt'",
@@ -1679,6 +1768,7 @@
     "from_path": true
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "IsADirectoryError",
     "message": "[Errno 21] Is a directory: '<root>'",
@@ -1691,6 +1781,7 @@
     "mode": "merge"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "diff_patch: unknown mode 'merge'",
@@ -1703,6 +1794,7 @@
     "mode": "patch"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "diff_patch: params['patch'] required.",
@@ -1716,6 +1808,7 @@
     "patch": "--- a.txt\n+++ a.txt\n@@ -1 +1 @@\n-a\n+b\n"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "diff_patch: params['target'] required.",
@@ -1730,6 +1823,7 @@
     "target": "a.txt"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "diff_patch: params['patch'] required.",
@@ -1744,6 +1838,7 @@
     "target": 5
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "diff_patch: params['target'] required.",
@@ -1758,6 +1853,7 @@
     "target": "a.txt"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "value": "a.txt",
     "raw": {
@@ -1776,6 +1872,7 @@
     "target": "fail.txt"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ProcessExitError",
     "message": "diff_patch: patch failed (exit 3): no: hunter2",
@@ -1790,6 +1887,7 @@
     "target": "mute.txt"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ProcessExitError",
     "message": "diff_patch: patch failed (exit 4): -p0\n-i\n<temp>\n[--- a.txt\n+++ a.txt\n@@ -1 +1 @@\n-a\n+b\n]\nmute.txt",
@@ -1804,6 +1902,7 @@
     "target": "slow.txt"
    },
    "folder": "first",
+   "timeout": 1,
    "answer": {
     "error": "TimeoutExpired",
     "message": "Command '['<root>/first/patch', '-p0', '-i', '<temp>', 'slow.txt']' timed out after 1 seconds",
@@ -1818,6 +1917,7 @@
     "target": "a\u0000b"
    },
    "folder": "first",
+   "timeout": 60,
    "answer": {
     "error": "ValueError",
     "message": "embedded null byte",
@@ -1832,6 +1932,7 @@
     "target": "a.txt"
    },
    "folder": "none",
+   "timeout": 60,
    "answer": {
     "error": "RuntimeError",
     "message": "diff_patch: 'patch' binary not on PATH.",
@@ -1845,6 +1946,7 @@
     "to": "b\n"
    },
    "folder": "none",
+   "timeout": 60,
    "answer": {
     "value": "--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b\n",
     "raw": {

@@ -188,10 +188,16 @@ def _replace(value: Any, change: Any) -> Any:
     return value
 
 
+def _limit(params: dict[str, Any]) -> int:
+    """How long the call may take, in seconds: short for the ones that are to
+    run into it, and out of the way of all others on a busy machine."""
+    return 1 if "slow" in json.dumps(params) else 60
+
+
 def _answer(provider: str, params: dict[str, Any]) -> dict[str, Any]:
     plugin = PLUGIN_REGISTRY[provider]({})
     try:
-        result = plugin.execute(params=params, timeout_seconds=1)
+        result = plugin.execute(params=params, timeout_seconds=_limit(params))
     except Exception as exc:
         code = exc.exit_code if isinstance(exc, ProcessExitError) else None
         return {"error": type(exc).__name__, "message": str(exc), "exit_code": code}
@@ -225,7 +231,8 @@ def build_corpus() -> dict[str, Any]:
             real = _replace(params, lambda text: text.replace("<root>", root))
             with mock.patch.dict(os.environ, env), mock.patch.object(tempfile, "tempdir", str(temp)):
                 answer = _answer(provider, real)
-            case = {"provider": provider, "params": params, "folder": folder}
+            limit = _limit(params)
+            case = {"provider": provider, "params": params, "folder": folder, "timeout": limit}
             cases.append({**case, "answer": _replace(answer, shown)})
     return {"fake": FAKE, "folders": FOLDERS, "files": files, "cases": cases}
 
