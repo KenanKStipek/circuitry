@@ -1,0 +1,58 @@
+name "critique_refine_loop" 32:7-32:27
+prompt draft 44:11-44:16 [effects[0]] 43:5-46:106
+    state prime.draft
+    field type 43:5-43:9 = 43:11-43:17
+    field name 44:5-44:9 = 44:11-44:16
+    field template 45:5-45:13 = 45:15-46:106
+    reads input.topic 46:54-46:65 in effects[0].template -> -
+loop review 49:11-49:17 [effects[1]] 48:5-92:73
+    state prime.review
+    field type 48:5-48:9 = 48:11-48:15
+    field name 49:5-49:9 = 49:11-49:17
+    field max_iterations 50:5-50:19 = 50:21-50:22
+    field min_iterations 51:5-51:19 = 51:21-51:22
+    field while 52:5-52:10 = 53:7-61:44
+    field body 62:5-62:9 = 68:7-92:73
+    while model "Does this paragraph still need substantive revision for clarity, accuracy, or brevity?\nAnswer yes if at least one significant flaw remains; otherwise answer no.\n\nParagraph:\n{{prime.refine_step.value.refined}}\n" 56:17-61:44
+    limit max_iterations 3 50:21-50:22
+    reads prime.refine_step.value.refined 61:11-61:42 in effects[1].while.template -> effects[1].body[2]
+    Body
+      yield current 69:15-69:22 [effects[1].body[0]] 68:9-71:167
+          state prime.review.iter_<N>.current
+          field type 68:9-68:13 = 68:15-68:20
+          field name 69:9-69:13 = 69:15-69:22
+          field template 70:9-70:17 = 70:19-71:167
+          reads prime.review.prev 71:14-71:31 in effects[1].body[0].template -> effects[1]
+          reads prime.review.prev.refine_step.value.refined 71:35-71:78 in effects[1].body[0].template -> effects[1].body[2]
+          reads prime.review.prev 71:105-71:122 in effects[1].body[0].template -> effects[1]
+          reads prime.draft.value 71:126-71:143 in effects[1].body[0].template -> effects[0]
+    Body
+      use critique_step 74:15-74:28 [effects[1].body[1]] 73:9-81:52
+          state prime.review.iter_<N>.critique_step
+          field type 73:9-73:13 = 73:15-73:18
+          field name 74:9-74:13 = 74:15-74:28
+          field ref 75:9-75:12 = 75:14-75:32
+          field inputs 76:9-76:15 = 78:11-79:56
+          field expect 80:9-80:15 = 80:17-80:79
+          field retries 81:9-81:16 = 81:18-81:52
+          uses Ref "utilities/critique" 75:14-75:32
+          reads prime.current.value 78:27-78:46 in effects[1].body[1].inputs.content.from -> effects[1].body[0]
+    Body
+      use refine_step 84:15-84:26 [effects[1].body[2]] 83:9-92:73
+          state prime.review.iter_<N>.refine_step
+          field type 83:9-83:13 = 83:15-83:18
+          field name 84:9-84:13 = 84:15-84:26
+          field ref 85:9-85:12 = 85:14-85:30
+          field inputs 86:9-86:15 = 87:11-92:73
+          uses Ref "utilities/refine" 85:14-85:30
+          reads prime.current.value 87:27-87:46 in effects[1].body[2].inputs.content.from -> effects[1].body[0]
+          reads prime.critique_step.value.critique 92:28-92:62 in effects[1].body[2].inputs.feedback.from -> effects[1].body[1]
+yield final 98:11-98:16 [effects[2]] 97:5-99:64
+    state prime.final
+    field type 97:5-97:9 = 97:11-97:16
+    field name 98:5-98:9 = 98:11-98:16
+    field template 99:5-99:13 = 99:15-99:64
+    reads prime.review.last.refine_step.value.refined 99:18-99:61 in effects[2].template -> effects[1].body[2]
+input topic string required 37:5-37:10
+unsupported Field "ref" [effects[1].body[1].ref] 75:9-75:12 Use effect 'critique_step' at 'prime.effects[1].body[1]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.
+unsupported Field "ref" [effects[1].body[2].ref] 85:9-85:12 Use effect 'refine_step' at 'prime.effects[1].body[2]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.

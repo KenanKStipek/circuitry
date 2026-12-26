@@ -1,0 +1,35 @@
+name "code_review" 14:7-14:18
+reads prime.review.value 26:13-26:31 in interface.outputs.issues.path -> effects[3]
+tool added_lines 34:11-34:22 [effects[0]] 33:5-39:32
+    state prime.added_lines
+    field type 33:5-33:9 = 33:11-33:15
+    field name 34:5-34:9 = 34:11-34:22
+    field provider 35:5-35:13 = 35:15-35:20
+    field params 36:5-36:11 = 37:7-39:32
+    reads input.diff 39:21-39:31 in effects[0].params.input.from -> -
+tool removed_lines 44:11-44:24 [effects[1]] 43:5-49:32
+    state prime.removed_lines
+    field type 43:5-43:9 = 43:11-43:15
+    field name 44:5-44:9 = 44:11-44:24
+    field provider 45:5-45:13 = 45:15-45:20
+    field params 46:5-46:11 = 47:7-49:32
+    reads input.diff 49:21-49:31 in effects[1].params.input.from -> -
+tool line_counts 53:11-53:22 [effects[2]] 52:5-62:35
+    state prime.line_counts
+    field type 52:5-52:9 = 52:11-52:15
+    field name 53:5-53:9 = 53:11-53:22
+    field provider 54:5-54:13 = 54:15-54:18
+    field params 55:5-55:11 = 56:7-62:35
+    reads prime.added_lines.value 56:29-56:58 in effects[2].params.expr -> effects[0]
+    reads prime.removed_lines.value 56:77-56:108 in effects[2].params.expr -> effects[1]
+prompt review 66:11-66:17 [effects[3]] 65:5-103:21
+    state prime.review
+    field type 65:5-65:9 = 65:11-65:17
+    field name 66:5-66:9 = 66:11-66:17
+    field prompt_type 67:5-67:16 = 67:18-67:23
+    field schema 68:5-68:11 = 69:7-89:101
+    field template 90:5-90:13 = 90:15-103:21
+    reads prime.line_counts.value.added 100:23-100:52 in effects[3].template -> effects[2]
+    reads prime.line_counts.value.removed 100:75-100:106 in effects[3].template -> effects[2]
+    reads input.diff 103:9-103:19 in effects[3].template -> -
+input diff string required 19:5-19:9

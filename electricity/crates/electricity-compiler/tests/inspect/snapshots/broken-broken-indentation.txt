@@ -1,0 +1,7 @@
+read to 4:17
+prompt a 3:11-3:12 [effects[0]] 2:5-4:17
+    state prime.a
+    field type 2:5-2:9 = 2:11-2:17
+    field name 3:5-3:9 = 3:11-3:12
+    field template 4:5-4:13 = 4:15-4:17
+Error YamlSyntax [] 5:4-5:4 while parsing a block collection, did not find expected '-' indicator at line 5, column 4

@@ -1,0 +1,313 @@
+name "agent_loop: {{input.task}}" 68:7-68:35
+reads prime.answer.value 91:13-91:31 in interface.outputs.answer.path -> effects[5].then[0]
+reads prime.transcript_file.value 95:13-95:40 in interface.outputs.transcript.path -> effects[3]
+tool workdir_check 104:11-104:24 [effects[0]] 103:5-108:34
+    state prime.workdir_check
+    field type 103:5-103:9 = 103:11-103:15
+    field name 104:5-104:9 = 104:11-104:24
+    field provider 105:5-105:13 = 105:15-105:17
+    field params 106:5-106:11 = 107:7-108:34
+    reads input.workdir 108:17-108:30 in effects[0].params.path -> -
+tool tmpdir 112:11-112:17 [effects[1]] 111:5-117:20
+    state prime.tmpdir
+    field type 111:5-111:9 = 111:11-111:15
+    field name 112:5-112:9 = 112:11-112:17
+    field provider 113:5-113:13 = 113:15-113:23
+    field params 114:5-114:11 = 115:7-117:20
+tool run_id 120:11-120:17 [effects[2]] 119:5-123:16
+    state prime.run_id
+    field type 119:5-119:9 = 119:11-119:15
+    field name 120:5-120:9 = 120:11-120:17
+    field provider 121:5-121:13 = 121:15-121:19
+    field params 122:5-122:11 = 123:7-123:16
+tool transcript_file 130:11-130:26 [effects[3]] 129:5-140:37
+    state prime.transcript_file
+    field type 129:5-129:9 = 129:11-129:15
+    field name 130:5-130:9 = 130:11-130:26
+    field provider 131:5-131:13 = 131:15-131:17
+    field params 132:5-132:11 = 133:7-140:37
+    reads input.transcript 135:12-135:28 in effects[3].params.path -> -
+    reads input.transcript 135:33-135:49 in effects[3].params.path -> -
+    reads input.transcript 135:76-135:92 in effects[3].params.path -> -
+    reads prime.tmpdir.value 135:97-135:115 in effects[3].params.path -> effects[1]
+    reads prime.run_id.value 135:142-135:160 in effects[3].params.path -> effects[2]
+    reads input.task 139:18-139:28 in effects[3].params.content -> -
+    reads input.workdir 140:21-140:34 in effects[3].params.content -> -
+loop agent 147:11-147:16 [effects[4]] 146:5-441:46
+    state prime.agent
+    field type 146:5-146:9 = 146:11-146:15
+    field name 147:5-147:9 = 147:11-147:16
+    field max_iterations 148:5-148:19 = 148:21-148:23
+    field min_iterations 149:5-149:19 = 149:21-149:22
+    field while 150:5-150:10 = 151:7-152:96
+    field body 153:5-153:9 = 154:7-441:46
+    while cel "state.prime.decide.value.done != true && state.iter.count < state.input.max_steps" 152:13-152:96
+    limit max_iterations 50 148:21-148:23
+    reads prime.decide.value.done 152:14-152:43 in effects[4].while.expr -> effects[4].body[1]
+    reads iter.count 152:55-152:71 in effects[4].while.expr -> effects[4]
+    reads input.max_steps 152:74-152:95 in effects[4].while.expr -> -
+    Body
+      tool read_transcript 155:15-155:30 [effects[4].body[0]] 154:9-159:52
+          state prime.agent.iter_<N>.read_transcript
+          field type 154:9-154:13 = 154:15-154:19
+          field name 155:9-155:13 = 155:15-155:30
+          field provider 156:9-156:17 = 156:19-156:21
+          field params 157:9-157:15 = 158:11-159:52
+          reads prime.transcript_file.value 159:21-159:48 in effects[4].body[0].params.path -> effects[3]
+    Body
+      prompt decide 162:15-162:21 [effects[4].body[1]] 161:9-208:37
+          state prime.agent.iter_<N>.decide
+          field type 161:9-161:13 = 161:15-161:21
+          field name 162:9-162:13 = 162:15-162:21
+          field prompt_type 163:9-163:20 = 163:22-163:26
+          field retries 164:9-164:16 = 164:18-164:52
+          field schema 165:9-165:15 = 166:11-178:56
+          field template 179:9-179:17 = 179:19-208:37
+          reads input.task 185:20-185:30 in effects[4].body[1].template -> -
+          reads prime.read_transcript.value 200:14-200:41 in effects[4].body[1].template -> effects[4].body[0]
+    Body
+      tool args_ok 214:15-214:22 [effects[4].body[2]] 213:9-224:34
+          state prime.agent.iter_<N>.args_ok
+          field type 213:9-213:13 = 213:15-213:19
+          field name 214:9-214:13 = 214:15-214:22
+          field provider 215:9-215:17 = 215:19-215:22
+          field params 216:9-216:15 = 217:11-224:34
+          reads prime.decide.value.args.path 218:19-218:53 in effects[4].body[2].params.expr -> effects[4].body[1]
+          reads prime.decide.value.args.path 219:20-219:54 in effects[4].body[2].params.expr -> effects[4].body[1]
+          reads prime.decide.value.args.path 220:23-220:57 in effects[4].body[2].params.expr -> effects[4].body[1]
+          reads prime.decide.value.tool 221:17-221:46 in effects[4].body[2].params.expr -> effects[4].body[1]
+          reads prime.decide.value.args.pattern 222:25-222:62 in effects[4].body[2].params.expr -> effects[4].body[1]
+          reads prime.decide.value.args.pattern 223:24-223:61 in effects[4].body[2].params.expr -> effects[4].body[1]
+    Body
+      if - [effects[4].body[3]] 231:9-239:76
+          field type 231:9-231:13 = 231:15-231:17
+          field if 232:9-232:11 = 233:11-234:56
+          field then 235:9-235:13 = 236:11-239:76
+          if cel "state.prime.decide.value.done == true" 234:17-234:56
+          reads prime.decide.value.done 234:18-234:47 in effects[4].body[3].if.expr -> effects[4].body[1]
+          Then
+            tool observation 237:19-237:30 [effects[4].body[3].then[0]] 236:13-239:76
+                state prime.agent.iter_<N>.observation
+                field type 236:13-236:17 = 236:19-236:23
+                field name 237:13-237:17 = 237:19-237:30
+                field provider 238:13-238:21 = 238:23-238:27
+                field params 239:13-239:19 = 239:21-239:76
+    Body
+      if - [effects[4].body[4]] 241:9-254:140
+          field type 241:9-241:13 = 241:15-241:17
+          field if 242:9-242:11 = 243:11-247:49
+          field then 248:9-248:13 = 249:11-254:140
+          if cel "state.prime.decide.value.done != true && state.prime.decide.value.tool in ['list_dir', 'read_file', 'search'] && state.prime.args_ok.value != true" 244:17-247:49
+          reads prime.decide.value.done 245:13-245:42 in effects[4].body[4].if.expr -> effects[4].body[1]
+          reads prime.decide.value.tool 246:16-246:45 in effects[4].body[4].if.expr -> effects[4].body[1]
+          reads prime.args_ok.value 247:16-247:41 in effects[4].body[4].if.expr -> effects[4].body[2]
+          Then
+            tool observation 250:19-250:30 [effects[4].body[4].then[0]] 249:13-254:140
+                state prime.agent.iter_<N>.observation
+                field type 249:13-249:17 = 249:19-249:23
+                field name 250:13-250:17 = 250:19-250:30
+                field provider 251:13-251:21 = 251:23-251:27
+                field params 252:13-252:19 = 253:15-254:140
+    Body
+      if - [effects[4].body[5]] 256:9-267:77
+          field type 256:9-256:13 = 256:15-256:17
+          field if 257:9-257:11 = 258:11-259:140
+          field then 260:9-260:13 = 261:11-267:77
+          if cel "state.prime.decide.value.done != true && state.prime.args_ok.value == true && state.prime.decide.value.tool == 'list_dir'" 259:17-259:140
+          reads prime.decide.value.done 259:18-259:47 in effects[4].body[5].if.expr -> effects[4].body[1]
+          reads prime.args_ok.value 259:59-259:84 in effects[4].body[5].if.expr -> effects[4].body[2]
+          reads prime.decide.value.tool 259:96-259:125 in effects[4].body[5].if.expr -> effects[4].body[1]
+          Then
+            tool observation 262:19-262:30 [effects[4].body[5].then[0]] 261:13-267:77
+                state prime.agent.iter_<N>.observation
+                field type 261:13-261:17 = 261:19-261:23
+                field name 262:13-262:17 = 262:19-262:30
+                field provider 263:13-263:21 = 263:23-263:25
+                field on_error 264:13-264:21 = 264:23-264:31
+                field params 265:13-265:19 = 266:15-267:77
+                reads input.workdir 267:25-267:38 in effects[4].body[5].then[0].params.path -> -
+                reads prime.decide.value.args.path 267:45-267:73 in effects[4].body[5].then[0].params.path -> effects[4].body[1]
+    Body
+      if - [effects[4].body[6]] 269:9-280:77
+          field type 269:9-269:13 = 269:15-269:17
+          field if 270:9-270:11 = 271:11-272:141
+          field then 273:9-273:13 = 274:11-280:77
+          if cel "state.prime.decide.value.done != true && state.prime.args_ok.value == true && state.prime.decide.value.tool == 'read_file'" 272:17-272:141
+          reads prime.decide.value.done 272:18-272:47 in effects[4].body[6].if.expr -> effects[4].body[1]
+          reads prime.args_ok.value 272:59-272:84 in effects[4].body[6].if.expr -> effects[4].body[2]
+          reads prime.decide.value.tool 272:96-272:125 in effects[4].body[6].if.expr -> effects[4].body[1]
+          Then
+            tool observation 275:19-275:30 [effects[4].body[6].then[0]] 274:13-280:77
+                state prime.agent.iter_<N>.observation
+                field type 274:13-274:17 = 274:19-274:23
+                field name 275:13-275:17 = 275:19-275:30
+                field provider 276:13-276:21 = 276:23-276:25
+                field on_error 277:13-277:21 = 277:23-277:31
+                field params 278:13-278:19 = 279:15-280:77
+                reads input.workdir 280:25-280:38 in effects[4].body[6].then[0].params.path -> -
+                reads prime.decide.value.args.path 280:45-280:73 in effects[4].body[6].then[0].params.path -> effects[4].body[1]
+    Body
+      if - [effects[4].body[7]] 286:9-307:188
+          field type 286:9-286:13 = 286:15-286:17
+          field if 287:9-287:11 = 288:11-289:138
+          field then 290:9-290:13 = 291:11-307:188
+          if cel "state.prime.decide.value.done != true && state.prime.args_ok.value == true && state.prime.decide.value.tool == 'search'" 289:17-289:138
+          reads prime.decide.value.done 289:18-289:47 in effects[4].body[7].if.expr -> effects[4].body[1]
+          reads prime.args_ok.value 289:59-289:84 in effects[4].body[7].if.expr -> effects[4].body[2]
+          reads prime.decide.value.tool 289:96-289:125 in effects[4].body[7].if.expr -> effects[4].body[1]
+          Then
+            tool observation 292:19-292:30 [effects[4].body[7].then[0]] 291:13-307:188
+                state prime.agent.iter_<N>.observation
+                field type 291:13-291:17 = 291:19-291:23
+                field name 292:13-292:17 = 292:19-292:30
+                field provider 293:13-293:21 = 293:23-293:30
+                field on_error 294:13-294:21 = 294:23-294:31
+                field params 295:13-295:19 = 296:15-307:188
+                reads input.workdir 296:24-296:37 in effects[4].body[7].then[0].params.cwd -> -
+                reads prime.decide.value.args.pattern 305:32-305:63 in effects[4].body[7].then[0].params.args[6] -> effects[4].body[1]
+                reads prime.decide.value.args.path 307:23-307:51 in effects[4].body[7].then[0].params.args[8] -> effects[4].body[1]
+                reads prime.decide.value.args.path 307:56-307:84 in effects[4].body[7].then[0].params.args[8] -> effects[4].body[1]
+                reads prime.decide.value.args.path 307:123-307:151 in effects[4].body[7].then[0].params.args[8] -> effects[4].body[1]
+    Body
+      if - [effects[4].body[8]] 314:9-325:95
+          field type 314:9-314:13 = 314:15-314:17
+          field if 315:9-315:11 = 316:11-317:105
+          field then 318:9-318:13 = 319:11-325:95
+          if cel "state.prime.decide.value.done != true && state.prime.decide.value.tool == 'git_status'" 317:17-317:105
+          reads prime.decide.value.done 317:18-317:47 in effects[4].body[8].if.expr -> effects[4].body[1]
+          reads prime.decide.value.tool 317:59-317:88 in effects[4].body[8].if.expr -> effects[4].body[1]
+          Then
+            tool observation 320:19-320:30 [effects[4].body[8].then[0]] 319:13-325:95
+                state prime.agent.iter_<N>.observation
+                field type 319:13-319:17 = 319:19-319:23
+                field name 320:13-320:17 = 320:19-320:30
+                field provider 321:13-321:21 = 321:23-321:26
+                field on_error 322:13-322:21 = 322:23-322:31
+                field params 323:13-323:19 = 324:15-325:95
+                reads input.workdir 324:24-324:37 in effects[4].body[8].then[0].params.cwd -> -
+    Body
+      if - [effects[4].body[9]] 327:9-350:186
+          field type 327:9-327:13 = 327:15-327:17
+          field if 328:9-328:11 = 329:11-330:102
+          field then 331:9-331:13 = 332:11-350:186
+          if cel "state.prime.decide.value.done != true && state.prime.decide.value.tool == 'git_log'" 330:17-330:102
+          reads prime.decide.value.done 330:18-330:47 in effects[4].body[9].if.expr -> effects[4].body[1]
+          reads prime.decide.value.tool 330:59-330:88 in effects[4].body[9].if.expr -> effects[4].body[1]
+          Then
+            tool observation 333:19-333:30 [effects[4].body[9].then[0]] 332:13-350:186
+                state prime.agent.iter_<N>.observation
+                field type 332:13-332:17 = 332:19-332:23
+                field name 333:13-333:17 = 333:19-333:30
+                field provider 334:13-334:21 = 334:23-334:26
+                field on_error 335:13-335:21 = 335:23-335:31
+                field params 336:13-336:19 = 337:15-350:186
+                reads input.workdir 337:24-337:37 in effects[4].body[9].then[0].params.cwd -> -
+                reads prime.decide.value.args.rev 350:23-350:50 in effects[4].body[9].then[0].params.args[11] -> effects[4].body[1]
+                reads prime.decide.value.args.rev 350:55-350:82 in effects[4].body[9].then[0].params.args[11] -> effects[4].body[1]
+                reads prime.decide.value.args.rev 350:120-350:147 in effects[4].body[9].then[0].params.args[11] -> effects[4].body[1]
+    Body
+      if - [effects[4].body[10]] 352:9-372:186
+          field type 352:9-352:13 = 352:15-352:17
+          field if 353:9-353:11 = 354:11-355:103
+          field then 356:9-356:13 = 357:11-372:186
+          if cel "state.prime.decide.value.done != true && state.prime.decide.value.tool == 'git_diff'" 355:17-355:103
+          reads prime.decide.value.done 355:18-355:47 in effects[4].body[10].if.expr -> effects[4].body[1]
+          reads prime.decide.value.tool 355:59-355:88 in effects[4].body[10].if.expr -> effects[4].body[1]
+          Then
+            tool observation 358:19-358:30 [effects[4].body[10].then[0]] 357:13-372:186
+                state prime.agent.iter_<N>.observation
+                field type 357:13-357:17 = 357:19-357:23
+                field name 358:13-358:17 = 358:19-358:30
+                field provider 359:13-359:21 = 359:23-359:26
+                field on_error 360:13-360:21 = 360:23-360:31
+                field params 361:13-361:19 = 362:15-372:186
+                reads input.workdir 362:24-362:37 in effects[4].body[10].then[0].params.cwd -> -
+                reads prime.decide.value.args.rev 372:23-372:50 in effects[4].body[10].then[0].params.args[8] -> effects[4].body[1]
+                reads prime.decide.value.args.rev 372:55-372:82 in effects[4].body[10].then[0].params.args[8] -> effects[4].body[1]
+                reads prime.decide.value.args.rev 372:120-372:147 in effects[4].body[10].then[0].params.args[8] -> effects[4].body[1]
+    Body
+      if - [effects[4].body[11]] 374:9-396:186
+          field type 374:9-374:13 = 374:15-374:17
+          field if 375:9-375:11 = 376:11-377:103
+          field then 378:9-378:13 = 379:11-396:186
+          if cel "state.prime.decide.value.done != true && state.prime.decide.value.tool == 'git_show'" 377:17-377:103
+          reads prime.decide.value.done 377:18-377:47 in effects[4].body[11].if.expr -> effects[4].body[1]
+          reads prime.decide.value.tool 377:59-377:88 in effects[4].body[11].if.expr -> effects[4].body[1]
+          Then
+            tool observation 380:19-380:30 [effects[4].body[11].then[0]] 379:13-396:186
+                state prime.agent.iter_<N>.observation
+                field type 379:13-379:17 = 379:19-379:23
+                field name 380:13-380:17 = 380:19-380:30
+                field provider 381:13-381:21 = 381:23-381:26
+                field on_error 382:13-382:21 = 382:23-382:31
+                field params 383:13-383:19 = 384:15-396:186
+                reads input.workdir 384:24-384:37 in effects[4].body[11].then[0].params.cwd -> -
+                reads prime.decide.value.args.rev 396:23-396:50 in effects[4].body[11].then[0].params.args[10] -> effects[4].body[1]
+                reads prime.decide.value.args.rev 396:55-396:82 in effects[4].body[11].then[0].params.args[10] -> effects[4].body[1]
+                reads prime.decide.value.args.rev 396:120-396:147 in effects[4].body[11].then[0].params.args[10] -> effects[4].body[1]
+    Body
+      if - [effects[4].body[12]] 399:9-412:121
+          field type 399:9-399:13 = 399:15-399:17
+          field if 400:9-400:11 = 401:11-405:67
+          field then 406:9-406:13 = 407:11-412:121
+          if cel "state.prime.decide.value.done != true && !(state.prime.decide.value.tool in ['list_dir', 'read_file', 'search',\n     'git_status', 'git_log', 'git_diff', 'git_show'])" 402:17-405:67
+          reads prime.decide.value.done 403:13-403:42 in effects[4].body[12].if.expr -> effects[4].body[1]
+          reads prime.decide.value.tool 404:18-404:47 in effects[4].body[12].if.expr -> effects[4].body[1]
+          Then
+            tool observation 408:19-408:30 [effects[4].body[12].then[0]] 407:13-412:121
+                state prime.agent.iter_<N>.observation
+                field type 407:13-407:17 = 407:19-407:23
+                field name 408:13-408:17 = 408:19-408:30
+                field provider 409:13-409:21 = 409:23-409:27
+                field params 410:13-410:19 = 411:15-412:121
+    Body
+      tool record 418:15-418:21 [effects[4].body[13]] 417:9-441:46
+          state prime.agent.iter_<N>.record
+          field type 417:9-417:13 = 417:15-417:19
+          field name 418:9-418:13 = 418:15-418:21
+          field provider 419:9-419:17 = 419:19-419:21
+          field params 420:9-420:15 = 421:11-441:46
+          reads prime.transcript_file.value 422:21-422:48 in effects[4].body[13].params.path -> effects[3]
+          reads prime.decide.value.thought 426:25-426:51 in effects[4].body[13].params.content -> effects[4].body[1]
+          reads prime.decide.value.tool 427:22-427:45 in effects[4].body[13].params.content -> effects[4].body[1]
+          reads prime.decide.value.args 428:22-428:45 in effects[4].body[13].params.content -> effects[4].body[1]
+          reads prime.decide.value.done 429:16-429:39 in effects[4].body[13].params.content -> effects[4].body[1]
+          reads prime.decide.value.answer 430:24-430:49 in effects[4].body[13].params.content -> effects[4].body[1]
+          reads prime.observation.meta.error 433:16-433:44 in effects[4].body[13].params.content -> effects[4].body[3].then[0]
+          reads prime.observation.meta.error 434:23-434:51 in effects[4].body[13].params.content -> effects[4].body[3].then[0]
+          reads prime.observation.meta.error 436:16-436:44 in effects[4].body[13].params.content -> effects[4].body[3].then[0]
+          reads prime.observation.value 437:16-437:39 in effects[4].body[13].params.content -> effects[4].body[3].then[0]
+          reads prime.observation.meta.exit_code 438:16-438:48 in effects[4].body[13].params.content -> effects[4].body[3].then[0]
+          reads prime.observation.meta.exit_code 439:25-439:57 in effects[4].body[13].params.content -> effects[4].body[3].then[0]
+          reads prime.observation.meta.stderr 439:63-439:92 in effects[4].body[13].params.content -> effects[4].body[3].then[0]
+if - [effects[5]] 446:5-464:114
+    field type 446:5-446:9 = 446:11-446:13
+    field if 447:5-447:7 = 448:7-449:63
+    field then 450:5-450:9 = 451:7-457:23
+    field else 458:5-458:9 = 459:7-464:114
+    if cel "state.prime.agent.last.decide.value.done == true" 449:13-449:63
+    reads prime.agent.last.decide.value.done 449:14-449:54 in effects[5].if.expr -> effects[4].body[1]
+    Then
+      tool answer 452:15-452:21 [effects[5].then[0]] 451:9-457:23
+          state prime.answer
+          field type 451:9-451:13 = 451:15-451:19
+          field name 452:9-452:13 = 452:15-452:21
+          field provider 453:9-453:17 = 453:19-453:23
+          field params 454:9-454:15 = 455:11-457:23
+          reads prime.agent.last.decide.value 456:25-456:54 in effects[5].then[0].params.input.from -> effects[4].body[1]
+    Else
+      tool answer 460:15-460:21 [effects[5].else[0]] 459:9-464:114
+          state prime.answer
+          field type 459:9-459:13 = 459:15-459:19
+          field name 460:9-460:13 = 460:15-460:21
+          field provider 461:9-461:17 = 461:19-461:23
+          field params 462:9-462:15 = 463:11-464:114
+input task string required 73:5-73:9
+input workdir string = "." 77:5-77:12
+input max_steps integer = 8 81:5-81:14
+input transcript string = "" 85:5-85:15
+unsupported Tool "ripgrep" [effects[4].body[7].then[0].provider] 293:23-293:30 electricity <version> is a preview and can't run this orchestration: prime.agent.<pass of loop #0>.observation is a tool effect with provider "ripgrep"; use `cof run` instead
+unsupported Tool "git" [effects[4].body[8].then[0].provider] 321:23-321:26 electricity <version> is a preview and can't run this orchestration: prime.agent.<pass of loop #0>.observation is a tool effect with provider "git"; use `cof run` instead
+unsupported Tool "git" [effects[4].body[9].then[0].provider] 334:23-334:26 electricity <version> is a preview and can't run this orchestration: prime.agent.<pass of loop #0>.observation is a tool effect with provider "git"; use `cof run` instead
+unsupported Tool "git" [effects[4].body[10].then[0].provider] 359:23-359:26 electricity <version> is a preview and can't run this orchestration: prime.agent.<pass of loop #0>.observation is a tool effect with provider "git"; use `cof run` instead
+unsupported Tool "git" [effects[4].body[11].then[0].provider] 381:23-381:26 electricity <version> is a preview and can't run this orchestration: prime.agent.<pass of loop #0>.observation is a tool effect with provider "git"; use `cof run` instead

@@ -1,12 +1,12 @@
 //! What a program that shows a document needs to know about its text
 //! (issue #1024): the outline of its steps, the inputs it declares and
-//! reads, what `cof check` says about it and what electricity can't run in
+//! reads, what a check says about it and what electricity can't run in
 //! it, each with its place in the file.
 //!
 //! [`inspect`] takes a text, not a file, and reads nothing from the disk
 //! unless its options allow it. A text that is broken, as an editor's is
 //! half of the time, has an outline as far as it can be read
-//! ([`Outline::read_to`]). `docs/inspect.md` describes the JSON all of this
+//! ([`Outline::read_to`]). `electricity/docs/inspect.md` describes the JSON all of this
 //! serializes to.
 
 mod outline;
@@ -68,7 +68,7 @@ pub struct InspectOptions {
 pub struct Inspection {
     pub outline: Outline,
     pub inputs: Vec<Input>,
-    /// What `cof check` says, its errors first and then its warnings.
+    /// What [`crate::check_report`] says, its errors first and then its warnings.
     pub problems: Vec<Problem>,
     pub unsupported: Vec<Unsupported>,
 }
@@ -93,12 +93,12 @@ pub struct Input {
     pub span: Span,
 }
 
-/// Something `cof check` says about the document.
+/// Something a check says about the document.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Problem {
     pub code: Code,
     pub severity: Severity,
-    /// The sentence `cof check` prints.
+    /// The sentence a check prints.
     pub message: String,
     /// Empty for the document itself, and where the place isn't known.
     pub document_path: String,

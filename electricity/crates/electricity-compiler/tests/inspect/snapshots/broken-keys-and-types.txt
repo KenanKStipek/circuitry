@@ -1,0 +1,32 @@
+name "Wrong keys" 1:7-1:17
+loop poll 4:11-4:15 [effects[0]] 3:5-8:63
+    state prime.poll
+    field type 3:5-3:9 = 3:11-3:15
+    field name 4:5-4:9 = 4:11-4:15
+    field whlie 5:5-5:10 = 5:12-5:37
+    field max_iteratoins 6:5-6:19 = 6:21-6:22
+    field body 7:5-7:9 = 8:7-8:63
+    Body
+      prompt ask 8:30-8:33 [effects[0].body[0]] 8:9-8:63
+          state prime.poll.iter_<N>.ask
+          field type 8:10-8:14 = 8:16-8:22
+          field name 8:24-8:28 = 8:30-8:33
+          field template 8:35-8:43 = 8:45-8:49
+          field colour 8:51-8:57 = 8:59-8:62
+dynamic work 10:11-10:15 [effects[1]] 9:5-12:16
+    state prime.work
+    field type 9:5-9:9 = 9:11-9:18
+    field name 10:5-10:9 = 10:11-10:15
+    field group 11:5-11:10 = 11:12-11:15
+    field effects 12:5-12:12 = 12:14-12:16
+input count integer = "3" 15:5-15:10
+input topic text 16:5-16:10
+Error Other [effects[0].whlie] 5:5-5:10 effects[0]: unknown key 'whlie' on a 'loop' effect — did you mean 'while'? As written it is ignored.
+Error Other [effects[0].max_iteratoins] 6:5-6:19 effects[0]: unknown key 'max_iteratoins' on a 'loop' effect — did you mean 'max_iterations'? As written it is ignored.
+Error Other [effects[0]] 3:5-8:63 effects[0]: value is not valid under any of the given schemas ('each' is a required property)
+Error Other [effects[1].effects] 12:14-12:16 effects[1].effects: value should be non-empty
+Error Other [effects[1].group] 11:5-11:10 effects[1]: 'group' is only allowed on tool/prompt effects (it names a concurrency-group slot a leaf effect holds at dispatch) — found on a 'dynamic' effect.
+Error Other [interface.inputs.topic.type] 16:13-16:17 interface.inputs.topic.type: 'text' is not a recognized type — expected one of string, number, integer, boolean, array, object.
+Error Other [interface.inputs.count.default] 15:28-15:35 interface.inputs.count.default: declared type 'integer' but '3' is str — quoting it makes it a string; remove the quotes to declare it as integer.
+Warning Other [effects[0].body[0].colour] 8:51-8:57 effects[0].body[0]: unknown key 'colour' on a 'prompt' effect is ignored. Known keys: assets, description, deterministic, group, inputs, label, messages, model, name, on_error, params, prompt_type, provider, provider_fallbacks, retries, schema, split, template, timeout_ms, type.
+Warning Other [effects[1].group] 11:5-11:10 effects[1]: unknown key 'group' on a 'dynamic' effect is ignored. Known keys: description, effects, finally, flow, label, labels, max_concurrency, name, on_error, resume, steps, stop_on_error, strategy, type.

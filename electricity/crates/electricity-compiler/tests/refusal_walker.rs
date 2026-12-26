@@ -157,3 +157,42 @@ fn a_test_tools_provider_is_never_refused_it_is_not_a_cof_plugin_at_all() {
         None
     );
 }
+
+/// A run is refused for the first; an editor shows them all (issue #1024).
+#[test]
+fn every_refused_effect_is_listed_in_document_order() {
+    let program = compile_doc(
+        "all",
+        "effects:\n\
+         \x20 - {type: tool, name: a, provider: web_fetch, params: {url: x}}\n\
+         \x20 - type: loop\n\
+         \x20   name: every\n\
+         \x20   each: {in: input.items}\n\
+         \x20   body:\n\
+         \x20     - {type: tool, name: b, provider: json, params: {operation: parse, text: x}}\n\
+         \x20     - {type: tool, name: c, provider: git, params: {operation: status}}\n\
+         finally:\n\
+         \x20 - {type: yield, name: d, template: x}\n",
+    );
+    let paths = |supported| -> Vec<String> {
+        let all = electricity_bytecode::all_unsupported(&program, false, &supported);
+        let first = electricity_bytecode::first_unsupported(&program, false, &supported);
+        assert_eq!(first.as_ref(), all.first());
+        all.iter().map(|refusal| refusal.path.to_string()).collect()
+    };
+    let current = electricity_bytecode::Supported::current(&[]);
+    assert_eq!(
+        paths(current),
+        ["prime.a", "prime.every.<pass of loop #0>.c"]
+    );
+    let m0 = electricity_bytecode::Supported::m0(&[]);
+    assert_eq!(
+        paths(m0),
+        [
+            "prime.a",
+            "prime.every",
+            "prime.every.<pass of loop #0>.c",
+            "prime.d"
+        ]
+    );
+}

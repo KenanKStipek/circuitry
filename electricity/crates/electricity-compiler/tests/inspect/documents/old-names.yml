@@ -1,0 +1,7 @@
+steps:
+  - type: yield
+    name: twice
+    template: a
+  - type: yield
+    name: twice
+    template: b

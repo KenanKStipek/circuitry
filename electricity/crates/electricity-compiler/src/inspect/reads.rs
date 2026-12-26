@@ -52,8 +52,19 @@ impl Written {
             let at = pair.value.clone();
             match pair.name() {
                 "template" | "prompt" | "inline" | "params_json" | "label" | "message"
-                | "prime_template" | "messages" | "inputs" | "data" | "assets" | "split"
-                | "timeout_ms" => self.nested(at, &mut found, 0),
+                | "prime_template" | "messages" | "data" | "assets" | "split" | "timeout_ms" => {
+                    self.nested(at, &mut found, 0)
+                }
+                // Rendered for a `use` alone, and nothing deeper than a value.
+                "inputs" if flat.step.kind == "use" => {
+                    for input in at.pairs() {
+                        if let Some(from) = input.value.get("from") {
+                            push(&mut found, from.value, Kind::Path);
+                        } else {
+                            push(&mut found, input.value, Kind::Template);
+                        }
+                    }
+                }
                 "params" => {
                     let is_cel = flat
                         .tool

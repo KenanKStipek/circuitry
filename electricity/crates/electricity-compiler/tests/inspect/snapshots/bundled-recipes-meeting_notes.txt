@@ -1,0 +1,32 @@
+name "meeting_notes" 14:7-14:20
+reads prime.parse.summary.value.summary 26:13-26:46 in interface.outputs.summary.path -> effects[0].effects[0]
+reads prime.parse.notes.value.attendees 30:13-30:46 in interface.outputs.attendees.path -> effects[0].effects[1]
+reads prime.parse.notes.value.decisions 34:13-34:46 in interface.outputs.decisions.path -> effects[0].effects[1]
+reads prime.parse.notes.value.action_items 38:13-38:49 in interface.outputs.action_items.path -> effects[0].effects[1]
+dynamic parse 44:11-44:16 [effects[0]] 43:5-100:31
+    state prime.parse
+    field type 43:5-43:9 = 43:11-43:18
+    field name 44:5-44:9 = 44:11-44:16
+    field flow 45:5-45:9 = 45:11-45:15
+    field effects 46:5-46:12 = 47:7-100:31
+    Effects
+      use summary 48:15-48:22 [effects[0].effects[0]] 47:9-54:49
+          state prime.parse.summary
+          field type 47:9-47:13 = 47:15-47:18
+          field name 48:9-48:13 = 48:15-48:22
+          field ref 49:9-49:12 = 49:14-49:33
+          field inputs 50:9-50:15 = 51:11-52:24
+          field outputs 53:9-53:16 = 54:11-54:49
+          uses Ref "utilities/summarize" 49:14-49:33
+          reads input.transcript 51:20-51:36 in effects[0].effects[0].inputs.text -> -
+    Effects
+      prompt notes 58:15-58:20 [effects[0].effects[1]] 57:9-100:31
+          state prime.parse.notes
+          field type 57:9-57:13 = 57:15-57:21
+          field name 58:9-58:13 = 58:15-58:20
+          field prompt_type 59:9-59:20 = 59:22-59:26
+          field schema 60:9-60:15 = 61:11-89:93
+          field template 90:9-90:17 = 90:19-100:31
+          reads input.transcript 100:13-100:29 in effects[0].effects[1].template -> -
+input transcript string required 19:5-19:15
+unsupported Field "ref" [effects[0].effects[0].ref] 49:9-49:12 Use effect 'summary' at 'prime.effects[0].effects[0]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.

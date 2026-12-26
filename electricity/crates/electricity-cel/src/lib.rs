@@ -162,7 +162,10 @@ mod nesting;
 mod ordering;
 mod paths;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt;
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use cel::{Context, Env};
@@ -244,6 +247,29 @@ impl std::error::Error for CelError {}
 fn stdlib_env() -> Arc<Env> {
     static ENV: OnceLock<Arc<Env>> = OnceLock::new();
     Arc::clone(ENV.get_or_init(|| Arc::new(macros::env())))
+}
+
+/// How many expressions [`parsed`] keeps.
+const PARSED_KEPT: usize = 256;
+
+/// *expr*, parsed, for the functions that only look at it. The last ones are
+/// kept: a check asks for the names in an expression and then whether its
+/// syntax is right, and an editor asks again with every key.
+fn parsed(expr: &str) -> Result<Rc<cel::Program>, cel::ParseErrors> {
+    thread_local! {
+        static KEPT: RefCell<HashMap<String, Rc<cel::Program>>> = RefCell::default();
+    }
+    KEPT.with_borrow_mut(|kept| {
+        if let Some(program) = kept.get(expr) {
+            return Ok(Rc::clone(program));
+        }
+        let program = Rc::new(stdlib_env().compile(expr)?);
+        if kept.len() == PARSED_KEPT {
+            kept.clear();
+        }
+        kept.insert(expr.to_string(), Rc::clone(&program));
+        Ok(program)
+    })
 }
 
 /// Rejects an empty/whitespace-only or over-long expression with
@@ -354,26 +380,28 @@ fn is_parser_recursion_limit(msg: &str) -> bool {
 }
 
 fn compile(env: &Env, expr: &str) -> Result<cel::Program, CelError> {
-    env.compile(expr).map_err(|e| {
-        let text = e.to_string();
-        if is_parser_recursion_limit(&text) {
-            return CelError {
-                too_deeply_nested: true,
-                ..CelError::new(
-                    expr,
-                    format!(
-                        "CEL evaluation failed for {}: expression is nested too deeply (limit {})",
-                        py_repr(expr),
-                        nesting::MAX_CEL_NESTING_DEPTH
-                    ),
-                )
-            };
-        }
-        CelError::new(
-            expr,
-            format!("CEL evaluation failed for {}: {text}", py_repr(expr)),
-        )
-    })
+    env.compile(expr).map_err(|e| compile_err(expr, &e))
+}
+
+fn compile_err(expr: &str, e: &cel::ParseErrors) -> CelError {
+    let text = e.to_string();
+    if is_parser_recursion_limit(&text) {
+        return CelError {
+            too_deeply_nested: true,
+            ..CelError::new(
+                expr,
+                format!(
+                    "CEL evaluation failed for {}: expression is nested too deeply (limit {})",
+                    py_repr(expr),
+                    nesting::MAX_CEL_NESTING_DEPTH
+                ),
+            )
+        };
+    }
+    CelError::new(
+        expr,
+        format!("CEL evaluation failed for {}: {text}", py_repr(expr)),
+    )
 }
 
 /// The inner text (no `"CEL evaluation failed for ..."` wrapper) for a
@@ -1112,10 +1140,7 @@ pub fn validate_syntax(expr: &str) -> Result<(), CelSyntaxError> {
     if nesting::safety_upper_bound(expr) > nesting::MAX_SAFETY_CHAIN_DEPTH {
         return Err(CelSyntaxError::TooDeeplyNested);
     }
-    let env = stdlib_env();
-    let program = env
-        .compile(expr)
-        .map_err(CelSyntaxError::from_compile_error)?;
+    let program = parsed(expr).map_err(CelSyntaxError::from_compile_error)?;
     if nesting::exceeds_max_nesting_depth(program.expression(), program.source_info()) {
         return Err(CelSyntaxError::TooDeeplyNested);
     }
@@ -1165,8 +1190,7 @@ pub fn state_paths(expr: &str) -> Result<Vec<String>, CelError> {
 /// [`state_paths`] does.
 pub fn state_reads(expr: &str) -> Result<Vec<(String, std::ops::Range<usize>)>, CelError> {
     check_pre_parse_safety(expr)?;
-    let env = stdlib_env();
-    let program = compile(&env, expr)?;
+    let program = parsed(expr).map_err(|e| compile_err(expr, &e))?;
     check_nesting_depth(expr, &program)?;
     let info = program.source_info();
     let mut reads: Vec<(String, std::ops::Range<usize>)> = Vec::new();
@@ -1205,6 +1229,23 @@ pub fn free_identifiers(expr: &str) -> Result<Vec<String>, CelError> {
     let program = compile(&env, expr)?;
     check_nesting_depth(expr, &program)?;
     Ok(paths::free_identifiers(program.expression()))
+}
+
+/// [`state_paths`] and [`free_identifiers`] of one parse, for a check that
+/// needs both.
+///
+/// # Errors
+///
+/// Same as [`state_paths`].
+pub fn state_paths_and_free_identifiers(
+    expr: &str,
+) -> Result<(Vec<String>, Vec<String>), CelError> {
+    check_pre_parse_safety(expr)?;
+    let program = parsed(expr).map_err(|e| compile_err(expr, &e))?;
+    check_nesting_depth(expr, &program)?;
+    let paths = paths::collect_state_paths(program.expression()).paths;
+    let free = paths::free_identifiers(program.expression());
+    Ok((paths.into_iter().map(|p| p.path).collect(), free))
 }
 
 /// Every `state.`-rooted path *expr* reads (raw, `state.`-prefixed,

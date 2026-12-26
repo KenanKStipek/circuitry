@@ -1,0 +1,16 @@
+name: Wrong keys
+effects:
+  - type: loop
+    name: poll
+    whlie: {mode: cel, expr: "true"}
+    max_iteratoins: 3
+    body:
+      - {type: prompt, name: ask, template: "hi", colour: red}
+  - type: dynamic
+    name: work
+    group: gpu
+    effects: []
+interface:
+  inputs:
+    count: {type: integer, default: "3"}
+    topic: {type: text}

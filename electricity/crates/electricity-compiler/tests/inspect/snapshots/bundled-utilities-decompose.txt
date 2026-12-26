@@ -1,0 +1,13 @@
+name "decompose" 8:7-8:16
+reads prime.decompose.value 24:13-24:34 in interface.outputs.steps.path -> effects[0]
+prompt decompose 29:11-29:20 [effects[0]] 28:5-44:27
+    state prime.decompose
+    field type 28:5-28:9 = 28:11-28:17
+    field name 29:5-29:9 = 29:11-29:20
+    field prompt_type 30:5-30:16 = 30:18-30:22
+    field schema 31:5-31:11 = 32:7-35:74
+    field template 36:5-36:13 = 36:15-44:27
+    reads input.max_steps 42:72-42:87 in effects[0].template -> -
+    reads input.task 44:15-44:25 in effects[0].template -> -
+input task string required 13:5-13:9
+input max_steps number = 5 17:5-17:14

@@ -246,9 +246,8 @@ pub(crate) fn validate_cel_expr(
     extra_names: &BTreeSet<String>,
     roots: &BTreeSet<String>,
 ) -> Result<(), CompileError> {
-    let paths = match electricity_cel::state_paths(expr) {
-        Ok(paths) => paths,
-        Err(_) => return Ok(()),
+    let Ok((paths, names)) = electricity_cel::state_paths_and_free_identifiers(expr) else {
+        return Ok(());
     };
     for path in paths {
         let key = path.split('.').nth(1).unwrap_or("");
@@ -271,10 +270,6 @@ pub(crate) fn validate_cel_expr(
     if expr.chars().count() > electricity_cel::MAX_EXPR_LENGTH {
         return Ok(());
     }
-    let names = match electricity_cel::free_identifiers(expr) {
-        Ok(names) => names,
-        Err(_) => return Ok(()),
-    };
     for name in names {
         if roots.contains(&name) || TYPE_NAMES.contains(&name.as_str()) {
             continue;

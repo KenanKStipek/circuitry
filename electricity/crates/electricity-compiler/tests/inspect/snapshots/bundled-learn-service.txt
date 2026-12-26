@@ -1,0 +1,36 @@
+name "service" 25:7-25:14
+dynamic with_server 43:11-43:22 [effects[0]] 42:5-71:48
+    state prime.with_server
+    field type 42:5-42:9 = 42:11-42:18
+    field name 43:5-43:9 = 43:11-43:22
+    field flow 44:5-44:9 = 44:11-44:16
+    field effects 45:5-45:12 = 46:7-63:65
+    field finally 67:5-67:12 = 68:7-71:48
+    Effects
+      tool start 47:15-47:20 [effects[0].effects[0]] 46:9-55:52
+          state prime.with_server.start
+          field type 46:9-46:13 = 46:15-46:19
+          field name 47:9-47:13 = 47:15-47:20
+          field provider 48:9-48:17 = 48:19-48:26
+          field params 49:9-49:15 = 50:11-55:52
+          reads input.port 52:50-52:60 in effects[0].effects[0].params.command[3] -> -
+          reads input.port 54:26-54:36 in effects[0].effects[0].params.ports[0].from -> -
+          reads input.port 55:38-55:48 in effects[0].effects[0].params.ready -> -
+    Effects
+      tool page 58:15-58:19 [effects[0].effects[1]] 57:9-63:65
+          state prime.with_server.page
+          field type 57:9-57:13 = 57:15-57:19
+          field name 58:9-58:13 = 58:15-58:19
+          field provider 59:9-59:17 = 59:19-59:23
+          field params 60:9-60:15 = 63:11-63:65
+          reads input.port 63:36-63:46 in effects[0].effects[1].params.url -> -
+          reads input.path 63:51-63:61 in effects[0].effects[1].params.url -> -
+    Finally
+      tool stop 69:15-69:19 [effects[0].finally[0]] 68:9-71:48
+          state prime.with_server.stop
+          field type 68:9-68:13 = 68:15-68:19
+          field name 69:9-69:13 = 69:15-69:19
+          field provider 70:9-70:17 = 70:19-70:26
+          field params 71:9-71:15 = 71:17-71:48
+input port integer = 8765 30:5-30:9
+input path string = "/" 35:5-35:9

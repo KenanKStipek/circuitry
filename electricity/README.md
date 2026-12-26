@@ -179,6 +179,9 @@ without `--check` and commit the result; the Rust tests then replay it.
 
 - [`DESIGN.md`](DESIGN.md) — the full design: architecture, the Value model,
   the bytecode and VM, tools and adapters, the conformance suite, milestones.
+- [`docs/inspect.md`](docs/inspect.md) — `inspect`, for a program that shows
+  a document: its steps, inputs, problems and what electricity can't run, with
+  their places in the text
 - [`docs/spec/runtime-semantics.md`](docs/spec/runtime-semantics.md) — the
   behavioural specification electricity implements.
 - [`docs/spec/tools-adapters-plugins.md`](docs/spec/tools-adapters-plugins.md)

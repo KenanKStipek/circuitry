@@ -1,0 +1,14 @@
+name "classify" 13:7-13:15
+reads prime.classify.value.label 29:13-29:39 in interface.outputs.label.path -> effects[0]
+reads prime.classify.value.confidence 33:13-33:44 in interface.outputs.confidence.path -> effects[0]
+prompt classify 38:11-38:19 [effects[0]] 37:5-73:24
+    state prime.classify
+    field type 37:5-37:9 = 37:11-37:17
+    field name 38:5-38:9 = 38:11-38:19
+    field prompt_type 39:5-39:16 = 39:18-39:22
+    field schema 40:5-40:11 = 41:7-50:23
+    field template 57:5-57:13 = 57:15-73:24
+    reads input.labels 63:10-63:22 in effects[0].template -> -
+    reads input.content 73:9-73:22 in effects[0].template -> -
+input content string required 18:5-18:12
+input labels array required 22:5-22:11
