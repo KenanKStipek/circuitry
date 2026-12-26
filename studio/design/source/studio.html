@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Circuitry Studio: mockups</title><link rel="stylesheet" href="studio.css"><body></body>
+<script src="run.js"></script><script src="themes.js"></script><script src="studio.js"></script><script src="screens.js"></script>
+<script>
+// ?s=<screen>, &t=<second of the run>, or &play=4 to watch the run four times as fast
+const params = new URLSearchParams(location.search), screen_ = params.get("s") || "run";
+if (params.has("play")) { const from = performance.now(), speed = +params.get("play") || 4, go = () => { const t = ((performance.now() - from) / 1000) * speed; show(screen_, Math.min(t, 83)); if (t < 84) requestAnimationFrame(go); }; go(); }
+else show(screen_, params.has("t") ? +params.get("t") : 37.5);
+</script></html>
