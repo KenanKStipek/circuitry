@@ -49,6 +49,12 @@ struct Stored {
     folder: Option<PathBuf>,
 }
 
+/// Circuitry's own `config.json`, for the person with this home folder. `electricity-config` has
+/// the same function, but doesn't compile on Windows yet (#1025); a test compares the two.
+fn global_config_path(home: &Path) -> PathBuf {
+    home.join(".config").join("circuitry").join("config.json")
+}
+
 /// The settings file.
 pub struct SettingsFile {
     path: PathBuf,
@@ -58,7 +64,7 @@ impl SettingsFile {
     /// `studio.json`, beside the `config.json` of the person with this home folder.
     pub fn in_home(home: &Path) -> Self {
         SettingsFile {
-            path: electricity_config::global_config_path(home).with_file_name("studio.json"),
+            path: global_config_path(home).with_file_name("studio.json"),
         }
     }
 
@@ -132,6 +138,14 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let file = SettingsFile::in_home(home.path());
         (home, file)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn circuitrys_config_is_where_electricity_looks_for_it() {
+        let home = Path::new("home");
+        let expected = electricity_config::global_config_path(home);
+        assert_eq!(global_config_path(home), expected);
     }
 
     #[test]
