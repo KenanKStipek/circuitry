@@ -19,7 +19,7 @@ export const STATUS_WORDS: Record<StepStatus, string> = {
   running: "running",
   done: "done",
   failed: "failed",
-  handled: "failed, and handled",
+  handled: "failed, handled",
   skipped: "skipped",
   "not-taken": "not taken",
   cancelled: "cancelled",

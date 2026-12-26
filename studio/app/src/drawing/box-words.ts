@@ -25,6 +25,12 @@ export const titleStyle = (box: Pick<Box, "shape" | "written">): TextStyle =>
 export const marksWidth = ({ passes }: Pick<Box, "passes">) =>
   passes !== undefined && passes <= MOST_PASS_MARKS ? passes * PASS_MARK + 20 : 0;
 
+/** How wide the line below the title may be. */
+export const lineRoom = (box: Pick<Box, "shape" | "width">) => (box.shape === "question" ? textRoom(box) : box.width - 28);
+
+/** How wide an answer may be, in its pill of 24 more. */
+export const ANSWER_ROOM = QUESTION_END - 14 - 24 - 6;
+
 /** How wide a title may be, or a frame's title and note together. */
 export function textRoom(box: Pick<Box, "shape" | "width" | "passes">): number {
   if (box.shape === "question") return box.width - QUESTION_START - QUESTION_END;

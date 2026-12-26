@@ -99,11 +99,40 @@ describe("the drawing", () => {
     const said = ["goal", "page", "facts", "one", "answer"].map((name) => step(new RegExp(`^${name}`)).querySelectorAll("text"));
     expect(said.map(([sign, , line]) => [sign!.textContent, line!.textContent])).toEqual([
       ["✗", "timed out"],
-      ["✗", "failed, and handled"],
+      ["✗", "failed, handled"],
       ["·", "skipped"],
       ["■", "cancelled"],
       ["·", "prompt"],
     ]);
+  });
+});
+
+describe("what a run says", () => {
+  it("is cut to fit its box, and whole in the sentence about it", async () => {
+    const line = "timed out after 120 seconds, and the server said nothing";
+    const steps: Overlay["steps"] = {
+      "effects[0]": { status: "failed", line },
+      "effects[1]": { status: "done", line, answer: "yes, because it deletes data" },
+    };
+    await open("issue", { steps, passes: {}, written: {} });
+    for (const name of [/^goal/, /^Is this a bug/]) {
+      const box = step(name);
+      const said = box.querySelector(".line")!.textContent!;
+      const width = Number(box.querySelector(".body")!.getAttribute("width"));
+      expect(said).toMatch(/^timed out.*…$/);
+      expect(tableMeasure(said, "note")).toBeLessThanOrEqual(width - 28);
+      expect(box.getAttribute("aria-label")).toContain(line);
+    }
+    const asked = step(/^Is this a bug/);
+    expect(asked.querySelector(".answer-text")!.textContent).toMatch(/^y.*…$/);
+    expect(Number(asked.querySelector(".answer")!.getAttribute("width"))).toBeLessThanOrEqual(66);
+    expect(asked.getAttribute("aria-label")).toContain("yes, because it deletes data");
+  });
+
+  it("is whole when it is as short as usual", async () => {
+    await open("issue", EXAMPLE_RUNS.ended);
+    expect(step(/^What comes next/).querySelector(".answer-text")!.textContent).toBe("done");
+    expect(step(/^patch/).querySelector(".line")!.textContent).toBe("7.6s · 5.1 kt");
   });
 });
 
@@ -257,7 +286,8 @@ describe("a change", () => {
       await settle();
     }
     expect(step(/^ask_0/).textContent).toContain("writing · 49s");
-    expect(measure.mock.calls.length).toBeLessThan(5);
+    // Only the line that changed is measured.
+    expect(measure.mock.calls.filter(([text]) => !text.startsWith("writing"))).toEqual([]);
   });
 
   it("adds the steps that a model wrote, and keeps the others' elements", async () => {

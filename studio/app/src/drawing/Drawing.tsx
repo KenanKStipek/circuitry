@@ -1,9 +1,9 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 import type { Outline } from "../core/core";
-import { HEAD_GAP, HEAD_START, MOST_PASS_MARKS, PASS_MARK, QUESTION_START } from "./box-words";
+import { ANSWER_ROOM, HEAD_GAP, HEAD_START, lineRoom, MOST_PASS_MARKS, PASS_MARK, QUESTION_START } from "./box-words";
 import { layout, type Box, type Label, type Layout, type Wire } from "./layout";
 import { lineOf, lookOf, sentenceOf, SIGNS, wasGone } from "./look";
-import { canvasMeasure, drawingFontsLoaded, type Measure } from "./measure";
+import { canvasMeasure, cut, drawingFontsLoaded, type Measure } from "./measure";
 import { isStep, moveAlong, stepInto, stepOut } from "./moves";
 import type { Overlay, StepId } from "./overlay";
 import { passNote } from "./words";
@@ -314,8 +314,10 @@ function StepOrQuestion(props: { box: Box; look: Look; measure: Measure }) {
   };
   /** Without a run a step has no sign, and its name begins where the line below it does. */
   const titleX = () => box().x + (isQuestion() ? QUESTION_START : sign() ? 33 : 14);
-  const line = () => lineOf(box(), props.look);
-  const answerWidth = () => props.measure(props.look?.answer ?? "", "answer") + 24;
+  // What a run says may be of any length. The tooltip has all of it.
+  const line = () => cut(lineOf(box(), props.look), lineRoom(box()), "note", props.measure);
+  const answer = () => cut(props.look?.answer ?? "", ANSWER_ROOM, "answer", props.measure);
+  const answerWidth = () => props.measure(answer(), "answer") + 24;
   return (
     <>
       <rect
@@ -340,7 +342,7 @@ function StepOrQuestion(props: { box: Box; look: Look; measure: Measure }) {
       <text class="line" x={box().x + (isQuestion() ? QUESTION_START : 14)} y={isQuestion() ? middle() + 17 : box().y + 47}>
         {line()}
       </text>
-      <Show when={isQuestion() && props.look?.answer}>
+      <Show when={isQuestion() && answer()}>
         <rect
           class="answer"
           x={box().x + box().width - answerWidth() - 14}
@@ -350,7 +352,7 @@ function StepOrQuestion(props: { box: Box; look: Look; measure: Measure }) {
           rx="15"
         />
         <text class="answer-text" x={box().x + box().width - 14 - answerWidth() / 2} y={middle() + 5.5}>
-          {props.look?.answer}
+          {answer()}
         </text>
       </Show>
     </>

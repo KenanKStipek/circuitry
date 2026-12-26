@@ -25,6 +25,7 @@ import {
   HEAD_GAP,
   HEAD_START,
   HEAD_WIDEST,
+  lineRoom,
   marksWidth,
   QUESTION_END,
   QUESTION_START,
@@ -130,7 +131,7 @@ class Drawer {
     }
     const isExpression = box.shape === "question" && !box.title.endsWith("?");
     const title = cut(box.title, room, titleStyle(box), this.measure, isExpression);
-    const note = cut(box.note, box.shape === "question" ? room : box.width - 28, "note", this.measure);
+    const note = cut(box.note, lineRoom(box), "note", this.measure);
     const wasCut = title !== box.title || note !== box.note;
     return { ...placed, title, note, ...(wasCut && { full: [box.title, box.note].filter(Boolean).join(" · ") }) };
   }
