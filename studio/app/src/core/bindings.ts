@@ -15,6 +15,8 @@ export const commands = {
 	 * run. Answers with its short path, or with nothing when the person changed their mind.
 	 */
 	chooseFolder: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("choose_folder", undefined, options),
+	/** What is in a document's text: its steps, inputs and problems. It runs nothing and reads no file. */
+	inspect: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<Inspection_Serialize>("inspect", { text }, options),
 	/** The page's commands become the native menu. */
 	setMenu: (commands: MenuCommand_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_menu", { commands }, options),
 	/** The page is drawn and can be used. */
@@ -79,6 +81,11 @@ export type AppInfo_Serialize = {
 	folder: string | null,
 };
 
+/**  Which list of the step around it (or of the document) a step is in. */
+export type Branch = "effects" | "finally" | "then" | "else" | "body";
+
+export type Code = "yaml-syntax" | "other";
+
 /**  A role is what a colour is for, never which colour it is. */
 export type Colors = {
 	background: string,
@@ -97,6 +104,117 @@ export type Colors = {
 	status_info: string,
 	warning: string,
 	error: string,
+};
+
+export type Condition = Condition_Serialize | Condition_Deserialize;
+
+export type Condition_Deserialize = {
+	/**  `if` or `while`. */
+	field: string,
+	/**  `cel`, `model` or `decision`. */
+	mode: string,
+	/**  The expression, or the question. */
+	text?: Text | null,
+	span: Span,
+};
+
+export type Condition_Serialize = {
+	/**  `if` or `while`. */
+	field: string,
+	/**  `cel`, `model` or `decision`. */
+	mode: string,
+	/**  The expression, or the question. */
+	text: Text | null,
+	span: Span,
+};
+
+/**  `each: {in: input.languages, as: language}` */
+export type Each = Each_Serialize | Each_Deserialize;
+
+/**  `each: {in: input.languages, as: language}` */
+export type Each_Deserialize = {
+	/**  The path of the list. `None` for anything else that is written there. */
+	in?: string | null,
+	as: string,
+};
+
+/**  `each: {in: input.languages, as: language}` */
+export type Each_Serialize = {
+	/**  The path of the list. `None` for anything else that is written there. */
+	in: string | null,
+	as: string,
+};
+
+/**  A key of a step and its value. */
+export type Field = {
+	name: string,
+	key: Span,
+	value: Span,
+	alias: boolean,
+};
+
+/**  `text` in place of what `span` covers. */
+export type Fix = {
+	span: Span,
+	text: string,
+};
+
+/**  One after the other, or side by side. */
+export type Flow = "chain" | "tree";
+
+export type Input = Input_Serialize | Input_Deserialize;
+
+export type Input_Deserialize = {
+	name: string,
+	/**  Whether it is under `interface.inputs`, or only read. */
+	declared: boolean,
+	type?: string | null,
+	required: boolean,
+	/**  As JSON. */
+	default?: string | null,
+	description?: string | null,
+	document_path: string,
+	span: Span,
+};
+
+export type Input_Serialize = {
+	name: string,
+	/**  Whether it is under `interface.inputs`, or only read. */
+	declared: boolean,
+	type: string | null,
+	required: boolean,
+	/**  As JSON. */
+	default: string | null,
+	description: string | null,
+	document_path: string,
+	span: Span,
+};
+
+export type Inspection = Inspection_Serialize | Inspection_Deserialize;
+
+export type Inspection_Deserialize = {
+	outline: Outline_Deserialize,
+	inputs: Input_Deserialize[],
+	/**  What a check says: its errors, then its warnings. */
+	problems: Problem_Deserialize[],
+	/**  What `cof` runs and electricity can't. */
+	unsupported: Unsupported_Deserialize[],
+};
+
+export type Inspection_Serialize = {
+	outline: Outline_Serialize,
+	inputs: Input_Serialize[],
+	/**  What a check says: its errors, then its warnings. */
+	problems: Problem_Serialize[],
+	/**  What `cof` runs and electricity can't. */
+	unsupported: Unsupported_Serialize[],
+};
+
+export type Limit = {
+	/**  The key, `max_iterations`. */
+	name: string,
+	value: number,
+	span: Span,
 };
 
 /**  The person chose a command in the native menu. */
@@ -133,8 +251,81 @@ export type MenuPlace =
 /**  The app's own menu on macOS, and File elsewhere. */
 "app" | "file" | "view" | "help";
 
+export type Outline = Outline_Serialize | Outline_Deserialize;
+
+export type Outline_Deserialize = {
+	name?: Text | null,
+	/**  How the document's own steps run. */
+	flow: Flow,
+	fields: Field[],
+	steps: Step_Deserialize[],
+	reads: Read_Deserialize[],
+	/**  How far a text was read that doesn't parse. */
+	read_to?: Position | null,
+};
+
+export type Outline_Serialize = {
+	name: Text | null,
+	/**  How the document's own steps run. */
+	flow: Flow,
+	fields: Field[],
+	steps: Step_Serialize[],
+	reads: Read_Serialize[],
+	/**  How far a text was read that doesn't parse. */
+	read_to: Position | null,
+};
+
 /**  Which system it is, for its keys and its window buttons. */
 export type Platform = "macos" | "windows" | "linux";
+
+/**  Lines and columns count from 0, columns in characters; `offset` is in bytes. */
+export type Position = {
+	line: number,
+	column: number,
+	offset: number,
+};
+
+export type Problem = Problem_Serialize | Problem_Deserialize;
+
+export type Problem_Deserialize = {
+	code: Code,
+	severity: Severity,
+	message: string,
+	document_path: string,
+	span?: Span | null,
+	/**  The one edit that puts it right. */
+	fix?: Fix | null,
+};
+
+export type Problem_Serialize = {
+	code: Code,
+	severity: Severity,
+	message: string,
+	document_path: string,
+	span: Span | null,
+	/**  The one edit that puts it right. */
+	fix: Fix | null,
+};
+
+export type Read = Read_Serialize | Read_Deserialize;
+
+export type Read_Deserialize = {
+	/**  As it is written, `prime.fetch.value`. */
+	path: string,
+	/**  The step whose result it is. `None` for an input, and for what no step writes. */
+	step?: string | null,
+	document_path: string,
+	span: Span,
+};
+
+export type Read_Serialize = {
+	/**  As it is written, `prime.fetch.value`. */
+	path: string,
+	/**  The step whose result it is. `None` for an input, and for what no step writes. */
+	step: string | null,
+	document_path: string,
+	span: Span,
+};
 
 /**  What the person chose in the page. */
 export type Settings = Settings_Serialize | Settings_Deserialize;
@@ -167,6 +358,77 @@ export type Settings_Serialize = {
 	panes: { [key in string]: number[] },
 };
 
+export type Severity = "error" | "warning";
+
+/**  From `start` up to, not including, `end`. */
+export type Span = {
+	start: Position,
+	end: Position,
+};
+
+export type Step = Step_Serialize | Step_Deserialize;
+
+export type Step_Deserialize = {
+	/**  Its `type`, or empty for a step without one. */
+	kind: string,
+	name?: Text | null,
+	branch: Branch,
+	/**  Where it is in the document, `effects[1].then[0]`: the step's id. */
+	document_path: string,
+	/**  Where its result is in the state, `prime.triage.fix`. */
+	state_path?: string | null,
+	span: Span,
+	/**  Whether it is written elsewhere and only used here. */
+	alias: boolean,
+	fields: Field[],
+	/**  How the steps in it run, or a loop's passes. */
+	flow: Flow,
+	/**  What a loop goes over. */
+	each?: Each_Deserialize | null,
+	/**  The tool that a `tool` runs. */
+	provider?: string | null,
+	/**  What an `if` or a `while` asks. */
+	condition?: Condition_Deserialize | null,
+	limits: Limit[],
+	reads: Read_Deserialize[],
+	/**  The document that a `use` runs. */
+	uses?: Used | null,
+	steps: Step_Deserialize[],
+};
+
+export type Step_Serialize = {
+	/**  Its `type`, or empty for a step without one. */
+	kind: string,
+	name: Text | null,
+	branch: Branch,
+	/**  Where it is in the document, `effects[1].then[0]`: the step's id. */
+	document_path: string,
+	/**  Where its result is in the state, `prime.triage.fix`. */
+	state_path: string | null,
+	span: Span,
+	/**  Whether it is written elsewhere and only used here. */
+	alias: boolean,
+	fields: Field[],
+	/**  How the steps in it run, or a loop's passes. */
+	flow: Flow,
+	/**  What a loop goes over. */
+	each: Each_Serialize | null,
+	/**  The tool that a `tool` runs. */
+	provider: string | null,
+	/**  What an `if` or a `while` asks. */
+	condition: Condition_Serialize | null,
+	limits: Limit[],
+	reads: Read_Serialize[],
+	/**  The document that a `use` runs. */
+	uses: Used | null,
+	steps: Step_Serialize[],
+};
+
+export type Text = {
+	text: string,
+	span: Span,
+};
+
 /**  One theme, as the page gets it: its colours are `#rrggbb`, under osi's names for the roles. */
 export type Theme = {
 	/**  What settings and osi's `--theme` call it, like `catppuccin-mocha`. */
@@ -177,6 +439,38 @@ export type Theme = {
 	dark: boolean,
 	colors: Colors,
 };
+
+export type Unsupported = Unsupported_Serialize | Unsupported_Deserialize;
+
+export type UnsupportedKind = "tool" | "adapter" | "field" | "format";
+
+export type Unsupported_Deserialize = {
+	kind: UnsupportedKind,
+	name: string,
+	/**  The sentence that a run is refused with. */
+	message: string,
+	document_path: string,
+	span?: Span | null,
+};
+
+export type Unsupported_Serialize = {
+	kind: UnsupportedKind,
+	name: string,
+	/**  The sentence that a run is refused with. */
+	message: string,
+	document_path: string,
+	span: Span | null,
+};
+
+export type Used = {
+	by: UsedBy,
+	/**  The path, or the library's name for it. */
+	document: Text,
+};
+
+export type UsedBy = "path" | "ref" | 
+/**  The old name for either. */
+"orchestration" | "inline";
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

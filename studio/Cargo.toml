@@ -2,11 +2,32 @@
 resolver = "3"
 members = ["crates/studio-core", "app/src-tauri"]
 
+# As in ../electricity/Cargo.toml, whose crates check and outline documents here: a patch isn't
+# inherited through a path dependency.
+[patch.crates-io]
+cel = { path = "../electricity/vendor/cel" }
+
 [workspace.package]
 version = "0.2.2"
 edition = "2024"
 license = "MIT"
 publish = false
+
+# As in ../electricity/Cargo.toml: deep documents fit on a thread's stack in debug builds too.
+[profile.dev.package.electricity-yaml]
+opt-level = 2
+[profile.dev.package.electricity-cel]
+opt-level = 2
+[profile.dev.package.cel]
+opt-level = 2
+[profile.dev.package.antlr4rust]
+opt-level = 2
+[profile.dev.package.electricity-compiler]
+opt-level = 2
+[profile.dev.package.electricity-schema]
+opt-level = 2
+[profile.dev.package.jsonschema]
+opt-level = 2
 
 [profile.release]
 strip = true

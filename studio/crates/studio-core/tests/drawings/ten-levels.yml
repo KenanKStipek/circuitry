@@ -1,0 +1,42 @@
+name: ten-levels
+effects:
+  - type: dynamic
+    name: level_1
+    effects:
+      - {type: prompt, name: step_1, template: 'Level 1.'}
+      - type: loop
+        name: level_2
+        max_iterations: 2
+        while: {mode: cel, expr: 'state.iter.count < 2'}
+        body:
+          - type: if
+            name: level_3
+            if: {mode: cel, expr: 'state.input.level > 3'}
+            then:
+              - type: dynamic
+                name: level_4
+                effects:
+                  - {type: prompt, name: step_4, template: 'Level 4.'}
+                  - type: loop
+                    name: level_5
+                    max_iterations: 2
+                    while: {mode: cel, expr: 'state.iter.count < 2'}
+                    body:
+                      - type: if
+                        name: level_6
+                        if: {mode: cel, expr: 'state.input.level > 6'}
+                        then:
+                          - type: dynamic
+                            name: level_7
+                            effects:
+                              - {type: prompt, name: step_7, template: 'Level 7.'}
+                              - type: loop
+                                name: level_8
+                                max_iterations: 2
+                                while: {mode: cel, expr: 'state.iter.count < 2'}
+                                body:
+                                  - type: if
+                                    name: level_9
+                                    if: {mode: cel, expr: 'state.input.level > 9'}
+                                    then:
+                                      - {type: prompt, name: bottom, template: 'Level 10.'}
