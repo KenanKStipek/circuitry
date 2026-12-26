@@ -1,0 +1,27 @@
+930x660
+step effects[0] at 10,16 150x62 "hello" "promt"
+step effects[1] at 212,16 150x62 "nothing" "no type"
+question effects[2] at 414,14 236x66 "no condition" "if"
+question effects[3] at 10,160 236x66 "no condition" "if"
+step effects[3].else[0] at 318,162 150x62 "only_else" "yield"
+step effects[4] at 560,162 150x62 "empty" "loop · no steps"
+frame effects[5] at 10,306 910x226 "two_ends" "each item in a list"
+frame effects[5].body[0] in effects[5] at 38,338 598x166 "reflector" "one plan" passes 1
+question effects[5].body[0].plan in effects[5].body[0] at 66,370 269x66 "What comes next?" "reflector"
+place effects[5].body[0].place in effects[5].body[0] at 367,372 240.5x62 "the model writes these steps" ""
+step effects[6] at 10,588 218x62 "dynamic" "dynamic · no steps"
+step effects[7] at 280,588 218x62 "nobody" "dynamic · no steps"
+step effects[8] at 550,588 194x62 "use" ""
+wire effects[0] next effects[1]: 160,47 209,47
+wire effects[1] next effects[2]: 362,47 411,47
+wire effects[3] no effects[3].else[0]: 246,193 315,193
+wire effects[2] yes effects[3]: 532,80 532,132 128,132 128,157
+wire effects[2] no effects[3]: 650,47 670,47 670,132 128,132 128,157
+wire effects[3] yes effects[4]: 128,226 128,250 488,250 488,193 557,193
+wire effects[3].else[0] next effects[4]: 468,193 557,193
+wire effects[4] next effects[5]: 635,224 635,303
+wire effects[5] next effects[6]: 119,532 119,585
+wire effects[6] next effects[7]: 228,619 277,619
+wire effects[7] next effects[8]: 498,619 547,619
+label no of effects[2] at 670,38
+label no of effects[3] at 266,184

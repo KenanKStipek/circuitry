@@ -53,6 +53,15 @@ export const COMMANDS: Command[] = [
     run: (studio) => studio.nextTheme(),
   },
   {
+    id: "drawing.fit",
+    name: "Fit the Drawing",
+    keys: "z",
+    menu: "view",
+    keyLine: "tabs",
+    when: (studio) => studio.drawing()?.isLarger() ?? false,
+    run: (studio) => studio.drawing()?.toggleFit(),
+  },
+  {
     id: "drawer.toggle",
     name: "Left Pane",
     keys: "mod+b",

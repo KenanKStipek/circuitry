@@ -1,0 +1,17 @@
+930x448
+question effects[0] at 10,14 321x66 "state.input.role == 'admin'" "access · if"
+step effects[0].else[0] at 403,16 150x62 "greeting" "yield"
+step effects[0].then[0] at 95.5,136 150x62 "greeting" "yield"
+question effects[1] at 10,254 330x66 "Does this request chang…" "approval · if"
+step effects[1].else[0] at 412,256 150x62 "reply" "prompt"
+step effects[1].then[0] at 100,376 150x62 "reply" "yield"
+wire effects[0] yes effects[0].then[0]: 170.5,80 170.5,133
+wire effects[0] no effects[0].else[0]: 331,47 400,47
+wire effects[1] yes effects[1].then[0]: 175,320 175,373
+wire effects[1] no effects[1].else[0]: 340,287 409,287
+wire effects[0].then[0] next effects[1]: 170.5,198 170.5,251
+wire effects[0].else[0] next effects[1]: 553,47 573,47 573,226 170.5,226 170.5,251
+label yes of effects[0] at 193,103
+label no of effects[0] at 351,38
+label yes of effects[1] at 197,343
+label no of effects[1] at 360,278

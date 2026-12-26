@@ -1,5 +1,6 @@
 import { createContext, createSignal, useContext, type Accessor } from "solid-js";
 import type { AppInfo, Core, Settings, Theme } from "./core/core";
+import type { DrawingControls } from "./drawing/Drawing";
 import { toast } from "./kit/toast";
 import { nextTheme, themeInUse, withFollowSystem, withTheme } from "./themes/choose-theme";
 
@@ -30,6 +31,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [narrow, setNarrow] = createSignal(false);
   const [drawerOpen, setDrawerOpen] = createSignal(false);
+  const [drawing, setDrawing] = createSignal<DrawingControls | null>(null);
 
   const failed = (error: unknown) => toast.error(String(error instanceof Error ? error.message : error));
   // One save after the other, so that the last change is the one that stays.
@@ -56,6 +58,9 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     setNarrow,
     drawerOpen,
     setDrawerOpen,
+    /** The drawing on this screen, if there is one. */
+    drawing,
+    setDrawing,
     systemDark,
     /** The name of the theme in use. A preview doesn't change it. */
     usedTheme: used,

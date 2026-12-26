@@ -1,3 +1,4 @@
+import type { JSX } from "@solidjs/web";
 import { createEffect, For, onSettled, Show } from "solid-js";
 import { COMMANDS, isAvailable, menuCommands } from "./commands/commands";
 import { CommandPalette } from "./commands/CommandPalette";
@@ -19,7 +20,13 @@ const NARROW = "(width < 1280px)";
 /** The native menu and the page can both hear the same key press. It counts once. */
 const SAME_PRESS_MS = 300;
 
-export function App(props: { core: Core }) {
+export type AppProps = {
+  core: Core;
+  /** What the Write screen shows instead of nothing: the drawing's own page in the stand-in. */
+  write?: () => JSX.Element;
+};
+
+export function App(props: AppProps) {
   const studio = useStudio();
 
   let last = { id: "", from: "", at: 0 };
@@ -89,7 +96,9 @@ export function App(props: { core: Core }) {
         <For each={TABS}>
           {(tab) => (
             <TabsPanel class="tab-panel" value={tab}>
-              <EmptyScreen tab={tab} />
+              <Show when={tab === "write" && props.write} fallback={<EmptyScreen tab={tab} />}>
+                {(write) => write()()}
+              </Show>
             </TabsPanel>
           )}
         </For>

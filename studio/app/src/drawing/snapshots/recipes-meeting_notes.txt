@@ -1,0 +1,10 @@
+930x218
+frame effects[0] at 10,14 910x194 "parse" "side by side"
+step effects[0].effects[0] in effects[0] at 38,85 194x62 "summary" "use · summarize"
+step effects[0].effects[1] in effects[0] at 254,85 194x62 "notes" "prompt"
+bar effects[0].start in effects[0] at 38,46 410x5 "" ""
+bar effects[0].end in effects[0] at 38,175 410x5 "" ""
+wire effects[0].start next effects[0].effects[0]: 135,51 135,82
+wire effects[0].effects[0] next effects[0].end: 135,147 135,175
+wire effects[0].start next effects[0].effects[1]: 351,51 351,82
+wire effects[0].effects[1] next effects[0].end: 351,147 351,175

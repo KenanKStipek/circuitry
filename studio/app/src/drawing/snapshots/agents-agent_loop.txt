@@ -1,0 +1,99 @@
+930x1866
+step effects[0] at 10,14 198.5x62 "workdir_check" "tool · fs"
+step effects[1] at 260.5,14 180.5x62 "tmpdir" "tool · env_vars"
+step effects[2] at 493,14 180.5x62 "run_id" "tool · uuid"
+step effects[3] at 725.5,14 194.5x62 "transcript_file" "tool · fs"
+frame effects[4] at 10,132 910x1484 "agent" "up to 50 passes" passes 50
+step effects[4].body[0] in effects[4] at 38,164 173x62 "read_transcript" "tool · fs"
+step effects[4].body[1] in effects[4] at 263,164 150x62 "decide" "prompt"
+step effects[4].body[2] in effects[4] at 465,164 150x62 "args_ok" "tool · cel"
+question effects[4].body[3] in effects[4] at 38,282 330x66 "state.prime.…done == true" "if"
+step effects[4].body[3].then[0] in effects[4] at 128,404 150x62 "observation" "tool · json"
+question effects[4].body[4] in effects[4] at 460,282 330x66 "state.prime.d…alue != true" "if"
+step effects[4].body[4].then[0] in effects[4] at 550,404 150x62 "observation" "tool · json"
+question effects[4].body[5] in effects[4] at 38,522 330x66 "state.prime.de…== 'list_dir'" "if"
+step effects[4].body[5].then[0] in effects[4] at 128,644 150x62 "observation" "tool · fs"
+question effects[4].body[6] in effects[4] at 460,522 330x66 "state.prime.d…= 'read_file'" "if"
+step effects[4].body[6].then[0] in effects[4] at 550,644 150x62 "observation" "tool · fs"
+question effects[4].body[7] in effects[4] at 38,762 330x66 "state.prime.d…l == 'search'" "if"
+step effects[4].body[7].then[0] in effects[4] at 128,884 150x62 "observation" "tool · ripgrep"
+question effects[4].body[8] in effects[4] at 460,762 330x66 "state.prime.d…'git_status'" "if"
+step effects[4].body[8].then[0] in effects[4] at 550,884 150x62 "observation" "tool · git"
+question effects[4].body[9] in effects[4] at 38,1002 330x66 "state.prime.de…== 'git_log'" "if"
+step effects[4].body[9].then[0] in effects[4] at 128,1124 150x62 "observation" "tool · git"
+question effects[4].body[10] in effects[4] at 460,1002 330x66 "state.prime.d…== 'git_diff'" "if"
+step effects[4].body[10].then[0] in effects[4] at 550,1124 150x62 "observation" "tool · git"
+question effects[4].body[11] in effects[4] at 38,1242 330x66 "state.prime.d…= 'git_show'" "if"
+step effects[4].body[11].then[0] in effects[4] at 128,1364 150x62 "observation" "tool · git"
+question effects[4].body[12] in effects[4] at 460,1242 330x66 "state.prime.d…'git_show'])" "if"
+step effects[4].body[12].then[0] in effects[4] at 550,1364 150x62 "observation" "tool · json"
+step effects[4].body[13] in effects[4] at 38,1484 150x62 "record" "tool · fs"
+question effects[4].while in effects[4] at 240,1482 400x66 "state.prime.deci….input.max_steps" "while"
+question effects[5] at 10,1672 330x66 "state.prime.…done == true" "if"
+step effects[5].else[0] at 412,1674 150x62 "answer" "tool · json"
+step effects[5].then[0] at 100,1794 150x62 "answer" "tool · json"
+wire effects[0] next effects[1]: 208.5,45 257.5,45
+wire effects[1] next effects[2]: 441,45 490,45
+wire effects[2] next effects[3]: 673.5,45 722.5,45
+wire effects[4].body[0] next effects[4].body[1]: 211,195 260,195
+wire effects[4].body[1] next effects[4].body[2]: 413,195 462,195
+wire effects[4].body[3] yes effects[4].body[3].then[0]: 203,348 203,401
+wire effects[4].body[2] next effects[4].body[3]: 540,226 540,254 203,254 203,279
+wire effects[4].body[4] yes effects[4].body[4].then[0]: 625,348 625,401
+wire effects[4].body[3].then[0] next effects[4].body[4]: 278,435 388,435 388,315 457,315
+wire effects[4].body[3] no effects[4].body[4]: 368,315 457,315
+wire effects[4].body[5] yes effects[4].body[5].then[0]: 203,588 203,641
+wire effects[4].body[4].then[0] next effects[4].body[5]: 625,466 625,494 203,494 203,519
+wire effects[4].body[4] no effects[4].body[5]: 790,315 810,315 810,494 203,494 203,519
+wire effects[4].body[6] yes effects[4].body[6].then[0]: 625,588 625,641
+wire effects[4].body[5].then[0] next effects[4].body[6]: 278,675 388,675 388,555 457,555
+wire effects[4].body[5] no effects[4].body[6]: 368,555 457,555
+wire effects[4].body[7] yes effects[4].body[7].then[0]: 203,828 203,881
+wire effects[4].body[6].then[0] next effects[4].body[7]: 625,706 625,734 203,734 203,759
+wire effects[4].body[6] no effects[4].body[7]: 790,555 810,555 810,734 203,734 203,759
+wire effects[4].body[8] yes effects[4].body[8].then[0]: 625,828 625,881
+wire effects[4].body[7].then[0] next effects[4].body[8]: 278,915 388,915 388,795 457,795
+wire effects[4].body[7] no effects[4].body[8]: 368,795 457,795
+wire effects[4].body[9] yes effects[4].body[9].then[0]: 203,1068 203,1121
+wire effects[4].body[8].then[0] next effects[4].body[9]: 625,946 625,974 203,974 203,999
+wire effects[4].body[8] no effects[4].body[9]: 790,795 810,795 810,974 203,974 203,999
+wire effects[4].body[10] yes effects[4].body[10].then[0]: 625,1068 625,1121
+wire effects[4].body[9].then[0] next effects[4].body[10]: 278,1155 388,1155 388,1035 457,1035
+wire effects[4].body[9] no effects[4].body[10]: 368,1035 457,1035
+wire effects[4].body[11] yes effects[4].body[11].then[0]: 203,1308 203,1361
+wire effects[4].body[10].then[0] next effects[4].body[11]: 625,1186 625,1214 203,1214 203,1239
+wire effects[4].body[10] no effects[4].body[11]: 790,1035 810,1035 810,1214 203,1214 203,1239
+wire effects[4].body[12] yes effects[4].body[12].then[0]: 625,1308 625,1361
+wire effects[4].body[11].then[0] next effects[4].body[12]: 278,1395 388,1395 388,1275 457,1275
+wire effects[4].body[11] no effects[4].body[12]: 368,1275 457,1275
+wire effects[4].body[12].then[0] next effects[4].body[13]: 625,1426 625,1454 113,1454 113,1481
+wire effects[4].body[12] no effects[4].body[13]: 790,1275 810,1275 810,1454 113,1454 113,1481
+wire effects[4].body[13] next effects[4].while: 188,1515 237,1515
+wire effects[4].while again effects[4].body[0]: 440,1548 440,1590 21,1590 21,195 35,195
+wire effects[3] next effects[4]: 823,76 823,129
+wire effects[5] yes effects[5].then[0]: 175,1738 175,1791
+wire effects[5] no effects[5].else[0]: 340,1705 409,1705
+wire effects[4] next effects[5]: 175,1616 175,1669
+label yes of effects[4].body[3] at 225,371
+label no of effects[4].body[3] at 388,306
+label yes of effects[4].body[4] at 647,371
+label no of effects[4].body[4] at 810,306
+label yes of effects[4].body[5] at 225,611
+label no of effects[4].body[5] at 388,546
+label yes of effects[4].body[6] at 647,611
+label no of effects[4].body[6] at 810,546
+label yes of effects[4].body[7] at 225,851
+label no of effects[4].body[7] at 388,786
+label yes of effects[4].body[8] at 647,851
+label no of effects[4].body[8] at 810,786
+label yes of effects[4].body[9] at 225,1091
+label no of effects[4].body[9] at 388,1026
+label yes of effects[4].body[10] at 647,1091
+label no of effects[4].body[10] at 810,1026
+label yes of effects[4].body[11] at 225,1331
+label no of effects[4].body[11] at 388,1266
+label yes of effects[4].body[12] at 647,1331
+label no of effects[4].body[12] at 810,1266
+label yes: again of effects[4].while again effects[4].body[0] at 231,1595
+label yes of effects[5] at 197,1761
+label no of effects[5] at 360,1696

@@ -1,0 +1,229 @@
+/*
+ * The drawing of a document. The type of each text is in measure.ts too, which measures it: a test
+ * compares the two.
+ */
+@layer components {
+  .drawing {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    /* A drawing that fits has no scroll bars, and one that doesn't isn't laid out again for them. */
+    scrollbar-gutter: stable;
+  }
+  .drawing.larger {
+    cursor: grab;
+  }
+  .drawing.larger:active {
+    cursor: grabbing;
+  }
+  .drawing > svg {
+    display: block;
+    font-family: var(--sans);
+  }
+  .drawing [data-step] {
+    outline: none;
+  }
+
+  .drawing-box .title {
+    fill: var(--c-text);
+    font: 650 16px var(--sans);
+  }
+  .drawing-box.written .title {
+    font-size: 14.5px;
+  }
+  .drawing-box.question .title {
+    font-weight: 600;
+  }
+  .drawing-box.frame .title {
+    font-size: 16.5px;
+    font-weight: 700;
+  }
+  .drawing-box .line {
+    fill: var(--c-dim);
+    font: 450 13.5px var(--mono);
+  }
+  .drawing-box .aside {
+    fill: var(--c-fg-muted);
+    font: 500 14.5px var(--sans);
+  }
+  .drawing-label {
+    fill: var(--c-dim);
+    font: 600 14.5px var(--sans);
+    text-anchor: middle;
+  }
+  .drawing-box .answer-text {
+    fill: var(--c-on-accent-secondary);
+    font: 700 15.5px var(--sans);
+    text-anchor: middle;
+  }
+  .drawing-box .sign {
+    fill: var(--c-dim);
+    font: 600 15px var(--mono);
+  }
+  .drawing-box.frame .sign {
+    fill: var(--c-fg-muted);
+    font-size: 17px;
+  }
+
+  .drawing-box .body {
+    fill: var(--c-bg-inset);
+    stroke: var(--c-outline);
+    stroke-width: 1.8;
+  }
+  .drawing-box .inside {
+    fill: transparent;
+  }
+  .drawing-box.frame .body {
+    fill: none;
+  }
+  .drawing-ground {
+    fill: none;
+  }
+  .drawing-ground.running {
+    fill: color-mix(in oklab, var(--c-accent-primary) 5%, var(--c-background));
+  }
+  .drawing-box .more {
+    fill: none;
+    stroke: var(--c-outline);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+  }
+  .drawing-box.question .body {
+    stroke: color-mix(in oklab, var(--c-accent-secondary) 55%, var(--c-background));
+    stroke-width: 2;
+  }
+  .drawing-box.question .sign,
+  .drawing-box.written .sign {
+    fill: var(--c-accent-secondary);
+  }
+  .drawing-box .answer {
+    fill: var(--c-accent-secondary);
+  }
+  .drawing-box .pass {
+    fill: none;
+    stroke: var(--c-outline);
+    stroke-width: 1.4;
+  }
+  .drawing-box .pass.gone {
+    fill: var(--c-fg-muted);
+    stroke: none;
+  }
+  .drawing-box.running .pass.gone {
+    fill: var(--c-accent-primary);
+  }
+
+  .drawing-box .ring {
+    fill: none;
+    stroke: none;
+    stroke-width: 2.4;
+  }
+  .drawing-box:is([aria-pressed="true"], :focus-visible) > .ring {
+    stroke: var(--c-border-focused);
+  }
+
+  /* A run on the document. What it hasn't come to is quiet. */
+  .of-run .drawing-box:is(.waiting, .skipped, .not-taken) .body {
+    stroke: var(--c-raised);
+  }
+  .of-run .drawing-box:is(.waiting, .skipped, .not-taken) .title {
+    fill: var(--c-fg-muted);
+  }
+  .of-run .drawing-box.question.waiting .sign {
+    fill: var(--c-dim);
+  }
+  .of-run .drawing-box.frame.waiting .body {
+    stroke: var(--c-bg-surface);
+  }
+  .drawing-box:is(.skipped, .not-taken) > :not(.ring) {
+    opacity: 0.55;
+  }
+  .of-run .drawing-box.step.done .body {
+    stroke: color-mix(in oklab, var(--c-status-done) 45%, var(--c-background));
+  }
+  .drawing-box.done:not(.question) .sign {
+    fill: var(--c-status-done);
+  }
+  .drawing-box.frame.done .sign {
+    fill: var(--c-fg-muted);
+  }
+  .of-run .drawing-box.question.done .body {
+    stroke: var(--c-accent-secondary);
+  }
+  .drawing-box.running .body {
+    stroke: var(--c-accent-primary);
+    stroke-width: 2.4;
+  }
+  .drawing-box.running:not(.frame) .body {
+    fill: color-mix(in oklab, var(--c-accent-primary) 13%, var(--c-background));
+  }
+  .of-run .drawing-box.running :is(.sign, .title) {
+    fill: var(--c-accent-primary);
+  }
+  .drawing-box.running .line {
+    fill: var(--c-text);
+  }
+  .of-run .drawing-box.failed .body {
+    stroke: var(--c-error);
+  }
+  .of-run .drawing-box.failed .sign {
+    fill: var(--c-error);
+  }
+  .of-run .drawing-box.handled .body {
+    stroke: var(--c-warning);
+  }
+  .of-run .drawing-box.handled .sign {
+    fill: var(--c-warning);
+  }
+  .of-run .drawing-box.cancelled .sign {
+    fill: var(--c-fg-muted);
+  }
+  .of-run .drawing-box.written.waiting .body {
+    stroke: var(--c-accent-secondary);
+    stroke-dasharray: 6 5;
+  }
+  .of-run .drawing-box.written.waiting .title {
+    fill: var(--c-text);
+  }
+
+  .drawing-mark.bar rect,
+  .drawing-mark.line rect {
+    fill: var(--c-outline);
+  }
+  .drawing-mark.place rect {
+    fill: none;
+    stroke: var(--c-outline);
+    stroke-width: 1.6;
+    stroke-dasharray: 6 6;
+  }
+  .drawing-mark.place text {
+    fill: var(--c-dim);
+    font: 500 14.5px var(--sans);
+    text-anchor: middle;
+  }
+
+  .drawing-wire path {
+    fill: none;
+    stroke: var(--c-outline);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .of-run .drawing-wire path {
+    stroke: var(--c-raised);
+  }
+  .of-run .drawing-wire.gone path {
+    stroke: var(--c-border-focused);
+    stroke-width: 2.4;
+  }
+  .of-run .drawing-wire.again.gone path {
+    stroke: var(--c-accent-secondary);
+  }
+  .drawing-label.yes.gone,
+  .drawing-label.written,
+  .of-run .drawing-label:is(.no, .again).gone {
+    fill: var(--c-accent-secondary);
+  }
+  .drawing-label.written {
+    font-weight: 500;
+  }
+}

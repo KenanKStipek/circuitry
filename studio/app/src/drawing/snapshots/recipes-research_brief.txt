@@ -1,0 +1,16 @@
+930x678
+step effects[0] at 10,14 194x62 "plan" "use · decompose"
+frame effects[1] at 10,132 910x122 "fetch" "each url in input.sources, side by side"
+step effects[1].body[0] in effects[1] at 38,164 194x62 "page" "tool · http"
+step effects[1].body[1] in effects[1] at 284,164 194x62 "source" "yield"
+step effects[2] at 10,310 194x62 "grounded" "tool · cel"
+frame effects[3] at 10,428 910x122 "gather" "each subq in prime.plan.value.steps, side by…"
+step effects[3].body[0] in effects[3] at 38,460 194x62 "answer" "prompt"
+step effects[4] at 10,606 194x62 "brief" "prompt"
+step effects[5] at 256,606 194x62 "review" "use · critique"
+wire effects[1].body[0] next effects[1].body[1]: 232,195 281,195
+wire effects[0] next effects[1]: 107,76 107,104 382.5,104 382.5,129
+wire effects[1] next effects[2]: 107,254 107,307
+wire effects[2] next effects[3]: 107,372 107,400 456.5,400 456.5,425
+wire effects[3] next effects[4]: 107,550 107,603
+wire effects[4] next effects[5]: 204,637 253,637

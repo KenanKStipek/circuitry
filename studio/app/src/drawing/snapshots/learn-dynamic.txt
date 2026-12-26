@@ -1,0 +1,24 @@
+930x537
+frame effects[0] at 10,14 910x122 "pipeline" "one after the other"
+step effects[0].effects[0] in effects[0] at 38,46 194x62 "topic" "prompt"
+step effects[0].effects[1] in effects[0] at 284,46 194x62 "explain" "prompt"
+step effects[0].effects[2] in effects[0] at 530,46 194x62 "question" "prompt"
+frame effects[1] at 10,192 910x335 "analysis" "side by side"
+step effects[1].effects[0] in effects[1] at 38,263 194x62 "summary" "prompt"
+step effects[1].effects[1] in effects[1] at 254,263 194x62 "analogy" "prompt"
+step effects[1].effects[2] in effects[1] at 470,263 194x62 "question" "prompt"
+bar effects[1].start in effects[1] at 38,224 626x5 "" ""
+bar effects[1].end in effects[1] at 38,353 626x5 "" ""
+line effects[1].finally in effects[1] at 38,388 626x1 "" ""
+step effects[1].finally[0] in effects[1] at 38,437 194x62 "done" "report"
+wire effects[0].effects[0] next effects[0].effects[1]: 232,77 281,77
+wire effects[0].effects[1] next effects[0].effects[2]: 478,77 527,77
+wire effects[1].start next effects[1].effects[0]: 135,229 135,260
+wire effects[1].effects[0] next effects[1].end: 135,325 135,353
+wire effects[1].start next effects[1].effects[1]: 351,229 351,260
+wire effects[1].effects[1] next effects[1].end: 351,325 351,353
+wire effects[1].start next effects[1].effects[2]: 567,229 567,260
+wire effects[1].effects[2] next effects[1].end: 567,325 567,353
+wire effects[1].finally next effects[1].finally[0]: 135,389 135,434
+wire effects[0] next effects[1]: 562.5,136 562.5,189
+label always, at the end of effects[1].finally at 211,412
