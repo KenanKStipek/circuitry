@@ -39,7 +39,8 @@ pub enum YamlError {
     MultipleDocuments { mark: Mark },
     /// The same mapping defines one key twice (`core/yaml_load.py`'s
     /// `DuplicateKeyError`, word for word). `<<:` is exempt.
-    DuplicateKey { message: String },
+    /// `mark` is the second one's.
+    DuplicateKey { message: String, mark: Mark },
     /// A resolved tag (explicit or the `=`/`<<` scalar text standing
     /// alone as a value) has no constructor — matches `SafeLoader` having
     /// none either, including `!!set`/`!!omap`/`!!pairs` and any unknown
@@ -93,6 +94,15 @@ impl YamlError {
         }
     }
 
+    /// Where the error is, for every error: [`Self::mark`], and for a
+    /// duplicate key the second of the two.
+    pub fn place(&self) -> Mark {
+        match self {
+            YamlError::DuplicateKey { mark, .. } => *mark,
+            other => other.mark().expect("every other error has a mark"),
+        }
+    }
+
     /// The position this error occurred at, when it has one meaningful to
     /// compare against PyYAML's own (`DuplicateKey` carries its two marks
     /// inside the message itself instead).
@@ -132,7 +142,7 @@ impl fmt::Display for YamlError {
                 mark.line + 1,
                 mark.column + 1
             ),
-            YamlError::DuplicateKey { message } => write!(f, "{message}"),
+            YamlError::DuplicateKey { message, .. } => write!(f, "{message}"),
             YamlError::UnresolvableTag { tag, mark } => write!(
                 f,
                 "could not determine a constructor for the tag {tag:?} at line {}, column {}",

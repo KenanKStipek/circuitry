@@ -34,7 +34,7 @@ pub fn load_document(path: &Path) -> Result<Value, CompileError> {
             let text = read_universal_newlines(path)?;
             let value = electricity_yaml::load_yaml(&text).map_err(|err| {
                 CompileError(match &err {
-                    electricity_yaml::YamlError::DuplicateKey { message } => {
+                    electricity_yaml::YamlError::DuplicateKey { message, .. } => {
                         format!("{}: {message}", pathlib_str(path))
                     }
                     _ => err.cof_message(),

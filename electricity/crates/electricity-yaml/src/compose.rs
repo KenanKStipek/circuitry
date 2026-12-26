@@ -151,7 +151,7 @@ pub fn load_yaml_last_key_wins(text: &str) -> Result<Value, YamlError> {
 /// are tab/LF/CR, printable ASCII (0x20-0x7E), NEL (0x85), and every
 /// non-control, non-surrogate, non-noncharacter codepoint above that
 /// (0xA0-0xD7FF, 0xE000-0xFFFD, 0x10000-0x10FFFF).
-fn reject_non_printable(text: &str) -> Result<(), YamlError> {
+pub(crate) fn reject_non_printable(text: &str) -> Result<(), YamlError> {
     fn is_printable(c: char) -> bool {
         matches!(c, '\u{09}' | '\u{0A}' | '\u{0D}' | '\u{85}')
             || ('\u{20}'..='\u{7E}').contains(&c)
@@ -205,7 +205,7 @@ fn unreachable_event(ev: &Event<'_>) -> ! {
 /// `last_event_end` -- the left edge [`node_prefix_mark`] scans forward
 /// from -- always reflects exactly what was last consumed, regardless of
 /// nesting depth.
-fn pull<'input>(
+pub(crate) fn pull<'input>(
     parser: &mut Parser<'input, Input<'input>>,
     last_event_end: &mut Marker,
 ) -> Result<(Event<'input>, Span), YamlError> {
@@ -254,7 +254,7 @@ fn is_non_specific(tag: &Tag) -> bool {
 /// doesn't, so `! |\n  on\n` -- a construct that already raises a bare
 /// `KeyError` under Circuitry's real loader -- resolves to the string
 /// `"on\n"` here instead of erroring).
-fn scalar_tag(text: &str, style: ScalarStyle, tag: Option<&Tag>) -> String {
+pub(crate) fn scalar_tag(text: &str, style: ScalarStyle, tag: Option<&Tag>) -> String {
     match tag {
         Some(t) if !is_non_specific(t) => canonical_tag(t),
         Some(_) => scalar::implicit_tag(text).to_string(),
@@ -338,7 +338,7 @@ fn count_line_breaks(s: &str) -> usize {
 /// tag always wins; otherwise (no tag, or a bare `!`) it's always the
 /// default (`seq`/`map`) -- containers have no implicit-resolution table
 /// the way scalars do.
-fn container_tag(tag: Option<&Tag>, default: &str) -> String {
+pub(crate) fn container_tag(tag: Option<&Tag>, default: &str) -> String {
     match tag {
         Some(t) if !is_non_specific(t) => canonical_tag(t),
         _ => default.to_string(),
@@ -530,7 +530,7 @@ impl Node {
     }
 }
 
-struct Composer<'t> {
+pub(crate) struct Composer<'t> {
     text: &'t str,
     /// `line_starts[n]` is the byte offset of the first character of
     /// line `n + 1` (`saphyr_parser::Marker::line()` is 1-indexed) --
@@ -586,7 +586,7 @@ struct Composer<'t> {
 }
 
 impl<'t> Composer<'t> {
-    fn new(text: &'t str) -> Self {
+    pub(crate) fn new(text: &'t str) -> Self {
         let mut line_starts = vec![0];
         let mut chars = text.char_indices().peekable();
         while let Some((byte, ch)) = chars.next() {
@@ -615,7 +615,7 @@ impl<'t> Composer<'t> {
     /// comment), falling back to a full line-start-relative walk
     /// otherwise (a new line, or -- never actually produced, but handled
     /// correctly regardless -- a marker before the cursor).
-    fn byte_offset(&mut self, marker: Marker) -> usize {
+    pub(crate) fn byte_offset(&mut self, marker: Marker) -> usize {
         let (cursor_marker, cursor_byte) = self.offset_cursor;
         let byte = if marker.line() == cursor_marker.line() && marker.col() >= cursor_marker.col() {
             let delta = marker.col() - cursor_marker.col();
@@ -791,7 +791,7 @@ impl<'t> Composer<'t> {
     /// own mark, if it names one of the three errors that function
     /// recognizes -- every other error variant (and every other `Scan`
     /// message) passes through unchanged.
-    fn fixup_scalar_error(&self, err: YamlError) -> YamlError {
+    pub(crate) fn fixup_scalar_error(&self, err: YamlError) -> YamlError {
         if let YamlError::Scan { message, mark } = &err {
             if let Some(fixed) = self.quoted_scalar_escape_mark(*mark, message) {
                 return YamlError::Scan {
@@ -1050,7 +1050,7 @@ impl<'t> Composer<'t> {
     ///   apart: `header` here runs from the header to end of input (the
     ///   scalar is the last thing in the document), so it holds exactly
     ///   the header's own break plus one more per further blank line.
-    fn fix_block_scalar_eof(
+    pub(crate) fn fix_block_scalar_eof(
         &mut self,
         text: String,
         style: ScalarStyle,
@@ -1239,7 +1239,7 @@ fn unresolvable(tag: &str, mark: Mark) -> YamlError {
     }
 }
 
-fn resolve_scalar_value(text: &str, tag: &str, mark: Mark) -> Result<Value, YamlError> {
+pub(crate) fn resolve_scalar_value(text: &str, tag: &str, mark: Mark) -> Result<Value, YamlError> {
     match tag {
         scalar::TAG_NULL => Ok(Value::None),
         scalar::TAG_BOOL => {
@@ -1337,6 +1337,7 @@ fn duplicate_key_error(key: &Value, first: Mark, second: Mark) -> YamlError {
             first.line + 1,
             first.column + 1,
         ),
+        mark: second,
     }
 }
 
