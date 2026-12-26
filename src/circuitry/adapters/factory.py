@@ -73,7 +73,7 @@ def _build_openai(cfg: dict[str, Any], name: str = "openai") -> Adapter:
     return OpenAIAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://api.openai.com/v1",
-        default_model=cfg.get("default_model") or "gpt-4o-mini",
+        default_model=cfg.get("default_model") or OpenAIAdapter.default_model,
         api_key_env=resolve_api_key_env(
             cfg, default="OPENAI_API_KEY", adapter_name=name, allow_empty=False
         ),
@@ -120,7 +120,7 @@ def _build_litellm(cfg: dict[str, Any], name: str = "litellm") -> Adapter:
     timeout_raw = _litellm_timeout_raw(cfg, adapter_name=name)
     return LiteLLMAdapter(
         name=name,
-        default_model=cfg.get("default_model") or "openai/gpt-4o-mini",
+        default_model=cfg.get("default_model") or LiteLLMAdapter.default_model,
         api_base=cfg.get("api_base") or "",
         timeout=int(timeout_raw or 120),
     )
@@ -162,7 +162,7 @@ def _build_gemini(cfg: dict[str, Any], name: str = "gemini") -> Adapter:
         name=name,
         base_url=cfg.get("base_url")
         or "https://generativelanguage.googleapis.com/v1beta/openai",
-        default_model=cfg.get("default_model") or "gemini-2.5-flash",
+        default_model=cfg.get("default_model") or GeminiAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="GOOGLE_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -175,7 +175,7 @@ def _build_groq(cfg: dict[str, Any], name: str = "groq") -> Adapter:
     return GroqAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://api.groq.com/openai/v1",
-        default_model=cfg.get("default_model") or "llama-3.3-70b-versatile",
+        default_model=cfg.get("default_model") or GroqAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="GROQ_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -185,7 +185,7 @@ def _build_openrouter(cfg: dict[str, Any], name: str = "openrouter") -> Adapter:
     return OpenRouterAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://openrouter.ai/api/v1",
-        default_model=cfg.get("default_model") or "openai/gpt-4o-mini",
+        default_model=cfg.get("default_model") or OpenRouterAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="OPENROUTER_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -195,7 +195,7 @@ def _build_perplexity(cfg: dict[str, Any], name: str = "perplexity") -> Adapter:
     return PerplexityAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://api.perplexity.ai",
-        default_model=cfg.get("default_model") or "sonar",
+        default_model=cfg.get("default_model") or PerplexityAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="PERPLEXITY_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -205,7 +205,7 @@ def _build_xai(cfg: dict[str, Any], name: str = "xai") -> Adapter:
     return XaiAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://api.x.ai/v1",
-        default_model=cfg.get("default_model") or "grok-2-latest",
+        default_model=cfg.get("default_model") or XaiAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="XAI_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -215,7 +215,7 @@ def _build_deepseek(cfg: dict[str, Any], name: str = "deepseek") -> Adapter:
     return DeepSeekAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://api.deepseek.com/v1",
-        default_model=cfg.get("default_model") or "deepseek-chat",
+        default_model=cfg.get("default_model") or DeepSeekAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="DEEPSEEK_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -225,8 +225,7 @@ def _build_together(cfg: dict[str, Any], name: str = "together") -> Adapter:
     return TogetherAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://api.together.xyz/v1",
-        default_model=cfg.get("default_model")
-        or "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        default_model=cfg.get("default_model") or TogetherAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="TOGETHER_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -236,8 +235,7 @@ def _build_fireworks(cfg: dict[str, Any], name: str = "fireworks") -> Adapter:
     return FireworksAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://api.fireworks.ai/inference/v1",
-        default_model=cfg.get("default_model")
-        or "accounts/fireworks/models/llama-v3p3-70b-instruct",
+        default_model=cfg.get("default_model") or FireworksAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="FIREWORKS_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -247,7 +245,7 @@ def _build_nvidia_nim(cfg: dict[str, Any], name: str = "nvidia-nim") -> Adapter:
     return NvidiaNimAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://integrate.api.nvidia.com/v1",
-        default_model=cfg.get("default_model") or "meta/llama-3.3-70b-instruct",
+        default_model=cfg.get("default_model") or NvidiaNimAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="NIM_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -266,7 +264,8 @@ def _build_vllm(cfg: dict[str, Any], name: str = "vllm") -> Adapter:
 def _build_llamacpp(cfg: dict[str, Any], name: str = "llamacpp") -> Adapter:
     return LlamaCppAdapter(
         name=name,
-        base_url=cfg.get("base_url") or "http://localhost:8080/v1",
+        base_url=cfg.get("base_url") or LlamaCppAdapter.base_url,
+        finds_server=not cfg.get("base_url"),
         default_model=cfg.get("default_model") or "",
         api_key_env=resolve_api_key_env(cfg, default="", adapter_name=name),
         streams=_stream_flag(cfg, name),
@@ -287,7 +286,7 @@ def _build_mistral(cfg: dict[str, Any], name: str = "mistral") -> Adapter:
     return MistralAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://api.mistral.ai/v1",
-        default_model=cfg.get("default_model") or "mistral-large-latest",
+        default_model=cfg.get("default_model") or MistralAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="MISTRAL_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -297,7 +296,7 @@ def _build_ai21(cfg: dict[str, Any], name: str = "ai21") -> Adapter:
     return AI21Adapter(
         name=name,
         base_url=cfg.get("base_url") or "https://api.ai21.com/studio/v1",
-        default_model=cfg.get("default_model") or "jamba-large",
+        default_model=cfg.get("default_model") or AI21Adapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="AI21_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -309,8 +308,7 @@ def _build_huggingface_inference(
     return HuggingFaceInferenceAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://router.huggingface.co/v1",
-        default_model=cfg.get("default_model")
-        or "meta-llama/Llama-3.3-70B-Instruct",
+        default_model=cfg.get("default_model") or HuggingFaceInferenceAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="HF_TOKEN", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -348,8 +346,7 @@ def _build_databricks(cfg: dict[str, Any], name: str = "databricks") -> Adapter:
     return DatabricksAdapter(
         name=name,
         base_url=cfg.get("base_url") or "",
-        default_model=cfg.get("default_model")
-        or "databricks-meta-llama-3-3-70b-instruct",
+        default_model=cfg.get("default_model") or DatabricksAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="DATABRICKS_TOKEN", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -360,7 +357,7 @@ def _build_qwen_dashscope(cfg: dict[str, Any], name: str = "qwen-dashscope") -> 
         name=name,
         base_url=cfg.get("base_url")
         or "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-        default_model=cfg.get("default_model") or "qwen-max",
+        default_model=cfg.get("default_model") or QwenDashScopeAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="DASHSCOPE_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -370,7 +367,7 @@ def _build_cohere(cfg: dict[str, Any], name: str = "cohere") -> Adapter:
     return CohereAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://api.cohere.com",
-        default_model=cfg.get("default_model") or "command-r-plus",
+        default_model=cfg.get("default_model") or CohereAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="COHERE_API_KEY", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -383,8 +380,7 @@ def _build_cloudflare_workers_ai(
         name=name,
         base_url=cfg.get("base_url") or "",
         account_id=cfg.get("account_id") or "",
-        default_model=cfg.get("default_model")
-        or "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        default_model=cfg.get("default_model") or CloudflareWorkersAIAdapter.default_model,
         api_key_env=resolve_api_key_env(cfg, default="CF_API_TOKEN", adapter_name=name),
         streams=_stream_flag(cfg, name),
     )
@@ -407,7 +403,7 @@ def _build_replicate(cfg: dict[str, Any], name: str = "replicate") -> Adapter:
     return ReplicateAdapter(
         name=name,
         base_url=cfg.get("base_url") or "https://api.replicate.com/v1",
-        default_model=cfg.get("default_model") or "meta/meta-llama-3-70b-instruct",
+        default_model=cfg.get("default_model") or ReplicateAdapter.default_model,
         api_key_env=resolve_api_key_env(
             cfg, default="REPLICATE_API_TOKEN", adapter_name=name, allow_empty=False
         ),
@@ -418,8 +414,7 @@ def _build_watsonx(cfg: dict[str, Any], name: str = "watsonx") -> Adapter:
     return WatsonXAdapter(
         name=name,
         base_url=cfg.get("base_url") or "",
-        default_model=cfg.get("default_model")
-        or "meta-llama/llama-3-3-70b-instruct",
+        default_model=cfg.get("default_model") or WatsonXAdapter.default_model,
         api_version=cfg.get("api_version") or "2024-03-14",
         api_key_env=resolve_api_key_env(
             cfg, default="WATSONX_API_KEY", adapter_name=name, allow_empty=False

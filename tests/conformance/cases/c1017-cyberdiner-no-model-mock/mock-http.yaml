@@ -1,0 +1,16 @@
+- request:
+    method: POST
+    path: /beta/jobs
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"data": {"jobId": "job-1", "status": "completed", "tierName": "good", "result": "good", "tokensProcessed": 1}}'
+- request:
+    method: POST
+    path: /beta/jobs
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"data": {"jobId": "job-2", "status": "completed", "tierName": "fast", "result": "fast", "tokensProcessed": 1}}'

@@ -1,0 +1,36 @@
+name: c1017-unchosen-model-mock
+effects:
+  - type: prompt
+    name: run_adapter
+    template: "one"
+  - type: prompt
+    name: from_config
+    provider: xai
+    template: "two"
+  - type: prompt
+    name: falls_back
+    provider: mistral
+    provider_fallbacks: [deepseek]
+    template: "three"
+  - type: prompt
+    name: alias
+    provider: fast
+    template: "four"
+  - type: prompt
+    name: local_server
+    provider: lmstudio
+    template: "five"
+  - type: prompt
+    name: named
+    model: mine
+    template: "six"
+  - type: use
+    name: child
+    path: child.yml
+  - type: if
+    name: gate
+    if:
+      mode: model
+      template: "seven?"
+    then: []
+    else: []

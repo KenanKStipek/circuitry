@@ -7,11 +7,13 @@
 //! `together`, `vllm`, `xai`) shares, over [`crate::transport`].
 
 use crate::config::{
-    cfg_get, cfg_str_or, cfg_value_or, resolve_api_key_env, resolve_required_api_key_env,
-    rstrip_base_url, value_is_truthy,
+    DefaultModel, cfg_get, cfg_str_or, cfg_value_or, default_model, resolve_api_key_env,
+    resolve_required_api_key_env, rstrip_base_url, value_is_truthy,
 };
 use crate::curl_text::{classify_curl_outcome, curl_error_code, curl_failure_message};
+use crate::temperature::without_refused_temperature;
 use crate::transport::{TransportFailure, run_curl, run_curl_streaming};
+use crate::with_warnings;
 use async_trait::async_trait;
 use electricity_json::WriteMode;
 use electricity_value::{Dict, Value};
@@ -20,6 +22,8 @@ use electricity_vm::adapter::{
     GenerateResult, PyExc,
 };
 use electricity_vm::retry::{RetryInfo, status_is_retryable};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 fn dict_insert(dict: &mut Dict, key: &str, value: Value) {
     dict.insert(Value::Str(key.to_string()), value);
@@ -302,7 +306,7 @@ pub struct OpenAiCompatibleConfig {
     /// (after the API-key check), never at build time.
     pub base_url: Value,
     pub api_key_env: String,
-    pub default_model: String,
+    pub default_model: DefaultModel,
     pub chat_completions_path: String,
     /// Whether this adapter sends `stream: true` by default; an
     /// instance can build this `false` from
@@ -319,12 +323,12 @@ impl OpenAiCompatibleConfig {
     fn new(
         base_url: impl Into<Value>,
         api_key_env: impl Into<String>,
-        default_model: impl Into<String>,
+        default_model: DefaultModel,
     ) -> Self {
         OpenAiCompatibleConfig {
             base_url: base_url.into(),
             api_key_env: api_key_env.into(),
-            default_model: default_model.into(),
+            default_model,
             chat_completions_path: "/chat/completions".to_string(),
             streams: true,
             extra_key_env: String::new(),
@@ -346,6 +350,7 @@ impl OpenAiCompatibleConfig {
 #[allow(clippy::too_many_arguments)]
 pub async fn chat_completion(
     source: &str,
+    adapter_name: &str,
     cfg: &OpenAiCompatibleConfig,
     model: &str,
     prompt: &str,
@@ -354,11 +359,9 @@ pub async fn chat_completion(
     options: &GenerateOptions,
     on_progress: Option<&dyn Fn(GenerateProgress)>,
 ) -> Result<GenerateResult, AdapterError> {
-    let model = if model.is_empty() {
-        cfg.default_model.as_str()
-    } else {
-        model
-    };
+    let asked_for = model;
+    let model = cfg.default_model.or(asked_for);
+    let (options, option_warnings) = without_refused_temperature(adapter_name, model, options);
     let api_key = if cfg.api_key_env.is_empty() {
         String::new()
     } else {
@@ -388,7 +391,7 @@ pub async fn chat_completion(
     let path = cfg.chat_completions_path.replace("{model}", &model_in_path);
     let url = format!("{}{path}", rstrip_base_url(&cfg.base_url)?);
 
-    let mut payload = build_request(model, prompt, options);
+    let mut payload = build_request(model, prompt, &options);
     if cfg.streams {
         dict_insert(&mut payload, "stream", Value::Bool(true));
         let mut stream_options = Dict::new();
@@ -416,19 +419,24 @@ pub async fn chat_completion(
         }
     }
 
-    if cfg.streams {
+    let (outcome, result) = if cfg.streams {
         let mut on_line = |line: &str| stream_on_line_progress(line, on_progress);
         let outcome =
             run_curl_streaming(&url, &headers, Some(&body), timeout_seconds, &mut on_line)
                 .await
                 .map_err(transport_failure_error)?;
-        interpret_streaming_outcome(source, &outcome, model, &url, &secrets)
+        let result = interpret_streaming_outcome(source, &outcome, model, &url, &secrets);
+        (outcome, result)
     } else {
         let outcome = run_curl(&url, &headers, Some(&body), timeout_seconds)
             .await
             .map_err(transport_failure_error)?;
-        interpret_outcome(source, &outcome, model, &url, &secrets)
-    }
+        let result = interpret_outcome(source, &outcome, model, &url, &secrets);
+        (outcome, result)
+    };
+    cfg.default_model
+        .explain(result, adapter_name, asked_for, &outcome.stdout)
+        .map(|result| with_warnings(result, option_warnings))
 }
 
 /// `_openai_compat.py::StreamAssembly.on_line` -- drives *on_progress*
@@ -928,6 +936,56 @@ pub struct OpenAiCompatibleAdapter {
     /// own missing-base-url message, `azure-openai`'s own two env
     /// vars).
     pub check_override: Option<fn(&str, &OpenAiCompatibleConfig) -> CheckResult>,
+    /// `llamacpp.py::LlamaCppAdapter.finds_server`: set when nobody named an
+    /// address, so that a request goes to the one this finds.
+    pub llama_server: Option<Rc<LlamaServer>>,
+}
+
+/// `llamacpp.py::SERVER_URLS`: where a server started without options
+/// listens, current versions first.
+const LLAMA_SERVER_PORTS: [u16; 2] = [9931, 8080];
+
+/// `llamacpp.py::server_url`: where llama.cpp's server listens, once found.
+#[derive(Default)]
+pub struct LlamaServer {
+    found: RefCell<Option<String>>,
+}
+
+impl LlamaServer {
+    /// The first address where something listens, else the first. Only a
+    /// refused connection leads to the next one, never what a server answers.
+    /// An address that was found is kept, so a run asks once and not for
+    /// every prompt.
+    async fn url(&self) -> String {
+        self.first_of(&LLAMA_SERVER_PORTS).await
+    }
+
+    async fn first_of(&self, ports: &[u16]) -> String {
+        if let Some(url) = self.found.borrow().as_ref() {
+            return url.clone();
+        }
+        for port in ports {
+            if !refuses_connections(*port).await {
+                let url = llama_server_url(*port);
+                self.found.replace(Some(url.clone()));
+                return url;
+            }
+        }
+        llama_server_url(ports[0])
+    }
+}
+
+fn llama_server_url(port: u16) -> String {
+    format!("http://localhost:{port}/v1")
+}
+
+async fn refuses_connections(port: u16) -> bool {
+    // Long enough for Windows, which tries a refused port again for two seconds.
+    let connect = tokio::net::TcpStream::connect(("localhost", port));
+    matches!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), connect).await,
+        Ok(Err(err)) if err.kind() == std::io::ErrorKind::ConnectionRefused
+    )
 }
 
 #[async_trait(?Send)]
@@ -947,9 +1005,21 @@ impl Adapter for OpenAiCompatibleAdapter {
             Some(precheck) => precheck(&self.provider_name, &self.cfg)?,
             None => Vec::new(),
         };
+        let found;
+        let cfg = match &self.llama_server {
+            Some(server) => {
+                found = OpenAiCompatibleConfig {
+                    base_url: Value::from(server.url().await),
+                    ..self.cfg.clone()
+                };
+                &found
+            }
+            None => &self.cfg,
+        };
         chat_completion(
             "OpenAI-compatible",
-            &self.cfg,
+            &self.provider_name,
+            cfg,
             model,
             prompt,
             call.timeout_seconds,
@@ -991,6 +1061,7 @@ fn simple_adapter(
         cfg,
         precheck: None,
         check_override: None,
+        llama_server: None,
     }))
 }
 
@@ -1004,7 +1075,7 @@ pub fn build_ai21(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, AdapterEr
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "https://api.ai21.com/studio/v1"),
             resolve_api_key_env(cfg, "AI21_API_KEY", name)?,
-            cfg_str_or(cfg, "default_model", "jamba-large"),
+            default_model(cfg, "ai21"),
         ),
         cfg,
     )
@@ -1016,7 +1087,7 @@ pub fn build_cohere(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Adapter
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "https://api.cohere.com"),
             resolve_api_key_env(cfg, "COHERE_API_KEY", name)?,
-            cfg_str_or(cfg, "default_model", "command-r-plus"),
+            default_model(cfg, "cohere"),
         )
         .with_path("/compatibility/v1/chat/completions"),
         cfg,
@@ -1029,7 +1100,7 @@ pub fn build_deepseek(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Adapt
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "https://api.deepseek.com/v1"),
             resolve_api_key_env(cfg, "DEEPSEEK_API_KEY", name)?,
-            cfg_str_or(cfg, "default_model", "deepseek-chat"),
+            default_model(cfg, "deepseek"),
         ),
         cfg,
     )
@@ -1041,11 +1112,7 @@ pub fn build_fireworks(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Adap
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "https://api.fireworks.ai/inference/v1"),
             resolve_api_key_env(cfg, "FIREWORKS_API_KEY", name)?,
-            cfg_str_or(
-                cfg,
-                "default_model",
-                "accounts/fireworks/models/llama-v3p3-70b-instruct",
-            ),
+            default_model(cfg, "fireworks"),
         ),
         cfg,
     )
@@ -1061,7 +1128,7 @@ pub fn build_gemini(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Adapter
                 "https://generativelanguage.googleapis.com/v1beta/openai",
             ),
             resolve_api_key_env(cfg, "GOOGLE_API_KEY", name)?,
-            cfg_str_or(cfg, "default_model", "gemini-2.5-flash"),
+            default_model(cfg, "gemini"),
         ),
         cfg,
     )
@@ -1073,7 +1140,7 @@ pub fn build_groq(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, AdapterEr
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "https://api.groq.com/openai/v1"),
             resolve_api_key_env(cfg, "GROQ_API_KEY", name)?,
-            cfg_str_or(cfg, "default_model", "llama-3.3-70b-versatile"),
+            default_model(cfg, "groq"),
         ),
         cfg,
     )
@@ -1088,22 +1155,33 @@ pub fn build_huggingface_inference(
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "https://router.huggingface.co/v1"),
             resolve_api_key_env(cfg, "HF_TOKEN", name)?,
-            cfg_str_or(cfg, "default_model", "meta-llama/Llama-3.3-70B-Instruct"),
+            default_model(cfg, "huggingface-inference"),
         ),
         cfg,
     )
 }
 
-pub fn build_llamacpp(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, AdapterError> {
-    simple_adapter(
-        name,
-        OpenAiCompatibleConfig::new(
-            cfg_value_or(cfg, "base_url", "http://localhost:8080/v1"),
-            resolve_api_key_env(cfg, "", name)?,
-            cfg_str_or(cfg, "default_model", ""),
-        ),
-        cfg,
-    )
+pub fn build_llamacpp(
+    name: &str,
+    cfg: &Value,
+    server: &Rc<LlamaServer>,
+) -> Result<Box<dyn Adapter>, AdapterError> {
+    let address = cfg_get(cfg, "base_url").filter(|v| value_is_truthy(v));
+    let mut openai_cfg = OpenAiCompatibleConfig::new(
+        address
+            .cloned()
+            .unwrap_or_else(|| Value::from(llama_server_url(LLAMA_SERVER_PORTS[0]))),
+        resolve_api_key_env(cfg, "", name)?,
+        default_model(cfg, "llamacpp"),
+    );
+    openai_cfg.streams = crate::config::stream_flag(cfg, name)?;
+    Ok(Box::new(OpenAiCompatibleAdapter {
+        provider_name: name.to_string(),
+        cfg: openai_cfg,
+        precheck: None,
+        check_override: None,
+        llama_server: address.is_none().then(|| Rc::clone(server)),
+    }))
 }
 
 pub fn build_lmstudio(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, AdapterError> {
@@ -1112,7 +1190,7 @@ pub fn build_lmstudio(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Adapt
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "http://localhost:1234/v1"),
             resolve_api_key_env(cfg, "", name)?,
-            cfg_str_or(cfg, "default_model", ""),
+            default_model(cfg, "lmstudio"),
         ),
         cfg,
     )
@@ -1124,7 +1202,7 @@ pub fn build_mistral(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Adapte
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "https://api.mistral.ai/v1"),
             resolve_api_key_env(cfg, "MISTRAL_API_KEY", name)?,
-            cfg_str_or(cfg, "default_model", "mistral-large-latest"),
+            default_model(cfg, "mistral"),
         ),
         cfg,
     )
@@ -1137,7 +1215,7 @@ pub fn build_nvidia_nim(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Ada
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "https://integrate.api.nvidia.com/v1"),
             api_key_env,
-            cfg_str_or(cfg, "default_model", "meta/llama-3.3-70b-instruct"),
+            default_model(cfg, "nvidia-nim"),
         ),
         cfg,
     )
@@ -1149,7 +1227,7 @@ pub fn build_openrouter(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Ada
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "https://openrouter.ai/api/v1"),
             resolve_api_key_env(cfg, "OPENROUTER_API_KEY", name)?,
-            cfg_str_or(cfg, "default_model", "openai/gpt-4o-mini"),
+            default_model(cfg, "openrouter"),
         ),
         cfg,
     )
@@ -1161,7 +1239,7 @@ pub fn build_perplexity(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Ada
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "https://api.perplexity.ai"),
             resolve_api_key_env(cfg, "PERPLEXITY_API_KEY", name)?,
-            cfg_str_or(cfg, "default_model", "sonar"),
+            default_model(cfg, "perplexity"),
         ),
         cfg,
     )
@@ -1177,7 +1255,7 @@ pub fn build_qwen_dashscope(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>,
                 "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
             ),
             resolve_api_key_env(cfg, "DASHSCOPE_API_KEY", name)?,
-            cfg_str_or(cfg, "default_model", "qwen-max"),
+            default_model(cfg, "qwen-dashscope"),
         ),
         cfg,
     )
@@ -1190,7 +1268,7 @@ pub fn build_tgi(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, AdapterErr
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "http://localhost:3000/v1"),
             api_key_env,
-            cfg_str_or(cfg, "default_model", ""),
+            default_model(cfg, "tgi"),
         ),
         cfg,
     )
@@ -1202,11 +1280,7 @@ pub fn build_together(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Adapt
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "https://api.together.xyz/v1"),
             resolve_api_key_env(cfg, "TOGETHER_API_KEY", name)?,
-            cfg_str_or(
-                cfg,
-                "default_model",
-                "meta-llama/Llama-3.3-70B-Instruct-Turbo",
-            ),
+            default_model(cfg, "together"),
         ),
         cfg,
     )
@@ -1218,7 +1292,7 @@ pub fn build_vllm(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, AdapterEr
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "http://localhost:8000/v1"),
             resolve_api_key_env(cfg, "", name)?,
-            cfg_str_or(cfg, "default_model", ""),
+            default_model(cfg, "vllm"),
         ),
         cfg,
     )
@@ -1230,7 +1304,7 @@ pub fn build_xai(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, AdapterErr
         OpenAiCompatibleConfig::new(
             cfg_value_or(cfg, "base_url", "https://api.x.ai/v1"),
             resolve_api_key_env(cfg, "XAI_API_KEY", name)?,
-            cfg_str_or(cfg, "default_model", "grok-2-latest"),
+            default_model(cfg, "xai"),
         ),
         cfg,
     )
@@ -1330,7 +1404,7 @@ pub fn build_azure_openai(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, A
     let api_version = cfg_str_or(cfg, "api_version", "2024-10-21");
     let api_key_env = resolve_required_api_key_env(cfg, "AZURE_OPENAI_API_KEY", name)?;
     let mut openai_cfg =
-        OpenAiCompatibleConfig::new(raw_endpoint, "", cfg_str_or(cfg, "default_model", ""))
+        OpenAiCompatibleConfig::new(raw_endpoint, "", default_model(cfg, "azure-openai"))
             .with_path(format!(
                 "/openai/deployments/{{model}}/chat/completions?api-version={api_version}"
             ))
@@ -1341,6 +1415,7 @@ pub fn build_azure_openai(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, A
         cfg: openai_cfg,
         precheck: Some(azure_openai_precheck),
         check_override: Some(azure_openai_check),
+        llama_server: None,
     }))
 }
 
@@ -1404,11 +1479,7 @@ pub fn build_cloudflare_workers_ai(
     let mut openai_cfg = OpenAiCompatibleConfig::new(
         base_url,
         resolve_api_key_env(cfg, "CF_API_TOKEN", name)?,
-        cfg_str_or(
-            cfg,
-            "default_model",
-            "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-        ),
+        default_model(cfg, "cloudflare-workers-ai"),
     );
     openai_cfg.streams = crate::config::stream_flag(cfg, name)?;
     Ok(Box::new(OpenAiCompatibleAdapter {
@@ -1416,6 +1487,7 @@ pub fn build_cloudflare_workers_ai(
         cfg: openai_cfg,
         precheck: Some(cloudflare_precheck),
         check_override: Some(cloudflare_check),
+        llama_server: None,
     }))
 }
 
@@ -1472,11 +1544,7 @@ pub fn build_databricks(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Ada
     let mut openai_cfg = OpenAiCompatibleConfig::new(
         base_url,
         resolve_api_key_env(cfg, "DATABRICKS_TOKEN", name)?,
-        cfg_str_or(
-            cfg,
-            "default_model",
-            "databricks-meta-llama-3-3-70b-instruct",
-        ),
+        default_model(cfg, "databricks"),
     );
     openai_cfg.streams = crate::config::stream_flag(cfg, name)?;
     Ok(Box::new(OpenAiCompatibleAdapter {
@@ -1484,6 +1552,7 @@ pub fn build_databricks(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Ada
         cfg: openai_cfg,
         precheck: Some(databricks_precheck),
         check_override: Some(databricks_check),
+        llama_server: None,
     }))
 }
 
@@ -2037,11 +2106,13 @@ mod tests {
             "data: [DONE]\n",
         );
         let addr = spawn_sse_server(body);
-        let cfg = OpenAiCompatibleConfig::new(format!("http://{addr}"), "", "m");
+        let cfg =
+            OpenAiCompatibleConfig::new(format!("http://{addr}"), "", DefaultModel::default());
         assert!(cfg.streams);
         let seen = std::cell::RefCell::new(Vec::new());
         let on_progress = |p: GenerateProgress| seen.borrow_mut().push(p.delta_chars);
         let result = chat_completion(
+            "test",
             "test",
             &cfg,
             "m",
@@ -2063,8 +2134,10 @@ mod tests {
     #[tokio::test]
     async fn generate_streaming_fails_without_a_done_sentinel() {
         let addr = spawn_sse_server("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n");
-        let cfg = OpenAiCompatibleConfig::new(format!("http://{addr}"), "", "m");
+        let cfg =
+            OpenAiCompatibleConfig::new(format!("http://{addr}"), "", DefaultModel::default());
         let err = chat_completion(
+            "test",
             "test",
             &cfg,
             "m",
@@ -2086,8 +2159,10 @@ mod tests {
             "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n",
             "data: {\"error\":{\"type\":\"BadRequestError\",\"code\":400}}\n",
         ));
-        let cfg = OpenAiCompatibleConfig::new(format!("http://{addr}"), "", "m");
+        let cfg =
+            OpenAiCompatibleConfig::new(format!("http://{addr}"), "", DefaultModel::default());
         let err = chat_completion(
+            "test",
             "test",
             &cfg,
             "m",
@@ -2108,8 +2183,10 @@ mod tests {
             "data: {\"choices\":[{\"delta\":{\"content\":\"hi \"}}]}\n",
             "data: {\"choices\":[{\"delta\":{\"content\":\"there\"}}]}\n",
         ));
-        let cfg = OpenAiCompatibleConfig::new(format!("http://{addr}"), "", "m");
+        let cfg =
+            OpenAiCompatibleConfig::new(format!("http://{addr}"), "", DefaultModel::default());
         let err = chat_completion(
+            "test",
             "test",
             &cfg,
             "m",
@@ -2202,10 +2279,69 @@ mod tests {
     fn open_ai_compatible_adapter_distinguishes_thinking_is_true() {
         let adapter = OpenAiCompatibleAdapter {
             provider_name: "groq".to_string(),
-            cfg: OpenAiCompatibleConfig::new("http://127.0.0.1:1", "", "m"),
+            cfg: OpenAiCompatibleConfig::new("http://127.0.0.1:1", "", DefaultModel::default()),
             precheck: None,
             check_override: None,
+            llama_server: None,
         };
         assert!(adapter.distinguishes_thinking());
+    }
+
+    /// A port on localhost that refuses connections: bound once, then closed.
+    fn closed_port() -> u16 {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    #[tokio::test]
+    async fn llama_server_is_found_where_something_listens_first() {
+        let current = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let older = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = |listener: &std::net::TcpListener| listener.local_addr().unwrap().port();
+
+        let ports = [port(&current), port(&older)];
+        assert_eq!(
+            LlamaServer::default().first_of(&ports).await,
+            llama_server_url(ports[0])
+        );
+        let ports = [closed_port(), port(&older)];
+        assert_eq!(
+            LlamaServer::default().first_of(&ports).await,
+            llama_server_url(ports[1])
+        );
+    }
+
+    #[tokio::test]
+    async fn llama_server_is_asked_for_once_when_found_and_again_when_not() {
+        let server = LlamaServer::default();
+        let closed = [closed_port(), closed_port()];
+        assert_eq!(server.first_of(&closed).await, llama_server_url(closed[0]));
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let open = listener.local_addr().unwrap().port();
+        let found = llama_server_url(open);
+        assert_eq!(server.first_of(&[closed[0], open]).await, found);
+        drop(listener);
+        assert_eq!(server.first_of(&[closed[0], open]).await, found);
+    }
+
+    #[test]
+    fn llamacpp_looks_for_its_server_only_without_a_base_url() {
+        assert_eq!(LLAMA_SERVER_PORTS, [9931, 8080]);
+        let server = Rc::new(LlamaServer::default());
+        let mut cfg = Dict::new();
+        build_llamacpp("llamacpp", &Value::Dict(cfg.clone()), &server).unwrap();
+        assert_eq!(Rc::strong_count(&server), 1);
+        let looking = build_llamacpp("llamacpp", &Value::Dict(cfg.clone()), &server).unwrap();
+        assert_eq!(Rc::strong_count(&server), 2);
+        drop(looking);
+
+        dict_insert(
+            &mut cfg,
+            "base_url",
+            Value::from("http://localhost:9931/v1"),
+        );
+        let _named = build_llamacpp("llamacpp", &Value::Dict(cfg), &server).unwrap();
+        assert_eq!(Rc::strong_count(&server), 1);
     }
 }

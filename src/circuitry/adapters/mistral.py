@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import ClassVar
 
+from ..default_models import DEFAULT_MODELS, built_in_default
 from ..preflight import CheckResult
 from ._openai_compat import (
     OpenAICompatibleConfig,
@@ -27,7 +28,7 @@ class MistralAdapter:
     distinguishes_thinking: ClassVar[bool] = True
     name: str = "mistral"
     base_url: str = "https://api.mistral.ai/v1"
-    default_model: str = "mistral-large-latest"
+    default_model: str = DEFAULT_MODELS["mistral"]
     api_key_env: str = "MISTRAL_API_KEY"
 
     streams: bool = True
@@ -37,6 +38,8 @@ class MistralAdapter:
             base_url=self.base_url,
             api_key_env=self.api_key_env,
             default_model=self.default_model,
+            name=self.name,
+            built_in_default=built_in_default(self),
     streams=self.streams,
         )
 

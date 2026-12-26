@@ -1,0 +1,18 @@
+{
+  "runtime": {
+    "adapters": {
+      "anthropic": {
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/anthropic",
+        "stream": false
+      },
+      "openai": {
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/openai/v1",
+        "stream": false
+      },
+      "openrouter": {
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/openrouter/v1",
+        "stream": false
+      }
+    }
+  }
+}

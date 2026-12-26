@@ -1,0 +1,20 @@
+name: c1019-deterministic-refused-temperature-mock
+adapter: anthropic
+model: claude-sonnet-5
+effects:
+  - {type: prompt, name: left_out, template: "one", deterministic: true}
+  - {type: prompt, name: older_model, model: claude-opus-4-6, template: "two", deterministic: true}
+  - type: prompt
+    name: asked_for
+    template: "three"
+    deterministic: true
+    params: {temperature: 0}
+    on_error: continue
+  - {type: prompt, name: openai, provider: "openai:gpt-6-luna", template: "four", deterministic: true}
+  - type: prompt
+    name: openai_not_reasoning
+    provider: "openai:gpt-6-luna"
+    template: "five"
+    deterministic: true
+    params: {reasoning_effort: none}
+  - {type: prompt, name: openrouter, provider: "openrouter:~openai/gpt-luna-latest", template: "six", deterministic: true}

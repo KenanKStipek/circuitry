@@ -12,12 +12,12 @@
       },
       "openai": {
         "base_url": "https://api.openai.com/v1",
-        "default_model": "gpt-4o-mini",
+        "default_model": "gpt-6-luna",
         "timeout_seconds": 120
       },
       "anthropic": {
         "base_url": "https://api.anthropic.com",
-        "default_model": "claude-sonnet-4-20250514",
+        "default_model": "claude-sonnet-5-6",
         "max_tokens": 4096,
         "timeout_seconds": 120
       },

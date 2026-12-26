@@ -224,11 +224,11 @@ def test_detect_ffmpeg_not_found() -> None:
 
 def test_detect_all_returns_all_backends() -> None:
     mock_data = {"models": []}
-    with patch("circuitry.cli.detect._curl_json_get", side_effect=[mock_data, ConnectionError()]):
+    with patch("circuitry.cli.detect._curl_json_get", side_effect=[mock_data, ConnectionError(), ConnectionError()]):
         with patch("shutil.which", return_value=None):
             with patch.dict("os.environ", {}, clear=True):
                 result = detect_all()
 
-    assert len(result.backends) == 5
+    assert len(result.backends) == 6
     names = {b.name for b in result.backends}
-    assert names == {"ollama", "openai", "anthropic", "comfyui", "ffmpeg"}
+    assert names == {"ollama", "llamacpp", "openai", "anthropic", "comfyui", "ffmpeg"}

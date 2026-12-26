@@ -1,0 +1,16 @@
+{
+  "spec_case": "issue #1019",
+  "description": "`deterministic: true` leaves its temperature 0 out for a model that refuses one, with a warning, and sends it to a model that takes it. A temperature the document sets is sent, and the refusal shown. openai still gets the seed; its models take a temperature when the request turns reasoning off.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success",
+  "fake_credentials": {
+    "ANTHROPIC_API_KEY": "circuitry-test-fake-anthropic-key",
+    "OPENAI_API_KEY": "circuitry-test-fake-openai-key",
+    "OPENROUTER_API_KEY": "circuitry-test-fake-openrouter-key"
+  },
+  "mock_http_fixture": "mock-http.yaml"
+}

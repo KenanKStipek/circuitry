@@ -1,0 +1,20 @@
+{
+  "default_adapter": "cyberdiner",
+  "runtime": {
+    "adapters": {
+      "cyberdiner": {
+        "expo_url": "http://127.0.0.1:__MOCK_HTTP_PORT__",
+        "token": "ck_test_mock_token",
+        "default_tier": "good",
+        "poll_interval_ms": 1
+      },
+      "quick": {
+        "adapter": "cyberdiner",
+        "expo_url": "http://127.0.0.1:__MOCK_HTTP_PORT__",
+        "token": "ck_test_mock_token",
+        "default_tier": "fast",
+        "poll_interval_ms": 1
+      }
+    }
+  }
+}

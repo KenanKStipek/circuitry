@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 from circuitry.cli import setup as cli_setup
 from circuitry.cli.app import app
 from circuitry.cli.detect import BackendStatus, DetectionResult
+from circuitry.default_models import DEFAULT_MODELS
 
 _CANARY_KEY = "sk-CANARYvalueNeverShown1234567890"
 
@@ -177,9 +178,10 @@ def test_write_env_file_hides_key_prompts(monkeypatch: object) -> None:
 def test_detect_urls_from_existing_config_defaults_when_absent() -> None:
     assert not cli_setup.GLOBAL_CONFIG_PATH.exists()
 
-    ollama_url, comfyui_url = cli_setup._detect_urls_from_existing_config()
+    ollama_url, comfyui_url, llamacpp_url = cli_setup._detect_urls_from_existing_config()
 
     assert ollama_url == "http://localhost:11434"
+    assert llamacpp_url == ""
     assert comfyui_url == "http://localhost:8188"
 
 
@@ -189,7 +191,10 @@ def test_detect_urls_from_existing_config_reads_custom_urls() -> None:
         json.dumps(
             {
                 "runtime": {
-                    "adapters": {"ollama": {"base_url": "http://ollama.local:1234"}},
+                    "adapters": {
+                        "ollama": {"base_url": "http://ollama.local:1234"},
+                        "llamacpp": {"base_url": "http://llama.local:9000/v1"},
+                    },
                     "plugins": {"comfyui": {"base_url": "http://comfy.local:8188"}},
                 }
             }
@@ -197,9 +202,10 @@ def test_detect_urls_from_existing_config_reads_custom_urls() -> None:
         encoding="utf-8",
     )
 
-    ollama_url, comfyui_url = cli_setup._detect_urls_from_existing_config()
+    ollama_url, comfyui_url, llamacpp_url = cli_setup._detect_urls_from_existing_config()
 
     assert ollama_url == "http://ollama.local:1234"
+    assert llamacpp_url == "http://llama.local:9000/v1"
     assert comfyui_url == "http://comfy.local:8188"
 
 
@@ -207,9 +213,10 @@ def test_detect_urls_from_existing_config_falls_back_on_malformed_json() -> None
     cli_setup.GLOBAL_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     cli_setup.GLOBAL_CONFIG_PATH.write_text("not json", encoding="utf-8")
 
-    ollama_url, comfyui_url = cli_setup._detect_urls_from_existing_config()
+    ollama_url, comfyui_url, llamacpp_url = cli_setup._detect_urls_from_existing_config()
 
     assert ollama_url == "http://localhost:11434"
+    assert llamacpp_url == ""
     assert comfyui_url == "http://localhost:8188"
 
 
@@ -327,6 +334,20 @@ def test_pick_adapter_and_model_single_backend_prompts_for_model_only(
     assert prompts == [("Model", "llama3:8b")]
 
 
+@pytest.mark.parametrize("name", ["openai", "anthropic"])
+def test_a_hosted_provider_suggests_its_built_in_default(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not the first of its models, which is the largest one."""
+    monkeypatch.setattr("typer.prompt", lambda label, default=None: default)
+    listed = ["the-largest-one", DEFAULT_MODELS[name]]
+    detected = BackendStatus(name=name, available=True, detail="", models=listed)
+
+    picked = cli_setup._pick_adapter_and_model(DetectionResult(backends=[detected]))
+
+    assert picked == (name, DEFAULT_MODELS[name])
+
+
 def test_pick_adapter_and_model_multiple_backends_prompts_for_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -375,6 +396,21 @@ def test_build_config_prompts_for_ollama_url_when_not_detected(
     config = cli_setup._build_config("ollama", "llama3", result)
 
     assert config["runtime"]["adapters"]["ollama"]["base_url"] == "http://manual:11434"
+
+
+@pytest.mark.parametrize("url", ["", "http://llama.local:9000/v1"])
+def test_a_llamacpp_server_is_offered_and_only_a_named_address_is_written(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One found on a default port may move to the other: the adapter looks."""
+    monkeypatch.setattr("typer.prompt", lambda label, default=None, **k: default)
+    result = DetectionResult(
+        backends=[BackendStatus(name="llamacpp", available=True, url=url, models=["m.gguf"])]
+    )
+
+    assert cli_setup._pick_adapter_and_model(result) == ("llamacpp", "m.gguf")
+    adapters = cli_setup._build_config("llamacpp", "m.gguf", result)["runtime"]["adapters"]
+    assert adapters == ({"llamacpp": {"base_url": url}} if url else {})
 
 
 def test_build_config_includes_comfyui_plugin_when_available() -> None:

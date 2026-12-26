@@ -27,6 +27,7 @@ from ..capability_gate import (
     without_the_users_addresses,
 )
 from ..cli.redaction import redact
+from ..default_models import model_argument
 from ..generated_doc import dispatch_errors
 from ..output import console as _console
 from ..output import live_region as _live_region
@@ -1484,7 +1485,8 @@ class ToolRuntime:
                                 meta=meta,
                                 ctx=ctx,
                                 adapter=self.adapter,
-                                model=self.model,
+                                model=self.model
+                    and model_argument(self.adapter, self.model, self.runtime_config),
                                 timeout_seconds=timeout_seconds,
                                 effect_label=f"tool '{self.defn.name}'",
                             )

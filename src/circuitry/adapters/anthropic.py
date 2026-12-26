@@ -12,9 +12,15 @@ from ..curl_support import (
     run_curl,
     run_curl_streaming,
 )
+from ..default_models import (
+    DEFAULT_MODELS,
+    built_in_default,
+    unknown_default_model_hint,
+)
 from ..line_split import skipped_stream_lines_warning, split_json_lines
 from ..preflight import CheckResult
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit, status_is_retryable
+from ._temperature import without_refused_temperature
 from .base import (
     GenerateOptions,
     GenerateProgress,
@@ -324,20 +330,23 @@ class AnthropicAdapter:
 
     Config options (in config.json under runtime.adapters.anthropic):
       - base_url: API base URL (defaults to https://api.anthropic.com)
-      - default_model: Default model if not specified (defaults to claude-sonnet-5)
+      - default_model: Default model if not specified (defaults to its entry in
+        circuitry.default_models)
       - max_tokens: Maximum tokens to generate (defaults to 4096)
       - api_key_env: Name of the environment variable to read the key from
         (defaults to ANTHROPIC_API_KEY)
     """
 
-    #: Current model aliases, most capable first. Static on purpose: the
-    #: picker should not need an API key or a round trip just to offer
-    #: suggestions, and aliases (no dated suffix) always resolve to the
-    #: latest snapshot. Any string still passes through to the API.
+    #: Current models, most capable first, then the built-in default. Static
+    #: on purpose: the picker should not need an API key or a round trip just
+    #: to offer suggestions. Each name is one fixed model, so a new release
+    #: needs an entry here. Any string still passes through to the API.
     KNOWN_MODELS: ClassVar[tuple[str, ...]] = (
-        "claude-opus-5",
-        "claude-sonnet-5",
-        "claude-haiku-4-5",
+        "claude-fable-5-2",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "claude-haiku-5-5",
+        DEFAULT_MODELS["anthropic"],
     )
 
     accepts_images: ClassVar[bool] = True
@@ -346,7 +355,7 @@ class AnthropicAdapter:
     distinguishes_thinking: ClassVar[bool] = True
     name: str = "anthropic"
     base_url: str = "https://api.anthropic.com"
-    default_model: str = "claude-sonnet-5"
+    default_model: str = DEFAULT_MODELS["anthropic"]
     max_tokens: int = 4096
     api_key_env: str = "ANTHROPIC_API_KEY"
     #: Whether this instance sends ``stream: true``; the instance-level
@@ -365,6 +374,7 @@ class AnthropicAdapter:
         timeout_seconds: int = 120,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
+        asked_for = model
         model = model or self.default_model
         api_key = os.environ.get(self.api_key_env, "")
 
@@ -376,7 +386,9 @@ class AnthropicAdapter:
 
         url = f"{self.base_url.rstrip('/')}/v1/messages"
 
-        options = options or GenerateOptions()
+        options, option_warnings = without_refused_temperature(
+            self.name, model, options or GenerateOptions()
+        )
         payload = _request_body(
             model=model,
             prompt=prompt,
@@ -417,6 +429,7 @@ class AnthropicAdapter:
             # Anthropic had already answered in `proc.stdout` -- only a
             # complete HTTP response (22) has a body worth reporting.
             stdout_for_message = proc.stdout if (proc.returncode == 22 or not self.streams) else ""
+            retry_info = classify_curl_exit(proc.returncode, proc.stderr)
             raise AdapterCallError(
                 curl_failure_message(
                     source="anthropic",
@@ -425,9 +438,10 @@ class AnthropicAdapter:
                     returncode=proc.returncode,
                     stdout=stdout_for_message,
                     stderr=proc.stderr,
+                    hint=self._hint(asked_for, retry_info.status, stdout_for_message),
                     secrets=[api_key],
                 ),
-                retry_info=classify_curl_exit(proc.returncode, proc.stderr),
+                retry_info=retry_info,
                 error_code=curl_error_code(stdout_for_message, [api_key]),
             )
 
@@ -464,6 +478,7 @@ class AnthropicAdapter:
                         returncode=22,
                         stdout=error_body,
                         stderr="",
+                        hint=self._hint(asked_for, status, error_body),
                         secrets=[api_key],
                     ),
                     retry_info=RetryInfo(
@@ -508,9 +523,12 @@ class AnthropicAdapter:
                     "stop_reason": stop_reason,
                 },
                 warnings=(
-                    (skipped_stream_lines_warning(self.name, skipped, first_skipped, [api_key]),)
-                    if skipped
-                    else ()
+                    *option_warnings,
+                    *(
+                        (skipped_stream_lines_warning(self.name, skipped, first_skipped, [api_key]),)
+                        if skipped
+                        else ()
+                    ),
                 ),
                 tokens_sent=tokens_sent,
                 tokens_received=tokens_received,
@@ -561,6 +579,16 @@ class AnthropicAdapter:
             tokens_cached_in=tokens_cached_in,
             tokens_cache_write=tokens_cache_write,
             finish_reason=stop_reason if isinstance(stop_reason, str) else None,
+            warnings=option_warnings,
+        )
+
+    def _hint(self, asked_for: str, status: int | None, body: str) -> str:
+        return unknown_default_model_hint(
+            self.name,
+            asked_for=asked_for,
+            built_in=built_in_default(self),
+            status=status,
+            body=body,
         )
 
     def check(self) -> CheckResult:

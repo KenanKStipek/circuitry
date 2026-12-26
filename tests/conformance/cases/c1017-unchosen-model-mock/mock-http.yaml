@@ -1,0 +1,88 @@
+- request:
+    method: POST
+    path: /groq/v1/chat/completions
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}'
+- request:
+    method: POST
+    path: /xai/v1/chat/completions
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}'
+- request:
+    method: POST
+    path: /mistral/v1/chat/completions
+  response:
+    status: 503
+    headers:
+      Content-Type: application/json
+    body: '{"error": {"message": "busy"}}'
+- request:
+    method: POST
+    path: /groq/v1/chat/completions
+  response:
+    status: 503
+    headers:
+      Content-Type: application/json
+    body: '{"error": {"message": "busy"}}'
+- request:
+    method: POST
+    path: /deepseek/v1/chat/completions
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}'
+- request:
+    method: POST
+    path: /fast/v1/chat/completions
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}'
+- request:
+    method: POST
+    path: /lmstudio/v1/chat/completions
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}'
+- request:
+    method: POST
+    path: /groq/v1/chat/completions
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}'
+- request:
+    method: POST
+    path: /xai/v1/chat/completions
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}'
+- request:
+    method: POST
+    path: /groq/v1/chat/completions
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}'
+- request:
+    method: POST
+    path: /groq/v1/chat/completions
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"choices": [{"message": {"content": "yes"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}'

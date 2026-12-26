@@ -12,6 +12,11 @@ from ..curl_support import (
     run_curl,
     run_curl_streaming,
 )
+from ..default_models import (
+    DEFAULT_MODELS,
+    built_in_default,
+    unknown_default_model_hint,
+)
 from ..line_split import skipped_stream_lines_warning
 from ..preflight import CheckResult
 from ._openai_compat import (
@@ -24,6 +29,7 @@ from ._openai_compat import (
     usage_tokens,
 )
 from ._retry import AdapterCallError, classify_curl_exit
+from ._temperature import without_refused_temperature
 from .base import DETERMINISTIC_SEED, GenerateOptions, GenerateResult
 
 
@@ -37,7 +43,8 @@ class OpenAIAdapter:
 
     Config options (in config.json under runtime.adapters.openai):
       - base_url: API base URL (defaults to https://api.openai.com/v1)
-      - default_model: Default model if not specified (defaults to gpt-4o-mini)
+      - default_model: Default model if not specified (defaults to its entry in
+        circuitry.default_models)
       - api_key_env: Name of the environment variable to read the key from
         (defaults to OPENAI_API_KEY)
     """
@@ -49,7 +56,7 @@ class OpenAIAdapter:
     distinguishes_thinking: ClassVar[bool] = True
     name: str = "openai"
     base_url: str = "https://api.openai.com/v1"
-    default_model: str = "gpt-4o-mini"
+    default_model: str = DEFAULT_MODELS["openai"]
     api_key_env: str = "OPENAI_API_KEY"
     streams: bool = True
 
@@ -62,7 +69,9 @@ class OpenAIAdapter:
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
         options = options or GenerateOptions()
+        asked_for = model
         model = model or self.default_model
+        options, option_warnings = without_refused_temperature(self.name, model, options)
         api_key = os.environ.get(self.api_key_env, "")
 
         if not api_key:
@@ -115,6 +124,7 @@ class OpenAIAdapter:
             # OpenAI had already answered in `proc.stdout` -- only a
             # complete HTTP response (22) has a body worth reporting.
             stdout_for_message = proc.stdout if (proc.returncode == 22 or not self.streams) else ""
+            retry_info = classify_curl_exit(proc.returncode, proc.stderr)
             raise AdapterCallError(
                 curl_failure_message(
                     source="openai",
@@ -123,9 +133,10 @@ class OpenAIAdapter:
                     returncode=proc.returncode,
                     stdout=stdout_for_message,
                     stderr=proc.stderr,
+                    hint=self._hint(asked_for, retry_info.status, stdout_for_message),
                     secrets=[api_key],
                 ),
-                retry_info=classify_curl_exit(proc.returncode, proc.stderr),
+                retry_info=retry_info,
                 error_code=curl_error_code(stdout_for_message, [api_key]),
             )
 
@@ -136,6 +147,7 @@ class OpenAIAdapter:
 
             if stream_error is not None:
                 error_body = json.dumps({"error": stream_error})
+                retry_info = stream_error_retry_info(stream_error)
                 raise AdapterCallError(
                     curl_failure_message(
                         source="openai",
@@ -144,9 +156,10 @@ class OpenAIAdapter:
                         returncode=22,
                         stdout=error_body,
                         stderr="",
+                        hint=self._hint(asked_for, retry_info.status, error_body),
                         secrets=[api_key],
                     ),
-                    retry_info=stream_error_retry_info(stream_error),
+                    retry_info=retry_info,
                     error_code=curl_error_code(error_body, [api_key]),
                 )
 
@@ -172,7 +185,7 @@ class OpenAIAdapter:
                     "choices": [{"message": {"content": text}, "finish_reason": finish_reason}],
                     "usage": usage,
                 },
-                warnings=(warning,) if warning else (),
+                warnings=(*option_warnings, *((warning,) if warning else ())),
                 tokens_sent=tokens_sent,
                 tokens_received=tokens_received,
                 tokens_cached_in=tokens_cached_in,
@@ -207,6 +220,16 @@ class OpenAIAdapter:
             else None,
             tokens_cached_in=tokens_cached_in,
             finish_reason=finish_reason,
+            warnings=option_warnings,
+        )
+
+    def _hint(self, asked_for: str, status: int | None, body: str) -> str:
+        return unknown_default_model_hint(
+            self.name,
+            asked_for=asked_for,
+            built_in=built_in_default(self),
+            status=status,
+            body=body,
         )
 
     def check(self) -> CheckResult:

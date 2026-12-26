@@ -10,6 +10,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .. import http_conventions
+from ..default_models import DEFAULT_MODELS
+
+#: The backends that can answer a prompt.
+LLM_BACKENDS = frozenset({"ollama", "llamacpp", "openai", "anthropic"})
 
 
 @dataclass
@@ -85,6 +89,36 @@ def detect_ollama(base_url: str = "http://localhost:11434") -> BackendStatus:
         )
 
 
+def detect_llamacpp(base_url: str = "") -> BackendStatus:
+    """Probe llama.cpp's server at *base_url*, else where the adapter finds it."""
+    # Imported here for the reason `detect_anthropic` gives.
+    from ..adapters.llamacpp import forget_server_url, server_url
+
+    forget_server_url()
+    url = base_url or server_url()
+    try:
+        data = _curl_json_get(f"{url.rstrip('/')}/models")
+        names = [
+            m["id"]
+            for m in data.get("data") or []
+            if isinstance(m, dict) and isinstance(m.get("id"), str)
+        ]
+        return BackendStatus(
+            name="llamacpp",
+            available=True,
+            detail=f"{http_conventions.redact_request_url(url)} ({len(names)} models)",
+            # Empty when nobody named it: a config that names it would stop
+            # the adapter from looking on both ports.
+            url=base_url,
+            models=names,
+        )
+    except Exception as e:
+        # As for ollama: the exception may hold the configured URL.
+        return BackendStatus(
+            name="llamacpp", available=False, detail=http_conventions.scrub_embedded_urls(str(e))
+        )
+
+
 def detect_openai() -> BackendStatus:
     """Check if OPENAI_API_KEY is set."""
     key = os.getenv("OPENAI_API_KEY", "")
@@ -93,7 +127,7 @@ def detect_openai() -> BackendStatus:
             name="openai",
             available=True,
             detail="API key set (OPENAI_API_KEY)",
-            models=["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano"],
+            models=[DEFAULT_MODELS["openai"], "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"],
         )
     return BackendStatus(name="openai", available=False, detail="OPENAI_API_KEY not set")
 
@@ -157,11 +191,13 @@ def detect_ffmpeg() -> BackendStatus:
 def detect_all(
     ollama_url: str = "http://localhost:11434",
     comfyui_url: str = "http://localhost:8188",
+    llamacpp_url: str = "",
 ) -> DetectionResult:
     """Run all backend probes and return aggregated results."""
     return DetectionResult(
         backends=[
             detect_ollama(ollama_url),
+            detect_llamacpp(llamacpp_url),
             detect_openai(),
             detect_anthropic(),
             detect_comfyui(comfyui_url),

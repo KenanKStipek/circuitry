@@ -10,6 +10,8 @@ from typer.testing import CliRunner
 
 from circuitry.cli import app as app_module
 from circuitry.cli.app import app
+from circuitry.cli.config import CircuitryConfig
+from circuitry.cli.shared_library import ServiceProfile, apply_service_profile
 
 runner = CliRunner()
 
@@ -271,6 +273,20 @@ def test_run_library_replay_via_last_carries_the_capability_gate(
     assert payload["ok"] is False
     assert "shell" in payload["error"]
     assert "cof trust" in payload["error"]
+
+
+@pytest.mark.parametrize("model", [None, "mine"])
+def test_only_a_service_profile_with_a_model_chooses_one(model: str | None) -> None:
+    cfg = CircuitryConfig(default_model="llama3.1:8b", default_model_is_built_in=True)
+    profile = ServiceProfile(
+        name="svc",
+        default_model=model,
+        default_adapter="groq",
+        plugins=[],
+        runtime_overrides={},
+    )
+    applied = apply_service_profile(cfg=cfg, profile=profile)
+    assert applied.default_model_is_built_in is (model is None)
 
 
 def test_run_library_service_profile_reapplied_on_last_replay(

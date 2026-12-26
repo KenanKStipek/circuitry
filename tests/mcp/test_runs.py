@@ -807,6 +807,26 @@ def test_override_model_runs_non_claude_orchestration(
     assert run.state["prime"]["ask"]["value"] == "resp"
 
 
+def test_a_run_without_a_model_leaves_it_to_the_host(
+    mgr: RunManager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody chose a model: the host gets none, not Ollama's default, which
+    `host_claude` would refuse (#1017)."""
+    monkeypatch.delenv("CIRCUITRY_MODEL", raising=False)
+    p = _write_yml(tmp_path, "no_model.yml", """
+        effects:
+          - type: prompt
+            name: ask
+            template: "hi"
+    """)
+    run = mgr.start_run(orchestration_path=p)
+    pid = _single_pending_id(run)
+    assert run.pending_prompts[pid].model == ""
+    mgr.submit_response(run_id=run.run_id, prompt_id=pid, response_text="resp")
+    assert _wait_until(lambda: run.status == RunStatus.COMPLETED)
+    assert run.state["prime"]["ask"]["value"] == "resp"
+
+
 def test_default_strict_rejects_non_claude_pin(mgr: RunManager, tmp_path: Path) -> None:
     p = _write_yml(tmp_path, "rejected.yml", """
         model: gpt-4o

@@ -18,6 +18,7 @@ import typer.testing
 from circuitry.adapters.base import GenerateResult
 from circuitry.cli.app import app
 from circuitry.cli.detect import BackendStatus, DetectionResult
+from circuitry.default_models import DEFAULT_MODELS
 from circuitry.preflight import CheckResult
 
 runner = typer.testing.CliRunner()
@@ -383,3 +384,45 @@ def test_check_extensions_reports_scripted_replies_invalid(
     assert result.exit_code == 1
     assert "scripted" in output
     assert "replies file must be a mapping of path -> list of replies" in output
+
+
+@pytest.mark.parametrize(
+    ("adapter", "sent", "shown"),
+    [
+        ("groq", "", f"{DEFAULT_MODELS['groq']} (source: default)"),
+        ("claude_code", "", "— (the adapter's own) (source: default)"),
+        ("lmstudio", "llama3.1:8b", "llama3.1:8b (source: config)"),
+    ],
+)
+def test_doctor_shows_and_tries_the_model_a_run_would_use_when_nobody_chose_one(
+    adapter: str, sent: str, shown: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _lockdown_env(monkeypatch, adapters="")
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"default_adapter": adapter}), encoding="utf-8")
+    ollama = BackendStatus(name="ollama", available=True, models=["another"])
+    monkeypatch.setattr(
+        "circuitry.cli.doctor.detect_all", lambda **_: DetectionResult(backends=[ollama])
+    )
+    asked: list[str] = []
+
+    class Fake:
+        name = adapter
+        default_model = DEFAULT_MODELS.get(adapter, "")
+
+        def generate(self, *, model: str, **_: object) -> GenerateResult:
+            asked.append(model)
+            return GenerateResult(text="hello", raw={})
+
+    monkeypatch.setattr("circuitry.cli.doctor.build_adapter", lambda **_: Fake(), raising=False)
+
+    result = runner.invoke(
+        app, ["doctor", "--config", str(config), "--generate"], env={"COLUMNS": "200"}
+    )
+
+    assert result.exit_code == 0, result.output
+    assert shown in result.output
+    # An empty name lets the adapter fill in the default it knows as its own.
+    assert asked == [sent]
+    # Ollama's list says nothing about a model that runs elsewhere.
+    assert "Model present" not in result.output

@@ -117,7 +117,9 @@ class GenerateOptions:
     the slot its API keeps them (ollama ``options``, the request body for
     OpenAI-style and Anthropic APIs). ``deterministic`` asks for a fixed seed
     where the provider takes one; the runtime has already turned it into
-    ``temperature=0`` unless ``params`` set a temperature.
+    ``temperature=0`` unless ``params`` set a temperature, and says so in
+    ``temperature_is_from_deterministic``: an adapter leaves that one out for
+    a model that refuses it, and never one the document set.
 
     ``messages`` are the effect's role-tagged turns; when present they replace
     the flattened ``prompt`` for adapters that can send real turns. ``images``
@@ -146,6 +148,7 @@ class GenerateOptions:
     messages: tuple[ChatMessage, ...] = ()
     images: tuple[ImageInput, ...] = ()
     json_schema: Mapping[str, Any] | None = None
+    temperature_is_from_deterministic: bool = False
     #: Excluded from equality/repr (like a callback would be anywhere else
     #: in this codebase): two otherwise-identical ``GenerateOptions`` built
     #: with different closures over the same attempt must still compare
