@@ -100,6 +100,7 @@ pub(crate) fn os_error(err: &io::Error, path_display: &str) -> ToolError {
         1 => PyExc::PermissionError,     // EPERM
         2 => PyExc::FileNotFoundError,   // ENOENT
         13 => PyExc::PermissionError,    // EACCES
+        17 => PyExc::FileExistsError,    // EEXIST
         21 => PyExc::IsADirectoryError,  // EISDIR
         20 => PyExc::NotADirectoryError, // ENOTDIR
         _ => PyExc::OSError,
