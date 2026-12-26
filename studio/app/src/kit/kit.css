@@ -1,0 +1,105 @@
+/*
+ * What the kit's components need beyond the classes they're given: written against the theme's
+ * variables, so a theme restyles them with the rest.
+ */
+@layer components {
+  /* Popups fade and grow in, and fade out. A drawer moves itself, so it's left out. */
+  :where([data-slot$="-content"]:not([data-slot^="drawer-"]), [data-slot$="-backdrop"]:not([data-slot^="drawer-"])) {
+    transition-property: opacity, scale;
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+  }
+  :where([data-slot$="-content"]:not([data-slot^="drawer-"]), [data-slot$="-backdrop"]:not([data-slot^="drawer-"])):is(
+    [data-starting-style],
+    [data-ending-style]
+  ) {
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :where([data-slot$="-content"], [data-slot$="-backdrop"]) {
+      transition-duration: 0s;
+    }
+  }
+
+  .kit-backdrop {
+    position: fixed;
+    inset: 0;
+    background: color-mix(in oklab, var(--c-bg-inset) 65%, transparent);
+  }
+
+  /* A pane in the middle of the window. It's a popover in the top layer, so it's placed here. */
+  .kit-dialog {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    height: fit-content;
+    max-width: calc(100vw - 48px);
+    max-height: calc(100vh - 80px);
+    /* The title sits in the border, so what scrolls is inside. */
+    overflow: visible;
+    padding: 22px 18px 16px;
+    border: 1.5px solid var(--c-border-focused);
+    border-radius: 8px;
+    background: var(--c-background);
+    color: var(--c-text);
+  }
+
+  /* A dialog with nothing to press has the focus itself, and its border shows that. */
+  .kit-dialog:focus-visible,
+  .kit-drawer:focus-visible {
+    outline: none;
+  }
+
+  /* Under the first line, where macOS has the window's buttons. */
+  .kit-drawer {
+    margin-top: 46px;
+    width: min(560px, calc(100vw - 120px));
+    height: calc(100vh - 46px);
+    padding: 24px 14px 14px;
+    background: var(--c-background);
+    color: var(--c-text);
+    border-right: 1.5px solid var(--c-raised);
+  }
+
+  .kit-toasts {
+    position: fixed;
+    inset: auto 16px 50px auto;
+    margin: 0;
+    padding: 0;
+    width: min(26rem, calc(100vw - 32px));
+    overflow: visible;
+    background: none;
+    border: 0;
+  }
+  .kit-toasts > ol,
+  .kit-toasts {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 8px;
+  }
+  .kit-toast {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 10px 10px 14px;
+    border: 1.5px solid var(--c-raised);
+    border-inline-start: 3px solid var(--c-accent-primary);
+    border-radius: 8px;
+    background: var(--c-bg-inset);
+    color: var(--c-text);
+    font-size: 14.5px;
+    translate: var(--toast-swipe-x, 0px) var(--toast-swipe-y, 0px);
+    transition: opacity 150ms;
+  }
+  .kit-toast[data-type="error"] {
+    border-inline-start-color: var(--c-error);
+  }
+  .kit-toast:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+  }
+  .kit-toast-text {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}

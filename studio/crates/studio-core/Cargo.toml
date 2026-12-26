@@ -1,0 +1,17 @@
+[package]
+name = "studio-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Circuitry Studio without its window: themes and settings"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
+tempfile = "3"
+
+# Only for a test: it doesn't compile on Windows yet (#1025).
+[target.'cfg(unix)'.dev-dependencies]
+electricity-config = { path = "../../../electricity/crates/electricity-config" }

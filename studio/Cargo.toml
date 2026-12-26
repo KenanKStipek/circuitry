@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["crates/studio-core", "app/src-tauri"]
+
+[workspace.package]
+version = "0.2.2"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[profile.release]
+strip = true
