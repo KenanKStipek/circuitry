@@ -70,7 +70,29 @@ effects:
 
 Every generated effect is an ordinary effect — the plan is a Circuitry orchestration, and it passes the same gate as one you wrote. `max_effects` caps the number of top-level effects per cycle (`8` by default; the alias `max_steps` is accepted) and is enforced, not just suggested to the model: a plan over the cap is an invalid plan, handled the same way a plan that fails to parse is — the cycle's `error` names the count and the cap, and no plan is ever truncated to fit.
 
-A `use` in the plan must name a document that is there. Planners do invent names, and a plan that uses `test_parser` when no library has it is refused before its first step runs, not when its turn comes. The error names the document. To let the planner read it and try again, put the reflector in a `loop` without a name and with `on_error: continue`: each pass then plans in the same node, where `{{#meta.iterations}}{{error}}{{/meta.iterations}}` in `propose_steps` renders why the plans before were refused.
+A `use` in the plan must name a document that is there. Planners do invent names, and a plan that uses `test_parser` when no library has it is refused before its first step runs, not when its turn comes. The error names the document. To let the planner read it and try again, put the reflector in a `loop` that has no name:
+
+```yaml
+- type: loop
+  while:
+    mode: cel
+    expr: "!state.prime.plan_fix.value"
+  min_iterations: 1
+  max_iterations: 3
+  on_error: continue
+  body:
+    - type: reflector
+      name: plan_fix
+      effects:
+        - type: prompt
+          name: propose_steps
+          template: |
+            Issue #42: parse_duration("1h30m") raises ValueError: invalid duration. "90m" works.
+            Plan the steps to find the cause and describe the fix. Output must follow the OUTPUT CONTRACT exactly.
+            {{#meta.iterations}}{{#error}}An earlier plan failed: {{error}}{{/error}}{{/meta.iterations}}
+```
+
+Each pass plans in the same node, so the planner finds there why its earlier plans failed. The loop ends with the first plan that works. Without the condition it would plan again after that one, and run the new plan too.
 
 The directive also fixes the plan's *language*: [ASD-STE100 Simplified Technical English](https://www.asd-ste100.org/) — one instruction per sentence, active voice, imperative mood, a twenty-word ceiling on procedural sentences, one meaning per word, no vague verbs, articles never dropped — applied to the plan's step descriptions and to every generated `template`. A narrowed output distribution is what makes generated plans predictable to validate and small planner models sufficient to write them. `prime_template:` replaces the directive wholesale, and with it the constraint; it is the author's choice to keep it.
 
