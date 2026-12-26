@@ -1,0 +1,25 @@
+/* The copy button, and the video in its place on the page. Without this script the video is a link and the command is selected by hand. */
+(() => {
+  const button = document.querySelector(".install button"), command = document.getElementById("install");
+  if (navigator.clipboard) {
+    button.hidden = false;
+    button.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(command.textContent); button.textContent = "Copied"; } catch { getSelection().selectAllChildren(command); button.textContent = "Selected"; }
+      setTimeout(() => { button.textContent = "Copy"; }, 1600);
+    });
+  }
+  const film = document.querySelector("a.film");
+  film.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; // a new tab or a download, as usual
+    event.preventDefault();
+    const video = document.createElement("video"), captions = document.createElement("track"), frame = document.createElement("div");
+    Object.assign(captions, { kind: "captions", src: "captions.vtt", srclang: "en", label: "English" });
+    Object.assign(video, { controls: true, playsInline: true, src: film.href, poster: "art/poster.webp" });
+    video.append(captions);
+    frame.className = "film";
+    frame.append(video);
+    film.replaceWith(frame);
+    video.focus();
+    video.play().catch(() => {}); // the controls are there if the browser wants a second click
+  });
+})();

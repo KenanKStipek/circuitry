@@ -1,0 +1,95 @@
+WEBVTT
+
+00:00:00.495 --> 00:00:02.290
+A pipeline is open loop.
+
+00:00:02.450 --> 00:00:04.700
+Every step is decided before it runs.
+
+00:00:04.750 --> 00:00:07.000
+A cybernetic system closes the loop.
+
+00:00:07.115 --> 00:00:09.800
+It acts, senses, decides, and steers.
+
+00:00:10.755 --> 00:00:13.560
+Circuitry lets you model
+cybernetic systems,
+
+00:00:13.785 --> 00:00:17.535
+where language models change
+the control flow while it runs.
+
+00:00:18.000 --> 00:00:21.688
+You write the system down in
+YAML, and the model steers it.
+
+00:00:22.300 --> 00:00:24.612
+With an if, the model picks the path.
+
+00:00:27.600 --> 00:00:30.912
+With a loop, it decides when
+the work is good enough.
+
+00:00:33.000 --> 00:00:36.065
+And with a reflector, it
+writes the next steps itself,
+
+00:00:36.115 --> 00:00:37.865
+while the system is running.
+
+00:00:43.300 --> 00:00:44.488
+You set the limits.
+
+00:00:44.685 --> 00:00:47.105
+Every new plan is checked before it runs,
+
+00:00:47.155 --> 00:00:49.530
+and every decision goes on the record.
+
+00:00:50.350 --> 00:00:51.600
+Here's a real run.
+
+00:00:53.300 --> 00:00:54.320
+The path it took.
+
+00:00:54.370 --> 00:00:55.630
+The passes it made.
+
+00:00:55.710 --> 00:00:57.835
+And the steps it wrote for itself.
+
+00:00:58.000 --> 00:00:59.860
+See what's running side by side,
+
+00:00:59.910 --> 00:01:02.910
+where every token goes,
+and when it will finish.
+
+00:01:03.000 --> 00:01:05.250
+When a step fails, it can try again.
+
+00:01:05.445 --> 00:01:08.632
+When a run stops, it can
+pick up where it left off.
+
+00:01:09.200 --> 00:01:11.890
+And easy prompts can
+go to a smaller model.
+
+00:01:13.300 --> 00:01:16.495
+More than a hundred adapters
+to tools and language models,
+
+00:01:16.545 --> 00:01:17.858
+with more on the way.
+
+00:01:18.100 --> 00:01:21.330
+Use local models, or the
+provider you already have.
+
+00:01:23.205 --> 00:01:25.730
+Circuitry. Systems that steer themselves.
+
+00:01:25.780 --> 00:01:28.030
+Free, open source, and out now.

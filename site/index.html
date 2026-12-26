@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- GitHub Pages can't send headers, so the policy is here: only files of this site, and no inline script or style -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Circuitry: systems that steer themselves</title>
+<meta name="description" content="Circuitry lets you model cybernetic systems, where language models change the control flow while the system runs. You write YAML and set the limits. Free and open source.">
+<link rel="canonical" href="https://kenankstipek.github.io/circuitry/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Circuitry: systems that steer themselves">
+<meta property="og:description" content="Language models that change the control flow while it runs, inside limits you set, with every decision on the record.">
+<meta property="og:url" content="https://kenankstipek.github.io/circuitry/">
+<meta property="og:image" content="https://kenankstipek.github.io/circuitry/social.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Circuitry, Cybernetic Orchestration Framework">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#121212">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/nunito-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="ground.js" defer></script>
+<script src="loop.js" defer></script>
+<script src="page.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<canvas id="ground" aria-hidden="true"></canvas>
+<div class="wrap">
+  <header class="top">
+    <a href="./"><img class="lockup" src="art/lockup.svg" alt="Circuitry" width="165" height="43"></a>
+    <nav aria-label="Main"><a class="v" href="#video">Video</a><a href="#guidebook">Guidebook</a><a href="https://github.com/KenanKStipek/circuitry">GitHub</a></nav>
+  </header>
+
+  <main id="main">
+    <section class="hero first">
+      <div>
+        <h1>Systems that steer themselves.</h1>
+        <p class="lead">Circuitry lets you model cybernetic systems, where language models change the control flow while the system runs. You set the limits, and every decision goes on the record.</p>
+      </div>
+      <svg class="loop" viewBox="82 150 348 212" role="img" aria-label="A loop that acts, senses, decides and steers, and calms a noisy signal">
+        <path d="M256 172 A84 84 0 1 1 199.79 193.58" fill="none" stroke="#ffa94d" stroke-width="24" stroke-linecap="round"/>
+        <path d="M222.79 174.28 L210.79 213.08 L182.59 179.28 Z" fill="#ffa94d" stroke="#ffa94d" stroke-width="8" stroke-linejoin="round"/>
+        <path class="wave" d="M212 260 C226 232 244 232 256 260 S286 268 300 260" fill="none" stroke="#63e6be" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+        <g fill="#121212" stroke="#63e6be" stroke-width="2.4"><circle cx="318.42" cy="199.79" r="5"/><circle cx="320.35" cy="309.99" r="5"/><circle cx="199.79" cy="318.42" r="5"/><circle cx="180.5" cy="219.18" r="5"/></g>
+        <g class="sans" fill="#e9ecef" font-size="21" font-weight="650"><text x="335.52" y="191.4">act</text><text x="337.97" y="331.78">sense</text><text x="184.4" y="342.52" text-anchor="end">decide</text><text x="159.83" y="216.09" text-anchor="end">steer</text></g>
+        <circle class="token" cx="172" cy="256" r="7" fill="#fff" opacity="0"/>
+      </svg>
+      <div class="start">
+        <div class="install"><code id="install">curl -fsSL https://kenankstipek.github.io/<wbr>circuitry/install.sh | sh</code><button type="button" hidden>Copy</button></div>
+        <p class="small">Free and open source. <br>Needs Python 3.10 or newer.</p>
+      </div>
+    </section>
+
+    <figure id="video">
+      <a class="film" href="circuitry-in-90-seconds.mp4"><img src="art/poster.webp" alt="" width="1600" height="900"><span class="play"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.6v12.8L14 8z" fill="currentColor"/></svg>Watch the video, 90 seconds</span></a>
+    </figure>
+
+    <section>
+      <h2>You write the system down. The model steers it.</h2>
+      <div class="how">
+        <div class="part">
+          <h3><span class="chip">if</span>The model picks the path.</h3>
+<pre class="yaml panel" tabindex="0"><span class="p">- </span><span class="k">type</span><span class="p">:</span><span class="t"> if</span>
+  <span class="k">name</span><span class="p">:</span> triage
+  <span class="k">if</span><span class="p">:</span>
+    <span class="k">mode</span><span class="p">:</span><span class="t"> model</span>
+    <span class="k">template</span><span class="p">:</span><span class="s"> "Is this a bug? {{input.issue}}"</span>
+  <span class="k">then</span><span class="p">:</span> <span class="f">…</span><span class="p"></span>
+  <span class="k">else</span><span class="p">:</span> <span class="f">…</span><span class="p"></span></pre>
+          <svg class="crop" viewBox="-36 24 900 390" aria-hidden="true"><use href="#run"/></svg>
+        </div>
+        <div class="part">
+          <h3><span class="chip">loop</span>It decides when the work is good enough.</h3>
+<pre class="yaml panel" tabindex="0"><span class="p">- </span><span class="k">type</span><span class="p">:</span><span class="t"> loop</span>
+  <span class="k">name</span><span class="p">:</span> fix
+  <span class="k">max_iterations</span><span class="p">:</span> 5
+  <span class="k">while</span><span class="p">:</span>
+    <span class="k">mode</span><span class="p">:</span><span class="t"> model</span>
+    <span class="k">template</span><span class="p">:</span> |
+<span class="s">      {{prime.review.value}}</span>
+<span class="s">      Does this review ask for a change?</span>
+  <span class="k">body</span><span class="p">:</span> <span class="f">…</span><span class="p">  # patch, then review</span></pre>
+          <svg class="crop" viewBox="-36 384 900 500" aria-hidden="true"><use href="#run"/></svg>
+        </div>
+        <div class="part">
+          <h3><span class="chip">reflector</span>It writes the next steps itself.</h3>
+<pre class="yaml panel" tabindex="0"><span class="p">- </span><span class="k">type</span><span class="p">:</span><span class="t"> reflector</span>
+  <span class="k">name</span><span class="p">:</span> follow_up
+  <span class="k">max_iterations</span><span class="p">:</span> 3
+  <span class="k">max_effects</span><span class="p">:</span> 4
+  <span class="k">effects</span><span class="p">:</span>
+    <span class="p">- </span><span class="k">type</span><span class="p">:</span> prompt
+      <span class="k">name</span><span class="p">:</span> propose_steps
+      <span class="k">template</span><span class="p">:</span> |
+<span class="s">        The fix is merged. Plan the texts that</span>
+<span class="s">        go out with it, one prompt for each.</span></pre>
+          <svg class="crop" viewBox="-36 884 900 550" aria-hidden="true"><use href="#run"/></svg>
+        </div>
+        <!-- one real run of the document, as the video draws it -->
+        <svg viewBox="-36 24 900 1410" role="img" aria-label="One run of the document: the issue is a bug, the loop patches and reviews three times, and the reflector adds a changelog entry, a reply and a release note"><g id="run"><g transform="translate(4 0)"><g><path d="M425 91 V144" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M425 91 V144" stroke="#63e6be" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M425 236 V285" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M425 236 V285" stroke="#63e6be" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M375 335 L350 360 H270 A20 20 0 0 0 250 380 V402" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M375 335 L350 360 H270 A20 20 0 0 0 250 380 V402" stroke="#63e6be" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M475 335 L500 360 H680 A20 20 0 0 1 700 380 V402" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200" opacity="0.26"></path><path d="M425 285 L350 360 H270 A20 20 0 0 0 250 380 V402" fill="none"></path><path d="M820 440 H826 A20 20 0 0 1 846 460 V1380 A20 20 0 0 1 826 1400 H708" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200" opacity="0.26"></path><rect rx="26" fill="rgba(255,169,77,.05)" stroke="#ffa94d" stroke-width="3" stroke-dasharray="11 9" x="30" y="402" width="530" height="460"></rect><path d="M250 402 V475" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M250 402 V475" stroke="#63e6be" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M250 545 V585" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M250 545 V585" stroke="#63e6be" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M250 655 V706" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M250 655 V706" stroke="#63e6be" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M452 748 H480 A20 20 0 0 0 500 728 V530 A20 20 0 0 0 480 510 H384" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M452 748 H480 A20 20 0 0 0 500 728 V530 A20 20 0 0 0 480 510 H384" stroke="#ffa94d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M250 790 V924" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M250 790 V924" stroke="#63e6be" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M396 498 L382 510 L396 522" fill="none" stroke="#ffa94d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"></path><path d="M250 1016 V1078" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M250 1016 V1078" stroke="#63e6be" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M250 1146 V1174" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M250 1146 V1174" stroke="#63e6be" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M250 1242 V1270" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M250 1242 V1270" stroke="#63e6be" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M425 1304 H520 A20 20 0 0 0 540 1284 V990 A20 20 0 0 0 520 970 H514" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M425 1304 H520 A20 20 0 0 0 540 1284 V990 A20 20 0 0 0 520 970 H514" stroke="#ffa94d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M526 958 L512 970 L526 982" fill="none" stroke="#ffa94d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"></path><path d="M0 970 H-6 A20 20 0 0 0 -26 990 V1380 A20 20 0 0 0 -6 1400 H592" stroke="#3f464d" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path><path d="M0 970 H-6 A20 20 0 0 0 -26 990 V1380 A20 20 0 0 0 -6 1400 H592" stroke="#63e6be" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100 200"></path></g><g><g transform="translate(425 60) scale(1) translate(-425 -60)"><rect x="121" y="25" width="608" height="70" rx="20" filter="url(#soft)" opacity="0.14" fill="#63e6be"></rect><rect x="125" y="29" width="600" height="62" rx="15" fill="#1b1f24" stroke-width="3" stroke="#63e6be" stroke-dasharray="none"></rect><text x="145" y="69" fill="#e9ecef" class="code" font-weight="400" font-size="22" text-anchor="start">parse_duration("1h30m") raises ValueError</text></g><g transform="translate(425 190) scale(1) translate(-425 -190)"><rect x="199" y="138" width="452" height="104" rx="52" filter="url(#soft)" opacity="0.14" fill="#63e6be"></rect><rect x="205" y="144" width="440" height="92" rx="46" fill="#1b1f24" stroke-width="3.5" stroke="#63e6be" stroke-dasharray="none"></rect><circle cx="251" cy="190" r="35" fill="#101317" stroke="#ffa94d" stroke-width="4"></circle><path fill="none" stroke="#63e6be" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" transform="translate(251 190) scale(.5) translate(-256 -260)" d="M212.00 260.00 L213.77 256.65 L215.58 253.58 L217.42 250.81 L219.29 248.33 L221.18 246.15 L223.09 244.25 L225.02 242.65 L226.96 241.33 L228.91 240.31 L230.86 239.58 L232.81 239.15 L234.75 239.00 L236.68 239.15 L238.60 239.58 L240.50 240.31 L242.37 241.33 L244.22 242.65 L246.03 244.25 L247.81 246.15 L249.55 248.33 L251.24 250.81 L252.88 253.58 L254.47 256.65 L256.00 260.00 L257.53 263.25 L259.12 266.03 L260.76 268.37 L262.45 270.28 L264.19 271.79 L265.97 272.94 L267.78 273.74 L269.63 274.22 L271.50 274.41 L273.40 274.34 L275.32 274.03 L277.25 273.50 L279.19 272.79 L281.14 271.91 L283.09 270.90 L285.04 269.78 L286.98 268.57 L288.91 267.31 L290.82 266.02 L292.71 264.72 L294.58 263.45 L296.42 262.22 L298.23 261.06 L300.00 260.00"></path><text x="299" y="199" fill="#e9ecef" class="sans" font-weight="600" font-size="27" text-anchor="start">Is this a bug?</text><text x="243.64" y="131" fill="#8f98a1" class="code" font-weight="500" font-size="19" text-anchor="start">triage</text></g><g><line x1="425" y1="285" stroke="#e9ecef" stroke-width="9" stroke-linecap="round" x2="378.330" y2="331.669"></line><circle cx="375" cy="335" r="8" fill="#63e6be"></circle><circle cx="475" cy="335" r="8" fill="#4d555d" opacity="0.26"></circle><circle cx="425" cy="285" r="11" fill="#121212" stroke="#e9ecef" stroke-width="5"></circle><text x="338" y="338" fill="#63e6be" class="sans" font-weight="600" font-size="25" text-anchor="end">yes</text><text x="512" y="338" fill="#adb5bd" class="sans" font-weight="600" font-size="25" text-anchor="start" opacity="0.26">no</text></g><g transform="translate(700 440) scale(1) translate(-700 -440)" opacity="0.26"><rect x="580" y="402" width="240" height="76" rx="15" fill="#1b1f24" stroke-width="3" stroke="#4d555d" stroke-dasharray="none"></rect><text x="600" y="449" fill="#e9ecef" class="sans" font-weight="600" font-size="27" text-anchor="start">answer</text><text x="802" y="447" fill="#8f98a1" class="sans" font-weight="500" font-size="19" text-anchor="end">reply</text></g><g transform="translate(250 440) scale(1) translate(-250 -440)" opacity="0"><rect x="126" y="398" width="248" height="84" rx="20" filter="url(#soft)" opacity="0.14" fill="#63e6be"></rect><rect x="130" y="402" width="240" height="76" rx="15" fill="#1b1f24" stroke-width="3" stroke="#63e6be" stroke-dasharray="none"></rect><text x="150" y="449" fill="#e9ecef" class="sans" font-weight="600" font-size="27" text-anchor="start">fix</text><text x="352" y="447" fill="#8f98a1" class="sans" font-weight="500" font-size="19" text-anchor="end">loop</text></g><text x="54" y="440" fill="#e9ecef" class="sans" font-weight="600" font-size="27" text-anchor="start">fix</text><text x="540" y="440" fill="#ffa94d" class="sans" font-weight="600" font-size="23" text-anchor="end">pass 3, max 5</text><g transform="translate(250 510) scale(1) translate(-250 -510)"><rect x="126" y="471" width="248" height="78" rx="20" filter="url(#soft)" opacity="0.14" fill="#63e6be"></rect><rect x="130" y="475" width="240" height="70" rx="15" fill="#1b1f24" stroke-width="3" stroke="#63e6be" stroke-dasharray="none"></rect><text x="150" y="519" fill="#e9ecef" class="sans" font-weight="600" font-size="27" text-anchor="start">patch</text><text x="352" y="517" fill="#8f98a1" class="sans" font-weight="500" font-size="19" text-anchor="end">prompt</text></g><g transform="translate(250 620) scale(1) translate(-250 -620)"><rect x="126" y="581" width="248" height="78" rx="20" filter="url(#soft)" opacity="0.14" fill="#63e6be"></rect><rect x="130" y="585" width="240" height="70" rx="15" fill="#1b1f24" stroke-width="3" stroke="#63e6be" stroke-dasharray="none"></rect><text x="150" y="629" fill="#e9ecef" class="sans" font-weight="600" font-size="27" text-anchor="start">review</text><text x="352" y="627" fill="#8f98a1" class="sans" font-weight="500" font-size="19" text-anchor="end">prompt</text></g><g transform="translate(250 748) scale(1) translate(-250 -748)"><rect x="42" y="700" width="416" height="96" rx="48" filter="url(#soft)" opacity="0.14" fill="#63e6be"></rect><rect x="48" y="706" width="404" height="84" rx="42" fill="#1b1f24" stroke-width="3.5" stroke="#63e6be" stroke-dasharray="none"></rect><circle cx="90" cy="748" r="31" fill="#101317" stroke="#ffa94d" stroke-width="4"></circle><path fill="none" stroke="#63e6be" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" transform="translate(90 748) scale(.5) translate(-256 -260)" d="M212.00 260.00 L213.77 256.65 L215.58 253.58 L217.42 250.81 L219.29 248.33 L221.18 246.15 L223.09 244.25 L225.02 242.65 L226.96 241.33 L228.91 240.31 L230.86 239.58 L232.81 239.15 L234.75 239.00 L236.68 239.15 L238.60 239.58 L240.50 240.31 L242.37 241.33 L244.22 242.65 L246.03 244.25 L247.81 246.15 L249.55 248.33 L251.24 250.81 L252.88 253.58 L254.47 256.65 L256.00 260.00 L257.53 263.25 L259.12 266.03 L260.76 268.37 L262.45 270.28 L264.19 271.79 L265.97 272.94 L267.78 273.74 L269.63 274.22 L271.50 274.41 L273.40 274.34 L275.32 274.03 L277.25 273.50 L279.19 272.79 L281.14 271.91 L283.09 270.90 L285.04 269.78 L286.98 268.57 L288.91 267.31 L290.82 266.02 L292.71 264.72 L294.58 263.45 L296.42 262.22 L298.23 261.06 L300.00 260.00"></path><text x="134" y="757" fill="#e9ecef" class="sans" font-weight="600" font-size="27" text-anchor="start">Ask for a change?</text></g><text x="486" y="676" fill="#ffa94d" class="sans" font-weight="600" font-size="23" text-anchor="end" opacity="0.5">again</text><g transform="translate(250 970) scale(1) translate(-250 -970)"><rect x="-6" y="918" width="512" height="104" rx="52" filter="url(#soft)" opacity="0.14" fill="#63e6be"></rect><rect x="0" y="924" width="500" height="92" rx="46" fill="#1b1f24" stroke-width="3.5" stroke="#63e6be" stroke-dasharray="none"></rect><circle cx="46" cy="970" r="35" fill="#101317" stroke="#ffa94d" stroke-width="4"></circle><path fill="none" stroke="#63e6be" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" transform="translate(46 970) scale(.5) translate(-256 -260)" d="M212.00 260.00 L213.77 256.65 L215.58 253.58 L217.42 250.81 L219.29 248.33 L221.18 246.15 L223.09 244.25 L225.02 242.65 L226.96 241.33 L228.91 240.31 L230.86 239.58 L232.81 239.15 L234.75 239.00 L236.68 239.15 L238.60 239.58 L240.50 240.31 L242.37 241.33 L244.22 242.65 L246.03 244.25 L247.81 246.15 L249.55 248.33 L251.24 250.81 L252.88 253.58 L254.47 256.65 L256.00 260.00 L257.53 263.25 L259.12 266.03 L260.76 268.37 L262.45 270.28 L264.19 271.79 L265.97 272.94 L267.78 273.74 L269.63 274.22 L271.50 274.41 L273.40 274.34 L275.32 274.03 L277.25 273.50 L279.19 272.79 L281.14 271.91 L283.09 270.90 L285.04 269.78 L286.98 268.57 L288.91 267.31 L290.82 266.02 L292.71 264.72 L294.58 263.45 L296.42 262.22 L298.23 261.06 L300.00 260.00"></path><text x="94" y="979" fill="#e9ecef" class="sans" font-weight="600" font-size="27" text-anchor="start">What comes next?</text><text x="38.64" y="911" fill="#8f98a1" class="code" font-weight="500" font-size="19" text-anchor="start">follow_up</text></g><g transform="translate(250 1112) scale(1) translate(-250 -1112)"><rect x="71" y="1074" width="358" height="76" rx="20" filter="url(#soft)" opacity="0.14" fill="#63e6be"></rect><rect x="75" y="1078" width="350" height="68" rx="15" fill="#1b1f24" stroke-width="3" stroke="#63e6be" stroke-dasharray="none"></rect><text x="95" y="1121" fill="#e9ecef" class="code" font-weight="400" font-size="22" text-anchor="start">changelog_entry</text><text x="407" y="1119" fill="#8f98a1" class="sans" font-weight="500" font-size="19" text-anchor="end">prompt</text></g><g transform="translate(250 1208) scale(1) translate(-250 -1208)"><rect x="71" y="1170" width="358" height="76" rx="20" filter="url(#soft)" opacity="0.14" fill="#63e6be"></rect><rect x="75" y="1174" width="350" height="68" rx="15" fill="#1b1f24" stroke-width="3" stroke="#63e6be" stroke-dasharray="none"></rect><text x="95" y="1217" fill="#e9ecef" class="code" font-weight="400" font-size="22" text-anchor="start">issue_reply</text><text x="407" y="1215" fill="#8f98a1" class="sans" font-weight="500" font-size="19" text-anchor="end">prompt</text></g><g transform="translate(250 1304) scale(1) translate(-250 -1304)"><rect x="71" y="1266" width="358" height="76" rx="20" filter="url(#soft)" opacity="0.14" fill="#63e6be"></rect><rect x="75" y="1270" width="350" height="68" rx="15" fill="#1b1f24" stroke-width="3" stroke="#63e6be" stroke-dasharray="none"></rect><text x="95" y="1313" fill="#e9ecef" class="code" font-weight="400" font-size="22" text-anchor="start">release_note</text><text x="407" y="1311" fill="#8f98a1" class="sans" font-weight="500" font-size="19" text-anchor="end">prompt</text></g><text x="566" y="1125" fill="#8ce99a" class="sans" font-weight="700" font-size="36" text-anchor="start">✓ checked</text><text x="566" y="1221" fill="#8ce99a" class="sans" font-weight="700" font-size="36" text-anchor="start">✓ checked</text><text x="566" y="1317" fill="#8ce99a" class="sans" font-weight="700" font-size="36" text-anchor="start">✓ checked</text><g transform="translate(650 1400) scale(1) translate(-650 -1400)"><rect x="590" y="1367" width="120" height="66" rx="20" filter="url(#soft)" opacity="0.14" fill="#63e6be"></rect><rect x="594" y="1371" width="112" height="58" rx="15" fill="#1b1f24" stroke-width="3" stroke="#63e6be" stroke-dasharray="none"></rect><text x="614" y="1409" fill="#e9ecef" class="sans" font-weight="600" font-size="27" text-anchor="start">done</text></g></g><g><g transform="translate(595 190) scale(1) translate(-595 -190)"><rect x="558" y="168" width="74" height="44" rx="22" fill="#63e6be"></rect><text x="595" y="199" fill="#121212" class="sans" font-weight="700" font-size="26" text-anchor="middle">yes</text></g><g transform="translate(406 748) scale(1) translate(-406 -748)"><rect x="371" y="726" width="70" height="44" rx="22" fill="#63e6be"></rect><text x="406" y="757" fill="#121212" class="sans" font-weight="700" font-size="26" text-anchor="middle">no</text></g><g transform="translate(590 620) scale(1) translate(-590 -620)"><path d="M374 620 H590" stroke="#6c757d" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round"></path><rect x="590" y="578" width="246" height="84" rx="18" fill="#22272d" stroke-width="3" stroke="#8ce99a"></rect><text x="713" y="629" fill="#8ce99a" class="sans" font-weight="600" font-size="23" text-anchor="middle">“Approve.”</text><text x="713" y="644" fill="#8ce99a" class="sans" font-weight="600" font-size="23" text-anchor="middle"></text></g><g transform="translate(412 970) scale(1) translate(-412 -970)"><rect x="339" y="948" width="146" height="44" rx="22" fill="#63e6be"></rect><text x="412" y="979" fill="#121212" class="sans" font-weight="700" font-size="26" text-anchor="middle">done: true</text></g></g></g><defs><filter id="soft" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="13"></feGaussianBlur></filter></defs></g></svg>
+      </div>
+    </section>
+
+    <section class="pask">
+      <blockquote>“Control mechanisms that lay their own plans.”</blockquote>
+      <p>Gordon Pask, <cite>An Approach to Cybernetics</cite>, 1961</p>
+    </section>
+
+    <section>
+      <h2>You set the limits. Every decision goes on the record.</h2>
+      <div class="two">
+        <div class="panel">
+          <div class="bar">your limits</div>
+          <div class="gauge"><div><b>3 of 5 passes</b><code>max_iterations: 5</code></div><ul aria-hidden="true"><li class="on"></li><li class="on"></li><li class="on"></li><li></li><li></li></ul></div>
+          <div class="gauge"><div><b>2 of 3 plans</b><code>max_iterations: 3</code></div><ul aria-hidden="true"><li class="on"></li><li class="on"></li><li></li></ul></div>
+          <div class="gauge"><div><b>3 of 4 new steps</b><code>max_effects: 4</code></div><ul aria-hidden="true"><li class="on"></li><li class="on"></li><li class="on"></li><li></li></ul></div>
+        </div>
+        <div class="panel">
+          <div class="bar">the record</div>
+          <dl class="record">
+            <div><dt>prime.<wbr>triage.<wbr>meta.<wbr>answer</dt><dd>yes</dd></div>
+            <div><dt>prime.<wbr>triage.<wbr>value.<wbr>branch</dt><dd>then</dd></div>
+            <div><dt>prime.<wbr>triage.<wbr>fix.<wbr>value.<wbr>iterations</dt><dd>3</dd></div>
+            <div><dt>prime.<wbr>triage.<wbr>fix.<wbr>value.<wbr>termination.<wbr>reason</dt><dd>condition_false</dd></div>
+            <div><dt>prime.<wbr>triage.<wbr>follow_up.<wbr>meta.<wbr>iterations[1].<wbr>done</dt><dd>true</dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>That run, as it happened</h2>
+      <figure class="shown">
+        <div class="scroll" tabindex="0" role="group" aria-label="The run in osi"><img class="term" src="art/osi.webp" width="1760" height="921" loading="lazy" alt="The run in osi: 19 of 19 effects done in 1 minute 22 seconds, with each patch, review and added step, its time, tokens and cost"></div>
+        <figcaption>The document above, run with Claude Sonnet on December 24, 2026, and shown in osi, Circuitry’s view of a run in the terminal. A step that fails can try again, and a run that stops can pick up where it left off.</figcaption>
+      </figure>
+    </section>
+
+    <section>
+      <h2>Use local models, or the provider you already have.</h2>
+      <p class="names"><b>Ollama, LM Studio, llama.cpp, vLLM,</b> <span>OpenAI, Anthropic, Gemini, Mistral, Groq, OpenRouter, Azure OpenAI, xAI, DeepSeek, Claude Code,</span> Cohere, Together, Fireworks, Hugging Face, Perplexity, Databricks, watsonx, Cloudflare and more.</p>
+      <p class="names tools">git gh pytest shell http postgres docker ripgrep slack playwright kubectl ffmpeg s3 jira notion linear comfyui agent mcp</p>
+      <p class="muted count">More than a hundred adapters to tools and language models, and any MCP server.</p>
+    </section>
+
+    <section class="book" id="guidebook">
+      <img src="art/cover.webp" width="800" height="1143" loading="lazy" alt="Cover of The Circuitry Guidebook">
+      <div>
+        <h2>The Circuitry Guidebook</h2>
+        <p>Every part of the language, one at a time, building one agent from its first prompt to a pull request it opens by itself.</p>
+        <p class="get"><a href="circuitry-guidebook.pdf">PDF</a><a href="circuitry-guidebook.epub">EPUB</a><a href="https://github.com/KenanKStipek/circuitry/blob/main/docs/guidebook/README.md">Read it on GitHub</a></p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap">
+    <p>Circuitry is free and open source, under the MIT license.</p>
+    <nav aria-label="More"><a href="https://github.com/KenanKStipek/circuitry/releases">Releases</a><a href="https://github.com/KenanKStipek/circuitry/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/KenanKStipek/circuitry/discussions">Discussions</a><a href="https://github.com/KenanKStipek/circuitry/blob/main/SECURITY.md">Security</a></nav>
+  </div>
+</footer>
+</body>
+</html>
