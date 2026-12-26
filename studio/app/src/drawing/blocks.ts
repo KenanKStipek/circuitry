@@ -96,7 +96,7 @@ type Ways = Omit<Block, "width" | "height" | "boxes" | "wires" | "labels">;
 
 export const middle = ({ from, to }: Range) => (from + to) / 2;
 const clamp = (value: number, { from, to }: Range) => Math.min(Math.max(value, from), Math.max(from, to));
-export const moved = (points: Point[], x: number, y: number) => points.map((point) => ({ x: point.x + x, y: point.y + y }));
+const moved = (points: Point[], x: number, y: number) => points.map((point) => ({ x: point.x + x, y: point.y + y }));
 const slid = (range: Range | undefined, x: number) => range && { ...range, from: range.from + x, to: range.to + x };
 
 /** The block with its corner at `x`, `y`. */
@@ -143,6 +143,7 @@ export const waysOf = ({ entry, entryY, entryTop, entrySlide, exits, single, one
 
 export const blockRight = ({ boxes }: Block) => Math.max(...boxes.map((box) => box.x + box.width));
 
+/** A block of one box, and that box, wider. */
 export function widened(block: Block, by: number): Block {
   const [box] = block.boxes;
   const [exit] = block.exits;
@@ -269,7 +270,7 @@ export class Rows {
     if (this.row.length && this.nextX(question.width + LANE) === 0) this.close();
     this.row.push({ block: question, gap: this.row.length ? GAP_X : 0 });
     const placed = this.close(no, LANE)!;
-    return { question: placed.at(-1)!, no: placed.no };
+    return { question: placed.row.at(-1)!, no: placed.no };
   }
 
   /** Puts the row in its place, with the wires to it and in it. `reserved` is kept free at its end. */
@@ -301,7 +302,7 @@ export class Rows {
     this.row = [];
     this.rowsDone++;
     this.wrapped = false;
-    return Object.assign(placed, { no });
+    return { row: placed, no };
   }
 
   /** What an `if` over the whole width leaves for the next step. */
