@@ -744,6 +744,7 @@ dependencies = [
  "indexmap",
  "num-traits",
  "regex",
+ "serde",
  "serde_json",
  "sha2",
 ]
@@ -902,6 +903,7 @@ dependencies = [
  "num-traits",
  "regex",
  "saphyr-parser",
+ "serde",
 ]
 
 [[package]]
