@@ -39,6 +39,7 @@ from .prompt_compose import (
     known_effect_names,
     render_with_composition,
 )
+from .prompt_files import document_folder, followed, leads_into
 from .resume import ResumeMode
 from .saved_state import canonical_key_order
 from .store import Store
@@ -712,8 +713,6 @@ def resolve_filesystem_use_path(
     outright failure for `path:`, a library fallback for the deprecated
     `orchestration:` field).
     """
-    from .prompt_files import leads_into
-
     # (`os.path.isfile`: a folder that the user can't enter has no files, where
     # `Path.is_file` would tell that it is there.)
     if came_in is not None and document_dir is not None:
@@ -964,8 +963,6 @@ class UseRuntime:
     def _is_its_own(self, file: Path) -> bool:
         """Whether *file* is in the folder that the enclosing library
         document came in."""
-        from .prompt_files import leads_into
-
         came_in = self._came_in()
         return came_in is not None and leads_into(file, came_in)
 
@@ -1067,7 +1064,7 @@ class UseRuntime:
         """
         from .prompt_compose import document_content_digest
 
-        document_dir = resolved_path.resolve().parent
+        document_dir = document_folder(resolved_path)
         return document_content_digest(
             resolved_path,
             child_orch,
@@ -1199,7 +1196,7 @@ class UseRuntime:
         from ..cli.orchestration_loader import load_orchestration_file
 
         resolved_path = self._resolve_orchestration()
-        identity = str(resolved_path.resolve())
+        identity = str(followed(resolved_path))
         # *file_cache* is this call's own load/digest cycle (#405) — shared
         # with the compile step further down `execute` (and with every
         # retry attempt that calls back in here), so neither reads this

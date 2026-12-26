@@ -181,6 +181,13 @@ def leads_into(path: str | os.PathLike[str], root: Path) -> bool:
         return False
 
 
+def document_folder(path: Path) -> Path:
+    """The folder that the document at *path* is in, links followed: where its
+    own paths lead from. (``Path.resolve`` stops at a link that can't be read,
+    before Python 3.13, though the system opens what is behind one on macOS.)"""
+    return followed(path).parent
+
+
 def in_its_folder(entry: Path) -> Path:
     """*entry* with the folder it is in followed, but not itself: how the user
     wrote that folder in their settings is no concern of the library's."""

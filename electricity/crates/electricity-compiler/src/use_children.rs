@@ -565,6 +565,36 @@ pub(crate) fn names_a_library_entry(
         })
 }
 
+/// `core/cycle_check.py::names_a_missing_file`: whether a library's document
+/// names a file by its path, itself or in an `inline:` child, that isn't there.
+/// The run looks for it where its user is, too, and has the same answer for it
+/// as for one of the user's. An `orchestration:` that is no file can be the name
+/// of a library entry, unless it is a whole path or has a `..` in it. *folder*
+/// is where its paths lead from, *came_in* the one it came in.
+pub(crate) fn names_a_missing_file(
+    document: &Value,
+    folder: Option<&Path>,
+    came_in: Option<&Path>,
+) -> bool {
+    let is_surely_a_path = |value: &str| {
+        let path = Path::new(value);
+        path.is_absolute() || path.components().any(|part| part == Component::ParentDir)
+    };
+    let is_missing = |effect: &Dict| {
+        if trimmed_str_field(effect, "ref").is_some() {
+            return false;
+        }
+        let value = trimmed_str_field(effect, "path").or_else(|| {
+            trimmed_str_field(effect, "orchestration").filter(|value| is_surely_a_path(value))
+        });
+        value.is_some_and(|value| {
+            !value.contains("{{") && resolve_reference(value, folder, came_in).is_none()
+        })
+    };
+    use_effect_dicts(document).into_iter().any(is_missing)
+        || inline_children(document).any(|child| names_a_missing_file(&child, folder, came_in))
+}
+
 /// Every `use` child statically
 /// reachable from *document* -- the root excluded, each visited once
 /// ([`Seen`]) -- ported from

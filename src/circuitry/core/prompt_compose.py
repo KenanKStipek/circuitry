@@ -268,11 +268,11 @@ def document_content_digest(
     (same total bytes, same file set, different split) would leave the
     digest unchanged.
     """
-    from .prompt_files import default_project_root, read_file_cached
+    from .prompt_files import default_project_root, document_folder, read_file_cached
 
     hasher = hashlib.sha256()
     hasher.update(read_file_cached(resolved_path, file_cache))
-    document_dir = resolved_path.resolve().parent
+    document_dir = document_folder(resolved_path)
     root = confinement_root or default_project_root(document_dir)
     paths = referenced_prompt_file_paths(
         orch, document_dir=document_dir, confinement_root=root

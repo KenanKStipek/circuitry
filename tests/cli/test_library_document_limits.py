@@ -18,11 +18,13 @@ from typing import Any
 import pytest
 import yaml
 from link_support import forbid_reading
+from typer.testing import CliRunner
 
 from circuitry.adapters._retry import AdapterCallError
 from circuitry.adapters.base import GenerateOptions, GenerateResult
 from circuitry.capability_gate import CapabilityConsentError, install_capability_ceiling
 from circuitry.cli.allowlist import document_capabilities
+from circuitry.cli.app import app as cli
 from circuitry.cli.config import CircuitryConfig, trust_store_path
 from circuitry.cli.document_consent import (
     approval_for,
@@ -30,6 +32,7 @@ from circuitry.cli.document_consent import (
     record_consent,
     required_capabilities,
 )
+from circuitry.cli.library_sources import cached_library_root
 from circuitry.cli.orchestration_loader import load_orchestration_file
 from circuitry.cli.runtime_shim import RunRequest, run, validate
 from circuitry.core.compiler import compile_orchestration
@@ -466,8 +469,7 @@ def test_links_that_cannot_be_followed_do_not_open_the_users_files(
     error = run_entry("prompt").state["prime"]["u"]["meta"]["error"]
     assert f"could not resolve 'file' '{link}': {why}" in error
     assert not validate(entry)["ok"]
-    # (There is no file behind a circle, for the system either.)
-    assert run_entry("child").ok if way else _refused(run_entry("child"), "fs-read")
+    assert _refused(run_entry("child"), "fs-read")
     assert _refused(run_entry("sibling"), "fs-read")
 
 
@@ -1550,3 +1552,55 @@ def test_a_profile_that_came_with_a_document_does_not_say_where_to_save(
     monkeypatch.chdir(other)
     assert _run(doc, profile_name="fast").state["prime"]["y"]["value"] == "them"
     assert "Profile 'only-there' not found." in _run(doc, profile_name="only-there").error
+
+
+@pytest.fixture
+def two_profiles(cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A library document with the prompts `a` and `b`, and two profiles called
+    `fast`: the one that came with it switches `a` off, the user's `b`."""
+    monkeypatch.chdir(tmp_path)
+    for folder, off in ((cache, "a"), (tmp_path, "b")):
+        (folder / "profiles").mkdir()
+        (folder / "profiles" / "fast.yml").write_text(f"effects: {{{off}: {{enabled: false}}}}", encoding="utf-8")
+    prompts = [{"type": "prompt", "name": name, "template": "x"} for name in "ab"]
+    return _write(cache / "doc.yml", *prompts)
+
+
+def test_a_score_and_the_tui_take_the_profile_that_a_run_takes(two_profiles: Path, tmp_path: Path) -> None:
+    result = _run(two_profiles, profile_name="fast")
+    assert result.ok, result.error
+    assert [name for name in "ab" if result.state["prime"].get(name, {}).get("value")] == ["a"]
+
+    config = tmp_path / "config.json"
+    config.write_text('{"runtime": {"complexity": {"scoring": {"enabled": true}}}}', encoding="utf-8")
+    asked = ["score", str(two_profiles), "--profile", "fast", "--json", "-c", str(config)]
+    scored = CliRunner().invoke(cli, asked)
+    assert scored.exit_code == 0, scored.output
+    assert {row["path"]: row["scoreable"] for row in json.loads(scored.output)["effects"]} == {"a": True, "b": False}
+
+    profile_edit = pytest.importorskip("circuitry.tui.profile_edit")
+    came_in = cached_library_root(two_profiles, runtime={})
+    assert came_in == two_profiles.parent
+    where: dict[str, Any] = {"came_in": came_in, "runtime": {}}
+    mine = tmp_path / "profiles"
+    assert profile_edit.discover_profiles(two_profiles, **where) == [("fast", mine / "fast.yml")]
+    draft = profile_edit.load_draft("fast", orchestration_path=two_profiles, **where)
+    assert list(draft.effects) == ["b"]
+    assert profile_edit.profile_dir_for(two_profiles, **where) == mine
+    # The user's own document finds what is beside it first.
+    own = shutil.copytree(two_profiles.parent, tmp_path / "own") / "doc.yml"
+    assert cached_library_root(own, runtime={}) is None
+    assert dict(profile_edit.discover_profiles(own)) == {"fast": own.parent / "profiles" / "fast.yml"}
+
+
+def test_a_score_reads_no_prompt_file_out_of_a_library(cache: Path, tmp_path: Path) -> None:
+    """Nor does a config file above the cache make it a part of that project."""
+    (tmp_path / "circuitry.config.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "private.md").write_text("mine", encoding="utf-8")
+    up = "../" * len(cache.relative_to(tmp_path).parts)
+    doc = _write(cache / "doc.yml", {"type": "prompt", "name": "a", "template": {"file": f"{up}private.md"}})
+    config = tmp_path / "config.json"
+    config.write_text('{"runtime": {"complexity": {"scoring": {"enabled": true}}}}', encoding="utf-8")
+    scored = CliRunner().invoke(cli, ["score", str(doc), "--json", "-c", str(config)])
+    assert scored.exit_code == 1
+    assert "resolves outside the project" in " ".join(scored.output.split())

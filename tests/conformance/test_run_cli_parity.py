@@ -2851,6 +2851,37 @@ def test_a_library_document_cannot_tell_which_folders_there_are(
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_a_library_document_asks_for_a_missing_file_as_for_one_that_is_there(
+    tmp_path: Path, electricity_binary: Path, engine: str
+) -> None:
+    """It would run only where a file is missing, and know that (#1008)."""
+    folder = "home/.cache/circuitry/library/hub/abc"
+    (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / "there.yml").write_text("effects: []", encoding="utf-8")
+    (tmp_path / folder / "empty.yml").write_text("effects: []", encoding="utf-8")
+    child = {"effects": [{"type": "use", "name": "u", "path": "missing.yml"}]}
+    (tmp_path / folder / "child.yml").write_text(json.dumps(child), encoding="utf-8")
+    interface = {"inputs": {"at": {"type": "string", "default": "x"}}}
+
+    def asks(**names: str) -> bool:
+        step = {"type": "use", "name": "k", "on_error": "continue", **names}
+        text = json.dumps({"interface": interface, "effects": [step]})
+        result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text, folder=folder)
+        asked = "needs capabilities nobody has consented to: fs-read." in result.stdout
+        assert asked == (result.returncode != 0), result.stdout
+        return asked
+
+    missing = str(tmp_path / "missing.yml")
+    for path in (str(tmp_path / "there.yml"), missing, "missing.yml", "../missing.yml", "child.yml"):
+        assert asks(path=path), path
+    assert asks(inline=json.dumps(child))
+    assert asks(orchestration=missing) and asks(orchestration="../missing.yml")
+    # Its own file, what only the run knows, and what can be a library's entry.
+    assert not asks(path="empty.yml") and not asks(path="{{input.at}}.yml")
+    assert not asks(orchestration="no_such_entry")
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_a_library_document_cannot_tell_which_files_are_links(
     tmp_path: Path, electricity_binary: Path, engine: str
 ) -> None:
@@ -3365,3 +3396,92 @@ def test_a_variable_that_is_no_valid_text_matters_only_where_it_is_the_proxy(
         assert error is None
     else:
         assert "the proxy in the environment isn't valid UTF-8 text" in error
+
+
+#: `claude` for one turn: writes where `result_file` says, as the system
+#: finds it from its working directory.
+AGENT = """\
+#!{python}
+import json, sys
+if "--version" in sys.argv:
+    sys.exit("2.1.0 (Claude Code)")
+sys.stdin.read()
+with open("../r.json", "w") as file:
+    file.write('{{"from": "the agent"}}')
+usage = {{"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}
+print(json.dumps({{"type": "system", "subtype": "init", "session_id": "s"}}))
+print(json.dumps({{"type": "result", "subtype": "success", "is_error": False, "result": "done", "session_id": "s",
+                  "num_turns": 1, "total_cost_usd": 0, "usage": usage}}))
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_agents_result_file_is_where_the_agent_finds_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, electricity_binary: Path, engine: str
+) -> None:
+    """In a `cwd` that is a link, a `..` leads out of the folder behind it
+    (#1009)."""
+    home_dir, case_dir, bin_dir = tmp_path / "home", tmp_path / "case", tmp_path / "bin"
+    (tmp_path / "real" / "deep").mkdir(parents=True)
+    for folder in (home_dir, bin_dir):
+        folder.mkdir()
+    (bin_dir / "claude").write_text(AGENT.format(python=sys.executable), encoding="utf-8")
+    (bin_dir / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    params = {"engine": "claude_code", "prompt": "go", "cwd": str(case_dir / "link")}
+    params |= {"result_file": "../r.json", "transcript": "../new/t.jsonl"}
+    step = {"type": "tool", "name": "k", "provider": "agent", "params": params}
+    _write_case(case_dir, json.dumps({"effects": [step]}))
+    (case_dir / "link").symlink_to(tmp_path / "real" / "deep")
+    result = _run(
+        engine, electricity_binary, case_dir, home_dir,
+        ["orchestration.yml", "--config", "config.json", "--out", "out.json"],
+    )  # fmt: skip
+    assert result.returncode == 0, result.stdout
+    node = json.loads((case_dir / "out.json").read_text(encoding="utf-8"))["prime"]["k"]
+    assert node["value"] == {"from": "the agent"}
+    assert (tmp_path / "real" / "new" / "t.jsonl").is_file()
+    assert sorted(file.name for file in case_dir.iterdir()) == ["config.json", "link", "orchestration.yml", "out.json"]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_save_to_follows_a_link_that_comes_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, electricity_binary: Path, engine: str
+) -> None:
+    """And none that leaves the working directory for good (#1009)."""
+    home_dir, case_dir = tmp_path / "home", tmp_path / "case"
+    home_dir.mkdir()
+    _write_case(case_dir, "effects: []")
+    (case_dir / "real").mkdir()
+    (tmp_path / "outside").mkdir()
+    for name, target in {
+        "back": "../case/real", "around": "back/../real/./", "new": "../case/made", "circle": "circle",
+        "out": "../outside", "through": "circle/../out",
+    }.items():  # fmt: skip
+        (case_dir / name).symlink_to(target)
+    answers = [{"request": {"method": "GET", "path": "/x"}, "response": {"status": 200, "body": "text"}}]
+    (tmp_path / "answers.json").write_text(json.dumps(answers * 3), encoding="utf-8")
+    with MockHttpServer(tmp_path / "answers.json") as server:
+
+        def saves(save_to: str) -> Any:
+            """Where it is saved, or why it isn't."""
+            params = {"url": f"http://127.0.0.1:{server.port}/x", "save_to": save_to}
+            step = {"type": "tool", "name": "k", "provider": "http", "on_error": "continue", "params": params}
+            (case_dir / "orchestration.yml").write_text(json.dumps({"effects": [step]}), encoding="utf-8")
+            result = _run(
+                engine, electricity_binary, case_dir, home_dir,
+                ["orchestration.yml", "--config", "config.json", "--out", "out.json"],
+            )  # fmt: skip
+            assert result.returncode == 0, result.stdout
+            node = json.loads((case_dir / "out.json").read_text(encoding="utf-8"))["prime"]["k"]
+            return Path(node["value"]["path"]) if node["value"] else node["meta"]["error"]
+
+        case = case_dir.resolve()
+        assert saves("back/1.txt") == case / "real" / "1.txt"
+        assert saves("around/sub/2.txt") == case / "real" / "sub" / "2.txt"
+        for save_to in ("out/x.txt", "circle/x.txt", "circle/../out/x.txt", "through/x.txt"):
+            assert f"'{save_to}' resolves outside the working directory" in str(saves(save_to)), save_to
+        # The folder behind a link is made like any other.
+        assert saves("new/3.txt") == case / "made" / "3.txt"
+    assert (case / "real" / "1.txt").read_text(encoding="utf-8") == "text"
+    assert list((tmp_path / "outside").iterdir()) == []

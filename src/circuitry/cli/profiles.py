@@ -28,6 +28,7 @@ from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
+from ..core.prompt_files import document_folder, path_is_inside
 from .complexity_config import RoutingSettings, band_named
 from .redaction import REDACTED
 
@@ -87,6 +88,31 @@ def _load_profile_schema() -> dict[str, Any] | None:
         return None
 
 
+def profile_folders(
+    orchestration_path: Path,
+    *,
+    cwd: Path | None = None,
+    came_in: Path | None = None,
+    runtime: dict[str, Any] | None = None,
+) -> list[Path]:
+    """Where a document's profiles are looked for, in the order they win:
+    beside the document, and then where the user is. It is the other way round
+    for a document somebody else wrote (*came_in* and *runtime* as in
+    :func:`discover_profile_path`), and where the user is counts for one only
+    while that isn't a part of the library itself."""
+    beside = _beside(orchestration_path)
+    here = (cwd or Path.cwd()).resolve()
+    if came_in is None:
+        return [beside, here / "profiles"]
+    if _is_library_folder(here, came_in, runtime):
+        return [beside]
+    return [here / "profiles", beside]
+
+
+def _beside(orchestration_path: Path) -> Path:
+    return document_folder(orchestration_path) / "profiles"
+
+
 def discover_profile_path(
     *,
     name: str,
@@ -102,21 +128,16 @@ def discover_profile_path(
     document somebody else wrote (*came_in*, the folder it came in; *runtime*
     has the library sources), so that the profile it came with can't stand in
     for one of the user's own. Such a one is only found where
-    :func:`profiles_beside` sees it: the user's current folder has none of
-    their own while it is part of a library.
+    :func:`profiles_beside` sees it.
     """
-    beside = orchestration_path.resolve().parent
-    here = (cwd or Path.cwd()).resolve()
-    folders = [beside, here]
-    if came_in is not None:
-        folders = [] if _is_library_folder(here, came_in, runtime) else [here]
-        if Path(name).name == name:
-            folders.append(beside)
+    folders = profile_folders(orchestration_path, cwd=cwd, came_in=came_in, runtime=runtime)
+    if came_in is not None and Path(name).name != name:
+        folders = [folder for folder in folders if folder != _beside(orchestration_path)]
 
     searched: list[Path] = []
     for folder in folders:
         for suffix in _PROFILE_SUFFIXES:
-            candidate = folder / "profiles" / f"{name}{suffix}"
+            candidate = folder / f"{name}{suffix}"
             searched.append(candidate)
             if candidate.exists() and candidate.is_file():
                 return candidate
@@ -130,7 +151,6 @@ def discover_profile_path(
 def _is_library_folder(folder: Path, came_in: Path, runtime: dict[str, Any] | None) -> bool:
     """Whether *folder* is inside the one that somebody else's document came
     in, or in the library cache."""
-    from ..core.prompt_files import path_is_inside
     from .library_sources import LibraryRegistry
 
     registry = LibraryRegistry.from_runtime(runtime)
@@ -139,9 +159,8 @@ def _is_library_folder(folder: Path, came_in: Path, runtime: dict[str, Any] | No
 
 def profiles_beside(orchestration_path: Path) -> list[Path]:
     """Every profile that came with a document, in the folder next to it."""
-    folder = orchestration_path.resolve().parent / "profiles"
     try:
-        found = list(folder.iterdir())
+        found = list(_beside(orchestration_path).iterdir())
     except OSError:
         return []
     return [
@@ -420,7 +439,7 @@ def load_profile(
     _validate_effect_paths(effects_raw, orch=orch, profile_name=name)
 
     ignored: tuple[str, ...] = ()
-    if came_in is not None and path.parent.parent == orchestration_path.resolve().parent:
+    if came_in is not None and path.parent == _beside(orchestration_path):
         from ..plugins.capabilities import model_capabilities
 
         # A provider can carry a model: `litellm:oobabooga/https://…`.

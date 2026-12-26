@@ -10,6 +10,7 @@
 use crate::http_client::{self, ConnectTarget, RawRequest, Scheme, SendError, TimeoutModel};
 use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_compiler::prompt_files::{followed, leads_into};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
@@ -1076,78 +1077,6 @@ fn parse_body(
 /// `plugins/http.py::DEFAULT_SAVE_TO_MAX_BYTES`.
 const DEFAULT_SAVE_TO_MAX_BYTES: u64 = 100 * 1024 * 1024;
 
-/// `core/prompt_files.py::path_is_inside`: *path* is *root* itself or
-/// lies under it. Both are expected already canonicalized by the
-/// caller -- this is a pure component comparison.
-fn path_is_inside(path: &Path, root: &Path) -> bool {
-    path == root || path.starts_with(root)
-}
-
-/// `pathlib.Path.resolve(strict=False)`'s own algorithm, enough of it for
-/// [`save_target`]'s own need: *base* is already absolute and fully
-/// resolved; walks *relative*'s own components onto it, following a
-/// symlink the moment a `Normal` component's own path exists as one
-/// (bounded, the same `ELOOP`-style cap a real filesystem enforces), and
-/// popping on `ParentDir` the same way `resolve()` collapses a lexical
-/// `..` -- even past a component that was never created, so `a/../b`
-/// still lands inside *base* and never touches a literal `a` on disk.
-/// Every component this ever sees is `Normal`/`CurDir`/`ParentDir`
-/// (never `RootDir`/`Prefix`, since *relative* is already checked
-/// non-absolute by the caller).
-fn resolve_existing_prefix(base: &Path, relative: &Path) -> Result<PathBuf, ToolError> {
-    let mut current = base.to_path_buf();
-    for component in relative.components() {
-        match component {
-            std::path::Component::Normal(name) => {
-                current.push(name);
-                current = resolve_symlink_chain(current)?;
-            }
-            std::path::Component::ParentDir => {
-                current.pop();
-            }
-            std::path::Component::CurDir => {}
-            std::path::Component::RootDir | std::path::Component::Prefix(_) => {
-                unreachable!("save_target already checked relative is not absolute")
-            }
-        }
-    }
-    Ok(current)
-}
-
-/// Follows *path* through every symlink it already is, on disk, right
-/// now -- a component that doesn't exist yet (the common case: a
-/// directory `save_to` is about to create) is returned unchanged, a
-/// `..` or sibling file name intact.
-fn resolve_symlink_chain(path: PathBuf) -> Result<PathBuf, ToolError> {
-    let mut current = path;
-    for _ in 0..40 {
-        match std::fs::symlink_metadata(&current) {
-            Err(_) => return Ok(current),
-            Ok(meta) if meta.file_type().is_symlink() => {
-                let target = std::fs::read_link(&current).map_err(|e| {
-                    runtime_error(format!(
-                        "HttpPlugin: could not read {}: {e}",
-                        current.display()
-                    ))
-                })?;
-                current = if target.is_absolute() {
-                    target
-                } else {
-                    current
-                        .parent()
-                        .expect("symlink_metadata succeeded, so current has a parent")
-                        .join(target)
-                };
-            }
-            Ok(_) => return Ok(current),
-        }
-    }
-    Err(runtime_error(format!(
-        "HttpPlugin: too many levels of symlinks resolving {}.",
-        current.display()
-    )))
-}
-
 /// `plugins/http.py::_SaveTarget` -- *path*'s own directory is not
 /// necessarily created yet; [`make_save_directories`] does that.
 struct SaveTarget {
@@ -1228,8 +1157,8 @@ fn save_target(params: &Value) -> Result<Option<SaveTarget>, ToolError> {
     let file_name = relative
         .file_name()
         .expect("the last_segment check above already rejects every case file_name would not");
-    let directory = resolve_existing_prefix(&base, relative.parent().unwrap_or(Path::new("")))?;
-    if !path_is_inside(&directory, &base) {
+    let directory = followed(&base.join(relative.parent().unwrap_or(Path::new(""))));
+    if !leads_into(&directory, &base) {
         return Err(value_error(format!(
             "HttpPlugin: params['save_to'] {} resolves outside {where_text} ({}).",
             raw_value.py_repr(),
@@ -1333,10 +1262,8 @@ fn make_save_directories(target: &SaveTarget) -> Result<PathBuf, ToolError> {
                 ))
             })?;
         }
-        current = current
-            .canonicalize()
-            .map_err(|e| runtime_error(e.to_string()))?;
-        if !path_is_inside(&current, &target.base) || !current.is_dir() {
+        current = followed(&current);
+        if !leads_into(&current, &target.base) || !current.is_dir() {
             return Err(runtime_error(format!(
                 "HttpPlugin: {} is not a directory inside {}; nothing was saved.",
                 current.display(),

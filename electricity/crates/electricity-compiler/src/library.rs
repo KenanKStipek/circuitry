@@ -10,7 +10,9 @@
 use crate::CompileError;
 use crate::digest::{prompt_file_bytes, referenced_files, relative_label};
 use crate::prompt_files::resolve_prompt_file_path;
-use crate::use_children::{iter_own_files, iter_use_children, names_a_library_entry, own_files};
+use crate::use_children::{
+    iter_own_files, iter_use_children, names_a_library_entry, names_a_missing_file, own_files,
+};
 use electricity_config::required_capabilities;
 use electricity_value::{Dict, Value};
 use sha2::{Digest, Sha256};
@@ -286,7 +288,8 @@ pub fn limits_of(
 /// The gate for one library document before a run
 /// (`cli/document_consent.py::enforce_consent`): [`limits_of`] it with all it
 /// and its statically reachable `use` children need. A `use: path:` to a file
-/// outside the folder it came in reads one of the user's, `fs-read`.
+/// outside the folder it came in reads one of the user's, `fs-read`. So does one
+/// to a file that isn't there: a document that ran only then would know that.
 /// *is_root*: it is the document that is run, so a profile can apply to it.
 fn gate(
     path: &Path,
@@ -297,16 +300,22 @@ fn gate(
 ) -> Result<Limits, String> {
     let came_in = library_root(path, runtime);
     let mut required = required_capabilities(document);
-    let mut entry = names_a_library_entry(document, Some(&folder_of(path)), Some(&came_in));
+    let folder = folder_of(path);
+    let mut entry = names_a_library_entry(document, Some(&folder), Some(&came_in));
+    let mut reads = names_a_missing_file(document, Some(&folder), Some(&came_in));
     for child in iter_use_children(document, Some(path), Some(&came_in), runtime, true) {
         required.extend(required_capabilities(&child.document));
         // (An `inline:` child's were looked for in the document it is in.)
         if let (Some(file), None) = (&child.path, &entry) {
             entry = names_a_library_entry(&child.document, file.parent(), Some(&came_in));
         }
-        if child.outside {
-            required.insert(electricity_config::FS_READ.to_string());
+        reads |= child.outside;
+        if let Some(file) = &child.path {
+            reads |= names_a_missing_file(&child.document, file.parent(), Some(&came_in));
         }
+    }
+    if reads {
+        required.insert(electricity_config::FS_READ.to_string());
     }
     if required.is_empty() {
         return Ok(Limits {

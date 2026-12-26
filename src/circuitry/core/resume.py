@@ -69,11 +69,11 @@ def _legacy_document_sha256(
     given (a standalone call, e.g. a test building a fixture hash), it
     parses *path* itself, with no cache.
     """
-    from .prompt_files import default_project_root, read_file_cached
+    from .prompt_files import default_project_root, document_folder, read_file_cached
 
     hasher = hashlib.sha256()
     hasher.update(read_file_cached(path, file_cache))
-    document_dir = path.resolve().parent
+    document_dir = document_folder(path)
     root = (
         confinement_root
         if confinement_root is not None

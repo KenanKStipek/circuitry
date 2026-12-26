@@ -429,6 +429,36 @@ def test_orphan_overrides_are_listed_and_droppable_from_the_view(
     assert mapping == {}
 
 
+def test_a_library_document_is_edited_with_the_users_own_profile(
+    run_app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one that a run takes, and where it is saved is theirs too (#1011)."""
+    cache, mine = tmp_path / "cache", tmp_path / "mine"
+    monkeypatch.setenv("CIRCUITRY_CACHE_DIR", str(cache))
+    tree = cache / "hub" / "abc123"
+    tree.mkdir(parents=True)
+    orchestration = _write(tree, FIXTURE)
+    for folder, model in ((tree, "theirs"), (mine, "mine")):
+        (folder / "profiles").mkdir(parents=True)
+        (folder / "profiles" / "fast.yml").write_text(f"model: {model}", encoding="utf-8")
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[str | None, Path | None, Path | None]:
+        screen = await _open(pilot, _screen(orchestration, cwd=mine))
+        await _set(pilot, screen.query_one("#profile-picker", Select), "fast")
+        opened = screen.draft.model
+        saved = screen.action_save()
+        await pilot.pause()
+        screen.action_save_as()
+        await pilot.pause()
+        return opened, saved, screen.action_save()
+
+    opened, saved, copy = run_app(scenario)
+    assert opened == "mine"
+    assert (saved, copy) == (mine / "profiles" / "fast.yml", mine / "profiles" / "fast-copy.yml")
+    assert [file.name for file in (tree / "profiles").iterdir()] == ["fast.yml"]
+    assert (tree / "profiles" / "fast.yml").read_text(encoding="utf-8") == "model: theirs"
+
+
 def test_saving_refuses_while_orphans_are_present(run_app: Any, tmp_path: Path) -> None:
     orchestration = _write(tmp_path, FIXTURE)
     directory = profile_dir_for(orchestration)

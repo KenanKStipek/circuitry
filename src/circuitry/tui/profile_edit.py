@@ -34,6 +34,7 @@ from ..cli.profiles import (
     condition_target_message,
     discover_profile_path,
     parse_profile_document,
+    profile_folders,
 )
 
 __all__ = [
@@ -583,13 +584,23 @@ def valid_profile_name(name: str) -> bool:
 # -- discovery ----------------------------------------------------------------
 
 
-def profile_dir_for(orchestration_path: Path) -> Path:
+def profile_dir_for(
+    orchestration_path: Path,
+    *,
+    cwd: Path | None = None,
+    came_in: Path | None = None,
+    runtime: dict[str, Any] | None = None,
+) -> Path:
     """Where a profile saved for this orchestration lands.
 
-    The orchestration-scoped directory, because that is the one that wins
-    discovery — a profile saved here is the one ``--profile`` finds.
+    The first of :func:`~circuitry.cli.profiles.profile_folders`, because that
+    is the one that wins discovery — a profile saved here is the one
+    ``--profile`` finds: beside the orchestration, but for a library's document
+    (*came_in*, *runtime*) in the user's own folder.
     """
-    return orchestration_path.resolve().parent / "profiles"
+    return profile_folders(
+        orchestration_path, cwd=cwd, came_in=came_in, runtime=runtime
+    )[0]
 
 
 def profile_path_for(orchestration_path: Path, name: str) -> Path:
@@ -605,24 +616,32 @@ def _profiles_in(directory: Path) -> Iterator[tuple[str, Path]]:
 
 
 def discover_profiles(
-    orchestration_path: Path, *, cwd: Path | None = None
+    orchestration_path: Path,
+    *,
+    cwd: Path | None = None,
+    came_in: Path | None = None,
+    runtime: dict[str, Any] | None = None,
 ) -> list[tuple[str, Path]]:
     """Profile files visible to this orchestration, discovery order.
 
-    Same order ``cof run --profile`` resolves in for a file that is run by
-    path: orchestration-scoped first, then project-level, first name wins.
-    (For a library's document the project-level one wins there.)
+    Same order ``cof run --profile`` resolves in
+    (:func:`~circuitry.cli.profiles.profile_folders`), first name wins.
     """
     found: dict[str, Path] = {}
-    base = (cwd or Path.cwd()).resolve()
-    for directory in (profile_dir_for(orchestration_path), base / "profiles"):
+    folders = profile_folders(orchestration_path, cwd=cwd, came_in=came_in, runtime=runtime)
+    for directory in folders:
         for name, path in _profiles_in(directory):
             found.setdefault(name, path)
     return sorted(found.items())
 
 
 def load_draft(
-    name: str, *, orchestration_path: Path, cwd: Path | None = None
+    name: str,
+    *,
+    orchestration_path: Path,
+    cwd: Path | None = None,
+    came_in: Path | None = None,
+    runtime: dict[str, Any] | None = None,
 ) -> ProfileDraft:
     """Open an existing profile for editing.
 
@@ -631,7 +650,11 @@ def load_draft(
     failure. Schema errors still raise — there is nothing coherent to show.
     """
     path = discover_profile_path(
-        name=name, orchestration_path=orchestration_path, cwd=cwd
+        name=name,
+        orchestration_path=orchestration_path,
+        cwd=cwd,
+        came_in=came_in,
+        runtime=runtime,
     )
     raw = parse_profile_document(path, name=name)
     draft = ProfileDraft(

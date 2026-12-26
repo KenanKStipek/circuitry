@@ -73,6 +73,7 @@ from ..tui.complexity import read as read_complexity
 from .complexity_config import ComplexityBand, ComplexitySettings, band_for
 from .config import resolve_config
 from .effective_settings import resolve_effective_settings
+from .library_sources import cached_library_root
 from .orchestration_loader import load_orchestration_file
 from .profiles import ProfileError, ProfileSettings, load_profile
 
@@ -614,11 +615,17 @@ def register_score(app: typer.Typer) -> None:
             err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
 
+        # (A document in the library cache is somebody else's, as in a run.)
+        came_in = cached_library_root(orchestration, runtime=cfg.runtime)
         profile_settings: ProfileSettings | None = None
         if profile:
             try:
                 profile_settings = load_profile(
-                    name=profile, orchestration_path=orchestration, orch=orch
+                    name=profile,
+                    orchestration_path=orchestration,
+                    orch=orch,
+                    came_in=came_in,
+                    runtime=cfg.runtime,
                 )
             except ProfileError as exc:
                 err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
@@ -629,7 +636,7 @@ def register_score(app: typer.Typer) -> None:
             cfg=cfg,
             orch=orch,
             profile=profile_settings,
-            trust_document=True,
+            trust_document=came_in is None,
             document_name=orchestration.name,
         )
         settings = effective.complexity
@@ -651,17 +658,17 @@ def register_score(app: typer.Typer) -> None:
                 err_console.print(f"[yellow]Scoring disabled.[/yellow] {escape(str(message))}")
             raise typer.Exit(code=1)
 
-        from ..core.prompt_files import default_project_root
+        from ..core.prompt_files import default_project_root, document_folder
 
-        _document_dir = orchestration.resolve().parent
+        _document_dir = document_folder(orchestration)
         try:
             rows = score_orchestration(
                 orch,
                 settings=settings,
                 profile=profile_settings,
                 document_dir=_document_dir,
-                confinement_root=default_project_root(_document_dir),
-                trusted=True,
+                confinement_root=came_in or default_project_root(_document_dir),
+                trusted=came_in is None,
             )
         except ValueError as exc:
             # A tree that will not compile cannot be previewed; report it the

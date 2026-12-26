@@ -133,10 +133,11 @@ def eject_destination(entry: dict[str, Any], source: Path | None = None) -> Path
     path in the library could be ``.github/workflows/x.yml`` here, for another
     program to run.
     """
+    from ..core.prompt_files import followed
     from .document_consent import is_bundled
 
     file = str(entry.get("file") or "")
-    if source is not None and not is_bundled(source.resolve()):
+    if source is not None and not is_bundled(followed(source)):
         name = str(entry.get("name") or "").rpartition("/")[2]
         name = re.sub(r"[^\w-]+", "_", name, flags=re.ASCII).strip("_-") or "orchestration"
         return Path(name + (Path(file).suffix or ".yml"))
