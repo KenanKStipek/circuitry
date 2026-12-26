@@ -1,0 +1,26 @@
+# Circuitry
+
+> Circuitry (`cof`, the Cybernetic Orchestration Framework) runs YAML documents that call language models and tools. The models steer: an `if` picks the path, a `loop` decides when the work is good enough, a `reflector` writes the next steps while the system runs. The author sets the limits, every plan is checked before it runs, and every decision is on the record. Free and open source (MIT), Python 3.10 or newer, local models or hosted ones.
+
+Install: `curl -fsSL https://kenankstipek.github.io/circuitry/install.sh | sh`, then `cof setup`, then `cof run learn/hello -e name=World`.
+
+Before you write a document, read the orchestration reference. Check every document with `cof check <file>`; it names what is wrong.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/KenanKStipek/circuitry/main/README.md): what it is, a first document, the shadow state
+- [Orchestration reference](https://raw.githubusercontent.com/KenanKStipek/circuitry/main/docs/orchestration-reference.md): every field of every effect
+- [Guidebook](https://raw.githubusercontent.com/KenanKStipek/circuitry/main/docs/guidebook/README.md): the language one part at a time, with the chapters linked
+- [All documentation](https://raw.githubusercontent.com/KenanKStipek/circuitry/main/docs/index.md): configuration, tools, adapters, routing, profiles, persistence, security
+- [Bundled orchestrations](https://github.com/KenanKStipek/circuitry/tree/main/src/circuitry/curation): working examples to start from
+
+## Tools
+
+- `cof mcp` serves Circuitry over MCP: list, check, run and watch orchestrations from an agent
+- [osi](https://raw.githubusercontent.com/KenanKStipek/circuitry/main/oscilloscope/README.md): watch a run in the terminal
+- [electricity](https://raw.githubusercontent.com/KenanKStipek/circuitry/main/electricity/README.md): a runner in Rust, without Python
+
+## Project
+
+- [Changelog](https://raw.githubusercontent.com/KenanKStipek/circuitry/main/CHANGELOG.md)
+- [Repository](https://github.com/KenanKStipek/circuitry)
