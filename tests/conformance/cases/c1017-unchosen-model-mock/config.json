@@ -1,0 +1,33 @@
+{
+  "default_adapter": "groq",
+  "runtime": {
+    "adapters": {
+      "groq": {
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/groq/v1",
+        "stream": false
+      },
+      "xai": {
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/xai/v1",
+        "stream": false,
+        "default_model": "grok-from-config"
+      },
+      "mistral": {
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/mistral/v1",
+        "stream": false
+      },
+      "deepseek": {
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/deepseek/v1",
+        "stream": false
+      },
+      "lmstudio": {
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/lmstudio/v1",
+        "stream": false
+      },
+      "fast": {
+        "adapter": "together",
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/fast/v1",
+        "stream": false
+      }
+    }
+  }
+}

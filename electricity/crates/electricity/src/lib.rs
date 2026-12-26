@@ -553,6 +553,7 @@ fn build_runtime_config(
     orchestration_dir: &str,
     allow_capabilities: &[String],
     limits: Option<&electricity_compiler::library::Limits>,
+    unchosen_model: Option<&str>,
 ) -> Value {
     let mut dict = effective_runtime
         .and_then(Value::as_dict)
@@ -606,6 +607,12 @@ fn build_runtime_config(
     // were approved with it and the folder it came in.
     if let Some(limits) = limits {
         limits.install(&mut dict);
+    }
+    if let Some(global_default) = unchosen_model {
+        dict.insert(
+            Value::from(electricity_config::default_models::UNCHOSEN_MODEL_KEY),
+            Value::from(global_default),
+        );
     }
     Value::Dict(dict)
 }
@@ -2156,6 +2163,7 @@ pub async fn run_orchestration_with_config(
         &orchestration_dir,
         &req.allow_capabilities,
         limits.as_ref(),
+        effective.unchosen_model.as_deref(),
     );
 
     // Step 12 (part 1): `state.setdefault("runtime", {})` -- Python's
@@ -2309,6 +2317,7 @@ pub async fn run_orchestration_with_config(
     let hides_settings = in_library_cache && !cfg.trust_orchestration_runtime;
     let is_recorded = |key: &Value| match key.as_str() {
         Some(electricity_config::APPROVED_FILES_KEY)
+        | Some(electricity_config::default_models::UNCHOSEN_MODEL_KEY)
         | Some(electricity_compiler::library::LIBRARY_ROOT_KEY) => false,
         Some("complexity" | "state") => true,
         _ => !hides_settings,
@@ -2661,6 +2670,7 @@ pub async fn run_orchestration_with_config(
             .as_deref()
             .filter(|s| !s.is_empty())
             .is_none()
+            && effective.unchosen_model.is_none()
         {
             fail!(format!(
                 "No model resolved for orchestration {}. Set 'model' in the orchestration or \

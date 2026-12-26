@@ -21,6 +21,7 @@
 
 use crate::complexity::{RoutingSettings, resolve_complexity_settings};
 use crate::config::{CircuitryConfig, ConfigError};
+use crate::default_models;
 use crate::merge::{CEILING_LIST_KEYS, merge_runtime};
 use crate::profile::ProfileSettings;
 use crate::util::get;
@@ -64,6 +65,10 @@ pub struct EffectiveSettings {
     /// own `locked` flag, narrowed the same way `sources["model"]`
     /// itself is (no `cli` tier here).
     pub model_locked: bool,
+    /// The global default model when nobody chose one. `model` is then what
+    /// the run's own adapter uses instead, empty when it sends none, and a
+    /// call to another adapter resolves its own ([`crate::default_models`]).
+    pub unchosen_model: Option<String>,
 }
 
 /// `ORCHESTRATION_RUNTIME_KEYS`.
@@ -545,7 +550,7 @@ pub fn effective_settings_with_profile(
     let mut warnings: Vec<String> = Vec::new();
 
     // model: profile > orchestration > config > default.
-    let model = if let Some(value) = profile.and_then(|p| p.model.as_ref()) {
+    let mut model = if let Some(value) = profile.and_then(|p| p.model.as_ref()) {
         sources.insert("model".to_string(), "profile".to_string());
         Some(value.clone())
     } else {
@@ -702,6 +707,27 @@ pub fn effective_settings_with_profile(
         }
     }
 
+    // model, when nobody chose one: the default of the adapter the run calls.
+    let unchosen_model = model.clone().filter(|global_default| {
+        config.default_model_is_built_in
+            && sources["model"] == "config"
+            && !global_default.is_empty()
+    });
+    if let Some(global_default) = &unchosen_model {
+        let adapter_name = adapter.as_deref().unwrap_or("");
+        let choice = default_models::unchosen_model(adapter_name, runtime.as_ref(), global_default);
+        let from_document = choice.source == "config"
+            && default_models::unchosen_model(adapter_name, Some(&orch_runtime_value), "")
+                == choice;
+        let source = if from_document {
+            "orchestration"
+        } else {
+            choice.source
+        };
+        sources.insert("model".to_string(), source.to_string());
+        model = Some(choice.model);
+    }
+
     // persistence: a profile's own `persistence:` block replaces
     // (never merges with) whatever the orchestration/config supplied
     // -- backends take disjoint config keys, so a partial overlay
@@ -758,6 +784,7 @@ pub fn effective_settings_with_profile(
         sources,
         warnings,
         model_locked,
+        unchosen_model,
     })
 }
 

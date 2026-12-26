@@ -1,0 +1,182 @@
+[
+  {
+    "method": "POST",
+    "path": "/anthropic/v1/messages",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "content-length",
+        "98"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ],
+      [
+        "x-api-key",
+        "circuitry-test-fake-anthropic-key"
+      ]
+    ],
+    "body": "{\"model\": \"claude-sonnet-5\", \"max_tokens\": 4096, \"messages\": [{\"role\": \"user\", \"content\": \"one\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/anthropic/v1/messages",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "content-length",
+        "118"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ],
+      [
+        "x-api-key",
+        "circuitry-test-fake-anthropic-key"
+      ]
+    ],
+    "body": "{\"model\": \"claude-opus-4-6\", \"max_tokens\": 4096, \"messages\": [{\"role\": \"user\", \"content\": \"two\"}], \"temperature\": 0.0}"
+  },
+  {
+    "method": "POST",
+    "path": "/anthropic/v1/messages",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "content-length",
+        "120"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ],
+      [
+        "x-api-key",
+        "circuitry-test-fake-anthropic-key"
+      ]
+    ],
+    "body": "{\"model\": \"claude-sonnet-5\", \"max_tokens\": 4096, \"messages\": [{\"role\": \"user\", \"content\": \"three\"}], \"temperature\": 0.0}"
+  },
+  {
+    "method": "POST",
+    "path": "/openai/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-openai-key"
+      ],
+      [
+        "content-length",
+        "85"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"gpt-6-luna\", \"messages\": [{\"role\": \"user\", \"content\": \"four\"}], \"seed\": 0}"
+  },
+  {
+    "method": "POST",
+    "path": "/openai/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-openai-key"
+      ],
+      [
+        "content-length",
+        "133"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"gpt-6-luna\", \"messages\": [{\"role\": \"user\", \"content\": \"five\"}], \"temperature\": 0.0, \"reasoning_effort\": \"none\", \"seed\": 0}"
+  },
+  {
+    "method": "POST",
+    "path": "/openrouter/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-openrouter-key"
+      ],
+      [
+        "content-length",
+        "86"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"~openai/gpt-luna-latest\", \"messages\": [{\"role\": \"user\", \"content\": \"six\"}]}"
+  }
+]

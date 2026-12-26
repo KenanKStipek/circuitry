@@ -113,6 +113,7 @@ fn options_from_json(spec: &Value) -> GenerateOptions {
         stop,
         params,
         deterministic,
+        temperature_is_from_deterministic: false,
         messages,
         images,
         json_schema: None,
@@ -664,6 +665,46 @@ fn replicate_outcome_interpretation_matches_circuitry() {
         );
         let expected = expected_from_result(get(case, "result"));
         assert_matches_expected(actual, &expected, &format!("replicate outcome {case:?}"));
+    }
+}
+
+#[test]
+fn a_temperature_deterministic_adds_is_left_out_for_the_same_models_as_in_circuitry() {
+    for case in list(&corpus(), "temperature_cases") {
+        let options = GenerateOptions {
+            temperature: Some(0.0),
+            params: get(case, "params").clone(),
+            deterministic: true,
+            temperature_is_from_deterministic: bool_val(get(case, "from_deterministic")),
+            ..GenerateOptions::default()
+        };
+        let model = get(case, "model").as_str().unwrap();
+        let (sent, warnings) =
+            electricity_adapters::temperature::without_refused_temperature("a", model, &options);
+        assert_eq!(
+            sent.temperature.is_none(),
+            matches!(get(case, "temperature"), Value::None),
+            "{case:?}"
+        );
+        let expected: Vec<&str> = list(case, "warnings")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(warnings, expected, "{case:?}");
+    }
+}
+
+#[test]
+fn the_hint_for_an_unknown_default_model_matches_circuitry() {
+    for case in list(&corpus(), "unknown_default_model_hint_cases") {
+        let nobody_asked = get(case, "asked_for").as_str() == Some("")
+            && get(case, "built_in").as_str() != Some("");
+        let hint = electricity_config::default_models::unknown_default_model_hint(
+            nobody_asked.then_some("it's"),
+            i64_opt(get(case, "status")).map(|status| status as u16),
+            get(case, "body").as_str().unwrap(),
+        );
+        assert_eq!(hint, get(case, "hint").as_str().unwrap(), "{case:?}");
     }
 }
 

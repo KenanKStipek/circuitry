@@ -1,0 +1,9 @@
+name: child
+effects:
+  - type: prompt
+    name: other_adapter
+    provider: xai
+    template: "child one"
+  - type: prompt
+    name: run_adapter
+    template: "child two"

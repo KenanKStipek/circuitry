@@ -177,9 +177,10 @@ def test_write_env_file_hides_key_prompts(monkeypatch: object) -> None:
 def test_detect_urls_from_existing_config_defaults_when_absent() -> None:
     assert not cli_setup.GLOBAL_CONFIG_PATH.exists()
 
-    ollama_url, comfyui_url = cli_setup._detect_urls_from_existing_config()
+    ollama_url, comfyui_url, llamacpp_url = cli_setup._detect_urls_from_existing_config()
 
     assert ollama_url == "http://localhost:11434"
+    assert llamacpp_url == ""
     assert comfyui_url == "http://localhost:8188"
 
 
@@ -197,7 +198,7 @@ def test_detect_urls_from_existing_config_reads_custom_urls() -> None:
         encoding="utf-8",
     )
 
-    ollama_url, comfyui_url = cli_setup._detect_urls_from_existing_config()
+    ollama_url, comfyui_url, llamacpp_url = cli_setup._detect_urls_from_existing_config()
 
     assert ollama_url == "http://ollama.local:1234"
     assert comfyui_url == "http://comfy.local:8188"
@@ -207,9 +208,10 @@ def test_detect_urls_from_existing_config_falls_back_on_malformed_json() -> None
     cli_setup.GLOBAL_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     cli_setup.GLOBAL_CONFIG_PATH.write_text("not json", encoding="utf-8")
 
-    ollama_url, comfyui_url = cli_setup._detect_urls_from_existing_config()
+    ollama_url, comfyui_url, llamacpp_url = cli_setup._detect_urls_from_existing_config()
 
     assert ollama_url == "http://localhost:11434"
+    assert llamacpp_url == ""
     assert comfyui_url == "http://localhost:8188"
 
 

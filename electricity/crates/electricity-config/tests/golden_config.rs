@@ -159,6 +159,11 @@ fn run_resolve_config_case(case: &Dict, root: &Path) {
                 "case {name}: default_model"
             );
             assert_eq!(
+                Some(cfg.default_model_is_built_in),
+                get(expected_config, "default_model_is_built_in").and_then(Value::as_bool),
+                "case {name}: default_model_is_built_in"
+            );
+            assert_eq!(
                 cfg.default_adapter,
                 get(expected_config, "default_adapter")
                     .and_then(Value::as_str)
@@ -236,6 +241,7 @@ fn config_from_corpus(value: &Value) -> CircuitryConfig {
             .unwrap_or("dev")
             .to_string(),
         runtime: get(dict, "runtime").cloned(),
+        default_model_is_built_in: false,
         trust_orchestration_runtime: get(dict, "trust_orchestration_runtime")
             .and_then(Value::as_bool)
             .unwrap_or(false),
@@ -249,7 +255,10 @@ fn run_effective_settings_case(case: &Dict) {
         .expect("effective_settings case needs input");
     let expect = get(case, "expect").and_then(Value::as_dict).unwrap();
 
-    let config = config_from_corpus(get(input, "config").unwrap());
+    let config = CircuitryConfig {
+        default_model_is_built_in: get(input, "nobody_chose_a_model").is_some(),
+        ..config_from_corpus(get(input, "config").unwrap())
+    };
     let orch = get(input, "orch").unwrap().clone();
     let document_name = get(input, "document_name").and_then(Value::as_str);
 
@@ -272,6 +281,11 @@ fn run_effective_settings_case(case: &Dict) {
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 "case {name}: model"
+            );
+            assert_eq!(
+                settings.unchosen_model.as_deref(),
+                get(expect, "unchosen_model").and_then(Value::as_str),
+                "case {name}: unchosen_model"
             );
             assert_eq!(
                 settings.adapter,

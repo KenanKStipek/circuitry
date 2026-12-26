@@ -1,0 +1,306 @@
+[
+  {
+    "method": "POST",
+    "path": "/groq/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-groq-key"
+      ],
+      [
+        "content-length",
+        "82"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"openai/gpt-oss-120b\", \"messages\": [{\"role\": \"user\", \"content\": \"one\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/xai/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-xai-key"
+      ],
+      [
+        "content-length",
+        "79"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"grok-from-config\", \"messages\": [{\"role\": \"user\", \"content\": \"two\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/mistral/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-mistral-key"
+      ],
+      [
+        "content-length",
+        "85"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"mistral-large-latest\", \"messages\": [{\"role\": \"user\", \"content\": \"three\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/groq/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-groq-key"
+      ],
+      [
+        "content-length",
+        "84"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"openai/gpt-oss-120b\", \"messages\": [{\"role\": \"user\", \"content\": \"three\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/deepseek/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-deepseek-key"
+      ],
+      [
+        "content-length",
+        "79"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"deepseek-flash\", \"messages\": [{\"role\": \"user\", \"content\": \"three\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/fast/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-together-key"
+      ],
+      [
+        "content-length",
+        "85"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"zai-org/GLM-5.3-Flash\", \"messages\": [{\"role\": \"user\", \"content\": \"four\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/lmstudio/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "content-length",
+        "75"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"llama3.1:8b\", \"messages\": [{\"role\": \"user\", \"content\": \"five\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/groq/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-groq-key"
+      ],
+      [
+        "content-length",
+        "67"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"mine\", \"messages\": [{\"role\": \"user\", \"content\": \"six\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/xai/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-xai-key"
+      ],
+      [
+        "content-length",
+        "85"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"grok-from-config\", \"messages\": [{\"role\": \"user\", \"content\": \"child one\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/groq/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-groq-key"
+      ],
+      [
+        "content-length",
+        "88"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"openai/gpt-oss-120b\", \"messages\": [{\"role\": \"user\", \"content\": \"child two\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/groq/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-groq-key"
+      ],
+      [
+        "content-length",
+        "178"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"openai/gpt-oss-120b\", \"messages\": [{\"role\": \"user\", \"content\": \"Evaluate the following condition and respond with ONLY 'yes' or 'no':\\n\\nseven?\\n\\nAnswer (yes/no):\"}]}"
+  }
+]

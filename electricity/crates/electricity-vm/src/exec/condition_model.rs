@@ -562,7 +562,11 @@ async fn dispatch(
         biased;
         () = token.cancelled() => Err(VmError::Cancelled),
         result = run_ctx.default_adapter.generate(
-            run_ctx.model,
+            electricity_config::default_models::model_argument(
+                run_ctx.default_adapter.name(),
+                run_ctx.model,
+                run_ctx.runtime_config,
+            ),
             prompt,
             &options,
             &call,

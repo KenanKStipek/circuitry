@@ -1,0 +1,5 @@
+name: c1017-pi-no-model
+effects:
+  - type: prompt
+    name: greeting
+    template: "say hello"

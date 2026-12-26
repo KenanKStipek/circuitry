@@ -1,0 +1,72 @@
+- request:
+    method: POST
+    path: /groq/v1/chat/completions
+  response:
+    status: 404
+    headers:
+      Content-Type: application/json
+    body: '{"error": {"message": "The model does not exist", "code": "model_not_found"}}'
+- request:
+    method: POST
+    path: /groq/v1/chat/completions
+  response:
+    status: 400
+    headers:
+      Content-Type: application/json
+    body: '{"error": {"message": "The model has been decommissioned", "code": "model_decommissioned"}}'
+- request:
+    method: POST
+    path: /groq/v1/chat/completions
+  response:
+    status: 400
+    headers:
+      Content-Type: application/json
+    body: '{"error": {"message": "too long", "code": "context_length_exceeded"}}'
+- request:
+    method: POST
+    path: /groq/v1/chat/completions
+  response:
+    status: 401
+    headers:
+      Content-Type: application/json
+    body: '{"error": {"message": "no such key", "code": "model_not_found"}}'
+- request:
+    method: POST
+    path: /groq/v1/chat/completions
+  response:
+    status: 404
+    headers:
+      Content-Type: application/json
+    body: '{"error": {"message": "The model does not exist", "code": "model_not_found"}}'
+- request:
+    method: POST
+    path: /xai/v1/chat/completions
+  response:
+    status: 404
+    headers:
+      Content-Type: application/json
+    body: '{"error": {"message": "The model does not exist", "code": "model_not_found"}}'
+- request:
+    method: POST
+    path: /groq/v1/chat/completions
+  response:
+    status: 404
+    headers:
+      Content-Type: application/json
+    body: '{"error": {"message": "The model does not exist", "code": "model_not_found"}}'
+- request:
+    method: POST
+    path: /anthropic/v1/messages
+  response:
+    status: 404
+    headers:
+      Content-Type: application/json
+    body: '{"type": "error", "error": {"type": "not_found_error", "message": "model: claude"}}'
+- request:
+    method: POST
+    path: /groq/v1/chat/completions
+  response:
+    status: 404
+    headers:
+      Content-Type: application/json
+    body: '{"error": {"message": "The model does not exist", "code": "model_not_found"}}'

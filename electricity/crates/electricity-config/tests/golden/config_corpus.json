@@ -13,6 +13,7 @@
       "ok": true,
       "config": {
         "default_model": "llama3.1:8b",
+        "default_model_is_built_in": true,
         "default_adapter": "ollama",
         "plugins": [],
         "enabled_adapters": null,
@@ -48,6 +49,7 @@
       "ok": true,
       "config": {
         "default_model": "gpt-4",
+        "default_model_is_built_in": false,
         "default_adapter": "ollama",
         "plugins": [],
         "enabled_adapters": null,
@@ -89,6 +91,7 @@
       "ok": true,
       "config": {
         "default_model": "llama3.3",
+        "default_model_is_built_in": false,
         "default_adapter": "ollama",
         "plugins": [],
         "enabled_adapters": null,
@@ -129,6 +132,7 @@
       "ok": true,
       "config": {
         "default_model": "llama3.1:8b",
+        "default_model_is_built_in": true,
         "default_adapter": "openai",
         "plugins": [],
         "enabled_adapters": null,
@@ -169,6 +173,7 @@
       "ok": true,
       "config": {
         "default_model": "llama3.1:8b",
+        "default_model_is_built_in": true,
         "default_adapter": "ollama",
         "plugins": [],
         "enabled_adapters": null,
@@ -207,6 +212,7 @@
       "ok": true,
       "config": {
         "default_model": "llama3.1:8b",
+        "default_model_is_built_in": true,
         "default_adapter": "ollama",
         "plugins": [],
         "enabled_adapters": null,
@@ -412,6 +418,7 @@
     "expect": {
       "ok": true,
       "model": null,
+      "unchosen_model": null,
       "adapter": null,
       "plugins": [],
       "runtime": {
@@ -535,6 +542,7 @@
     "expect": {
       "ok": true,
       "model": null,
+      "unchosen_model": null,
       "adapter": null,
       "plugins": [],
       "runtime": {
@@ -668,6 +676,7 @@
     "expect": {
       "ok": true,
       "model": null,
+      "unchosen_model": null,
       "adapter": null,
       "plugins": [],
       "runtime": {
@@ -767,6 +776,2144 @@
     }
   },
   {
+    "name": "unchosen_model_no_adapter",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "llama3.1:8b",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "config"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_ollama",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "ollama",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "llama3.1:8b",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "ollama",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "config"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters.ollama.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_groq",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "groq",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "openai/gpt-oss-120b",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "groq",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters.groq.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model__GROQ_",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": " GROQ ",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "openai/gpt-oss-120b",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": " GROQ ",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters. GROQ .timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_xai",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "xai",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "from-config",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "xai",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "config"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters.xai.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_fast",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "fast",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "openai/gpt-oss-120b",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "fast",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters.fast.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_cli",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "cli",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "cli",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters.cli.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_empty",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "empty",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "openai/gpt-oss-120b",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "empty",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters.empty.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_claude_code",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "claude_code",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "claude_code",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters.claude_code.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_vllm",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "vllm",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "llama3.1:8b",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "vllm",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "config"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters.vllm.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_bogus",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "bogus",
+        "runtime": {
+          "adapters": {
+            "xai": {
+              "default_model": "from-config"
+            },
+            "fast": {
+              "adapter": " Groq "
+            },
+            "cli": {
+              "adapter": "pi"
+            },
+            "empty": {
+              "adapter": "groq",
+              "default_model": ""
+            }
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "llama3.1:8b",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "bogus",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "xai": {
+            "default_model": "from-config"
+          },
+          "fast": {
+            "adapter": " Groq "
+          },
+          "cli": {
+            "adapter": "pi"
+          },
+          "empty": {
+            "adapter": "groq",
+            "default_model": ""
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "config"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "config"
+        ],
+        [
+          "adapters.bogus.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_the_document_names_the_model",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "groq"
+      },
+      "orch": {
+        "model": "mine"
+      },
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "mine",
+      "unchosen_model": null,
+      "adapter": "groq",
+      "plugins": [],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "orchestration"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "adapters.groq.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_the_document_names_the_adapter",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "groq"
+      },
+      "orch": {
+        "adapter": "mistral"
+      },
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "mistral-large-latest",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "mistral",
+      "plugins": [],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "orchestration"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "adapters.mistral.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "unchosen_model_the_document_sets_the_adapters_default",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "groq"
+      },
+      "orch": {
+        "runtime": {
+          "adapters": {
+            "groq": {
+              "default_model": "from-document"
+            }
+          }
+        }
+      },
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "from-document",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "groq",
+      "plugins": [],
+      "runtime": {
+        "adapters": {
+          "groq": {
+            "default_model": "from-document"
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "orchestration"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "adapters.groq.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": [
+        "Applied host settings from the orchestration: runtime.adapters.groq.default_model"
+      ]
+    }
+  },
+  {
+    "name": "unchosen_model_routed",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "groq"
+      },
+      "orch": {
+        "runtime": {
+          "complexity": {
+            "scoring": {
+              "enabled": true
+            },
+            "routing": {
+              "enabled": true,
+              "bands": [
+                {
+                  "name": "all",
+                  "model": "routed"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "document_name": null,
+      "nobody_chose_a_model": true
+    },
+    "expect": {
+      "ok": true,
+      "model": "openai/gpt-oss-120b",
+      "unchosen_model": "llama3.1:8b",
+      "adapter": "groq",
+      "plugins": [],
+      "runtime": {
+        "complexity": {
+          "scoring": {
+            "enabled": true
+          },
+          "routing": {
+            "enabled": true,
+            "bands": [
+              {
+                "name": "all",
+                "model": "routed"
+              }
+            ]
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "router"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "adapters.groq.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "orchestration"
+        ],
+        [
+          "complexity.scoring",
+          "orchestration"
+        ],
+        [
+          "complexity.routing",
+          "orchestration"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "orchestration"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "a_chosen_llama_is_sent_to_groq",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "llama3.1:8b",
+        "default_adapter": "groq"
+      },
+      "orch": {},
+      "document_name": null
+    },
+    "expect": {
+      "ok": true,
+      "model": "llama3.1:8b",
+      "unchosen_model": null,
+      "adapter": "groq",
+      "plugins": [],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "config"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "adapters.groq.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
     "name": "sources_in_insertion_order_with_no_persistence_entry",
     "kind": "effective_settings",
     "input": {
@@ -780,6 +2927,7 @@
     "expect": {
       "ok": true,
       "model": "llama3.1:8b",
+      "unchosen_model": null,
       "adapter": "ollama",
       "plugins": [],
       "runtime": {},
@@ -887,6 +3035,7 @@
     "expect": {
       "ok": true,
       "model": "gpt-4",
+      "unchosen_model": null,
       "adapter": null,
       "plugins": [],
       "runtime": {},
@@ -990,6 +3139,7 @@
     "expect": {
       "ok": true,
       "model": null,
+      "unchosen_model": null,
       "adapter": null,
       "plugins": [],
       "runtime": {
@@ -1097,6 +3247,7 @@
     "expect": {
       "ok": true,
       "model": null,
+      "unchosen_model": null,
       "adapter": null,
       "plugins": [],
       "runtime": {
@@ -1208,6 +3359,7 @@
     "expect": {
       "ok": true,
       "model": null,
+      "unchosen_model": null,
       "adapter": null,
       "plugins": [],
       "runtime": {
@@ -1373,6 +3525,7 @@
     "expect": {
       "ok": true,
       "model": "router-model",
+      "unchosen_model": null,
       "adapter": null,
       "plugins": [],
       "runtime": {
@@ -1496,6 +3649,7 @@
     "expect": {
       "ok": true,
       "model": null,
+      "unchosen_model": null,
       "adapter": "ollama",
       "plugins": [],
       "runtime": {
@@ -1671,6 +3825,7 @@
     "expect": {
       "ok": true,
       "model": "m",
+      "unchosen_model": null,
       "adapter": "openai",
       "plugins": [
         "listed.by_config",
@@ -1804,6 +3959,7 @@
     "expect": {
       "ok": true,
       "model": null,
+      "unchosen_model": null,
       "adapter": null,
       "plugins": [],
       "runtime": {
@@ -1989,6 +4145,7 @@
     "expect": {
       "ok": true,
       "model": "m",
+      "unchosen_model": null,
       "adapter": "openai",
       "plugins": [
         "listed.by_config",

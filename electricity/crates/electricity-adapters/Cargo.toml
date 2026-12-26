@@ -10,6 +10,7 @@ description = "Model adapters for electricity: the scripted adapter, host_claude
 [dependencies]
 electricity-value = { path = "../electricity-value" }
 electricity-vm = { path = "../electricity-vm" }
+electricity-config = { path = "../electricity-config" }
 electricity-yaml = { path = "../electricity-yaml" }
 electricity-json = { path = "../electricity-json" }
 # `skipped_stream_lines_warning`'s own excerpt redaction (#880) --

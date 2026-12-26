@@ -170,9 +170,13 @@ def test_configured_valid_tiers_win() -> None:
 
 def test_anthropic_lists_current_models_without_a_network_call() -> None:
     models = AnthropicAdapter().list_models()
-    assert "claude-sonnet-5" in models
-    assert "claude-opus-5" in models
-    assert "claude-haiku-4-5" in models
+    assert models == [
+        "claude-fable-5-2",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "claude-haiku-5-5",
+        "claude-sonnet-5",
+    ]
 
 
 def test_anthropics_default_model_is_one_it_offers() -> None:

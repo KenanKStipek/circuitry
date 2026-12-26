@@ -5,7 +5,8 @@
 //! placement, `max_completion_tokens`, and a looser `usage` coercion).
 
 use crate::config::{
-    cfg_str_or, cfg_value_or, resolve_required_api_key_env, rstrip_base_url, stream_flag,
+    DefaultModel, cfg_value_or, default_model, resolve_required_api_key_env, rstrip_base_url,
+    stream_flag,
 };
 use crate::curl_text::{
     classify_curl_outcome_with_error_code, curl_error_code, curl_failure_message,
@@ -14,7 +15,9 @@ use crate::openai_compat::{
     chat_messages, parse_chat_response, parse_sse_stream, sampling_fields, stream_error_retry_info,
     stream_on_line_progress, usage_tokens,
 };
+use crate::temperature::without_refused_temperature;
 use crate::transport::{TransportFailure, run_curl, run_curl_streaming};
+use crate::with_warnings;
 use async_trait::async_trait;
 use electricity_json::WriteMode;
 use electricity_value::{Dict, Value};
@@ -379,7 +382,7 @@ pub struct OpenAiAdapter {
     /// (after the API-key check, never at build time: a
     /// non-string value must fail `generate()`, not preflight).
     pub base_url: Value,
-    pub default_model: String,
+    pub default_model: DefaultModel,
     pub streams: bool,
     pub api_key_env: String,
 }
@@ -397,11 +400,9 @@ impl Adapter for OpenAiAdapter {
         options: &GenerateOptions,
         call: &CallContext<'_>,
     ) -> Result<GenerateResult, AdapterError> {
-        let model = if model.is_empty() {
-            self.default_model.as_str()
-        } else {
-            model
-        };
+        let asked_for = model;
+        let model = self.default_model.or(asked_for);
+        let (options, option_warnings) = without_refused_temperature(&self.name, model, options);
         let api_key = std::env::var(&self.api_key_env).unwrap_or_default();
         if api_key.is_empty() {
             return Err(AdapterError {
@@ -416,7 +417,7 @@ impl Adapter for OpenAiAdapter {
         }
 
         let url = format!("{}/chat/completions", rstrip_base_url(&self.base_url)?);
-        let payload = build_request(model, prompt, options, self.streams);
+        let payload = build_request(model, prompt, &options, self.streams);
         let body =
             // `json.dumps(payload)` raises Python's own `TypeError` for a
             // value it can't serialize, uncaught -- never `RuntimeError`.
@@ -429,7 +430,7 @@ impl Adapter for OpenAiAdapter {
             })?;
 
         let headers = request_headers(&api_key);
-        if self.streams {
+        let (outcome, result) = if self.streams {
             let on_progress = call.on_progress;
             let mut on_line = |line: &str| stream_on_line_progress(line, on_progress);
             let outcome = run_curl_streaming(
@@ -441,13 +442,18 @@ impl Adapter for OpenAiAdapter {
             )
             .await
             .map_err(transport_failure_error)?;
-            interpret_streaming_outcome(&self.name, &outcome, model, &url, &api_key)
+            let result = interpret_streaming_outcome(&self.name, &outcome, model, &url, &api_key);
+            (outcome, result)
         } else {
             let outcome = run_curl(&url, &headers, Some(&body), call.timeout_seconds)
                 .await
                 .map_err(transport_failure_error)?;
-            interpret_outcome(&outcome, model, &url, &api_key)
-        }
+            let result = interpret_outcome(&outcome, model, &url, &api_key);
+            (outcome, result)
+        };
+        self.default_model
+            .explain(result, &self.name, asked_for, &outcome.stdout)
+            .map(|result| with_warnings(result, option_warnings))
     }
 
     fn streams(&self) -> bool {
@@ -483,7 +489,7 @@ pub fn build_openai(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Adapter
     Ok(Box::new(OpenAiAdapter {
         name: name.to_string(),
         base_url: cfg_value_or(cfg, "base_url", "https://api.openai.com/v1"),
-        default_model: cfg_str_or(cfg, "default_model", "gpt-4o-mini"),
+        default_model: default_model(cfg, "openai"),
         streams: stream_flag(cfg, name)?,
         api_key_env: resolve_required_api_key_env(cfg, "OPENAI_API_KEY", name)?,
     }))
@@ -675,7 +681,7 @@ mod tests {
         let adapter = OpenAiAdapter {
             name: "openai".to_string(),
             base_url: Value::Str(format!("http://{addr}")),
-            default_model: "gpt-4o-mini".to_string(),
+            default_model: DefaultModel::default(),
             streams: true,
             api_key_env: "OPENAI_API_KEY".to_string(),
         };
@@ -822,7 +828,7 @@ mod tests {
         let adapter = OpenAiAdapter {
             name: "openai".to_string(),
             base_url: Value::Str(format!("http://{addr}")),
-            default_model: "gpt-4o-mini".to_string(),
+            default_model: DefaultModel::default(),
             streams: true,
             api_key_env: "OPENAI_API_KEY".to_string(),
         };
@@ -859,7 +865,7 @@ mod tests {
         let adapter = OpenAiAdapter {
             name: "openai".to_string(),
             base_url: Value::Str(format!("http://{addr}")),
-            default_model: "gpt-4o-mini".to_string(),
+            default_model: DefaultModel::default(),
             streams: true,
             api_key_env: "OPENAI_API_KEY".to_string(),
         };

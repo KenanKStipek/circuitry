@@ -2107,5 +2107,826 @@
         }
       }
     }
+  ],
+  "temperature_cases": [
+    {
+      "model": "claude-sonnet-5",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'claude-sonnet-5' takes none, so its replies can differ"
+      ]
+    },
+    {
+      "model": "claude-sonnet-5",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-5-6",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'claude-opus-5-6' takes none, so its replies can differ"
+      ]
+    },
+    {
+      "model": "claude-opus-5-6",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-7",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'claude-opus-4-7' takes none, so its replies can differ"
+      ]
+    },
+    {
+      "model": "claude-opus-4-7",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-6",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-6",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-6-20260101",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-6-20260101",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-20250514",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-20250514",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-haiku-4-5-20251001",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-haiku-4-5-20251001",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-3-5-sonnet-20241022",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-3-5-sonnet-20241022",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-mythos-preview",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'claude-mythos-preview' takes none, so its replies can differ"
+      ]
+    },
+    {
+      "model": "claude-mythos-preview",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-10",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'claude-opus-10' takes none, so its replies can differ"
+      ]
+    },
+    {
+      "model": "claude-opus-10",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "anthropic/claude-opus-4.8:beta",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'anthropic/claude-opus-4.8:beta' takes none, so its replies can differ"
+      ]
+    },
+    {
+      "model": "anthropic/claude-opus-4.8:beta",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "anthropic/claude-3.5-sonnet",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "anthropic/claude-3.5-sonnet",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "~anthropic/claude-sonnet-latest",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model '~anthropic/claude-sonnet-latest' takes none, so its replies can differ"
+      ]
+    },
+    {
+      "model": "~anthropic/claude-sonnet-latest",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-6-luna",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'gpt-6-luna' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "gpt-6-luna",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": " GPT-6-Luna ",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model ' GPT-6-Luna ' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": " GPT-6-Luna ",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "ft:gpt-6-luna:acme::A1",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'ft:gpt-6-luna:acme::A1' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "ft:gpt-6-luna:acme::A1",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "ft:gpt-4o-mini-2024-07-18:acme::A1",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "ft:gpt-4o-mini-2024-07-18:acme::A1",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "openai/gpt-6-luna",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'openai/gpt-6-luna' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "openai/gpt-6-luna",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "~openai/gpt-luna-latest",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model '~openai/gpt-luna-latest' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "~openai/gpt-luna-latest",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-5",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'gpt-5' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "gpt-5",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-5-mini",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'gpt-5-mini' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "gpt-5-mini",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-5.1",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-5.1",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-5.2-2025-12-11",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-5.2-2025-12-11",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-5.4-mini",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-5.4-mini",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-5.5",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'gpt-5.5' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "gpt-5.5",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-7",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'gpt-7' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "gpt-7",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-4.1",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-4.1",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-4o-latest",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-4o-latest",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-3.5-turbo",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-3.5-turbo",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-35-turbo",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-35-turbo",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "openai/gpt-oss-120b",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "openai/gpt-oss-120b",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "EleutherAI/gpt-neox-20b",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "EleutherAI/gpt-neox-20b",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "llama3.1:8b",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "llama3.1:8b",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "it's gpt-6",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "it's gpt-6",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "",
+      "params": {},
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "",
+      "params": {},
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-6",
+      "params": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024
+        }
+      },
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'claude-opus-4-6' takes none while it thinks, so its replies can differ"
+      ]
+    },
+    {
+      "model": "claude-opus-4-6",
+      "params": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024
+        }
+      },
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-6",
+      "params": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-6",
+      "params": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-6",
+      "params": {
+        "thinking": null,
+        "top_p": 0.9
+      },
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'claude-opus-4-6' takes none beside top_p, so its replies can differ"
+      ]
+    },
+    {
+      "model": "claude-opus-4-6",
+      "params": {
+        "thinking": null,
+        "top_p": 0.9
+      },
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-6",
+      "params": {
+        "thinking": null,
+        "top_p": null
+      },
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "claude-opus-4-6",
+      "params": {
+        "thinking": null,
+        "top_p": null
+      },
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-6-luna",
+      "params": {
+        "reasoning_effort": "none"
+      },
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-6-luna",
+      "params": {
+        "reasoning_effort": "none"
+      },
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-6-luna",
+      "params": {
+        "reasoning_effort": "low"
+      },
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'gpt-6-luna' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "gpt-6-luna",
+      "params": {
+        "reasoning_effort": "low"
+      },
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-5.4",
+      "params": {
+        "reasoning_effort": "high"
+      },
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'gpt-5.4' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "gpt-5.4",
+      "params": {
+        "reasoning_effort": "high"
+      },
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-5.4",
+      "params": {
+        "reasoning_effort": null
+      },
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "gpt-5.4",
+      "params": {
+        "reasoning_effort": null
+      },
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "openai/gpt-6-luna",
+      "params": {
+        "reasoning": {
+          "effort": "none"
+        }
+      },
+      "from_deterministic": true,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "openai/gpt-6-luna",
+      "params": {
+        "reasoning": {
+          "effort": "none"
+        }
+      },
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "openai/gpt-5.4",
+      "params": {
+        "reasoning": {
+          "effort": "high"
+        }
+      },
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'openai/gpt-5.4' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "openai/gpt-5.4",
+      "params": {
+        "reasoning": {
+          "effort": "high"
+        }
+      },
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    },
+    {
+      "model": "openai/gpt-6-luna",
+      "params": {
+        "reasoning": "none"
+      },
+      "from_deterministic": true,
+      "temperature": null,
+      "warnings": [
+        "adapter 'a' left out the temperature 0 that deterministic adds: model 'openai/gpt-6-luna' takes none while it reasons, so its replies can differ"
+      ]
+    },
+    {
+      "model": "openai/gpt-6-luna",
+      "params": {
+        "reasoning": "none"
+      },
+      "from_deterministic": false,
+      "temperature": 0.0,
+      "warnings": []
+    }
+  ],
+  "unknown_default_model_hint_cases": [
+    {
+      "asked_for": "",
+      "built_in": "m",
+      "status": 404,
+      "body": "",
+      "hint": "(nobody chose a model, so this is the built-in default of \"it's\": set one with `model:`, `--model` or `runtime.adapters.it's.default_model`)"
+    },
+    {
+      "asked_for": "mine",
+      "built_in": "m",
+      "status": 404,
+      "body": "",
+      "hint": ""
+    },
+    {
+      "asked_for": "",
+      "built_in": "",
+      "status": 404,
+      "body": "",
+      "hint": ""
+    },
+    {
+      "asked_for": "",
+      "built_in": "m",
+      "status": null,
+      "body": "model_not_found",
+      "hint": ""
+    },
+    {
+      "asked_for": "",
+      "built_in": "m",
+      "status": 401,
+      "body": "model_not_found",
+      "hint": ""
+    },
+    {
+      "asked_for": "",
+      "built_in": "m",
+      "status": 400,
+      "body": "{\"error\": {\"code\": \"model_decommissioned\"}}",
+      "hint": "(nobody chose a model, so this is the built-in default of \"it's\": set one with `model:`, `--model` or `runtime.adapters.it's.default_model`)"
+    },
+    {
+      "asked_for": "",
+      "built_in": "m",
+      "status": 400,
+      "body": "{\"error\": {\"message\": \"Model Not Exist\"}}",
+      "hint": "(nobody chose a model, so this is the built-in default of \"it's\": set one with `model:`, `--model` or `runtime.adapters.it's.default_model`)"
+    },
+    {
+      "asked_for": "",
+      "built_in": "m",
+      "status": 400,
+      "body": "{\"error\": {\"message\": \"x is not a valid model ID\", \"code\": 400}}",
+      "hint": "(nobody chose a model, so this is the built-in default of \"it's\": set one with `model:`, `--model` or `runtime.adapters.it's.default_model`)"
+    },
+    {
+      "asked_for": "",
+      "built_in": "m",
+      "status": 400,
+      "body": "{\"error\": {\"message\": \"temperature is not supported with this model\"}}",
+      "hint": ""
+    }
   ]
 }
