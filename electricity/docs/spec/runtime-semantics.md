@@ -1479,7 +1479,11 @@ plan at all (even though it was parsed/recorded); a plan over `max_effects`
 top-level effects is an `invalid_plan` failure, **never silently truncated**;
 (4) execute the (non-stopping, within-cap) plan via a fresh
 `UseDefinition(inline=plan_yaml, validate=True, on_error="fail")` at
-`prime.<reflector>.<generated_key>.iter_<i>`.
+`prime.<reflector>.<generated_key>.iter_<i>`. Before any of its effects runs,
+every `use` in it that names a document is looked up as its own dispatch would
+(§5.3), in `inline:` children too, and the plan fails with every lookup's error,
+joined with `; `. Left out: a name that still holds `{{`, and a `use` whose
+failure its own or an enclosing `on_error` absorbs.
 
 **Decomposition/routing/scoring are not forced off** for the reflector's own
 planning prompt — it runs with nothing special at all, the ordinary

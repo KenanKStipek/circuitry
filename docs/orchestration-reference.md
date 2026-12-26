@@ -871,6 +871,19 @@ The built-in prime constrains the plan's step descriptions and every generated e
       template: "Execute: {{prime.goal.propose_steps.value}}"
 ```
 
+**A plan is checked before it runs.** One that isn't a valid orchestration, or
+that has a `use` of a document that can't be found (`ref:`, `path:` or
+`orchestration:`), fails the reflector before any of the plan's steps runs. The
+reason is in the reflector's `meta.error` and `meta.iterations`. The document is
+looked up where the step itself would look, wherever in the plan the `use` is,
+also in an `inline:` child or a branch that wouldn't be taken. Nothing is
+downloaded for it: a library source that was never fetched is named with the
+`cof library refresh` command it needs. Two kinds of `use` are left to the run:
+one whose name still has a Mustache tag in it, and one whose failure an
+`on_error` absorbs, its own (`skip` or `continue`) or that of a `dynamic` or
+`loop` around it. So a plan can't write a document in one step and use it by its
+path in a later one, unless that `use` has such an `on_error`.
+
 A reflector is the effect most worth switching off for a single run: a profile
 with `effects.goal.enabled: false` turns agentic planning off while leaving the
 rest of the orchestration intact — see [Disabling Effects](#disabling-effects).

@@ -173,23 +173,26 @@ def inline_children(orch: dict[str, Any]) -> Iterator[tuple[dict[str, Any], str,
     """``(use effect, its text, the document in it)`` for every ``inline:``
     child of *orch* whose unrendered text parses as one, without the code
     fences that the run drops too."""
+    for effect in _use_effects(orch):
+        text = effect.get("inline")
+        if isinstance(text, str) and (child := _parse_inline(text)) is not None:
+            yield effect, text, child
+
+
+def _parse_inline(text: str) -> dict[str, Any] | None:
+    """The document in an ``inline:`` child's unrendered *text*, if it parses
+    as one."""
     from .use import _clean_yaml_fences
 
-    effects = orch.get("effects") or orch.get("steps") or []
-    for effect in [*_walk_effects(effects), *_walk_effects(orch.get("finally"))]:
-        text = effect.get("inline")
-        if (effect.get("type") or "").strip().lower() != "use" or not isinstance(text, str):
-            continue
-        try:
-            child = yaml.safe_load(_clean_yaml_fences(text))
-        except (yaml.YAMLError, ValueError):
-            # A calendar-invalid timestamp (`2024-02-30`) raises a bare
-            # `ValueError`, never a `yaml.YAMLError` (`core/yaml_load.py`'s
-            # own module doc) — just as unwalkable as a real parse error
-            # for this scanner's own purposes, so it's skipped the same way.
-            continue
-        if isinstance(child, dict):
-            yield effect, text, child
+    try:
+        child = yaml.safe_load(_clean_yaml_fences(text))
+    except (yaml.YAMLError, ValueError):
+        # A calendar-invalid timestamp (`2024-02-30`) raises a bare
+        # `ValueError`, never a `yaml.YAMLError` (`core/yaml_load.py`'s
+        # own module doc) — just as unwalkable as a real parse error
+        # for this scanner's own purposes, so it's skipped the same way.
+        return None
+    return child if isinstance(child, dict) else None
 
 
 def load_orch(path: Path, *, file_cache: dict[Path, bytes] | None = None) -> dict[str, Any]:
@@ -470,14 +473,11 @@ _ABSORBING_ON_ERROR = {
 }
 
 
-def _use_path_effects(
+def _use_effects_by_tolerance(
     orch: dict[str, Any], *, tolerant: bool = False
 ) -> list[tuple[dict[str, Any], bool]]:
-    """Every `use` effect anywhere in *orch* naming a `path:`/legacy
-    `orchestration:` child -- never a `ref:` or `inline:` one, each its own
-    document (a library entry, or generated at run time) rather than a
-    child of this one -- paired with whether a failure reaching it is
-    absorbed rather than failing the root's own check (#832).
+    """Every `use` effect anywhere in *orch*, paired with whether a failure
+    reaching it is absorbed rather than failing the root's own check (#832).
 
     *tolerant*, true when *orch* itself was reached through a `use` effect
     (possibly in an enclosing document) whose own `on_error` already
@@ -499,34 +499,53 @@ def _use_path_effects(
         for effect in effects:
             if not isinstance(effect, dict):
                 continue
-            effect_type = (effect.get("type") or "").strip().lower()
+            effect_type = _text_in(effect, "type").lower()
+            on_error = str(effect.get("on_error") or "fail").strip().lower()
+            absorbs = on_error in _ABSORBING_ON_ERROR.get(effect_type, frozenset())
             if effect_type == "use":
-                ref = effect.get("ref")
-                inline = effect.get("inline")
-                if isinstance(ref, str) and ref.strip():
-                    continue
-                if isinstance(inline, str) and inline.strip():
-                    continue
-                path_field = effect.get("path")
-                legacy = effect.get("orchestration")
-                if (isinstance(path_field, str) and path_field.strip()) or (
-                    isinstance(legacy, str) and legacy.strip()
-                ):
-                    on_error = str(effect.get("on_error") or "fail").strip().lower()
-                    out.append((effect, tolerant or on_error in _ABSORBING_ON_ERROR["use"]))
+                out.append((effect, tolerant or absorbs))
                 continue
-            absorbing = _ABSORBING_ON_ERROR.get(effect_type)
-            if absorbing is not None:
-                on_error = str(effect.get("on_error") or "fail").strip().lower()
-                child_tolerant = tolerant or on_error in absorbing
-            else:
-                child_tolerant = tolerant
             for children in _child_lists(effect):
-                walk(children, child_tolerant)
+                walk(children, tolerant or absorbs)
 
     walk(orch.get("effects") or orch.get("steps") or [], tolerant)
     walk(orch.get("finally"), tolerant)
     return out
+
+
+def _use_path_effects(
+    orch: dict[str, Any], *, tolerant: bool = False
+) -> list[tuple[dict[str, Any], bool]]:
+    """Those of :func:`_use_effects_by_tolerance` that name a `path:`/legacy
+    `orchestration:` child -- never a `ref:` or `inline:` one, each its own
+    document (a library entry, or generated at run time) rather than a
+    child of this one."""
+    return [
+        (effect, effect_tolerant)
+        for effect, effect_tolerant in _use_effects_by_tolerance(orch, tolerant=tolerant)
+        if not _text_in(effect, "ref")
+        and not _text_in(effect, "inline")
+        and (_text_in(effect, "path") or _text_in(effect, "orchestration"))
+    ]
+
+
+def uses_that_must_resolve(orch: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Every `use` effect of *orch*, or of an `inline:` child in it, that
+    fails the run when the document it names isn't there: not one whose
+    failure an `on_error` on the way down to it absorbs, which `cof check`
+    only warns about, nor one whose name still has a Mustache tag in it."""
+    for effect, tolerant in _use_effects_by_tolerance(orch):
+        if tolerant:
+            continue
+        inline = _text_in(effect, "inline")
+        named = (_text_in(effect, field) for field in ("ref", "path", "orchestration"))
+        name = next(filter(None, named), "")
+        if inline:
+            child = _parse_inline(inline)
+            if child is not None:
+                yield from uses_that_must_resolve(child)
+        elif name and "{{" not in name:
+            yield effect
 
 
 def check_use_path_children(

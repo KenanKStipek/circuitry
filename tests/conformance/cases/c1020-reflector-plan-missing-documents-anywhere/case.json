@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1020",
+  "description": "Every missing document of a reflector's plan is in the one refusal, wherever its `use` is: in a branch that wouldn't be taken, a loop's body, a `finally:` or an `inline:` child. One whose name still has a Mustache tag in it isn't judged, nor one whose failure an `on_error` absorbs.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "failure",
+  "error_compare": "exact"
+}

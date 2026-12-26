@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1020",
+  "description": "A `use` of a missing document with `on_error: skip` in a reflector's plan: the plan says itself that it goes on without it, so it runs.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success"
+}
