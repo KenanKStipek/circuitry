@@ -1,9 +1,9 @@
-import type { Core, Inspection, Platform, Settings, Theme } from "./core";
-import { standInFolder } from "./stand-in-folder";
-import recordedThemes from "./recorded-themes.json";
 import { Text } from "@codemirror/state";
 import { changeBetween, placeOf } from "../write/places";
 import type { Position } from "./bindings";
+import type { Core, Inspection, Platform, Settings, Theme } from "./core";
+import recordedThemes from "./recorded-themes.json";
+import { standInFolder } from "./stand-in-folder";
 
 /** What a first start has (`Settings::default` in `studio-core`). */
 export const firstSettings: Settings = {

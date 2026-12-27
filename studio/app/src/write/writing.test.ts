@@ -83,6 +83,19 @@ describe("what is known of the text", () => {
     expect(writing.inspection()).toBe(before);
   });
 
+  it("keeps its steps while a line is only half written, and says so after the longer pause", async () => {
+    const { writing, view, text, wait } = await open();
+    const before = writing.inspection();
+    const half = recorded("half a line").text;
+    view.dispatch({ changes: { from: 0, to: text().length, insert: half } });
+    await wait(INSPECT_AFTER_MS);
+    expect(writing.inspection()).toBe(before);
+    expect(writing.counts().errors).toBe(0);
+    await wait(CHECK_AFTER_MS);
+    expect(writing.inspection()?.outline.read_to).not.toBeNull();
+    expect(writing.counts().errors).toBe(1);
+  });
+
   it("is told when the core can't say it", async () => {
     const { failed } = await open({ inspect: () => Promise.reject(new Error("no answer")) });
     expect(failed).toHaveBeenCalledWith(new Error("no answer"));

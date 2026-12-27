@@ -148,6 +148,8 @@ export function createWriting({ core, failed }: WritingStart) {
       const found = await (isCheck ? core.checkDocument(file.path, text) : core.inspect(text));
       // Something was typed meanwhile, and that is read next. The check knows more than the quick look.
       if (!files.includes(file) || !file.state.doc.eq(doc) || (!isCheck && file.checked?.doc.eq(doc))) return;
+      // Half a line can keep all the lines below it from being read. The steps stay until the check.
+      if (!isCheck && file.inspection && found.outline.read_to) return;
       if (isCheck) file.checked = { inspection: found, doc };
       file.inspection = isCheck ? found : { ...found, outline: withUsedSteps(found.outline, file.checked?.inspection.outline) };
       if (file === document) publishDocument();

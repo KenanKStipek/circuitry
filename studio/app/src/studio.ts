@@ -30,6 +30,8 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const [lastTab, setLastTab] = createSignal<Tab>("runs");
   const [settings, setSettings] = createSignal(saved);
   const [folder, setFolder] = createSignal<OpenedFolder | null>(null);
+  /** The folders opened lately, the last one first. */
+  const [recent, setRecent] = createSignal<string[]>([]);
   const [previewed, setPreviewed] = createSignal<string | null>(null);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [helpOpen, setHelpOpen] = createSignal(false);
@@ -67,8 +69,9 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const showFolder = async (opening: Promise<OpenedFolder | null>, byHand: boolean) => {
     try {
       const opened = await opening;
+      if (opened) setFolder(opened);
+      core.recentFolders().then(setRecent, failed);
       if (!opened) return;
-      setFolder(opened);
       if (byHand) showTab("write");
       await writing.openFolder(opened);
     } catch (error) {
@@ -143,7 +146,8 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     openLastFolder: () => showFolder(core.openLastFolder(), false),
     openFolder: () => leave(allFiles(), () => void showFolder(core.chooseFolder(), true)),
     openRecentFolder: (path: string) => leave(allFiles(), () => void showFolder(core.openRecentFolder(path), true)),
-    recentFolders: () => core.recentFolders(),
+    /** The other folders that were opened lately. */
+    recentFolders: () => recent().filter((path) => path !== folder()?.path),
     documentExamples: () => core.documentExamples(),
     /** Shows a theme without choosing it. */
     preview: (theme: Theme) => setPreviewed(theme.name),

@@ -324,6 +324,14 @@
     text-align: center;
   }
 
+  .recent {
+    display: grid;
+    gap: 6px;
+    justify-items: center;
+    margin-top: 6px;
+    font: 450 14.5px/1.4 var(--mono);
+  }
+
   /* The command palette and the help sheet. */
   .palette {
     top: 90px;

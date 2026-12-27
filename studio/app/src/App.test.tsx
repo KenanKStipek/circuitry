@@ -85,6 +85,24 @@ describe("the screens", () => {
     expect(studio.folder()?.folder.files.map(({ path }) => path)).toContain("issue.yml");
   });
 
+  it("offer the other folders that were opened lately, there and in the palette", async () => {
+    const opened = await standInCore(new URLSearchParams()).chooseFolder();
+    const openRecentFolder = vi.fn(async (path: string) => ({ ...opened!, path }));
+    const recentFolders = async () => ["~/one", "~/two"];
+    const { press } = await open({ core: { openRecentFolder, recentFolders } });
+    fireEvent.click(within(screen.getByRole("region", { name: "Opened Lately" })).getByText("~/one"));
+    await settle();
+    expect(openRecentFolder).toHaveBeenCalledWith("~/one");
+    expect(heading()).toBe("issue.yml");
+    await press("0");
+    expect(within(screen.getByRole("region", { name: "Opened Lately" })).queryByText("~/one")).toBeNull();
+    await press("k", { ctrlKey: true });
+    fireEvent.input(screen.getByRole("combobox"), { target: { value: "two" } });
+    await settle();
+    await press("Enter");
+    expect(openRecentFolder).toHaveBeenLastCalledWith("~/two");
+  });
+
   it("tell the person when something fails", async () => {
     await open({ core: { chooseFolder: () => Promise.reject(new Error("Can't save studio.json")) } });
     fireEvent.click(screen.getByRole("button", { name: "Open a Folder to Begin…" }));

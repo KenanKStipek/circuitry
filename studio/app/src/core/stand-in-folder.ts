@@ -57,7 +57,8 @@ export function standInFolder(documents: () => Promise<{ name: string; text: str
   return {
     chooseFolder: open,
     openLastFolder: async () => null,
-    recentFolders: async () => [PATH],
+    // Shown is a folder once it was opened, and at a first start there is none.
+    recentFolders: async () => (shown ? [PATH] : []),
     openRecentFolder: open,
     async look(openFiles) {
       const now = await files();

@@ -1,3 +1,4 @@
+import { For, Show } from "solid-js";
 import { Pane } from "../frame/Pane";
 import { Button } from "../kit/button";
 import { SCREEN_NAMES, useStudio, type Tab } from "../studio";
@@ -21,6 +22,18 @@ export function EmptyScreen(props: { tab: Tab }) {
         <Button class="btn btn-primary" onClick={() => studio.openFolder()}>
           {studio.folder() ? "Open Another Folder…" : "Open a Folder to Begin…"}
         </Button>
+        <Show when={studio.recentFolders().length > 0}>
+          <section class="recent" aria-label="Opened Lately">
+            <h3 class="sub">Opened Lately</h3>
+            <For each={studio.recentFolders()}>
+              {(path) => (
+                <Button class="leads" onClick={() => studio.openRecentFolder(path)}>
+                  {path}
+                </Button>
+              )}
+            </For>
+          </section>
+        </Show>
       </div>
     </Pane>
   );
