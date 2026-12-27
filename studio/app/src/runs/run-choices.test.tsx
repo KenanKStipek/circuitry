@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { settle } from "@ui-sdk/core/testing";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
-import type { BeforeRun, Core, Theme } from "../core/core";
+import type { BeforeRun, Core, ElectricityReport, Theme } from "../core/core";
 import recordedThemes from "../core/recorded-themes.json";
 import { firstSettings, standInCore } from "../core/stand-in-core";
 import { createStudio, StudioContext } from "../studio";
@@ -36,7 +36,7 @@ async function open(address = "", core: Partial<Core> = {}) {
     leave(runs);
     await settle();
   };
-  const press = async (name: string) => {
+  const press = async (name: string | RegExp) => {
     fireEvent.click(screen.getByRole("button", { name }));
     await settle();
   };
@@ -267,7 +267,7 @@ it("shows each dialog once, not again and again, also when a button comes to the
   let shown = 0;
   const setAttribute = Object.getOwnPropertyDescriptor(Element.prototype, "setAttribute")!.value as Element["setAttribute"];
   const spy = vi.spyOn(Element.prototype, "setAttribute").mockImplementation(function (this: Element, name, value) {
-    if (name === "popover" && this.matches(".kit-dialog") && ++shown > 5) throw new Error("the dialog is shown without end");
+    if (name === "popover" && this.matches(".kit-dialog") && ++shown > 10) throw new Error("the dialog is shown without end");
     setAttribute.call(this, name, value);
   });
   try {
@@ -291,9 +291,112 @@ it("shows each dialog once, not again and again, also when a button comes to the
     await press("Stop It");
     await screen.findByText("Can't stop the run");
     expect(shown).toBe(4);
+    await press("Cancel");
+    // The question about electricity waits for the run, which brings its own button.
+    await press("▶ Run");
+    studio.electricity.ask();
+    await settle();
+    expect(shown).toBe(5);
+    await press("Allow and Run");
+    await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
+    await settle();
+    expect(screen.getByRole("dialog", { name: "Replace the Older electricity?" })).toBeTruthy();
+    expect(shown).toBe(6);
+    studio.electricity.notNow();
+    // So it does when the other dialog goes together with a change of the screen.
+    studio.show("runs");
+    await settle();
+    studio.setHelpOpen(true);
+    studio.electricity.ask();
+    await settle();
+    expect(shown).toBe(7);
+    studio.setHelpOpen(false);
+    studio.show("write");
+    await settle();
+    expect(screen.getByRole("dialog", { name: "Replace the Older electricity?" })).toBeTruthy();
+    expect(shown).toBe(8);
   } finally {
     spy.mockRestore();
   }
+});
+
+describe("electricity's own question", () => {
+  const older: ElectricityReport = {
+    line: "electricity 0.3.0 in ~/bin, older than the Studio’s 0.4.0",
+    news: null,
+    problem: null,
+    older: { place: "~/bin/electricity", version: "0.3.0", ours: "0.4.0" },
+    asks: true,
+    waits: false,
+    path_advice: null,
+  };
+  const dialogs = () => screen.queryAllByRole("dialog").map((dialog) => dialog.querySelector(".pane-title")?.textContent);
+  const QUESTION = "Replace the Older electricity?";
+
+  it("waits until what is asked before a run is answered", async () => {
+    let found = (_report: ElectricityReport) => {};
+    const lookForElectricity = () => new Promise<ElectricityReport>((resolve) => (found = resolve));
+    const { press, openFolder, studio } = await open("&needs=yes", { lookForElectricity });
+    await openFolder();
+    await press("▶ Run");
+    await screen.findByText(/It uses/);
+    found(older);
+    await settle();
+    expect(dialogs()).toEqual(["Run"]);
+    await press("Allow and Run");
+    await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
+    await settle();
+    expect(dialogs()).toEqual([QUESTION]);
+    await press("Keep 0.3.0");
+    expect(dialogs()).toEqual([]);
+  });
+
+  it("gives way to what is asked before the window goes, and comes back", async () => {
+    const leave = vi.fn(async () => {});
+    const replaceElectricity = vi.fn<Core["replaceElectricity"]>();
+    const { quit, press } = await open("", { leave, lookForElectricity: async () => older, replaceElectricity });
+    expect(dialogs()).toEqual([QUESTION]);
+    await quit(["one"]);
+    expect(dialogs()).toEqual(["Leave the Run Going?"]);
+    await press("Cancel");
+    expect(dialogs()).toEqual([QUESTION]);
+    await quit(["one"]);
+    await press("Leave It Running");
+    expect(leave).toHaveBeenCalledTimes(1);
+    // Nobody has answered it, so nothing is replaced.
+    expect(replaceElectricity).not.toHaveBeenCalled();
+  });
+});
+
+it("names the electricity that would run it, also when it was replaced meanwhile", async () => {
+  const { press, openFolder } = await open("&needs=yes&electricity=older");
+  await press("Keep 0.3.0");
+  await openFolder();
+  await press("▶ Run");
+  await vi.waitFor(() => expect(screen.getByRole("dialog").textContent).toContain("issue.yml with electricity 0.3.0"));
+  await press("Cancel");
+  await press(/older than the Studio’s 0.4.0/);
+  await press("Replace It with 0.4.0");
+  await press("▶ Run");
+  await vi.waitFor(() => expect(screen.getByRole("dialog").textContent).toContain("issue.yml with electricity 0.4.0"));
+});
+
+it("updates its own electricity once no run goes any more", async () => {
+  const report = { news: null, problem: null, older: null, asks: false, path_advice: null };
+  const waiting = { ...report, line: "electricity 0.3.0 in ~/.local/bin, updated to 0.4.0 when no run goes", waits: true };
+  const updated = { ...report, line: "electricity 0.4.0 in ~/.local/bin", waits: false };
+  const lookForElectricity = vi.fn<Core["lookForElectricity"]>(async () => updated).mockResolvedValueOnce(waiting);
+  const goingRuns = vi.fn(async () => ["one"]);
+  const { studio } = await open("", { lookForElectricity, goingRuns });
+  expect(screen.getByText(waiting.line)).toBeTruthy();
+  await studio.electricity.lookAgain();
+  expect(lookForElectricity).toHaveBeenCalledTimes(1);
+  goingRuns.mockResolvedValue([]);
+  await studio.electricity.lookAgain();
+  await settle();
+  expect(screen.getByText(updated.line)).toBeTruthy();
+  await studio.electricity.lookAgain();
+  expect(lookForElectricity).toHaveBeenCalledTimes(2);
 });
 
 it("lists the runs, selects one with the arrow keys and dismisses it", async () => {

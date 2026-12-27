@@ -184,6 +184,7 @@ jobs:
       binary-crate: electricity-cli
       binary-name: electricity
       build-image: true
+      macos-intel: true
       windows: true
 
   osi-build:
@@ -197,6 +198,13 @@ jobs:
       binary-crate: oscilloscope
       binary-name: osi
       build-image: false
+
+  studio-packages:
+    name: Build the Studio's packages (release, preview)
+    needs: electricity-build
+    permissions:
+      contents: read
+    uses: ./.github/workflows/studio-release-build.yml
 
   build:
     name: Build wheel + sdist
@@ -237,6 +245,7 @@ jobs:
       && needs.build.result == 'success'
       && needs.electricity-build.result == 'success'
       && needs.osi-build.result == 'success'
+      && needs.studio-packages.result == 'success'
       && needs.gate.result == 'success'
       && (needs.publish-pypi.result == 'success'
       || (needs.publish-pypi.result == 'skipped' && vars.PUBLISH_PYPI != 'true')) }}
@@ -245,7 +254,7 @@ jobs:
     # and the gate has passed, and the PyPI upload (which can never be repeated
     # for the same version) goes first, so a failed upload leaves no image
     # behind without a release.
-    needs: [build, electricity-build, osi-build, gate, publish-pypi]
+    needs: [build, electricity-build, osi-build, studio-packages, gate, publish-pypi]
     permissions:
       contents: read
       packages: write
@@ -287,7 +296,7 @@ jobs:
     # it must never run outside a real tag release.
     if: ${{ vars.PUBLISH_PYPI == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     runs-on: ubuntu-latest
-    needs: [build, electricity-build, osi-build, gate]
+    needs: [build, electricity-build, osi-build, studio-packages, gate]
     environment:
       name: pypi
       url: https://pypi.org/p/circuitry-cof
@@ -346,6 +355,12 @@ jobs:
           pattern: "osi-*"
           path: osi-dist/
           merge-multiple: true
+      - name: Download the Studio's packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "studio-*"
+          path: studio-dist/
+          merge-multiple: true
       - name: Write the release notes
         run: python3 scripts/release-notes.py "${{ needs.verify-version.outputs.version }}" > "$RUNNER_TEMP/release-notes.md"
       - name: Create release
@@ -366,4 +381,5 @@ jobs:
             $prerelease_flag \
             dist/* \
             electricity-dist/* \
-            osi-dist/*
+            osi-dist/* \
+            studio-dist/*

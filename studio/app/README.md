@@ -2,7 +2,7 @@
 
 Circuitry Studio's window: a [Tauri](https://tauri.app) shell in `src-tauri/`, and a page in `src/` (SolidJS 2, Tailwind 4 with daisyUI 5, [UI SDK](https://ui-sdk.dev) for behavior). What the app knows and does without a window is in `../crates/studio-core`. [The design](../DESIGN.md) says what it will be.
 
-So far it has the frame (tabs, panes, commands, help, menus), the themes, with those that you make yourself, the Write screen (a folder's files, and a document as text, as an outline and as a drawing), and the screens for runs: Runs, Flow and Store. It starts and stops runs, and asks first what there is to ask. The Compare screen is empty, and there is nothing to install yet.
+So far it has the frame (tabs, panes, commands, help, menus), the themes, with those that you make yourself, the Write screen (a folder's files, and a document as text, as an outline and as a drawing), and the screens for runs: Runs, Flow and Store. It starts and stops runs, and asks first what there is to ask. The Compare screen is empty.
 
 ## Building it
 
@@ -52,7 +52,21 @@ Your own themes are the files that osi reads, in `~/.config/circuitry/themes/`; 
 
 The page can't read files, start programs or load anything from the network. `src-tauri/build.rs` names the app's commands, `src-tauri/capabilities/main.json` allows them for the main window, and `src-tauri/tauri.conf.json` has the Content-Security-Policy. A folder, the files of a run and the `electricity` to use are only chosen in the system's own dialog; the page names a document by its path in the open folder, and a run by its id.
 
-`circuitry-studio --version` prints the version. `circuitry-studio --smoke` opens the window, waits until the page is ready, and ends with exit code 0.
+`circuitry-studio --version` prints the version. `circuitry-studio --smoke` opens the window, waits until the page is ready, says which `electricity` there is, and ends with exit code 0.
+
+## Packages
+
+[docs/studio.md](../../docs/studio.md) is for the people who install them. `src-tauri/tauri.packages.conf.json` says what is in them, on top of `tauri.conf.json`: it is a file of its own because it names an `electricity` that has to be there, and a plain `cargo build` has none. That one goes into `src-tauri/binaries/`, with the target at the end of its name:
+
+```sh
+mkdir -p src-tauri/binaries
+cp <an electricity> src-tauri/binaries/electricity-$(rustc --print host-tuple)
+pnpm tauri build --config src-tauri/tauri.packages.conf.json --bundles dmg   # or nsis, or deb,rpm,appimage
+```
+
+Every package has `electricity` beside the Studio's own program, which is where the Studio looks for the one that it brought. `../crates/studio-core/src/own_electricity.rs` puts it in place, updates it once no run goes, and takes it away again; the installer on Windows calls the Studio for that, with `--install-electricity` and `--remove-electricity`.
+
+`python ../scripts/try-package.py <package> <version>` installs a package, starts it, uses its `electricity` from a new terminal, and removes it. For a `.dmg` or an `.AppImage` all of that is in a scratch folder. The others it only tries in CI, where `studio-packages.yml` builds and tries all of them for a change of what they are made of.
 
 ## The window on each system
 

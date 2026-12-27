@@ -6,6 +6,12 @@ mod menu;
 mod runs;
 mod window;
 
+use std::process::ExitCode;
+
+use studio_core::own_electricity::{self, Desk};
+use studio_core::places::Places;
+use studio_core::settings::SettingsFile;
+use studio_core::shell;
 use tauri::Manager;
 use tauri_specta::{Builder, collect_commands, collect_events};
 
@@ -44,6 +50,8 @@ fn page_interface() -> Builder<tauri::Wry> {
             commands::delete_theme,
             runs::engines,
             runs::choose_electricity,
+            runs::look_for_electricity,
+            runs::replace_electricity,
             runs::start_run,
             runs::stop_run,
             runs::going_runs,
@@ -84,13 +92,45 @@ fn use_the_terminal() {
     }
 }
 
-fn main() {
+/// What the installer on Windows asks for, without a window: that the Studio's electricity is put in
+/// place, or taken away again. It never replaces one that somebody else put there.
+fn electricity_only(install: bool) -> Result<(), String> {
+    let home = std::env::home_dir().ok_or("Can't find your home folder")?;
+    let environment = shell::environment(shell::TIME_LIMIT);
+    let places = Places::new(&home, |name| environment.get(name));
+    if !install {
+        return own_electricity::remove(&places);
+    }
+    let chosen = SettingsFile::in_home(&home).electricity();
+    let report = Desk {
+        places: &places,
+        environment: &environment,
+        chosen: chosen.as_deref(),
+        brought: runs::brought().as_deref(),
+    }
+    .look(|| shell::of_a_new_terminal(shell::TIME_LIMIT));
+    runs::print(report)
+}
+
+fn main() -> ExitCode {
     let has = |flag: &str| std::env::args().skip(1).any(|arg| arg == flag);
     if has("--version") {
         #[cfg(windows)]
         use_the_terminal();
         println!("circuitry-studio {}", env!("CARGO_PKG_VERSION"));
-        return;
+        return ExitCode::SUCCESS;
+    }
+    if let Some(install) = has("--install-electricity")
+        .then_some(true)
+        .or_else(|| has("--remove-electricity").then_some(false))
+    {
+        return match electricity_only(install) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(problem) => {
+                eprintln!("{problem}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let smoke = has("--smoke");
 
@@ -130,6 +170,7 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("Circuitry Studio can't start");
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]

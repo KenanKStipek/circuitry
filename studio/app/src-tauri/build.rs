@@ -32,6 +32,8 @@ const COMMANDS: &[&str] = &[
     "delete_theme",
     "engines",
     "choose_electricity",
+    "look_for_electricity",
+    "replace_electricity",
     "start_run",
     "stop_run",
     "going_runs",

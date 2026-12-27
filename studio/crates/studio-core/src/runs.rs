@@ -21,6 +21,7 @@ use crate::before_run::{self, Needed};
 pub use crate::before_run::{BeforeRun, FromLibrary, Need, Setting};
 use crate::document::{self, Outline};
 use crate::engine::{self, Engine, EngineName};
+use crate::own_electricity::{Desk, ElectricityReport, OlderElectricity};
 use crate::run_detail::{StepDetail, ValueDetail, Values};
 use crate::run_folder::{self, Launch, RunFolder};
 use crate::run_list::{self, Listing, RunList, RunListChange};
@@ -28,6 +29,7 @@ use crate::run_reader::Computer;
 use crate::run_view::{LastStep, LocalZone, RunChange, RunView};
 use crate::run_watch::{self, Process, Source, Watched};
 use crate::settings::{SettingsFile, short_path};
+use crate::shell;
 
 /// How often the files of a run are read while somebody looks at it.
 const EACH: Duration = Duration::from_millis(100);
@@ -143,6 +145,9 @@ struct Shared {
 pub struct Runs {
     shared: Arc<Shared>,
     computer: Arc<Computer>,
+    /// Held while electricity is looked for or replaced, and while a run starts: a run waits for the
+    /// one that is being put in place, and none is replaced under a run that is just starting.
+    electricity: Mutex<()>,
 }
 
 impl Shared {
@@ -208,7 +213,16 @@ impl Runs {
                 };
             }
         });
-        Runs { shared, computer }
+        Runs {
+            shared,
+            computer,
+            electricity: Mutex::new(()),
+        }
+    }
+
+    fn hold_electricity(&self) -> MutexGuard<'_, ()> {
+        let held = self.electricity.lock();
+        held.unwrap_or_else(PoisonError::into_inner)
     }
 
     fn engine(&self, name: EngineName) -> Option<Engine> {
@@ -231,10 +245,42 @@ impl Runs {
                 place: short_path(&engine.path, &self.computer.places.home),
             })
         };
+        let held = self.hold_electricity();
+        let electricity = info(EngineName::Electricity);
+        // A run needn't wait for what cof says, which takes longer.
+        drop(held);
         Engines {
-            electricity: info(EngineName::Electricity),
+            electricity,
             cof: info(EngineName::Cof),
         }
+    }
+
+    /// Looks for electricity at the Studio's start, with the one that it *brought*, if it did.
+    pub fn look_for_electricity(&self, brought: Option<&Path>) -> ElectricityReport {
+        self.at_desk(brought, |desk| {
+            desk.look(|| shell::of_a_new_terminal(shell::TIME_LIMIT))
+        })
+    }
+
+    /// What the person says to an [`ElectricityReport`] that asks.
+    pub fn replace_electricity(
+        &self,
+        brought: Option<&Path>,
+        asked: &OlderElectricity,
+        replace: bool,
+    ) -> ElectricityReport {
+        self.at_desk(brought, |desk| desk.answer(asked, replace))
+    }
+
+    fn at_desk<T>(&self, brought: Option<&Path>, act: impl FnOnce(&Desk<'_>) -> T) -> T {
+        let _held = self.hold_electricity();
+        let chosen = self.shared.state().settings.electricity();
+        act(&Desk {
+            places: &self.computer.places,
+            environment: &self.computer.environment,
+            chosen: chosen.as_deref(),
+            brought,
+        })
     }
 
     /// From now on the electricity at *program* is used, which somebody chose.
@@ -288,6 +334,8 @@ impl Runs {
         options: &RunOptions,
     ) -> Result<String, String> {
         let name = options.engine.unwrap_or(EngineName::Electricity);
+        // From here until the run has started, the one that is found stays as it is.
+        let held = (name == EngineName::Electricity).then(|| self.hold_electricity());
         // Before the document is read: it takes a moment, in which that could change.
         let engine = self.engine(name);
         let (document, text) = read_whole(document)?;
@@ -342,6 +390,7 @@ impl Runs {
             environment,
         } = &*self.computer;
         let (folder, mut child) = RunFolder::launch(places, environment, &launch)?;
+        drop(held);
         let id = folder.name();
         let has_ended = Arc::new(AtomicBool::new(false));
         let mut state = self.shared.state();
@@ -1070,5 +1119,181 @@ mod tests {
         desk.runs.stop(ID).unwrap();
         child.wait().unwrap();
         assert!(started.elapsed() < Duration::from_secs(30));
+    }
+
+    /// The electricity that the Studio brings, and the runs that it makes. A program is a shell
+    /// script here, which Windows can't start.
+    #[cfg(unix)]
+    mod with_the_studios_electricity {
+        use std::os::unix::fs::PermissionsExt;
+
+        use super::*;
+
+        struct Studio {
+            home: tempfile::TempDir,
+            runs: Runs,
+        }
+
+        fn runs(home: &Path) -> Runs {
+            let variables = [
+                ("PATH".into(), "/usr/bin:/bin".into()),
+                ("HOME".into(), home.into()),
+                ("OSI_PROCESS_SCAN".into(), "0".into()),
+            ];
+            let computer = Computer {
+                places: Places::new(home, |_| None),
+                environment: Environment(variables.into()),
+            };
+            Runs::new(computer, SettingsFile::in_home(home), LocalZone, |_| {})
+        }
+
+        /// A run goes until there is a file `end` in the home folder.
+        fn electricity(home: &Path, path: &str, version: &str) -> PathBuf {
+            let path = home.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let script = format!(
+                "#!/bin/sh\necho 'electricity {version} (preview)'\n[ \"$1\" = run ] || exit 0\n\
+                 while [ ! -e \"$HOME/end\" ]; do sleep 0.02; done\n"
+            );
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+            path
+        }
+
+        impl Studio {
+            fn new() -> Self {
+                let home = tempfile::tempdir().unwrap();
+                let runs = runs(home.path());
+                Studio { home, runs }
+            }
+
+            fn brings(&self, version: &str) -> PathBuf {
+                electricity(self.home.path(), &format!("{version}/electricity"), version)
+            }
+
+            fn start(&self) -> String {
+                let _ = std::fs::remove_file(self.home.path().join("end"));
+                let document = self.home.path().join("hello.yml");
+                let text = "effects:\n  - {type: prompt, name: greet, template: Hello}\n";
+                std::fs::write(&document, text).unwrap();
+                let options = RunOptions::default();
+                self.runs.start(&document, None, &[], &options).unwrap()
+            }
+
+            /// Which electricity made the run, once it says so.
+            fn version_of(&self, run: &str) -> String {
+                let places = &self.runs.computer.places;
+                wait_for(|| RunFolder::named(places, run)?.printed())
+            }
+
+            fn end_the_runs(&self) {
+                std::fs::write(self.home.path().join("end"), "").unwrap();
+                wait_for(|| self.runs.going().is_empty().then_some(()));
+            }
+        }
+
+        fn wait_for<T>(mut it: impl FnMut() -> Option<T>) -> T {
+            let started = Instant::now();
+            loop {
+                if let Some(it) = it() {
+                    return it;
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "it never comes"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        fn version(engines: Engines) -> Option<String> {
+            engines.electricity?.version
+        }
+
+        #[test]
+        fn what_was_just_put_in_place_makes_the_next_run() {
+            let studio = Studio::new();
+            assert_eq!(studio.runs.engines().electricity, None);
+            let report = studio
+                .runs
+                .look_for_electricity(Some(&studio.brings("0.3.0")));
+            assert!(report.news.is_some(), "{report:?}");
+            assert_eq!(version(studio.runs.engines()).as_deref(), Some("0.3.0"));
+            let run = studio.start();
+            assert_eq!(studio.version_of(&run), "electricity 0.3.0 (preview)");
+            studio.end_the_runs();
+        }
+
+        #[test]
+        fn one_that_was_replaced_meanwhile_makes_the_next_run() {
+            let studio = Studio::new();
+            let home = studio.home.path();
+            electricity(home, ".local/bin/electricity", "0.3.0");
+            let brought = studio.brings("0.4.0");
+            let asked = studio.runs.look_for_electricity(Some(&brought));
+            assert!(asked.asks && asked.older.is_some());
+            let run = studio.start();
+            assert_eq!(studio.version_of(&run), "electricity 0.3.0 (preview)");
+            // Not under the run, not even after a yes. The question can be asked again.
+            let older = asked.older.unwrap();
+            let replace = || {
+                let runs = &studio.runs;
+                runs.replace_electricity(Some(&brought), &older, true)
+            };
+            let report = replace();
+            assert!(report.problem.is_some() && report.older.is_some() && !report.asks);
+            assert_eq!(version(studio.runs.engines()).as_deref(), Some("0.3.0"));
+            studio.end_the_runs();
+            let report = wait_for(|| Some(replace()).filter(|report| report.news.is_some()));
+            assert_eq!(report.line, "electricity 0.4.0 in ~/.local/bin");
+            assert_eq!(version(studio.runs.engines()).as_deref(), Some("0.4.0"));
+            let run = studio.start();
+            assert_eq!(studio.version_of(&run), "electricity 0.4.0 (preview)");
+            studio.end_the_runs();
+        }
+
+        #[test]
+        fn an_update_waits_for_a_run_also_when_the_studio_was_closed_meanwhile() {
+            let mut studio = Studio::new();
+            studio
+                .runs
+                .look_for_electricity(Some(&studio.brings("0.3.0")));
+            let run = studio.start();
+            assert_eq!(studio.version_of(&run), "electricity 0.3.0 (preview)");
+            let own = studio.home.path().join(".local/bin/electricity");
+            let before = std::fs::read(&own).unwrap();
+            // The next Studio brings a newer one, and finds the run going.
+            studio.runs = runs(studio.home.path());
+            let brought = studio.brings("0.4.0");
+            let report = studio.runs.look_for_electricity(Some(&brought));
+            assert!(report.waits && report.news.is_none() && !report.asks);
+            let line = "electricity 0.3.0 in ~/.local/bin, updated to 0.4.0 when no run goes";
+            assert_eq!(report.line, line);
+            assert_eq!(std::fs::read(&own).unwrap(), before);
+            studio.end_the_runs();
+            let look = || studio.runs.look_for_electricity(Some(&brought));
+            let report = wait_for(|| Some(look()).filter(|report| !report.waits));
+            assert_eq!(report.line, "electricity 0.4.0 in ~/.local/bin");
+            assert_eq!(version(studio.runs.engines()).as_deref(), Some("0.4.0"));
+        }
+
+        #[test]
+        fn a_run_waits_for_the_electricity_that_is_being_put_in_place() {
+            let studio = Studio::new();
+            let brought = studio.brings("0.3.0");
+            std::thread::scope(|scope| {
+                let held = studio.runs.hold_electricity();
+                let run = scope.spawn(|| studio.start());
+                std::thread::sleep(Duration::from_millis(100));
+                assert!(!run.is_finished());
+                std::fs::create_dir_all(studio.home.path().join(".local/bin")).unwrap();
+                let own = studio.home.path().join(".local/bin/electricity");
+                std::fs::copy(&brought, own).unwrap();
+                drop(held);
+                let run = run.join().unwrap();
+                assert_eq!(studio.version_of(&run), "electricity 0.3.0 (preview)");
+            });
+            studio.end_the_runs();
+        }
     }
 }

@@ -8,6 +8,7 @@ pub mod engine;
 pub mod examples;
 pub mod files;
 mod library_consent;
+pub mod own_electricity;
 pub mod places;
 pub mod project;
 pub mod run_detail;

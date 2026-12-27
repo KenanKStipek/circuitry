@@ -8,7 +8,8 @@ from types import ModuleType
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "release-notes.py"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = REPO_ROOT / "scripts" / "release-notes.py"
 
 
 def _load() -> ModuleType:
@@ -66,11 +67,31 @@ def test_the_notes_are_the_versions_section_and_how_to_install_it() -> None:
 def test_the_notes_say_how_to_install_electricity_on_windows() -> None:
     changelog = CHANGELOG.replace("[0.2.0] —", "[0.2.0rc1] —")
     notes = release_notes.release_notes(changelog, "0.2.0rc1")
-    assert "and `electricity` also for Windows (x86_64 and arm64)." in notes
+    assert "and for Windows (x86_64 and arm64)." in notes
     # The version is named: a release candidate is never the newest release.
     script = "https://raw.githubusercontent.com/KenanKStipek/circuitry/v0.2.0rc1/scripts/install.ps1"
     assert f"\n& ([scriptblock]::Create((irm {script}))) -Version 0.2.0rc1\n" in notes
     assert (SCRIPT.parent / "install.ps1").is_file()
+
+
+def test_the_notes_name_what_there_is_for_each_kind_of_mac() -> None:
+    notes = release_notes.release_notes(CHANGELOG, "0.2.0")
+    both = "`osi` and `electricity` are single binaries for macOS (Apple silicon) and Linux"
+    assert both in notes
+    assert "and `electricity` also for Macs with an Intel processor and for Windows" in notes
+    # osi has no archive for an Intel Mac, as the release builds them.
+    release = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    for job, has_intel in (("electricity-build", True), ("osi-build", False)):
+        build = release.partition(f"\n  {job}:\n")[2].partition("\n\n")[0]
+        assert "uses: ./.github/workflows/rust-release-build.yml" in build
+        assert ("macos-intel: true" in build) is has_intel
+
+
+def test_the_notes_link_to_the_studios_page() -> None:
+    notes = release_notes.release_notes(CHANGELOG, "0.2.0")
+    page = "https://github.com/KenanKStipek/circuitry/blob/v0.2.0/docs/studio.md"
+    assert f"[how to install it]({page})" in notes
+    assert (REPO_ROOT / "docs/studio.md").is_file()
 
 
 def test_the_last_versions_section_ends_ahead_of_the_link_definitions() -> None:

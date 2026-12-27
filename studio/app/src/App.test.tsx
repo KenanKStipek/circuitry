@@ -5,7 +5,7 @@ import { createSignal } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { COMMANDS, menuCommands, pressOf, type Command } from "./commands/commands";
-import type { Core, Settings, Theme } from "./core/core";
+import type { Core, ElectricityReport, Settings, Theme } from "./core/core";
 import recordedThemes from "./core/recorded-themes.json";
 import { firstSettings, standInCore } from "./core/stand-in-core";
 import { createStudio, StudioContext, wholePercents } from "./studio";
@@ -168,6 +168,96 @@ describe("leaving the window", () => {
     expect(disk.get("issue.yml")).toBe("theirs");
     expect(heading()).toBe("issue.yml");
     expect(screen.getByRole("button", { name: /Keep Mine/ })).toBeTruthy();
+  });
+});
+
+describe("electricity", () => {
+  const report = {
+    line: "electricity 0.3.0 in ~/bin, older than the Studio’s 0.4.0",
+    news: null,
+    problem: null,
+    older: { place: "~/bin/electricity", version: "0.3.0", ours: "0.4.0" },
+    asks: true,
+    waits: false,
+    path_advice: null,
+  };
+  const advice = { folder: "~/.local/bin", line: "fish_add_path ~/.local/bin", file: null };
+  const replaced = { ...report, line: "electricity 0.4.0 in ~/bin", older: null, asks: false };
+  const press = async (name: string | RegExp) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await settle();
+  };
+
+  it("is said in one line, with what was just done", async () => {
+    const found = { ...replaced, news: "electricity 0.4.0 is in ~/bin now" };
+    await open({ core: { lookForElectricity: async () => found } });
+    expect(screen.getByText("electricity 0.4.0 in ~/bin")).toBeTruthy();
+    expect(screen.getByText("electricity 0.4.0 is in ~/bin now")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("of somebody else is only replaced after a yes that names both versions", async () => {
+    const replaceElectricity = vi.fn<Core["replaceElectricity"]>(async (_asked, replace) =>
+      replace ? { ...replaced, news: "Replaced" } : { ...report, asks: false },
+    );
+    const { studio, press: key } = await open({ core: { lookForElectricity: async () => report, replaceElectricity } });
+    const asked = screen.getByRole("dialog", { name: "Replace the Older electricity?" });
+    expect(asked.textContent).toContain("~/bin/electricity is electricity 0.3.0. This Studio brings 0.4.0.");
+    // Nothing else can be started meanwhile.
+    await key("3");
+    expect(heading()).toBe("Runs");
+    await press("Keep 0.3.0");
+    expect(replaceElectricity).toHaveBeenLastCalledWith(report.older, false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // The line leads to the question again.
+    await press(/older than the Studio’s 0.4.0/);
+    await press("Replace It with 0.4.0");
+    expect(replaceElectricity).toHaveBeenLastCalledWith(report.older, true);
+    expect(studio.electricity.older()).toBeNull();
+    expect(screen.getByText("Replaced")).toBeTruthy();
+  });
+
+  it("asks with a dialog that is shown once, not again and again", async () => {
+    // Showing it sets this attribute. An error is what ends a loop: nothing else gets its turn.
+    let shown = 0;
+    const setAttribute = Object.getOwnPropertyDescriptor(Element.prototype, "setAttribute")!.value as Element["setAttribute"];
+    const spy = vi.spyOn(Element.prototype, "setAttribute").mockImplementation(function (this: Element, name, value) {
+      if (name === "popover" && this.matches(".kit-dialog") && ++shown > 5) throw new Error("the dialog is shown without end");
+      setAttribute.call(this, name, value);
+    });
+    let answer = (_report: ElectricityReport) => {};
+    const lookForElectricity = () => new Promise<ElectricityReport>((resolve) => (answer = resolve));
+    await open({ core: { lookForElectricity } });
+    answer(report);
+    await settle();
+    spy.mockRestore();
+    expect(screen.getByRole("dialog", { name: "Replace the Older electricity?" })).toBeTruthy();
+    expect(shown).toBe(1);
+  });
+
+  it("is only left as it is when the question is closed", async () => {
+    const replaceElectricity = vi.fn<Core["replaceElectricity"]>();
+    const { press: key } = await open({ core: { lookForElectricity: async () => report, replaceElectricity } });
+    await key("Escape");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(replaceElectricity).not.toHaveBeenCalled();
+  });
+
+  it("comes with the line that a shell needs, after any question", async () => {
+    const lookForElectricity = async () => ({ ...report, path_advice: advice });
+    await open({ core: { lookForElectricity, replaceElectricity: async () => replaced } });
+    expect(screen.queryByText(advice.line)).toBeNull();
+    await press("Replace It with 0.4.0");
+    const said = screen.getByRole("dialog", { name: "Use electricity in a Terminal" });
+    expect(said.textContent).toContain("run this once:fish_add_path ~/.local/bin");
+    await press("OK");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("that can't be put in place is an error", async () => {
+    const failed = { ...replaced, line: "electricity isn’t installed", problem: "Can't install it" };
+    await open({ core: { lookForElectricity: async () => failed } });
+    expect(screen.getByText("Can't install it")).toBeTruthy();
   });
 });
 

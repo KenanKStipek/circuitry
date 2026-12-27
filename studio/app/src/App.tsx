@@ -5,6 +5,7 @@ import { CommandPalette } from "./commands/CommandPalette";
 import { HelpSheet } from "./commands/HelpSheet";
 import { isFunctionKey, isTyping, matchesKeys } from "./commands/keys";
 import type { Core } from "./core/core";
+import { ElectricityDialogs, ElectricityLine } from "./electricity/ElectricityLine";
 import { FlowScreen } from "./flow/FlowScreen";
 import { KeyLine } from "./frame/KeyLine";
 import { TopBar } from "./frame/TopBar";
@@ -90,6 +91,7 @@ export function App(props: AppProps) {
       })
       .then(() => studio.openLastFolder())
       .then(() => props.core.pageReady())
+      .then(() => studio.electricity.look())
       .catch((error: unknown) => toast.error(String(error)));
     // Another program can change a file while this window has the focus, but mostly it did before.
     const lookAtLastRun = () => {
@@ -99,6 +101,7 @@ export function App(props: AppProps) {
     const look = () => {
       // One changes a theme's file with this window beside the editor.
       if (!document.hidden) void studio.own.look();
+      void studio.electricity.lookAgain();
       if (!document.hasFocus()) return;
       void studio.writing.look();
       if (studio.watching.lastRun()?.is_going) lookAtLastRun();
@@ -141,6 +144,11 @@ export function App(props: AppProps) {
     ([document]) => {
       if (document !== null) studio.watching.lookAtLastRun(document);
     },
+  );
+
+  createEffect(
+    () => studio.isDialogOpen(),
+    (open) => void studio.electricity.setFree(!open),
   );
 
   createEffect(
@@ -202,6 +210,7 @@ export function App(props: AppProps) {
             <span class="muted"> now. Choose a dark theme and a light one.</span>
           </Show>
         </Show>
+        <ElectricityLine />
       </p>
       <KeyLine />
       <CommandPalette />
@@ -211,6 +220,7 @@ export function App(props: AppProps) {
       <LeaveDialog />
       <LeaveRunsDialog />
       <RunDialog />
+      <ElectricityDialogs />
       <p class="sr-only" role="status" aria-label="What the Run Does">
         {studio.watching.told()}
       </p>
