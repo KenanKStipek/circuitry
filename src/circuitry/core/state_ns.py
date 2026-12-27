@@ -409,14 +409,20 @@ def _walk_bare_refs(
     *,
     container_path: str,
     names_in_scope: frozenset[str] = frozenset(),
+    loop_names: frozenset[str] = frozenset(),
 ) -> None:
     for idx, effect in enumerate(effects):
         if not isinstance(effect, dict):
             continue
         effect_path = f"{container_path}[{idx}]"
+        inner_loop_names = loop_names | _own_loop_names(effect)
         for field, text in _iter_template_strings(effect):
             _check_bare_refs(
-                text, declared, names_in_scope, location=f"{effect_path}.{field}"
+                text,
+                declared,
+                names_in_scope,
+                inner_loop_names,
+                location=f"{effect_path}.{field}",
             )
         # A nested dynamic/reflector's own body and `finally:` share one
         # scope (`core.dynamic`'s own `own_names`) — union them once so
@@ -433,7 +439,16 @@ def _walk_bare_refs(
                     declared,
                     container_path=f"{effect_path}.{field}",
                     names_in_scope=child_scope,
+                    loop_names=inner_loop_names,
                 )
+
+
+def _own_loop_names(effect: dict[str, Any]) -> frozenset[str]:
+    """What *effect* binds for its body, if it is a loop."""
+    each = effect.get("each")
+    if isinstance(each, dict):
+        return frozenset({"iter", str(each.get("as") or "item")})
+    return frozenset({"iter"}) if "while" in effect else frozenset()
 
 
 def _iter_template_strings(effect: dict[str, Any]) -> list[tuple[str, str]]:
@@ -485,10 +500,12 @@ def _bare_input_fix(
     tag: re.Match[str],
     declared: frozenset[str],
     names_in_scope: frozenset[str],
+    loop_names: frozenset[str],
 ) -> BareInput | None:
     """Put ``input.`` before the name of *tag*, if that is all there is to
     do: no section's name (its end has it too), nothing inside of a section
-    (whose items may have it), and no other tag with the same mistake."""
+    (whose items may have it), no name that a loop around it binds too, and
+    no other tag with the same mistake."""
 
     def is_bare(other: re.Match[str]) -> bool:
         root = other[1].partition(".")[0]
@@ -496,7 +513,7 @@ def _bare_input_fix(
             root in declared and root not in names_in_scope and root not in NAMESPACES
         )
 
-    if re.search(r"\{\{\{?\s*[#^/=]", text):
+    if re.search(r"\{\{\{?\s*[#^/=]", text) or tag[1].partition(".")[0] in loop_names:
         return None
     if sum(is_bare(other) for other in _MUSTACHE_TAG.finditer(text)) != 1:
         return None
@@ -504,7 +521,12 @@ def _bare_input_fix(
 
 
 def _check_bare_refs(
-    text: str, declared: frozenset[str], names_in_scope: frozenset[str], *, location: str
+    text: str,
+    declared: frozenset[str],
+    names_in_scope: frozenset[str],
+    loop_names: frozenset[str],
+    *,
+    location: str,
 ) -> None:
     for match in _MUSTACHE_TAG.finditer(text):
         key = match.group(1)
@@ -521,5 +543,7 @@ def _check_bare_refs(
                 f"'{{{{input.{key}}}}}'.",
                 "bare-input",
                 location,
-                fix=_bare_input_fix(text, match, declared, names_in_scope),
+                fix=_bare_input_fix(
+                    text, match, declared, names_in_scope, loop_names
+                ),
             )

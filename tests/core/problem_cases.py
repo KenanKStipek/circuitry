@@ -146,7 +146,36 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
     "a near miss of a loop's own value": (
         ("effects:\n  - type: loop\n    each: {in: input.rows, as: customer}\n    body:\n"
          "      - {type: tool, name: a, provider: json, params: {x: {from: custmer.name}}}\n"),
-        "unknown-state-path", "effects[0].body[0].params.x.from", "custmer.name", "customer",
+        "unknown-state-path", "effects[0].body[0].params.x.from", "custmer.name", None,
+    ),
+    "an input nobody declared, in a loop over its items": (
+        "effects:\n  - type: loop\n    each: {in: input.items}\n    body:\n    " + cel("size(state.items) > 3"),
+        "unknown-state-path", "effects[0].body[0].if.expr", '"size(state.items) > 3"', None,
+    ),
+    "a reference to a list nobody declared, in a loop over its items": (
+        ("effects:\n  - type: loop\n    each: {in: input.customers, as: customer}\n    body:\n"
+         "      - {type: tool, name: a, provider: json, params: {x: {from: customers}}}\n"),
+        "unknown-state-path", "effects[0].body[0].params.x.from", "customers", None,
+    ),
+    "a loop over a list nobody declared, in a loop over its items": (
+        ("effects:\n  - type: loop\n    each: {in: input.items}\n    body:\n"
+         "      - {type: loop, each: {in: items, as: other}, body: [" + STEP.strip()[2:] + "]}\n"),
+        "unknown-state-path", "effects[0].body[0].each.in", "items", None,
+    ),
+    "a name close to `value`, where a step's own value is one": (
+        ("effects:\n  - {type: tool, name: a, provider: json, params: {text: x}, "
+         "expect: 'size(values) > 2'}\n"),
+        "unknown-state-path", "effects[0].expect", "'size(values) > 2'", None,
+    ),
+    "bare input that a loop binds too": (
+        INPUT + ("effects:\n  - type: loop\n    each: {in: input.rows, as: topic}\n    body:\n"
+                 "      - {type: yield, name: a, template: '{{topic}}'}\n"),
+        "bare-input", "effects[0].body[0].template", "'{{topic}}'", None,
+    ),
+    "bare input in a loop that binds another name": (
+        INPUT + ("effects:\n  - type: loop\n    each: {in: input.rows}\n    body:\n"
+                 "      - {type: yield, name: a, template: '{{topic}}'}\n"),
+        "bare-input", "effects[0].body[0].template", "'{{topic}}'", "input.topic",
     ),
     "a near miss of a root": (
         "effects:\n" + cel("stat.prime.look.value == 1"),

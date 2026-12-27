@@ -486,8 +486,9 @@ pub(crate) fn validate_bare_input_refs(document: &Value) -> Result<(), CompileEr
     }
     let root_scope = root_effect_names(document);
     let (effects, finally) = (effects_or_steps(document), finally_list(document));
-    walk_bare_refs(effects, &declared, "effects", &root_scope)?;
-    walk_bare_refs(finally, &declared, "finally", &root_scope)
+    let no_loop = BTreeSet::new();
+    walk_bare_refs(effects, &declared, "effects", &root_scope, &no_loop)?;
+    walk_bare_refs(finally, &declared, "finally", &root_scope, &no_loop)
 }
 
 /// The names right under `prime` in the document's state.
@@ -557,17 +558,20 @@ fn walk_bare_refs(
     declared: &BTreeSet<String>,
     container_path: &str,
     names_in_scope: &BTreeSet<String>,
+    loop_names: &BTreeSet<String>,
 ) -> Result<(), CompileError> {
     for (idx, effect) in effects.iter().enumerate() {
         let Some(dict) = effect.as_dict() else {
             continue;
         };
         let effect_path = format!("{container_path}[{idx}]");
+        let inner_loop_names = loop_names | &own_loop_names(dict);
         for (field, text) in iter_template_strings(dict) {
             check_bare_refs(
                 &text,
                 declared,
                 names_in_scope,
+                &inner_loop_names,
                 &format!("{effect_path}.{field}"),
             )?;
         }
@@ -599,11 +603,29 @@ fn walk_bare_refs(
                     declared,
                     &format!("{effect_path}.{field}"),
                     &child_scope,
+                    &inner_loop_names,
                 )?;
             }
         }
     }
     Ok(())
+}
+
+/// What *effect* binds for its body, if it is a loop.
+fn own_loop_names(effect: &electricity_value::Dict) -> BTreeSet<String> {
+    let field = |name: &str| effect.get(&Value::Str(name.to_string()));
+    let mut names = BTreeSet::new();
+    if let Some(each) = field("each").and_then(Value::as_dict) {
+        names.insert(
+            each.get(&Value::Str("as".to_string()))
+                .filter(|name| is_truthy(name))
+                .map_or_else(|| "item".to_string(), Value::py_str),
+        );
+    }
+    if !names.is_empty() || field("while").is_some() {
+        names.insert("iter".to_string());
+    }
+    names
 }
 
 /// Every (field-label, text) pair the runtime Mustache-renders -- ports
@@ -670,12 +692,14 @@ fn nested_strings(value: &Value, prefix: &str) -> Vec<(String, String)> {
 
 /// Puts `input.` before the name of *tag*, if that is all there is to do: no
 /// section's name (its end has it too), nothing inside of a section (whose
-/// items may have it), and no other tag with the same mistake.
+/// items may have it), no name that a loop around it binds too, and no other
+/// tag with the same mistake.
 fn bare_input_fix(
     text: &str,
     tag: Range<usize>,
     declared: &BTreeSet<String>,
     names_in_scope: &BTreeSet<String>,
+    loop_names: &BTreeSet<String>,
 ) -> Option<Correction> {
     static SECTION: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\{\{\{?\s*[#^/=]").expect("static regex"));
@@ -683,6 +707,9 @@ fn bare_input_fix(
         let root = split_first_segment(&other[1]).0.to_string();
         declared.contains(&root) && !names_in_scope.contains(&root) && !is_namespace(&root)
     };
+    if loop_names.contains(split_first_segment(&text[tag.clone()]).0) {
+        return None;
+    }
     let mut tags = mustache_tag_regex().captures_iter(text);
     if SECTION.is_match(text) || tags.by_ref().filter(is_bare).count() != 1 {
         return None;
@@ -694,6 +721,7 @@ fn check_bare_refs(
     text: &str,
     declared: &BTreeSet<String>,
     names_in_scope: &BTreeSet<String>,
+    loop_names: &BTreeSet<String>,
     location: &str,
 ) -> Result<(), CompileError> {
     for capture in mustache_tag_regex().captures_iter(text) {
@@ -717,10 +745,12 @@ fn check_bare_refs(
                  '{{{{input.{key}}}}}'."
                 ),
             );
-            return Err(match bare_input_fix(text, name, declared, names_in_scope) {
-                Some(fix) => mistake.with_fix(fix),
-                None => mistake,
-            });
+            return Err(
+                match bare_input_fix(text, name, declared, names_in_scope, loop_names) {
+                    Some(fix) => mistake.with_fix(fix),
+                    None => mistake,
+                },
+            );
         }
     }
     Ok(())

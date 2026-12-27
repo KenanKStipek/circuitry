@@ -95,23 +95,14 @@ fn state_name(fix: &StateName, rest: &str, document: &Value) -> Option<String> {
     if declared {
         return Some(format!("{prefix}input.{name}"));
     }
-    // After `state.`, none of the roots can follow.
-    let own_roots = if fix.written == name {
-        fix.roots.clone()
-    } else {
-        BTreeSet::new()
-    };
-    let mut known = &own_roots | &fix.loop_names;
-    known.extend(NAMESPACES.map(str::to_string));
-    let near = structural::near_miss(name, &known)?;
-    // A namespace is never read as a whole.
-    if (near == "state" || NAMESPACES.contains(&near.as_str())) && !rest.starts_with('.') {
-        return None;
+    // Never one of a loop's names or `value`: `items` in a loop over `item` is
+    // more likely an input that isn't declared than a slip.
+    let mut known = BTreeSet::from(NAMESPACES.map(str::to_string));
+    if fix.written == name && fix.roots.contains("state") {
+        known.insert("state".to_string());
     }
-    let prefix = if own_roots.contains(&near) {
-        ""
-    } else {
-        prefix
-    };
+    // None of these is ever read as a whole.
+    let near = structural::near_miss(name, &known).filter(|_| rest.starts_with('.'))?;
+    let prefix = if near == "state" { "" } else { prefix };
     Some(format!("{prefix}{near}"))
 }

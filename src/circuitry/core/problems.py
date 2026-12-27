@@ -341,9 +341,11 @@ def _state_name(fix: StateName, rest: str, orch: Mapping[str, Any]) -> str | Non
         )
     if declared:
         return f"{prefix}input.{name}"
-    own_roots = fix.roots if fix.written == name else frozenset()
-    match = near_miss(name, frozenset(NAMESPACES) | fix.loop_names | own_roots)
-    # A namespace is never read as a whole.
-    if match is None or (match in (*NAMESPACES, "state") and not rest.startswith(".")):
+    # Never one of a loop's names or `value`: `items` in a loop over `item` is
+    # more likely an input that isn't declared than a slip.
+    own_root = {"state"} & fix.roots if fix.written == name else frozenset()
+    match = near_miss(name, frozenset(NAMESPACES) | own_root)
+    # None of these is ever read as a whole.
+    if match is None or not rest.startswith("."):
         return None
-    return match if match in own_roots else prefix + match
+    return match if match in own_root else prefix + match

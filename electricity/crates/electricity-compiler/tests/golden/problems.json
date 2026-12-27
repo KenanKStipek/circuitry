@@ -6598,9 +6598,99 @@
         "message": "Tool effect 'a' param 'params.x' at 'prime.effects[0].body[0]': 'custmer.name' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: customer, iter). Write 'input.custmer.name' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
         "document_path": "effects[0].body[0].params.x.from",
         "span": "4:65@140-4:77@152",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "an input nobody declared, in a loop over its items",
+    "entry": "doc.yml",
+    "text": "effects:\n  - type: loop\n    each: {in: input.items}\n    body:\n      - {type: if, if: {mode: cel, expr: \"size(state.items) > 3\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0].body[0]': 'state.items' does not name a state namespace ('state' binds to the state root). Write 'state.input.items' for caller-supplied values or 'state.prime.items' for effect outputs. Names bound by an enclosing loop here: item, iter.",
+        "document_path": "effects[0].body[0].if.expr",
+        "span": "4:41@103-4:64@126",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a reference to a list nobody declared, in a loop over its items",
+    "entry": "doc.yml",
+    "text": "effects:\n  - type: loop\n    each: {in: input.customers, as: customer}\n    body:\n      - {type: tool, name: a, provider: json, params: {x: {from: customers}}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Tool effect 'a' param 'params.x' at 'prime.effects[0].body[0]': 'customers' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: customer, iter). Write 'input.customers' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].body[0].params.x.from",
+        "span": "4:65@145-4:74@154",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a loop over a list nobody declared, in a loop over its items",
+    "entry": "doc.yml",
+    "text": "effects:\n  - type: loop\n    each: {in: input.items}\n    body:\n      - {type: loop, each: {in: items, as: other}, body: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Loop each.in at 'prime.effects[0].body[0]': bare key 'items' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: item, iter). Write 'input.items' for caller-supplied values or 'prime.items' for effect outputs.",
+        "document_path": "effects[0].body[0].each.in",
+        "span": "4:32@94-4:37@99",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a name close to `value`, where a step's own value is one",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: json, params: {text: x}, expect: 'size(values) > 2'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': 'values' is not defined ('state', 'value' and 'meta' are the only roots). Write 'state.input.values' for caller-supplied values or 'state.prime.values' for effect outputs.",
+        "document_path": "effects[0].expect",
+        "span": "1:69@78-1:87@96",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "bare input that a loop binds too",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - type: loop\n    each: {in: input.rows, as: topic}\n    body:\n      - {type: yield, name: a, template: '{{topic}}'}\n",
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'effects[0].body[0].template': bare '{{topic}}' refers to declared interface input 'topic'. Caller inputs live under the 'input' namespace; write '{{input.topic}}'.",
+        "document_path": "effects[0].body[0].template",
+        "span": "5:41@158-5:52@169",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "bare input in a loop that binds another name",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - type: loop\n    each: {in: input.rows}\n    body:\n      - {type: yield, name: a, template: '{{topic}}'}\n",
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'effects[0].body[0].template': bare '{{topic}}' refers to declared interface input 'topic'. Caller inputs live under the 'input' namespace; write '{{input.topic}}'.",
+        "document_path": "effects[0].body[0].template",
+        "span": "5:41@147-5:52@158",
         "fix": [
-          "4:65@140-4:72@147",
-          "customer"
+          "5:44@150-5:49@155",
+          "input.topic"
         ]
       }
     ]
