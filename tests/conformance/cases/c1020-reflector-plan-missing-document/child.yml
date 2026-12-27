@@ -1,0 +1,2 @@
+effects:
+  - {type: yield, name: parsed, template: "parsed"}
