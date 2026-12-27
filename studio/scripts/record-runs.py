@@ -27,11 +27,13 @@ def record(electricity: Path, folder: Path) -> None:
         here = Path(scratch)
         for file in (document, folder / "replies.yaml"):
             (here / file.name).write_bytes(file.read_bytes())
-        config = {"runtime": {"adapters": {"scripted": {"replies_file": "replies.yaml"}}}}
+        config = {
+            "runtime": {"adapters": {"scripted": {"replies_file": "replies.yaml"}}}
+        }
         (here / "config.json").write_text(json.dumps(config))
         run = subprocess.Popen(
             [electricity, "run", document.name, "--config", "config.json", "--quiet"]
-            + ["--out", "state.json", "--events", "events.jsonl"],
+            + "--out state.json --events events.jsonl".split(),
             cwd=here,
             env={"HOME": str(here / "home"), "PATH": os.environ["PATH"]},
             stdin=subprocess.DEVNULL,
@@ -43,16 +45,23 @@ def record(electricity: Path, folder: Path) -> None:
         state = json.loads((here / "state.json").read_text())
         # Settings of this computer, with its paths.
         state["runtime"].pop("effective_settings", None)
-        events = [json.loads(line) for line in (here / "events.jsonl").read_text().splitlines()]
+        events = [
+            json.loads(line)
+            for line in (here / "events.jsonl").read_text().splitlines()
+        ]
         events[0]["pid"] = NO_PROCESS
         texts = {
             "state.json": json.dumps(state, indent=1, ensure_ascii=False) + "\n",
-            "events.jsonl": "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in events),
+            "events.jsonl": "".join(
+                json.dumps(event, ensure_ascii=False) + "\n" for event in events
+            ),
         }
-        for name, text in texts.items():
+        for name, written in texts.items():
             # Both ways that macOS names the same folder.
-            text = text.replace(str(here.resolve()) + "/", "").replace(str(here) + "/", "")
-            assert "/Users/" not in text and "/home/" not in text and "/tmp" not in text, name
+            text = written.replace(f"{here.resolve()}/", "").replace(f"{here}/", "")
+            assert (
+                "/Users/" not in text and "/home/" not in text and "/tmp" not in text
+            ), name
             (folder / name).write_text(text)
     print(folder.name, events[-1])
 
