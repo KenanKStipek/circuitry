@@ -122,7 +122,12 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       const asked = leaving();
       setLeaving(null);
       if (how === "save") {
-        for (const path of asked?.files ?? []) if (!(await writing.savePath(path))) return;
+        for (const path of asked?.files ?? []) {
+          if (await writing.savePath(path)) continue;
+          // The question about it is in the text.
+          showTab("write");
+          return;
+        }
       }
       asked?.go();
     },

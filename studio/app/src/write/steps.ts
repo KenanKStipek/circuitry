@@ -76,7 +76,10 @@ export function withUsedSteps(now: Outline, checked: Outline | undefined): Outli
   const fill = (step: Step): Step => {
     const document = step.uses?.document.text;
     const before = step.steps.length === 0 && used.find((other) => other.step.uses!.document.text === document)?.step;
-    if (before) return { ...step, steps: before.steps.map((inside) => moved(inside, before.document_path, step.document_path)) };
+    if (before) {
+      const steps = before.steps.map((inside) => moved(inside, before.document_path, step.document_path));
+      return { ...step, flow: before.flow, steps };
+    }
     return { ...step, steps: step.steps.map(fill) };
   };
   return { ...now, steps: now.steps.map(fill) };

@@ -112,6 +112,26 @@ describe("a problem", () => {
     expect(sentences(state)).toHaveLength(1);
   });
 
+  it("that only the disk can tell stays until the next full check, and goes with its text", () => {
+    const { text, inspection } = recorded("issue");
+    const { problems } = recorded("a misspelt key").inspection;
+    const step = inspection.outline.steps[0]!;
+    const gone = { ...problems[0]!, message: "gone.md isn't there", needs_disk: true, span: step.span };
+    const circle = { ...gone, message: "They use each other", span: null };
+    const words = (state: EditorState) => foundIn(state).problems.map((problem) => problem.words);
+    let state = after(editorFor("issue.yml", "document", text, parts), found({ ...inspection, problems: [gone, circle] }));
+    state = after(state, { changes: { from: 0, insert: "# a line\n" } });
+    state = after(state, found(inspection, false));
+    expect(words(state)).toEqual([gone.message, circle.message]);
+    expect(textOf(state, foundIn(state).problems[0]!)).toMatch(/^type: yield/);
+    expect(foundIn(state).problems[1]).toMatchObject({ from: 0, to: 0 });
+    expect(sentences(state)).toHaveLength(2);
+    expect(words(after(state, found(inspection, true)))).toEqual([]);
+    const { from, to } = foundIn(state).problems[0]!;
+    state = after(after(state, { changes: { from, to } }), found(inspection, false));
+    expect(words(state)).toEqual([circle.message]);
+  });
+
   it("is gone to from the cursor on, and then from the start again", () => {
     let state = written("mistakes");
     const seen: number[] = [];

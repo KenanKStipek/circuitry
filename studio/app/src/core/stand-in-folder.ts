@@ -28,6 +28,7 @@ const PATH = "~/code/parse-duration";
 export function standInFolder(documents: () => Promise<{ name: string; text: string }[]>): FolderCore {
   let disk: Promise<Map<string, string>> | undefined;
   let shown = "";
+  let contents = "";
   const files = () => (disk ??= fill());
   const fill = async () => {
     const all = await documents();
@@ -49,9 +50,11 @@ export function standInFolder(documents: () => Promise<{ name: string; text: str
     found.sort((a, b) => inFolder(a) - inFolder(b) || (a.path < b.path ? -1 : 1));
     return { name: "parse-duration", branch: "main", files: found, cut: false };
   };
+  const contentsNow = async () => JSON.stringify([...(await files())]);
   const open = async () => {
     const folder = await list();
     shown = JSON.stringify(folder);
+    contents = await contentsNow();
     return { path: PATH, folder };
   };
   return {
@@ -65,8 +68,14 @@ export function standInFolder(documents: () => Promise<{ name: string; text: str
       const folder = await list();
       const isNew = JSON.stringify(folder) !== shown;
       shown = JSON.stringify(folder);
+      const before = contents;
+      contents = await contentsNow();
       const changed = openFiles.filter(({ path, version }) => now.get(path) !== version);
-      return { folder: isNew ? folder : null, changed: changed.map(({ path }) => ({ path, now: asFile(now.get(path)) })) };
+      return {
+        folder: isNew ? folder : null,
+        contents_changed: contents !== before,
+        changed: changed.map(({ path }) => ({ path, now: asFile(now.get(path)) })),
+      };
     },
     async readFile(path) {
       const file = asFile((await files()).get(path));

@@ -79,7 +79,7 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
       localStorage.setItem(KEY, JSON.stringify(settings));
     },
     appInfo: async () => ({ version: "0.0.0", platform }),
-    inspect: inspectLikeRecorded,
+    inspect: (_path, text) => inspectLikeRecorded(text),
     checkDocument: (_path, text) => inspectLikeRecorded(text),
     setMenu: async () => {},
     setUnsaved: async () => {},

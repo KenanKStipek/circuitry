@@ -75,14 +75,17 @@ pub fn read(root: &Path, name: &str) -> Result<Option<FileText>, String> {
     let Some(bytes) = bytes(&path, name)? else {
         return Ok(None);
     };
-    let text = decoded(&bytes, name)?;
     Ok(Some(FileText {
-        text: lines(text)
-            .map(|(line, _)| line)
-            .collect::<Vec<_>>()
-            .join("\n"),
+        text: with_newlines(decoded(&bytes, name)?),
         version: version(&bytes),
     }))
+}
+
+/// The text of a file that a document names, which may be outside the open folder. Nothing for what
+/// isn't a text that [`read`] would give: `/dev/zero`, or gigabytes.
+pub(crate) fn text_at(path: &Path) -> Option<String> {
+    let bytes = bytes(path, "").ok()??;
+    Some(with_newlines(std::str::from_utf8(&bytes).ok()?))
 }
 
 /// Writes the text if the file still is what `seen` says; without `seen`, if there is no file.
@@ -167,6 +170,12 @@ fn decoded<'b>(bytes: &'b [u8], name: &str) -> Result<&'b str, String> {
 fn version(bytes: &[u8]) -> Version {
     let digest = Sha256::digest(bytes);
     Version(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// The text with `\n` at the end of every line.
+fn with_newlines(text: &str) -> String {
+    let lines: Vec<_> = lines(text).map(|(line, _)| line).collect();
+    lines.join("\n")
 }
 
 /// Each line with what ends it: `\n`, `\r\n`, `\r`, or nothing for the last.

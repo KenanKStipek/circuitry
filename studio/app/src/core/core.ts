@@ -67,10 +67,10 @@ export interface Core {
   createDocument(path: string, example: string | null): Promise<string>;
   documentExamples(): Promise<Example[]>;
   vocabulary(): Promise<Vocabulary>;
-  /** What `inspect` says, and what needs the disk: the files that the document names, and the config. */
+  /** What `inspect` says, and what needs the disk: the files that the document names. */
   checkDocument(path: string, text: string): Promise<Inspection>;
-  /** What is in a document's text: its steps, inputs and problems. */
-  inspect(text: string): Promise<Inspection>;
+  /** What is in the text of the document `path`: its steps, inputs and problems. */
+  inspect(path: string, text: string): Promise<Inspection>;
   /** Makes the native menu, and hears which of its commands is chosen. */
   setMenu(commands: MenuCommand[], onChosen: (id: string) => void): Promise<void>;
   /** Whether something isn't saved. While that is so, closing the window or quitting asks the page first. */

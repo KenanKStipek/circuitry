@@ -10,7 +10,16 @@ import { allSteps } from "./steps";
 export type PlacedStep = { id: StepId; from: number; to: number; /** Up to its first inner step. */ headTo: number };
 export type Mark = "error" | "warning" | "unsupported";
 export type PlacedFix = { from: number; to: number; insert: string };
-export type PlacedProblem = { kind: Mark; words: string; from: number; to: number; fix: PlacedFix | null };
+export type PlacedProblem = {
+  kind: Mark;
+  words: string;
+  /** Both are 0 for one without a place of its own. */
+  from: number;
+  to: number;
+  /** Only the full check can say it. */
+  needsDisk: boolean;
+  fix: PlacedFix | null;
+};
 export type PlacedRead = { from: number; to: number; step: StepId };
 
 /** What the core found in the text. Its places go with the text while it is changed. */
@@ -26,7 +35,10 @@ export type Found = {
 
 const NOTHING: Found = { steps: [], problems: [], reads: [], selected: null, told: new Set() };
 
-/** What the core says of exactly this text. `settled`: the person has stopped typing for a while. */
+/**
+ * What the core says of exactly this text. `settled`: the person has stopped typing for a while, and it
+ * is the full check. Otherwise the problems that only that one can say stay as they were.
+ */
 export const setInspection = StateEffect.define<{ inspection: Inspection; settled: boolean }>();
 /** Selects a step without a move of the cursor. */
 export const selectStep = StateEffect.define<StepId | null>();
@@ -41,9 +53,10 @@ function placed({ outline, problems, unsupported }: Inspection, text: Text): Pic
     const headTo = first < to ? text.lineAt(Math.max(text.lineAt(first).from - 1, from)).to : to;
     return { id: step.document_path, from, to, headTo };
   });
-  const problem = (kind: Mark, message: string, path: string, span: Span | null, fix: Fix | null): PlacedProblem => ({
+  const problem = (kind: Mark, message: string, path: string, span: Span | null, fix: Fix | null) => ({
     kind,
     words: withoutPlace(message, path),
+    needsDisk: false,
     ...(span ? trimmed(range(span), text) : { from: 0, to: 0 }),
     fix: fix && { ...range(fix.span), insert: fix.text },
   });
@@ -51,7 +64,10 @@ function placed({ outline, problems, unsupported }: Inspection, text: Text): Pic
   return {
     steps,
     problems: [
-      ...problems.map((p) => problem(p.severity, p.message, p.document_path, p.span, p.fix)),
+      ...problems.map((p) => ({
+        ...problem(p.severity, p.message, p.document_path, p.span, p.fix),
+        needsDisk: p.needs_disk,
+      })),
       ...unsupported.map((u) => problem("unsupported", u.message, u.document_path, u.span, null)),
     ],
     reads: reads.flatMap(({ step, span }) => (step === null ? [] : [{ ...range(span), step }])),
@@ -89,7 +105,9 @@ function moved(found: Found, changes: ChangeDesc): Found {
   return {
     ...found,
     steps: found.steps.map((step) => ({ ...move(step), headTo: changes.mapPos(step.headTo, 1) })),
-    problems: found.problems.map((problem) => ({ ...move(problem), fix: problem.fix && move(problem.fix) })),
+    problems: found.problems.map((problem) =>
+      problem.to === 0 ? problem : { ...move(problem), fix: problem.fix && move(problem.fix) },
+    ),
     reads: found.reads.map(move),
   };
 }
@@ -107,6 +125,9 @@ export const foundField = StateField.define<Found>({
       if (effect.is(selectStep)) found = { ...found, selected: effect.value };
       if (!effect.is(setInspection)) continue;
       const now = placed(effect.value.inspection, state.doc);
+      // One whose text is gone went with it.
+      const stays = ({ needsDisk, from, to }: PlacedProblem) => needsDisk && (from < to || to === 0);
+      if (!effect.value.settled) now.problems.push(...found.problems.filter(stays));
       const line = state.doc.lineAt(state.selection.main.head);
       const isTold = (problem: PlacedProblem) =>
         effect.value.settled || found.told.has(telling(problem)) || state.doc.lineAt(problem.from).number !== line.number;

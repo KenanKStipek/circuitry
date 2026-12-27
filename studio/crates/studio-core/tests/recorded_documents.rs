@@ -4,7 +4,11 @@
 use std::path::Path;
 
 use serde::Serialize;
-use studio_core::document::{Flow, Inspection, Severity, inspect};
+use studio_core::document::{self, Flow, Inspection, Severity};
+
+fn inspect(text: &str) -> Inspection {
+    document::inspect(Path::new(""), "document.yml", text, None)
+}
 
 #[derive(Serialize)]
 struct Recorded {

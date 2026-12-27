@@ -16,7 +16,10 @@ describe("the stand-in's folder", () => {
     const app = core();
     await app.chooseFolder();
     const { version } = await app.readFile("issue.yml");
-    expect(await app.look([{ path: "issue.yml", version }])).toEqual({ folder: null, changed: [] });
+    expect(await app.look([{ path: "issue.yml", version }])).toEqual({ folder: null, contents_changed: false, changed: [] });
+    await app.writeFile("issue.yml", "effects: []", version);
+    expect(await app.look([])).toEqual({ folder: null, contents_changed: true, changed: [] });
+    expect(await app.look([])).toMatchObject({ contents_changed: false });
     expect(await app.createDocument("mine", "learn/loop")).toBe("mine.yml");
     expect((await app.look([])).folder?.files).toContainEqual({ path: "mine.yml", kind: "document" });
     expect((await app.look([])).folder).toBeNull();

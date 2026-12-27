@@ -32,13 +32,13 @@ export const commands = {
 	documentExamples: (options?: InvokeOptions) => __TAURI_INVOKE<Example[]>("document_examples", undefined, options),
 	/** The keys that a document can have. */
 	vocabulary: (options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: Key_Serialize[] }>("vocabulary", undefined, options),
-	/**
-	 * The full check of a document's text, with what needs the disk: the files it names, and the config.
-	 * It runs nothing.
-	 */
+	/** The full check of a document's text, with what needs the disk: the files it names. It runs nothing. */
 	checkDocument: (path: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<Inspection_Serialize>("check_document", { path, text }, options),
-	/** What is in a document's text: its steps, inputs and problems. It runs nothing and reads no file. */
-	inspect: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<Inspection_Serialize>("inspect", { text }, options),
+	/**
+	 * What is in a document's text: its steps, inputs and problems. It runs nothing, and reads no file but
+	 * the config.
+	 */
+	inspect: (path: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<Inspection_Serialize>("inspect", { path, text }, options),
 	/** The page's commands become the native menu. */
 	setMenu: (commands: MenuCommand_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_menu", { commands }, options),
 	/** Whether something isn't saved. While that is so, the page is asked before the window closes. */
@@ -337,6 +337,8 @@ export type Look = Look_Serialize | Look_Deserialize;
 export type Look_Deserialize = {
 	/**  The folder, if what is shown of it changed. */
 	folder?: Folder_Deserialize | null,
+	/**  Whether what is in one of the folder's files changed, open or not: a document may use it. */
+	contents_changed: boolean,
 	changed: ChangedFile_Deserialize[],
 };
 
@@ -344,6 +346,8 @@ export type Look_Deserialize = {
 export type Look_Serialize = {
 	/**  The folder, if what is shown of it changed. */
 	folder: Folder_Serialize | null,
+	/**  Whether what is in one of the folder's files changed, open or not: a document may use it. */
+	contents_changed: boolean,
 	changed: ChangedFile_Serialize[],
 };
 
@@ -443,6 +447,8 @@ export type Problem_Deserialize = {
 	message: string,
 	document_path: string,
 	span?: Span | null,
+	/**  Only `check` can say it: a file that isn't there, or documents that use each other. */
+	needs_disk: boolean,
 	/**  The one edit that puts it right. */
 	fix?: Fix | null,
 };
@@ -453,6 +459,8 @@ export type Problem_Serialize = {
 	message: string,
 	document_path: string,
 	span: Span | null,
+	/**  Only `check` can say it: a file that isn't there, or documents that use each other. */
+	needs_disk: boolean,
 	/**  The one edit that puts it right. */
 	fix: Fix | null,
 };

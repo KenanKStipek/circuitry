@@ -11,7 +11,7 @@ use specta::Type;
 use studio_core::document::{self, Inspection};
 use studio_core::examples::{self, Example};
 use studio_core::files::{self, FileText, Version, Written};
-use studio_core::project::{Folder, Look, OpenFile, Project, config_runtime};
+use studio_core::project::{Folder, Look, OpenFile, Project, Runtime, config_runtime};
 use studio_core::settings::{Settings, SettingsFile, short_path};
 use studio_core::themes::{self, Theme};
 use studio_core::vocabulary::{self, Key};
@@ -59,6 +59,15 @@ impl Studio {
         act: impl FnOnce(&mut Project) -> Result<T, String>,
     ) -> Result<T, String> {
         act(self.project().as_mut().ok_or("No folder is open")?)
+    }
+
+    /// The open folder, for a document in it, and the `runtime:` of the config that it would run with.
+    fn around(&self, document: &str) -> Result<(PathBuf, Option<Runtime>), String> {
+        // The folder isn't held longer than that: a check can take longer than a look.
+        let root = self.in_project(|project| Ok(project.root().to_path_buf()))?;
+        files::locate(&root, document)?;
+        let runtime = config_runtime(&root, &self.home);
+        Ok((root, runtime))
     }
 
     fn open(&self, path: &Path) -> Result<OpenedFolder, String> {
@@ -220,25 +229,27 @@ pub fn vocabulary() -> BTreeMap<String, Vec<Key>> {
     vocabulary::vocabulary()
 }
 
-/// The full check of a document's text, with what needs the disk: the files it names, and the config.
-/// It runs nothing.
+/// The full check of a document's text, with what needs the disk: the files it names. It runs nothing.
 #[tauri::command(async)]
 pub fn check_document(
     studio: State<'_, Studio>,
     path: String,
     text: String,
 ) -> Result<Inspection, String> {
-    // Not while the folder is held: a check can take longer than a look.
-    let root = studio.in_project(|project| Ok(project.root().to_path_buf()))?;
-    files::locate(&root, &path)?;
-    let runtime = config_runtime(&root, &studio.home);
+    let (root, runtime) = studio.around(&path)?;
     Ok(document::check(&root, &path, &text, runtime))
 }
 
-/// What is in a document's text: its steps, inputs and problems. It runs nothing and reads no file.
+/// What is in a document's text: its steps, inputs and problems. It runs nothing, and reads no file but
+/// the config.
 #[tauri::command(async)]
-pub fn inspect(text: String) -> Inspection {
-    document::inspect(&text)
+pub fn inspect(
+    studio: State<'_, Studio>,
+    path: String,
+    text: String,
+) -> Result<Inspection, String> {
+    let (root, runtime) = studio.around(&path)?;
+    Ok(document::inspect(&root, &path, &text, runtime))
 }
 
 /// The page's commands become the native menu.

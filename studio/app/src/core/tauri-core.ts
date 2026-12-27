@@ -20,7 +20,7 @@ export const tauriCore: Core = {
   documentExamples: () => commands.documentExamples(),
   vocabulary: () => commands.vocabulary(),
   checkDocument: (path, text) => commands.checkDocument(path, text),
-  inspect: (text) => commands.inspect(text),
+  inspect: (path, text) => commands.inspect(path, text),
   async setMenu(menu, onChosen) {
     await events.menuChosen.listen((event) => onChosen(event.payload.id));
     await commands.setMenu(menu);

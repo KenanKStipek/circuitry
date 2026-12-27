@@ -328,6 +328,29 @@ describe("a use", () => {
       ["step", "effects[0]"],
     ]);
   });
+
+  it("has the steps of a document with flow: tree side by side between two bars", () => {
+    const [one, two] = ["effects[0].use.effects[0]", "effects[0].use.effects[1]"];
+    const steps = [aStep("prompt", one!), aStep("prompt", two!)];
+    const drawn = draw(anOutline([aStep("use", "effects[0]", { uses, flow: "tree", steps })]));
+    expect(boxOf(drawn, one!).y).toBe(boxOf(drawn, two!).y);
+    expect(wiresOf(drawn)).toEqual([
+      `effects[0].start next ${one}`,
+      `${one} next effects[0].end`,
+      `effects[0].start next ${two}`,
+      `${two} next effects[0].end`,
+    ]);
+  });
+
+  it("has them below each other where they don't fit, also around another tree", () => {
+    const inside = Array.from({ length: 4 }, (_, index) => aStep("prompt", `effects[0].effects[0].use.effects[${index}]`));
+    const used = aStep("use", "effects[0].effects[0]", { uses, flow: "tree", steps: inside });
+    const beside = aStep("prompt", "effects[0].effects[1]");
+    const drawn = draw(anOutline([aStep("dynamic", "effects[0]", { flow: "tree", steps: [used, beside] })]), { width: 700 });
+    expect(new Set(inside.map((step) => boxOf(drawn, step.document_path).x)).size).toBe(1);
+    expect(faultsOf(drawn)).toEqual([]);
+    expect(drawn.size.width).toBe(700);
+  });
 });
 
 describe("long names", () => {

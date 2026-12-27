@@ -37,6 +37,8 @@ type OpenFile = {
   inspection: Inspection | null;
   /** The last full check, and the text that it was of. */
   checked: { inspection: Inspection; doc: Text } | null;
+  /** How many checks were asked for: only the last one's answer counts. */
+  checks: number;
   scroll: ReturnType<EditorView["scrollSnapshot"]> | null;
 };
 
@@ -91,7 +93,8 @@ export function createWriting({ core, failed }: WritingStart) {
     const outline = now ? withoutPlaces(now.outline) : "";
     if (outline !== outlined || now === null) setInspected(now);
     outlined = outline;
-    const of = (severity: string) => now?.problems.filter((problem) => problem.severity === severity).length ?? 0;
+    const problems = document ? foundIn(document.state).problems : [];
+    const of = (kind: string) => problems.filter((problem) => problem.kind === kind).length;
     setCounts({ errors: of("error"), warnings: of("warning") });
     if (!now) setSelected(null);
   };
@@ -132,28 +135,43 @@ export function createWriting({ core, failed }: WritingStart) {
     clearTimeout(timers.get(file)?.check);
     timers.delete(file);
   };
-  const readSoon = (file: OpenFile, now = false) => {
+  const readSoon = (file: OpenFile) => {
     if (file.kind !== "document") return;
     stopReading(file);
+    const check = () => {
+      timers.delete(file);
+      void read(file, "check");
+    };
     timers.set(file, {
-      inspect: setTimeout(() => void read(file, "inspect"), now ? 0 : INSPECT_AFTER_MS),
-      check: setTimeout(() => void read(file, "check"), now ? 0 : CHECK_AFTER_MS),
+      inspect: setTimeout(() => void read(file, "inspect"), INSPECT_AFTER_MS),
+      check: setTimeout(check, CHECK_AFTER_MS),
     });
+  };
+  /** Reads it without a pause: it wasn't read yet, or something changed that it may name. */
+  const readNow = (file: OpenFile | null) => {
+    // While somebody types in it, it is checked soon enough.
+    if (file?.kind !== "document" || timers.has(file)) return;
+    void read(file, "inspect");
+    void read(file, "check");
   };
   const read = async (file: OpenFile, how: "inspect" | "check") => {
     const { doc } = file.state;
     const text = doc.toString();
     const isCheck = how === "check";
+    // The check knows more than the quick look.
+    const isKnown = () => !isCheck && file.checked?.doc.eq(doc);
+    if (isKnown()) return;
+    const turn = isCheck ? ++file.checks : 0;
     try {
-      const found = await (isCheck ? core.checkDocument(file.path, text) : core.inspect(text));
-      // Something was typed meanwhile, and that is read next. The check knows more than the quick look.
-      if (!files.includes(file) || !file.state.doc.eq(doc) || (!isCheck && file.checked?.doc.eq(doc))) return;
+      const found = await (isCheck ? core.checkDocument(file.path, text) : core.inspect(file.path, text));
+      // Something was typed meanwhile, and that is read next; or the disk changed, and it was asked again.
+      if (!files.includes(file) || !file.state.doc.eq(doc) || isKnown() || (isCheck && turn !== file.checks)) return;
       // Half a line can keep all the lines below it from being read. The steps stay until the check.
       if (!isCheck && file.inspection && found.outline.read_to) return;
       if (isCheck) file.checked = { inspection: found, doc };
       file.inspection = isCheck ? found : { ...found, outline: withUsedSteps(found.outline, file.checked?.inspection.outline) };
-      if (file === document) publishDocument();
       change(file, { effects: setInspection.of({ inspection: file.inspection, settled: isCheck }) });
+      if (file === document) publishDocument();
     } catch (error) {
       if (files.includes(file)) failed(error);
     }
@@ -168,6 +186,8 @@ export function createWriting({ core, failed }: WritingStart) {
       if (file?.scroll) view.dispatch({ effects: file.scroll });
     }
     if (file ? file.kind === "document" : files.length === 0) document = file;
+    // What it uses may have changed since it was shown last.
+    readNow(file);
     publishDocument();
     if (document) publishSelected(document);
     publish();
@@ -214,6 +234,7 @@ export function createWriting({ core, failed }: WritingStart) {
         saving: null,
         inspection: null,
         checked: null,
+        checks: 0,
         scroll: null,
         state: editorFor(path, kind, text, {
           vocabulary: () => words,
@@ -225,7 +246,6 @@ export function createWriting({ core, failed }: WritingStart) {
       file.saved = file.state.doc;
       files = [...files, file];
       show(file);
-      readSoon(file, true);
     } catch (error) {
       failed(error);
     }
@@ -240,6 +260,8 @@ export function createWriting({ core, failed }: WritingStart) {
     file.saved = file.state.changes(changes).apply(file.state.doc);
     change(file, { changes, annotations: Transaction.userEvent.of("reload") });
     file.saved = file.state.doc;
+    stopReading(file);
+    readNow(file);
     publish();
   };
 
@@ -253,6 +275,8 @@ export function createWriting({ core, failed }: WritingStart) {
     file.version = written.version;
     file.saved = doc;
     file.disk = null;
+    // It may use the file.
+    readNow(document);
     return true;
   };
   /** Writes over what was read last, or over `seen`. */
@@ -284,12 +308,13 @@ export function createWriting({ core, failed }: WritingStart) {
     looking = true;
     const [folderThen, sent] = [theFolder, files.map((file) => ({ file, version: file.version }))];
     try {
-      const { folder: now, changed: different } = await core.look(
-        sent.map(({ file, version }) => ({ path: file.path, version })),
-      );
+      const {
+        folder: now,
+        contents_changed,
+        changed: different,
+      } = await core.look(sent.map(({ file, version }) => ({ path: file.path, version })));
       if (theFolder !== folderThen) return;
       if (now) takeFolder(now);
-      let isNews = now !== null;
       for (const { file, version } of sent) {
         // It was saved or closed meanwhile, and the answer is about what was before.
         if (!files.includes(file) || file.version !== version || file.saving) continue;
@@ -298,14 +323,13 @@ export function createWriting({ core, failed }: WritingStart) {
           file.disk = null;
           continue;
         }
-        isNews ||= file.disk?.now?.version !== found.now?.version;
         // The same text, or none of the person's own: nothing to ask.
         const isSame = found.now?.text === file.state.doc.toString();
         if (found.now && (isSame || !isEdited(file))) takeFromDisk(file, found.now);
         else file.disk = { now: found.now };
       }
-      // What a document names may have changed with the folder or with another file.
-      if (isNews && document) readSoon(document, true);
+      // The document may name what changed.
+      if (now || contents_changed) readNow(document);
       publish();
     } catch (error) {
       failed(error);
@@ -320,7 +344,11 @@ export function createWriting({ core, failed }: WritingStart) {
     const index = files.indexOf(file);
     stopReading(file);
     files = files.filter((other) => other !== file);
-    if (file === document) document = files.findLast(({ kind }) => kind === "document") ?? null;
+    if (file === document) {
+      document = files.findLast(({ kind }) => kind === "document") ?? null;
+      readNow(document);
+      publishDocument();
+    }
     if (file === shown) show(files[index] ?? files.at(-1) ?? null);
     else show(shown);
   };

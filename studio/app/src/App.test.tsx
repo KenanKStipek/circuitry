@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@solidjs/testing-library";
+import { EditorView } from "@codemirror/view";
+import { cleanup, fireEvent, render, screen, within } from "@solidjs/testing-library";
 import { settle } from "@ui-sdk/core/testing";
 import { createSignal } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -108,6 +109,64 @@ describe("the screens", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open a Folder to Begin…" }));
     await settle();
     expect(screen.getByText("Can't save studio.json")).toBeTruthy();
+  });
+});
+
+describe("leaving the window", () => {
+  /** The stand-in's folder with a change that isn't saved, on another screen, and the window asked to close. */
+  async function leaveUnsaved() {
+    let ask = () => {};
+    const leave = vi.fn(async () => {});
+    const setUnsaved = vi.fn(async (_unsaved: boolean) => {});
+    const onLeave: Core["onLeave"] = async (asked) => void (ask = asked);
+    const { studio, press } = await open({ core: { leave, setUnsaved, onLeave } });
+    await press("o", { ctrlKey: true });
+    const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
+    view.dispatch({ changes: { from: 0, insert: "# mine\n" } });
+    await settle();
+    expect(setUnsaved).toHaveBeenLastCalledWith(true);
+    studio.show("runs");
+    await settle();
+    ask();
+    await settle();
+    const answer = async (name: string) => {
+      fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name }));
+      await settle();
+    };
+    const disk = (window as unknown as { studioDisk: Map<string, string> }).studioDisk;
+    expect(leave).not.toHaveBeenCalled();
+    return { answer, disk, leave, setUnsaved };
+  }
+
+  it("saves the changes first, if one wants that", async () => {
+    const { answer, disk, leave, setUnsaved } = await leaveUnsaved();
+    await answer("Save");
+    expect(disk.get("issue.yml")).toMatch(/^# mine\n/);
+    expect(setUnsaved).toHaveBeenLastCalledWith(false);
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves without them, or stays", async () => {
+    const { answer, disk, leave } = await leaveUnsaved();
+    await answer("Cancel");
+    expect(leave).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    cleanup();
+    const again = await leaveUnsaved();
+    await again.answer("Don’t Save");
+    expect(again.leave).toHaveBeenCalledTimes(1);
+    expect(disk.get("issue.yml")).not.toMatch(/^# mine/);
+    expect(again.disk.get("issue.yml")).not.toMatch(/^# mine/);
+  });
+
+  it("shows the file that another program changed, and stays", async () => {
+    const { answer, disk, leave } = await leaveUnsaved();
+    disk.set("issue.yml", "theirs");
+    await answer("Save");
+    expect(leave).not.toHaveBeenCalled();
+    expect(disk.get("issue.yml")).toBe("theirs");
+    expect(heading()).toBe("issue.yml");
+    expect(screen.getByRole("button", { name: /Keep Mine/ })).toBeTruthy();
   });
 });
 

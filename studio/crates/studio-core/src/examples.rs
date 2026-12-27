@@ -97,6 +97,7 @@ pub fn text(name: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
     use crate::document::{Severity, inspect};
+    use std::path::Path;
 
     #[test]
     fn every_document_of_the_library_is_one() {
@@ -109,7 +110,7 @@ mod tests {
 
     #[test]
     fn an_empty_document_has_no_mistakes() {
-        let problems = inspect(EMPTY).problems;
+        let problems = inspect(Path::new(""), "new.yml", EMPTY, None).problems;
         assert!(
             problems
                 .iter()

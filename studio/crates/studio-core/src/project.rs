@@ -65,6 +65,8 @@ pub struct OpenFile {
 pub struct Look {
     /// The folder, if what is shown of it changed.
     pub folder: Option<Folder>,
+    /// Whether what is in one of the folder's files changed, open or not: a document may use it.
+    pub contents_changed: bool,
     pub changed: Vec<ChangedFile>,
 }
 
@@ -80,11 +82,26 @@ pub struct Project {
     folder: Folder,
     /// What was found in each YAML and JSON file, so that only a changed one is read again.
     known: HashMap<String, Known>,
+    /// Of the files that are shown.
+    stamps: Vec<Option<Stamp>>,
+}
+
+/// When a file was written last, and how long it is: with another one it is read again.
+type Stamp = (Option<SystemTime>, u64);
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let about = std::fs::metadata(path).ok()?;
+    Some((about.modified().ok(), about.len()))
+}
+
+fn stamps(root: &Path, folder: &Folder) -> Vec<Option<Stamp>> {
+    let files = folder.files.iter();
+    files.map(|file| stamp(&root.join(&file.path))).collect()
 }
 
 #[derive(Clone)]
 struct Known {
-    stamp: (Option<SystemTime>, u64),
+    stamp: Stamp,
     is_document: bool,
     /// The files that it names with `file:`, by their path in the folder.
     prompts: BTreeSet<String>,
@@ -95,8 +112,10 @@ impl Project {
         std::fs::read_dir(root)
             .map_err(|error| format!("Can’t open the folder {}: {error}", root.display()))?;
         let mut known = HashMap::new();
+        let folder = list(root, &mut known);
         Ok(Project {
-            folder: list(root, &mut known),
+            stamps: stamps(root, &folder),
+            folder,
             root: root.to_path_buf(),
             known,
         })
@@ -113,8 +132,11 @@ impl Project {
     /// Looks at the disk again. The page asks once a second while its window has the focus.
     pub fn look(&mut self, open: &[OpenFile]) -> Look {
         let folder = list(&self.root, &mut self.known);
+        let stamps = stamps(&self.root, &folder);
         let is_new = folder != self.folder;
+        let contents_changed = stamps != self.stamps;
         self.folder = folder;
+        self.stamps = stamps;
         let changed = open.iter().filter_map(|file| {
             let now = files::read(&self.root, &file.path).ok().flatten();
             let same = now.as_ref().is_some_and(|now| now.version == file.version);
@@ -125,6 +147,7 @@ impl Project {
         });
         Look {
             changed: changed.collect(),
+            contents_changed,
             folder: is_new.then(|| self.folder.clone()),
         }
     }
@@ -284,8 +307,7 @@ fn order(name: &str) -> (Vec<(bool, String)>, String) {
 /// What is in a YAML or JSON file, read again only if it changed.
 fn examined(root: &Path, name: &str, before: Option<&Known>) -> Option<Known> {
     let path = root.join(name);
-    let about = std::fs::metadata(&path).ok()?;
-    let stamp = (about.modified().ok(), about.len());
+    let stamp = stamp(&path)?;
     if let Some(before) = before.filter(|before| before.stamp == stamp) {
         return Some(before.clone());
     }
@@ -294,7 +316,7 @@ fn examined(root: &Path, name: &str, before: Option<&Known>) -> Option<Known> {
         is_document: false,
         prompts: BTreeSet::new(),
     };
-    if about.len() > MOST_DOCUMENT_BYTES {
+    if stamp.1 > MOST_DOCUMENT_BYTES {
         return Some(file);
     }
     // A link out of the folder isn't read.
@@ -383,9 +405,12 @@ fn branch(root: &Path) -> Option<String> {
     Some(head.trim().strip_prefix("ref: refs/heads/")?.to_string())
 }
 
+/// The `runtime:` of a config.
+pub type Runtime = Value;
+
 /// The `runtime:` of the config that a run of the folder's documents would have. A config file that
 /// can't be read is told about when a document runs; here it is as if it weren't there.
-pub fn config_runtime(root: &Path, home: &Path) -> Option<Value> {
+pub fn config_runtime(root: &Path, home: &Path) -> Option<Runtime> {
     let environment = std::env::vars_os()
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .collect();
@@ -470,6 +495,7 @@ mod tests {
         };
         let nothing = Look {
             folder: None,
+            contents_changed: false,
             changed: vec![],
         };
         assert_eq!(project.look(&open(&read.version)), nothing);
@@ -493,6 +519,23 @@ mod tests {
         let look = project.look(&open(&now.version));
         assert_eq!(look.changed[0].now, None);
         assert_eq!(shown(&look.folder.unwrap()), [("b.yml", Document)]);
+    }
+
+    /// A document that uses it is then checked again.
+    #[test]
+    fn a_change_in_a_file_that_is_not_open_is_told_once() {
+        let folder = folder(&[("a.yml", DOCUMENT), ("prompts/a.md", "Hello")]);
+        let mut project = Project::open(folder.path()).unwrap();
+        for (name, text) in [
+            ("a.yml", format!("{DOCUMENT}# more\n")),
+            ("prompts/a.md", "Hello there".to_string()),
+        ] {
+            std::fs::write(folder.path().join(name), text).unwrap();
+            let look = project.look(&[]);
+            assert_eq!((look.folder, look.changed.len()), (None, 0));
+            assert!(look.contents_changed, "{name}");
+            assert!(!project.look(&[]).contents_changed, "{name}");
+        }
     }
 
     #[test]

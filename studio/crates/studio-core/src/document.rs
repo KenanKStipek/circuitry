@@ -6,37 +6,54 @@ use std::path::{Path, PathBuf};
 
 use electricity_compiler::inspect::{self as found, Format, InspectOptions};
 use electricity_compiler::use_children::python_path;
-use electricity_value::Value;
 use electricity_yaml::{Node, compose_json_with_positions, compose_with_positions};
 use serde::Serialize;
 use specta::Type;
 
-use crate::project::path_in_folder;
+use crate::files;
+use crate::project::{Runtime, path_in_folder};
 
-/// Everything there is to know about a text without running it. Reads nothing from the disk.
-pub fn inspect(text: &str) -> Inspection {
-    inspect_with(text, &InspectOptions::default())
+/// Everything there is to know about a text without running it, and without a look at the disk. It is
+/// the text of the file `name` of the open folder `root`, which may have changes that aren't saved;
+/// `config_runtime` is the `runtime:` of the config that it would run with.
+pub fn inspect(root: &Path, name: &str, text: &str, config_runtime: Option<Runtime>) -> Inspection {
+    inspect_with(text, &options(root, name, config_runtime))
 }
 
-/// The same for the text of a file of the open folder `root`, which may have changes that aren't
-/// saved. With what needs the disk: the documents it uses, its prompt files, and the `runtime:` of the
-/// config it would run with. A `use` has the steps of its document.
-pub fn check(root: &Path, name: &str, text: &str, config_runtime: Option<Value>) -> Inspection {
-    let path = root.join(name);
-    let mut inspection = inspect_with(
-        text,
-        &InspectOptions {
-            format: Format::of(&path).unwrap_or_default(),
-            path: Some(path.clone()),
-            read_files: true,
-            config_runtime,
-        },
-    );
-    let mut around = vec![path];
+/// The same with what needs the disk: the documents it uses and its prompt files. A `use` has the steps
+/// of its document.
+pub fn check(root: &Path, name: &str, text: &str, config_runtime: Option<Runtime>) -> Inspection {
+    let mut options = options(root, name, config_runtime);
+    let mut inspection = inspect_with(text, &options);
+    // A file that isn't there ends a check before it has said all that it says without the disk.
+    options.read_files = true;
+    let problems: Vec<Problem> = all(found::inspect(text, &options).problems);
+    for problem in problems {
+        if !inspection.problems.contains(&problem) {
+            inspection.problems.push(Problem {
+                needs_disk: true,
+                ..problem
+            });
+        }
+    }
+    inspection
+        .problems
+        .sort_by_key(|problem| problem.severity == Severity::Warning);
+    let mut around = vec![root.join(name)];
     Used::fold_in(&mut inspection.outline.steps, root, &mut around, &mut {
         MAX_USED
     });
     inspection
+}
+
+fn options(root: &Path, name: &str, config_runtime: Option<Runtime>) -> InspectOptions {
+    let path = root.join(name);
+    InspectOptions {
+        format: Format::of(&path).unwrap_or_default(),
+        path: Some(path),
+        read_files: false,
+        config_runtime,
+    }
 }
 
 fn inspect_with(text: &str, options: &InspectOptions) -> Inspection {
@@ -242,6 +259,8 @@ pub struct Problem {
     pub message: String,
     pub document_path: String,
     pub span: Option<Span>,
+    /// Only `check` can say it: a file that isn't there, or documents that use each other.
+    pub needs_disk: bool,
     /// The one edit that puts it right.
     pub fix: Option<Fix>,
 }
@@ -305,7 +324,12 @@ impl Used {
             let Some(folder) = around.last().and_then(|path| path.parent()) else {
                 continue;
             };
-            let path = folder.join(python_path(&used.document.text));
+            // As for a run that is started in the open folder: from there, or else from the document.
+            let named = python_path(&used.document.text);
+            let places = [root.join(&named), folder.join(&named)];
+            let Some(path) = places.into_iter().find(|path| path.is_file()) else {
+                continue;
+            };
             let is_open = |path: &Path| {
                 let real = path.canonicalize().ok();
                 around.iter().any(|open| open.canonicalize().ok() == real)
@@ -318,14 +342,14 @@ impl Used {
                 continue;
             }
             *left -= 1;
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Some(text) = files::text_at(&path) else {
                 continue;
             };
             let options = InspectOptions {
                 format: Format::of(&path).unwrap_or_default(),
                 ..InspectOptions::default()
             };
-            let mut inside = inspect_with(&text.replace("\r\n", "\n"), &options).outline;
+            let mut inside = inspect_with(&text, &options).outline;
             let file = shown_path(root, &path);
             around.push(path);
             Used::fold_in(&mut inside.steps, root, around, left);
@@ -622,6 +646,7 @@ impl From<found::Problem> for Problem {
             message: found.message,
             document_path: found.document_path,
             span: found.span.map(Span::from),
+            needs_disk: false,
             fix: found.fix.map(|fix| Fix {
                 span: fix.span.into(),
                 text: fix.text,
@@ -672,10 +697,38 @@ mod tests {
         let text = "effects:\n\
              - {type: prompt, name: a, template: {file: here.md}}\n\
              - {type: prompt, name: b, template: {file: gone.md}}\n";
-        assert_eq!(messages(&inspect(text)), [""; 0]);
+        assert_eq!(
+            messages(&inspect(folder.path(), "a.yml", text, None)),
+            [""; 0]
+        );
         let found = check(folder.path(), "a.yml", text, None);
         assert_eq!(messages(&found).len(), 1);
         assert!(messages(&found)[0].contains("gone.md"));
+        assert!(found.problems[0].needs_disk);
+    }
+
+    /// Or its problems would come and go with every pause in the typing.
+    #[test]
+    fn a_check_says_all_that_is_said_without_the_disk() {
+        let folder = folder(&[]);
+        let text = "effects:\n\
+             - {type: prompt, name: a, template: {file: gone.md}}\n\
+             - {type: prompt, name: b, template: Hello, group: gpu, nonsense: 1}\n";
+        let quick = inspect(folder.path(), "a.yml", text, None);
+        assert_eq!(quick.problems.len(), 2);
+        let found = check(folder.path(), "a.yml", text, None);
+        let (disk, rest): (Vec<_>, Vec<_>) = found
+            .problems
+            .iter()
+            .partition(|problem| problem.needs_disk);
+        assert_eq!(disk.len(), 1);
+        assert_eq!(rest, quick.problems.iter().collect::<Vec<_>>());
+        let severities: Vec<_> = found.problems.iter().map(|it| it.severity).collect();
+        assert_eq!(
+            severities,
+            [Severity::Error, Severity::Error, Severity::Warning]
+        );
+        assert_eq!(found.unsupported, quick.unsupported);
     }
 
     #[test]
@@ -691,7 +744,8 @@ mod tests {
             ("last.yml", "effects: [{type: yield, name: end, value: 1}]"),
         ]);
         let text = "effects:\n- {type: use, name: child, path: shared/child.yml}\n";
-        assert_eq!(inspect(text).outline.steps[0].steps, []);
+        let quick = inspect(folder.path(), "a.yml", text, None);
+        assert_eq!(quick.outline.steps[0].steps, []);
         let outline = check(folder.path(), "a.yml", text, None).outline;
         let used = &outline.steps[0];
         assert_eq!(used.flow, Flow::Tree);
@@ -713,6 +767,38 @@ mod tests {
             "effects[0].use.effects[2].use.effects[0]"
         );
         assert_eq!(last.file.as_deref(), Some("last.yml"));
+    }
+
+    #[test]
+    fn a_use_is_looked_for_in_the_open_folder_and_then_beside_its_document() {
+        let one = |name: &str| format!("effects: [{{type: yield, name: {name}, value: 1}}]");
+        let folder = folder(&[
+            ("both.yml", &one("in_the_folder")),
+            ("flows/both.yml", &one("beside")),
+            ("flows/own.yml", &one("own")),
+        ]);
+        let text = "effects:\n\
+             - {type: use, name: a, path: both.yml}\n\
+             - {type: use, name: b, path: own.yml}\n";
+        let steps = check(folder.path(), "flows/a.yml", text, None)
+            .outline
+            .steps;
+        let files: Vec<_> = steps.iter().map(|it| it.steps[0].file.as_deref()).collect();
+        assert_eq!(files, [Some("both.yml"), Some("flows/own.yml")]);
+    }
+
+    #[test]
+    fn a_use_of_what_is_no_file_or_too_long_stays_one_step() {
+        let long = format!(
+            "effects: [{{type: yield, name: a, value: 1}}]\n{}",
+            "#".repeat(2_000_000)
+        );
+        let folder = folder(&[("long.yml", &long), ("folder.yml/a.yml", "")]);
+        for name in ["/dev/zero", "long.yml", "folder.yml", "gone.yml"] {
+            let text = format!("effects: [{{type: use, name: a, path: {name}}}]");
+            let found = check(folder.path(), "a.yml", &text, None);
+            assert_eq!(found.outline.steps[0].steps, [], "{name}");
+        }
     }
 
     #[test]
@@ -739,6 +825,13 @@ mod tests {
         let text = r#"{"flow": "tree", "effects": []}"#;
         let found = check(folder.path(), "a.json", text, None);
         assert_eq!(found.outline.flow, Flow::Tree);
+        let with_comma = r#"{"flow": "tree", "effects": [],}"#;
+        for found in [
+            inspect(folder.path(), "a.json", with_comma, None),
+            check(folder.path(), "a.json", with_comma, None),
+        ] {
+            assert_eq!(messages(&found).len(), 1);
+        }
     }
 
     #[test]
@@ -749,9 +842,11 @@ mod tests {
         )]);
         let folder = folder(&[]);
         let text = "effects:\n- {type: prompt, name: a, template: Hello, group: gpu}\n";
-        let check = |runtime| check(folder.path(), "a.yml", text, runtime);
-        assert_eq!(messages(&check(None)).len(), 1);
         let runtime = crate::project::config_runtime(folder.path(), home.path());
-        assert_eq!(messages(&check(runtime)), [""; 0]);
+        for look in [inspect, check] {
+            let look = |runtime| look(folder.path(), "a.yml", text, runtime);
+            assert_eq!(messages(&look(None)).len(), 1);
+            assert_eq!(messages(&look(runtime.clone())), [""; 0]);
+        }
     }
 }

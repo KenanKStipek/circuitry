@@ -78,11 +78,12 @@ describe("the steps of a document that is used", () => {
       reads: [{ path: "prime.goal.value", step: "effects[0].effects[0]", document_path: "effects[0].effects[1].template", span }],
     }),
   ];
-  const checked: Outline = { ...outline, steps: [step("effects[0]", { kind: "use", uses, steps: inside })] };
+  const checked: Outline = { ...outline, steps: [step("effects[0]", { kind: "use", uses, flow: "tree", steps: inside })] };
 
   it("stay between two checks, also when the step has moved", () => {
     const now: Outline = { ...outline, steps: [step("effects[0]"), step("effects[1]", { kind: "use", uses })] };
     const [, used] = withUsedSteps(now, checked).steps;
+    expect(used!.flow).toBe("tree");
     expect(used!.steps.map(({ document_path }) => document_path)).toEqual(["effects[1].effects[0]", "effects[1].effects[1]"]);
     expect(used!.steps[1]!.reads[0]).toMatchObject({
       step: "effects[1].effects[0]",

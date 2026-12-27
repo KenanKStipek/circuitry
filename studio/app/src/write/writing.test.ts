@@ -40,7 +40,7 @@ afterEach(() => {
 describe("what is known of the text", () => {
   it("is looked at after a pause, and checked after a longer one", async () => {
     const { inspection } = recorded("issue");
-    const inspect = vi.fn(async (_text: string) => inspection);
+    const inspect = vi.fn(async (_path: string, _text: string) => inspection);
     const checkDocument = vi.fn(async (_path: string, _text: string) => inspection);
     const { type, wait } = await open({ inspect, checkDocument });
     inspect.mockClear();
@@ -52,7 +52,8 @@ describe("what is known of the text", () => {
     expect(inspect).not.toHaveBeenCalled();
     await wait(1);
     expect(inspect).toHaveBeenCalledTimes(1);
-    expect(inspect.mock.calls[0]![0]).toMatch(/^###? /);
+    expect(inspect.mock.calls[0]![0]).toBe("issue.yml");
+    expect(inspect.mock.calls[0]![1]).toMatch(/^###? /);
     expect(checkDocument).not.toHaveBeenCalled();
     await wait(CHECK_AFTER_MS);
     expect(checkDocument).toHaveBeenCalledTimes(1);
@@ -96,9 +97,106 @@ describe("what is known of the text", () => {
     expect(writing.counts().errors).toBe(1);
   });
 
+  it("keeps what only the check can tell while one types on", async () => {
+    const { inspection } = recorded("issue");
+    const { problems } = recorded("a misspelt key").inspection;
+    const gone = { ...problems[0]!, message: "gone.md isn't there", needs_disk: true, span: inspection.outline.steps[0]!.span };
+    let onDisk = [gone];
+    const { writing, view, type, wait } = await open({
+      inspect: async () => inspection,
+      checkDocument: async () => ({ ...inspection, problems: onDisk }),
+    });
+    const told = () => view.dom.querySelector(".problem-box")?.textContent;
+    expect(writing.counts().errors).toBe(1);
+    expect(told()).toContain("gone.md");
+    type("#");
+    await wait(INSPECT_AFTER_MS);
+    expect(writing.counts().errors).toBe(1);
+    expect(told()).toContain("gone.md");
+    onDisk = [];
+    await wait(CHECK_AFTER_MS);
+    expect(writing.counts().errors).toBe(0);
+    expect(told()).toBeUndefined();
+  });
+
   it("is told when the core can't say it", async () => {
     const { failed } = await open({ inspect: () => Promise.reject(new Error("no answer")) });
     expect(failed).toHaveBeenCalledWith(new Error("no answer"));
+  });
+});
+
+describe("a document that uses another file", () => {
+  /** `issue.yml` as if it used `triage.yml`: it has as many mistakes as there are `!` in that. */
+  async function openUser(more: Partial<Core> = {}) {
+    const { inspection } = recorded("issue");
+    const [problem] = recorded("a misspelt key").inspection.problems;
+    const checkDocument = vi.fn(async (path: string, _text: string): Promise<Inspection> => {
+      const used = (window as unknown as { studioDisk: Map<string, string> }).studioDisk.get("triage.yml")!;
+      const marks = path === "issue.yml" ? used.split("!").length - 1 : 0;
+      return { ...inspection, problems: Array.from({ length: marks }, () => ({ ...problem!, needs_disk: true })) };
+    });
+    const opened = await open({ inspect: async () => inspection, checkDocument, ...more });
+    expect(opened.writing.counts().errors).toBe(0);
+    checkDocument.mockClear();
+    return { ...opened, checkDocument };
+  }
+
+  it("is read again when it is shown", async () => {
+    const { writing, type, wait } = await openUser();
+    await writing.openFile("triage.yml");
+    await wait(0);
+    type("#!\n");
+    expect(await writing.saveShown()).toBe(true);
+    await writing.openFile("issue.yml");
+    await wait(0);
+    expect(writing.counts().errors).toBe(1);
+  });
+
+  it("is read again when that is saved beside it", async () => {
+    const { writing, view, wait, disk } = await openUser();
+    await writing.openFile("prompts/tone.md");
+    disk.set("triage.yml", "#!");
+    view.dispatch({ changes: { from: 0, insert: "Hello. " } });
+    expect(await writing.saveShown()).toBe(true);
+    await wait(0);
+    expect(writing.documentPath()).toBe("issue.yml");
+    expect(writing.counts().errors).toBe(1);
+  });
+
+  it("is read again when another program changes that, open or not, and only then", async () => {
+    const { writing, wait, disk, checkDocument } = await openUser();
+    await writing.look();
+    await wait(0);
+    expect(checkDocument).not.toHaveBeenCalled();
+    disk.set("triage.yml", `#!\n${disk.get("triage.yml")}`);
+    await writing.look();
+    await wait(0);
+    expect(writing.counts().errors).toBe(1);
+    expect(checkDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it("isn't what an older check says that ends after the last one", async () => {
+    const { inspection } = recorded("issue");
+    const [problem] = recorded("a misspelt key").inspection.problems;
+    const answers: ((inspection: Inspection) => void)[] = [];
+    const { writing, wait, disk } = await open({ checkDocument: () => new Promise((resolve) => answers.push(resolve)) });
+    disk.set("triage.yml", "#");
+    await writing.look();
+    const [older, last] = answers;
+    last!({ ...inspection, problems: [problem!] });
+    await wait(0);
+    older!(inspection);
+    await wait(0);
+    expect(writing.counts().errors).toBe(1);
+  });
+
+  it("gives its place in the outline to another document when it is closed behind a prompt", async () => {
+    const { writing, wait } = await open();
+    await writing.openFile("prompts/tone.md");
+    writing.close("issue.yml");
+    await wait(0);
+    expect(writing.documentPath()).toBeNull();
+    expect(writing.inspection()).toBeNull();
   });
 });
 
@@ -256,7 +354,7 @@ describe("a change on the disk", () => {
     let answer = (_now: FileText) => {};
     const look: Core["look"] = ([file]) =>
       new Promise((resolve) => {
-        answer = (now) => resolve({ folder: null, changed: file ? [{ path: file.path, now }] : [] });
+        answer = (now) => resolve({ folder: null, contents_changed: true, changed: file ? [{ path: file.path, now }] : [] });
       });
     const { writing, failed } = await open({ look });
     const looked = writing.look();
