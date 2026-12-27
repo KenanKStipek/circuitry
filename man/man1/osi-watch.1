@@ -52,8 +52,9 @@ Switches off the scope icon\*(Aqs trace: the header draws a still frame in its
 place instead
 .TP
 \fB\-\-theme\fR \fI<THEME>\fR
-The colour theme. \fBOSI_THEME\fR is used when this isn\*(Aqt given;
-\fBterminal\fR (today\*(Aqs look) otherwise
+The colour theme, a built\-in one or one of your own; \fBosi themes\fR lists
+them. \fBOSI_THEME\fR is used when this isn\*(Aqt given; \fBterminal\fR
+(today\*(Aqs look) otherwise
 
 \fIPossible values:\fR
 .RS 14
@@ -102,7 +103,8 @@ watching.
 .SH ENVIRONMENT
 .TP
 .B OSI_THEME
-The colour theme, when --theme isn't given. terminal (today's look) otherwise.
+The colour theme, a built-in one or one of your own, when --theme isn't given.
+terminal (today's look) otherwise.
 .TP
 .B OSI_HISTORY
 OSI_HISTORY=off turns run history off, the same as --no-history: nothing is
@@ -130,6 +132,11 @@ file), when it's set.
 .B CI
 Forces the plain-text stream, the same as --log.
 .SH FILES
+.TP
+.I ~/.config/circuitry/themes/<name>.toml
+A colour theme of your own: base names the theme it starts from, and [colors]
+has the roles it changes, as #rrggbb. osi themes lists every theme, and the
+roles are in osi's README.
 .TP
 .I ~/.local/state/circuitry/osi/history/
 Per-document run history: one record per finished run, read back for the
