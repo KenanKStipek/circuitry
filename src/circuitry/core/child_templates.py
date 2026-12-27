@@ -9,7 +9,11 @@ when its step runs. So the first rendering has to leave two things alone
   run yet; the second rendering has its value.
 * A ``{{`` in a value that it puts in stays text. The value may be a model's
   answer or a page from the web, and as a tag it would read the child's state.
-  In a field that is rendered again it is quoted (:func:`_quoted`).
+  In a field that is rendered again it is quoted (:mod:`core.template_quote`).
+
+A value can also write a brace so that only YAML reads it as one (``\\x7b``). So
+what is marked are the ``{{`` of the document's own, before it is parsed: any
+other that is there afterwards is text.
 
 The value of a tag can also be the child itself, or steps of it
 (``inline: "{{{prime.plan.value}}}"``). The tags in that are the child's own.
@@ -20,13 +24,15 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from itertools import zip_longest
 from typing import Any
 
 from .prompt_compose import expand_partials, inline_as_written
+from .template_quote import as_template, quoted_at, without_quotes
 from .templates import TemplateError, render_template
 from .yaml_load import load_yaml
 
-__all__ = ["ChildDocument", "as_template", "render_child_document", "render_child_text"]
+__all__ = ["ChildDocument", "render_child_document", "render_child_text"]
 
 #: What a path that starts at the top of the state starts with.
 _ROOTS = frozenset({"prime", "input", "runtime"})
@@ -57,17 +63,9 @@ _REFERENCE_KEYS = frozenset({"from", "default", "as"})
 _CONDITION_FIELDS = frozenset({"if", "while", "expect"})
 _CONDITION_TEMPLATES = frozenset({"template", "question", "criteria", "state"})
 
-#: ``{{`` as text: other delimiters for as long as the braces last.
-_QUOTED = re.compile(r"\{\{=<% %>=\}\}(\{+)<%=\{\{ \}\}=%>")
-
-
-def _quoted(braces: str) -> str:
-    return "{{=<% %>=}}" + braces + "<%={{ }}=%>"
-
-
-def as_template(text: str) -> str:
-    """The template that renders to *text*, whatever tags there are in it."""
-    return re.sub(r"\{\{+", lambda braces: _quoted(braces.group()), text)
+#: How many places for values on lines of their own are tried
+#: (:func:`_own_values`); each takes up to three readings of the whole text.
+_MOST_PLACES_TRIED = 50
 
 
 @dataclass(frozen=True)
@@ -134,8 +132,8 @@ def _parsed(text: str) -> Any:
 
 @dataclass(frozen=True)
 class _Piece:
-    """A stretch of a template: ``text``, a ``value`` that the first rendering
-    puts in, or a tag that is ``kept``."""
+    """A stretch of a template: ``text``, text that is ``quoted``, a ``value``
+    that the first rendering puts in, or a tag that is ``kept``."""
 
     kind: str
     source: str
@@ -205,10 +203,10 @@ class _Template:
             start = template.find(left, at)
             if start < 0:
                 break
-            if quoted := _QUOTED.match(template, start) if left == "{{" else None:
+            if quoted := quoted_at(template, start) if left == "{{" else None:
                 pieces.append(_Piece("text", template[at:start]))
-                pieces.append(_Piece("value", quoted.group()))
-                at = quoted.end()
+                at = quoted[1]
+                pieces.append(_Piece("quoted", template[start:at]))
                 continue
             inside = start + len(left)
             stop = template.find(right, inside)
@@ -261,7 +259,7 @@ _KEPT_PARTIAL = "__circuitry_kept_partial_"
 
 @dataclass(frozen=True)
 class _Marks:
-    """Four characters that the rendered text has nowhere, to mark in it what
+    """Five characters that the rendered text has nowhere, to mark in it what
     came from where until it is a document."""
 
     first: int
@@ -269,8 +267,8 @@ class _Marks:
     @classmethod
     def for_text(cls, *texts: str) -> _Marks:
         lowered = [text.lower() for text in texts]
-        for first in range(0xE000, 0xF8FC, 4):
-            codes = range(first, first + 4)
+        for first in range(0xE000, 0xF8FB, 5):
+            codes = range(first, first + 5)
             # Nor written as an escape, which YAML reads as the character.
             if not any(
                 chr(code) in text or f"{code:x}" in text for code in codes for text in lowered
@@ -292,7 +290,13 @@ class _Marks:
 
     @property
     def brace(self) -> str:
+        """Stands for a brace of a value, which YAML then reads as text."""
         return chr(self.first + 3)
+
+    @property
+    def own(self) -> str:
+        """Stands between the braces of a ``{{`` of the document's own."""
+        return chr(self.first + 4)
 
 
 @dataclass(frozen=True)
@@ -311,36 +315,48 @@ class _Rendered:
         return [(index % 2 == 1, part) for index, part in enumerate(re.split(either, self.text))]
 
     def with_marked_braces(self, is_data: Callable[[int], bool]) -> str:
-        """The text with a mark for each brace that a value put in and that
-        could open a tag, for the values that are data."""
-        assert self.marks is not None
-        text, data = "", bytearray()
+        """The text with its marks for braces: those that could open a tag are
+        the document's own, or came with a value that is data."""
+        marks = self.marks
+        assert marks is not None
+        parts, data = [], bytearray()
         for index, (put_in, part) in enumerate(self.values()):
-            text += part
+            parts.append(part)
             data += bytes([put_in and is_data(index // 2)]) * len(part)
 
         def mark(match: re.Match[str]) -> str:
-            assert self.marks is not None
-            run = match.group(1)
-            opens = len(run) > 1 or match.group(2)
-            marked = opens and any(data[match.start(1) : match.end(1)])
-            return (self.marks.brace * len(run) if marked else run) + match.group(2)
+            run, tag = match.groups()
+            if len(run) == 1 and not tag:
+                return "{"
+            if marks.brace in run or any(data[match.start(1) : match.end(1)]):
+                return marks.brace * len(run) + tag
+            return marks.own.join(run) + tag
 
-        return re.sub(rf"(\{{+)({self.marks.tag}?)", mark, text)
+        return re.sub(rf"([{{{marks.brace}]+)({marks.tag}?)", mark, "".join(parts))
 
     def unmarked(self, text: str, *, is_template: bool) -> str:
-        if self.marks is None:
+        """*text* as it reads, or the template for it: there each ``{{`` that
+        isn't the document's own is quoted."""
+        marks = self.marks
+        if marks is None:
             return text
-        braces = re.compile(f"{self.marks.brace}+")
-        text = braces.sub(
-            lambda run: _quoted("{" * len(run.group())) if is_template else "{" * len(run.group()),
-            text,
-        )
-        return re.sub(
-            f"{self.marks.tag}(\\d+){self.marks.tag}",
-            lambda tag: self.kept[int(tag.group(1))],
-            text,
-        )
+        own_tag = rf"(\{{(?:{marks.own}\{{)+|{marks.tag}\d+{marks.tag})"
+        parts = re.split(own_tag, text)
+        result = ""
+        for part, tag in zip_longest(parts[::2], parts[1::2]):
+            read = part.replace(marks.brace, "{")
+            result += as_template(read, before_a_tag=tag is not None) if is_template else read
+            if tag and tag[0] == marks.tag:
+                result += self.kept[int(tag[1:-1])]
+            elif tag:
+                result += tag.replace(marks.own, "")
+        return result
+
+    def without_own_marks(self, document: Any) -> Any:
+        if self.marks is None:
+            return document
+        own = self.marks.own
+        return _map_strings(document, lambda text, _: text.replace(own, ""))
 
 
 def _render(
@@ -368,12 +384,15 @@ def _render(
     plain_template = "".join(piece.source for piece in pieces if piece.kind != "kept")
     plain = render_template(plain_template, ctx, label="inline")
     if not kept and "{{" not in plain:
-        return _Rendered(plain)
+        # In quotes, YAML makes a brace of `\x7b`.
+        return _Rendered(plain, _Marks.for_text(plain) if "\\" in plain else None)
     marks = _Marks.for_text(plain_template, plain)
     marked, count = "", 0
     for piece in pieces:
         if piece.kind == "value":
             marked += marks.opening + piece.source + marks.closing
+        elif piece.kind == "quoted":
+            marked += without_quotes(piece.source, marks.brace)
         elif piece.kind == "kept":
             marked += f"{marks.tag}{count}{marks.tag}"
             count += 1
@@ -527,7 +546,7 @@ def render_child_text(
     names = _names(inline_as_written(template), ctx)
     rendered, text, document = attempt(names)
     if document is not None:
-        found = _names(document, ctx)
+        found = _names(rendered.without_own_marks(document), ctx)
         if found != names:
             rendered, text, document = attempt(found)
     if rendered.marks is None:
@@ -554,6 +573,8 @@ def _own_values(rendered: _Rendered, clean: Callable[[str], str]) -> set[int]:
     marks = rendered.marks
     assert marks is not None
     values = rendered.values()
+    if len(values) == 1:
+        return set()
     text = clean(
         "".join(
             f"{marks.opening}{index // 2}{marks.closing}" if put_in else part
@@ -567,7 +588,8 @@ def _own_values(rendered: _Rendered, clean: Callable[[str], str]) -> set[int]:
     # Where a value brings lines of the document, a mark alone doesn't have to
     # be YAML: "{{{prime.plan.value}}}", and below it one more step. So each
     # value that has its line to itself is tried as a text, as an entry of a
-    # list and as a field. Those that weren't tried yet are comments.
+    # list and as a field. Those that weren't tried yet are comments, and all
+    # of them stay it when there are too many: each try reads the whole text.
     lines = text.split("\n")
     whole_line = re.compile(rf"([ \t]*)({marks.opening}(\d+){marks.closing})[ \t]*")
     found = [whole_line.fullmatch(line) for line in lines]
@@ -581,8 +603,10 @@ def _own_values(rendered: _Rendered, clean: Callable[[str], str]) -> set[int]:
         groups[-1].append((at, match))
         lines[at] = match.group(1) + "#"
     own, _ = _places(_parsed("\n".join(lines)), marks)
+    if len(groups) > _MOST_PLACES_TRIED:
+        return own
     for group in groups:
-        for start, end in (("", ""), ("- ", ""), ("", f"{marks.brace}:")):
+        for start, end in (("", ""), ("- ", ""), ("", f"{marks.own}:")):
             attempt = lines.copy()
             for at, match in group:
                 attempt[at] = match.group(1) + start + match.group(2) + end
@@ -614,7 +638,7 @@ def _places(document: Any, marks: _Marks) -> tuple[set[int], set[int]]:
 
     def step(node: dict[Any, Any]) -> None:
         for key, value in node.items():
-            if isinstance(key, str) and key.endswith(marks.brace):
+            if isinstance(key, str) and key.endswith(marks.own):
                 # Tried as a field. Below it can be more steps of its last list.
                 # Values with nothing else there can as well be its text.
                 text = only_values(value)

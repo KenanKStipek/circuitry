@@ -55,6 +55,7 @@ fn is_plain_identifier(segment: &str) -> bool {
 /// sigil must immediately follow `{{` with no leading whitespace, and
 /// `{{{>x}}}` (a "no escape" tag, not a partial) is excluded.
 pub(crate) fn partial_references(text: &str) -> BTreeSet<String> {
+    let text: &str = &electricity_template::without_quotes(text, 'x');
     let bytes = text.as_bytes();
     let mut names = BTreeSet::new();
     let mut i = 0;
@@ -240,7 +241,8 @@ pub fn inline_as_written(text: &str) -> Option<Value> {
     static ANY_TAG: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\{\{\{[^{}]*\}\}\}|\{\{([#^/!=]?)[^{}]*\}\}").expect("a valid pattern")
     });
-    let without_tags = ANY_TAG.replace_all(text, |tag: &regex::Captures<'_>| {
+    let text = electricity_template::without_quotes(text, 'x');
+    let without_tags = ANY_TAG.replace_all(&text, |tag: &regex::Captures<'_>| {
         let puts_in_nothing = tag.get(1).is_some_and(|sigil| !sigil.is_empty());
         if puts_in_nothing { "" } else { "0" }
     });
@@ -865,7 +867,8 @@ pub(crate) fn tree_sibling_warnings(
 fn declared_prompt_syntax_errors(declared: &IndexMap<String, String>) -> Vec<Finding> {
     let mut errors = Vec::new();
     for (name, text) in declared {
-        match electricity_template::tokens(text) {
+        let text = electricity_template::without_quotes(text, 'x');
+        match electricity_template::tokens(&text) {
             Err(electricity_template::TokensError::TooDeeplyNested(_)) => {}
             Err(reason) => {
                 errors.push(Finding::at(

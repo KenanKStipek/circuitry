@@ -20,6 +20,10 @@ fn tags<'a>(
 ) {
     let mut rest = template;
     while let Some(start) = rest.find("{{") {
+        if let Some((_, length)) = electricity_template::quoted_at(&rest[start..]) {
+            rest = &rest[start + length..];
+            continue;
+        }
         let Some((is_partial, path, after)) = value_tag(&rest[start + 2..]) else {
             rest = &rest[start + 1..];
             continue;

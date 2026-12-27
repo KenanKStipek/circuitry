@@ -10,7 +10,11 @@
 //!   hasn't run yet; the second rendering has its value.
 //! * A `{{` in a value that it puts in stays text. The value may be a model's
 //!   answer or a page from the web, and as a tag it would read the child's
-//!   state. In a field that is rendered again it is quoted ([`quoted`]).
+//!   state. In a field that is rendered again it is quoted ([`as_template`]).
+//!
+//! A value can also write a brace so that only YAML reads it as one (`\x7b`).
+//! So what is marked are the `{{` of the document's own, before it is parsed:
+//! any other that is there afterwards is text.
 //!
 //! The value of a tag can also be the child itself, or steps of it
 //! (`inline: "{{{prime.plan.value}}}"`). The tags in that are the child's own.
@@ -18,7 +22,7 @@
 use std::collections::BTreeSet;
 
 use electricity_compiler::inline_as_written;
-use electricity_template::ScopeRoot;
+use electricity_template::{ScopeRoot, as_template, quoted_at, without_quotes};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use electricity_yaml::YamlError;
@@ -53,34 +57,9 @@ const REFERENCE_KEYS: [&str; 3] = ["from", "default", "as"];
 const CONDITION_FIELDS: [&str; 3] = ["if", "while", "expect"];
 const CONDITION_TEMPLATES: [&str; 4] = ["template", "question", "criteria", "state"];
 
-const QUOTE_OPENS: &str = "{{=<% %>=}}";
-const QUOTE_CLOSES: &str = "<%={{ }}=%>";
-
-/// `{{` as text: other delimiters for as long as the braces last.
-fn quoted(braces: &str) -> String {
-    format!("{QUOTE_OPENS}{braces}{QUOTE_CLOSES}")
-}
-
-/// The template that renders to *text*, whatever tags there are in it.
-pub(crate) fn as_template(text: &str) -> String {
-    let mut template = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("{{") {
-        let after = rest[at..].trim_start_matches('{');
-        template.push_str(&rest[..at]);
-        template.push_str(&quoted(&rest[at..rest.len() - after.len()]));
-        rest = after;
-    }
-    template + rest
-}
-
-/// The length of a [`quoted`] that *text* starts with.
-fn quoted_len(text: &str) -> Option<usize> {
-    let braces = text.strip_prefix(QUOTE_OPENS)?;
-    let rest = braces.trim_start_matches('{');
-    let is_quoted = rest.len() < braces.len() && rest.starts_with(QUOTE_CLOSES);
-    is_quoted.then(|| text.len() - rest.len() + QUOTE_CLOSES.len())
-}
+/// How many places for values on lines of their own are tried
+/// ([`Marked::own_values`]); each takes up to three readings of the whole text.
+const MOST_PLACES_TRIED: usize = 50;
 
 /// What both renderings of a child need of the document around it.
 pub(crate) struct Around<'a, R> {
@@ -162,6 +141,8 @@ impl Names {
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Text,
+    /// Text that is quoted.
+    Quoted,
     /// A tag whose value the first rendering puts in.
     Value,
     /// A tag of the child.
@@ -241,10 +222,10 @@ impl<R: ScopeRoot> Reader<'_, R> {
             };
             let usual = left == "{{" && right == "}}";
             if left == "{{" {
-                if let Some(len) = quoted_len(&template[start..]) {
+                if let Some((_, length)) = quoted_at(&template[start..]) {
                     pieces.push((Kind::Text, template[at..start].to_string()));
-                    at = start + len;
-                    pieces.push((Kind::Value, template[start..at].to_string()));
+                    at = start + length;
+                    pieces.push((Kind::Quoted, template[start..at].to_string()));
                     continue;
                 }
             }
@@ -324,21 +305,24 @@ impl<R: ScopeRoot> Reader<'_, R> {
     }
 }
 
-/// Four characters that the rendered text has nowhere, to mark in it what came
+/// Five characters that the rendered text has nowhere, to mark in it what came
 /// from where until it is a document.
 #[derive(Clone, Copy)]
 struct Marks {
     opening: char,
     closing: char,
     tag: char,
+    /// Stands for a brace of a value, which YAML then reads as text.
     brace: char,
+    /// Stands between the braces of a `{{` of the document's own.
+    own: char,
 }
 
 impl Marks {
-    fn for_text(texts: [&str; 2]) -> Result<Marks, String> {
-        let lowered = texts.map(str::to_lowercase);
-        for first in (0xE000_u32..0xF8FC).step_by(4) {
-            let marks: Vec<char> = (first..first + 4).filter_map(char::from_u32).collect();
+    fn for_text(texts: &[&str]) -> Result<Marks, String> {
+        let lowered: Vec<String> = texts.iter().map(|text| text.to_lowercase()).collect();
+        for first in (0xE000_u32..0xF8FB).step_by(5) {
+            let marks: Vec<char> = (first..first + 5).filter_map(char::from_u32).collect();
             // Nor written as an escape, which YAML reads as the character.
             let is_free = |mark: &char| {
                 let code = format!("{:x}", *mark as u32);
@@ -351,6 +335,7 @@ impl Marks {
                     closing: marks[1],
                     tag: marks[2],
                     brace: marks[3],
+                    own: marks[4],
                 });
             }
         }
@@ -380,8 +365,8 @@ impl Marked {
             .map(|(index, part)| (index / 2, index % 2 == 1, part))
     }
 
-    /// The text with a mark for each brace that a value put in and that could
-    /// open a tag, for the values that are data.
+    /// The text with its marks for braces: those that could open a tag are the
+    /// document's own, or came with a value that is data.
     fn with_marked_braces(&self, is_data: impl Fn(usize) -> bool) -> String {
         let mut chars: Vec<(char, bool)> = Vec::with_capacity(self.text.len());
         for (number, put_in, part) in self.values() {
@@ -393,7 +378,7 @@ impl Marked {
         while at < chars.len() {
             let run = chars[at..]
                 .iter()
-                .take_while(|(one, _)| *one == '{')
+                .take_while(|(one, _)| *one == '{' || *one == self.marks.brace)
                 .count();
             if run == 0 {
                 text.push(chars[at].0);
@@ -405,37 +390,58 @@ impl Marked {
                 || chars
                     .get(end)
                     .is_some_and(|(one, _)| *one == self.marks.tag);
-            let marked = opens && chars[at..end].iter().any(|(_, from_data)| *from_data);
-            let brace = if marked { self.marks.brace } else { '{' };
-            text.extend(std::iter::repeat_n(brace, run));
+            let is_text = |(one, from_data): &(char, bool)| *from_data || *one != '{';
+            if !opens {
+                text.push('{');
+            } else if chars[at..end].iter().any(is_text) {
+                text.extend(std::iter::repeat_n(self.marks.brace, run));
+            } else {
+                text.push('{');
+                for _ in 1..run {
+                    text.push(self.marks.own);
+                    text.push('{');
+                }
+            }
             at = end;
         }
         text
     }
 
+    /// *text* as it reads, or the template for it: there each `{{` that isn't
+    /// the document's own is quoted.
     fn unmarked(&self, text: &str, is_template: bool) -> String {
+        let marks = self.marks;
+        let read = |part: &str, before_a_tag: bool| {
+            let part = part.replace(marks.brace, "{");
+            if is_template {
+                as_template(&part, before_a_tag)
+            } else {
+                part
+            }
+        };
         let mut result = String::with_capacity(text.len());
         let mut rest = text;
-        while let Some(at) = rest.find([self.marks.brace, self.marks.tag]) {
-            result.push_str(&rest[..at]);
-            rest = &rest[at..];
-            if let Some(tag) = rest.strip_prefix(self.marks.tag) {
-                let (number, after) = tag.split_once(self.marks.tag).unwrap_or((tag, ""));
+        while let Some(at) = rest.find([marks.own, marks.tag]) {
+            if let Some(tag) = rest[at..].strip_prefix(marks.tag) {
+                result.push_str(&read(&rest[..at], true));
+                let (number, after) = tag.split_once(marks.tag).unwrap_or((tag, ""));
                 let kept = number.parse().ok().and_then(|at: usize| self.kept.get(at));
                 result.push_str(kept.map_or("", String::as_str));
                 rest = after;
                 continue;
             }
-            let after = rest.trim_start_matches(self.marks.brace);
-            let braces = "{".repeat((rest.len() - after.len()) / self.marks.brace.len_utf8());
-            if is_template {
-                result.push_str(&quoted(&braces));
-            } else {
-                result.push_str(&braces);
+            // The first brace of the document's own is before its mark.
+            let own = at - usize::from(rest[..at].ends_with('{'));
+            result.push_str(&read(&rest[..own], true));
+            result.push_str(&rest[own..at]);
+            rest = &rest[at..];
+            while let Some(after) = rest.strip_prefix(marks.own) {
+                let brace = usize::from(after.starts_with('{'));
+                result.push_str(&after[..brace]);
+                rest = &after[brace..];
             }
-            rest = after;
         }
-        result + rest
+        result + &read(rest, false)
     }
 
     /// Which of the values that were put into a text are the document, or
@@ -455,6 +461,9 @@ impl Marked {
                 text.push_str(part);
             }
         }
+        if count == 0 {
+            return BTreeSet::new();
+        }
         let text = electricity_yaml::clean_yaml_fences(&text);
         let places = Places::of(&text, marks);
         if (0..count).all(|number| places.has(number)) {
@@ -465,7 +474,8 @@ impl Marked {
         // to be YAML: `{{{prime.plan.value}}}`, and below it one more step. So
         // each value that has its line to itself is tried as a text, as an
         // entry of a list and as a field. Those that weren't tried yet are
-        // comments.
+        // comments, and all of them stay it when there are too many: each try
+        // reads the whole text.
         let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
         let mut groups: Vec<Vec<WholeLine>> = Vec::new();
         for (at, line) in text.split('\n').enumerate() {
@@ -485,7 +495,10 @@ impl Marked {
             }
         }
         let mut own = Places::of(&lines.join("\n"), marks).own;
-        let field = format!("{}:", marks.brace);
+        if groups.len() > MOST_PLACES_TRIED {
+            return own;
+        }
+        let field = format!("{}:", marks.own);
         for group in groups {
             for (start, end) in [("", ""), ("- ", ""), ("", field.as_str())] {
                 let mut attempt = lines.clone();
@@ -596,7 +609,7 @@ impl Places {
         for (key, value) in step {
             let tried_as_field = key
                 .as_str()
-                .and_then(|key| key.strip_suffix(self.marks.brace));
+                .and_then(|key| key.strip_suffix(self.marks.own));
             if let Some(field) = tried_as_field {
                 // Below it can be more steps of its last list. Values with
                 // nothing else there can as well be its text.
@@ -675,19 +688,28 @@ fn render<R: ScopeRoot>(
     for (kind, source) in &pieces {
         match kind {
             Kind::Kept => kept.push(source.clone()),
-            Kind::Text | Kind::Value => plain_template.push_str(source),
+            _ => plain_template.push_str(source),
         }
     }
     let plain = render(&plain_template)?;
     if kept.is_empty() && !plain.contains("{{") {
-        return Ok(Rendered::Plain(plain));
+        // In quotes, YAML makes a brace of `\x7b`.
+        if !plain.contains('\\') {
+            return Ok(Rendered::Plain(plain));
+        }
+        return Ok(Rendered::Marked(Marked {
+            marks: Marks::for_text(&[&plain])?,
+            text: plain,
+            kept,
+        }));
     }
-    let marks = Marks::for_text([&plain_template, &plain])?;
+    let marks = Marks::for_text(&[&plain_template, &plain])?;
     let mut marked = String::new();
     let mut count = 0;
     for (kind, source) in &pieces {
         match kind {
             Kind::Text => marked.push_str(source),
+            Kind::Quoted => marked.push_str(&without_quotes(source, marks.brace)),
             Kind::Value => {
                 marked.push(marks.opening);
                 marked.push_str(source);
@@ -882,7 +904,14 @@ pub(crate) fn render_child_text<R: ScopeRoot>(
     let names = Names::of(inline_as_written(template).as_ref(), around.ctx);
     let (mut rendered, mut text, mut document) = attempt(&names)?;
     if let Ok(found) = &document {
-        let found = Names::of(Some(found), around.ctx);
+        let found = match &rendered {
+            Rendered::Plain(_) => Names::of(Some(found), around.ctx),
+            Rendered::Marked(marked) => {
+                let own = marked.marks.own;
+                let read = map_strings(found, &mut |text, _| Ok(text.replace(own, "")))?;
+                Names::of(Some(&read), around.ctx)
+            }
+        };
         if found != names {
             (rendered, text, document) = attempt(&found)?;
         }

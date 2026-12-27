@@ -11,6 +11,7 @@ description = "A pure-library port of core/complexity.py and core/router.py (iss
 electricity-value = { path = "../electricity-value" }
 electricity-config = { path = "../electricity-config" }
 electricity-pyre = { path = "../electricity-pyre" }
+electricity-template = { path = "../electricity-template" }
 fancy-regex = "0.14"
 
 [dev-dependencies]

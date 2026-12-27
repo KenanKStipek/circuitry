@@ -2,6 +2,9 @@
 //! the child of another document, whose templates are rendered twice (#1096).
 //! `scripts/generate_state_path_corpus.py` writes the documents, and what each
 //! of the readers in them must get; Circuitry's own tests run the same ones.
+//!
+//! So do `scripts/generate_value_text_corpus.py` and the last test for values
+//! that look like tags once YAML has read them: in a child they stay text.
 
 use electricity::run::RunRequest;
 use electricity_vm::CancellationToken;
@@ -11,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/state_paths.json");
+const VALUE_TEXTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/value_texts.json");
 
 fn temp_dir(name: &str) -> PathBuf {
     let id = std::process::id();
@@ -109,6 +113,21 @@ async fn every_reader_gets_what_the_writer_wrote() {
         assert_readers_got(&prime, &case["expected"], name);
         let prime = run(&dir, &in_a_child(document)).await;
         assert_readers_got(&prime, &case["expected"], &format!("{name} as a child"));
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_value_in_a_child_is_text_however_it_writes_its_braces() {
+    let cases = fs::read_to_string(VALUE_TEXTS).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(&cases).unwrap();
+    assert_eq!(cases.len(), 40);
+    let dir = temp_dir("value-texts");
+    for (seed, case) in cases.iter().enumerate() {
+        let prime = run(&dir, &case["document"]).await;
+        for (name, wanted) in case["expected"].as_object().unwrap() {
+            assert_eq!(&prime[name]["value"], wanted, "seed {seed}: {name}");
+        }
     }
     fs::remove_dir_all(&dir).unwrap();
 }

@@ -88,11 +88,13 @@
 //! state included — on a section push or a tag lookup.
 
 mod clean;
+mod quote;
 mod render;
 mod tokenizer;
 
 pub use clean::{MAX_LABEL_LENGTH, clean_label};
 pub use electricity_value::Value;
+pub use quote::{as_template, outside_quotes, quoted_at, without_quotes};
 pub use render::{ScopeRoot, json_splice, step};
 
 use tokenizer::{Tag, TokenizeError, TokenizeFailure};

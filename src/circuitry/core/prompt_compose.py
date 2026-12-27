@@ -54,6 +54,7 @@ import chevron.tokenizer  # type: ignore[import-untyped]
 import yaml  # type: ignore[import-untyped]
 
 from .finding import Finding
+from .template_quote import as_template, outside_quotes, without_quotes
 from .templates import (
     TemplateError,
     render_template,
@@ -556,16 +557,16 @@ def partial_references(text: str) -> set[str]:
     """Every name a ``{{> name}}`` tag in *text* names, for reference analysis
     (``cof check``, ``--resume``) alongside the existing ``prime.<name>``
     scan those already do."""
-    return {m.group(1).strip() for m in _PARTIAL_TAG.finditer(text)}
+    return {m.group(1).strip() for m in _PARTIAL_TAG.finditer(without_quotes(text))}
 
 
 def inline_as_written(text: str) -> Any:
     """The document of an ``inline:`` text before it is rendered, as far as it
     is one: something stands where a value goes. Tells the names of its steps."""
-    without_tags = _ANY_TAG.sub(lambda tag: "" if tag.group(1) else "0", text)
+    without_tags = _ANY_TAG.sub(lambda tag: "" if tag.group(1) else "0", without_quotes(text))
     try:
         return load_yaml(without_tags)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError):  # a ValueError for a date like 2024-02-30
         return None
 
 
@@ -598,7 +599,7 @@ def _declared_prompt_syntax_errors(declared: Mapping[str, str]) -> list[str]:
                 )
             )
             continue
-        for token_type, _value in chevron.tokenizer.tokenize(text):
+        for token_type, _value in chevron.tokenizer.tokenize(without_quotes(text)):
             if token_type == "set delimiter":
                 errors.append(
                     Finding(
@@ -1270,16 +1271,24 @@ def _unescape_variable_tags(text: str, *, label: str) -> str:
     whitespace. A set-delimiter tag is rejected rather than honoured — a
     declared prompt may not carry one (``cof check`` already rejects it for
     a checked document; this is the backstop for a generated/``use: inline``
-    one, #396 §2's "fails the same way, under on_error").
+    one, #396 §2's "fails the same way, under on_error"). Text that is quoted
+    (:mod:`core.template_quote`) stays it: its quote puts the delimiters back.
     """
     parts: list[str] = []
     try:
+        own_tokens = list(chevron.tokenizer.tokenize(without_quotes(text)))
         tokens = list(chevron.tokenizer.tokenize(text))
     except Exception as exc:
         raise TemplateError(f"{label}: malformed Mustache template: {exc}") from exc
+    if any(token_type == "set delimiter" for token_type, _ in own_tokens):
+        raise TemplateError(
+            f"{label}: a declared prompt may not use '{{{{=...=}}}}' "
+            "(set-delimiter) — it would change the delimiters of the "
+            "template that includes it."
+        )
     for token_type, value in tokens:
         if token_type == "literal":
-            parts.append(value)
+            parts.append(as_template(value, before_a_tag=True))
         elif token_type in ("variable", "no escape"):
             parts.append(f"{{{{&{value}}}}}")
         elif token_type == "section":
@@ -1294,13 +1303,8 @@ def _unescape_variable_tags(text: str, *, label: str) -> str:
             # `render_template`'s own unconditional rejection catches it
             # with its usual message, rather than silently mangling it.
             parts.append(f"{{{{>{value}}}}}")
-        elif token_type == "set delimiter":
-            raise TemplateError(
-                f"{label}: a declared prompt may not use '{{{{=...=}}}}' "
-                "(set-delimiter) — it would change the delimiters of the "
-                "template that includes it."
-            )
-        # comments are dropped — they render as nothing anyway.
+        # Comments are dropped — they render as nothing anyway. So are the
+        # delimiters of a quote; `as_template` has put its own around it.
     return "".join(parts)
 
 
@@ -1416,7 +1420,7 @@ def _expand(
         extra[key] = text
         return f"{{{{{{{key}}}}}}}"
 
-    return _PARTIAL_TAG.sub(replace, template)
+    return outside_quotes(lambda part: _PARTIAL_TAG.sub(replace, part), template)
 
 
 def expand_partials(

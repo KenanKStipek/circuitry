@@ -207,6 +207,12 @@ _TOKENS_PER_ITEM = 32
 #: tags, and the ``.`` implicit iterator.
 _TAG_RE = re.compile(r"\{\{\{?\s*([#^/&!>]?)\s*([^{}]*?)\s*\}?\}\}")
 
+#: Text that is quoted (``core.template_quote``, which this module can't
+#: import): there are no tags in it.
+_QUOTE_RE = re.compile(
+    r"\{\{=<([0-9]+)% %\1>=\}\}.*?<\1%=\{\{ \}\}=%\1>", re.DOTALL
+)
+
 #: Rounding applied to every reported float. Six places is far below any
 #: meaningful weight difference and keeps repr stable across platforms.
 _PLACES = 6
@@ -522,7 +528,7 @@ def _extract_references(template: str) -> tuple[list[str], list[str]]:
     seen: set[str] = set()
     seen_sections: set[str] = set()
 
-    for sigil, name in _TAG_RE.findall(template):
+    for sigil, name in _TAG_RE.findall(_QUOTE_RE.sub("", template)):
         if sigil in ("!", ">", "/"):
             continue
         cleaned = name.strip()

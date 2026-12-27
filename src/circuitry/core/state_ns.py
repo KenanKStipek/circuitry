@@ -53,6 +53,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .finding import BareInput, Replace, StateName, mistake
+from .template_quote import without_quotes
 
 logger = logging.getLogger(__name__)
 
@@ -528,6 +529,7 @@ def _check_bare_refs(
     *,
     location: str,
 ) -> None:
+    text = without_quotes(text)
     for match in _MUSTACHE_TAG.finditer(text):
         key = match.group(1)
         root = key.partition(".")[0]

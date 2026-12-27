@@ -724,6 +724,7 @@ fn check_bare_refs(
     loop_names: &BTreeSet<String>,
     location: &str,
 ) -> Result<(), CompileError> {
+    let text: &str = &electricity_template::without_quotes(text, 'x');
     for capture in mustache_tag_regex().captures_iter(text) {
         let key = &capture[1];
         let root = key.split('.').next().unwrap_or(key);

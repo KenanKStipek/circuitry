@@ -19,11 +19,11 @@ import yaml as _yaml  # type: ignore[import-untyped]
 
 from ..adapters import Adapter
 from ..cli.redaction import redact
-from .child_templates import as_template
 from .effect_identity import call_path
 from .label import render_effect_label
 from .primes import REFLECTOR_PRIME_V1
 from .store import Store
+from .template_quote import as_template
 from .templates import render_template
 from .use import UseDefinition, UseRuntime, _clean_yaml_fences
 

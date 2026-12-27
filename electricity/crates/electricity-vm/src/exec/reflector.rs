@@ -51,7 +51,6 @@
 //! inner-planner case used to skip every one of those writes, taking
 //! the same no-record branch as `VmError::Cancelled`).
 
-use super::child_templates::as_template;
 use super::live_scope::LiveRoot;
 use super::use_::{clean_yaml_fences, execute_use_with_ctx};
 use super::{CtxChain, CtxSource, key, store_err};
@@ -627,7 +626,7 @@ fn best_effort_context(store: &Store) -> String {
 /// *prime_text* is rendered already. The tags that are left in it are for the
 /// planner to read, so they go through the prompt's own rendering as text.
 fn prepend_prime_to_plan_prompt(region: &Region, plan_from_step: &str, prime_text: &str) -> Region {
-    let prime = as_template(prime_text);
+    let prime = electricity_template::as_template(prime_text, false);
     let rewrite = |ops: &[Op]| -> Vec<Op> {
         ops.iter()
             .map(|op| {

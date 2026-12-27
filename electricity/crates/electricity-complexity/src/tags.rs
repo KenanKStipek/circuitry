@@ -6,6 +6,7 @@
 
 use crate::ScoreError;
 use electricity_pyre::translate::{ResolvedFlags, translate};
+use electricity_template::{outside_quotes, without_quotes};
 use electricity_value::pycompat::py_strip;
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -31,7 +32,7 @@ pub fn extract_references(template: &str) -> Result<(usize, usize), ScoreError> 
     let re = tag_regex();
     let mut references: HashSet<String> = HashSet::new();
     let mut sections: HashSet<String> = HashSet::new();
-    for caps in re.captures_iter(template) {
+    for caps in re.captures_iter(&without_quotes(template, 'x')) {
         let caps = caps
             .map_err(|e| ScoreError::runtime_error(format!("state_references scan failed: {e}")))?;
         let sigil = caps.get(1).map(|m| m.as_str()).unwrap_or("");
@@ -58,7 +59,7 @@ pub fn extract_references(template: &str) -> Result<(usize, usize), ScoreError> 
 pub fn reference_names_sorted(template: &str) -> Result<Vec<String>, ScoreError> {
     let re = tag_regex();
     let mut references: HashSet<String> = HashSet::new();
-    for caps in re.captures_iter(template) {
+    for caps in re.captures_iter(&without_quotes(template, 'x')) {
         let caps = caps
             .map_err(|e| ScoreError::runtime_error(format!("state_references scan failed: {e}")))?;
         let sigil = caps.get(1).map(|m| m.as_str()).unwrap_or("");
@@ -85,7 +86,7 @@ pub fn reference_names_sorted(template: &str) -> Result<Vec<String>, ScoreError>
 pub fn find_tags(template: &str) -> Result<Vec<(String, String)>, ScoreError> {
     let re = tag_regex();
     let mut out = Vec::new();
-    for caps in re.captures_iter(template) {
+    for caps in re.captures_iter(&without_quotes(template, 'x')) {
         let caps = caps
             .map_err(|e| ScoreError::runtime_error(format!("state_references scan failed: {e}")))?;
         let sigil = caps.get(1).map(|m| m.as_str()).unwrap_or("");
@@ -105,6 +106,16 @@ pub fn find_tags(template: &str) -> Result<Vec<(String, String)>, ScoreError> {
 /// extensions rather than refusing them, for the merge template's own
 /// hierarchical reduce).
 pub fn rewrite_tag_prefix(
+    template: &str,
+    old_prefix: &str,
+    new_prefix: &str,
+) -> Result<String, ScoreError> {
+    outside_quotes(template, |part| {
+        rewrite_prefix(part, old_prefix, new_prefix)
+    })
+}
+
+fn rewrite_prefix(
     template: &str,
     old_prefix: &str,
     new_prefix: &str,

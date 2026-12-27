@@ -77,24 +77,40 @@ fn drop_one_trailing_newline(text: &str) -> &str {
 /// own tags never escape wherever they land once spliced into an
 /// including template (#397), even one that keeps escaping everything
 /// else (a tool param, say). A set-delimiter tag is rejected -- a
-/// declared prompt may not carry one. *label* is `"prompts.{name}"`,
+/// declared prompt may not carry one. Text that is quoted
+/// ([`electricity_template::as_template`]) stays it: its quote puts the
+/// delimiters back. *label* is `"prompts.{name}"`,
 /// the declared prompt's own attribution.
 fn unescape_variable_tags(text: &str, label: &str) -> Result<String, String> {
-    let tokens = electricity_template::tokens_raw(text).map_err(|err| match err {
-        electricity_template::RawTokensError::Syntax(msg)
-        | electricity_template::RawTokensError::Render(msg) => {
-            format!("{label}: malformed Mustache template: {msg}")
-        }
-        electricity_template::RawTokensError::TooDeeplyNested(depth) => format!(
-            "{label}: template nesting too deep ({depth} levels, max {}).",
-            electricity_template::MAX_SECTION_DEPTH
-        ),
-    })?;
+    let raw_tokens = |text: &str| {
+        electricity_template::tokens_raw(text).map_err(|err| match err {
+            electricity_template::RawTokensError::Syntax(msg)
+            | electricity_template::RawTokensError::Render(msg) => {
+                format!("{label}: malformed Mustache template: {msg}")
+            }
+            electricity_template::RawTokensError::TooDeeplyNested(depth) => format!(
+                "{label}: template nesting too deep ({depth} levels, max {}).",
+                electricity_template::MAX_SECTION_DEPTH
+            ),
+        })
+    };
+    let own_tokens = raw_tokens(&electricity_template::without_quotes(text, 'x'))?;
+    if own_tokens
+        .iter()
+        .any(|token| matches!(token, electricity_template::TokenKind::SetDelimiter(_)))
+    {
+        return Err(format!(
+            "{label}: a declared prompt may not use '{{{{=...=}}}}' \
+             (set-delimiter) — it would change the delimiters of the \
+             template that includes it."
+        ));
+    }
+    let tokens = raw_tokens(text)?;
     let mut out = String::with_capacity(text.len());
     for token in tokens {
         use electricity_template::TokenKind;
         match token {
-            TokenKind::Literal(s) => out.push_str(&s),
+            TokenKind::Literal(s) => out.push_str(&electricity_template::as_template(&s, true)),
             TokenKind::Variable(key) | TokenKind::NoEscape(key) => {
                 out.push_str("{{&");
                 out.push_str(&key);
@@ -125,13 +141,9 @@ fn unescape_variable_tags(text: &str, label: &str) -> Result<String, String> {
                 out.push_str(&key);
                 out.push_str("}}");
             }
-            TokenKind::SetDelimiter(_) => {
-                return Err(format!(
-                    "{label}: a declared prompt may not use '{{{{=...=}}}}' \
-                     (set-delimiter) — it would change the delimiters of the \
-                     template that includes it."
-                ));
-            }
+            // The delimiters of a quote; `as_template` has put its own around
+            // the text.
+            TokenKind::SetDelimiter(_) => {}
         }
     }
     Ok(out)
@@ -237,6 +249,21 @@ fn stringify_effect_value(value: &Value) -> Result<String, String> {
 /// through one `replace()` call per level on its way back out).
 #[allow(clippy::too_many_arguments)]
 fn expand<R: ScopeRoot>(
+    template: &str,
+    ctx: &R,
+    declared: &IndexMap<String, String>,
+    known_names: &BTreeSet<String>,
+    label: &str,
+    seen: &BTreeSet<String>,
+    state: &mut ExpandState<'_>,
+) -> Result<String, String> {
+    electricity_template::outside_quotes(template, |part| {
+        expand_part(part, ctx, declared, known_names, label, seen, state)
+    })
+}
+
+/// A part of a template that isn't quoted, for [`expand`].
+fn expand_part<R: ScopeRoot>(
     template: &str,
     ctx: &R,
     declared: &IndexMap<String, String>,

@@ -9,6 +9,8 @@ from typing import Any
 
 import pytest
 import yaml
+from chevron import tokenizer
+from value_text_documents import SECRET, value_text_document
 
 from circuitry.core.child_templates import render_child_document
 from circuitry.core.compiler import compile_orchestration
@@ -162,6 +164,112 @@ def test_a_value_is_never_a_tag_of_the_child(field: str) -> None:
     assert read.replace("&gt;", ">").replace("&lt;", "<") == EVIL
 
 
+#: `{{` as only YAML reads it, in double quotes.
+SPELLED = [
+    r"\x7b\x7b",
+    r"\x7B{",
+    r"{\u007b",
+    r"\U0000007b\x7b",
+    "{\\\n" + 40 * " " + "{",
+]
+
+
+@pytest.mark.parametrize("braces", SPELLED)
+@pytest.mark.parametrize(
+    "template",
+    [
+        '"{{input.text}}"',
+        '"{{{input.text}}}"',
+        '"{{{input.text}}}{{prime.k.value}}"',
+        '"{{{input.text}}} {{{input.text}}}"',
+        "{{{input.quoted}}}",
+        '"{{=<% %>=}}<%& input.text%><%={{ }}=%>"',
+    ],
+)
+def test_a_value_is_text_whatever_yaml_makes_of_it(template: str, braces: str) -> None:
+    """Also one `inline:` deeper, where the same text is read once more."""
+    text = f"{braces}prime.a.value}}}}"
+    inner = f"""effects:
+  {A}
+  - {{type: yield, name: k, template: "k"}}
+  - type: yield
+    name: b
+    template: {template}"""
+    outer = f"""
+effects:
+  - type: use
+    name: v
+    inline: |
+      {inner.replace(chr(10), chr(10) + 6 * " ")}
+    outputs: {{b: prime.b.value}}
+  - {{type: yield, name: b, template: "{{{{{{prime.v.value.b}}}}}}"}}
+"""
+    for inline in (inner, outer):
+        read = _child(inline, "b", text=text, quoted=f'"{text}"')
+        assert "A" not in read
+        assert "{{prime.a.value}}" in read
+
+
+@pytest.mark.parametrize("brace", ["{", r"\x7b", r"\u007b", r"\U0000007b"])
+def test_a_brace_of_a_value_before_a_tag_of_the_child(brace: str) -> None:
+    template = '"{{{input.brace}}}{{prime.a.value}}"'
+    inline = f"effects:\n  {A}\n  - {{type: yield, name: b, template: {template}}}"
+    assert _child(inline, "b", brace=brace) == "{A"
+
+
+def test_what_an_author_writes_as_an_escape_is_text_too() -> None:
+    inline = f'effects:\n  {A}\n  - {{type: yield, name: b, template: "\\x7b\\x7bprime.a.value}}}} {{{{a.value}}}}"}}'
+    assert _child(inline, "b") == "{{prime.a.value}} A"
+
+
+def test_a_value_that_yaml_reads_as_a_tag_in_a_plan() -> None:
+    """A plan is no text any more, but an `inline:` in it is."""
+    inner = 'effects: [{type: yield, name: a, template: A}, {type: yield, name: b, template: "{{{prime.v.value}}}"}]'
+    use = {"type": "use", "name": "u", "inline": inner, "outputs": {"b": "prime.b.value"}}
+    rendered, _ = _plan({"effects": [use]}, {"v": {"value": r"\x7b\x7ba.value}} {{a.value}}"}})
+    assert _run(rendered["effects"])["u"]["value"]["b"] == "{{a.value}} {{a.value}}"
+
+
+@pytest.mark.parametrize("brace", [r"\\u007b", "{"])
+def test_what_params_json_gives_is_not_rendered_once_more(brace: str) -> None:
+    """JSON reads the escape as a brace, after the last rendering."""
+    inline = f"""
+effects:
+  {A}
+  - type: tool
+    name: b
+    provider: json
+    params: {{mode: stringify}}
+    params_json: '{{"input": "{{{{{{input.text}}}}}} {{{{prime.a.value}}}}"}}'
+"""
+    text = brace.replace("\\\\", "\\") * 2 + "prime.a.value}}"
+    assert json.loads(_child(inline, "b", text=text)) == "{{prime.a.value}} A"
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_no_value_reads_the_child_in_a_random_document(seed: int) -> None:
+    document = value_text_document(seed)
+    inputs = {name: one["default"] for name, one in document["interface"]["inputs"].items()}
+    prime = _run(document["effects"], **inputs)
+    read = json.dumps([prime[effect["name"]]["value"] for effect in document["effects"]])
+    assert "prime.a" in read or "a.value" in read or "> a" in read or "gt; a" in read
+    assert SECRET not in read
+    assert "<0%" not in read
+
+
+@pytest.mark.parametrize("tag", ["{{#a}}", "{{=<% %>=}}", "{{prime.a.value}}", "{{{", "<0%{{"])
+def test_the_length_of_a_value_adds_no_tags(tag: str) -> None:
+    """chevron copies the rest of a template at each tag in it."""
+    template = "{{{prime.v.value}}} {{prime.a.value}} {{{prime.v.value}}}{{prime.v.value}}"
+    plan = {"effects": [_step("a", "A"), _step("b", template)]}
+    counts = set()
+    for times in (1, 1000):
+        rendered, _ = _plan(plan, {"v": {"value": tag * times + "x"}})
+        tokens = tokenizer.tokenize(rendered["effects"][1]["template"])
+        counts.add(sum(kind != "literal" for kind, _ in tokens))
+    assert counts == {5}
+
+
 def test_a_value_before_a_kept_tag_does_not_change_it() -> None:
     inline = (
         f"effects:\n  {A}\n"
@@ -191,7 +299,7 @@ def test_a_value_is_quoted_only_where_it_is_rendered_again() -> None:
     rendered, _ = _plan(plan, {"v": {"value": "{{x}}"}})
     assert rendered["effects"][1]["params"]["expr"] == "{{x}}"
     assert rendered["effects"][2]["if"]["expr"] == "{{x}}"
-    assert rendered["effects"][3]["split"]["merge"]["template"] == "{{=<% %>=}}{{<%={{ }}=%>x}}"
+    assert rendered["effects"][3]["split"]["merge"]["template"] == "{{=<0% %0>=}}{{<0%={{ }}=%0>x}}"
 
 
 def test_the_expression_of_a_cel_tool_has_the_value_as_it_is() -> None:
