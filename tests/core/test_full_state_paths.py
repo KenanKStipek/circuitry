@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import copy
+import json
 from typing import Any
 
+import pytest
 import yaml
+from state_path_documents import ITEMS, document, readers
 
 from circuitry.core.compiler import compile_orchestration
 from circuitry.core.dynamic import DynamicRuntime
@@ -141,3 +145,15 @@ def test_the_name_in_the_loop_means_the_step_in_the_loop() -> None:
     )
     one_pass = prime["l"]["iter_0"]
     assert one_pass["g"]["b"]["value"] == one_pass["c"]["value"] == "inside"
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_every_reader_of_a_random_document_gets_what_the_writer_wrote(seed: int) -> None:
+    definition, expected = document(seed)
+    store = Store(copy.deepcopy(ITEMS))
+    compiled = compile_orchestration(orch=definition)
+    DynamicRuntime(compiled, adapter=_NoAdapter(), model="m").execute(store=store)
+    got = readers(store.state["prime"])
+    for name, wanted in expected.items():
+        value = json.loads(got[name]) if "json" in wanted else got[name]
+        assert value == next(iter(wanted.values())), name

@@ -81,7 +81,10 @@ def step_ctx(
     """:func:`scope_ctx`, with the writes also at the full path of the
     container that they are in. An unnamed ``if`` or loop writes into the
     container around it, and in a branch of a tree that isn't in *ctx*."""
-    return with_own_writes(scope_ctx(ctx, local), store=store, local=local)
+    ctx = scope_ctx(ctx, local)
+    if len(store.scope_names) < 2:
+        return ctx
+    return with_own_writes(ctx, store=store, local=local)
 
 
 def with_own_writes(
@@ -90,7 +93,7 @@ def with_own_writes(
     """*ctx* with the *local* writes at *store*'s own full path, if its node
     isn't there anyway."""
     names = store.scope_names
-    if not local or len(names) < 2:
+    if not local or not names:
         return ctx
     node = _node_at(ctx, names)
     if node is store.state:

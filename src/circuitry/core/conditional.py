@@ -310,11 +310,9 @@ class ConditionalRuntime:
 
         branch = "then" if result else "else"
         effects_to_run = self.defn.then_effects if result else self.defn.else_effects
-        branch_names = frozenset(
-            name
-            for name in (getattr(e, "name", None) for e in effects_to_run)
-            if isinstance(name, str) and name
-        )
+        from .dynamic import region_effect_names
+
+        branch_names = region_effect_names(effects_to_run)
 
         if meta:
             meta["condition_result"] = result

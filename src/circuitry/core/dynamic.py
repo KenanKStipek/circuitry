@@ -162,7 +162,7 @@ def _render_ancestors(ancestors: list[AncestorContext], spinner_chars: str) -> l
     return lines
 
 
-def _region_effect_names(effects: Sequence[Any]) -> frozenset[str]:
+def region_effect_names(effects: Sequence[Any]) -> frozenset[str]:
     """The effect names that write straight into the enclosing container's
     own namespace -- every named effect in *effects*, plus (because it has
     no namespace of its own to write into instead) the names an unnamed
@@ -180,10 +180,10 @@ def _region_effect_names(effects: Sequence[Any]) -> frozenset[str]:
         if isinstance(name, str):
             names.add(name)
         elif isinstance(e, ConditionalDefinition):
-            names |= _region_effect_names(e.then_effects)
-            names |= _region_effect_names(e.else_effects)
+            names |= region_effect_names(e.then_effects)
+            names |= region_effect_names(e.else_effects)
         elif isinstance(e, LoopDefinition):
-            names |= _region_effect_names(e.body)
+            names |= region_effect_names(e.body)
     return frozenset(names)
 
 
@@ -431,7 +431,7 @@ class DynamicRuntime:
         # root, and a `use`/reflector/decomposition child's own root (each
         # always called with `ctx_override=None`, like the root itself)
         # share nothing with their caller's own effect names.
-        own_names = _region_effect_names(self.defn.effects) | _region_effect_names(
+        own_names = region_effect_names(self.defn.effects) | region_effect_names(
             self.defn.finally_effects
         )
         bare_scope_token = push_bare_effect_scope(

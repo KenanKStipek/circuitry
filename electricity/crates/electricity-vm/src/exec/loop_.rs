@@ -123,9 +123,9 @@ pub(crate) async fn execute_loop(
         Region::Block { ops, .. } => ops.as_slice(),
         _ => unreachable!("a loop body is always compiled as Region::Block"),
     };
-    let own_names: HashSet<Value> = body_ops
-        .iter()
-        .filter_map(|o| o.name.clone().map(Value::Str))
+    let own_names: HashSet<Value> = super::dynamic::region_effect_names(body, None)
+        .into_iter()
+        .map(Value::Str)
         .collect();
 
     // `cof run --resume` (issue #727): `core/loop.py::LoopRuntime.
@@ -245,6 +245,16 @@ pub(crate) async fn execute_loop(
         state.last_completed = Some(resume_from - 1);
     }
 
+    let own_chain;
+    let own_frame;
+    let (ctx_chain, frame) = match (loop_name, &node) {
+        (Some(name), Some(node)) => {
+            own_chain = super::scope::enter_container(store, ctx_chain, frame, name, node);
+            own_frame = frame.within(name);
+            (&own_chain, &own_frame)
+        }
+        _ => (ctx_chain, frame),
+    };
     let outcome: Result<(), VmError> = run_loop_body(
         op,
         spec,
@@ -834,7 +844,7 @@ fn fallback_for(store: &Store, outer: &NodeRef, key: &Value) -> Option<NodeRef> 
 /// all share once they've resolved whatever they're layering on top
 /// of (an `Option<NodeRef>`, [`fallback_for`]'s own return, or
 /// [`build_pass_chain`]'s own single live entry).
-fn layered(entries: IndexMap<Value, Slot>, fallback: Option<NodeRef>) -> NodeRef {
+pub(super) fn layered(entries: IndexMap<Value, Slot>, fallback: Option<NodeRef>) -> NodeRef {
     match fallback {
         Some(f) => node_with_fallback(entries, f),
         None => node_from_entries(entries),
@@ -863,7 +873,10 @@ fn layered_hiding(
 /// `ensure_dict`s one before it ever renders its own params) stays
 /// invisible through the result -- [`step_overlay`]'s own use (issue
 /// #501). A no-op if *fallback* is `None`.
-fn layered_watermarked(entries: IndexMap<Value, Slot>, fallback: Option<NodeRef>) -> NodeRef {
+pub(super) fn layered_watermarked(
+    entries: IndexMap<Value, Slot>,
+    fallback: Option<NodeRef>,
+) -> NodeRef {
     match fallback {
         Some(f) => {
             let watermark = f.borrow().len();
@@ -880,7 +893,7 @@ fn layered_watermarked(entries: IndexMap<Value, Slot>, fallback: Option<NodeRef>
 /// (an enclosing scope's, e.g. a tree dispatch's one-time `Frozen`
 /// snapshot alongside a `Live` entry, DESIGN.md §5.5) is the one
 /// caller that can't assume it.
-fn single_live(chain: &CtxChain) -> Option<&NodeRef> {
+pub(super) fn single_live(chain: &CtxChain) -> Option<&NodeRef> {
     match chain.as_slice() {
         [CtxSource::Live(node)] => Some(node),
         _ => None,
@@ -973,7 +986,6 @@ fn with_prev_overlay(
 ) -> NodeRef {
     let prime_key = key("prime");
     let loop_key = key(loop_name);
-    let iter_key = key(&format!("iter_{idx}"));
 
     let base = single_live(chain).expect(
         "with_prev_overlay is only ever called with build_pass_chain's own \
@@ -984,16 +996,7 @@ fn with_prev_overlay(
         .as_ref()
         .and_then(|prime| fallback_for(store, prime, &loop_key));
 
-    let mut own_entries = IndexMap::new();
-    own_entries.insert(key("prev"), Slot::Node(node_from_entries(prev.clone())));
-    let iter_already_exists = own_fallback
-        .as_ref()
-        .is_some_and(|f| store.peek(f, &iter_key).is_some());
-    let own = if iter_already_exists {
-        layered(own_entries, own_fallback)
-    } else {
-        layered_hiding(own_entries, own_fallback, iter_key)
-    };
+    let own = own_node_with_prev(store, own_fallback, prev, idx);
 
     let mut prime_entries = IndexMap::new();
     prime_entries.insert(loop_key, Slot::Node(own));
@@ -1002,6 +1005,26 @@ fn with_prev_overlay(
     let mut top_entries = IndexMap::new();
     top_entries.insert(prime_key, Slot::Node(prime_overlay));
     layered(top_entries, Some(Rc::clone(base)))
+}
+
+/// A loop's node as pass *idx* reads it: with `prev`, and without its own
+/// `iter_<idx>` if that isn't there yet (see [`with_prev_overlay`]).
+fn own_node_with_prev(
+    store: &Store,
+    node: Option<NodeRef>,
+    prev: &IndexMap<Value, Slot>,
+    idx: u32,
+) -> NodeRef {
+    let iter_key = key(&format!("iter_{idx}"));
+    let entries = IndexMap::from([(key("prev"), Slot::Node(node_from_entries(prev.clone())))]);
+    let iter_already_exists = node
+        .as_ref()
+        .is_some_and(|f| store.peek(f, &iter_key).is_some());
+    if iter_already_exists {
+        layered(entries, node)
+    } else {
+        layered_hiding(entries, node, iter_key)
+    }
 }
 
 /// A pass's own starting ctx chain: the top-level-only *local* overlay
@@ -1029,6 +1052,30 @@ fn build_pass_chain(
             ))]
         }
         None => base,
+    }
+}
+
+/// The rest of `core/loop.py::LoopRuntime._with_prev`: `prev` also at the full
+/// path of a loop that is in a group (#1095). *frame* is what runs in the loop,
+/// *loop_node* its own node.
+fn with_prev_at_full_path(
+    store: &Store,
+    pass_chain: CtxChain,
+    frame: &Frame,
+    loop_node: &NodeRef,
+    prev: Option<(&str, &IndexMap<Value, Slot>, u32)>,
+) -> CtxChain {
+    let names = frame.scope_names();
+    let (Some((_, prev_writes, idx)), Some(base)) = (prev, single_live(&pass_chain)) else {
+        return pass_chain;
+    };
+    if names.len() == 2 && names[0] == "prime" {
+        return pass_chain;
+    }
+    let own = own_node_with_prev(store, Some(Rc::clone(loop_node)), prev_writes, idx);
+    match super::scope::place_over(store, base, names, &own) {
+        Some(top) => vec![CtxSource::Live(top)],
+        None => pass_chain,
     }
 }
 
@@ -1214,6 +1261,26 @@ async fn execute_body<'a>(
     }
     let mut resume_active = resume_active;
     let mut executed: Vec<Value> = Vec::with_capacity(body_ops.len());
+    let body_frame = match loop_name {
+        // In a pass, paths begin with what is in the body.
+        Some(_) => pass_frame.with_scope_names(vec!["prime".to_string()]),
+        None => pass_frame.clone(),
+    }
+    .for_a_body();
+    let pass_frame = &body_frame;
+    let own_pass_chain;
+    let pass_chain = if loop_name.is_none() {
+        // What the pass before left, for the first step of this one.
+        let local = local_writes_of(write_node, baseline, own_names);
+        let base = single_live(pass_chain).expect("build_pass_chain gives one live entry");
+        let base = Rc::clone(base);
+        own_pass_chain = vec![CtxSource::Live(super::scope::with_own_writes(
+            store, base, pass_frame, write_node, &local,
+        ))];
+        &own_pass_chain
+    } else {
+        pass_chain
+    };
     let mut step_chain: CtxChain = pass_chain.clone();
     for child_op in body_ops {
         if token.is_set() {
@@ -1242,7 +1309,13 @@ async fn execute_body<'a>(
                 step_chain = if local.is_empty() {
                     pass_chain.clone()
                 } else {
-                    vec![CtxSource::Live(step_overlay(store, pass_chain, &local))]
+                    vec![CtxSource::Live(super::scope::after_a_step(
+                        store,
+                        step_overlay(store, pass_chain, &local),
+                        pass_frame,
+                        write_node,
+                        &local,
+                    ))]
                 };
             }
             Err(e) if e.is_fatal() => return Err(e),
@@ -1331,6 +1404,7 @@ async fn run_each_chain<'a>(
             None
         };
         let pass_chain = build_pass_chain(store, outer_chain, &local, prev_arg);
+        let pass_chain = with_prev_at_full_path(store, pass_chain, frame, write_parent, prev_arg);
         let pass_write_node: NodeRef = if is_named {
             store
                 .ensure_dict(write_parent, key(&format!("iter_{idx}")))
@@ -1772,9 +1846,11 @@ async fn run_while<'a>(
             let cond_chain: CtxChain = if last_writes.is_empty() {
                 cond_base
             } else {
-                vec![CtxSource::Live(step_overlay(
+                vec![CtxSource::Live(super::scope::after_a_step(
                     store,
-                    &cond_base,
+                    step_overlay(store, &cond_base, &last_writes),
+                    frame,
+                    write_parent,
                     &last_writes,
                 ))]
             };
@@ -2038,6 +2114,7 @@ async fn run_while<'a>(
             None
         };
         let pass_chain = build_pass_chain(store, outer_chain, &local, prev_arg);
+        let pass_chain = with_prev_at_full_path(store, pass_chain, frame, write_parent, prev_arg);
         let pass_write_node: NodeRef = if is_named {
             store
                 .ensure_dict(write_parent, key(&format!("iter_{iteration_count}")))

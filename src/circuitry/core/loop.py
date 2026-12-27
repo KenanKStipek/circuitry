@@ -301,6 +301,7 @@ class LoopRuntime:
         self._model_tokens_cache_write_total: int | None = None
         # The last `mode: decision` answer, None when it had none.
         self._decision: Decision | None = None
+        self._own_names: frozenset[str] | None = None
 
     def execute(
         self, *, store: Store, ctx: dict[str, Any], in_body: bool = False
@@ -1585,12 +1586,13 @@ Answer (yes/no):"""
         )
 
     def _body_names(self) -> frozenset[str]:
-        """Names of this loop's own body effects."""
-        return frozenset(
-            name
-            for name in (getattr(e, "name", None) for e in self.defn.body)
-            if isinstance(name, str) and name
-        )
+        """The names that this loop's body writes, those in an unnamed ``if``
+        or loop in it too."""
+        if self._own_names is None:
+            from .dynamic import region_effect_names
+
+            self._own_names = region_effect_names(self.defn.body)
+        return self._own_names
 
     def _local_writes(
         self, iter_store: Store, baseline: frozenset[str]

@@ -18,6 +18,7 @@ pub mod loop_;
 pub mod prompt;
 pub mod reflector;
 pub mod report;
+pub(crate) mod scope;
 pub mod tool;
 pub mod use_;
 pub mod yield_;
