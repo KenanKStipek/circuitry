@@ -72,7 +72,7 @@ effects:
   - type: loop
     name: fix
     max_iterations: 5
-    while: {mode: model, template: "more {{prime.fix.last.review.value}} {{iter.count}} <3?"}
+    while: {mode: model, template: "more {{review.value}} {{iter.count}} <3?"}
     collect: review
     body:
       - {type: prompt, name: patch, template: "patch {{iter.index}} {{prime.fix.prev.review.value}}"}
