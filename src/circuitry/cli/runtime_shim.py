@@ -297,6 +297,9 @@ class RunRequest:
     # for a bare run-id resume (no single file the state came from) or any
     # non-resumed run.
     resume_default_out: Path | None = None
+    # `cof run --last --dry-run`: load from the persistence backend, but save no
+    # snapshot there. The next run would start from this one's empty values.
+    skip_persistence_save: bool = False
 
 
 @dataclass(frozen=True)
@@ -1491,7 +1494,7 @@ def run(req: RunRequest) -> RunResult:
         )
         state["runtime"]["plugins"]["events"].extend(success_events)
 
-        if persistence is not None:
+        if persistence is not None and not req.skip_persistence_save:
             try:
                 persistence.save_run_snapshot(
                     orchestration_path=str(req.orchestration_path),
@@ -1634,7 +1637,11 @@ def run(req: RunRequest) -> RunResult:
                 isinstance(persistence_node, dict)
                 and persistence_node.get("status") == "load_failed"
             )
-            if persistence is not None and not already_broken:
+            if (
+                persistence is not None
+                and not already_broken
+                and not req.skip_persistence_save
+            ):
                 # A failed run is exactly the one `--resume <run-id>` most
                 # needs to find — a snapshot that only ever saved on
                 # success made run-id resume of a failed run impossible.

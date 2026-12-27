@@ -1739,6 +1739,7 @@ def run_cmd(
         ),
         resume=bool(resume),
         resume_default_out=resume_default_out,
+        skip_persistence_save=looks_at_last,
     )
 
     # A capability-consent prompt (#275), when one actually fires, pauses this

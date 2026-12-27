@@ -3335,7 +3335,9 @@ shown and saved count (`--out`, `--live-state`, `--events`, `--label`,
 `--tail` and the like), and the stash keeps them for the next `--last` or
 `--resume last`; any other option, or a document, is an error that names
 it. `cof run --last --dry-run` is a look at the last run: it writes only to a
-file that you name beside it, and the next `--last` is the real run again.
+file that you name beside it, and saves nothing in `runtime.persistence`, so the
+next `--last` is the real run again. Runtime plugins, such as `jsonl-file`, hear
+of it as of any dry run.
 The stash also records the absolute working directory
 the run itself used; a bare `--last` replayed from a *different* directory
 resolves the stashed `orchestration`/`--config`/`--state` paths against
