@@ -6,6 +6,7 @@ from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
+from ..core.finding import Finding
 from ..core.json_load import DuplicateKeyError as JsonDuplicateKeyError
 from ..core.json_load import load_json
 from ..core.yaml_load import DuplicateKeyError, load_yaml
@@ -43,8 +44,10 @@ def load_orchestration_file(
     if suffix not in ORCHESTRATION_SUFFIXES:
         supported = ", ".join(sorted(ORCHESTRATION_SUFFIXES))
         raise ValueError(
-            f"Unsupported orchestration format: {suffix}. "
-            f"Supported: {supported}"
+            Finding(
+                f"Unsupported orchestration format: {suffix}. Supported: {supported}",
+                "unsupported-format",
+            )
         )
 
     label = FORMAT_LABELS[suffix]
@@ -57,12 +60,12 @@ def load_orchestration_file(
         try:
             data = load_yaml(raw) or {}
         except DuplicateKeyError as exc:
-            raise DuplicateKeyError(f"{path}: {exc}") from None
+            raise DuplicateKeyError(exc.args[0].saying(f"{path}: {exc}")) from None
     elif suffix == ".json":
         try:
             data = load_json(raw)
         except JsonDuplicateKeyError as exc:
-            raise JsonDuplicateKeyError(f"{path}: {exc}") from None
+            raise JsonDuplicateKeyError(exc.args[0].saying(f"{path}: {exc}")) from None
     elif suffix == ".toon":
         if _toon_decode is None:
             raise ImportError(
@@ -75,7 +78,10 @@ def load_orchestration_file(
 
     if not isinstance(data, dict):
         raise ValueError(
-            f"Orchestration {label} must be a mapping/object at the root."
+            Finding(
+                f"Orchestration {label} must be a mapping/object at the root.",
+                "wrong-type",
+            )
         )
     return data
 

@@ -93,6 +93,8 @@ from celpy.evaluation import (
     base_functions,
 )
 
+from .finding import Finding
+
 logger = logging.getLogger(__name__)
 
 _MAX_EXPR_LENGTH = 4096
@@ -923,12 +925,19 @@ def validate_cel_syntax(
         where = f"{where} (effect '{effect_name}')"
 
     if not expr or not expr.strip():
-        raise CelValidationError(f"{where}: expression is empty.", expression=expr)
+        raise CelValidationError(
+            Finding(f"{where}: expression is empty.", "cel-syntax", None),
+            expression=expr,
+        )
 
     if len(expr) > _MAX_EXPR_LENGTH:
         raise CelValidationError(
-            f"{where}: expression is too long ({len(expr)} chars, max "
-            f"{_MAX_EXPR_LENGTH}).",
+            Finding(
+                f"{where}: expression is too long ({len(expr)} chars, max "
+                f"{_MAX_EXPR_LENGTH}).",
+                "cel-syntax",
+                None,
+            ),
             expression=expr,
         )
 
@@ -937,12 +946,20 @@ def validate_cel_syntax(
     except CelError as exc:
         if exc.too_deeply_nested:
             raise CelValidationError(
-                f"{where}: expression is nested too deeply "
-                f"(limit {MAX_CEL_NESTING_DEPTH})",
+                Finding(
+                    f"{where}: expression is nested too deeply "
+                    f"(limit {MAX_CEL_NESTING_DEPTH})",
+                    "cel-syntax",
+                    None,
+                ),
                 expression=expr,
             ) from exc
         raise CelValidationError(
-            f"{where}: expression does not parse ({exc}). Expression: {expr!r}",
+            Finding(
+                f"{where}: expression does not parse ({exc}). Expression: {expr!r}",
+                "cel-syntax",
+                None,
+            ),
             expression=expr,
         ) from exc
 

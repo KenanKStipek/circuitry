@@ -16,6 +16,8 @@ from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
+from .finding import Finding
+
 __all__ = ["DuplicateKeyError", "load_yaml"]
 
 _MERGE_TAG = "tag:yaml.org,2002:merge"
@@ -60,9 +62,13 @@ class _UniqueKeyLoader(yaml.SafeLoader):
                 where = f"line {mark.line + 1}, column {mark.column + 1}"
                 if key in first_seen:
                     raise DuplicateKeyError(
-                        f"duplicate key {key!r} at {where} "
-                        f"(first defined at {first_seen[key]}); "
-                        "YAML would silently keep only the last one"
+                        Finding(
+                            f"duplicate key {key!r} at {where} "
+                            f"(first defined at {first_seen[key]}); "
+                            "YAML would silently keep only the last one",
+                            "duplicate-key",
+                            mark=(mark.line, mark.column),
+                        )
                     )
                 first_seen[key] = where
         return super().construct_mapping(node, deep=deep)

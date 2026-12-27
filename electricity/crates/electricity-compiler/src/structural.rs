@@ -78,7 +78,7 @@ static TOP_LEVEL_KNOWN_KEYS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     keys
 });
 
-/// `core/document_check.py::_near_miss`: the known key *key* was
+/// `core/document_check.py::near_miss`: the known key *key* was
 /// probably meant to be, or `None`.
 fn near_miss(key: &str, known: &BTreeSet<String>) -> Option<String> {
     let normalized = key.trim().to_lowercase().replace('-', "_");
@@ -1084,7 +1084,7 @@ mod tests {
     }
 
     /// Replays `electricity/scripts/generate_compiler_difflib_corpus.py`'s
-    /// golden cases -- `core.document_check._near_miss` (the `_MISTAKEN_FOR`
+    /// golden cases -- `core.document_check.near_miss` (the `_MISTAKEN_FOR`
     /// table plus `difflib.get_close_matches`, cutoff 0.8) against
     /// Circuitry's own real known-key sets, not a hand-typed value.
     #[derive(serde::Deserialize)]

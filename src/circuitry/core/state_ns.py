@@ -49,7 +49,10 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from typing import Any
+
+from .finding import BareInput, Replace, StateName, mistake
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +103,14 @@ def migrate_legacy_state(state: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
+def _first_name(path: str) -> str:
+    """The part of *path* that decides what it is rooted at: ``items``, or
+    ``state.items``."""
+    root, _, rest = path.partition(".")
+    name = rest.partition(".")[0]
+    return f"{root}.{name}" if root == "state" and name else root
+
+
 def validate_reference_path(
     path: str,
     *,
@@ -119,21 +130,27 @@ def validate_reference_path(
     """
     where = f"{label} at '{effect_path}'"
     if not path:
-        raise ValueError(f"{where}: '{{from: ...}}' needs a non-empty path.")
+        raise mistake(
+            f"{where}: '{{from: ...}}' needs a non-empty path.", "unknown-state-path"
+        )
     root, _, rest = path.partition(".")
     if root in NAMESPACES or root in loop_names:
         return
     if root == "state" and rest.partition(".")[0] in NAMESPACES:
-        raise ValueError(
+        raise mistake(
             f"{where}: 'state.' is a CEL-only binding; outside CEL, paths are "
-            f"root-relative. Write '{rest}' instead of '{path}'."
+            f"root-relative. Write '{rest}' instead of '{path}'.",
+            "unknown-state-path",
+            fix=Replace(rest),
         )
     bindings = ", ".join(sorted(loop_names)) if loop_names else "none here"
-    raise ValueError(
+    raise mistake(
         f"{where}: '{path}' is not rooted at a state namespace or an enclosing "
         f"loop binding (loop bindings in scope: {bindings}). Write "
         f"'input.{path}' for caller-supplied values or 'prime.<effect>.value' "
-        f"for effect outputs."
+        f"for effect outputs.",
+        "unknown-state-path",
+        fix=StateName(_first_name(path), loop_names=loop_names),
     )
 
 
@@ -153,29 +170,36 @@ def validate_each_in_path(
         return
     if root == "state":
         if rest.partition(".")[0] in NAMESPACES:
-            raise ValueError(
+            raise mistake(
                 f"Loop each.in at '{effect_path}': 'state.' is a CEL-only "
                 f"binding; outside CEL, paths are root-relative. "
-                f"Write '{rest}' instead of '{path}'."
+                f"Write '{rest}' instead of '{path}'.",
+                "unknown-state-path",
+                fix=Replace(rest),
             )
         suffix = rest or "<key>"
-        raise ValueError(
+        raise mistake(
             f"Loop each.in at '{effect_path}': '{path}' is not rooted at a "
             f"state namespace. Write 'input.{suffix}' for caller-supplied "
-            f"values or 'prime.{suffix}' for effect outputs."
+            f"values or 'prime.{suffix}' for effect outputs.",
+            "unknown-state-path",
+            fix=StateName(_first_name(path), loop_names=loop_names),
         )
     bindings = ", ".join(sorted(loop_names)) if loop_names else "none here"
     if not path:
-        raise ValueError(
+        raise mistake(
             f"Loop each.in at '{effect_path}' must be a dot path rooted at "
             "'input.', 'prime.', or 'runtime.' (e.g. 'input.items'), or an "
-            f"enclosing loop binding (loop bindings in scope: {bindings})."
+            f"enclosing loop binding (loop bindings in scope: {bindings}).",
+            "unknown-state-path",
         )
-    raise ValueError(
+    raise mistake(
         f"Loop each.in at '{effect_path}': bare key '{path}' is not rooted "
         f"at a state namespace or an enclosing loop binding (loop bindings "
         f"in scope: {bindings}). Write 'input.{path}' for caller-supplied "
-        f"values or 'prime.{path}' for effect outputs."
+        f"values or 'prime.{path}' for effect outputs.",
+        "unknown-state-path",
+        fix=StateName(_first_name(path), loop_names=loop_names),
     )
 
 
@@ -243,7 +267,7 @@ def validate_cel_expr(
     for path in paths:
         key = path.split(".")[1]
         if key not in NAMESPACES and key not in extra_names:
-            raise ValueError(
+            raise mistake(
                 f"CEL expression at '{effect_path}': 'state.{key}' does not "
                 f"name a state namespace ('state' binds to the state root). "
                 f"Write 'state.input.{key}' for caller-supplied values or "
@@ -253,7 +277,9 @@ def validate_cel_expr(
                     f"{', '.join(sorted(extra_names))}."
                     if extra_names
                     else ""
-                )
+                ),
+                "unknown-state-path",
+                fix=StateName(f"state.{key}", roots=roots, loop_names=extra_names),
             )
 
     # An over-long expression is left to validate_cel_syntax's own
@@ -272,16 +298,20 @@ def validate_cel_expr(
         if name in allowed:
             continue
         if name in extra_names:
-            raise ValueError(
+            raise mistake(
                 f"CEL expression at '{effect_path}': '{name}' is a loop "
-                f"binding: in CEL, write 'state.{name}'."
+                f"binding: in CEL, write 'state.{name}'.",
+                "unknown-state-path",
+                fix=StateName(name, roots=roots, loop_names=extra_names),
             )
         if name in NAMESPACES:
-            raise ValueError(
+            raise mistake(
                 f"CEL expression at '{effect_path}': '{name}' is a state "
-                f"namespace: in CEL, write 'state.{name}'."
+                f"namespace: in CEL, write 'state.{name}'.",
+                "unknown-state-path",
+                fix=StateName(name, roots=roots, loop_names=extra_names),
             )
-        raise ValueError(
+        raise mistake(
             f"CEL expression at '{effect_path}': '{name}' is not defined "
             f"({_format_roots(roots)}). Write 'state.input.{name}' for "
             f"caller-supplied values or 'state.prime.{name}' for effect "
@@ -291,11 +321,13 @@ def validate_cel_expr(
                 f"{', '.join(sorted(extra_names))}."
                 if extra_names
                 else ""
-            )
+            ),
+            "unknown-state-path",
+            fix=StateName(name, roots=roots, loop_names=extra_names),
         )
 
 
-def declared_input_names(orch: dict[str, Any]) -> frozenset[str]:
+def declared_input_names(orch: Mapping[str, Any]) -> frozenset[str]:
     """The input names an orchestration document declares in its interface."""
     interface = orch.get("interface")
     if not isinstance(interface, dict):
@@ -323,7 +355,7 @@ def validate_bare_input_refs(orch: dict[str, Any]) -> None:
     effects = orch.get("effects") or orch.get("steps") or []
     finally_effects = orch.get("finally")
     finally_effects = finally_effects if isinstance(finally_effects, list) else []
-    root_scope = _effect_names(effects) | _effect_names(finally_effects)
+    root_scope = root_effect_names(orch)
     if isinstance(effects, list):
         _walk_bare_refs(effects, declared, container_path="effects", names_in_scope=root_scope)
     if finally_effects:
@@ -363,6 +395,12 @@ def _effect_names(effects: Any) -> frozenset[str]:
         elif effect_type == "loop":
             names |= _effect_names(effect.get("body"))
     return frozenset(names)
+
+
+def root_effect_names(orch: Mapping[str, Any]) -> frozenset[str]:
+    """The names right under ``prime`` in the document's state."""
+    effects = orch.get("effects") or orch.get("steps")
+    return _effect_names(effects) | _effect_names(orch.get("finally"))
 
 
 def _walk_bare_refs(
@@ -442,6 +480,29 @@ def _nested_strings(value: Any, *, prefix: str) -> list[tuple[str, str]]:
     return []
 
 
+def _bare_input_fix(
+    text: str,
+    tag: re.Match[str],
+    declared: frozenset[str],
+    names_in_scope: frozenset[str],
+) -> BareInput | None:
+    """Put ``input.`` before the name of *tag*, if that is all there is to
+    do: no section's name (its end has it too), nothing inside of a section
+    (whose items may have it), and no other tag with the same mistake."""
+
+    def is_bare(other: re.Match[str]) -> bool:
+        root = other[1].partition(".")[0]
+        return (
+            root in declared and root not in names_in_scope and root not in NAMESPACES
+        )
+
+    if re.search(r"\{\{\{?\s*[#^/=]", text):
+        return None
+    if sum(is_bare(other) for other in _MUSTACHE_TAG.finditer(text)) != 1:
+        return None
+    return BareInput(*tag.span(1))
+
+
 def _check_bare_refs(
     text: str, declared: frozenset[str], names_in_scope: frozenset[str], *, location: str
 ) -> None:
@@ -453,9 +514,12 @@ def _check_bare_refs(
         if root in names_in_scope:
             continue
         if root in declared:
-            raise ValueError(
+            raise mistake(
                 f"Template at '{location}': bare '{{{{{key}}}}}' refers to "
                 f"declared interface input '{root}'. Caller inputs live "
                 f"under the 'input' namespace; write "
-                f"'{{{{input.{key}}}}}'."
+                f"'{{{{input.{key}}}}}'.",
+                "bare-input",
+                location,
+                fix=_bare_input_fix(text, match, declared, names_in_scope),
             )

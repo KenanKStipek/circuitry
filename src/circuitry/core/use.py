@@ -31,6 +31,7 @@ from .cancellation import (
 from .document_check import structural_errors
 from .effect_identity import call_path, model_call, nested_container
 from .expect import ExpectDef, evaluate_expect, expect_failure_summary
+from .finding import mistake
 from .interface_inputs import check_interface_inputs
 from .label import render_effect_label
 from .outputs import normalize_outputs
@@ -378,9 +379,10 @@ def validate_reference_as(as_value: Any, *, label: str, effect_path: str) -> Non
     if as_value is None or as_value in REFERENCE_AS_FORMATS:
         return
     formats = ", ".join(REFERENCE_AS_FORMATS)
-    raise ValueError(
+    raise mistake(
         f"{label} at '{effect_path}': unknown 'as: {as_value}' on a "
-        f"'{{from: ...}}' reference (supported: {formats})."
+        f"'{{from: ...}}' reference (supported: {formats}).",
+        "invalid-value",
     )
 
 

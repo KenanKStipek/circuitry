@@ -52,6 +52,7 @@ from typing import Any, Literal
 
 import chevron.tokenizer  # type: ignore[import-untyped]
 
+from .finding import Finding
 from .templates import (
     TemplateError,
     render_template,
@@ -176,14 +177,25 @@ def compile_declared_prompts(
     if raw is None:
         return {}
     if not isinstance(raw, dict):
-        raise PromptCompositionError("'prompts' must be a mapping of name to template.")
+        raise PromptCompositionError(
+            Finding(
+                "'prompts' must be a mapping of name to template.",
+                "wrong-type",
+                "prompts",
+            )
+        )
 
     declared: dict[str, str] = {}
     for name, value in raw.items():
         if not isinstance(name, str) or not _NAME_SHAPE.match(name) or "." in name:
             raise PromptCompositionError(
-                f"'prompts' key {name!r} must be a valid name "
-                "([A-Za-z_][A-Za-z0-9_]*, no '.')."
+                Finding(
+                    f"'prompts' key {name!r} must be a valid name "
+                    "([A-Za-z_][A-Za-z0-9_]*, no '.').",
+                    "invalid-name",
+                    "prompts",
+                    key=name if isinstance(name, str) else None,
+                )
             )
         declared[name] = resolve_text_or_file(
             value,
@@ -552,14 +564,24 @@ def _declared_prompt_syntax_errors(declared: Mapping[str, str]) -> list[str]:
     for name, text in declared.items():
         reason = template_syntax_error(text, allow_partials=True)
         if reason is not None:
-            errors.append(f"prompts.{name}: malformed Mustache template: {reason}")
+            errors.append(
+                Finding(
+                    f"prompts.{name}: malformed Mustache template: {reason}",
+                    "template-syntax",
+                    f"prompts.{name}",
+                )
+            )
             continue
         for token_type, _value in chevron.tokenizer.tokenize(text):
             if token_type == "set delimiter":
                 errors.append(
-                    f"prompts.{name}: '{{{{=...=}}}}' (set-delimiter) is not "
-                    "allowed inside a declared prompt — it would change the "
-                    "delimiters of the template that includes it."
+                    Finding(
+                        f"prompts.{name}: '{{{{=...=}}}}' (set-delimiter) is not "
+                        "allowed inside a declared prompt — it would change the "
+                        "delimiters of the template that includes it.",
+                        "prompt-reference",
+                        f"prompts.{name}",
+                    )
                 )
                 break
     return errors
@@ -615,9 +637,13 @@ def check_prompt_composition(
         if head in declared:
             if "." in name:
                 errors.append(
-                    f"{where}: '{{{{> {name}}}}}' names declared prompt '{head}', "
-                    "which has no nested state — a declared prompt is plain text, "
-                    "never dotted."
+                    Finding(
+                        f"{where}: '{{{{> {name}}}}}' names declared prompt '{head}', "
+                        "which has no nested state — a declared prompt is plain text, "
+                        "never dotted.",
+                        "prompt-reference",
+                        where,
+                    )
                 )
                 return
             return  # declared always wins; collision already reported once, above
@@ -631,18 +657,34 @@ def check_prompt_composition(
                     node = scope[head]
                     if not node["text_producing"]:
                         errors.append(
-                            f"{where}: '{{{{> {name}}}}}' names effect '{head}' "
-                            f"(type '{node['type']}'), which is neither a 'yield' "
-                            "nor a text 'prompt'."
+                            Finding(
+                                f"{where}: '{{{{> {name}}}}}' names effect '{head}' "
+                                f"(type '{node['type']}'), which is neither a 'yield' "
+                                "nor a text 'prompt'.",
+                                "prompt-reference",
+                                where,
+                            )
                         )
                     return
-            errors.append(f"{where}: '{{{{> {name}}}}}' does not name a declared prompt or effect.")
+            errors.append(
+                Finding(
+                    f"{where}: '{{{{> {name}}}}}' does not name a declared prompt or effect.",
+                    "prompt-reference",
+                    where,
+                )
+            )
             return
         # Dotted lookup always resolves from `root`, regardless of where the
         # reference itself sits — a dotted name reaches a nested/composed
         # effect's own state "from anywhere in the document" (#396 §2).
         if head not in root:
-            errors.append(f"{where}: '{{{{> {name}}}}}' does not name a declared prompt or effect.")
+            errors.append(
+                Finding(
+                    f"{where}: '{{{{> {name}}}}}' does not name a declared prompt or effect.",
+                    "prompt-reference",
+                    where,
+                )
+            )
             return
         node = root[head]
         segments = name.split(".")
@@ -656,16 +698,24 @@ def check_prompt_composition(
                     # segment under one is a genuine unknown name, not a
                     # container this model simply doesn't follow into.
                     errors.append(
-                        f"{where}: '{{{{> {name}}}}}' does not name a declared "
-                        "prompt or effect."
+                        Finding(
+                            f"{where}: '{{{{> {name}}}}}' does not name a declared "
+                            "prompt or effect.",
+                            "prompt-reference",
+                            where,
+                        )
                     )
                 return  # shallow-path trust: a container this model doesn't follow
             node = children[seg]
         if not node["text_producing"]:
             errors.append(
-                f"{where}: '{{{{> {name}}}}}' names effect '{segments[-1]}' "
-                f"(type '{node['type']}'), which is neither a 'yield' nor a "
-                "text 'prompt'."
+                Finding(
+                    f"{where}: '{{{{> {name}}}}}' names effect '{segments[-1]}' "
+                    f"(type '{node['type']}'), which is neither a 'yield' nor a "
+                    "text 'prompt'.",
+                    "prompt-reference",
+                    where,
+                )
             )
 
     def walk(
@@ -697,7 +747,11 @@ def check_prompt_composition(
                 for name in sorted(partial_references(text)):
                     if not _NAME_SHAPE.match(name):
                         errors.append(
-                            f"{effect_path}: '{{{{> {name}}}}}' is not a valid name."
+                            Finding(
+                                f"{effect_path}: '{{{{> {name}}}}}' is not a valid name.",
+                                "prompt-reference",
+                                effect_path,
+                            )
                         )
                         continue
                     check_name(name, where=effect_path, bare_chain=bare_chain)
@@ -736,7 +790,13 @@ def check_prompt_composition(
     for prompt_name, text in declared.items():
         for name in sorted(partial_references(text)):
             if not _NAME_SHAPE.match(name):
-                errors.append(f"prompts.{prompt_name}: '{{{{> {name}}}}}' is not a valid name.")
+                errors.append(
+                    Finding(
+                        f"prompts.{prompt_name}: '{{{{> {name}}}}}' is not a valid name.",
+                        "prompt-reference",
+                        f"prompts.{prompt_name}",
+                    )
+                )
                 continue
             check_name(name, where=f"prompts.{prompt_name}", bare_chain=(root,))
 
@@ -1070,10 +1130,14 @@ def tree_sibling_warnings(
         if divergence is None or list_flow.get(divergence) != "tree":
             continue
         warnings.add(
-            f"{where}: '{{{{> {name}}}}}' names '{name}', and both it and "
-            f"this reference sit inside {list_label[divergence]} — tree "
-            "children dispatch in no fixed order, so this can render '' "
-            f"whenever '{name}' has not completed yet."
+            Finding(
+                f"{where}: '{{{{> {name}}}}}' names '{name}', and both it and "
+                f"this reference sit inside {list_label[divergence]} — tree "
+                "children dispatch in no fixed order, so this can render '' "
+                f"whenever '{name}' has not completed yet.",
+                "sibling-reference",
+                where,
+            )
         )
     return sorted(warnings)
 

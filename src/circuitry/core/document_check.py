@@ -29,6 +29,7 @@ from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
+from .finding import Finding, Rename
 from .interface_inputs import _TYPE_NAMES, _matches_type
 from .templates import template_syntax_error
 
@@ -37,6 +38,7 @@ __all__ = [
     "interface_default_type_errors",
     "interface_unknown_type_errors",
     "name_syntax_error",
+    "near_miss",
     "orchestration_schema",
     "schema_error_sort_key",
     "schema_errors",
@@ -151,10 +153,33 @@ def _error_message(err: Any) -> str:
     return message
 
 
-def _describe_schema_error(err: Any) -> str:
+def _describe_schema_error(err: Any) -> Finding:
     """``<path>: <message>``. The path is spelled the way lint spells it
     (``effects[0].each``)."""
-    return f"{_error_where(err)}: {_error_message(err)}"
+    where = _error_where(err)
+    path = "" if where == "top level" else where
+    key = _unexpected_key(err) if err.validator == "additionalProperties" else None
+    return Finding(
+        f"{where}: {_error_message(err)}", _schema_code(err, path), path, key=key
+    )
+
+
+def _schema_code(err: Any, path: str) -> str:
+    if err.validator == "enum" and path.endswith("].type"):
+        return "unknown-type"
+    codes = {
+        "additionalProperties": "unknown-key",
+        "required": "missing-key",
+        "type": "wrong-type",
+    }
+    return codes.get(err.validator, "invalid-value")
+
+
+def _unexpected_key(err: Any) -> str | None:
+    """The first key the schema has no place for."""
+    known = err.schema.get("properties", {})
+    key = next((key for key in err.instance if key not in known), None)
+    return key if isinstance(key, str) else None
 
 
 def _path_segment_sort_keys(root: Any, path: Any) -> list[tuple[int, Any]]:
@@ -233,7 +258,7 @@ def _known_top_level_keys() -> frozenset[str]:
     return frozenset(orchestration_schema()["properties"]) | _EXTRA_TOP_LEVEL_KEYS
 
 
-def _near_miss(key: str, known: frozenset[str]) -> str | None:
+def near_miss(key: str, known: frozenset[str]) -> str | None:
     """The known key *key* was probably meant to be, or ``None``."""
     normalized = key.strip().lower().replace("-", "_")
     if normalized in known:
@@ -253,23 +278,39 @@ def _unknown_keys(orch: Any) -> tuple[list[str], list[str]]:
 
     def report(key: Any, known: frozenset[str], where: str, owner: str) -> None:
         label = repr(key) if isinstance(key, str) else f"{key!r} (YAML read the unquoted key as a {type(key).__name__})"
-        match = _near_miss(key, known) if isinstance(key, str) else None
+        path = "" if where == "top level" else where
+        match = near_miss(key, known) if isinstance(key, str) else None
         if match is not None:
             errors.append(
-                f"{where}: unknown key {label} on {owner} — did you mean '{match}'? "
-                "As written it is ignored."
+                Finding(
+                    f"{where}: unknown key {label} on {owner} — did you mean '{match}'? "
+                    "As written it is ignored.",
+                    "unknown-key",
+                    path,
+                    key=key,
+                    fix=Rename(match),
+                )
             )
         else:
             warnings.append(
-                f"{where}: unknown key {label} on {owner} is ignored. "
-                f"Known keys: {', '.join(sorted(known))}."
+                Finding(
+                    f"{where}: unknown key {label} on {owner} is ignored. "
+                    f"Known keys: {', '.join(sorted(known))}.",
+                    "unknown-key",
+                    path,
+                    key=key if isinstance(key, str) else None,
+                )
             )
 
     top_known = _known_top_level_keys()
     for key in orch:
         # Compared the way a near miss is, so `Label:` or `LABEL:` is refused too.
         if isinstance(key, str) and key.strip().lower().replace("-", "_") == "label":
-            errors.append(_TOP_LEVEL_LABEL_ERROR)
+            errors.append(
+                Finding(
+                    _TOP_LEVEL_LABEL_ERROR, "renamed-key", key=key, fix=Rename("name")
+                )
+            )
         elif key not in top_known:
             report(key, top_known, "top level", "the document")
 
@@ -331,9 +372,14 @@ def group_field_errors(orch: Any) -> list[str]:
                 and effect_type not in _LEAF_EFFECT_TYPES
             ):
                 errors.append(
-                    f"{here}: 'group' is only allowed on tool/prompt effects "
-                    "(it names a concurrency-group slot a leaf effect holds "
-                    f"at dispatch) — found on a '{effect_type}' effect."
+                    Finding(
+                        f"{here}: 'group' is only allowed on tool/prompt effects "
+                        "(it names a concurrency-group slot a leaf effect holds "
+                        f"at dispatch) — found on a '{effect_type}' effect.",
+                        "misplaced-key",
+                        here,
+                        key="group",
+                    )
                 )
             for child_key in _CHILD_KEYS:
                 walk(effect.get(child_key), f"{here}.{child_key}")
@@ -391,8 +437,13 @@ def interface_unknown_type_errors(orch: Any) -> list[str]:
         if isinstance(declared_type, str) and declared_type in _TYPE_NAMES:
             continue
         errors.append(
-            f"interface.inputs.{key}.type: {declared_type!r} is not a recognized "
-            f"type — expected one of {allowed}."
+            Finding(
+                f"interface.inputs.{key}.type: {declared_type!r} is not a recognized "
+                f"type — expected one of {allowed}.",
+                "invalid-value",
+                f"interface.inputs.{key}",
+                key="type",
+            )
         )
     return errors
 
@@ -428,8 +479,13 @@ def interface_default_type_errors(orch: Any) -> list[str]:
             continue
         hint = _unquote_hint(value, declared_type) if isinstance(value, str) else ""
         errors.append(
-            f"interface.inputs.{key}.default: declared type {declared_type!r} "
-            f"but {value!r} is {type(value).__name__}{hint}."
+            Finding(
+                f"interface.inputs.{key}.default: declared type {declared_type!r} "
+                f"but {value!r} is {type(value).__name__}{hint}.",
+                "wrong-type",
+                f"interface.inputs.{key}",
+                key="default",
+            )
         )
     return errors
 
@@ -455,7 +511,9 @@ def name_syntax_error(orch: Any) -> str | None:
     reason = template_syntax_error(name)
     if reason is None:
         return None
-    return f"name: malformed Mustache template: {reason}"
+    return Finding(
+        f"name: malformed Mustache template: {reason}", "template-syntax", "name"
+    )
 
 
 def structural_errors(orch: Any) -> list[str]:

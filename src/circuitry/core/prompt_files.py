@@ -42,6 +42,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .finding import in_field, in_step
+
 #: Mirrors ``circuitry.cli.config.DEFAULT_CONFIG_FILENAMES`` — see module
 #: docstring for why this isn't imported.
 _CONFIG_FILENAMES = ("circuitry.config.json", "config.json")
@@ -401,25 +403,26 @@ def resolve_text_or_file(
     any ``file:`` violation :func:`resolve_prompt_file` itself raises.
     *file_cache* is threaded straight through to it.
     """
-    if isinstance(value, str):
-        return value
-    if is_dispatch_file(value):
-        raise PromptFileError(
-            f"{field}: 'file: {{from: <state path>}}' reads a file when the effect "
-            "dispatches, and is only for a prompt effect's 'template' and "
-            "messages[].content."
-        )
-    if isinstance(value, dict) and set(value) == {"file"}:
-        if document_dir is None or confinement_root is None:
-            raise PromptFileError(_NO_FILE_OF_ITS_OWN.format(field=field))
-        return resolve_prompt_file(
-            value["file"],
-            document_dir=document_dir,
-            confinement_root=confinement_root,
-            field=field,
-            file_cache=file_cache,
-        )
-    raise PromptFileError(f"{field} must be a string or {{file: <path>}}.")
+    with in_step(field, "prompt-file"):
+        if isinstance(value, str):
+            return value
+        if is_dispatch_file(value):
+            raise PromptFileError(
+                f"{field}: 'file: {{from: <state path>}}' reads a file when the effect "
+                "dispatches, and is only for a prompt effect's 'template' and "
+                "messages[].content."
+            )
+        if isinstance(value, dict) and set(value) == {"file"}:
+            if document_dir is None or confinement_root is None:
+                raise PromptFileError(_NO_FILE_OF_ITS_OWN.format(field=field))
+            return resolve_prompt_file(
+                value["file"],
+                document_dir=document_dir,
+                confinement_root=confinement_root,
+                field=field,
+                file_cache=file_cache,
+            )
+        raise PromptFileError(f"{field} must be a string or {{file: <path>}}.")
 
 
 @dataclass(frozen=True)
@@ -464,78 +467,92 @@ def compile_dispatch_file(
     literal ``within`` only inside *confinement_root*; a trusted one, run by
     path, can name any directory.
     """
-    # Imported here: ``state_ns`` has no business at this module's import time.
-    from .state_ns import validate_reference_path
+    with in_step(field, "prompt-file"):
+        # Imported here: ``state_ns`` has no business at this module's import time.
+        from .state_ns import validate_reference_path
 
-    if document_dir is None or confinement_root is None:
-        raise PromptFileError(_NO_FILE_OF_ITS_OWN.format(field=field))
-    if "within" not in value:
-        raise PromptFileError(
-            f"{field}: 'within' is required with 'file: {{from: <path>}}' — the "
-            "directory the file must stay inside."
-        )
-    extra = sorted(str(key) for key in value if key not in ("file", "within"))
-    if extra:
-        raise PromptFileError(
-            f"{field}: 'file: {{from: <path>}}' takes only 'file' and 'within'; got {extra}."
-        )
-
-    file_ref = value["file"]
-    if set(file_ref) != {"from"} or not isinstance(file_ref["from"], str) or not file_ref["from"].strip():
-        raise PromptFileError(
-            f"{field}: 'file' must be a path, or {{from: <state path>}}; got {dict(file_ref)!r}."
-        )
-    path_from = file_ref["from"].strip()
-    try:
-        validate_reference_path(
-            path_from, label=f"Prompt {field} file", effect_path=effect_path, loop_names=loop_names
-        )
-    except ValueError as exc:
-        raise PromptFileError(str(exc)) from exc
-
-    within_raw = value["within"]
-    within: str | None = None
-    within_from: str | None = None
-    if isinstance(within_raw, str):
-        if "{{" in within_raw or "}}" in within_raw:
+        if document_dir is None or confinement_root is None:
+            raise PromptFileError(_NO_FILE_OF_ITS_OWN.format(field=field))
+        if "within" not in value:
             raise PromptFileError(
-                f"{field}: 'within' must be a literal path — it cannot contain a "
-                f"template tag: {within_raw!r}."
+                f"{field}: 'within' is required with 'file: {{from: <path>}}' — the "
+                "directory the file must stay inside."
             )
-        if not within_raw.strip() or not Path(within_raw).is_absolute():
+        extra = sorted(str(key) for key in value if key not in ("file", "within"))
+        if extra:
             raise PromptFileError(
-                f"{field}: 'within' must be an absolute path, or {{from: input.<name>}}; "
-                f"got {within_raw!r}."
+                f"{field}: 'file: {{from: <path>}}' takes only 'file' and 'within'; got {extra}."
             )
-        within = within_raw
-    elif (
-        isinstance(within_raw, Mapping)
-        and set(within_raw) == {"from"}
-        and isinstance(within_raw["from"], str)
-        and _WITHIN_INPUT_PATH.fullmatch(within_raw["from"].strip())
-    ):
-        within_from = within_raw["from"].strip()
-    else:
-        raise PromptFileError(
-            f"{field}: 'within' must be an absolute path, or {{from: input.<name>}} — "
-            f"never an effect's output; got {within_raw!r}."
-        )
 
-    confine_to = None if trusted else str(confinement_root)
-    if within is not None and confine_to is not None:
+        file_ref = value["file"]
+        if (
+            set(file_ref) != {"from"}
+            or not isinstance(file_ref["from"], str)
+            or not file_ref["from"].strip()
+        ):
+            raise PromptFileError(
+                f"{field}: 'file' must be a path, or {{from: <state path>}}; got {dict(file_ref)!r}."
+            )
+        path_from = file_ref["from"].strip()
         try:
-            resolved_root = real_path(confine_to)
-            resolved_within = _followed_in(resolved_root, within)
-        except (OSError, RuntimeError) as exc:
-            raise PromptFileError(f"{field}: could not resolve 'within' {within!r}: {exc}") from exc
-        if not path_is_inside(resolved_within, resolved_root):
+            with in_field("file.from"):
+                validate_reference_path(
+                    path_from,
+                    label=f"Prompt {field} file",
+                    effect_path=effect_path,
+                    loop_names=loop_names,
+                )
+        except ValueError as exc:
+            raise PromptFileError(*exc.args) from exc
+
+        within_raw = value["within"]
+        within: str | None = None
+        within_from: str | None = None
+        if isinstance(within_raw, str):
+            if "{{" in within_raw or "}}" in within_raw:
+                raise PromptFileError(
+                    f"{field}: 'within' must be a literal path — it cannot contain a "
+                    f"template tag: {within_raw!r}."
+                )
+            if not within_raw.strip() or not Path(within_raw).is_absolute():
+                raise PromptFileError(
+                    f"{field}: 'within' must be an absolute path, or {{from: input.<name>}}; "
+                    f"got {within_raw!r}."
+                )
+            within = within_raw
+        elif (
+            isinstance(within_raw, Mapping)
+            and set(within_raw) == {"from"}
+            and isinstance(within_raw["from"], str)
+            and _WITHIN_INPUT_PATH.fullmatch(within_raw["from"].strip())
+        ):
+            within_from = within_raw["from"].strip()
+        else:
             raise PromptFileError(
-                f"{field}: 'within' {within!r} resolves outside the project "
-                f"({resolved_root}) — a limited document's 'within' must stay inside it."
+                f"{field}: 'within' must be an absolute path, or {{from: input.<name>}} — "
+                f"never an effect's output; got {within_raw!r}."
             )
-    return DispatchFileSource(
-        path_from=path_from, within=within, within_from=within_from, confine_to=confine_to
-    )
+
+        confine_to = None if trusted else str(confinement_root)
+        if within is not None and confine_to is not None:
+            try:
+                resolved_root = real_path(confine_to)
+                resolved_within = _followed_in(resolved_root, within)
+            except (OSError, RuntimeError) as exc:
+                raise PromptFileError(
+                    f"{field}: could not resolve 'within' {within!r}: {exc}"
+                ) from exc
+            if not path_is_inside(resolved_within, resolved_root):
+                raise PromptFileError(
+                    f"{field}: 'within' {within!r} resolves outside the project "
+                    f"({resolved_root}) — a limited document's 'within' must stay inside it."
+                )
+        return DispatchFileSource(
+            path_from=path_from,
+            within=within,
+            within_from=within_from,
+            confine_to=confine_to,
+        )
 
 
 @dataclass(frozen=True)

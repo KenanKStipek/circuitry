@@ -84,6 +84,75 @@ effects:
 
 `cof check` also **warns** when a tool's `params.args` holds a value YAML read as a number, boolean or null: the tool receives `str()` of it, so an unquoted `0x1` arrives as `1`, `off` as `False`, `-0` as `0`. Quote the argument.
 
+### Problems as data
+
+`cof check --json` has every error and warning a second time under `problems`, the errors first, for a program that shows them in the text of the document:
+
+```json
+{
+  "code": "unknown-key",
+  "severity": "error",
+  "message": "effects[0]: unknown key 'templte' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
+  "document_path": "effects[0].templte",
+  "span": {"start": {"line": 3, "column": 4, "offset": 44}, "end": {"line": 3, "column": 11, "offset": 51}},
+  "fix": {
+    "span": {"start": {"line": 3, "column": 4, "offset": 44}, "end": {"line": 3, "column": 11, "offset": 51}},
+    "text": "template"
+  }
+}
+```
+
+`message` is the sentence that `errors` or `warnings` has. `span` is where it is in the file: a key, a value or a whole step, from `start` up to, not including, `end`; `null` for the document as a whole and for a problem outside of it. `line` and `column` count from 0, `column` in characters, and `offset` is in bytes of the file. A problem in something used through an alias (`*name`, `<<`) has the place where it is used. A TOON document has no places.
+
+`fix` is the one edit that puts the problem right: `text` in place of what its own `span` covers. It is there only if there is a single clear one, such as the known key for a misspelled one, the new name for an old one, or a missing `state.` or `input.`, and `null` for everything else.
+
+A program should treat a code it doesn't know like `other`: later versions may have more.
+
+| Code | |
+|---|---|
+| `yaml-syntax` | the text isn't YAML |
+| `json-syntax` | the text isn't JSON |
+| `duplicate-key` | a mapping has the same key twice |
+| `empty-document` | there is nothing in the file |
+| `unsupported-format` | the file isn't YAML, JSON or TOON |
+| `unknown-key` | nothing reads this key |
+| `renamed-key` | the key has another name now |
+| `misplaced-key` | the key is known, but not here |
+| `missing-key` | something the step or the document needs isn't there |
+| `conflicting-keys` | two keys that exclude each other, or neither of them |
+| `wrong-type` | the value is of the wrong kind, such as a list for a text |
+| `invalid-value` | the value isn't one of those allowed |
+| `invalid-name` | a step can't have this name |
+| `duplicate-name` | two steps of the same scope have this name |
+| `unknown-type` | there is no such kind of step |
+| `invalid-schema` | a prompt's `schema` is no JSON Schema |
+| `invalid-params` | a tool's `params` are wrong |
+| `unknown-tool` | there is no such tool |
+| `template-syntax` | a template is malformed |
+| `cel-syntax` | an expression is malformed |
+| `unknown-state-path` | a path or a name that is nowhere in the state |
+| `bare-input` | a template reads an input without `input.` |
+| `prompt-reference` | `{{> name}}` or a declared prompt is wrong |
+| `prompt-file` | the file of a prompt can't be used |
+| `secret-reference` | a `{secret: ...}` is wrong, or in the wrong place |
+| `secret-not-allowed` | this document may not name a secret |
+| `unknown-group` | a concurrency group that isn't configured |
+| `invalid-config` | a setting is wrong, or the file it is in isn't used |
+| `use-cycle` | documents use each other in a circle |
+| `child-document` | a document that a `use` step runs has a problem |
+| `not-allowed` | the configuration doesn't allow a tool or an adapter |
+| `not-ready` | something a run needs isn't there on this machine |
+| `deprecated` | an old spelling that still works |
+| `generic-name` | a step is named after a kind of step |
+| `loop-reference` | a path into a loop that doesn't mean what it looks like |
+| `sibling-reference` | a step reads another that runs at the same time |
+| `no-effect` | the setting does nothing here |
+| `not-a-string` | YAML reads an argument as something other than text |
+| `missing-merge-template` | a prompt that may be split can't be merged |
+| `image-not-sent` | the adapter can't send the picture |
+| `host-setting` | the document changes, or tries to change, a host setting |
+| `other` | every other problem |
+
 ---
 
 ## Effect Types
