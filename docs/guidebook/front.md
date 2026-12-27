@@ -25,3 +25,7 @@ Circuitry runs documents that call language models and tools. You write down the
 **How to read the examples.** Every document in this book is checked by Circuitry's own tests. An example marked **✗** is wrong on purpose, and `cof check` refuses it. One marked **⚠** gets a warning. A few mistakes only show while a document runs; those are marked **✗ at run time**, and the text says what happens. What a model answers in an example is what one really answered. Yours will answer in other words.
 
 **Which version.** The page behind the title says which version this book describes. Circuitry is young, and a new version may change things; its changelog says what.
+
+<!-- shape -->
+
+![The shape of the language. What this book calls a document and a step is an orchestration and an effect here, and the two effects with the thicker line are the base of the rest. The lines at the sides lead back up, to effects inside effects and documents inside documents.](../assets/guidebook/shape-of-the-language.svg)

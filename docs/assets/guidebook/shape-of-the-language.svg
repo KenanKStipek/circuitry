@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="525" height="526" viewBox="0 0 525 526" role="img" aria-labelledby="t d">
+<title id="t">The shape of the language</title>
+<desc id="d">At the top is Orchestration, one YAML document. It is made of what is below it: Effect, the unit of execution. An effect is one of three groups. The leaves have no children: prompt is one model call, tool a program or a function, use runs another document, yield is text from a template, report a message to whoever watches. The structure is dynamic, a chain or a tree of effects. In the cybernetic group state steers: if picks one branch, loop repeats a body, reflector plans its own effects. Prompt and dynamic have a thicker line. All of them write and read State, which has input, prime and runtime. Beside State is Complexity, which is optional: score, route, decompose. Three lines lead back up at the sides: use runs a child document, structure and the cybernetic group contain effects, and Complexity writes child documents.</desc>
+<rect width="525" height="526" fill="#ffffff"/>
+<rect x="165" y="4" width="180" height="42" fill="#ffffff" stroke="#1a1a1a" stroke-width="1"/>
+<rect x="165" y="84" width="180" height="42" fill="#ffffff" stroke="#1a1a1a" stroke-width="1"/>
+<path d="M28 255V164H482V446H28V265M28 290H482M28 368H482" fill="none" stroke="#8a8a8a"/>
+<rect x="38" y="190" width="212" height="40" fill="#e4e4e4" stroke="#1a1a1a" stroke-width="2.5"/>
+<rect x="260" y="190" width="212" height="40" fill="#e4e4e4" stroke="#1a1a1a" stroke-width="1"/>
+<rect x="38" y="240" width="128" height="40" fill="#e4e4e4" stroke="#1a1a1a" stroke-width="1"/>
+<rect x="176" y="240" width="122" height="40" fill="#e4e4e4" stroke="#1a1a1a" stroke-width="1"/>
+<rect x="308" y="240" width="164" height="40" fill="#e4e4e4" stroke="#1a1a1a" stroke-width="1"/>
+<rect x="38" y="316" width="434" height="40" fill="#e4e4e4" stroke="#1a1a1a" stroke-width="2.5"/>
+<rect x="38" y="394" width="138" height="40" fill="#e4e4e4" stroke="#1a1a1a" stroke-width="1"/>
+<rect x="186" y="394" width="138" height="40" fill="#e4e4e4" stroke="#1a1a1a" stroke-width="1"/>
+<rect x="334" y="394" width="138" height="40" fill="#e4e4e4" stroke="#1a1a1a" stroke-width="1"/>
+<rect x="28" y="480" width="250" height="42" fill="#ffffff" stroke="#1a1a1a" stroke-width="1"/>
+<rect x="312" y="480" width="170" height="42" fill="#ffffff" stroke="#1a1a1a" stroke-width="1" stroke-dasharray="3 2"/>
+<g font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#1a1a1a">
+  <text x="175" y="21" font-weight="bold">Orchestration</text>
+  <text x="175" y="36">one YAML document</text>
+  <text x="175" y="101" font-weight="bold">Effect</text>
+  <text x="175" y="116">the unit of execution</text>
+  <text x="38" y="181"><tspan font-weight="bold">leaves</tspan>, no children</text>
+  <text x="47" y="222">one model call</text>
+  <text x="269" y="222">a program or a function</text>
+  <text x="47" y="272">runs another document</text>
+  <text x="185" y="272">text from a template</text>
+  <text x="317" y="272">a message to whoever watches</text>
+  <text x="38" y="307"><tspan font-weight="bold">structure</tspan></text>
+  <text x="47" y="348">a chain or a tree of effects</text>
+  <text x="38" y="385"><tspan font-weight="bold">cybernetic</tspan>, state steers</text>
+  <text x="47" y="426">picks one branch</text>
+  <text x="195" y="426">repeats a body</text>
+  <text x="343" y="426">plans its own effects</text>
+  <text x="38" y="497" font-weight="bold">State</text>
+  <text x="322" y="497"><tspan font-weight="bold">Complexity</tspan>, optional</text>
+  <text x="322" y="512">score, route, decompose</text>
+  <text x="262" y="69" font-style="italic">is made of</text>
+  <text x="262" y="149" font-style="italic">is one of</text>
+  <text x="97" y="467" font-style="italic">write</text>
+  <text x="197" y="467" font-style="italic">read</text>
+  <text x="18" y="19" font-style="italic">runs a child document</text>
+  <text x="357" y="19" font-style="italic">writes child documents</text>
+  <text x="357" y="99" font-style="italic">contain effects</text>
+</g>
+<g font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10" fill="#1a1a1a">
+  <text x="47" y="207" font-weight="bold">prompt</text>
+  <text x="269" y="207" font-weight="bold">tool</text>
+  <text x="47" y="257" font-weight="bold">use</text>
+  <text x="185" y="257" font-weight="bold">yield</text>
+  <text x="317" y="257" font-weight="bold">report</text>
+  <text x="47" y="333" font-weight="bold">dynamic</text>
+  <text x="47" y="411" font-weight="bold">if</text>
+  <text x="195" y="411" font-weight="bold">loop</text>
+  <text x="343" y="411" font-weight="bold">reflector</text>
+  <text x="38" y="512">input. prime. runtime.</text>
+</g>
+<g stroke="#1a1a1a" stroke-width="1" fill="none">
+  <path d="M255 46V84"/><path d="M252 79L255 84L258 79"/>
+  <path d="M255 126V164"/><path d="M252 159L255 164L258 159"/>
+  <path d="M90 446V480"/><path d="M87 475L90 480L93 475"/>
+  <path d="M190 480V446"/><path d="M187 451L190 446L193 451"/>
+  <path d="M38 260H10V25H165"/><path d="M160 22L165 25L160 28"/>
+  <path d="M482 329H500M482 407H500V105H345"/><path d="M350 102L345 105L350 108"/>
+  <path d="M482 501H516V25H345"/><path d="M350 22L345 25L350 28"/>
+</g>
+</svg>
