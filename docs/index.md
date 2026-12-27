@@ -27,6 +27,7 @@ Start with the [README](../README.md) for install, first run, and the mental mod
 - [Shared Library](./shared-library.md) · [Contributions](./shared-library-contributions.md) · [Growth](./shared-library-growth.md) — the publish-by-PR shared library and `cof fetch` / `cof run-library`.
 - [CyberDiner Demo Runbook](./cyberdiner-demo-runbook.md) — a job-queue broker adapter, end to end.
 - [The Agent Loop](./agent-loop.md) — `agents/agent_loop`: a tool-using agent made of a loop, a JSON prompt and read-only tool effects; its limits, and how to add write tools.
+- [Circuitry Studio](./studio.md) — the desktop app, a preview: installing it on macOS, Windows and Linux, the first start, where things are, and removing it.
 
 ## Extending
 

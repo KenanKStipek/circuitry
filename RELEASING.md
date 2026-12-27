@@ -11,13 +11,16 @@ creates a GitHub Release with the changelog excerpt.
 The same tag also covers `electricity/`, the preview Rust runner in this
 repository, and `oscilloscope/`, the preview `osi` TUI: the workflow builds
 their release archives (Linux x86_64/aarch64 musl, macOS aarch64, and for
-electricity Windows x86_64/aarch64) in
+electricity macOS x86_64 and Windows x86_64/aarch64) in
 parallel with the Python build, and attaches them to the same GitHub
-release, marked as a **preview**. The container image
+release, marked as a **preview**. `studio/`, the preview desktop app, follows
+them: its packages (`.dmg`, a Windows installer, `.deb`, `.rpm`, `.AppImage`)
+hold the electricity that the same run has just built. The container image
 (`ghcr.io/kenankstipek/electricity`) is pushed by a dedicated
 `publish-image` job only after the Python wheel/sdist and every
 electricity and osi archive have built, the gate has passed and the PyPI
-upload, when it is on, has succeeded — nothing publishes anywhere (PyPI,
+upload, when it is on, has succeeded, and the Studio's packages were tried on
+their own systems — nothing publishes anywhere (PyPI,
 ghcr.io, the GitHub release) unless every artifact built, and a failed PyPI
 upload leaves no image behind. osi has no container image.
 
@@ -201,7 +204,9 @@ The workflow then:
 3. Builds wheel + sdist and, in parallel, builds electricity's and osi's
    release archives — the same reusable workflow builds both — and
    validates electricity's container image (without pushing it yet; osi
-   has none).
+   has none). Then it builds the Studio's packages with that electricity,
+   and installs, starts, uses and removes each of them on its own system
+   (`studio/scripts/try-package.py`).
 4. Runs the same gate `quality.yml` runs on a fresh checkout and the just-
    built dists: `ruff check .`, `mypy src`, `scripts/smoke-curation.sh`,
    `scripts/sync-bundled-docs.py --check`, `scripts/build-changelog.py
@@ -211,7 +216,8 @@ The workflow then:
    publishing when `PUBLISH_PYPI` is `true`, then pushes the container image
    to ghcr.io.
 6. Creates a GitHub Release with the changelog excerpt, the Python
-   artifacts, and electricity's and osi's archives/checksums, all attached.
+   artifacts, electricity's and osi's archives and the Studio's packages,
+   each with its checksum, all attached.
 
 `cof`'s own man pages install from the Python wheel/sdist into
 `share/man/man1` (`man cof` finds them once that prefix's `bin` is on
@@ -283,6 +289,12 @@ The workflow marks these as `--prerelease` on GitHub. PyPI accepts the
 release but `pip install circuitry-cof` won't pick it up by default
 (consumers need `pip install --pre`).
 
+The Studio's `.deb` of a release candidate counts as newer than the release's:
+Tauri writes the version as it is, and `dpkg` sorts `0.2.0-rc.1` after `0.2.0`.
+Whoever installed the candidate removes it first (`sudo apt remove
+circuitry-studio`), or lets `apt` go back with `--allow-downgrades`. The `.rpm`
+has `0.2.0~rc.1` and is updated like any other.
+
 ## Yanking a bad release
 
 If a published version has a critical issue, **yank** it on PyPI
@@ -314,6 +326,9 @@ ls -la dist/   # circuitry_cof-<version>.tar.gz + .whl
 | `.github/workflows/oscilloscope.yml` | osi's own fmt/clippy/test/MSRV CI, plus the release build without publishing |
 | `.github/workflows/studio.yml` | the Studio's page and app, built, tested and started on macOS, Windows and Linux; nothing is published |
 | `.github/workflows/rust-release-build.yml` | Reusable workflow: a Rust workspace's release archives, and electricity's container image (`inputs.build-image`) |
+| `.github/workflows/studio-release-build.yml` | Reusable workflow: the Studio's packages, built and tried on macOS, Windows and Linux |
+| `.github/workflows/studio-packages.yml` | the same without publishing, for a change of what the packages are made of |
+| `studio/app/src-tauri/tauri.packages.conf.json` | what is in the packages |
 | `pyproject.toml` | Python version source of truth |
 | `electricity/Cargo.toml` | electricity's version (`[workspace.package]`), kept equal to `pyproject.toml`'s |
 | `oscilloscope/Cargo.toml` | osi's version (`[workspace.package]`), kept equal to `pyproject.toml`'s |

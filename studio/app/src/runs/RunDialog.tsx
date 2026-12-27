@@ -81,11 +81,16 @@ function RunForm(props: { asked: Asked }) {
   const isUnsupported = () => before().unsupported.length > 0;
   const cof = () => engines()?.cof;
   const canRun = () => !before().must_fetch && (!isUnsupported() || cof()?.new_enough === true);
+  /** What would run it, as the button says. */
+  const engine = () => {
+    const [name, its] = isUnsupported() ? (["cof", cof()] as const) : (["electricity", engines()?.electricity] as const);
+    return its?.new_enough ? `${name} ${its.version}` : null;
+  };
 
   onSettled(() => {
     // What the document needs stays in sight, above the first field.
     form.querySelector<HTMLElement>("textarea, button[type=submit]")?.focus({ preventScroll: true });
-    if (isUnsupported()) studio.engines().then(setEngines, (problem: unknown) => setError(wordsOf(problem)));
+    studio.engines().then(setEngines, (problem: unknown) => setError(wordsOf(problem)));
   });
 
   /** A text is shown as it is, and anything else as JSON. */
@@ -128,6 +133,14 @@ function RunForm(props: { asked: Asked }) {
           <b>
             <Quoted text={props.asked.document} />
           </b>
+          <Show when={engine()}>
+            {(engine) => (
+              <span class="muted">
+                {" "}
+                with <Quoted text={engine()} />
+              </span>
+            )}
+          </Show>
         </p>
         <Show when={asks() && !before().must_fetch}>
           <Show when={before().needs.length > 0}>
