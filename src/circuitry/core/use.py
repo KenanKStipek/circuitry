@@ -27,7 +27,6 @@ from ..default_models import (
     model_argument,
     unchosen_model,
 )
-from ..generated_doc import unknown_tool_errors
 from ..output import console as _console
 from .cancellation import (
     RunCancelledBySignal,
@@ -51,6 +50,7 @@ from .prompt_compose import (
     render_with_composition,
 )
 from .prompt_files import document_folder, document_path, leads_into
+from .provider_names import unknown_tool_errors
 from .resume import ResumeMode
 from .saved_state import canonical_key_order
 from .store import Store

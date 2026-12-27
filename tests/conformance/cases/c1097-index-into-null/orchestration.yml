@@ -1,0 +1,9 @@
+name: c1097-index-into-null
+effects:
+  - type: tool
+    name: nothing
+    provider: json
+    params: {operation: parse, input: "null"}
+  - type: yield
+    name: gaps
+    template: "[{{prime.nothing.value.0}}] [{{prime.nothing.value.foo}}] [{{prime.nothing.value.0.name}}] [{{#input.none.0}}x{{/input.none.0}}]"

@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #1097",
+  "description": "An index into a value that is null is a gap like any other in a template: empty text, and no failed run.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "cli_args": ["-e", "none=null"]
+}

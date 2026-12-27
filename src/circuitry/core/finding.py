@@ -18,6 +18,7 @@ __all__ = [
     "Finding",
     "Rename",
     "Replace",
+    "Rewrite",
     "StateName",
     "in_field",
     "in_step",
@@ -108,7 +109,16 @@ class BareInput:
     end: int
 
 
-Fix = Replace | Rename | StateName | BareInput
+@dataclass(frozen=True)
+class Rewrite:
+    """The characters ``start:end`` of the value, written as ``text`` instead."""
+
+    start: int
+    end: int
+    text: str
+
+
+Fix = Replace | Rename | StateName | BareInput | Rewrite
 
 
 class Finding(str):

@@ -21,7 +21,7 @@ effects:
       - type: yield
         name: after
         template: "{{prime.gather.rows.last.read.value}} {{prime.gather.rows.read.value}} {{prime.gather.rows.prev.read.value}}"
-  - {type: yield, name: outside, template: "{{prime.read.value}} {{prime.rows.last}} {{prime.gather.rows.iter_0.score.value}}"}
+  - {type: yield, name: outside, template: "{{prime.meta.model}} {{prime.read.value}} {{prime.rows.last}} {{prime.gather.rows.iter_0.score.value}}"}
   - type: dynamic
     name: views
     flow: tree

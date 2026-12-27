@@ -631,7 +631,7 @@
   {
     "name": "reference_to_a_non_text_effect",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: t1\n    provider: process\n    params: {command: 'echo hi'}\n  - type: yield\n    name: x\n    template: 'hi {{> t1}}'\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: t1\n    provider: shell\n    params: {command: 'echo hi'}\n  - type: yield\n    name: x\n    template: 'hi {{> t1}}'\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -649,7 +649,7 @@
     "run_error": "Prompt composition errors:\n  - effects[1]: '{{> t1}}' names effect 't1' (type 'tool'), which is neither a 'yield' nor a text 'prompt'.",
     "definition": null,
     "definition_error": "ValueError: Prompt composition errors:\n  - effects[1]: '{{> t1}}' names effect 't1' (type 'tool'), which is neither a 'yield' nor a text 'prompt'.",
-    "digest": "d9bcda7d7ed3cc1bcffac09fed9ab0bd922beabf90eabcc7b0cce73fca89828f",
+    "digest": "cc952267f8929fab8aeabda7e9f5c8323d03583d6ee307ebd062cf1fc3633591",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -1101,7 +1101,7 @@
   {
     "name": "tool_params_partial_reference_is_checked",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: t1\n    provider: process\n    params: {command: 'echo {{> nope}}'}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: t1\n    provider: shell\n    params: {command: 'echo {{> nope}}'}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -1119,7 +1119,7 @@
     "run_error": "Prompt composition errors:\n  - effects[0]: '{{> nope}}' does not name a declared prompt or effect.",
     "definition": null,
     "definition_error": "ValueError: Prompt composition errors:\n  - effects[0]: '{{> nope}}' does not name a declared prompt or effect.",
-    "digest": "97d419e04fe850278da2c7b3eaff02441e3082997923931a25c4c1b1795c5f6d",
+    "digest": "cdd52fe06e8f180bb6cd7bff2e34dcf07d0516f5cdcfce286355e9441f3ca608",
     "comparison": {
       "validate_errors": [
         "exact"

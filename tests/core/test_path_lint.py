@@ -298,3 +298,60 @@ def test_no_path_that_has_a_value_is_named(seed: int) -> None:
         for line in value.split("\n") if isinstance(value, str) else ():
             read, _, got = line.partition("=")
             assert not (f"{read}.".startswith(f"{path}.") and got), (where, path, line)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        # No input is declared, so any can be meant.
+        "effects: [{type: yield, name: a, template: '{{input.x}}'}]",
+        # An item can have names of its own.
+        ("interface: {inputs: {cases: {type: array}}}\n"
+        "effects: [{type: yield, name: a, template: '{{#input.cases}}{{input.q}}{{state.q}}{{/input.cases}}'}]"),
+        # What stands around a tag is no path, nor is a comment.
+        "effects: [{type: yield, name: a, template: 'prime.x.value {{! {{prime.x.value}} }}'}]",
+        # A quoted text and other delimiters.
+        "effects: [{type: yield, name: a, template: '{{=<% %>=}}{{prime.x.value}}<%={{ }}=%>'}]",
+        # A loop without a name has run the step before.
+        ("effects: [{type: loop, each: {in: input.items}, body: ["
+        "{type: yield, name: a, template: '{{prime.b.value}}'}, {type: yield, name: b, template: x}]}]"),
+        # Names that a text brings.
+        ("effects: [{type: use, name: u, inline: \"{{{input.plan}}}\\n  - {type: yield, name: c, "
+        "template: '{{prime.b.value}}'}\"}]"),
+        # A loop, a step or a prompt's own input can be called `state`.
+        ("effects: [{type: loop, name: l, each: {in: input.items, as: state}, body: ["
+        "{type: yield, name: a, template: '{{state.x}}'}]}]"),
+        "effects: [{type: prompt, name: a, inputs: {state: {x: 1}}, template: '{{state.x}}'}]",
+        ("effects: [{type: loop, name: l, each: {in: input.items, as: state}, body: ["
+        "{type: yield, name: a, template: '{{state.input.x}}'}]}]"),
+        # A parameter can be called `from`, and so can a key in one.
+        ("interface: {inputs: {text: {type: string}}}\neffects: [{type: tool, name: d, provider: diff_patch, "
+        "params: {from: input.txt, from_path: true, to: output.txt, to_path: true}}]"),
+        ("interface: {inputs: {text: {type: string}}}\neffects: [{type: tool, name: a, provider: json, "
+        "params: {mode: stringify, input: {mail: {from: input.txt, to: x}}}}]"),
+        ("interface: {inputs: {text: {type: string}}}\neffects: [{type: use, name: u, path: ./child.yml, "
+        "inputs: {from: input.txt, mail: {from: input.txt, to: x}, plan: {body: '{{input.txt}}'}}}]"),
+        # Nor is the `default` of a reference rendered.
+        ("interface: {inputs: {text: {type: string}}}\neffects: [{type: tool, name: a, provider: json, "
+        "params: {mode: stringify, input: {from: input.text, default: '{{input.txt}}'}}}]"),
+        # The run has its own `meta` before its first step.
+        "effects: [{type: yield, name: a, template: '{{prime.meta.model}} {{prime.meta.created_at}}'}]",
+        # What the run before wrote is still there.
+        ("runtime: {persistence: {enabled: true, backend: sqlite}}\n"
+        "effects: [{type: yield, name: a, template: '{{prime.b.value}}'}, {type: yield, name: b, template: x}]"),
+        # The compiler refuses this one.
+        "effects: [{type: tool, name: a, provider: json, params: {input: {from: state.input.x}}}]",
+        # The expression of `cel` isn't rendered.
+        "effects: [{type: tool, name: a, provider: cel, params: {expr: \"'{{state.input.x}}'\"}}]",
+    ],
+)
+def test_what_can_have_a_value_gets_no_warning(document: str) -> None:
+    assert lint_orchestration(yaml.safe_load(document)) == []
+
+
+def test_each_name_is_said_once_for_a_step() -> None:
+    text = "{{prime.nope.value}} {{prime.nope.meta.error}}"
+    orch = {"effects": [{"type": "yield", "name": "a", "template": text}]}
+    assert lint_orchestration(orch) == [
+        "effects[0]: 'prime.nope' has no value — no step has this name."
+    ]

@@ -206,7 +206,7 @@ CASES: list[dict] = [
                 "effects:\n"
                 "  - type: tool\n"
                 "    name: t1\n"
-                "    provider: process\n"
+                "    provider: shell\n"
                 "    params: {command: 'echo hi'}\n"
                 "  - type: yield\n"
                 "    name: x\n"
@@ -379,7 +379,7 @@ CASES: list[dict] = [
                 "effects:\n"
                 "  - type: tool\n"
                 "    name: t1\n"
-                "    provider: process\n"
+                "    provider: shell\n"
                 "    params: {command: 'echo {{> nope}}'}\n"
             )
         },

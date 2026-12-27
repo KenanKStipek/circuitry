@@ -25,8 +25,10 @@ from circuitry.core.complexity import (
     ComplexityScore,
     SignalScore,
     StructureContext,
+    _extract_references,
     score,
 )
+from circuitry.core.decompose import _candidate_references
 
 # --------------------------------------------------------------------------
 # Fixture set — the relative ordering these produce is the contract.
@@ -828,3 +830,10 @@ def test_signal_score_is_immutable() -> None:
     assert isinstance(entry, SignalScore)
     with pytest.raises(FrozenInstanceError):
         entry.contribution = 1.0  # type: ignore[misc]
+
+
+def test_a_tag_that_changes_the_delimiters_is_no_reference() -> None:
+    template = "{{=<% %>=}}Say <%={{ }}=%>what {{this}} is."
+
+    assert _extract_references(template) == (["this"], [])
+    assert _candidate_references([template]) == ["this"]

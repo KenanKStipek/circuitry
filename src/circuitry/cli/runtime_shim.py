@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import signal
 import threading
 import time
@@ -44,7 +45,7 @@ from ..core.document_check import (
     unknown_key_warnings,
 )
 from ..core.dynamic import DynamicRuntime
-from ..core.finding import Finding
+from ..core.finding import Finding, Rewrite
 from ..core.interface_inputs import check_interface_inputs
 from ..core.label import clean_label as _clean_label
 from ..core.label import render_document_label
@@ -56,6 +57,7 @@ from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.problems import finding_of, problems
 from ..core.prompt_files import document_folder
 from ..core.prompt_record import prompt_sent_errors
+from ..core.provider_names import misspelled_adapters, unknown_tool_findings
 from ..core.report import build_report_payload
 from ..core.runtime_plugins import (
     PLUGIN_CONTRACT_VERSION,
@@ -91,7 +93,13 @@ from .allowlist import (
     tool_params_in,
     walk_orchestration_refs,
 )
-from .config import CircuitryConfig, trust_store_path, where_a_plugin_is_configured
+from .complexity_config import ComplexityConfigError, resolve_complexity_settings
+from .config import (
+    CircuitryConfig,
+    config_files,
+    trust_store_path,
+    where_a_plugin_is_configured,
+)
 from .document_consent import ConsentPrompt, enforce_consent
 from .effective_settings import (
     ORCHESTRATION_RUNTIME_KEYS,
@@ -1846,7 +1854,7 @@ def _use_path_child_check_errors(
     *file_cache*, when given, is `cof check`'s own cache (#405), passed
     straight through to :func:`check_use_path_children`.
     """
-    from ..core.cycle_check import check_use_path_children
+    from ..core.cycle_check import ChildProblem, check_use_path_children
 
     root_dir = document_folder(orchestration_path)
     failures, soft = check_use_path_children(
@@ -1858,9 +1866,12 @@ def _use_path_child_check_errors(
         file_cache=file_cache,
     )
 
-    def render(pairs: list[tuple[str, str]]) -> list[str]:
+    def render(found: list[ChildProblem]) -> list[str]:
         return [
-            f"{_relative_to_root(label, root_dir)}: {message}" for label, message in pairs
+            Finding(
+                f"{_relative_to_root(label, root_dir)}: {message}", "child-document", place
+            )
+            for label, message, place in found
         ]
 
     return render(failures), render(soft)
@@ -1959,6 +1970,19 @@ def _coded(sentences: Iterable[str], code: str) -> list[str]:
         sentence if isinstance(sentence, Finding) else Finding(sentence, code)
         for sentence in sentences
     ]
+
+
+def _about_adapter(
+    sentence: str, slips: list[tuple[str, Finding]], warnings: list[str]
+) -> str:
+    """What preflight says, with the place and the fix if it is about an adapter
+    that is misspelled. That one's own warning goes: it is the same mistake."""
+    for name, found in slips:
+        if f"Unknown adapter: {name!r}." in sentence and found in warnings:
+            warnings.remove(found)
+            meant = found.fix.text if isinstance(found.fix, Rewrite) else ""
+            return found.saying(f"{sentence} Did you mean {meant!r}?")
+    return sentence
 
 
 def _validate(
@@ -2068,6 +2092,12 @@ def _validate(
                 "warnings": lint_warnings,
             }
 
+        # A check says this of the document, whether or not it looks at what
+        # this machine has. A run doesn't: an `on_error` may let it go on.
+        tool_errors = unknown_tool_findings(orch)
+        if tool_errors:
+            return {"ok": False, "errors": tool_errors, "warnings": lint_warnings}
+
         # Allowlist gate. Skipped when caller supplies no config — keeps
         # programmatic callers (tests, MCP server, internal scripts)
         # default-open. The CLI resolves a config from disk + env vars and
@@ -2159,6 +2189,17 @@ def _validate(
         from ..core.lint import splitting_merge_warnings
 
         lint_warnings += splitting_merge_warnings(orch, merged_runtime)
+        adapter_slips = misspelled_adapters(orch, merged_runtime)
+        lint_warnings += [found for _name, found in adapter_slips]
+        try:
+            resolve_complexity_settings(merged_runtime)
+        except ComplexityConfigError as exc:
+            of_document = "complexity" in accepted_orch_runtime
+            file = orchestration_path.name if of_document else config_files(config)
+            # The sentence begins with the setting that it is about.
+            place = re.split("[: ]", str(exc), maxsplit=1)[0] if of_document else ""
+            error = Finding(f"{file}: {exc}", "invalid-config", place)
+            return {"ok": False, "errors": [error], "warnings": lint_warnings}
         secret_sources = secret_definition_sources(
             named_secrets,
             config_runtime=config.runtime if config is not None else None,
@@ -2220,17 +2261,19 @@ def _validate(
         )
         lint_warnings += _coded(image_warnings, "image-not-sent")
 
-        from ..core.cycle_check import detect_cycles
-        cycle = detect_cycles(
+        from ..core.cycle_check import find_cycle
+
+        found_cycle = find_cycle(
             orch,
             root_path=orchestration_path,
             runtime=(config.runtime if config is not None else None),
             file_cache=file_cache,
         )
-        if cycle is not None:
+        if found_cycle is not None:
+            cycle, place = found_cycle
             return {
                 "ok": False,
-                "errors": [Finding(f"Cycle: {' → '.join(cycle)}", "use-cycle")],
+                "errors": [Finding(f"Cycle: {' → '.join(cycle)}", "use-cycle", place)],
                 "warnings": lint_warnings,
             }
 
@@ -2256,13 +2299,10 @@ def _validate(
         if child_check_errors:
             return {
                 "ok": False,
-                "errors": _coded(child_check_errors, "child-document"),
+                "errors": child_check_errors,
                 "warnings": lint_warnings,
             }
-        lint_warnings = [
-            *lint_warnings,
-            *_coded(child_check_warnings, "child-document"),
-        ]
+        lint_warnings = [*lint_warnings, *child_check_warnings]
 
         # Preflight gate (Story 1). Same gating policy as allowlist — only
         # runs when the caller supplied a config so programmatic callers
@@ -2286,17 +2326,21 @@ def _validate(
                 file_cache=file_cache,
                 run_adapter=run_adapter,
             )
-            preflight_errors = format_preflight_errors(hard_results)
+            preflight_errors = [
+                _about_adapter(error, adapter_slips, lint_warnings)
+                for error in format_preflight_errors(hard_results)
+            ]
             if preflight_errors:
                 return {
                     "ok": False,
                     "errors": _coded(preflight_errors, "not-ready"),
                     "warnings": lint_warnings,
                 }
-            lint_warnings = [
-                *lint_warnings,
-                *_coded(format_preflight_warnings(soft_results), "not-ready"),
+            preflight_warnings = [
+                _about_adapter(warning, adapter_slips, lint_warnings)
+                for warning in format_preflight_warnings(soft_results)
             ]
+            lint_warnings = [*lint_warnings, *_coded(preflight_warnings, "not-ready")]
             web_search_engines = [
                 result.message
                 for label, result in preflight_results

@@ -90,8 +90,8 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
     ),
     "no type": ("effects:\n  - {name: a}\n", "missing-key", "effects[0]", "{name: a}", None),
     "a type there isn't": (
-        "effects:\n  - {type: yeild, name: a, template: x}\n",
-        "unknown-type", "effects[0].type", "yeild", None,
+        "effects:\n  - {type: answer, name: a, template: x}\n",
+        "unknown-type", "effects[0].type", "answer", None,
     ),
     "malformed template": (
         "effects:\n  - {type: tool, name: a, provider: json, params: {b: ['{{x']}}\n",
@@ -239,6 +239,149 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "sibling-reference", "effects[0].body[0].body[0].effects[1]",
         "{type: yield, name: a, template: '{{prime.t.look.value}}'}", None,
     ),
+    "an input that isn't declared": (
+        INPUT + "effects:\n  - {type: yield, name: a, template: 'ü {{input.topc}} {{input.topic}}'}\n",
+        "unknown-state-path", "effects[0].template", "'ü {{input.topc}} {{input.topic}}'", "input.topic",
+    ),
+    "an input that isn't declared, in a section": (
+        INPUT + "effects:\n  - {type: yield, name: a, template: '{{#input.topc}}x{{/input.topc}}'}\n",
+        "unknown-state-path", "effects[0].template", "'{{#input.topc}}x{{/input.topc}}'", None,
+    ),
+    "an input that isn't declared, in a from": (
+        INPUT + "effects:\n  - {type: tool, name: a, provider: json, params: {mode: stringify, input: {from: input.topc}}}\n",
+        "unknown-state-path", "effects[0].params.input.from", "input.topc", "input.topic",
+    ),
+    "an input that isn't declared, in a timeout": (
+        INPUT + "effects:\n  - {type: tool, name: a, provider: json, params: {}, timeout_ms: {from: input.topc, default: 9}}\n",
+        "unknown-state-path", "effects[0].timeout_ms.from", "input.topc", "input.topic",
+    ),
+    "an input that isn't declared, in a prompt's file": (
+        INPUT + "effects:\n  - {type: prompt, name: a, template: {file: {from: input.topc}, within: /srv/prompts}}\n",
+        "unknown-state-path", "effects[0].template.file.from", "input.topc", "input.topic",
+    ),
+    "an input that isn't declared, in the folder of a prompt's file": (
+        INPUT + "effects:\n  - {type: prompt, name: a, template: {file: {from: input.topic}, within: {from: input.topc}}}\n",
+        "unknown-state-path", "effects[0].template.within.from", "input.topc", "input.topic",
+    ),
+    "an input that isn't declared, beside a file in a parameter called from": (
+        INPUT + "effects:\n  - {type: tool, name: a, provider: diff_patch, params: {from: input.txt, from_path: true, to: '{{input.topc}}'}}\n",
+        "unknown-state-path", "effects[0].params.to", "'{{input.topc}}'", "input.topic",
+    ),
+    "an input that isn't declared, beside an object for a child": (
+        INPUT + "effects:\n  - {type: use, name: a, inline: 'effects: []', inputs: {mail: {from: input.txt, to: '{{input.txt}}'}, topic: {from: input.topc}}}\n",
+        "unknown-state-path", "effects[0].inputs.topic.from", "input.topc", "input.topic",
+    ),
+    "an input that isn't declared, in a prompt": (
+        INPUT + "prompts: {intro: 'On {{input.topc}}'}\neffects:\n  - {type: yield, name: a, template: '{{> intro}}'}\n",
+        "unknown-state-path", "prompts.intro", "'On {{input.topc}}'", "input.topic",
+    ),
+    "a step that isn't there": (
+        "effects:\n" + STEP + "  - {type: yield, name: a, template: '{{prime.lok.value}}'}\n",
+        "unknown-state-path", "effects[1].template", "'{{prime.lok.value}}'", "prime.look",
+    ),
+    "a step that isn't there, close to two": (
+        ("effects:\n  - {type: yield, name: draft_1, template: x}\n  - {type: yield, name: draft_2, template: x}\n"
+        "  - {type: yield, name: a, template: '{{prime.draft_3.value}}'}\n"),
+        "unknown-state-path", "effects[2].template", "'{{prime.draft_3.value}}'", None,
+    ),
+    "a step that runs later": (
+        "effects:\n  - {type: yield, name: a, template: '{{prime.look.value}}'}\n" + STEP,
+        "unknown-state-path", "effects[0].template", "'{{prime.look.value}}'", None,
+    ),
+    "a step that runs later, with the state of the run before": (
+        "runtime: {persistence: {enabled: true}}\neffects:\n  - {type: yield, name: a, template: '{{prime.look.value}} {{prime.lok.value}}'}\n" + STEP,
+        "unknown-state-path", "effects[0].template", "'{{prime.look.value}} {{prime.lok.value}}'", None,
+    ),
+    "state in a template": (
+        INPUT + "effects:\n  - {type: yield, name: a, template: 'On {{state.input.topic}}'}\n",
+        "unknown-state-path", "effects[0].template", "'On {{state.input.topic}}'", "input.topic",
+    ),
+    "state in a template, and no namespace": (
+        "effects:\n  - {type: yield, name: a, template: '{{state.topic}}'}\n",
+        "unknown-state-path", "effects[0].template", "'{{state.topic}}'", None,
+    ),
+    "a step that isn't there, beside an item called state": (
+        "effects:\n  - {type: loop, each: {in: input.rows, as: state}, body: [{type: yield, name: a, template: '{{state.input.x}} {{prime.nope}}'}]}\n",
+        "unknown-state-path", "effects[0].body[0].template", "'{{state.input.x}} {{prime.nope}}'", None,
+    ),
+    "a step that isn't there, beside a default that is not rendered": (
+        "effects:\n  - {type: tool, name: a, provider: json, params: {mode: stringify, input: {from: prime.nope, default: '{{prime.no}}'}}}\n",
+        "unknown-state-path", "effects[0].params.input.from", "prime.nope", None,
+    ),
+    "near miss of a type": (
+        "effects:\n  - {type: promt, name: a, template: x}\n",
+        "unknown-type", "effects[0].type", "promt", "prompt",
+    ),
+    "near miss of a flow": (
+        "flow: chian\neffects:\n" + STEP, "invalid-value", "flow", "chian", "chain",
+    ),
+    "a flow close to two": (
+        "flow: ot\neffects:\n" + STEP, "invalid-value", "flow", "ot", None,
+    ),
+    "near miss of a value, in capitals": (
+        "effects:\n  - {type: tool, name: a, provider: json, params: {}, on_error: Skip}\n",
+        "invalid-value", "effects[0].on_error", "Skip", "skip",
+    ),
+    "near miss of a mode": (
+        "effects:\n" + cel("true").replace("mode: cel", "mode: cell"),
+        "invalid-value", "effects[0].if.mode", "cell", "cel",
+    ),
+    "near miss of a mode in an expect": (
+        "effects:\n  - {type: tool, name: a, provider: json, params: {}, expect: {mode: ce, expr: 'true'}}\n",
+        "invalid-value", "effects[0].expect.mode", "ce", "cel",
+    ),
+    "near miss of an input's type": (
+        "interface: {inputs: {n: {type: strng}}}\neffects:\n" + STEP,
+        "invalid-value", "interface.inputs.n.type", "type", "string",
+    ),
+    "near miss of a key that is needed": (
+        "effects:\n  - {type: loop, name: l, each: {in: input.x}, bdy: [" + STEP.strip()[2:] + "]}\n",
+        "unknown-key", "effects[0].bdy", "bdy", "body",
+    ),
+    "near miss of one of two keys": (
+        "effects:\n  - {type: prompt, name: a, templat: x}\n",
+        "unknown-key", "effects[0].templat", "templat", "template",
+    ),
+    "near miss of a key in a condition": (
+        "effects:\n" + cel("true").replace("expr:", "exp:"),
+        "unknown-key", "effects[0].if.exp", "exp", "expr",
+    ),
+    "near miss of the key of the type": (
+        "effects:\n  - {typ: yield, name: a, template: x}\n",
+        "unknown-key", "effects[0].typ", "typ", "type",
+    ),
+    "near miss of a tool": (
+        "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n",
+        "unknown-tool", "effects[0].provider", "rigrep", "ripgrep",
+    ),
+    "a tool there isn't, in an inline": (
+        "effects:\n  - {type: use, name: u, inline: 'effects: [{type: tool, name: a, provider: nosuch}]'}\n",
+        "unknown-tool", "effects[0].inline", "inline", None,
+    ),
+    "near miss of an adapter": (
+        "adapter: olama\neffects:\n" + STEP, "invalid-value", "adapter", "olama", "ollama",
+    ),
+    "near miss of an adapter, with a model": (
+        "effects:\n  - {type: prompt, name: a, template: x, provider: 'opneai:gpt'}\n",
+        "invalid-value", "effects[0].provider", "'opneai:gpt'", "openai",
+    ),
+    "near miss of an adapter in a fallback": (
+        "effects:\n  - {type: prompt, name: a, template: x, provider_fallbacks: [antropic]}\n",
+        "invalid-value", "effects[0].provider_fallbacks[0]", "antropic", "anthropic",
+    ),
+    "complexity without a band for the rest": (
+        ("runtime:\n  complexity:\n    scoring: {enabled: true}\n"
+        "    routing: {enabled: true, bands: [{name: a, max: 21, model: b}]}\neffects:\n" + STEP),
+        "invalid-config", "runtime.complexity.routing.bands", "[{name: a, max: 21, model: b}]", None,
+    ),
+    "complexity with a signal there isn't": (
+        "runtime: {complexity: {scoring: {weights: {lenght: 1}}}}\neffects:\n" + STEP,
+        "invalid-config", "runtime.complexity.scoring.weights", "{lenght: 1}", None,
+    ),
+    "routing without the scores": (
+        "runtime: {complexity: {routing: {enabled: true, bands: [{model: b}]}}}\neffects:\n" + STEP,
+        "invalid-config", "runtime.complexity.routing.enabled", "true", None,
+    ),
     "Windows line endings and text beyond ASCII": (
         "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",
         "unknown-key", "effects[0].labl", "labl", "label",
@@ -258,3 +401,64 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
     "no JSON": ('{"effects": [}', "json-syntax", "", "", None),
     "a byte-order mark before a JSON text": ('\ufeff{"effects": []}', "json-syntax", "", "", None),
 }  # fmt: skip
+
+
+def using(path: str, more: str = "") -> str:
+    return f"effects:\n  - {{type: use, name: u, path: {path}{more}}}\n"
+
+
+NO_TOOL = "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n"
+TYPO = "effects:\n  - {type: yield, name: a, templat: x}\n"
+GROUPS = "runtime: {concurrency_groups: {gpu: 1}}\n"
+
+#: Documents that use others, in one folder: their files, and the one to check.
+#: A run starts in that folder.
+USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
+    "a used document that isn't there": ({"a.yml": using("gone.yml")}, "a.yml"),
+    "a used document that isn't there, let go on": (
+        {"a.yml": using("gone.yml", ", on_error: skip")}, "a.yml",
+    ),
+    "a used document that isn't there, in a group let go on": (
+        {"a.yml": "effects:\n  - type: dynamic\n    name: g\n    on_error: continue\n    effects:\n"
+        "      - {type: use, name: u, path: gone.yml}\n"}, "a.yml",
+    ),
+    "a used orchestration that isn't there": (
+        {"a.yml": using("gone").replace("path:", "orchestration:")}, "a.yml",
+    ),
+    "a used document with a mistake": ({"a.yml": using("b.yml"), "b.yml": TYPO}, "a.yml"),
+    "a used document with a mistake, not validated": (
+        {"a.yml": using("b.yml", ", validate: false"), "b.yml": TYPO}, "a.yml",
+    ),
+    "a used document that doesn't compile": (
+        {"a.yml": using("b.yml"), "b.yml": "effects:\n  - {type: yield, name: a, template: '{{#x}}'}\n"},
+        "a.yml",
+    ),
+    "a used document that is no mapping": ({"a.yml": using("b.yml"), "b.yml": "- x\n"}, "a.yml"),
+    "a used document with a prompt's file that isn't there": (
+        {"a.yml": using("b.yml"), "b.yml": "effects:\n  - {type: prompt, name: a, template: {file: p.txt}}\n"},
+        "a.yml",
+    ),
+    "a used document with a tool that isn't there": ({"a.yml": using("b.yml"), "b.yml": NO_TOOL}, "a.yml"),
+    "a used document with a group that isn't there": (
+        {"a.yml": GROUPS + using("b.yml"),
+        "b.yml": "effects:\n  - {type: tool, name: a, provider: json, params: {}, group: cpu}\n"},
+        "a.yml",
+    ),
+    "a mistake two documents down, found by two ways": (
+        {"a.yml": using("b.yml", ", on_error: skip") + using("sub/c.yml").split("\n", 1)[1].replace("name: u", "name: v"),
+        "b.yml": using("sub/c.yml"), "sub/c.yml": using("d.yml"), "sub/d.yml": TYPO},
+        "a.yml",
+    ),
+    "a misspelled input in what a document is given and what is asked about it": (
+        {"a.yml": INPUT + using("b.yml", ", inputs: {x: '{{input.topc}}'}, "
+        "expect: {mode: model, template: '{{input.topc}}?'}"),
+        "b.yml": "effects:\n" + STEP},
+        "a.yml",
+    ),
+    "a path from the folder that the run starts in": (
+        {"flows/a.yml": using("flows/b.yml"), "flows/b.yml": using("flows/gone.yml")}, "flows/a.yml",
+    ),
+    "documents that use each other from the folder that the run starts in": (
+        {"flows/a.yml": using("flows/b.yml"), "flows/b.yml": using("flows/a.yml")}, "flows/a.yml",
+    ),
+}

@@ -159,11 +159,9 @@ cof check triage.yml
 Invalid
  - effects[0]: unknown key 'tempalte' on a 'prompt' effect —
    did you mean 'template'? As written it is ignored.
- - effects[0]: value is not valid under any of the given schemas
-   ('template' is a required property)
 ```
 
-`effects[0]` is the first step; the count starts at 0. The second line is the same mistake seen from the other side: the step has no `template`. `cof run` makes the same check before it starts, so a broken document never gets halfway. Get into the habit of `cof check` all the same. It is instant, and it costs nothing.
+`effects[0]` is the first step; the count starts at 0. A word that is misspelled after the colon, such as `type: promt`, is found in the same way, and `cof check` says what it takes you to mean. `cof run` makes the same check before it starts, so a broken document never gets halfway. Get into the habit of `cof check` all the same. It is instant, and it costs nothing.
 
 ## In short
 

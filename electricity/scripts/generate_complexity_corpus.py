@@ -144,6 +144,7 @@ def family_state_references() -> list[dict[str, Any]]:
         "unclosed {{x",
         "{{x\ny}}",
         "{{=<% %>=}}",
+        "{{=<% %>=}}Say <%={{ }}=%>what {{this}} is.",
         "{{\x1cx}}",
         "{{\u00a0x}}",
         "{{\u3000x}}",

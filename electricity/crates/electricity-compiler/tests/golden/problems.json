@@ -261,14 +261,6 @@
         ]
       },
       {
-        "code": "conflicting-keys",
-        "severity": "error",
-        "message": "effects[0]: value is not valid under any of the given schemas ('each' is a required property)",
-        "document_path": "effects[0]",
-        "span": "2:4@30-7:62@187",
-        "fix": null
-      },
-      {
         "code": "invalid-value",
         "severity": "error",
         "message": "effects[1].effects: value should be non-empty",
@@ -352,7 +344,7 @@
         "severity": "error",
         "message": "Use effect 'child' input 'one' at 'prime.effects[4]': a use input's reference is {from: <path>}, optionally with 'as'; it takes no 'default' -- a path that resolves to nothing passes null, and fails the use when the child's interface marks the input 'required'.",
         "document_path": "effects[4].inputs.one.default",
-        "span": "44:42@1895-44:49@1902",
+        "span": "44:42@1916-44:49@1923",
         "fix": null
       },
       {
@@ -416,7 +408,7 @@
         "severity": "warning",
         "message": "effects[1]: 'prime.read' has no value here — 'read' is a step in 'rows', and that is part of its path. From here it is 'prime.gather.rows.last.read'.",
         "document_path": "effects[1]",
-        "span": "23:4@1048-23:127@1171",
+        "span": "23:4@1048-23:148@1192",
         "fix": null
       },
       {
@@ -424,7 +416,7 @@
         "severity": "warning",
         "message": "effects[1]: 'prime.rows' has no value here — 'rows' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.rows'.",
         "document_path": "effects[1]",
-        "span": "23:4@1048-23:127@1171",
+        "span": "23:4@1048-23:148@1192",
         "fix": null
       },
       {
@@ -432,7 +424,7 @@
         "severity": "warning",
         "message": "effects[2].effects[1].body[0]: 'prime.views.left' has no value here — it is in another branch of the 'flow: tree' dynamic 'views' ('effects[2]'), and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.",
         "document_path": "effects[2].effects[1].body[0]",
-        "span": "34:12@1411-34:142@1541",
+        "span": "34:12@1432-34:142@1562",
         "fix": null
       },
       {
@@ -440,7 +432,7 @@
         "severity": "warning",
         "message": "effects[2].effects[1].body[0]: 'prime.views.right.prev' has no value in a loop with 'flow: tree' — its passes run at the same time, so there is none before. Use 'flow: chain' if the body needs the pass before.",
         "document_path": "effects[2].effects[1].body[0]",
-        "span": "34:12@1411-34:142@1541",
+        "span": "34:12@1432-34:142@1562",
         "fix": null
       },
       {
@@ -448,7 +440,7 @@
         "severity": "warning",
         "message": "effects[2].effects[1].body[1]: 'prime.left' has no value here — 'left' is a step in 'views', and that is part of its path. 'prime.views.left' has no value here — it is in another branch of the 'flow: tree' dynamic 'views' ('effects[2]'), and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.",
         "document_path": "effects[2].effects[1].body[1]",
-        "span": "35:12@1554-35:90@1632",
+        "span": "35:12@1575-35:90@1653",
         "fix": null
       },
       {
@@ -456,7 +448,7 @@
         "severity": "warning",
         "message": "effects[3]: 'prime.views.right.one' never resolves — 'prime.views.right' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use 'prime.views.right.last.one.value' for the last pass, or 'collect: one' on the loop and 'prime.views.right.collected.value' for all of them.",
         "document_path": "effects[3]",
-        "span": "36:4@1637-41:106@1822",
+        "span": "36:4@1658-41:106@1843",
         "fix": null
       },
       {
@@ -464,7 +456,7 @@
         "severity": "warning",
         "message": "effects[4]: 'prime.one' has no value here — 'one' is a step in 'right', and that is part of its path. From here it is 'prime.views.right.last.one'.",
         "document_path": "effects[4]",
-        "span": "42:4@1827-51:95@2241",
+        "span": "42:4@1848-51:95@2262",
         "fix": null
       },
       {
@@ -472,7 +464,7 @@
         "severity": "warning",
         "message": "effects[4]: 'prime.topic' has no value here — 'topic' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.topic'.",
         "document_path": "effects[4]",
-        "span": "42:4@1827-51:95@2241",
+        "span": "42:4@1848-51:95@2262",
         "fix": null
       },
       {
@@ -480,7 +472,7 @@
         "severity": "warning",
         "message": "effects[5].body[1].effects[0]: 'prime.tries.goal' never resolves — 'prime.tries' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{prime.goal.value}}' for the current pass, or 'prime.tries.collected.value' after the loop.",
         "document_path": "effects[5].body[1].effects[0]",
-        "span": "61:12@2522-61:109@2619",
+        "span": "61:12@2543-61:109@2640",
         "fix": null
       }
     ]
@@ -529,6 +521,17 @@
         "document_path": "",
         "span": null,
         "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "warning",
+        "message": "effects[1].body[2].provider_fallbacks[1]: there is no adapter 'litellm/x' — did you mean 'litellm'?",
+        "document_path": "effects[1].body[2].provider_fallbacks[1]",
+        "span": "17:90@566-17:99@575",
+        "fix": [
+          "17:90@566-17:99@575",
+          "litellm"
+        ]
       }
     ]
   },
@@ -2463,7 +2466,16 @@
       "compile",
       "tool_timeout_ms_from_state"
     ],
-    "problems": []
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.spec' has no value — no step has this name.",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "4:23@79-4:42@98",
+        "fix": null
+      }
+    ]
   },
   {
     "case": [
@@ -2695,7 +2707,16 @@
       "compile",
       "prompt_timeout_ms_from_state"
     ],
-    "problems": []
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.spec' has no value — no step has this name.",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "4:23@78-4:42@97",
+        "fix": null
+      }
+    ]
   },
   {
     "case": [
@@ -2927,7 +2948,16 @@
       "compile",
       "prompt_template_file_from_state"
     ],
-    "problems": []
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.prep' has no value — no step has this name.",
+        "document_path": "effects[0].template.file.from",
+        "span": "4:19@74-4:47@102",
+        "fix": null
+      }
+    ]
   },
   {
     "case": [
@@ -3269,7 +3299,16 @@
       "compile",
       "agent_prompt_file_from_state"
     ],
-    "problems": []
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.prep' has no value — no step has this name.",
+        "document_path": "effects[0].params.prompt.file.from",
+        "span": "6:21@111-6:49@139",
+        "fix": null
+      }
+    ]
   },
   {
     "case": [
@@ -3338,6 +3377,14 @@
         "message": "prime.effects[0].params.prompt: 'within' must be an absolute path, or {from: input.<name>} — never an effect's output; got {'from': 'prime.prep.value'}.",
         "document_path": "effects[0].params.prompt",
         "span": "5:14@90-5:71@147",
+        "fix": null
+      },
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.prep' has no value — no step has this name.",
+        "document_path": "effects[0].params.prompt.within.from",
+        "span": "5:53@129-5:69@145",
         "fix": null
       }
     ]
@@ -3418,7 +3465,16 @@
       "compile",
       "agent_params_json_that_is_not_json_before_rendering_is_not_checked"
     ],
-    "problems": []
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.plan' has no value — no step has this name.",
+        "document_path": "effects[0].params_json",
+        "span": "6:17@156-6:41@180",
+        "fix": null
+      }
+    ]
   },
   {
     "case": [
@@ -3682,8 +3738,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/a.yml → <root>/b.yml → <root>/a.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3705,8 +3761,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/a.yml → <root>/b.yml → <root>/c.yml → <root>/a.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3721,8 +3777,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/b.yml → <root>/c.yml → <root>/a.yml → <root>/b.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3737,8 +3793,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/a.yml → <root>/a.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3753,8 +3809,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/entry.yml → <root>/a.yml → <root>/entry.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3769,8 +3825,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "a.yml: <root>/a.yml: duplicate key 'path' at line 5, column 5 (first defined at line 4, column 5); YAML would silently keep only the last one",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3785,8 +3841,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/a.yml → <root>/b.yml → <root>/a.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3815,10 +3871,13 @@
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[0].while.mode: 'Decision' is not one of ['model', 'cel', 'decision']",
+        "message": "effects[0].while.mode: 'Decision' is not one of ['model', 'cel', 'decision'] — did you mean 'decision'?",
         "document_path": "effects[0].while.mode",
         "span": "3:18@56-3:26@64",
-        "fix": null
+        "fix": [
+          "3:18@56-3:26@64",
+          "decision"
+        ]
       },
       {
         "code": "wrong-type",
@@ -4543,7 +4602,7 @@
         "severity": "error",
         "message": "Prompt composition errors:\n  - effects[1]: '{{> t1}}' names effect 't1' (type 'tool'), which is neither a 'yield' nor a text 'prompt'.",
         "document_path": "effects[1]",
-        "span": "5:4@96-7:27@147",
+        "span": "5:4@94-7:27@145",
         "fix": null
       }
     ]
@@ -4692,7 +4751,7 @@
         "severity": "error",
         "message": "Prompt composition errors:\n  - effects[0]: '{{> nope}}' does not name a declared prompt or effect.",
         "document_path": "effects[0]",
-        "span": "1:4@13-4:40@99",
+        "span": "1:4@13-4:40@97",
         "fix": null
       }
     ]
@@ -5037,10 +5096,13 @@
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "interface.inputs.x.type: 'stringg' is not a recognized type — expected one of string, number, integer, boolean, array, object.",
+        "message": "interface.inputs.x.type: 'stringg' is not a recognized type — expected one of string, number, integer, boolean, array, object. Did you mean 'string'?",
         "document_path": "interface.inputs.x.type",
         "span": "2:8@29-2:12@33",
-        "fix": null
+        "fix": [
+          "2:14@35-2:21@42",
+          "string"
+        ]
       }
     ]
   },
@@ -5766,10 +5828,13 @@
       {
         "code": "unknown-type",
         "severity": "error",
-        "message": "effects[0].type: 'Conditional' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report']",
+        "message": "effects[0].type: 'Conditional' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report'] — did you mean 'conditional'?",
         "document_path": "effects[0].type",
         "span": "1:10@19-1:21@30",
-        "fix": null
+        "fix": [
+          "1:10@19-1:21@30",
+          "conditional"
+        ]
       },
       {
         "code": "deprecated",
@@ -5855,7 +5920,7 @@
       {
         "code": "unknown-type",
         "severity": "error",
-        "message": "effects[0].type: '\\x1cconditional' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report']",
+        "message": "effects[0].type: '\\x1cconditional' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report'] — did you mean 'conditional'?",
         "document_path": "effects[0].type",
         "span": "1:10@19-1:27@36",
         "fix": null
@@ -6123,22 +6188,6 @@
           "1:28@37-1:35@44",
           "template"
         ]
-      },
-      {
-        "code": "missing-key",
-        "severity": "error",
-        "message": "effects[0]: 'template' is a required property",
-        "document_path": "effects[0]",
-        "span": "1:4@13-1:40@49",
-        "fix": null
-      },
-      {
-        "code": "unknown-key",
-        "severity": "error",
-        "message": "effects[0]: Additional properties are not allowed ('templte' was unexpected)",
-        "document_path": "effects[0].templte",
-        "span": "1:27@36-1:36@45",
-        "fix": null
       }
     ]
   },
@@ -6446,14 +6495,14 @@
   {
     "name": "a type there isn't",
     "entry": "doc.yml",
-    "text": "effects:\n  - {type: yeild, name: a, template: x}\n",
+    "text": "effects:\n  - {type: answer, name: a, template: x}\n",
     "problems": [
       {
         "code": "unknown-type",
         "severity": "error",
-        "message": "effects[0].type: 'yeild' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report']",
+        "message": "effects[0].type: 'answer' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report']",
         "document_path": "effects[0].type",
-        "span": "1:11@20-1:16@25",
+        "span": "1:11@20-1:17@26",
         "fix": null
       }
     ]
@@ -6617,7 +6666,7 @@
       {
         "code": "unknown-key",
         "severity": "error",
-        "message": "effects[0].while: Additional properties are not allowed ('exprr' was unexpected)",
+        "message": "effects[0].while: Additional properties are not allowed ('exprr' was unexpected) — did you mean 'expr'?",
         "document_path": "effects[0].while.exprr",
         "span": "1:59@68-1:64@73",
         "fix": null
@@ -7034,6 +7083,626 @@
     ]
   },
   {
+    "name": "an input that isn't declared",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: yield, name: a, template: 'ü {{input.topc}} {{input.topic}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].template",
+        "span": "2:37@91-2:71@126",
+        "fix": [
+          "2:42@97-2:52@107",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, in a section",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: yield, name: a, template: '{{#input.topc}}x{{/input.topc}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].template",
+        "span": "2:37@91-2:70@124",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, in a from",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: tool, name: a, provider: json, params: {mode: stringify, input: {from: input.topc}}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].params.input.from",
+        "span": "2:82@136-2:92@146",
+        "fix": [
+          "2:82@136-2:92@146",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, in a timeout",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: tool, name: a, provider: json, params: {}, timeout_ms: {from: input.topc, default: 9}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "2:73@127-2:83@137",
+        "fix": [
+          "2:73@127-2:83@137",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, in a prompt's file",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: prompt, name: a, template: {file: {from: input.topc}, within: /srv/prompts}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].template.file.from",
+        "span": "2:52@106-2:62@116",
+        "fix": [
+          "2:52@106-2:62@116",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, in the folder of a prompt's file",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: prompt, name: a, template: {file: {from: input.topic}, within: {from: input.topc}}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].template.within.from",
+        "span": "2:81@135-2:91@145",
+        "fix": [
+          "2:81@135-2:91@145",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, beside a file in a parameter called from",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: tool, name: a, provider: diff_patch, params: {from: input.txt, from_path: true, to: '{{input.topc}}'}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].params.to",
+        "span": "2:95@149-2:111@165",
+        "fix": [
+          "2:98@152-2:108@162",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, beside an object for a child",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: use, name: a, inline: 'effects: []', inputs: {mail: {from: input.txt, to: '{{input.txt}}'}, topic: {from: input.topc}}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].inputs.topic.from",
+        "span": "2:117@171-2:127@181",
+        "fix": [
+          "2:117@171-2:127@181",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, in a prompt",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\nprompts: {intro: 'On {{input.topc}}'}\neffects:\n  - {type: yield, name: a, template: '{{> intro}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "prompts.intro: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "prompts.intro",
+        "span": "1:17@62-1:36@81",
+        "fix": [
+          "1:23@68-1:33@78",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a step that isn't there",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: look, template: x}\n  - {type: yield, name: a, template: '{{prime.lok.value}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[1]: 'prime.lok' has no value — no step has this name. Did you mean 'prime.look'?",
+        "document_path": "effects[1].template",
+        "span": "2:37@89-2:58@110",
+        "fix": [
+          "2:40@92-2:49@101",
+          "prime.look"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a step that isn't there, close to two",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: draft_1, template: x}\n  - {type: yield, name: draft_2, template: x}\n  - {type: yield, name: a, template: '{{prime.draft_3.value}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[2]: 'prime.draft_3' has no value — no step has this name. Did you mean 'prime.draft_2' or 'prime.draft_1'?",
+        "document_path": "effects[2].template",
+        "span": "3:37@138-3:62@163",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step that runs later",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: a, template: '{{prime.look.value}}'}\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.look' has no value yet in this run — 'look' runs after this step.",
+        "document_path": "effects[0].template",
+        "span": "1:37@46-1:59@68",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step that runs later, with the state of the run before",
+    "entry": "doc.yml",
+    "text": "runtime: {persistence: {enabled: true}}\neffects:\n  - {type: yield, name: a, template: '{{prime.look.value}} {{prime.lok.value}}'}\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.lok' has no value — no step has this name.",
+        "document_path": "effects[0].template",
+        "span": "2:37@86-2:79@128",
+        "fix": null
+      },
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from doc.yml: runtime.persistence.enabled",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "state in a template",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: yield, name: a, template: 'On {{state.input.topic}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'state.input.topic' has no value in a template — only expressions have 'state'. Write 'input.topic'.",
+        "document_path": "effects[0].template",
+        "span": "2:37@91-2:63@117",
+        "fix": [
+          "2:43@97-2:60@114",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "state in a template, and no namespace",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: a, template: '{{state.topic}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'state.topic' has no value in a template — only expressions have 'state'. Write 'input.topic' for a caller's value or 'prime.topic.value' for a step's.",
+        "document_path": "effects[0].template",
+        "span": "1:37@46-1:54@63",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step that isn't there, beside an item called state",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: loop, each: {in: input.rows, as: state}, body: [{type: yield, name: a, template: '{{state.input.x}} {{prime.nope}}'}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0].body[0]: 'prime.nope' has no value — no step has this name.",
+        "document_path": "effects[0].body[0].template",
+        "span": "1:92@101-1:126@135",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step that isn't there, beside a default that is not rendered",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: json, params: {mode: stringify, input: {from: prime.nope, default: '{{prime.no}}'}}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.nope' has no value — no step has this name.",
+        "document_path": "effects[0].params.input.from",
+        "span": "1:82@91-1:92@101",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "near miss of a type",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: promt, name: a, template: x}\n",
+    "problems": [
+      {
+        "code": "unknown-type",
+        "severity": "error",
+        "message": "effects[0].type: 'promt' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report'] — did you mean 'prompt'?",
+        "document_path": "effects[0].type",
+        "span": "1:11@20-1:16@25",
+        "fix": [
+          "1:11@20-1:16@25",
+          "prompt"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a flow",
+    "entry": "doc.yml",
+    "text": "flow: chian\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "flow: 'chian' is not one of ['chain', 'chain_of_thought', 'cot', 'tree', 'tree_of_thought', 'tot'] — did you mean 'chain'?",
+        "document_path": "flow",
+        "span": "0:6@6-0:11@11",
+        "fix": [
+          "0:6@6-0:11@11",
+          "chain"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a flow close to two",
+    "entry": "doc.yml",
+    "text": "flow: ot\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "flow: 'ot' is not one of ['chain', 'chain_of_thought', 'cot', 'tree', 'tree_of_thought', 'tot']",
+        "document_path": "flow",
+        "span": "0:6@6-0:8@8",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "near miss of a value, in capitals",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: json, params: {}, on_error: Skip}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].on_error: 'Skip' is not one of ['fail', 'skip', 'continue'] — did you mean 'skip'?",
+        "document_path": "effects[0].on_error",
+        "span": "1:64@73-1:68@77",
+        "fix": [
+          "1:64@73-1:68@77",
+          "skip"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a mode",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: if, if: {mode: cell, expr: \"true\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].if.mode: 'cell' is not one of ['model', 'cel', 'decision'] — did you mean 'cel'?",
+        "document_path": "effects[0].if.mode",
+        "span": "1:26@35-1:30@39",
+        "fix": [
+          "1:26@35-1:30@39",
+          "cel"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a mode in an expect",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: json, params: {}, expect: {mode: ce, expr: 'true'}}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].expect.mode: 'ce' is not one of ['cel', 'model'] — did you mean 'cel'?",
+        "document_path": "effects[0].expect.mode",
+        "span": "1:69@78-1:71@80",
+        "fix": [
+          "1:69@78-1:71@80",
+          "cel"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of an input's type",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {n: {type: strng}}}\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "interface.inputs.n.type: 'strng' is not a recognized type — expected one of string, number, integer, boolean, array, object. Did you mean 'string'?",
+        "document_path": "interface.inputs.n.type",
+        "span": "0:25@25-0:29@29",
+        "fix": [
+          "0:31@31-0:36@36",
+          "string"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a key that is needed",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: loop, name: l, each: {in: input.x}, bdy: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'bdy' on a 'loop' effect — did you mean 'body'? As written it is ignored.",
+        "document_path": "effects[0].bdy",
+        "span": "1:47@56-1:50@59",
+        "fix": [
+          "1:47@56-1:50@59",
+          "body"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of one of two keys",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: prompt, name: a, templat: x}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'templat' on a 'prompt' effect — did you mean 'template'? As written it is ignored.",
+        "document_path": "effects[0].templat",
+        "span": "1:28@37-1:35@44",
+        "fix": [
+          "1:28@37-1:35@44",
+          "template"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a key in a condition",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: if, if: {mode: cel, exp: \"true\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0].if: Additional properties are not allowed ('exp' was unexpected) — did you mean 'expr'?",
+        "document_path": "effects[0].if.exp",
+        "span": "1:31@40-1:34@43",
+        "fix": [
+          "1:31@40-1:34@43",
+          "expr"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of the key of the type",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {typ: yield, name: a, template: x}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'typ' on an effect — did you mean 'type'? As written it is ignored.",
+        "document_path": "effects[0].typ",
+        "span": "1:5@14-1:8@17",
+        "fix": [
+          "1:5@14-1:8@17",
+          "type"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a tool",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n",
+    "problems": [
+      {
+        "code": "unknown-tool",
+        "severity": "error",
+        "message": "effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "document_path": "effects[0].provider",
+        "span": "1:36@45-1:42@51",
+        "fix": [
+          "1:36@45-1:42@51",
+          "ripgrep"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a tool there isn't, in an inline",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: use, name: u, inline: 'effects: [{type: tool, name: a, provider: nosuch}]'}\n",
+    "problems": [
+      {
+        "code": "unknown-tool",
+        "severity": "error",
+        "message": "effects[0].inline: effects[0]: Unknown plugin: 'nosuch'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "document_path": "effects[0].inline",
+        "span": "1:25@34-1:31@40",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "near miss of an adapter",
+    "entry": "doc.yml",
+    "text": "adapter: olama\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "warning",
+        "message": "adapter: there is no adapter 'olama' — did you mean 'ollama'?",
+        "document_path": "adapter",
+        "span": "0:9@9-0:14@14",
+        "fix": [
+          "0:9@9-0:14@14",
+          "ollama"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of an adapter, with a model",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: prompt, name: a, template: x, provider: 'opneai:gpt'}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "warning",
+        "message": "effects[0].provider: there is no adapter 'opneai' — did you mean 'openai'?",
+        "document_path": "effects[0].provider",
+        "span": "1:51@60-1:63@72",
+        "fix": [
+          "1:52@61-1:58@67",
+          "openai"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of an adapter in a fallback",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: prompt, name: a, template: x, provider_fallbacks: [antropic]}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "warning",
+        "message": "effects[0].provider_fallbacks[0]: there is no adapter 'antropic' — did you mean 'anthropic'?",
+        "document_path": "effects[0].provider_fallbacks[0]",
+        "span": "1:62@71-1:70@79",
+        "fix": [
+          "1:62@71-1:70@79",
+          "anthropic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "complexity without a band for the rest",
+    "entry": "doc.yml",
+    "text": "runtime:\n  complexity:\n    scoring: {enabled: true}\n    routing: {enabled: true, bands: [{name: a, max: 21, model: b}]}\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-config",
+        "severity": "error",
+        "message": "doc.yml: runtime.complexity.routing.bands must end with a catch-all band — an entry with no 'max' — so every score resolves to a model. Drop 'max' from runtime.complexity.routing.bands[0] or append a new entry.",
+        "document_path": "runtime.complexity.routing.bands",
+        "span": "3:36@88-3:66@118",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "complexity with a signal there isn't",
+    "entry": "doc.yml",
+    "text": "runtime: {complexity: {scoring: {weights: {lenght: 1}}}}\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-config",
+        "severity": "error",
+        "message": "doc.yml: runtime.complexity.scoring.weights: unknown signal 'lenght'. Valid signals: keywords, output_schema, output_size, prompt_size, prompt_type, state_references, structural_position.",
+        "document_path": "runtime.complexity.scoring.weights",
+        "span": "0:42@42-0:53@53",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "routing without the scores",
+    "entry": "doc.yml",
+    "text": "runtime: {complexity: {routing: {enabled: true, bands: [{model: b}]}}}\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-config",
+        "severity": "error",
+        "message": "doc.yml: runtime.complexity.routing.enabled is true but runtime.complexity.scoring.enabled is false. Routing consumes complexity scores, so it requires the scorer — set runtime.complexity.scoring.enabled to true or turn routing off.",
+        "document_path": "runtime.complexity.routing.enabled",
+        "span": "0:42@42-0:46@46",
+        "fix": null
+      }
+    ]
+  },
+  {
     "name": "Windows line endings and text beyond ASCII",
     "entry": "doc.yml",
     "text": "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",
@@ -7048,14 +7717,6 @@
           "2:40@71-2:44@75",
           "label"
         ]
-      },
-      {
-        "code": "unknown-key",
-        "severity": "error",
-        "message": "effects[0]: Additional properties are not allowed ('labl' was unexpected)",
-        "document_path": "effects[0].labl",
-        "span": "2:40@71-2:44@75",
-        "fix": null
       }
     ]
   },
@@ -7134,22 +7795,6 @@
           "0:70@70-0:77@77",
           "template"
         ]
-      },
-      {
-        "code": "missing-key",
-        "severity": "error",
-        "message": "effects[0]: 'template' is a required property",
-        "document_path": "effects[0]",
-        "span": "0:13@13-0:84@84",
-        "fix": null
-      },
-      {
-        "code": "unknown-key",
-        "severity": "error",
-        "message": "effects[0]: Additional properties are not allowed ('templte' was unexpected)",
-        "document_path": "effects[0].templte",
-        "span": "0:69@69-0:78@78",
-        "fix": null
       }
     ]
   },
@@ -7194,6 +7839,285 @@
         "message": "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)",
         "document_path": "",
         "span": "0:0@3-0:0@3",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document that isn't there",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: gone.yml}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:40@49",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document that isn't there, let go on",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: gone.yml, on_error: skip}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "warning",
+        "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:56@65",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document that isn't there, in a group let go on",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - type: dynamic\n    name: g\n    on_error: continue\n    effects:\n      - {type: use, name: u, path: gone.yml}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "warning",
+        "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+        "document_path": "effects[0].effects[0]",
+        "span": "5:8@83-5:44@119",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used orchestration that isn't there",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, orchestration: gone}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "a.yml: Use effect 'u': orchestration 'gone' not found. Provide a valid file path or a bundled orchestration name (run `cof list` to see available names).",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:45@54",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document with a mistake",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "effects:\n  - {type: yield, name: a, templat: x}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - effects[0]: unknown key 'templat' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document with a mistake, not validated",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml, validate: false}\n",
+      "b.yml": "effects:\n  - {type: yield, name: a, templat: x}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Yield effect 'a' must have 'template'.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:54@63",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document that doesn't compile",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "effects:\n  - {type: yield, name: a, template: '{{#x}}'}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: prime.effects[0].template: malformed Mustache template: Unexpected EOF the tag \"x\" was never closed was opened at line 1",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document that is no mapping",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "- x\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Orchestration YAML must be a mapping/object at the root.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document with a prompt's file that isn't there",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "effects:\n  - {type: prompt, name: a, template: {file: p.txt}}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: prime.effects[0].template: 'file' 'p.txt' does not exist.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document with a tool that isn't there",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document with a group that isn't there",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "runtime: {concurrency_groups: {gpu: 1}}\neffects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "effects:\n  - {type: tool, name: a, provider: json, params: {}, group: cpu}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - group 'cpu' is not defined in runtime.concurrency_groups — known groups: gpu.",
+        "document_path": "effects[0]",
+        "span": "2:4@53-2:37@86",
+        "fix": null
+      },
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from a.yml: runtime.concurrency_groups.gpu",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a mistake two documents down, found by two ways",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml, on_error: skip}\n  - {type: use, name: v, path: sub/c.yml}\n",
+      "b.yml": "effects:\n  - {type: use, name: u, path: sub/c.yml}\n",
+      "sub/c.yml": "effects:\n  - {type: use, name: u, path: d.yml}\n",
+      "sub/d.yml": "effects:\n  - {type: yield, name: a, templat: x}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "sub/d.yml: Orchestration <root>/sub/d.yml validation failed:\n  - effects[0]: unknown key 'templat' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
+        "document_path": "effects[1]",
+        "span": "2:4@67-2:41@104",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a misspelled input in what a document is given and what is asked about it",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: use, name: u, path: b.yml, inputs: {x: '{{input.topc}}'}, expect: {mode: model, template: '{{input.topc}}?'}}\n",
+      "b.yml": "effects:\n  - {type: yield, name: look, template: x}\n"
+    },
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].inputs.x",
+        "span": "2:50@104-2:66@120",
+        "fix": [
+          "2:53@107-2:63@117",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a path from the folder that the run starts in",
+    "entry": "flows/a.yml",
+    "files": {
+      "flows/a.yml": "effects:\n  - {type: use, name: u, path: flows/b.yml}\n",
+      "flows/b.yml": "effects:\n  - {type: use, name: u, path: flows/gone.yml}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Use effect 'u': path 'flows/gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:43@52",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "documents that use each other from the folder that the run starts in",
+    "entry": "flows/a.yml",
+    "files": {
+      "flows/a.yml": "effects:\n  - {type: use, name: u, path: flows/b.yml}\n",
+      "flows/b.yml": "effects:\n  - {type: use, name: u, path: flows/a.yml}\n"
+    },
+    "problems": [
+      {
+        "code": "use-cycle",
+        "severity": "error",
+        "message": "Cycle: <root>/flows/a.yml → <root>/flows/b.yml → <root>/flows/a.yml",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:43@52",
         "fix": null
       }
     ]

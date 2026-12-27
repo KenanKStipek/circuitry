@@ -1,0 +1,9 @@
+name: c1097-cwd-missing
+effects:
+  - type: tool
+    name: listing
+    provider: shell
+    params:
+      command: echo
+      allowed_commands: [echo]
+      cwd: no-such-folder

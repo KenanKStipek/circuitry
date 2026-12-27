@@ -53,7 +53,12 @@ def _profile_locations(document: Any) -> list[str]:
 
 
 def _orchestration_case(name: str, document: Any) -> dict:
-    described = document_check.schema_errors(document)
+    # What the schema says, before a slip is named in it: that is up to the
+    # compiler's crate, and in its corpus of problems.
+    described = [
+        f"{document_check._error_where(err)}: {document_check._error_message(err)}"
+        for err in document_check.schema_violations(document)
+    ]
     return {
         "name": name,
         "schema": "orchestration",

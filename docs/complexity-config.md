@@ -128,7 +128,8 @@ state_references, structural_position.
 
 The error is raised at **config resolution** — before the first effect
 dispatches — so a stale weight name stops the run at startup rather than
-warning into a log mid-run.
+warning into a log mid-run. `cof check` says the same, for the settings of the
+config and of the document, and names the file.
 
 To see what these settings produce for a given orchestration before running it,
 use [`cof score`](./score-command.md).

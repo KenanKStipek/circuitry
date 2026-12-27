@@ -304,6 +304,11 @@ def run_binary(
     then, since nothing above this call is ever still running to need it.
     """
     cmd = [binary, *_validate_args(args)]
+    if isinstance(cwd, str) and not os.path.exists(cwd):
+        # Otherwise the system reports it as if the program were missing.
+        raise RuntimeError(
+            f"cwd not found: {cwd!r} (create the folder, or set params.cwd to one that exists)."
+        )
     live = SubprocessLiveTracker(on_live) if on_live is not None else None
     try:
         try:

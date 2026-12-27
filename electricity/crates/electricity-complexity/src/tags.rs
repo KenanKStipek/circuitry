@@ -41,7 +41,7 @@ pub fn extract_references(template: &str) -> Result<(usize, usize), ScoreError> 
             continue;
         }
         let cleaned = py_strip(name);
-        if cleaned.is_empty() || cleaned == "." {
+        if cleaned.is_empty() || cleaned == "." || cleaned.starts_with('=') {
             continue;
         }
         if matches!(sigil, "#" | "^") {
@@ -68,7 +68,7 @@ pub fn reference_names_sorted(template: &str) -> Result<Vec<String>, ScoreError>
             continue;
         }
         let cleaned = py_strip(name);
-        if cleaned.is_empty() || cleaned == "." {
+        if cleaned.is_empty() || cleaned == "." || cleaned.starts_with('=') {
             continue;
         }
         references.insert(cleaned.to_string());
@@ -181,10 +181,7 @@ mod tests {
     #[test]
     fn a_tag_in_other_delimiters_is_no_quote() {
         let template = "{{=<0% %0>=}}Write {{name}}: <0%input.x%0><0%={{ }}=%0> {{y}}";
-        assert_eq!(
-            reference_names_sorted(template).unwrap(),
-            ["=<0% %0>=", "name", "y"]
-        );
+        assert_eq!(reference_names_sorted(template).unwrap(), ["name", "y"]);
     }
 
     #[test]
@@ -224,8 +221,10 @@ mod tests {
     }
 
     #[test]
-    fn delimiter_change_tags_count_as_a_reference() {
-        assert_eq!(extract_references("{{=<% %>=}}").unwrap(), (1, 0));
+    fn a_tag_that_changes_the_delimiters_is_no_reference() {
+        let template = "{{=<% %>=}}Say <%={{ }}=%>what {{this}} is.";
+        assert_eq!(extract_references(template).unwrap(), (1, 0));
+        assert_eq!(reference_names_sorted(template).unwrap(), ["this"]);
     }
 
     #[test]

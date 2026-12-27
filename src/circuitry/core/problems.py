@@ -17,7 +17,7 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]
 
 from .document_check import near_miss
-from .finding import BareInput, Finding, Rename, Replace, StateName
+from .finding import BareInput, Finding, Rename, Replace, Rewrite, StateName
 from .positions import (
     Document,
     Node,
@@ -277,6 +277,8 @@ def _value_fix(
         return None
     if isinstance(found.fix, Replace):
         return _edit(document, at, 0, len(text), found.fix.text)
+    if isinstance(found.fix, Rewrite):
+        return _edit(document, at, found.fix.start, found.fix.end, found.fix.text)
     if isinstance(found.fix, BareInput):
         start, end = found.fix.start, found.fix.end
         return _edit(document, at, start, end, f"input.{text[start:end]}")

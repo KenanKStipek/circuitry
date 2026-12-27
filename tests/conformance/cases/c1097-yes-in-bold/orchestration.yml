@@ -1,0 +1,12 @@
+name: c1097-yes-in-bold
+adapter: scripted
+model: m
+effects:
+  - type: prompt
+    name: ready
+    prompt_type: boolean
+    template: "ready?"
+  - type: prompt
+    name: late
+    prompt_type: boolean
+    template: "late?"

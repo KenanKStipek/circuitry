@@ -1061,7 +1061,7 @@ export type Problem_Deserialize = {
 	message: string,
 	document_path: string,
 	span?: Span | null,
-	/**  Only `check` can say it: a file that isn't there, or documents that use each other. */
+	/**  Only `check` can say it: a file that isn't there, or a mistake in a document that this one uses. */
 	needs_disk: boolean,
 	/**  The one edit that puts it right. */
 	fix?: Fix | null,
@@ -1078,7 +1078,7 @@ export type Problem_Serialize = {
 	message: string,
 	document_path: string,
 	span: Span | null,
-	/**  Only `check` can say it: a file that isn't there, or documents that use each other. */
+	/**  Only `check` can say it: a file that isn't there, or a mistake in a document that this one uses. */
 	needs_disk: boolean,
 	/**  The one edit that puts it right. */
 	fix: Fix | null,

@@ -24,16 +24,17 @@ from __future__ import annotations
 import difflib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
-from .finding import Finding, Rename
+from .finding import Finding, Rename, Replace
 from .interface_inputs import _TYPE_NAMES, _matches_type
 from .templates import template_syntax_error
 
 __all__ = [
+    "close_names",
     "group_field_errors",
     "interface_default_type_errors",
     "interface_unknown_type_errors",
@@ -155,21 +156,37 @@ def _error_message(err: Any) -> str:
 
 def _describe_schema_error(err: Any) -> Finding:
     """``<path>: <message>``. The path is spelled the way lint spells it
-    (``effects[0].each``)."""
+    (``effects[0].each``). For a slip that can only mean one thing, it says
+    what was meant, and has the fix."""
     where = _error_where(err)
     path = "" if where == "top level" else where
     key = _unexpected_key(err) if err.validator == "additionalProperties" else None
-    return Finding(
-        f"{where}: {_error_message(err)}", _schema_code(err, path), path, key=key
-    )
+    message = f"{where}: {_error_message(err)}"
+    meant = _meant(err)
+    fix: Replace | Rename | None = None
+    if meant is not None:
+        message += f" — did you mean {meant!r}?"
+        fix = Rename(meant) if key is not None else Replace(meant)
+    return Finding(message, _schema_code(err, path), path, key=key, fix=fix)
+
+
+def _meant(err: Any) -> str | None:
+    """The allowed value, or the known key, that is a slip away from the one
+    that *err* is about, if there is exactly one."""
+    if err.validator == "enum" and isinstance(err.instance, str):
+        allowed = (value for value in err.validator_value if isinstance(value, str))
+        return only_close_name(err.instance, allowed)
+    if err.validator == "additionalProperties" and len(_unexpected_keys(err)) == 1:
+        key = _unexpected_key(err)
+        known = frozenset(err.schema.get("properties", {}))
+        return near_miss(key, known) if key is not None else None
+    return None
 
 
 def _schema_code(err: Any, path: str) -> str:
     if err.validator == "enum" and path.endswith("].type"):
         return "unknown-type"
-    if err.validator == "oneOf" and all(
-        set(way) == {"required"} for way in err.validator_value
-    ):
+    if _chooses_between_keys(err):
         return "conflicting-keys"
     codes = {
         "additionalProperties": "unknown-key",
@@ -179,10 +196,22 @@ def _schema_code(err: Any, path: str) -> str:
     return codes.get(err.validator, "invalid-value")
 
 
-def _unexpected_key(err: Any) -> str | None:
-    """The first key the schema has no place for."""
+def _chooses_between_keys(err: Any) -> bool:
+    """Whether each of the alternatives only names a key that has to be there."""
+    return err.validator == "oneOf" and all(
+        set(way) == {"required"} for way in err.validator_value
+    )
+
+
+def _unexpected_keys(err: Any) -> list[Any]:
+    """The keys the schema has no place for."""
     known = err.schema.get("properties", {})
-    key = next((key for key in err.instance if key not in known), None)
+    return [key for key in err.instance if key not in known]
+
+
+def _unexpected_key(err: Any) -> str | None:
+    """The first of them."""
+    key = next(iter(_unexpected_keys(err)), None)
     return key if isinstance(key, str) else None
 
 
@@ -230,22 +259,83 @@ def schema_error_sort_key(root: Any, err: Any) -> tuple[list[tuple[int, Any]], s
     return (_path_segment_sort_keys(root, err.absolute_path), _error_message(err))
 
 
-def schema_errors(orch: Any) -> list[str]:
-    """Every schema violation in *orch*, sorted by (path, message) rather
-    than ``jsonschema``'s own ``str(err)`` — empty when it conforms. A
-    non-string mapping key anywhere in a violation's path never drops that
-    violation from the list (see :func:`_error_where`), including a
-    literal ``None`` key `jsonschema`'s own ``descend`` would otherwise
-    drop as if there were no path segment at all (see
-    :func:`.schema_corners.extended_validator`)."""
+def schema_violations(orch: Any) -> list[Any]:
+    """``jsonschema``'s errors, sorted by (path, message) rather than its own
+    ``str(err)``. Never drops one below a literal ``None`` key, which
+    `jsonschema`'s own ``descend`` would, as if there were no path segment at
+    all (see :func:`.schema_corners.extended_validator`)."""
     from .schema_corners import extended_validator
 
     validator = extended_validator(orchestration_schema())
-    errors = sorted(
+    return sorted(
         validator.iter_errors(orch),
         key=lambda err: schema_error_sort_key(orch, err),
     )
-    return [_describe_schema_error(err) for err in errors]
+
+
+def schema_errors(orch: Any, misspelled: Iterable[str] = ()) -> list[str]:
+    """Every schema violation in *orch*, in the order of
+    :func:`schema_violations` — empty when it conforms.
+
+    *misspelled* are the keys that :func:`unknown_key_errors` named. What
+    only follows from one of them, or from one found here, is left out."""
+    misspelled = list(misspelled)
+    found = [
+        (shown, _describe_schema_error(shown))
+        for err in schema_violations(orch)
+        for shown in _slips_in_alternatives(orch, err) or [err]
+    ]
+    named = _renamed_keys(misspelled)
+    renamed = _renamed_keys([*misspelled, *(finding for _, finding in found)])
+    return [
+        finding
+        for err, finding in found
+        if not _follows_from_a_slip(err, named, renamed)
+    ]
+
+
+def _slips_in_alternatives(orch: Any, err: Any) -> list[Any]:
+    """The slips that keep a value from being one of the alternatives it may
+    be: they say more than that it is none of them."""
+    slips = {
+        str(_describe_schema_error(sub)): sub
+        for sub in err.context or ()
+        if _meant(sub) is not None
+    }
+    return sorted(slips.values(), key=lambda sub: schema_error_sort_key(orch, sub))
+
+
+def _renamed_keys(findings: Iterable[str]) -> dict[str, dict[str, str]]:
+    """The misspelled keys that *findings* name, by the path of their mapping,
+    each with the key that was meant."""
+    renamed: dict[str, dict[str, str]] = {}
+    for found in findings:
+        if not isinstance(found, Finding) or not isinstance(found.fix, Rename):
+            continue
+        if found.path is not None and found.key is not None:
+            renamed.setdefault(found.path, {})[found.key] = found.fix.text
+    return renamed
+
+
+def _follows_from_a_slip(
+    err: Any, named: dict[str, dict[str, str]], renamed: dict[str, dict[str, str]]
+) -> bool:
+    """Whether *err* goes away once the misspelled keys of its mapping are put
+    right. *named* are those that have a sentence of their own already."""
+    where = _error_where(err)
+    path = "" if where == "top level" else where
+    if err.validator == "additionalProperties":
+        slips = named.get(path, {})
+        return all(key in slips for key in _unexpected_keys(err))
+    meant = renamed.get(path, {}).values()
+    if err.validator == "required":
+        # `jsonschema` says which key only in its message.
+        return any(err.message == f"{key!r} is a required property" for key in meant)
+    if meant and _chooses_between_keys(err):
+        keys = {*err.instance, *meant}
+        ways = [way for way in err.validator_value if keys.issuperset(way["required"])]
+        return len(ways) == 1
+    return False
 
 
 @cache
@@ -272,6 +362,23 @@ def near_miss(key: str, known: frozenset[str]) -> str | None:
         return mistaken_for
     matches = difflib.get_close_matches(normalized, sorted(known), n=1, cutoff=0.8)
     return matches[0] if matches else None
+
+
+def close_names(name: str, known: Iterable[str]) -> list[str]:
+    """Those of *known* that *name* may be a misspelling of, the closest first
+    and three at most, by the rule of :func:`near_miss`."""
+    known = sorted(known)
+    normalized = name.strip().lower().replace("-", "_")
+    if normalized in known:
+        return [normalized]
+    return difflib.get_close_matches(normalized, known, n=3, cutoff=0.8)
+
+
+def only_close_name(name: str, known: Iterable[str]) -> str | None:
+    """The one of *known* that *name* is a misspelling of, if no other is close
+    as well."""
+    close = close_names(name, known)
+    return close[0] if len(close) == 1 else None
 
 
 def _unknown_keys(orch: Any) -> tuple[list[str], list[str]]:
@@ -318,6 +425,8 @@ def _unknown_keys(orch: Any) -> tuple[list[str], list[str]]:
         elif key not in top_known:
             report(key, top_known, "top level", "the document")
 
+    only_type = frozenset({"type"})
+
     def walk(effects: Any, path: str) -> None:
         if not isinstance(effects, Sequence) or isinstance(effects, (str, bytes)):
             return
@@ -332,6 +441,11 @@ def _unknown_keys(orch: Any) -> tuple[list[str], list[str]]:
                 for key in effect:
                     if key not in known:
                         report(key, known, here, f"a '{effect_type}' effect")
+            elif "type" not in effect:
+                # Without its type nothing else is known about the step.
+                for key in effect:
+                    if isinstance(key, str) and near_miss(key, only_type) == "type":
+                        report(key, only_type, here, "an effect")
             for child_key in _CHILD_KEYS:
                 walk(effect.get(child_key), f"{here}.{child_key}")
 
@@ -440,13 +554,20 @@ def interface_unknown_type_errors(orch: Any) -> list[str]:
         declared_type = spec["type"]
         if isinstance(declared_type, str) and declared_type in _TYPE_NAMES:
             continue
+        meant = (
+            only_close_name(declared_type, _TYPE_NAMES)
+            if isinstance(declared_type, str)
+            else None
+        )
+        hint = f" Did you mean {meant!r}?" if meant is not None else ""
         errors.append(
             Finding(
                 f"interface.inputs.{key}.type: {declared_type!r} is not a recognized "
-                f"type — expected one of {allowed}.",
+                f"type — expected one of {allowed}.{hint}",
                 "invalid-value",
                 f"interface.inputs.{key}",
                 key="type",
+                fix=Replace(meant) if meant is not None else None,
             )
         )
     return errors
@@ -524,9 +645,10 @@ def structural_errors(orch: Any) -> list[str]:
     """Near-miss unknown keys first (the likelier cause), then schema errors,
     then an ``interface.inputs`` unrecognized type, then a default that
     doesn't match its (recognized) type."""
+    misspelled = unknown_key_errors(orch)
     return [
-        *unknown_key_errors(orch),
-        *schema_errors(orch),
+        *misspelled,
+        *schema_errors(orch, misspelled),
         *group_field_errors(orch),
         *interface_unknown_type_errors(orch),
         *interface_default_type_errors(orch),
