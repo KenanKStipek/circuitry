@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Mapping
-from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -188,13 +188,14 @@ class RestTriggerService:
         return None
 
     def _parse_payload(self, body: bytes | str) -> dict[str, Any] | str:
-        raw = body.decode("utf-8") if isinstance(body, bytes) else body
-        if not raw.strip():
-            return "Request body must be a JSON object."
-
         try:
+            raw = body.decode("utf-8") if isinstance(body, bytes) else body
+            if not raw.strip():
+                return "Request body must be a JSON object."
             decoded = json.loads(raw)
-        except json.JSONDecodeError:
+        # Also bytes that aren't UTF-8, a number with too many digits, and lists
+        # that are too deep.
+        except (ValueError, RecursionError):
             return "Request body must be valid JSON."
 
         if not isinstance(decoded, dict):
@@ -214,11 +215,14 @@ class RestTriggerService:
         # A caller-supplied nonexistent path is a 400 caller error, the same
         # as the "missing field" case above — without this, FileNotFoundError
         # surfaces through the generic run-failure path as a 500 (#265 part 5).
-        if not self._resolve_under_root(orch_path).is_file():
+        # `os.path.isfile`, because `Path.is_file` raises for a name that is too long.
+        if not os.path.isfile(self._resolve_under_root(orch_path)):
             return f"Field 'orchestration_path' does not exist: {orch_path}"
 
         if "state" in payload and not isinstance(payload["state"], dict):
             return "Field 'state' must be a JSON object when provided."
+        if not isinstance(payload.get("state", {}).get("runtime", {}), dict):
+            return "Field 'state.runtime' must be a JSON object when provided."
 
         for bool_field in ("dry_run", "validate_only", "verbose"):
             if bool_field in payload and not isinstance(payload[bool_field], bool):
@@ -251,7 +255,7 @@ class RestTriggerService:
     ) -> dict[str, Any]:
         # The caller's `state` payload is caller input: bare root keys are
         # wrapped under the `input` namespace before the run sees them.
-        initial_state = migrate_legacy_state(deepcopy(payload.get("state", {})))
+        initial_state = migrate_legacy_state(payload.get("state", {}))
         runtime = initial_state.setdefault("runtime", {})
         # The answer's `run_id` is this run's, never one that the caller sent.
         runtime.pop("last_run", None)

@@ -493,3 +493,62 @@ def test_rest_trigger_refuses_any_out_path_before_the_run(
     assert {p: p.is_file() and p.read_bytes() for p in tmp_path.rglob("*")} == before
     assert _trigger(root, orchestration_path="doc.yml", state=state).status_code == 200
     assert ran.exists()
+
+
+@pytest.mark.parametrize("name", ["a" * 300, "a/" * 3000], ids=["name", "path"])
+def test_rest_trigger_takes_a_name_that_is_too_long_for_no_document(
+    tmp_path: Path, name: str
+) -> None:
+    response = _trigger(tmp_path, orchestration_path=name)
+
+    assert response.status_code == 400
+    assert "does not exist" in response.body["error"]
+
+
+@pytest.mark.parametrize("runtime", ["x", None, [], 3])
+@pytest.mark.parametrize("rest", [{}, {"input": {}}], ids=["bare", "with input"])
+def test_rest_trigger_refuses_a_runtime_that_is_no_object(
+    tmp_path: Path, runtime: object, rest: dict[str, object]
+) -> None:
+    _write_shell_document(tmp_path / "doc.yml")
+
+    response = _trigger(
+        tmp_path, orchestration_path="doc.yml", state={**rest, "runtime": runtime}
+    )
+
+    assert response.status_code == 400
+    assert response.body["error"] == (
+        "Field 'state.runtime' must be a JSON object when provided."
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"\xff\xfe{}", '{"state": ' + "9" * 5000 + "}", '{"state": ' + "[" * 200_000],
+    ids=["not UTF-8", "too many digits", "too deep"],
+)
+def test_rest_trigger_refuses_a_body_that_python_cannot_read(
+    tmp_path: Path, body: bytes | str
+) -> None:
+    svc = RestTriggerService(allow_unauthenticated=True, orchestration_root=tmp_path)
+
+    response = svc.handle_http_request(
+        method="POST", path="/v1/triggers/run", headers={}, body=body
+    )
+
+    assert response.status_code == 400
+
+
+def test_rest_trigger_answers_when_a_state_is_too_deep_for_the_run(tmp_path: Path) -> None:
+    """Python reads it as JSON, and then can't copy it."""
+    _write_shell_document(tmp_path / "doc.yml")
+    svc = RestTriggerService(
+        allow_unauthenticated=True, orchestration_root=tmp_path, config=CircuitryConfig()
+    )
+    for depth in (500, 1000, 1500, 2000, 3000):
+        body = '{"orchestration_path": "doc.yml", "state": {"x": ' + "[" * depth + "]" * depth
+        response = svc.handle_http_request(
+            method="POST", path="/v1/triggers/run", headers={}, body=body + "}}"
+        )
+        assert response.status_code in (200, 400, 500), depth
+        assert response.body["ok"] or response.body["error"], depth
