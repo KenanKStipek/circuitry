@@ -31,9 +31,10 @@ def record(electricity: Path, folder: Path) -> None:
             "runtime": {"adapters": {"scripted": {"replies_file": "replies.yaml"}}}
         }
         (here / "config.json").write_text(json.dumps(config))
+        command = [electricity, "run", document.name, "--config", "config.json"]
+        command += ["--quiet", "--out", "state.json", "--events", "events.jsonl"]
         run = subprocess.Popen(
-            [electricity, "run", document.name, "--config", "config.json", "--quiet"]
-            + "--out state.json --events events.jsonl".split(),
+            command,
             cwd=here,
             env={"HOME": str(here / "home"), "PATH": os.environ["PATH"]},
             stdin=subprocess.DEVNULL,
