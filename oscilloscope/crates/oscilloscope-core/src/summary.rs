@@ -33,7 +33,7 @@ const SUMMARY_FIELD_ORDER: [&str; 6] =
 /// or array result, which reads however much of it fits the row's
 /// own real column, cut downstream the same way a plain reply's
 /// own row text already is (§3.8).
-pub(crate) fn json_value_summary(value: &Value, max_chars: usize) -> String {
+pub fn json_value_summary(value: &Value, max_chars: usize) -> String {
     match value {
         Value::Object(map) => object_summary(map, max_chars),
         Value::Array(items) => array_summary(items, max_chars),

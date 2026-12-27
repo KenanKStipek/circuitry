@@ -4,9 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Circuitry Studio without its window: themes and settings"
+description = "Circuitry Studio without its window: runs, themes and settings"
 
 [dependencies]
+# The local clock.
+chrono = "0.4"
+electricity-compiler = { path = "../../../electricity/crates/electricity-compiler" }
 # Runs, their numbers and their words, as osi has them.
 oscilloscope-core = { path = "../../../oscilloscope/crates/oscilloscope-core" }
 serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,1401 @@
+//! A run as the page shows it: its steps, its decisions, the plans a model wrote, its story and its
+//! time. Every text is made here, with osi's own words and figures.
+
+use std::collections::{BTreeMap, HashMap};
+
+use oscilloscope_core::diff::parse_instant;
+use oscilloscope_core::format::{self, ClockZone};
+use oscilloscope_core::history;
+use oscilloscope_core::model::{self, NodeMeta, ProcessState, SkipReason, StatusKind};
+use oscilloscope_core::render::{self, Header, Row, RowKind};
+use oscilloscope_core::summary::json_value_summary;
+use serde::Serialize;
+use serde_json::Value;
+use specta::Type;
+
+use crate::changes::{Changes, Keyed};
+use crate::run_document::{Found, pass_index, steps_of_a_plan};
+use crate::run_reader::{DecisionEvent, RunReader, pass_around};
+
+/// How much of a value stands in a line.
+const SHORT: usize = 160;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct RunView {
+    pub run: RunHead,
+    pub steps: Vec<StepRow>,
+    pub passes: Vec<Passes>,
+    pub decisions: Vec<Decision>,
+    pub written: Vec<WrittenPlan>,
+    pub story: Vec<StoryLine>,
+    pub timeline: Vec<Bar>,
+}
+
+/// What is different from the last time. What isn't there is as it was.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct RunChange {
+    pub id: String,
+    pub run: Option<RunHead>,
+    pub steps: Option<Changes<StepRow>>,
+    pub passes: Option<Changes<Passes>>,
+    pub decisions: Option<Changes<Decision>>,
+    pub written: Option<Changes<WrittenPlan>>,
+    pub story: Option<Changes<StoryLine>>,
+    pub timeline: Option<Changes<Bar>>,
+}
+
+/// The run itself. Every other time is in milliseconds after `started`.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct RunHead {
+    pub id: String,
+    /// Its label, or the name that osi gives it too, `misty-spruce`.
+    pub name: String,
+    pub label: Option<String>,
+    /// The document's file name.
+    pub document: String,
+    pub engine: String,
+    pub status: RunStatus,
+    /// As ISO 8601.
+    pub started: Option<String>,
+    pub ended: Option<String>,
+    /// How long it took, once it has ended.
+    pub time: Option<String>,
+    pub error: Option<String>,
+    pub totals: Totals,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum RunStatus {
+    /// The engine reads the document. Nothing of it has run.
+    Starting,
+    Running,
+    /// Asked to stop: `finally:` runs.
+    Stopping,
+    Ended,
+    Failed,
+    Stopped,
+    /// The engine is gone, and nobody asked it to stop.
+    Lost,
+}
+
+impl RunStatus {
+    pub fn is_going(self) -> bool {
+        matches!(
+            self,
+            RunStatus::Starting | RunStatus::Running | RunStatus::Stopping
+        )
+    }
+}
+
+/// osi's Totals line.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Type)]
+pub struct Totals {
+    /// `↑63.5k`
+    pub sent: String,
+    /// `↓3.8k`
+    pub received: String,
+    /// `(9.7 kt cached)`, of what was sent.
+    pub cached: Option<String>,
+    /// `67.3 kt`, both together.
+    pub tokens: String,
+    /// Some of it is an estimate for what runs now.
+    pub is_estimate: bool,
+    /// `≥$0.20` while more can come.
+    pub cost: Option<String>,
+    /// `90% unpriced`
+    pub unpriced: Option<String>,
+    /// `19/19`
+    pub effects: String,
+    pub effects_done: u32,
+    pub effects_known: Option<u32>,
+    /// Against the usual tokens, `+12%`.
+    pub usual: Option<String>,
+    /// When it is likely to end, by the clock.
+    pub eta: Option<String>,
+}
+
+/// One step, in the order of the document. A pass is a row too.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct StepRow {
+    /// Its place in the state, `prime.triage.fix.iter_1.patch`.
+    pub id: String,
+    /// The outline's step (its `document_path`) that this is. For a step that a model wrote it is
+    /// the reflector's, a slash and the name.
+    pub step: Option<String>,
+    pub depth: u32,
+    /// `patch`, `pass 2`, or the pass's own name.
+    pub name: String,
+    pub kind: String,
+    /// The name of the pass it is in.
+    pub pass: Option<String>,
+    pub status: StepStatus,
+    pub started: Option<u32>,
+    pub ended: Option<u32>,
+    /// `5.3s`, once it has ended. The page counts while it runs.
+    pub time: Option<String>,
+    pub tokens: Option<String>,
+    pub cost: Option<String>,
+    /// `~24s`: what it usually takes, until it has ended.
+    pub usual: Option<String>,
+    /// While it runs what it does (`thinking`, `writing`, an agent's tool), then `5.3s · 4.0 kt`.
+    pub line: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum StepStatus {
+    Waiting,
+    Running,
+    Done,
+    Failed,
+    /// Failed, and the run went on: `on_error`.
+    Handled,
+    Skipped,
+    /// In the branch that wasn't chosen.
+    NotTaken,
+    Cancelled,
+}
+
+/// How far a loop or a reflector is.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct Passes {
+    pub id: String,
+    pub step: Option<String>,
+    pub now: u32,
+    /// How many there can be, if there is a limit.
+    pub of: Option<u32>,
+    pub word: PassWord,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum PassWord {
+    Pass,
+    Plan,
+}
+
+/// A question that decides what runs, with every time it was asked.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct Decision {
+    pub id: String,
+    /// The row it is about: the `if`, the loop, or the reflector.
+    pub row: String,
+    pub step: Option<String>,
+    pub name: String,
+    pub kind: DecisionKind,
+    /// `cel`, `model` or `decision`.
+    pub mode: String,
+    /// The question or the expression, as the document has it.
+    pub question: Option<String>,
+    pub times: Vec<Answer>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum DecisionKind {
+    If,
+    While,
+    /// Whether a reflector's model said that it is done.
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct Answer {
+    /// The pass it was asked in or after.
+    pub pass: Option<String>,
+    pub at: Option<u32>,
+    pub read: Vec<ReadValue>,
+    /// `yes`, `no`, `true`, `false`, `done`, `not done`.
+    pub answer: String,
+    /// Whether it leads into the loop again, or into `then`.
+    pub is_yes: bool,
+    /// `0.83`, from a decision model.
+    pub probability: Option<String>,
+    pub followed: String,
+    /// What would have followed another answer.
+    pub otherwise: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct ReadValue {
+    /// `prime.review.value`, as the document has it.
+    pub reference: String,
+    /// The row that wrote it.
+    pub row: Option<String>,
+    /// In one line, and cut.
+    pub short: String,
+    /// `1.2 kB`
+    pub size: String,
+}
+
+/// Steps that a model wrote while the run went.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct WrittenPlan {
+    pub id: String,
+    /// The reflector's row.
+    pub row: String,
+    pub step: Option<String>,
+    /// `follow_up`
+    pub name: String,
+    /// `plan 1`
+    pub pass: String,
+    pub at: Option<u32>,
+    /// The plan as the model wrote it.
+    pub text: String,
+    pub steps: Vec<PlannedStep>,
+    /// The model said that nothing is missing any more.
+    pub is_done: bool,
+    /// Why it wasn't run.
+    pub refused: Option<String>,
+    /// The step that asked for it.
+    pub by: Option<String>,
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct PlannedStep {
+    pub name: Option<String>,
+    pub kind: String,
+}
+
+/// Something worth telling of the run.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct StoryLine {
+    pub id: String,
+    pub sign: StorySign,
+    /// `13:10:05`
+    pub clock: String,
+    pub at: u32,
+    pub text: String,
+    pub row: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum StorySign {
+    Start,
+    End,
+    Decision,
+    Loop,
+    Plan,
+    Failed,
+    Handled,
+    Report,
+    Warning,
+}
+
+/// A call, or the asking of a question.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct Bar {
+    pub id: String,
+    pub row: String,
+    pub name: String,
+    pub kind: BarKind,
+    pub start: u32,
+    /// Not there while it runs.
+    pub end: Option<u32>,
+    pub status: StepStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum BarKind {
+    Call,
+    Decision,
+    Plan,
+}
+
+macro_rules! keyed {
+    ($($type:ty),*) => {$(
+        impl Keyed for $type {
+            fn key(&self) -> &str {
+                &self.id
+            }
+        }
+    )*};
+}
+keyed!(StepRow, Passes, Decision, WrittenPlan, StoryLine, Bar);
+
+impl RunView {
+    /// What to do to *self* to have *new*. Nothing when they are the same.
+    pub fn change_to(&self, new: &RunView) -> Option<RunChange> {
+        fn list<T: Keyed + Clone + PartialEq>(old: &[T], new: &[T]) -> Option<Changes<T>> {
+            Some(Changes::between(old, new)).filter(|changes| !changes.is_empty())
+        }
+        let change = RunChange {
+            id: new.run.id.clone(),
+            run: (self.run != new.run).then(|| new.run.clone()),
+            steps: list(&self.steps, &new.steps),
+            passes: list(&self.passes, &new.passes),
+            decisions: list(&self.decisions, &new.decisions),
+            written: list(&self.written, &new.written),
+            story: list(&self.story, &new.story),
+            timeline: list(&self.timeline, &new.timeline),
+        };
+        (self != new).then_some(change)
+    }
+
+    pub fn apply(&mut self, change: &RunChange) {
+        fn list<T: Keyed + Clone + PartialEq>(list: &mut Vec<T>, changes: &Option<Changes<T>>) {
+            if let Some(changes) = changes {
+                changes.apply(list);
+            }
+        }
+        if let Some(run) = &change.run {
+            self.run = run.clone();
+        }
+        list(&mut self.steps, &change.steps);
+        list(&mut self.passes, &change.passes);
+        list(&mut self.decisions, &change.decisions);
+        list(&mut self.written, &change.written);
+        list(&mut self.story, &change.story);
+        list(&mut self.timeline, &change.timeline);
+    }
+}
+
+/// What of a run its files don't say.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Known {
+    pub id: String,
+    pub name: String,
+    pub status: RunStatus,
+    /// Why it never began, from what the engine printed.
+    pub error: Option<String>,
+    /// For a run without an end of its own.
+    pub ended: Option<String>,
+}
+
+/// One moment of a run, with what every part of its view needs.
+pub struct Moment<'a> {
+    pub(crate) reader: &'a RunReader,
+    pub(crate) flat: BTreeMap<String, NodeMeta<'a>>,
+    pub(crate) rows: Vec<Row>,
+    /// The same with `inner` and `generated`, the containers of a reflector.
+    pub(crate) all_rows: Vec<Row>,
+    pub(crate) header: Header,
+    names: HashMap<String, String>,
+    kinds: HashMap<String, RowKind>,
+    known: &'a Known,
+    zone: &'a dyn ClockZone,
+}
+
+static NOTHING: Value = Value::Null;
+
+impl<'a> Moment<'a> {
+    pub fn new(
+        reader: &'a mut RunReader,
+        known: &'a Known,
+        zone: &'a dyn ClockZone,
+        now: &str,
+    ) -> Self {
+        let document = reader.files.document.as_deref();
+        let document = document.or(reader.files.document_copy.as_deref());
+        let document = document.and_then(|path| path.file_name());
+        let document = document.map(|name| name.to_string_lossy().into_owned());
+        let engine = reader.model.run_start_engine();
+        let engine = engine.or(reader.files.engine.as_deref()).unwrap_or("");
+        // `cof 0.1.0` in the events is the name with the version.
+        let engine = engine.split_whitespace().next().unwrap_or("").to_string();
+        let process = match known.status.is_going() && !reader.has_ended() {
+            true => ProcessState::Running,
+            false => ProcessState::Exited {
+                interrupted: matches!(known.status, RunStatus::Stopped | RunStatus::Stopping),
+                likely_failed: known.status == RunStatus::Failed,
+                has_failure_reason: true,
+                exited_at: known.ended.clone(),
+            },
+        };
+        let rendered = render::build(
+            &document.unwrap_or_default(),
+            &engine,
+            &reader.plan,
+            &mut reader.model,
+            reader.state.as_ref(),
+            process,
+            0.0,
+            now,
+            &[],
+        );
+        let reader = &*reader;
+        let state = reader.state.as_ref();
+        let mut header = rendered.header;
+        if let Some(usual) = &reader.usual {
+            let plan = &reader.plan;
+            history::apply_history_to_header(&mut header, usual, state, &reader.model, plan, now);
+        }
+        let flat = reader.model.flatten_run_state(state.unwrap_or(&NOTHING));
+        let all_rows = rendered.unfolded_rows;
+        let (rows, names) = rows_to_show(&all_rows, &flat);
+        Moment {
+            kinds: rows
+                .iter()
+                .map(|row| (row.path.clone(), row.kind))
+                .collect(),
+            reader,
+            flat,
+            rows,
+            all_rows,
+            header,
+            names,
+            known,
+            zone,
+        }
+    }
+
+    pub fn state(&self) -> &'a Value {
+        self.reader.state.as_ref().unwrap_or(&NOTHING)
+    }
+
+    /// Milliseconds since the run started.
+    pub fn after_start(&self, at: &str) -> Option<u32> {
+        let start = parse_instant(self.header.run_start_ts.as_deref()?)?;
+        let since = parse_instant(at)?.signed_duration_since(start);
+        u32::try_from(since.num_milliseconds().max(0)).ok()
+    }
+
+    fn times(&self, path: &str) -> (Option<u32>, Option<u32>) {
+        let node = self.flat.get(path);
+        let model = &self.reader.model;
+        let last = model.last_step_interval(path);
+        let started = node.and_then(|node| node.created_at.as_deref());
+        let started = model.event_started_at(path).or(started);
+        let started = started.or(last.map(|last| last.start_ts.as_str()));
+        let ended = node.and_then(|node| node.completed_at.as_deref());
+        let ended = ended.or(last.map(|last| last.end_ts.as_str()));
+        let started = started.and_then(|at| self.after_start(at));
+        let ended = ended.and_then(|at| self.after_start(at));
+        // What it says of its end can be from the time before at the same place.
+        (
+            started,
+            ended.filter(|ended| started.is_none_or(|started| *ended >= started)),
+        )
+    }
+
+    /// What the page calls the row at *path*: a pass by its name.
+    pub fn name(&self, path: &str) -> String {
+        let known = self.names.get(path).cloned();
+        known.unwrap_or_else(|| match path.rsplit('.').next().unwrap_or(path) {
+            "prime" => self.header.document.clone(),
+            segment => match pass_index(segment) {
+                Some(pass) => format!("pass {}", pass + 1),
+                None => segment.to_string(),
+            },
+        })
+    }
+
+    /// Every name on the way to *path*: `triage`, `fix`, `pass 2`, `patch`.
+    pub fn names_to(&self, path: &str) -> Vec<String> {
+        let ends = path.match_indices('.').map(|(at, _)| at).skip(1);
+        let paths = ends.map(|end| &path[..end]).chain([path]);
+        let shown = paths.filter(|path| {
+            let is_container = |name| path.ends_with(name) && !self.names.contains_key(*path);
+            !is_container(".inner") && !is_container(".generated")
+        });
+        shown.map(|path| self.name(path)).collect()
+    }
+
+    /// `patch`, with the pass it is in, `pass 2 › patch`.
+    fn short_name(&self, path: &str) -> String {
+        match pass_around(path) {
+            Some((around, pass)) if path != format!("{around}.iter_{pass}") => {
+                let pass = self.name(&format!("{around}.iter_{pass}"));
+                format!("{pass} › {}", self.name(path))
+            }
+            _ => self.name(path),
+        }
+    }
+
+    fn pass_name(&self, path: &str) -> Option<String> {
+        let (around, pass) = pass_around(path)?;
+        let pass = format!("{around}.iter_{pass}");
+        (pass != path).then(|| self.name(&pass))
+    }
+
+    /// The outline's step that wrote *path*.
+    pub fn document_step(&self, path: &str) -> Option<String> {
+        if let Some((reflector, name)) = written_in(path) {
+            let reflector = self.reader.document.step(reflector)?;
+            return Some(format!("{}/{name}", reflector.document_path));
+        }
+        let step = self.reader.document.step(path)?;
+        Some(step.document_path.clone())
+    }
+
+    pub fn read_value(&self, found: Found<'_>) -> ReadValue {
+        ReadValue {
+            reference: found.reference.to_string(),
+            row: found.step,
+            short: one_line(found.value),
+            size: size_of(found.value),
+        }
+    }
+
+    pub fn view(&self) -> RunView {
+        let steps = self.steps();
+        let decisions = self.decisions();
+        let written = self.written();
+        RunView {
+            run: self.head(),
+            passes: self.passes(),
+            story: self.story(&decisions, &written),
+            timeline: self.timeline(&steps),
+            decisions,
+            written,
+            steps,
+        }
+    }
+
+    pub fn head(&self) -> RunHead {
+        let Header {
+            run_start_ts,
+            run_end_ts,
+            ..
+        } = &self.header;
+        let is_going = self.known.status.is_going();
+        let ended = run_end_ts.clone().or_else(|| self.known.ended.clone());
+        let ended = ended.filter(|_| !is_going);
+        let time = ended.as_deref().and_then(|ended| self.after_start(ended));
+        let model = &self.reader.model;
+        let error = model::run_error(self.state()).or(model.run_end_error().map(str::to_string));
+        RunHead {
+            id: self.known.id.clone(),
+            name: self.known.name.clone(),
+            label: self.header.label.clone(),
+            document: self.header.document.clone(),
+            engine: self.header.engine.clone(),
+            status: self.known.status,
+            started: run_start_ts.clone(),
+            ended,
+            time: time.map(time_text),
+            error: error.or_else(|| self.known.error.clone()),
+            totals: self.totals(),
+        }
+    }
+
+    pub fn totals(&self) -> Totals {
+        let header = &self.header;
+        let sent = header.tokens_sent + header.tokens_sent_live_estimate;
+        let received = header.tokens_received + header.tokens_received_live_estimate;
+        let known = header.effects_planned;
+        let more = header.effects_planned_is_lower_bound && self.known.status.is_going();
+        let effects = known.map_or_else(
+            || header.effects_done.to_string(),
+            |known| {
+                let more = if more { "+" } else { "" };
+                format!("{}/{known}{more}", header.effects_done)
+            },
+        );
+        let eta = header.history_eta_ts.as_ref();
+        let eta = eta.or(header.innermost_loop_eta_ts.as_ref());
+        let eta = eta.filter(|_| self.known.status == RunStatus::Running);
+        Totals {
+            sent: format!("↑{}", format::format_tokens_arrow(sent)),
+            received: format!("↓{}", format::format_tokens_arrow(received)),
+            cached: format::format_cached_suffix(header.tokens_cached_in),
+            tokens: format::format_tokens(sent + received),
+            is_estimate: sent + received != header.tokens_sent + header.tokens_received,
+            cost: header
+                .cost
+                .map(|cost| format::format_cost(cost.usd, cost.is_lower_bound)),
+            unpriced: header
+                .cost
+                .and_then(|cost| format::format_unpriced_share(cost.unpriced_share)),
+            effects,
+            effects_done: header.effects_done.try_into().unwrap_or(u32::MAX),
+            effects_known: known.and_then(|known| known.try_into().ok()),
+            usual: header.usual_dev_pct.map(format::format_usual_deviation),
+            eta: eta.and_then(|eta| format::format_clock_time(eta, self.zone)),
+        }
+    }
+
+    fn steps(&self) -> Vec<StepRow> {
+        let rows = self.rows.iter().filter(|row| row.path != "prime");
+        let mut steps: Vec<StepRow> = rows.map(|row| self.step(row)).collect();
+        // A pass has no times of its own: it goes from its first step to its last.
+        for at in (0..steps.len()).rev() {
+            if steps[at].started.is_some() {
+                continue;
+            }
+            let depth = steps[at].depth;
+            let inside = steps[at + 1..].iter().take_while(|step| step.depth > depth);
+            let started = inside.clone().filter_map(|step| step.started).min();
+            let ended = inside.filter_map(|step| step.ended).max();
+            let step = &mut steps[at];
+            step.started = started;
+            step.ended = ended.filter(|_| has_ended(step.status));
+            step.time = started
+                .zip(step.ended)
+                .map(|(from, to)| time_text(to - from));
+            step.line = line_of(step);
+        }
+        steps
+    }
+
+    pub fn step(&self, row: &Row) -> StepRow {
+        let path = row.path.as_str();
+        let node = self.flat.get(path);
+        let status = self.status_of(row);
+        let (started, ended) = match status {
+            StepStatus::Waiting | StepStatus::NotTaken | StepStatus::Skipped => (None, None),
+            _ => self.times(path),
+        };
+        let ended = ended.filter(|_| status != StepStatus::Running);
+        let time = started.zip(ended).map(|(from, to)| time_text(to - from));
+        let tokens = self.tokens(path).filter(|tokens| *tokens > 0);
+        let usual = match status {
+            StepStatus::Waiting | StepStatus::Running => self.usual_time(path),
+            _ => None,
+        };
+        let doing = node.filter(|_| status == StepStatus::Running);
+        let failure = node.and_then(|node| node.error.clone());
+        let failure = failure.or_else(|| {
+            let failures = self.reader.failures.iter().rev();
+            let mut at_path = failures.filter(|failure| failure.path == path);
+            at_path.next().map(|failure| failure.text.clone())
+        });
+        let mut step = StepRow {
+            id: path.to_string(),
+            step: self.document_step(path),
+            depth: (row.depth as u32).saturating_sub(1),
+            name: self.name(path),
+            kind: self.kind_name(row),
+            pass: self.pass_name(path),
+            status,
+            started,
+            ended,
+            time,
+            tokens: tokens.map(format::format_tokens),
+            cost: self.cost(path),
+            usual,
+            line: doing.and_then(|node| doing_now(node).or_else(|| self.asking(row, node))),
+            error: failure.filter(|_| matches!(status, StepStatus::Failed | StepStatus::Handled)),
+        };
+        if step.line.is_none() {
+            step.line = line_of(&step);
+        }
+        step
+    }
+
+    /// A question that a model answers takes its time: for an `if` before its branch, for a loop
+    /// after each pass.
+    fn asking(&self, row: &Row, node: &NodeMeta) -> Option<String> {
+        let path = row.path.as_str();
+        let (field, is_asked) = match row.kind {
+            RowKind::If => ("if", node.branch.is_none()),
+            RowKind::Loop => {
+                let inside = format!("{path}.");
+                let mut inside = self.rows.iter().filter(|row| row.path.starts_with(&inside));
+                let ended = |row: &Row| has_ended(self.status_of(row));
+                let has_passes = self.passes_in_state(path) > 0;
+                ("while", has_passes && inside.all(ended))
+            }
+            _ => return None,
+        };
+        let step = self.reader.document.deciding(path, field)?;
+        let by_model = step.condition.as_ref()?.mode != "cel";
+        (is_asked && by_model).then(|| "deciding".to_string())
+    }
+
+    fn kind_name(&self, row: &Row) -> String {
+        if is_reflector(row, &self.flat) {
+            return "reflector".to_string();
+        }
+        if row.kind != RowKind::Unknown && !(row.kind == RowKind::Use && is_a_plan(&row.path)) {
+            return row.kind.label().to_string();
+        }
+        match is_a_plan(&row.path) {
+            true => "plan".to_string(),
+            false => row.kind.label().to_string(),
+        }
+    }
+
+    fn status_of(&self, row: &Row) -> StepStatus {
+        let knows_starts = self.reader.model.has_events();
+        match row.status.kind {
+            StatusKind::Pending => StepStatus::Waiting,
+            // A guess, where the engine says when a step starts.
+            StatusKind::LikelyRunning | StatusKind::RunningOrQueued if knows_starts => {
+                StepStatus::Waiting
+            }
+            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
+                StepStatus::Running
+            }
+            StatusKind::Done => StepStatus::Done,
+            StatusKind::Failed => StepStatus::Failed,
+            StatusKind::FailedHandled => StepStatus::Handled,
+            StatusKind::Skipped => match row.status.skip_reason {
+                Some(SkipReason::UntakenBranch) => StepStatus::NotTaken,
+                _ => StepStatus::Skipped,
+            },
+            StatusKind::Cancelled | StatusKind::Aborted => StepStatus::Cancelled,
+        }
+    }
+
+    /// Sent and received, of a step and what is in it.
+    fn tokens(&self, path: &str) -> Option<u64> {
+        let model = &self.reader.model;
+        if !self.flat.contains_key(path)
+            && let Some((sent, received)) = model.last_seen_tokens(path)
+        {
+            return Some(sent + received);
+        }
+        let (sent, received) = model::subtree_tokens(path, &self.flat);
+        Some(sent + received + model.kept_tokens_under(path, &self.flat))
+    }
+
+    /// `≥` where a call in it has used tokens and said no price.
+    fn cost(&self, path: &str) -> Option<String> {
+        let nodes = model::subtree_entries(path, &self.flat);
+        let (mut usd, mut unpriced) = (0.0, false);
+        for (_, node) in nodes {
+            let (sent, received) = model::node_tokens(node.meta);
+            match node.meta.get("cost_usd").and_then(Value::as_f64) {
+                Some(cost) if cost > 0.0 => usd += cost,
+                _ => unpriced |= sent + received > 0,
+            }
+        }
+        (usd > 0.0).then(|| format::format_cost(usd, unpriced))
+    }
+
+    fn usual_time(&self, path: &str) -> Option<String> {
+        let key = history::display_key(path, &self.reader.plan)?;
+        let usual = self.header.history_step_usual.get(&key)?.busy_p50_s?;
+        Some(format::format_about_usual_time(usual))
+    }
+
+    fn passes(&self) -> Vec<Passes> {
+        let rows = self.rows.iter().filter_map(|row| {
+            let path = row.path.as_str();
+            let node = self.flat.get(path);
+            let is_plan = is_reflector(row, &self.flat);
+            if !is_plan && row.kind != RowKind::Loop {
+                return None;
+            }
+            let limit = |name: &str| {
+                let step = self.reader.document.step(path)?;
+                let limit = step.limits.iter().find(|limit| limit.name == name)?;
+                u32::try_from(limit.value).ok()
+            };
+            let of = node.and_then(|node| node.progress_total);
+            let of = of.and_then(|of| of.try_into().ok());
+            let now = match is_plan {
+                true => {
+                    let asked = self.reader.plans_asked.get(path).copied();
+                    let told = iterations(node).len() as u32;
+                    asked.unwrap_or(0).max(told)
+                }
+                false => {
+                    let started = self.reader.model.loop_passes_started(path) as u32;
+                    let kept = self.passes_in_state(path);
+                    started.max(kept)
+                }
+            };
+            Some(Passes {
+                id: path.to_string(),
+                step: self.document_step(path),
+                now,
+                of: of.or_else(|| limit("max_iterations")),
+                word: if is_plan {
+                    PassWord::Plan
+                } else {
+                    PassWord::Pass
+                },
+            })
+        });
+        rows.collect()
+    }
+
+    fn passes_in_state(&self, path: &str) -> u32 {
+        let node = path
+            .split('.')
+            .try_fold(self.state(), |at, part| at.get(part));
+        let keys = node.and_then(Value::as_object).map(|node| node.keys());
+        let passes = keys.into_iter().flatten().filter_map(|key| pass_index(key));
+        passes.max().map_or(0, |last| last + 1)
+    }
+
+    fn decisions(&self) -> Vec<Decision> {
+        let mut decisions: Vec<Decision> = Vec::new();
+        for event in &self.reader.decisions {
+            let field = event.raw.get("kind").and_then(Value::as_str);
+            let kind = match field {
+                Some("if") => DecisionKind::If,
+                Some("while") => DecisionKind::While,
+                _ => continue,
+            };
+            let step = self
+                .reader
+                .document
+                .deciding(&event.path, field.unwrap_or("if"));
+            let id = format!("{}#{}", event.path, field.unwrap_or("if"));
+            let answer = self.answer(event, kind);
+            if let Some(known) = decisions.iter_mut().find(|known| known.id == id) {
+                known.times.push(answer);
+                continue;
+            }
+            let mode = event.raw.get("mode").and_then(Value::as_str);
+            let asked = step.and_then(|step| step.condition.as_ref()?.text.as_ref());
+            decisions.push(Decision {
+                id,
+                row: event.path.clone(),
+                step: step.map(|step| step.document_path.clone()),
+                name: self.name(&event.path),
+                kind,
+                mode: mode.unwrap_or("cel").to_string(),
+                question: asked.map(|text| text.text.trim().to_string()),
+                times: vec![answer],
+            });
+        }
+        if !self.reader.model.has_events() {
+            decisions.extend(self.ifs_in_state());
+        }
+        for row in &self.rows {
+            let plans = self.plans_of(row);
+            if plans.is_empty() {
+                continue;
+            }
+            decisions.push(Decision {
+                id: format!("{}#done", row.path),
+                row: row.path.clone(),
+                step: self.document_step(&row.path),
+                name: self.name(&row.path),
+                kind: DecisionKind::Done,
+                mode: "model".to_string(),
+                question: None,
+                times: plans.iter().map(answer_of_a_plan).collect(),
+            });
+        }
+        decisions
+    }
+
+    /// The branch that each `if` says it took, of a run without events.
+    fn ifs_in_state(&self) -> Vec<Decision> {
+        let ifs = self.flat.iter().filter_map(|(path, node)| {
+            let branch = node.branch.clone()?;
+            let raw = serde_json::json!({
+                "kind": "if", "branch": branch, "mode": node.meta.get("mode"),
+                "answer": node.meta.get("answer"), "probability": node.meta.get("probability"),
+            });
+            let event = DecisionEvent {
+                path: path.clone(),
+                at: String::new(),
+                asked_at: None,
+                raw,
+            };
+            let step = self.reader.document.deciding(path, "if");
+            let asked = step.and_then(|step| step.condition.as_ref()?.text.as_ref());
+            let mode = node.meta.get("mode").and_then(Value::as_str);
+            Some(Decision {
+                id: format!("{path}#if"),
+                row: path.clone(),
+                step: self.document_step(path),
+                name: self.name(path),
+                kind: DecisionKind::If,
+                mode: mode.unwrap_or("cel").to_string(),
+                question: asked.map(|text| text.text.trim().to_string()),
+                times: vec![self.answer(&event, DecisionKind::If)],
+            })
+        });
+        ifs.collect()
+    }
+
+    fn answer(&self, event: &DecisionEvent, kind: DecisionKind) -> Answer {
+        let raw = &event.raw;
+        let is_yes = match kind {
+            DecisionKind::While => raw.get("continue") == Some(&Value::Bool(true)),
+            _ => raw.get("branch").and_then(Value::as_str) == Some("then"),
+        };
+        let is_cel = matches!(raw.get("mode").and_then(Value::as_str), Some("cel") | None);
+        let said = raw.get("answer").and_then(Value::as_str);
+        let answer = match (said, is_cel, is_yes) {
+            (Some(said), ..) => said.to_string(),
+            (None, true, _) => is_yes.to_string(),
+            (None, false, true) => "yes".to_string(),
+            (None, false, false) => "no".to_string(),
+        };
+        let asked_after = raw.get("iteration").and_then(Value::as_u64);
+        let asked_after = asked_after.filter(|_| kind == DecisionKind::While);
+        let pass = asked_after.map(|nth| format!("{}.iter_{}", event.path, nth.saturating_sub(1)));
+        let (followed, otherwise) = self.ways(event, kind, asked_after.unwrap_or(0));
+        let (followed, otherwise) = match is_yes {
+            true => (followed, otherwise),
+            false => (otherwise, followed),
+        };
+        let probability = raw.get("probability").and_then(Value::as_f64);
+        Answer {
+            pass: match &pass {
+                Some(pass) => Some(self.name(pass)),
+                None => self.pass_name(&event.path),
+            },
+            at: self.after_start(&event.at),
+            read: self.read_by(event, kind, pass.as_deref().unwrap_or(&event.path)),
+            answer,
+            is_yes,
+            probability: probability.map(format::format_probability),
+            followed,
+            otherwise,
+        }
+    }
+
+    /// What follows a yes, and what a no.
+    fn ways(&self, event: &DecisionEvent, kind: DecisionKind, passes: u64) -> (String, String) {
+        if kind == DecisionKind::While {
+            let ends = format!("ends after {}", format::format_pass_count(passes));
+            return (format!("pass {}", passes + 1), ends);
+        }
+        let step = self.reader.document.deciding(&event.path, "if");
+        let branch = |word: &str| {
+            let steps = step.map(|step| self.reader.document.names_in(step, word));
+            let names = steps.unwrap_or_default().join(", ");
+            match names.is_empty() {
+                true => "goes on".to_string(),
+                false => format!("{word} · {names}"),
+            }
+        };
+        match step {
+            Some(_) => (branch("then"), branch("else")),
+            None => ("then".to_string(), "else".to_string()),
+        }
+    }
+
+    fn read_by(&self, event: &DecisionEvent, kind: DecisionKind, path: &str) -> Vec<ReadValue> {
+        if let Some(values) = event.raw.get("values").and_then(Value::as_object) {
+            let values = values.iter().map(|(reference, value)| ReadValue {
+                reference: reference.trim_start_matches("state.").to_string(),
+                row: None,
+                short: one_line(value),
+                size: size_of(value),
+            });
+            return values.collect();
+        }
+        let field = match kind {
+            DecisionKind::While => "while",
+            _ => "if",
+        };
+        let document = &self.reader.document;
+        let Some(step) = document.deciding(&event.path, field) else {
+            return Vec::new();
+        };
+        let reads = document.reads(step, Some(field), path, self.state());
+        reads
+            .into_iter()
+            .map(|read| self.read_value(read))
+            .collect()
+    }
+
+    fn written(&self) -> Vec<WrittenPlan> {
+        self.rows
+            .iter()
+            .flat_map(|row| self.plans_of(row))
+            .collect()
+    }
+
+    fn plans_of(&self, row: &Row) -> Vec<WrittenPlan> {
+        if !is_reflector(row, &self.flat) {
+            return Vec::new();
+        }
+        let path = row.path.as_str();
+        let node = self.flat.get(path);
+        let told = iterations(node);
+        let plan = |nth: usize, by: Option<String>| {
+            let asked_by = by.as_ref().map(|by| format!("{path}.inner.{by}"));
+            let model = asked_by.as_ref().and_then(|asked_by| {
+                let node = self.flat.get(asked_by)?;
+                Some(node.meta.get("model")?.as_str()?.to_string())
+            });
+            let at = asked_by.and_then(|asked_by| {
+                let times = self.reader.model.step_intervals().iter();
+                let mut times = times.filter(|step| step.path == asked_by);
+                self.after_start(&times.nth(nth)?.end_ts)
+            });
+            WrittenPlan {
+                id: format!("{path}#{nth}"),
+                row: path.to_string(),
+                step: self.document_step(path),
+                name: self.name(path),
+                pass: format!("plan {}", nth + 1),
+                at,
+                text: String::new(),
+                steps: Vec::new(),
+                is_done: false,
+                refused: None,
+                by,
+                model,
+            }
+        };
+        let text = |value: &Value, name: &str| {
+            let text = value.get(name).and_then(Value::as_str);
+            text.map(str::to_string)
+        };
+        let mut plans: Vec<WrittenPlan> = Vec::new();
+        for (nth, told) in told.iter().enumerate() {
+            let effects = told.pointer("/parsed/effects").and_then(Value::as_array);
+            let steps = effects.into_iter().flatten().map(|effect| PlannedStep {
+                name: text(effect, "name"),
+                kind: text(effect, "type").unwrap_or_default(),
+            });
+            plans.push(WrittenPlan {
+                text: text(told, "plan_text").unwrap_or_default(),
+                steps: steps.collect(),
+                is_done: told.get("done") == Some(&Value::Bool(true)),
+                refused: text(told, "error"),
+                ..plan(nth, text(told, "plan_from_step"))
+            });
+        }
+        plans.extend(self.plan_at_work(path, plans.len(), &plan));
+        plans
+    }
+
+    /// The engine tells of a plan when its steps have run. Until then it is the reply of the step
+    /// that was asked for it, once its steps are there.
+    fn plan_at_work(
+        &self,
+        path: &str,
+        nth: usize,
+        plan: &dyn Fn(usize, Option<String>) -> WrittenPlan,
+    ) -> Option<WrittenPlan> {
+        let inside = format!("{path}.");
+        let runs = format!(".iter_{nth}");
+        let is_there = |node: &String| {
+            let container = node
+                .strip_prefix(&inside)
+                .and_then(|node| node.strip_suffix(&runs));
+            container.is_some_and(|name| !name.contains('.') && name != "inner")
+        };
+        self.flat.keys().find(|node| is_there(node))?;
+        let inner = format!("{path}.inner.");
+        let asked = self.flat.iter().filter(|(node, _)| {
+            let name = node.strip_prefix(&inner);
+            name.is_some_and(|name| !name.contains('.'))
+        });
+        let asked = asked.filter(|(_, node)| node.is_ok());
+        let (by, node) = asked.max_by_key(|(_, node)| node.completed_at.as_deref())?;
+        let text = node.value.as_str()?;
+        let steps = steps_of_a_plan(text).into_iter();
+        let steps = steps.map(|(name, kind)| PlannedStep { name, kind });
+        Some(WrittenPlan {
+            text: text.to_string(),
+            steps: steps.collect(),
+            ..plan(nth, by.strip_prefix(&inner).map(str::to_string))
+        })
+    }
+
+    fn story(&self, decisions: &[Decision], written: &[WrittenPlan]) -> Vec<StoryLine> {
+        let mut lines: Vec<StoryLine> = Vec::new();
+        let mut tell = |id: String, sign, at: Option<u32>, row: Option<&str>, text: String| {
+            lines.push(StoryLine {
+                id,
+                sign,
+                clock: String::new(),
+                at: at.unwrap_or(0),
+                text,
+                row: row.map(str::to_string),
+            });
+        };
+        let header = &self.header;
+        if header.run_start_ts.is_some() {
+            let text = format!("run started · {}", header.document);
+            tell("start".into(), StorySign::Start, Some(0), None, text);
+        }
+        for decision in decisions {
+            let name = self.short_name(&decision.row);
+            for (nth, time) in decision.times.iter().enumerate() {
+                let id = format!("{}#{nth}", decision.id);
+                let (sign, way) = match (decision.kind, time.is_yes) {
+                    // The plans tell it.
+                    (DecisionKind::Done, _) => continue,
+                    (DecisionKind::If, true) => (StorySign::Decision, "→ then"),
+                    (DecisionKind::If, false) => (StorySign::Decision, "→ else"),
+                    (DecisionKind::While, true) => (StorySign::Loop, "· again"),
+                    (DecisionKind::While, false) => (StorySign::Loop, "· ends"),
+                };
+                let text = match decision.mode.as_str() {
+                    "cel" => format!("{name} {way}"),
+                    _ => format!("{name} {way} · “{}”", time.answer),
+                };
+                tell(id, sign, time.at, Some(&decision.row), text);
+            }
+        }
+        for plan in written {
+            let steps = match plan.steps.len() {
+                1 => "1 new step".to_string(),
+                many => format!("{many} new steps"),
+            };
+            let text = match (&plan.refused, plan.is_done) {
+                (Some(why), _) => format!("{} · refused: {}", plan.pass, first_line(why)),
+                (None, true) if plan.steps.is_empty() => "done".to_string(),
+                (None, _) => format!("{steps}, checked"),
+            };
+            let sign = match plan.refused {
+                Some(_) => StorySign::Handled,
+                None => StorySign::Plan,
+            };
+            let text = format!("{} · {text}", self.short_name(&plan.row));
+            tell(
+                format!("{}#plan", plan.id),
+                sign,
+                plan.at,
+                Some(&plan.row),
+                text,
+            );
+        }
+        for (nth, failure) in self.reader.failures.iter().enumerate() {
+            let row = self.rows.iter().find(|row| row.path == failure.path);
+            let is_handled = row.is_some_and(|row| self.status_of(row) == StepStatus::Handled);
+            let sign = match is_handled {
+                true => StorySign::Handled,
+                false => StorySign::Failed,
+            };
+            let name = self.names_to(&failure.path).join(" › ");
+            let text = format!("{name} · {}", first_line(&failure.text));
+            let at = self.after_start(&failure.at);
+            tell(
+                format!("failure#{nth}"),
+                sign,
+                at,
+                Some(&failure.path),
+                text,
+            );
+        }
+        for (nth, report) in self.reader.reports.iter().enumerate() {
+            let sign = match report.is_warning {
+                true => StorySign::Warning,
+                false => StorySign::Report,
+            };
+            let at = self.after_start(&report.at);
+            let row = Some(report.path.as_str());
+            tell(format!("report#{nth}"), sign, at, row, report.text.clone());
+        }
+        let head = self.head();
+        let end = head.ended.as_deref().and_then(|end| self.after_start(end));
+        if !head.status.is_going() {
+            let text = match head.status {
+                RunStatus::Failed => "run failed".to_string(),
+                RunStatus::Stopped => "run stopped".to_string(),
+                RunStatus::Lost => "the engine is gone".to_string(),
+                _ => format!("run ended · {} effects", head.totals.effects),
+            };
+            tell("end".into(), StorySign::End, end, None, text);
+        }
+        // What has the same time stays in the order it was told in.
+        lines.sort_by_key(|line| (line.id == "end", line.at));
+        for line in &mut lines {
+            line.clock = self.clock(line.at).unwrap_or_default();
+        }
+        lines
+    }
+
+    /// The clock at so many milliseconds after the start.
+    pub fn clock(&self, after_start: u32) -> Option<String> {
+        let start = parse_instant(self.header.run_start_ts.as_deref()?)?;
+        let at = start + chrono::Duration::milliseconds(after_start.into());
+        format::format_clock_time(&at.to_rfc3339(), self.zone)
+    }
+
+    fn timeline(&self, steps: &[StepRow]) -> Vec<Bar> {
+        let is_call = |path: &str| {
+            let kind = self.kinds.get(path).copied();
+            matches!(kind, Some(RowKind::Prompt | RowKind::Tool))
+        };
+        let mut nth: HashMap<&str, usize> = HashMap::new();
+        let bar = |path: &str, nth: usize, start: u32, end: Option<u32>, status| Bar {
+            id: format!("{path}@{nth}"),
+            row: path.to_string(),
+            name: self.name(path),
+            kind: match path.contains(".inner.") {
+                true => BarKind::Plan,
+                false => BarKind::Call,
+            },
+            start,
+            end,
+            status,
+        };
+        let mut bars = Vec::new();
+        for call in self.reader.model.step_intervals() {
+            let path = call.path.as_str();
+            let times = self
+                .after_start(&call.start_ts)
+                .zip(self.after_start(&call.end_ts));
+            let (Some((start, end)), true) = (times, is_call(path)) else {
+                continue;
+            };
+            let nth = nth.entry(path).or_default();
+            let status = match call.ok {
+                true => StepStatus::Done,
+                false => StepStatus::Failed,
+            };
+            bars.push(bar(path, *nth, start, Some(end), status));
+            *nth += 1;
+        }
+        for step in steps {
+            let path = step.id.as_str();
+            let nth = nth.get(path).copied().unwrap_or(0);
+            let is_open = match step.status {
+                StepStatus::Running => true,
+                StepStatus::Cancelled => nth == 0,
+                _ => false,
+            };
+            if let (Some(start), true, true) = (step.started, is_open, is_call(path)) {
+                bars.push(bar(path, nth, start, step.ended, step.status));
+            }
+        }
+        for (nth, decision) in self.reader.decisions.iter().enumerate() {
+            let asked = decision
+                .asked_at
+                .as_deref()
+                .and_then(|at| self.after_start(at));
+            let Some((start, end)) = asked.zip(self.after_start(&decision.at)) else {
+                continue;
+            };
+            bars.push(Bar {
+                kind: BarKind::Decision,
+                ..bar(&decision.path, nth, start, Some(end), StepStatus::Done)
+            });
+        }
+        let mut bars: Vec<Bar> = bars.into_iter().map(with_kind_in_id).collect();
+        bars.sort_by_key(|bar| bar.start);
+        bars
+    }
+}
+
+fn with_kind_in_id(bar: Bar) -> Bar {
+    match bar.kind {
+        BarKind::Decision => Bar {
+            id: format!("{}?", bar.id),
+            ..bar
+        },
+        _ => bar,
+    }
+}
+
+fn answer_of_a_plan(plan: &WrittenPlan) -> Answer {
+    let ends = "ends".to_string();
+    let goes_on = match (plan.refused.is_some(), plan.steps.len()) {
+        (true, _) => "asks again".to_string(),
+        (false, 0) => "another plan".to_string(),
+        (false, 1) => "1 new step".to_string(),
+        (false, many) => format!("{many} new steps"),
+    };
+    let (followed, otherwise) = match plan.is_done {
+        true => (ends, "another plan".to_string()),
+        false => (goes_on, ends),
+    };
+    Answer {
+        pass: Some(plan.pass.clone()),
+        at: plan.at,
+        read: Vec::new(),
+        answer: if plan.is_done { "done" } else { "not done" }.to_string(),
+        is_yes: plan.is_done,
+        probability: None,
+        followed,
+        otherwise,
+    }
+}
+
+/// A reflector's `inner` and `generated` say how the engine keeps it, not what the document does:
+/// their steps stand under the reflector itself. A pass has its own name, and a plan its number.
+fn rows_to_show(
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+) -> (Vec<Row>, HashMap<String, String>) {
+    let mut shown = Vec::new();
+    let mut names = HashMap::new();
+    let reflectors = rows.iter().filter(|row| is_reflector(row, flat));
+    let mut reflectors: Vec<&str> = reflectors.map(|row| row.path.as_str()).collect();
+    reflectors.sort_unstable();
+    let is_container = |path: &str| {
+        let Some((around, name)) = path.rsplit_once('.') else {
+            return false;
+        };
+        reflectors.binary_search(&around).is_ok() && matches!(name, "inner" | "generated")
+    };
+    for row in rows {
+        let path = row.path.as_str();
+        if is_container(path) {
+            continue;
+        }
+        let ends = path.match_indices('.').map(|(end, _)| end);
+        let above = ends.filter(|end| is_container(&path[..*end])).count();
+        let (around, segment) = path.rsplit_once('.').unwrap_or(("", path));
+        let name = match pass_index(segment) {
+            Some(pass) if is_container(around) => format!("plan {}", pass + 1),
+            Some(pass) => {
+                let labels = flat
+                    .get(around)
+                    .and_then(|node| node.meta.get("pass_labels"));
+                let label = labels.and_then(|labels| labels.get(pass as usize)?.as_str());
+                label.map_or_else(|| format!("pass {}", pass + 1), str::to_string)
+            }
+            None => row.label.clone(),
+        };
+        names.insert(path.to_string(), name);
+        shown.push(Row {
+            depth: row.depth - above,
+            ..row.clone()
+        });
+    }
+    (shown, names)
+}
+
+fn is_reflector(row: &Row, flat: &BTreeMap<String, NodeMeta>) -> bool {
+    let has_plans = |node: &NodeMeta| node.meta.get("iterations").is_some_and(Value::is_array);
+    row.kind == RowKind::Reflector || flat.get(&row.path).is_some_and(has_plans)
+}
+
+/// `prime.follow_up.generated.iter_0`: the steps of one plan.
+fn is_a_plan(path: &str) -> bool {
+    let (around, segment) = path.rsplit_once('.').unwrap_or(("", path));
+    around.ends_with(".generated") && pass_index(segment).is_some()
+}
+
+/// The reflector and the name of a step that a model wrote into it.
+fn written_in(path: &str) -> Option<(&str, &str)> {
+    let (plan, name) = path.rsplit_once('.')?;
+    let (container, _) = plan.rsplit_once('.').filter(|_| is_a_plan(plan))?;
+    Some((container.strip_suffix(".generated")?, name))
+}
+
+fn iterations<'a>(node: Option<&NodeMeta<'a>>) -> &'a [Value] {
+    let told = node.and_then(|node| node.meta.get("iterations")?.as_array());
+    told.map_or(&[], Vec::as_slice)
+}
+
+fn has_ended(status: StepStatus) -> bool {
+    !matches!(status, StepStatus::Waiting | StepStatus::Running)
+}
+
+fn line_of(step: &StepRow) -> Option<String> {
+    let parts = [step.time.clone(), step.tokens.clone()];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    (has_ended(step.status) && !parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// What a step that runs is doing, if it says so.
+fn doing_now(node: &NodeMeta) -> Option<String> {
+    if let Some(prompt) = &node.prompt_live {
+        return prompt.phase.clone();
+    }
+    let agent = node.live.as_ref()?;
+    let tool = agent.current_tool.as_ref().map(|tool| tool.name.clone());
+    tool.or_else(|| agent.phase.clone())
+}
+
+fn time_text(milliseconds: u32) -> String {
+    format::format_duration(f64::from(milliseconds) / 1000.0)
+}
+
+pub(crate) fn first_line(text: &str) -> &str {
+    let mut lines = text.lines().map(str::trim);
+    lines.find(|line| !line.is_empty()).unwrap_or_default()
+}
+
+pub(crate) fn one_line(value: &Value) -> String {
+    let line = json_value_summary(value, SHORT);
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn size_of(value: &Value) -> String {
+    format::format_bytes(oscilloscope_core::data_store::value_size(value))
+}

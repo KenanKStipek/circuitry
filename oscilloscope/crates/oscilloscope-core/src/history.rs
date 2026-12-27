@@ -169,7 +169,7 @@ pub struct HistoryRecord {
 /// A concrete, `prime.`-prefixed path's own display key (issue #649:
 /// "keyed by its plan path with loop passes written `iter_*`") --
 /// `None` for `prime` itself, which is the whole run, never a step.
-pub(crate) fn display_key(path: &str, plan: &PlanTree) -> Option<String> {
+pub fn display_key(path: &str, plan: &PlanTree) -> Option<String> {
     let relative = path.strip_prefix("prime.")?;
     if !plan.has_plan() {
         // "`osi watch` with no `--plan` records top-level steps

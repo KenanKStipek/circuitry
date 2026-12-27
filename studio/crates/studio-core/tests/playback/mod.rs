@@ -1,0 +1,248 @@
+//! Plays a recorded run: writes its files as they were at any moment of it, from the result and the
+//! events. What the engine kept only while a step ran is made up: a reply grows evenly.
+
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, FixedOffset};
+use serde_json::{Map, Value, json};
+
+type Instant = DateTime<FixedOffset>;
+
+pub struct Recording {
+    pub folder: PathBuf,
+    state: Value,
+    events: Vec<(Instant, Value)>,
+    start: Instant,
+}
+
+pub fn recordings() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/runs")
+}
+
+fn instant(value: &Value) -> Option<Instant> {
+    DateTime::parse_from_rfc3339(value.as_str()?).ok()
+}
+
+fn meta_at(node: &Value, name: &str) -> Option<Instant> {
+    instant(node.get("meta")?.get(name)?)
+}
+
+impl Recording {
+    pub fn open(name: &str) -> Self {
+        let folder = recordings().join(name);
+        let state = std::fs::read(folder.join("state.json")).unwrap();
+        let events = std::fs::read_to_string(folder.join("events.jsonl")).unwrap();
+        let events = events.lines().map(|line| {
+            let event: Value = serde_json::from_str(line).unwrap();
+            (instant(&event["ts"]).unwrap(), event)
+        });
+        let events: Vec<_> = events.collect();
+        Recording {
+            state: serde_json::from_slice(&state).unwrap(),
+            start: events[0].0,
+            events,
+            folder,
+        }
+    }
+
+    pub fn document(&self) -> PathBuf {
+        let files = std::fs::read_dir(&self.folder).unwrap().flatten();
+        let mut files = files.map(|file| file.path());
+        files
+            .find(|file| file.extension().is_some_and(|it| it == "yml"))
+            .unwrap()
+    }
+
+    /// The moments when something happened, in milliseconds after the start.
+    pub fn moments(&self) -> Vec<i64> {
+        let moments = self.events.iter();
+        let mut moments: Vec<i64> = moments
+            .map(|(at, _)| (*at - self.start).num_milliseconds())
+            .collect();
+        moments.dedup();
+        moments
+    }
+
+    pub fn clock(&self, after: i64) -> String {
+        (self.start + chrono::Duration::milliseconds(after)).to_rfc3339()
+    }
+
+    /// Writes the files into *folder* as they were *after* so many milliseconds.
+    pub fn write(&self, after: i64, folder: &Path) {
+        let now = self.start + chrono::Duration::milliseconds(after);
+        let past = self.events.iter().filter(|(at, _)| *at <= now);
+        let lines = past.map(|(_, event)| format!("{event}\n"));
+        let lines: String = lines.collect();
+        let has_ended = lines.contains(r#""ev":"run_end""#);
+        std::fs::write(folder.join("events.jsonl"), lines).unwrap();
+        let state = match has_ended {
+            true => self.state.clone(),
+            false => self.state_at(now),
+        };
+        let new = folder.join("state.new");
+        std::fs::write(&new, state.to_string()).unwrap();
+        std::fs::rename(new, folder.join("state.live.json")).unwrap();
+        if has_ended {
+            std::fs::write(folder.join("state.json"), self.state.to_string()).unwrap();
+        }
+    }
+
+    pub fn state_at(&self, now: Instant) -> Value {
+        let mut state = self.state.clone();
+        state["runtime"]["last_run"]["completed_at"] = Value::Null;
+        state["runtime"]["last_run"]
+            .as_object_mut()
+            .unwrap()
+            .remove("totals");
+        let prime = self.node_at(&self.state["prime"], "prime", now);
+        state["prime"] = prime.unwrap_or(json!({}));
+        state
+    }
+
+    fn node_at(&self, node: &Value, path: &str, now: Instant) -> Option<Value> {
+        let whole = node.as_object()?;
+        let mut node = node.clone();
+        self.take_time_before(&mut node, path, now);
+        let node = node.as_object().unwrap_or(whole);
+        let node_value = Value::Object(node.clone());
+        let created = meta_at(&node_value, "created_at");
+        if created.is_some_and(|created| created > now) {
+            return None;
+        }
+        let ended = meta_at(&node_value, "completed_at").is_some_and(|ended| ended <= now);
+        let mut then = Map::new();
+        for (key, value) in node {
+            match key.as_str() {
+                "value" if !ended => {
+                    then.insert(key.clone(), Value::Null);
+                }
+                "value" | "meta" => {
+                    then.insert(key.clone(), value.clone());
+                }
+                "last" if !ended => {}
+                _ => {
+                    if let Some(inside) = self.node_at(value, &format!("{path}.{key}"), now) {
+                        then.insert(key.clone(), inside);
+                    }
+                }
+            }
+        }
+        // A pass, or a reflector's container, is there once something in it is.
+        if created.is_none() && !then.keys().any(|key| key != "meta" && key != "value") {
+            return None;
+        }
+        if !ended && let Some(meta) = then.get_mut("meta") {
+            self.meta_at_work(meta, &node_value, path, now);
+        }
+        if !ended && let Some(plans) = then.get_mut("meta").and_then(|it| it.get_mut("iterations"))
+        {
+            let plans = plans.as_array_mut().unwrap();
+            let mut nth = 0;
+            plans.retain(|_| {
+                let ran = node_value.pointer(&format!("/generated/iter_{nth}"));
+                nth += 1;
+                let ended = ran.and_then(|ran| meta_at(ran, "completed_at"));
+                ended.is_some_and(|ended| ended <= now)
+            });
+        }
+        Some(Value::Object(then))
+    }
+
+    /// The state keeps the last time of a step that ran more than once at one place.
+    fn take_time_before(&self, node: &mut Value, path: &str, now: Instant) {
+        let Some((reflector, _)) = path.split_once(".inner") else {
+            return;
+        };
+        let at_path = self
+            .events
+            .iter()
+            .filter(|(_, event)| event["path"] == path);
+        let times: Vec<_> = at_path.collect();
+        let of_kind = |kind: &str| {
+            let times = times.iter().filter(|(_, event)| event["ev"] == kind);
+            times.map(|(at, _)| *at).collect::<Vec<_>>()
+        };
+        let (started, ended) = (of_kind("start"), of_kind("end"));
+        let Some(nth) = started.iter().rposition(|at| *at <= now) else {
+            return;
+        };
+        if nth + 1 == started.len() {
+            return;
+        }
+        node["meta"]["created_at"] = json!(started[nth].to_rfc3339());
+        node["meta"]["completed_at"] = json!(ended[nth].to_rfc3339());
+        let plans = format!(
+            "/{}/meta/iterations/{nth}/plan_text",
+            reflector.replace('.', "/")
+        );
+        if let Some(text) = self.state.pointer(&plans) {
+            node["value"] = text.clone();
+        }
+    }
+
+    fn meta_at_work(&self, meta: &mut Value, node: &Value, path: &str, now: Instant) {
+        let meta = meta.as_object_mut().unwrap();
+        let decided = self
+            .events
+            .iter()
+            .any(|(at, event)| *at <= now && event["path"] == path && event["ev"] == "decision");
+        meta.insert("completed_at".into(), Value::Null);
+        let known_later = [
+            "error",
+            "value",
+            "cost_usd",
+            "finish_reason",
+            "completed_passes",
+            "exit_code",
+        ];
+        meta.retain(|key, _| {
+            let of_the_end = known_later.contains(&key.as_str()) || key.starts_with("tokens_");
+            let of_a_decision = ["answer", "branch", "condition_result", "probability"];
+            !of_the_end && (decided || !of_a_decision.contains(&key.as_str()))
+        });
+        if let Some(progress) = meta.get_mut("progress") {
+            let passes = node.as_object().unwrap().iter();
+            let passes = passes.filter(|(key, _)| key.starts_with("iter_"));
+            let done = passes.filter(|(_, pass)| {
+                let steps = pass.as_object().unwrap().values();
+                let mut ends = steps.map(|step| meta_at(step, "completed_at"));
+                ends.all(|end| end.is_some_and(|end| end <= now))
+            });
+            progress["done"] = json!(done.count());
+        }
+        self.reply_so_far(meta, node, path, now);
+    }
+
+    fn reply_so_far(&self, meta: &mut Map<String, Value>, node: &Value, path: &str, now: Instant) {
+        let Some(adapter) = meta
+            .get("adapter")
+            .filter(|_| meta.contains_key("prompt_sent"))
+        else {
+            return;
+        };
+        let started = meta_at(node, "created_at").unwrap();
+        let first = self.events.iter().find(|(at, event)| {
+            *at >= started && event["path"] == path && event["ev"] == "progress"
+        });
+        let mut live = json!({
+            "v": 1, "attempt": 0, "adapter": adapter, "streaming": true,
+            "started_at": started.to_rfc3339(), "updated_at": now.to_rfc3339(),
+            "tokens_sent_estimate": node["meta"]["prompt_chars"].as_u64().unwrap_or(0) / 4,
+            "phase": "thinking",
+        });
+        if let Some((first, _)) = first.filter(|(first, _)| *first <= now) {
+            let ended = meta_at(node, "completed_at").unwrap_or(now);
+            let whole = (ended - *first).num_milliseconds().max(1) as f64;
+            let part = (now - *first).num_milliseconds() as f64 / whole;
+            let reply: Vec<char> = node["value"].as_str().unwrap_or("").chars().collect();
+            let there = (reply.len() as f64 * part) as usize;
+            let tail = &reply[there.saturating_sub(400)..there];
+            live["phase"] = json!("writing");
+            live["first_token_at"] = json!(first.to_rfc3339());
+            live["text_tail"] = json!(tail.iter().collect::<String>());
+            live["chars_received"] = json!(there);
+            live["tokens_received_estimate"] = json!(there / 4);
+        }
+        meta.insert("live".into(), live);
+    }
+}
