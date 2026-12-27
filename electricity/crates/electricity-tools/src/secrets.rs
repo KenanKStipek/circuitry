@@ -410,6 +410,17 @@ mod tests {
     use electricity_value::Dict;
 
     #[test]
+    fn a_secret_the_cut_went_through_leaves_no_part_of_it() {
+        let mut secrets = SecretValues::new();
+        secrets.add("abcdef".to_string(), "[secret:key]".to_string());
+        assert_eq!(
+            secrets.scrub_cut("one abcdef two abcd"),
+            "one [secret:key] two "
+        );
+        assert_eq!(secrets.scrub_cut("nothing here"), "nothing here");
+    }
+
+    #[test]
     fn a_live_tail_drops_a_line_holding_part_of_a_multi_line_secret() {
         let mut secrets = SecretValues::new();
         let value = "BEGIN-KEY\nabcd1234\nEND".to_string();

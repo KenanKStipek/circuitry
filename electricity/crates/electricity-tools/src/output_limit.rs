@@ -210,3 +210,111 @@ pub(crate) fn read_file_limited(
     }
     Ok(Ok(bytes))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dict(pairs: Vec<(&str, Value)>) -> Value {
+        Value::Dict(Dict::from_iter(
+            pairs.into_iter().map(|(k, v)| (Value::from(k), v)),
+        ))
+    }
+
+    fn config(plugins: Vec<(&str, Value)>) -> Value {
+        dict(vec![("plugins", dict(plugins))])
+    }
+
+    fn step(mb: Value) -> Value {
+        dict(vec![(MAX_OUTPUT_MB, mb)])
+    }
+
+    /// `tests/core/test_output_limit.py::test_where_a_steps_limit_comes_from`.
+    #[test]
+    fn where_a_steps_limit_comes_from() {
+        let own = "params.max_output_mb";
+        let three = || (MAX_OUTPUT_MB, Value::from(3i64));
+        let half = || step(Value::Float(0.5));
+        let in_config = "runtime.plugins.git.max_output_mb in the config";
+        for (params, plugins, limited, text, raised_with) in [
+            (dict(vec![]), vec![], false, "10 MB", own),
+            (dict(vec![]), vec![three()], false, "3 MB", own),
+            (
+                dict(vec![]),
+                vec![three(), ("git", half())],
+                false,
+                "0.5 MB",
+                own,
+            ),
+            (
+                dict(vec![]),
+                vec![three(), ("gh", half())],
+                false,
+                "3 MB",
+                own,
+            ),
+            (step(Value::from(40i64)), vec![three()], false, "40 MB", own),
+            (step(Value::from(" 2.0 ")), vec![], false, "2 MB", own),
+            (step(Value::None), vec![], false, "10 MB", own),
+            (step(Value::from(40i64)), vec![], true, "10 MB", in_config),
+            (step(Value::from(1i64)), vec![], true, "1 MB", own),
+        ] {
+            let limit = resolve_output_limit(&params, "git", &config(plugins), limited).unwrap();
+            assert_eq!(
+                (limit.text.as_str(), limit.raised_with.as_str()),
+                (text, raised_with)
+            );
+        }
+    }
+
+    #[test]
+    fn a_limit_that_is_no_number_over_0_is_refused() {
+        for value in [
+            Value::from(0i64),
+            Value::from(-1i64),
+            Value::Bool(true),
+            Value::from(""),
+            Value::from("ten"),
+            Value::from("1e3"),
+            Value::List(vec![]),
+            Value::Float(f64::NAN),
+            Value::Float(f64::INFINITY),
+        ] {
+            let shown = value.py_repr();
+            let error = resolve_output_limit(&step(value), "git", &Value::None, false).unwrap_err();
+            assert_eq!(
+                error.message,
+                format!("params.max_output_mb must be a number of megabytes over 0, got {shown}.")
+            );
+        }
+    }
+
+    #[test]
+    fn a_very_large_limit_does_not_overflow() {
+        let limit =
+            resolve_output_limit(&step(Value::Float(1e308)), "git", &Value::None, false).unwrap();
+        assert_eq!(limit.max_bytes, usize::MAX);
+    }
+
+    #[test]
+    fn what_came_before_the_cut_ends_with_a_whole_character() {
+        let limit = resolve_output_limit(
+            &step(Value::Float(5.0 / BYTES_PER_MB)),
+            "git",
+            &Value::None,
+            false,
+        )
+        .unwrap();
+        let error = limit
+            .exceeded_by_program("p", "ééé".as_bytes(), b"e")
+            .unwrap();
+        let ErrorCause::OutputLimit(Some(printed)) = error.cause else {
+            panic!("no output kept");
+        };
+        assert_eq!(
+            (printed.stdout.as_str(), printed.stderr.as_str()),
+            ("éé", "e")
+        );
+        assert!(limit.exceeded_by_program("p", b"12345", b"12345").is_none());
+    }
+}
