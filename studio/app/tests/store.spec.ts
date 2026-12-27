@@ -4,8 +4,8 @@ import { pane, run, test } from "./run-page";
 const value = (page: Page, name: string | RegExp) => pane(page, "Store").getByRole("treeitem", { name });
 const selected = (page: Page) => pane(page, "Store").getByRole("treeitem", { selected: true });
 
-async function store(page: Page, milliseconds: number, address = "") {
-  await run(page, milliseconds, address);
+async function store(page: Page, milliseconds: number, address = "", isPicture = false) {
+  await run(page, milliseconds, address, isPicture);
   await page.keyboard.press("3");
   await expect(selected(page)).toBeVisible();
 }
@@ -103,7 +103,7 @@ test.describe("pictures", () => {
   test.use({ bypassCSP: true });
   for (const theme of ["catppuccin-mocha", "gruvbox-light"]) {
     test(`Store looks as designed in ${theme}`, async ({ page }) => {
-      await store(page, 90_000, `&theme=${theme}`);
+      await store(page, 90_000, `&theme=${theme}`, true);
       await value(page, /^review 21:10:22/).click();
       await expect(pane(page, "Value")).toContainText("took 7.2s");
       await expect(page).toHaveScreenshot(`store-review-${theme}.png`);

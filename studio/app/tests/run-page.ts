@@ -19,14 +19,19 @@ export const test = base.extend<{ problems: string[] }>({
 
 /** When the recorded run began, so that its clocks are those of the pictures. */
 const BEGAN = new Date("2026-12-24T21:09:43.500Z");
-/** Runs the document from the Write screen, and goes on to a moment of the recorded run. */
-export async function run(page: Page, milliseconds: number, address = "") {
-  await page.clock.install({ time: BEGAN });
+/**
+ * Runs the document from the Write screen, and goes on to a moment of the recorded run. For a picture the time
+ * then stands still, and the run began to the millisecond.
+ */
+export async function run(page: Page, milliseconds: number, address = "", isPicture = false) {
+  await page.clock.install({ time: isPicture ? BEGAN.getTime() - 60_000 : BEGAN });
   await page.goto(`/?platform=linux${address}`);
   await page.waitForSelector("html[data-ready]");
   await page.keyboard.press("Control+o");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
   await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  if (isPicture) await page.clock.pauseAt(BEGAN);
   await page.getByRole("dialog").getByRole("button", { name: "Run" }).click();
   await expect(page.getByRole("tab", { name: "Flow" })).toHaveAttribute("aria-selected", "true");
   await page.clock.runFor(milliseconds);

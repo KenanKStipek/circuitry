@@ -121,7 +121,7 @@ test.describe("pictures", () => {
   test.use({ bypassCSP: true });
   for (const theme of ["catppuccin-mocha", "gruvbox-light"]) {
     test(`Flow looks as designed in ${theme}`, async ({ page }) => {
-      await run(page, 37_500, `&theme=${theme}`);
+      await run(page, 37_500, `&theme=${theme}`, true);
       await expect(page).toHaveScreenshot(`flow-review-${theme}.png`);
       await page.clock.runFor(32_500);
       await pane(page, "Story")
