@@ -49,7 +49,14 @@ from .prompt_compose import (
     known_effect_names,
     render_with_composition,
 )
-from .prompt_files import document_folder, document_path, leads_into
+from .prompt_files import (
+    document_folder,
+    document_path,
+    followed,
+    in_its_folder,
+    leads_into,
+    path_is_inside,
+)
 from .provider_names import unknown_tool_errors
 from .resume import ResumeMode
 from .saved_state import canonical_key_order
@@ -64,6 +71,10 @@ logger = logging.getLogger(__name__)
 
 #: The key every compiled orchestration — parent or child — is rooted under.
 _CHILD_ROOT = "prime"
+
+#: Where ``runtime_config`` has the path of the document whose steps run, links
+#: followed: that of the enclosing one for an ``inline:`` child.
+DOCUMENT_PATH_KEY = "_orchestration_path"
 
 #: ``Store.effect_start`` / ``Store.effect_complete``.
 _EffectCallback = Callable[[str, dict[str, Any]], None]
@@ -674,10 +685,11 @@ def resolve_filesystem_use_path(
     value: str, *, document_dir: Path | None, came_in: Path | None = None
 ) -> Path | None:
     """Resolve a `path:`/legacy `orchestration:` use effect's reference
-    against the filesystem only: absolute, cwd-relative, then relative to
-    *document_dir* (the directory of the document carrying the use effect).
-    A library's document (*came_in*: the folder it came in) finds what it
-    brought along ahead of both, whatever the current folder happens to hold.
+    against the filesystem only: absolute, relative to *document_dir* (the
+    directory of the document carrying the use effect), then cwd-relative. So
+    what a document runs doesn't depend on where it is started from, as long as
+    the file is beside it (#1123). A library's document (*came_in*: the folder
+    it came in) finds what it brought along ahead of both.
 
     The chain `UseRuntime._resolve_orchestration` tries before any library
     fallback, for either field -- shared so a static walk of these children
@@ -686,14 +698,66 @@ def resolve_filesystem_use_path(
     outright failure for `path:`, a library fallback for the deprecated
     `orchestration:` field).
     """
+    if (own := _own_file(value, document_dir, came_in)) is not None:
+        return own
+    candidates = [Path(value)]
+    # Where both are one folder, the file keeps the name that it was given.
+    if document_dir is not None and not _is_working_directory(document_dir):
+        candidates.insert(0, document_dir / value)
+    return next((candidate for candidate in candidates if os.path.isfile(candidate)), None)
+
+
+def _own_file(value: str, document_dir: Path | None, came_in: Path | None) -> Path | None:
+    """The file that a library's document names and that it brought along."""
+    if came_in is None or document_dir is None:
+        return None
     # (`os.path.isfile`: a folder that the user can't enter has no files, where
     # `Path.is_file` would tell that it is there.)
-    if came_in is not None and document_dir is not None:
-        own = document_dir / value
-        if os.path.isfile(own) and leads_into(own, came_in):
-            return own
-    candidates = [Path(value), *([document_dir / value] if document_dir is not None else [])]
-    return next((candidate for candidate in candidates if os.path.isfile(candidate)), None)
+    own = document_dir / value
+    return own if os.path.isfile(own) and leads_into(own, came_in) else None
+
+
+def _is_working_directory(folder: Path) -> bool:
+    try:
+        return os.path.samefile(folder, os.curdir)
+    except OSError:
+        return False
+
+
+def two_files_warning(
+    name: str,
+    value: str,
+    *,
+    document: str | None,
+    document_dir: Path | None,
+    came_in: Path | None = None,
+) -> str | None:
+    """What `cof check` and a run say when *value* is one file beside the
+    document and another in the working directory; ``None`` when it isn't.
+    *document* is the path of the document carrying the use effect, links
+    followed. A library's document that takes its own file has no choice to
+    be told about."""
+    if document_dir is None or _own_file(value, document_dir, came_in) is not None:
+        return None
+    beside = document_dir / value
+    if not (os.path.isfile(beside) and os.path.isfile(value)):
+        return None
+    try:
+        if os.path.samefile(beside, value):
+            return None
+    except OSError:
+        return None
+    shown = _seen_from_here(Path(document)) if document else "the document"
+    return (
+        f"use '{name}': {value!r} is beside {shown} and in the working directory. "
+        f"The run takes {_seen_from_here(beside)}."
+    )
+
+
+def _seen_from_here(file: Path) -> str:
+    """*file* as a path from the working directory, if it is in there."""
+    file, here = in_its_folder(file), followed(os.curdir)
+    return str(file.relative_to(here) if path_is_inside(file, here) else file)
 
 
 def path_not_found_message(name: str, value: str) -> str:
@@ -703,7 +767,7 @@ def path_not_found_message(name: str, value: str) -> str:
     """
     return (
         f"Use effect '{name}': path '{value}' not found "
-        "(checked absolute, cwd-relative, and parent-orchestration-relative)."
+        "(checked absolute, parent-orchestration-relative, and cwd-relative)."
     )
 
 
@@ -870,6 +934,7 @@ class UseRuntime:
         (:meth:`_find_orchestration`), recording the pin of a library entry."""
         found = self._find_orchestration()
         if isinstance(found, Path):
+            self._warn_of_two_files()
             return found
         self._record_library_entry(found)
         return found.path
@@ -882,7 +947,7 @@ class UseRuntime:
           - ref: library lookup across every configured source — bare names by
             source precedence, `source:name` exactly. Remote resolutions record
             their commit pin so the run is reproducible from cache.
-          - path: filesystem path (absolute, cwd-relative, or parent-orchestration-relative)
+          - path: filesystem path (absolute, parent-orchestration-relative, or cwd-relative)
           - orchestration (deprecated): try filesystem first, then the library — same
             chain as the legacy field semantics.
         """
@@ -941,6 +1006,21 @@ class UseRuntime:
             document_dir=Path(parent_dir) if parent_dir else None,
             came_in=self._came_in(),
         )
+
+    def _warn_of_two_files(self) -> None:
+        """Once in a run for each use, however often it runs."""
+        from .library_ref import is_first_time
+
+        parent_dir = self.runtime_config.get("_orchestration_dir")
+        warning = two_files_warning(
+            self.defn.name,
+            self.defn.path or self.defn.orchestration or "",
+            document=self.runtime_config.get(DOCUMENT_PATH_KEY),
+            document_dir=Path(parent_dir) if parent_dir else None,
+            came_in=self._came_in(),
+        )
+        if warning is not None and is_first_time(self.runtime_config, warning):
+            logger.warning("%s", warning)
 
     def _check_file_reach(self, value: str, resolved: Path | None) -> None:
         """A file outside the folder that a library document came in is one
@@ -1935,6 +2015,7 @@ class UseRuntime:
                     if not meta["inline"]:
                         child_document_dir = Path(identity).parent
                         child_runtime_config["_orchestration_dir"] = str(child_document_dir)
+                        child_runtime_config[DOCUMENT_PATH_KEY] = identity
                         child_confinement_root = self._confinement_root_for(child_document_dir)
 
                     # A child the caller names by path is part of the code the

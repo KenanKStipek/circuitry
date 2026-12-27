@@ -566,6 +566,12 @@ class ChildProblem(NamedTuple):
     message: str
     #: Where the root's `use` step is that leads to it.
     place: str
+    #: For a warning that a path is one file beside the document and another in
+    #: the working directory (`core.use.two_files_warning`), which says itself
+    #: what document it is about.
+    is_about_two_files: bool = False
+    #: The key of that step with the path, if it is in the root itself.
+    key: str | None = None
 
 
 def check_use_path_children(
@@ -586,7 +592,8 @@ def check_use_path_children(
     own child, and the same ambient `runtime.concurrency_groups` table
     (`core.compiler.unknown_concurrency_group_errors`) -- as
     ``(failures, warnings)``, each a list of :class:`ChildProblem`, in
-    discovery order. Both empty when every reachable child resolves,
+    discovery order. A path that is two files (`core.use.two_files_warning`) is
+    among the *warnings*, too. Both empty when every reachable child resolves,
     parses, validates and compiles; `cof check` fails the root on
     anything in *failures*, the same way the run itself would fail on
     reaching that child. A failure absorbed by any effect on the path
@@ -658,6 +665,7 @@ def check_use_path_children(
         orchestration_not_found_message,
         path_not_found_message,
         resolve_filesystem_use_path,
+        two_files_warning,
     )
 
     root_identity = str(document_path(root_path)) if root_path is not None else None
@@ -728,6 +736,20 @@ def check_use_path_children(
             resolved = resolve_filesystem_use_path(
                 value, document_dir=document_dir, came_in=came_in
             )
+            two_files = two_files_warning(
+                name,
+                value,
+                document=document_label,
+                document_dir=document_dir,
+                came_in=came_in,
+            )
+            if two_files is not None:
+                key = None
+                if orch is root_orch:
+                    key = "path" if is_path else "orchestration"
+                problem = ChildProblem("", two_files, root_step[0], True, key)
+                if problem not in warnings:
+                    warnings.append(problem)
             child_trusted = doc_trusted
             is_entry = False
             confinement_override: Path | None = None
