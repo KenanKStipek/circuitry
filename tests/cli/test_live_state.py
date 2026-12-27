@@ -144,6 +144,27 @@ def test_mirror_coalesces_writes_to_one_per_interval(
     assert _read(target) == {"step": "final"}
 
 
+def test_the_pause_begins_when_a_write_has_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else a slow disk, or a large state, is written without a pause (#1128)."""
+    writes: list[tuple[float, float]] = []
+
+    def slow(path: Path, payload: str) -> None:
+        began = time.monotonic()
+        time.sleep(0.05)
+        writes.append((began, time.monotonic()))
+
+    monkeypatch.setattr(live_state, "_replace_file", slow)
+    interval = 0.1
+    mirror = LiveStateMirror(tmp_path / "live.json", store_lock=threading.RLock(), interval=interval)
+    assert _wait_for(lambda: mirror({"step": 1}) or len(writes) >= 4)
+    mirror.close({"step": "final"})
+
+    pauses = [after[0] - before[1] for before, after in pairwise(writes[:4])]
+    assert all(pause >= interval * 0.9 for pause in pauses), pauses
+
+
 def test_close_writes_the_final_state_and_stops_the_writer(tmp_path: Path) -> None:
     target = tmp_path / "live.json"
     mirror = LiveStateMirror(target, store_lock=threading.RLock(), interval=60)
