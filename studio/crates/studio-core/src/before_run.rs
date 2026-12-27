@@ -4,13 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use electricity_compiler::load_document;
-use electricity_compiler::use_children::reached_by;
+use electricity_compiler::library::{consent_runtime, entries_used, is_cached, library_root};
+use electricity_compiler::library_sources::Registry;
+use electricity_compiler::use_children::{reached_by, unfetched_refs};
+use electricity_compiler::{file_cache, load_document};
 use electricity_config::{
     ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, SHELL, capabilities_of, redacted_env_pairs,
-    required_capabilities,
+    required_capabilities, resolve_config_for_run,
 };
-use electricity_platform::run_place::RunPlace;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use serde::{Deserialize, Serialize};
@@ -18,7 +19,9 @@ use specta::Type;
 
 use crate::document::Input;
 use crate::engine::write_private;
+use crate::library_consent::{LibraryDocument, file_name, run_place};
 use crate::places::Places;
+use crate::run_reader::Computer;
 
 /// In the order in which they matter to whoever is asked.
 const NEEDS: [(&str, &str); 6] = [
@@ -38,15 +41,23 @@ pub struct Need {
     /// `writes or deletes files`
     pub about: String,
     /// Which steps need it: `tests · shell`, or `plan · reflector · shell` where a model may use it.
+    /// A step of a library document has its name in front: `utilities/fetch · page · http`.
     pub by: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct BeforeRun {
     pub needs: Vec<Need>,
-    /// The documents that it uses and that aren't found before it runs, as they are written. What
-    /// they need isn't known.
+    /// The library documents among what needs something, by the names that the document has for
+    /// them. A yes to one is recorded as `cof trust` does it. One that has it isn't here.
+    pub library: Vec<String>,
+    /// The other documents that it uses and that aren't found before it runs, as they are written.
+    /// What they need isn't known.
     pub not_found: Vec<String>,
+    /// The ones in a repository that was never fetched, with the command that fetches it.
+    pub not_fetched: Vec<String>,
+    /// No engine starts before that.
+    pub must_fetch: bool,
     /// What nobody has said yes to yet, for `RunOptions::allow`. Empty when there is nothing to ask.
     pub asks: Vec<String>,
     /// Why electricity can't run it.
@@ -72,7 +83,20 @@ type AllKnown = BTreeMap<PathBuf, Known>;
 pub struct Needed {
     by: BTreeMap<String, Vec<String>>,
     not_found: BTreeSet<String>,
+    /// The sentences of electricity, by the name of the document.
+    not_fetched: BTreeMap<String, String>,
+    must_fetch: bool,
+    /// Of the person's own documents.
     keys: BTreeSet<String>,
+    library: Vec<LibraryDocument>,
+}
+
+/// What one step of a document needs.
+struct Use {
+    word: String,
+    step: String,
+    /// `shell`, or `reflector · shell` for a tool that a model may use there.
+    with: String,
 }
 
 fn file(places: &Places) -> PathBuf {
@@ -98,10 +122,12 @@ fn change_known(
     written.map_err(|error| format!("Can't note the answer: {error}"))
 }
 
-/// What a need as it is remembered is of: `shell`, or the document that isn't found.
+/// What a question is about: `shell`, the document that isn't found, or a library document with what
+/// it needs.
 pub fn word_of(key: &str) -> &str {
     match key.split_once(':') {
         Some(("use", name)) => name,
+        Some(("library", rest)) => rest.split_once(':').map_or(rest, |(_, words)| words),
         Some((word, _)) => word,
         None => key,
     }
@@ -133,22 +159,54 @@ pub fn keep_inputs(
 
 impl Needed {
     /// Reads the document at *path* and the ones that a run in *started_in* finds, and runs nothing.
-    pub fn of(path: &Path, started_in: &Path) -> Result<Self, String> {
+    pub fn of(path: &Path, started_in: &Path, computer: &Computer) -> Result<Self, String> {
+        let place = run_place(computer, started_in);
+        let (home, variables) = (place.home.clone(), place.variables.clone());
+        let _place = place.enter();
+        // What is asked about and what a yes is recorded for are the same bytes.
+        let _files = file_cache::enter();
         let document = load_document(path).map_err(|error| error.to_string())?;
+        let config = resolve_config_for_run(None, started_in, home.as_deref(), &variables);
+        let runtime = config.map_err(|error| error.0)?.config.runtime;
+        let runtime = runtime.as_ref();
+        Registry::from_runtime(runtime)?;
         let mut needed = Needed::default();
-        needed.read(&document, "");
-        let place = RunPlace {
-            working_dir: started_in.to_path_buf(),
-            home: None,
-            variables: Default::default(),
+        let unfetched = |runtime| {
+            let came_in = is_cached(path, runtime).then(|| library_root(path, runtime));
+            unfetched_refs(&document, Some(path), came_in.as_deref(), runtime)
         };
-        let guard = place.enter();
-        let reached = reached_by(&document, path, None);
-        drop(guard);
+        needed.not_fetched.extend(unfetched(runtime)?);
+        needed.must_fetch = !needed.not_fetched.is_empty();
+        if is_cached(path, runtime) {
+            let name = file_name(path);
+            let asked = LibraryDocument::asked_about(&name, path, &document, runtime, true)?;
+            asked
+                .into_iter()
+                .for_each(|asked| needed.add_library(asked));
+            return Ok(needed);
+        }
+        // The document can name libraries of its own, and there the engine starts all the same.
+        let runtime = consent_runtime(&document, runtime);
+        let runtime = runtime.as_ref();
+        needed.not_fetched.extend(unfetched(runtime)?);
+        needed.read(&document, "");
+        let reached = reached_by(&document, path, runtime);
+        let mut names = BTreeMap::new();
         for child in reached.children {
-            let name = child.path.as_deref().and_then(Path::file_name);
-            let name = name.map(|name| name.to_string_lossy().into_owned());
-            needed.read(&child.document, &name.unwrap_or(child.label));
+            if child.is_entry {
+                names.insert(child.named, child.name);
+                continue;
+            }
+            let file = child.path.as_deref().map(file_name);
+            needed.read(&child.document, &file.unwrap_or(child.label));
+        }
+        for (file, entry) in entries_used(path, &document, runtime) {
+            let name = names.remove(&Some(file.clone()));
+            let name = name.unwrap_or_else(|| file_name(&file));
+            let asked = LibraryDocument::asked_about(&name, &file, &entry, runtime, false)?;
+            asked
+                .into_iter()
+                .for_each(|asked| needed.add_library(asked));
         }
         let unknown = reached.not_found.iter();
         needed
@@ -158,19 +216,47 @@ impl Needed {
         Ok(needed)
     }
 
-    /// What nobody has said yes to yet.
-    pub fn asks(&self, places: &Places, document: &Path) -> Vec<String> {
+    fn own_asks(&self, places: &Places, document: &Path) -> Vec<String> {
         let known = all_known(places).remove(document).unwrap_or_default();
         self.keys.difference(&known.allowed).cloned().collect()
     }
 
+    /// What nobody has said yes to yet.
+    pub fn asks(&self, places: &Places, document: &Path) -> Vec<String> {
+        let library = self.library.iter().map(LibraryDocument::key);
+        let own = self.own_asks(places, document).into_iter();
+        own.chain(library).collect()
+    }
+
     pub fn allow(&self, places: &Places, document: &Path) -> Result<(), String> {
+        let mut library = self.library.iter();
+        library.try_for_each(|document| document.allow(&places.home))?;
+        if self.own_asks(places, document).is_empty() {
+            return Ok(());
+        }
         let keys = self.keys.clone();
         change_known(places, document, |known| known.allowed = keys)
     }
 
+    /// The library documents that are asked about.
+    pub fn library(&self) -> Vec<String> {
+        let library = self.library.iter();
+        library.map(|it| it.name().to_string()).collect()
+    }
+
+    /// Why no engine starts it, if none does.
+    pub fn must_fetch(&self) -> bool {
+        self.must_fetch
+    }
+
+    pub fn not_fetched(&self) -> Vec<String> {
+        self.not_fetched.values().cloned().collect()
+    }
+
     pub fn not_found(&self) -> Vec<String> {
-        self.not_found.iter().cloned().collect()
+        let names = self.not_found.iter();
+        let names = names.filter(|name| !self.not_fetched.contains_key(*name));
+        names.cloned().collect()
     }
 
     pub fn needs(&self) -> Vec<Need> {
@@ -185,47 +271,88 @@ impl Needed {
         needs.collect()
     }
 
-    fn add(&mut self, word: &str, step: &str, with: &str, file: &str) {
-        self.keys.insert(format!("{word}:{with}"));
-        let place = if file.is_empty() { "" } else { " in " };
-        let words = [step, with].into_iter().filter(|word| !word.is_empty());
-        let words = words.collect::<Vec<_>>().join(" · ") + place + file;
-        let by = self.by.entry(word.to_string()).or_default();
-        if !by.contains(&words) {
-            by.push(words);
+    fn add(&mut self, word: &str, by: String) {
+        let all = self.by.entry(word.to_string()).or_default();
+        if !all.contains(&by) {
+            all.push(by);
         }
     }
 
     fn read(&mut self, document: &Value, file: &str) {
-        let all = required_capabilities(document);
-        let mut of_steps = BTreeSet::new();
-        for step in document.as_dict().map(steps_in).unwrap_or_default() {
-            let text = |name: &str| step.get(&Value::from(name)).and_then(Value::as_str);
-            let kind = py_strip(text("type").unwrap_or_default()).to_lowercase();
-            let with = text("provider").unwrap_or(&kind);
-            let name = text("name").unwrap_or_default();
-            let needs = needs_of(step);
-            let mut of_tools = BTreeSet::new();
-            // Each tool that a model may use there is a need of its own. Other steps ignore the key.
-            let allows = matches!(kind.as_str(), "reflector" | "use");
-            let tools = step.get(&Value::from("allow_tools")).filter(|_| allows);
-            let tools = tools.and_then(Value::as_list).unwrap_or(&[]).iter();
-            for tool in tools.filter_map(Value::as_str) {
-                for word in capabilities_of(tool).intersection(&needs) {
-                    self.add(word, name, &format!("{kind} · {tool}"), file);
-                    of_tools.insert(word.clone());
-                }
-            }
-            for word in needs.difference(&of_tools) {
-                self.add(word, name, with, file);
-            }
-            of_steps.extend(needs);
-        }
-        // The document's own model can need the network.
-        for word in all.difference(&of_steps) {
-            self.add(word, "the document", "", file);
+        for it in uses_in(document) {
+            self.keys.insert(format!("{}:{}", it.word, it.with));
+            self.add(&it.word, it.words(file));
         }
     }
+
+    fn add_library(&mut self, library: LibraryDocument) {
+        let mut unsaid = library.needs().clone();
+        for (file, document) in &library.documents {
+            for it in uses_in(document) {
+                unsaid.remove(&it.word);
+                let by = format!("{} · {}", library.name(), it.words(file));
+                self.add(&it.word, by);
+            }
+        }
+        // It names a file by a path that leads out of its own folder, or nowhere yet.
+        for word in unsaid {
+            self.add(
+                &word,
+                format!("{} · a file that didn't come with it", library.name()),
+            );
+        }
+        self.library.push(library);
+    }
+}
+
+impl Use {
+    /// `tests · shell in child.yml`
+    fn words(&self, file: &str) -> String {
+        let place = if file.is_empty() { "" } else { " in " };
+        let words = [&*self.step, &*self.with].into_iter();
+        let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+        words.join(" · ") + place + file
+    }
+}
+
+/// What each step of the document needs, without what the documents need that it uses.
+fn uses_in(document: &Value) -> Vec<Use> {
+    let mut uses = Vec::new();
+    let mut add = |word: &str, step: &str, with: &str| {
+        uses.push(Use {
+            word: word.to_string(),
+            step: step.to_string(),
+            with: with.to_string(),
+        });
+    };
+    let mut of_steps = BTreeSet::new();
+    for step in document.as_dict().map(steps_in).unwrap_or_default() {
+        let text = |name: &str| step.get(&Value::from(name)).and_then(Value::as_str);
+        let kind = py_strip(text("type").unwrap_or_default()).to_lowercase();
+        let with = text("provider").unwrap_or(&kind);
+        let name = text("name").unwrap_or_default();
+        let needs = needs_of(step);
+        let mut of_tools = BTreeSet::new();
+        // Each tool that a model may use there is a need of its own. Other steps ignore the key.
+        let allows = matches!(kind.as_str(), "reflector" | "use");
+        let tools = step.get(&Value::from("allow_tools")).filter(|_| allows);
+        let tools = tools.and_then(Value::as_list).unwrap_or(&[]).iter();
+        for tool in tools.filter_map(Value::as_str) {
+            for word in capabilities_of(tool).intersection(&needs) {
+                add(word, name, &format!("{kind} · {tool}"));
+                of_tools.insert(word.clone());
+            }
+        }
+        for word in needs.difference(&of_tools) {
+            add(word, name, with);
+        }
+        of_steps.extend(needs);
+    }
+    // The document's own model can need the network.
+    for word in required_capabilities(document).difference(&of_steps) {
+        add(word, "the document", "");
+    }
+    uses
 }
 
 /// The steps in a document or in another step, at any depth: whatever has a `type` in a list.
@@ -281,6 +408,14 @@ effects:
   - {type: tool, name: keep, provider: fs, params: {operation: write, path: a.txt, content: a}}
 ";
 
+    /// A computer whose person has no settings.
+    fn on(home: &Path) -> Computer {
+        Computer {
+            places: Places::new(home, |_| None),
+            environment: Default::default(),
+        }
+    }
+
     fn words(needed: &Needed) -> Vec<(String, Vec<String>)> {
         let needs = needed.needs().into_iter();
         needs.map(|need| (need.word, need.by)).collect()
@@ -292,7 +427,7 @@ effects:
         let path = folder.path().join("a.yml");
         std::fs::write(&path, DOCUMENT).unwrap();
         std::fs::write(folder.path().join("child.yml"), CHILD).unwrap();
-        let needed = Needed::of(&path, folder.path()).unwrap();
+        let needed = Needed::of(&path, folder.path(), &on(folder.path())).unwrap();
         let is = |word: &str, by: &str| (word.to_string(), vec![by.to_string()]);
         let all = words(&needed);
         assert!(all.contains(&is("shell", "tests · shell")), "{all:?}");
@@ -301,7 +436,7 @@ effects:
         assert!(all.contains(&child), "{all:?}");
         assert_eq!(all[0].0, "shell");
         std::fs::write(&path, "effects: [{type: prompt, name: a, template: b}]").unwrap();
-        let needed = Needed::of(&path, folder.path()).unwrap();
+        let needed = Needed::of(&path, folder.path(), &on(folder.path())).unwrap();
         assert_eq!(needed.needs(), []);
         assert!(needed.keys.is_empty());
     }
@@ -316,7 +451,9 @@ effects:
         std::fs::write(at("flows/a.yml"), uses).unwrap();
         let shell = "effects: [{type: tool, name: ls, provider: shell, params: {command: ls}}]";
         std::fs::write(at("lib/child.yml"), shell).unwrap();
-        let of = |started_in: &Path| Needed::of(&at("flows/a.yml"), started_in).unwrap();
+        let of = |started_in: &Path| {
+            Needed::of(&at("flows/a.yml"), started_in, &on(folder.path())).unwrap()
+        };
         let shell = [("shell".to_string(), vec!["ls · shell in child.yml".into()])];
         assert_eq!(words(&of(folder.path())), shell);
         // The one beside the document is another one, and only the second choice.
@@ -335,14 +472,14 @@ effects:
   - {type: use, name: two, path: '{{input.which}}'}
 ";
         std::fs::write(&path, uses).unwrap();
-        let needed = Needed::of(&path, home.path()).unwrap();
+        let needed = Needed::of(&path, home.path(), &on(home.path())).unwrap();
         assert_eq!(needed.not_found(), ["gone.yml", "{{input.which}}"]);
         assert_eq!(needed.asks(&places, &path).len(), 2);
         needed.allow(&places, &path).unwrap();
         assert!(needed.asks(&places, &path).is_empty());
         // Once it is there, what it needs is known, and nobody has said yes to that.
         std::fs::write(home.path().join("gone.yml"), CHILD).unwrap();
-        let needed = Needed::of(&path, home.path()).unwrap();
+        let needed = Needed::of(&path, home.path(), &on(home.path())).unwrap();
         assert_eq!(needed.asks(&places, &path), ["fs-write:fs"]);
     }
 
@@ -355,7 +492,7 @@ effects:
             let write = |tools: &str| {
                 let step = format!("{{type: {kind}, name: next, allow_tools: [{tools}]}}");
                 std::fs::write(&path, format!("effects:\n  - {step}\n")).unwrap();
-                Needed::of(&path, home.path()).unwrap()
+                Needed::of(&path, home.path(), &on(home.path())).unwrap()
             };
             let one = write("ripgrep");
             let by = |tool: &str| format!("next · {kind} · {tool}");
@@ -375,7 +512,7 @@ effects:
         let path = folder.path().join("a.yml");
         let write = |step: &str| {
             std::fs::write(&path, format!("effects:\n  - {step}\n")).unwrap();
-            Needed::of(&path, folder.path()).unwrap()
+            Needed::of(&path, folder.path(), &on(folder.path())).unwrap()
         };
         let tool = write("{type: tool, name: tests, provider: shell, allow_tools: [ripgrep]}");
         let by = |by: &str| [("shell".to_string(), vec![by.to_string()])];
@@ -394,7 +531,7 @@ effects:
         let write = |provider: &str, name: &str| {
             let step = format!("{{type: tool, name: {name}, provider: {provider}, params: {{}}}}");
             std::fs::write(&path, format!("effects:\n  - {step}\n")).unwrap();
-            Needed::of(&path, home.path()).unwrap()
+            Needed::of(&path, home.path(), &on(home.path())).unwrap()
         };
         let shell = write("shell", "one");
         assert!(!shell.asks(&places, &path).is_empty());

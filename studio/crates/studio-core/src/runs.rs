@@ -258,13 +258,17 @@ impl Runs {
     /// somewhere else. Nothing of it is run.
     pub fn before_run(&self, document: &Path, folder: Option<&Path>) -> Result<BeforeRun, String> {
         let (document, text) = read_whole(document)?;
-        let needed = Needed::of(&document, &starts_in(&document, folder))?;
+        let started_in = starts_in(&document, folder);
+        let needed = Needed::of(&document, &started_in, &self.computer)?;
         let places = &self.computer.places;
         let (folder, name) = folder_and_name(&document);
         Ok(BeforeRun {
             asks: needed.asks(places, &document),
             needs: needed.needs(),
+            library: needed.library(),
             not_found: needed.not_found(),
+            not_fetched: needed.not_fetched(),
+            must_fetch: needed.must_fetch(),
             unsupported: unsupported(&text, &document),
             inputs: document::inspect(folder, &name, &text, None).inputs,
             last: before_run::last_inputs(places, &document),
@@ -289,7 +293,10 @@ impl Runs {
             }
         }
         let started_in = starts_in(&document, folder);
-        let needed = Needed::of(&document, &started_in)?;
+        let needed = Needed::of(&document, &started_in, &self.computer)?;
+        if needed.must_fetch() {
+            return Err(needed.not_fetched().join("\n"));
+        }
         let places = &self.computer.places;
         let asks = needed.asks(places, &document);
         // It can have changed since the person was told.

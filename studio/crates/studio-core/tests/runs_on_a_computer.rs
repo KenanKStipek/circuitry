@@ -371,6 +371,282 @@ fn what_a_used_document_needs_is_read_where_the_run_starts() {
     assert_eq!(before.asks, ["use:lib/child.yml"]);
 }
 
+/// A document that uses these, one after the other. What one of them does then doesn't matter.
+fn uses(names: &[&str]) -> String {
+    let step = |name: &&str| {
+        let inputs = "{url: 'http://127.0.0.1:9/'}";
+        let inputs = if name.ends_with("http") { inputs } else { "{}" };
+        format!("  - {{type: use, name: a, ref: '{name}', inputs: {inputs}, on_error: skip}}\n")
+    };
+    format!("effects:\n{}", names.iter().map(step).collect::<String>())
+}
+
+const LIST: &str = "effects: [{type: tool, name: ls, provider: shell, params: {command: ls}}]\n";
+const PLAIN: &str = "effects: [{type: yield, name: said, template: hello}]\n";
+
+impl Desk {
+    /// The person's settings name these libraries, one of them from where a run starts. Answers with
+    /// that folder.
+    fn has_libraries(&self) -> PathBuf {
+        let project = self
+            .document("quick.yml", QUICK)
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let config = self.places.home.join(".config/circuitry/config.json");
+        let mut all: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        all["runtime"]["library"] = json!({"sources": [
+            {"type": "curation"},
+            {"type": "folder", "path": "shelf"},
+            {"type": "github", "repo": "somebody/hub"},
+        ]});
+        std::fs::write(&config, all.to_string()).unwrap();
+        let hub = self.places.home.join(".cache/circuitry/library/hub");
+        for (file, text) in [
+            (project.join("shelf/list.yml"), LIST),
+            (project.join("shelf/plain.yml"), PLAIN),
+            (
+                project.join("shelf/both.yml"),
+                &uses(&["shelf:list", "learn/http"]),
+            ),
+            (
+                project.join("shelf/reads.yml"),
+                "effects: [{type: use, name: a, path: gone.yml}]\n",
+            ),
+            (hub.join("abc/fetched.yml"), &format!("{LIST}# fetched\n")),
+            // It can apply only where the document beside it is the one that is run.
+            (hub.join("abc/profiles/fast.yml"), "description: fast\n"),
+            (hub.join("index.json"), r#"{"sha": "abc"}"#),
+        ] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        project
+    }
+
+    fn trusted(&self) -> Value {
+        let store = self.places.home.join(".config/circuitry/trusted.json");
+        let text = std::fs::read(store).unwrap_or_else(|_| b"{}".to_vec());
+        serde_json::from_slice(&text).unwrap()
+    }
+
+    /// What `electricity run` says of the document in a terminal.
+    fn error_of(&self, document: &Path) -> String {
+        let mut command = std::process::Command::new(electricity().unwrap());
+        command.arg("run").arg(document).arg("--quiet").env_clear();
+        command.env("HOME", &self.places.home);
+        command.env("PATH", std::env::var_os("PATH").unwrap());
+        command.current_dir(document.parent().unwrap());
+        let output = command.output().unwrap();
+        let said: Value = serde_json::from_slice(&output.stdout).unwrap();
+        said["error"].as_str().unwrap_or_default().to_string()
+    }
+
+    /// Which library document it is refused for, for want of a yes: `<file> · network, shell`.
+    fn refused(&self, document: &Path) -> Option<String> {
+        let error = self.error_of(document);
+        let (name, rest) = error.split_once("' needs capabilities nobody has consented to: ")?;
+        let (needs, _) = rest.split_once(". ").unwrap();
+        let file = name.trim_start_matches('\'').rsplit(['/', '\\']).next();
+        Some(format!("{} · {needs}", file.unwrap()))
+    }
+}
+
+/// What a question about a library document says, without its digest.
+fn library_words(asks: &[String]) -> Vec<&str> {
+    let words = asks.iter().filter_map(|key| key.strip_prefix("library:"));
+    words.map(|key| key.split_once(':').unwrap().1).collect()
+}
+
+#[test]
+fn a_library_document_is_asked_about_once_until_it_changes() {
+    let desk = Desk::new();
+    let project = desk.has_libraries();
+    let document = project.join("a.yml");
+    std::fs::write(&document, uses(&["shelf:list", "shelf:plain"])).unwrap();
+    let page = desk.open();
+    let before = page.runs.before_run(&document, None).unwrap();
+    assert_eq!(before.library, ["shelf:list"]);
+    assert_eq!(library_words(&before.asks), ["shelf:list · shell"]);
+    assert_eq!(before.needs[0].by, ["shelf:list · ls · shell"]);
+    assert!(before.not_found.is_empty() && before.asks.len() == 1);
+    let start = |allow: &[String]| {
+        let options = RunOptions {
+            allow: allow.to_vec(),
+            ..RunOptions::default()
+        };
+        page.runs.start(&document, None, &[], &options)
+    };
+    let refused = Err("Nobody has allowed it yet to use shelf:list · shell".to_string());
+    assert_eq!(start(&[]), refused);
+    // It changes while somebody reads the question.
+    let entry = project.join("shelf/list.yml");
+    std::fs::write(&entry, format!("{LIST}# another\n")).unwrap();
+    assert_eq!(start(&before.asks), refused);
+    assert_eq!(desk.trusted(), json!({}));
+    let asks = page.runs.before_run(&document, None).unwrap().asks;
+    assert_ne!(asks, before.asks);
+    if electricity().is_none() {
+        return;
+    }
+    start(&asks).unwrap();
+    let asks = || page.runs.before_run(&document, None).unwrap().asks;
+    assert_eq!(asks(), [""; 0]);
+    // Another document that uses it has the same yes.
+    let other = project.join("other.yml");
+    std::fs::write(&other, uses(&["list"])).unwrap();
+    assert_eq!(page.runs.before_run(&other, None).unwrap().asks, [""; 0]);
+    std::fs::write(&entry, LIST).unwrap();
+    assert_eq!(asks(), before.asks);
+}
+
+#[test]
+fn a_yes_that_cof_has_recorded_is_not_asked_for_again() {
+    let desk = Desk::new();
+    let project = desk.has_libraries();
+    let document = project.join("a.yml");
+    std::fs::write(&document, uses(&["shelf:list"])).unwrap();
+    // One file that uses nothing has the digest of its bytes.
+    let digest = "a9ba161e4cafd421707c6895f3f385b698207d520c29138e1802a7127dcd9c6f";
+    let trusted = json!({
+        "document_capabilities": {digest: {"capabilities": ["shell"], "consented_at": ""}},
+        "version": 1,
+    });
+    let store = desk.places.home.join(".config/circuitry/trusted.json");
+    std::fs::write(store, trusted.to_string()).unwrap();
+    let page = desk.open();
+    let before = page.runs.before_run(&document, None).unwrap();
+    assert!(before.asks.is_empty() && before.library.is_empty());
+    assert!(before.needs.is_empty());
+}
+
+#[test]
+fn a_library_document_that_is_not_there_is_named() {
+    let desk = Desk::new();
+    let project = desk.has_libraries();
+    let page = desk.open();
+    let before = |name: &str, text: &str| {
+        let document = project.join(name);
+        std::fs::write(&document, text).unwrap();
+        let before = page.runs.before_run(&document, None).unwrap();
+        (document, before)
+    };
+    let (_, gone) = before("a.yml", &uses(&["shelf:nothing", "{{input.which}}"]));
+    assert_eq!(gone.not_found, ["shelf:nothing", "{{input.which}}"]);
+    assert_eq!(gone.asks, ["use:shelf:nothing", "use:{{input.which}}"]);
+    assert!(!gone.must_fetch);
+
+    // One that only the document's own settings name is looked for when its step runs.
+    let sources = "runtime: {library: {sources: [{type: github, repo: somebody/own}]}}\n";
+    let (_, own) = before("c.yml", &(sources.to_string() + &uses(&["own:part"])));
+    assert!(own.not_fetched[0].contains("`cof library refresh own`"));
+    assert_eq!(own.asks, ["use:own:part"]);
+    assert!(!own.must_fetch);
+
+    let config = desk.places.home.join(".config/circuitry/config.json");
+    let mut all: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    let sources = all["runtime"]["library"]["sources"].as_array_mut();
+    let never = json!({"type": "github", "repo": "somebody/never"});
+    sources.unwrap().push(never);
+    std::fs::write(&config, all.to_string()).unwrap();
+    let (document, never) = before("b.yml", &uses(&["never:part"]));
+    let why = "use ref 'never:part' cannot be resolved: Library source 'never' \
+               (somebody/never@main) has not been fetched yet — run `cof library refresh never`. \
+               Run `cof library refresh never` before this orchestration runs.";
+    assert_eq!(never.not_fetched, [why]);
+    assert!(never.must_fetch && never.not_found.is_empty());
+    let options = RunOptions {
+        allow: never.asks,
+        ..RunOptions::default()
+    };
+    let error = page.runs.start(&document, None, &[], &options);
+    assert_eq!(error.unwrap_err(), why);
+    if electricity().is_some() {
+        let error = desk.error_of(&document);
+        assert!(error.contains(why), "{error}");
+    }
+}
+
+#[test]
+fn what_electricity_refuses_is_what_is_asked_and_after_the_yes_it_starts() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let project = desk.has_libraries();
+    let page = desk.open();
+    let is_asked = |document: &Path, expected: Option<&str>| {
+        let before = page.runs.before_run(document, None).unwrap();
+        let words = library_words(&before.asks).into_iter();
+        // electricity names the file, and the Studio what the document calls it.
+        let words = words.map(|words| {
+            let (name, needs) = words.split_once(" · ").unwrap();
+            let file = name.rsplit(['/', ':']).next().unwrap();
+            format!(
+                "{} · {needs}",
+                file.trim_end_matches(".yml").to_string() + ".yml"
+            )
+        });
+        let asked: Vec<String> = words.collect();
+        let refused: Vec<String> = desk.refused(document).into_iter().collect();
+        assert_eq!(asked, refused, "{document:?}");
+        assert_eq!(asked.first().map(String::as_str), expected, "{document:?}");
+        assert_eq!(before.asks.len(), asked.len(), "{:?}", before.asks);
+    };
+    let cached = desk
+        .places
+        .home
+        .join(".cache/circuitry/library/hub/abc/fetched.yml");
+    let by_path = project.join("by_path.yml");
+    let path = json!({"effects": [{"type": "use", "name": "a", "path": cached}]});
+    std::fs::write(&by_path, path.to_string()).unwrap();
+    let mut documents = vec![
+        (by_path, Some("fetched.yml · shell")),
+        // The profile that came with it is a part of this yes.
+        (cached, Some("fetched.yml · shell")),
+    ];
+    for (name, expected) in [
+        ("learn/cel_showcase", None),
+        ("learn/http", Some("http.yml · network")),
+        ("shelf:plain", None),
+        ("shelf:list", Some("list.yml · shell")),
+        ("shelf:reads", Some("reads.yml · fs-read")),
+        ("shelf:both", Some("both.yml · network, shell")),
+        ("hub:fetched", None),
+    ] {
+        let document = project.join(format!("{}.yml", documents.len()));
+        std::fs::write(&document, uses(&[name])).unwrap();
+        documents.push((document, expected));
+    }
+    let run = |document: &Path| {
+        let mut page = desk.open();
+        let id = page.start(document);
+        page.runs.open(&id).unwrap();
+        page.wait("end", |page| {
+            matches!(page.status(), Some(RunStatus::Ended | RunStatus::Failed))
+        });
+        let run = page.view.unwrap().run;
+        assert_eq!(
+            (run.status, run.error),
+            (RunStatus::Ended, None),
+            "{document:?}"
+        );
+    };
+    for (document, expected) in &documents {
+        is_asked(document, *expected);
+        run(document);
+        is_asked(document, None);
+    }
+    // A part of an entry changes, and so does the entry.
+    let plain = project.join("shelf/list.yml");
+    std::fs::write(plain, format!("{LIST}# another\n")).unwrap();
+    let both = &documents[7].0;
+    is_asked(both, Some("both.yml · network, shell"));
+    run(both);
+    is_asked(both, None);
+    is_asked(&documents[5].0, Some("list.yml · shell"));
+}
+
 #[test]
 fn the_latest_run_of_a_document_tells_what_each_step_did() {
     let desk = Desk::new();
