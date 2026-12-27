@@ -2,7 +2,7 @@
 #
 #   irm https://raw.githubusercontent.com/kenankstipek/circuitry/main/scripts/install.ps1 | iex
 #
-# -Version  a release other than the newest, like 0.2.2
+# -Version  a release other than the newest, by its number
 # -From     a folder that has the release's .zip and .zip.sha256, instead of GitHub
 param(
     [string]$Version = $env:CIRCUITRY_VERSION,

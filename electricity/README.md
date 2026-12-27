@@ -149,7 +149,7 @@ terminal, or prints its roff when piped or given `--roff` -- it works even where
 
 ## On Windows
 
-electricity runs on Windows 10 and later. Releases after 0.2.2 have an archive
+electricity runs on Windows 10 and later. Releases after 0.3.0 have an archive
 for it. In PowerShell, this installs the newest release for the machine's
 processor into
 `%LOCALAPPDATA%\Programs\Circuitry\bin`, after a look at its checksum, and puts

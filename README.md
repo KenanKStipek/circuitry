@@ -33,7 +33,7 @@ Hello, World. I've been told I have a personality. …
 Totals: 2.6s  ·  2 effects  ·  ↑17 ↓79 tok
 ```
 
-The script installs the newest `main`. [Releases](https://github.com/KenanKStipek/circuitry/releases) have a wheel of each version, and two previews as single binaries: `osi`, which shows a run in the terminal, for macOS and Linux, and `electricity`, which runs many orchestrations without Python, for macOS, Linux and, after 0.2.2, Windows. On Windows, this installs the newest `electricity` in PowerShell:
+The script installs the newest `main`. [Releases](https://github.com/KenanKStipek/circuitry/releases) have a wheel of each version, and two previews as single binaries: `osi`, which shows a run in the terminal, for macOS and Linux, and `electricity`, which runs many orchestrations without Python, for macOS, Linux and, after 0.3.0, Windows. On Windows, this installs the newest `electricity` in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/kenankstipek/circuitry/main/scripts/install.ps1 | iex
