@@ -110,7 +110,7 @@ The condition is evaluated *before* each pass, once the loop has run at least `m
 
 Model mode wraps the template the way `if` does, and ends by saying what each answer does — *"… If the condition is true, answer yes: the loop runs again. If it is not true, answer no: the loop ends. Answer (yes/no):"* — and parses the reply just as leniently (see [If](07-if.md)): `Yes.`/`yes, because …`/`**TRUE**` continue, `No.`/`false!` stop, and an answer that doesn't parse as either raises instead of silently stopping the loop. Each check's raw reply, adapter and model land on `meta.answer`/`meta.adapter`/`meta.model`. So phrase it as a question whose *yes* means "go around again".
 
-A [decision model](07-if.md#calibrated-mode-decision) can judge the pass instead, with `mode: decision`. It answers with a probability, and `threshold` sets how sure it has to be to go around again:
+A [decision model](07-if.md#how-sure) can judge the pass instead, with `mode: decision`. It answers with a probability, and `threshold` sets how sure it has to be to go around again:
 
 ```yaml
 - type: loop

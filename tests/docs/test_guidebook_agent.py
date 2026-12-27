@@ -39,6 +39,7 @@ SHOWN = {
     "03-dynamic": ["summary"],
     "05-tools": ["plan"],
     "06-errors": ["bench"],
+    "07-if": ["check"],
 }
 REPLIES = {
     "prime.kind": "Bug",
@@ -47,6 +48,7 @@ REPLIES = {
     "prime.drafts.title": "1h30m is refused",
     "prime.drafts.reply": "Thank you.",
     "prime.plan": "1. Allow more than one unit.",
+    "prime.check": "yes",
 }
 
 
@@ -56,11 +58,13 @@ def _blocks(chapter: str, language: str) -> list[str]:
 
 
 def _steps(node: Any) -> dict[str, Any]:
-    """Every step in *node*, by its name."""
+    """Every named step in *node*, by its name; of two with one name, the first."""
     found: dict[str, Any] = {}
     for step in node:
-        found[step["name"]] = step
-        found |= _steps(step.get("effects", []))
+        inside: dict[str, Any] = {step["name"]: step} if "name" in step else {}
+        for key in ("effects", "then", "else", "body"):
+            inside = _steps(step.get(key, [])) | inside
+        found = inside | found
     return found
 
 
@@ -125,17 +129,21 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return repo
 
 
-def _run(agent: Path, repo: Path) -> dict[str, Any]:
-    replies = repo.parent / "replies.yml"
-    replies.write_text(
-        yaml.safe_dump({path: [{"text": text}] for path, text in REPLIES.items()}),
+def _run(
+    agent: Path, repo: Path, issue: str = ISSUE, **replies: str
+) -> dict[str, Any]:
+    """The state after *agent* ran; *replies* are by step name, over `REPLIES`."""
+    texts = REPLIES | {f"prime.{name}": text for name, text in replies.items()}
+    replies_file = repo.parent / "replies.yml"
+    replies_file.write_text(
+        yaml.safe_dump({path: [{"text": text}] for path, text in texts.items()}),
         encoding="utf-8",
     )
     result = run_orchestration(
         orchestration_path=agent.resolve(),
-        state={"issue": ISSUE, "labels": ["parser"], "repo": str(repo)},
+        state={"issue": issue, "labels": ["parser"], "repo": str(repo)},
         config=CircuitryConfig(),
-        adapter=ScriptedAdapter(replies_file=str(replies)),
+        adapter=ScriptedAdapter(replies_file=str(replies_file)),
     )
     assert result.ok, result.error
     return result.state
@@ -169,3 +177,16 @@ def test_the_agent_leaves_no_copy_behind(repo: Path) -> None:
         ["git", "worktree", "list"], cwd=repo, check=True, capture_output=True, text=True
     )
     assert len(listed.stdout.splitlines()) == 1
+
+
+def test_the_agent_looks_at_the_code_only_for_a_bug_with_an_error(repo: Path) -> None:
+    agent = EXAMPLES / "07-if.yml"
+    bug = _run(agent, repo)["prime"]
+    assert bug["check"]["value"]["branch"] == "then"
+    assert "Second look: this plan can work." in bug["summary"]["value"]
+
+    for facts in ('{"kind": "question", "error": ""}', '{"kind": "bug", "error": ""}'):
+        other = _run(agent, repo, facts=facts)["prime"]
+        assert "context" not in other and "bench" not in other
+        assert "Nobody has" in other["plan"]["meta"]["prompt_sent"]
+        assert "Second look" not in other["summary"]["value"]

@@ -8,6 +8,10 @@
 
 **Chain.** A group whose steps run one after the other. Each can read what the ones before it left.
 
+**Condition.** The question that an `if` or a `while` asks: a rule in CEL, a question to a model, or one to a decision model.
+
+**Decision model.** A model that answers a question with a number: how likely it is that the answer is yes.
+
 **Document.** A YAML file that says what a run does: a list of steps, and the limits they work in. The reference also calls it an *orchestration*.
 
 **Effect.** What the reference and the program's messages call a step.
