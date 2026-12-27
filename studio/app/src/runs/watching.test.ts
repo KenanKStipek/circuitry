@@ -17,6 +17,8 @@ async function watch(address = "", core: Partial<Core> = {}) {
   await watching.begin();
   const pass = async (milliseconds: number) => {
     await vi.advanceTimersByTimeAsync(milliseconds);
+    // The recording is read as a module, which takes a few turns.
+    for (let turn = 0; turn < 5; turn++) await vi.advanceTimersByTimeAsync(0);
     flush();
   };
   const start = async () => {
@@ -105,7 +107,7 @@ it("can only stop a run that the Studio started", async () => {
 });
 
 it("drops the answer about a step that isn't selected any more", async () => {
-  let answer = (_: null) => {};
+  let answer: (nothing: null) => void = () => {};
   const runStep = vi.fn<Core["runStep"]>(async () => null).mockImplementationOnce(() => new Promise((done) => (answer = done)));
   const { watching, pass } = await watch("", { runStep });
   await watching.open("issue");

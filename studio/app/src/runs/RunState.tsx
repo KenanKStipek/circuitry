@@ -1,0 +1,53 @@
+import { For } from "solid-js";
+import type { RunStatus, RunView } from "../core/core";
+import { useStudio } from "../studio";
+import { timeText } from "./clock";
+import { RUN_STATUS } from "./status";
+
+/** `● Running 37.5s`, after the run's name in the window's first line. */
+export function RunState(props: { run: RunView["run"] }) {
+  const { watching } = useStudio();
+  const status = () => RUN_STATUS[props.run.status];
+  return (
+    <>
+      <span class="faint">·</span>
+      <span class={["run-state", status().look]} title={props.run.error ?? props.run.engine}>
+        <b>
+          {status().sign} {status().word}
+        </b>{" "}
+        <span>{props.run.time ?? timeText(watching.since(props.run.started))}</span>
+      </span>
+    </>
+  );
+}
+
+/** `● 2 Running · ✓ 1 Ended`: how many of the runs that go, and of those that ended lately. */
+export function RunCounts() {
+  const { watching } = useStudio();
+  const counts = () => {
+    const lines = (watching.list()?.lines ?? []).filter(({ group }) => group !== "earlier");
+    const of = (status: RunStatus, ...all: RunStatus[]) => ({
+      ...RUN_STATUS[status],
+      count: lines.filter((line) => all.includes(line.status)).length,
+    });
+    const all = [
+      of("running", "starting", "running", "stopping"),
+      of("ended", "ended"),
+      of("failed", "failed", "lost"),
+      of("stopped", "stopped"),
+    ];
+    return all.filter(({ count }) => count > 0);
+  };
+  return (
+    <For each={counts()} keyed={({ word }) => word}>
+      {(status) => (
+        <>
+          <span class="faint">·</span>
+          <span class={["run-state", status().look]}>
+            {status().sign} {status().count} {status().word}
+          </span>
+        </>
+      )}
+    </For>
+  );
+}

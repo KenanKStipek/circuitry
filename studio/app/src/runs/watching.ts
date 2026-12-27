@@ -157,6 +157,8 @@ export function createWatching({ core, failed }: WatchingStart) {
   const open = async (id: string) => {
     try {
       await core.openRun(id);
+      // It is the selected one when one comes back to the list.
+      setLine(id);
       return true;
     } catch (error) {
       failed(error);

@@ -28,6 +28,8 @@ export type Command = {
   run?: (studio: Studio) => void;
 };
 
+const hasRuns = ({ watching }: Studio) => (watching.list()?.lines.length ?? 0) > 0;
+
 export const COMMANDS: Command[] = [
   { id: "themes.move", name: "Theme", keys: "arrows", screen: "settings", keyLine: "always" },
   { id: "themes.use", name: "Use", keys: "enter", screen: "settings", keyLine: "always" },
@@ -69,6 +71,37 @@ export const COMMANDS: Command[] = [
     when: (studio) => studio.writing.active() !== null,
     run: (studio) => studio.closeFile(studio.writing.active()!),
   },
+  {
+    id: "run.start",
+    name: "Run",
+    keys: "mod+enter",
+    menu: "file",
+    keyLine: "always",
+    waitsForRelease: true,
+    when: (studio) => studio.documentToRun() !== null,
+    run: (studio) => void studio.runDocument(),
+  },
+  {
+    id: "run.stop",
+    name: "Stop the Run",
+    menu: "file",
+    waitsForRelease: true,
+    when: (studio) => studio.watching.canStop(),
+    run: (studio) => void studio.watching.stop(),
+  },
+  { id: "runs.move", name: "Select", keys: "arrows", screen: "runs", keyLine: "always", when: hasRuns },
+  { id: "runs.open", name: "Open", keys: "enter", screen: "runs", keyLine: "always", when: hasRuns },
+  {
+    id: "runs.dismiss",
+    name: "Dismiss",
+    keys: "x",
+    screen: "runs",
+    keyLine: "always",
+    waitsForRelease: true,
+    when: ({ watching }) => watching.list()?.lines.find(({ id }) => id === watching.line())?.group === "finished",
+    run: ({ watching }) => void watching.dismiss(watching.line()!),
+  },
+  { id: "runs.files", name: "Open a Run’s Files…", menu: "file", run: (studio) => void studio.openRunFiles() },
   {
     id: "text.find",
     name: "Find and Replace",
@@ -187,7 +220,7 @@ export function canRun(command: Command, studio: Studio): boolean {
       ? "help.open"
       : studio.newDocumentOpen()
         ? "file.new"
-        : studio.leaving() || studio.differenceOpen()
+        : studio.leaving() || studio.differenceOpen() || studio.leavingRuns() || studio.watching.asked()
           ? "none"
           : null;
   return command.run !== undefined && isAvailable(command, studio) && (opener === null || command.id === opener);

@@ -1,7 +1,9 @@
 import { createContext, createSignal, useContext, type Accessor } from "solid-js";
-import type { AppInfo, Core, OpenedFolder, Settings, Theme } from "./core/core";
+import type { AppInfo, Core, OpenedFolder, RunInput, Settings, Theme } from "./core/core";
 import type { DrawingControls } from "./drawing/Drawing";
 import { toast } from "./kit/toast";
+import { isGoing } from "./runs/on-document";
+import { createWatching } from "./runs/watching";
 import { createWriting } from "./write/writing";
 import { nextTheme, themeInUse, themeNamed, withFollowSystem, withTheme } from "./themes/choose-theme";
 
@@ -49,6 +51,8 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   };
 
   const writing = createWriting({ core, failed });
+  const watching = createWatching({ core, failed });
+  const [leavingRuns, setLeavingRuns] = createSignal<string[] | null>(null);
   const [leaving, setLeaving] = createSignal<Leaving | null>(null);
   const [newDocumentOpen, setNewDocumentOpen] = createSignal(false);
   const [differenceOpen, setDifferenceOpen] = createSignal(false);
@@ -77,6 +81,17 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     } catch (error) {
       failed(error);
     }
+  };
+
+  const leaveApp = () => void core.leave().catch(failed);
+  /** The document that the button runs here: the one that is written, or that of the run that is open. */
+  const documentToRun = () => {
+    if (screen() === "write") return writing.documentPath();
+    const isRunShown = screen() === "flow" || screen() === "store";
+    return isRunShown && !isGoing(watching.run()?.run.status) ? (watching.document()?.file ?? null) : null;
+  };
+  const openRun = async (id: string) => {
+    if (await watching.open(id)) showTab("flow");
   };
 
   const used = () => themeInUse(settings(), systemDark());
@@ -113,6 +128,38 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     show: showTab,
     /** The files that are open for writing. */
     writing,
+    /** The runs, and the one that is open. */
+    watching,
+    engines: () => core.engines(),
+    documentToRun,
+    /** Saves it first, for what runs is the file. */
+    async runDocument() {
+      const path = documentToRun();
+      if (path === null) return;
+      // The question about a file that changed on the disk is in the text.
+      if (!(await writing.savePath(path))) return showTab("write");
+      if (await watching.beginRun(path)) showTab("flow");
+    },
+    /** Runs what was asked about. Fails with the core's words. */
+    async startAsked(inputs: RunInput[], engine: "cof" | null) {
+      const asked = watching.asked();
+      if (!asked) return;
+      if (await watching.start(asked.document, inputs, { label: null, engine, allow: true })) showTab("flow");
+    },
+    openRun,
+    async openRunFiles() {
+      const id = await core.chooseRun().catch(failed);
+      if (typeof id === "string") await openRun(id);
+    },
+    /** The runs that go while the app quits. */
+    leavingRuns,
+    stayWithRuns: () => setLeavingRuns(null),
+    async leaveRuns(how: "going" | "stop") {
+      const runs = leavingRuns() ?? [];
+      setLeavingRuns(null);
+      if (how === "stop") await Promise.all(runs.map((id) => core.stopRun(id).catch(failed)));
+      leaveApp();
+    },
     /** What is asked before unsaved changes are left. */
     leaving,
     leave,
@@ -131,7 +178,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       }
       asked?.go();
     },
-    leaveWindow: () => leave(allFiles(), () => void core.leave().catch(failed)),
+    leaveWindow: (runs: string[]) => leave(allFiles(), () => (runs.length > 0 ? setLeavingRuns(runs) : leaveApp())),
     closeFile: (path: string) => leave([path], () => writing.close(path)),
     newDocumentOpen,
     setNewDocumentOpen,

@@ -21,6 +21,8 @@ async function open({ settings = firstSettings, core = {} }: { settings?: Settin
   const all: Core = {
     ...standInCore(new URLSearchParams("platform=linux")),
     saveSettings: saved,
+    // Without runs, as at a first start.
+    showRuns: async () => {},
     setMenu: async (_commands, onChosen) => void (menu = onChosen),
     ...core,
   };
@@ -324,7 +326,8 @@ describe("the commands", () => {
       for (const [index, word] of name.split(" ").entries())
         expect(/^[A-Z]/.test(word) || (index > 0 && small.test(word)), name).toBe(true);
     expect(new Set(COMMANDS.map(({ id }) => id)).size).toBe(COMMANDS.length);
-    const keys = COMMANDS.flatMap(({ keys }) => keys ?? []);
+    // The part of a screen that has the focus takes the plain keys without a `run`, each screen for its own.
+    const keys = COMMANDS.flatMap(({ keys, run, screen }) => (keys ? [run ? keys : `${screen} ${keys}`] : []));
     expect(new Set(keys).size).toBe(keys.length);
   });
 

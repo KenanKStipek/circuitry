@@ -1,6 +1,10 @@
 import { For, Show } from "solid-js";
 import { Button } from "../kit/button";
+import { clockText } from "../runs/clock";
+import { isGoing } from "../runs/on-document";
 import { TabsList, TabsTab } from "../kit/tabs";
+import { MainButton } from "../runs/MainButton";
+import { RunCounts, RunState } from "../runs/RunState";
 import { SCREEN_NAMES, TABS, useStudio } from "../studio";
 
 /**
@@ -9,14 +13,24 @@ import { SCREEN_NAMES, TABS, useStudio } from "../studio";
  */
 export function TopBar() {
   const studio = useStudio();
-  const { writing } = studio;
+  const { watching, writing } = studio;
   /** The file that is open, on the screen where it is. */
   const document = () => (studio.screen() === "write" ? writing.active() : null);
+  const run = () => (studio.screen() === "flow" || studio.screen() === "store" ? watching.run()?.run : undefined);
   const about = () => {
+    if (run()) return run()!.name;
+    if (studio.screen() === "runs" && watching.list()?.lines.length) return null;
     if (studio.screen() === "settings") return "Theme";
     if (!document()) return studio.folder()?.path;
     const edited = writing.open().some(({ path, edited }) => edited && path === document());
     return [writing.folder()?.branch, edited ? "edited" : null].filter(Boolean).join(", ");
+  };
+  /** The time now while something runs, and else when the run ended. */
+  const clock = () => {
+    const head = run();
+    const goes = head ? isGoing(head.status) : watching.list()?.lines.some(({ group }) => group === "running");
+    if (goes && (head || studio.screen() === "runs")) return clockText(watching.clock());
+    return head?.ended ? clockText(Date.parse(head.ended)) : null;
   };
   const problems = () => {
     const { errors, warnings } = writing.counts();
@@ -27,7 +41,7 @@ export function TopBar() {
   return (
     <header class={["top", { "with-window-buttons": studio.info.platform === "macos" }]} data-tauri-drag-region="deep">
       <span class="name">studio</span>
-      <h1>{document() ?? SCREEN_NAMES[studio.screen()]}</h1>
+      <h1>{document() ?? run()?.document ?? SCREEN_NAMES[studio.screen()]}</h1>
       <Show when={about()}>
         {(about) => (
           <>
@@ -50,6 +64,10 @@ export function TopBar() {
           </>
         )}
       </Show>
+      <Show when={run()}>{(run) => <RunState run={run()} />}</Show>
+      <Show when={studio.screen() === "runs"}>
+        <RunCounts />
+      </Show>
       <Show when={studio.drawerTitle()}>
         {(title) => (
           <Button class="btn btn-outline btn-sm" onClick={() => studio.setDrawerOpen(true)}>
@@ -68,6 +86,8 @@ export function TopBar() {
           )}
         </For>
       </TabsList>
+      <MainButton />
+      <Show when={clock()}>{(clock) => <span class="clock">{clock()}</span>}</Show>
     </header>
   );
 }

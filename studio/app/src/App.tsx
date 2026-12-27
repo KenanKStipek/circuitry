@@ -10,6 +10,10 @@ import { TopBar } from "./frame/TopBar";
 import { createPressSwitch } from "./kit/press";
 import { Tabs, TabsPanel } from "./kit/tabs";
 import { toast, Toasts } from "./kit/toast";
+import { LeaveRunsDialog } from "./runs/LeaveRunsDialog";
+import { RunDialog } from "./runs/RunDialog";
+import { RunsScreen } from "./runs/RunsScreen";
+import { RunTotals } from "./runs/RunTotals";
 import { EmptyScreen } from "./screens/EmptyScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { TABS, useStudio, type Tab } from "./studio";
@@ -60,6 +64,8 @@ export function App(props: AppProps) {
   };
 
   const press = createPressSwitch();
+  /** The news of the runs are heard, so they can be asked for. */
+  let isReady = false;
   onSettled(() => {
     document.addEventListener("keydown", onKeyDown);
     const width = matchMedia(NARROW);
@@ -71,7 +77,12 @@ export function App(props: AppProps) {
     width.addEventListener("change", onWidth);
     props.core
       .setMenu(menuCommands(), (id) => run(id, "menu"))
-      .then(() => props.core.onLeave(() => studio.leaveWindow()))
+      .then(() => props.core.onLeave((runs) => studio.leaveWindow(runs)))
+      .then(() => studio.watching.begin())
+      .then(() => {
+        isReady = true;
+        studio.watching.showList(studio.screen() === "runs");
+      })
       .then(() => studio.openLastFolder())
       .then(() => props.core.pageReady())
       .catch((error: unknown) => toast.error(String(error)));
@@ -99,9 +110,22 @@ export function App(props: AppProps) {
   );
 
   createEffect(
+    () => studio.screen(),
+    (screen) => {
+      if (isReady) studio.watching.showList(screen === "runs");
+      studio.watching.showStore(screen === "store");
+    },
+  );
+
+  createEffect(
     () => studio.settings().press_on_mouse_down,
     (on) => press.set(on),
   );
+
+  const screenOf = (tab: Tab): (() => JSX.Element) | null | undefined => {
+    if (tab === "runs") return RunsScreen;
+    return tab === "write" ? (props.write ?? (studio.folder() && WriteScreen)) : null;
+  };
 
   return (
     <Tabs
@@ -114,11 +138,8 @@ export function App(props: AppProps) {
         <For each={TABS}>
           {(tab) => (
             <TabsPanel class="tab-panel" value={tab}>
-              <Show
-                when={tab === "write" && (props.write ?? (studio.folder() && WriteScreen))}
-                fallback={<EmptyScreen tab={tab} />}
-              >
-                {(write) => write()()}
+              <Show when={screenOf(tab)} fallback={<EmptyScreen tab={tab} />}>
+                {(content) => content()()}
               </Show>
             </TabsPanel>
           )}
@@ -131,14 +152,7 @@ export function App(props: AppProps) {
         <Show
           when={studio.screen() === "settings"}
           fallback={
-            <Show
-              when={studio.screen() === "write" && studio.writing.active()}
-              fallback={
-                <>
-                  <b>Totals</b> <span class="muted">no run yet</span>
-                </>
-              }
-            >
+            <Show when={studio.screen() === "write" && studio.writing.active()} fallback={<RunTotals />}>
               {(path) => (
                 <span class="muted">
                   {studio.folder()?.path}/{path()}
@@ -159,6 +173,11 @@ export function App(props: AppProps) {
       <NewDocument />
       <Difference />
       <LeaveDialog />
+      <LeaveRunsDialog />
+      <RunDialog />
+      <p class="sr-only" role="status" aria-label="What the Run Does">
+        {studio.watching.told()}
+      </p>
       <Toasts />
     </Tabs>
   );
