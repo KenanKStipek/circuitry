@@ -9,7 +9,7 @@
 //! (`iter_2.0`), and under the outer one's own key in an unnamed one
 //! (`1.then.0`, `1.body.2`).
 
-use super::dynamic::op_effect_names;
+use super::dynamic::{names_of_ops, op_effect_names};
 use super::{is_truthy, key, store_err};
 use crate::{NodeRef, Slot, Store, VmError};
 use electricity_bytecode::{NodeKind, Op, Region};
@@ -50,6 +50,13 @@ impl RecordRegion {
         forget_records(store, &self.node, self.prefix.as_deref());
     }
 
+    fn key_of(&self, index: usize) -> String {
+        match &self.prefix {
+            Some(prefix) => format!("{prefix}.{index}"),
+            None => index.to_string(),
+        }
+    }
+
     /// Where *op*, the effect at *index* of this region, keeps its record;
     /// nothing for an effect that has a node, or never keeps anything.
     pub(crate) fn place(&self, op: &Op, index: usize) -> Option<RecordPlace> {
@@ -58,10 +65,7 @@ impl RecordRegion {
         }
         Some(RecordPlace {
             node: self.node.clone(),
-            key: match &self.prefix {
-                Some(prefix) => format!("{prefix}.{index}"),
-                None => index.to_string(),
-            },
+            key: self.key_of(index),
         })
     }
 }
@@ -144,6 +148,41 @@ pub(crate) fn forget_records(store: &Store, node: &NodeRef, under: Option<&str>)
     });
     if records.borrow().is_empty() {
         meta.borrow_mut().shift_remove(&key("unnamed"));
+    }
+}
+
+/// `core/resume.py::forget_unnamed_record`: drops the record at *record_key* in
+/// *node*, and those of what is in it.
+pub(crate) fn forget_record(store: &Store, node: &NodeRef, record_key: &str) {
+    forget_records(store, node, Some(record_key));
+    let Ok(Some(meta)) = store.child(node, &key("meta")) else {
+        return;
+    };
+    let Ok(Some(records)) = store.child(&meta, &key("unnamed")) else {
+        return;
+    };
+    records.borrow_mut().shift_remove(&key(record_key));
+    if records.borrow().is_empty() {
+        meta.borrow_mut().shift_remove(&key("unnamed"));
+    }
+}
+
+/// `core/resume.py::forget_effects`: drops what an earlier run saved of *ops*
+/// from the one at *first* on. *nodes* has their nodes, and is that of a group,
+/// a named `if` or a pass of a named loop.
+pub(crate) fn forget_effects(
+    store: &Store,
+    nodes: &NodeRef,
+    ops: &[Op],
+    first: usize,
+    records: &RecordRegion,
+) {
+    let kept = names_of_ops(&ops[..first]);
+    for stale in names_of_ops(&ops[first..]).difference(&kept) {
+        nodes.borrow_mut().shift_remove(&key(stale));
+    }
+    for index in first..ops.len() {
+        forget_record(store, &records.node, &records.key_of(index));
     }
 }
 

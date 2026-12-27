@@ -127,6 +127,11 @@ impl RegionResume {
         }
     }
 
+    /// Whether each node is still asked if it finished.
+    pub(crate) fn asks_nodes(&self) -> bool {
+        self.0.is_saved()
+    }
+
     /// An effect ran, so what is saved of the later ones is stale.
     pub(crate) fn ran(&mut self) {
         if self.0.is_saved() {

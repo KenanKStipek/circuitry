@@ -38,7 +38,10 @@ import hashlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from .store import Store
 
 __all__ = [
     "RESUME_MODES",
@@ -47,6 +50,8 @@ __all__ = [
     "Resume",
     "ResumeMode",
     "effect_completed_ok",
+    "forget_effects",
+    "forget_unnamed_record",
     "forget_unnamed_records",
     "nested_record_key",
     "saved_unnamed_record",
@@ -287,3 +292,36 @@ def forget_unnamed_records(node: Any, *, under: str | None = None) -> None:
         del records[key]
     if not records:
         del meta["unnamed"]
+
+
+def forget_unnamed_record(node: Any, key: str) -> None:
+    """Drop the record at *key* in *node*, and those of what is in it."""
+    meta = node.get("meta") if isinstance(node, dict) else None
+    records = meta.get("unnamed") if isinstance(meta, dict) else None
+    if not isinstance(meta, dict) or not isinstance(records, dict):
+        return
+    for k in [k for k in records if k == key or k.startswith(f"{key}.")]:
+        del records[k]
+    if not records:
+        del meta["unnamed"]
+
+
+def forget_effects(
+    effects: Sequence[Any], first: int, *, store: Store, prefix: str = ""
+) -> None:
+    """Drop what an earlier run saved of *effects* from the one at *first* on.
+
+    ``--until`` ended the run before it. The next ``--resume`` asks each node
+    whether it finished, and these came from steps that ran again since. A name
+    that an effect before *first* writes, too, stays. *store* is that of a group,
+    a named ``if`` or a pass of a named loop; its unnamed effects are recorded
+    under *prefix*.
+    """
+    from .dynamic import region_effect_names
+
+    stale = region_effect_names(effects[first:]) - region_effect_names(effects[:first])
+    with store._lock:
+        for name in stale:
+            store.state.pop(name, None)
+        for index in range(first, len(effects)):
+            forget_unnamed_record(store.record_node, f"{prefix}{index}")

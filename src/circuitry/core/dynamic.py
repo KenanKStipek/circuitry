@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Union
 
 from rich.markup import escape
@@ -40,6 +41,7 @@ from .resume import (
     Resume,
     ResumeMode,
     effect_completed_ok,
+    forget_effects,
     forget_unnamed_records,
     saved_unnamed_record,
 )
@@ -511,7 +513,11 @@ class DynamicRuntime:
                     # effect doesn't count: it's a deterministic no-op this run
                     # regardless of resume, not a sign the position is stale.
                     region = RegionResume(self.resume)
-                    stop = RegionStop(self.runtime_config)
+                    stop = RegionStop(
+                        self.runtime_config,
+                        region,
+                        partial(forget_effects, self.defn.effects, store=child_store),
+                    )
                     for idx, effect in enumerate(self.defn.effects):
                         # A cancelled run must not start the chain's next effect
                         # (#356) — the only way this chain itself ever notices,
@@ -519,6 +525,7 @@ class DynamicRuntime:
                         # than the main thread a real signal interrupts directly.
                         get_token().check()
                         effect_path = self._effect_path(effect=effect, index=idx)
+                        question_only = stop.only_asks(effect)
                         try:
                             outcome = self._execute_effect(
                                 effect,
@@ -527,8 +534,11 @@ class DynamicRuntime:
                                 region=region,
                                 index=idx,
                                 record_key=str(idx),
-                                question_only=stop.only_asks(effect),
+                                question_only=question_only,
                                 )
+                        except RunStopped:
+                            stop.ended_inside()
+                            raise
                         except Exception as e:
                             stop.failed()
                             wrapped = RuntimeError(f"{effect_path}: {e}")

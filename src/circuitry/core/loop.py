@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -8,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Union
 
 from rich.markup import escape
@@ -42,6 +44,8 @@ from .resume import (
     RegionResume,
     Resume,
     effect_completed_ok,
+    forget_effects,
+    forget_unnamed_record,
     forget_unnamed_records,
     nested_record_key,
     saved_unnamed_record,
@@ -64,8 +68,22 @@ if TYPE_CHECKING:
     from .tool import ToolDefinition
 
 
+#: The name of a pass in a loop's node.
+PASS_KEY = re.compile(r"iter_(0|[1-9][0-9]*)\Z")
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _forget_passes_after(node: dict[str, Any], last: int) -> None:
+    """Drop the passes after *last* that an earlier run left in *node*: a
+    ``--resume`` would go on in the next one."""
+    for name in list(node):
+        match = PASS_KEY.match(name)
+        if match is not None and int(match.group(1)) > last:
+            del node[name]
+            forget_unnamed_record(node, name)
 
 
 def _loop_progress(t0: float, done: int, total: int | None) -> dict[str, Any]:
@@ -339,6 +357,8 @@ class LoopRuntime:
         # errored under on_error: continue/break leaves a partial iter node
         # (and, in while mode, still advances the count).
         last_completed: int | None = None
+        #: The last pass that began, for a loop whose passes run in turn.
+        last_begun: int | None = None
         # `cof run --from` a step in here: the pass that holds it goes on
         # there, without its question; the ones before it are reused.
         placed = self.resume if isinstance(self.resume, Cursor) else None
@@ -996,6 +1016,7 @@ class LoopRuntime:
                             # Bind current item to context
                             if stopping:
                                 raise RunStopped
+                            last_begun = idx
                             if record is not None:
                                 record["pass"] = idx
                             iter_ctx = dict(ctx)
@@ -1248,6 +1269,7 @@ class LoopRuntime:
                         # body it is that outer pass's own dict.
                         if stopping:
                             raise RunStopped
+                        last_begun = iteration_count
                         if record is not None:
                             record["pass"] = iteration_count
                         iter_ctx = {
@@ -1401,6 +1423,12 @@ class LoopRuntime:
                 meta["completed_passes"] = sorted(set(completed_indices))
                 if failed_passes:
                     meta["failed_passes"] = list(failed_passes)
+                else:
+                    meta.pop("failed_passes", None)
+                if last_begun is not None:
+                    _forget_passes_after(node, last_begun)
+                node.pop("last", None)
+                node.pop("collected", None)
                 self._link_last(node, last_completed)
                 if self.defn.name:
                     store.fire_effect_complete(self.defn.name, node)
@@ -1415,6 +1443,8 @@ class LoopRuntime:
 
             if stopping and until is not None:
                 until.hand_on()
+                if node is not None and last_begun is not None:
+                    _forget_passes_after(node, last_begun)
             error_text = str(e) if isinstance(e, Exception) else _error_text(e)
             if meta:
                 meta["error"] = error_text
@@ -1891,7 +1921,19 @@ Answer (yes/no):"""
         body_indent = "  " * (self.depth + 1)
         executed: list[dict[str, Any]] = []
         region = RegionResume(resume)
-        stop = RegionStop(self.runtime_config)
+        # A pass of a loop without a name leaves nothing that a resume reuses.
+        stop = RegionStop(
+            self.runtime_config,
+            region,
+            partial(
+                forget_effects,
+                self.defn.body,
+                store=iter_store,
+                prefix=f"iter_{iteration}.",
+            )
+            if self.defn.name
+            else lambda _index: None,
+        )
         # Overlays are always rebuilt from the context the iteration started
         # with, never from the previous overlay — layering copies on copies
         # would freeze whatever the enclosing scope looked like one step ago.
@@ -2220,6 +2262,9 @@ Answer (yes/no):"""
                         f" {name} [dim]{_elapsed_str(elapsed)}[/dim]"
                     )
 
+            except RunStopped:
+                stop.ended_inside()
+                raise
             except Exception as _body_exc:
                 stop.failed()
                 if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:

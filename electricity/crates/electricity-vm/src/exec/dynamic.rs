@@ -629,13 +629,15 @@ fn execute_chain<'a>(
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
         let mut region = RegionResume::new(resume);
-        let mut stop = RegionStop::new(frame);
         let records = super::unnamed::RecordRegion::of_group(write_node);
+        let mut stop = RegionStop::new(frame, |first| {
+            super::unnamed::forget_effects(store, write_node, ops, first, &records);
+        });
         for (index, child_op) in ops.iter().enumerate() {
             if token.is_set() {
                 return Err(VmError::Cancelled);
             }
-            let question_only = stop.only_asks(child_op)?;
+            let question_only = stop.only_asks(child_op, &region)?;
             let result = execute_op(
                 child_op,
                 store,
@@ -656,13 +658,17 @@ fn execute_chain<'a>(
             // failure alike, never skipped by an absorbed `on_error`.
             observer.write();
             let outcome = result.map_err(|e| {
-                stop.failed();
+                if e == VmError::Stopped {
+                    stop.ended_inside();
+                } else {
+                    stop.failed();
+                }
                 wrap_effect_error(&effect_label(container_name, child_op), e)
             })?;
             if outcome == super::ExecOutcome::Ran {
                 region.ran();
             }
-            stop.after(region.set_at() == Some(index))?;
+            stop.after(region.set_at() == Some(index), &region)?;
         }
         stop.at_the_end()
     })

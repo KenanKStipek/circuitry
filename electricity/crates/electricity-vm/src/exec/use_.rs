@@ -2022,6 +2022,10 @@ async fn attempt_once<R: ParamsCtx>(
             if let Ok(Some(child_prime_node)) =
                 child_store.child(&child_store.root, &Value::Str(CHILD_ROOT.to_string()))
             {
+                if e == VmError::Stopped {
+                    // Without the steps after it that an earlier run left here.
+                    take_child_record(effect_node);
+                }
                 graft_child_record(effect_node, &child_prime_node);
             }
         }

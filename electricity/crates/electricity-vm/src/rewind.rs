@@ -190,7 +190,7 @@ fn group_region(op: &Op) -> &Region {
     }
 }
 
-fn pass_number(name: &str) -> Option<u32> {
+pub(crate) fn pass_number(name: &str) -> Option<u32> {
     let digits = name.strip_prefix("iter_")?;
     let plain = digits.bytes().all(|b| b.is_ascii_digit());
     (plain && (digits == "0" || !digits.starts_with('0')))
@@ -534,7 +534,7 @@ fn position(
 }
 
 /// False if *effect* is an unnamed `if` that is known to have taken another
-/// branch than the one that *name* is in.
+/// branch than the one that *name* is in, or to have ended before it.
 fn ran_it(effect: &Op, list: &List<'_>, record_key: &str, name: &str) -> bool {
     let NodeKind::Control(region @ Region::If { .. }) = &effect.kind else {
         return true;
@@ -545,7 +545,8 @@ fn ran_it(effect: &Op, list: &List<'_>, record_key: &str, name: &str) -> bool {
     let Some(record) = record(effect, list.holder, record_key) else {
         return true;
     };
-    taken_branch(record).is_some_and(|then| names_of_ops(branch(region, then)).contains(name))
+    taken_branch(record)
+        .is_some_and(|then| names_of_ops(reached(branch(region, then), record)).contains(name))
 }
 
 /// The branch that the `if` with this `meta` or record took, as `then` or not.
@@ -563,6 +564,13 @@ fn branch(region: &Region, then: bool) -> &[Op] {
         Region::If { else_, .. } => else_.as_deref().map_or(&[], region_ops),
         _ => &[],
     }
+}
+
+/// The effects of the branch of an `if` that the run got to: `--until` can end it
+/// before the others, and its record says where.
+fn reached<'a>(effects: &'a [Op], record: &Dict) -> &'a [Op] {
+    let next = get(record, "next").and_then(number).map(|n| n as usize);
+    &effects[..next.unwrap_or(effects.len()).min(effects.len())]
 }
 
 fn branch_name(then: bool) -> &'static str {
@@ -1498,7 +1506,8 @@ fn resume_keeps_inside(
                     ..*list
                 }),
             };
-            list.is_some_and(|list| resume_keeps(branch(region, then), &list, rest, load, false))
+            let effects = reached(branch(region, then), meta);
+            list.is_some_and(|list| resume_keeps(effects, &list, rest, load, false))
         }
         NodeKind::Control(Region::Loop {
             flow, spec, body, ..

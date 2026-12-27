@@ -2342,6 +2342,8 @@ class UseRuntime:
             # `--until`: what the child has done is on the record, so that the
             # step can be read, and that a run can start from there.
             if child_store is not None:
+                # Without the steps after it that an earlier run left here.
+                _take_child_record(node)
                 _graft_child_record(node, child_store.state)
             node["value"] = None
             until_ended = False

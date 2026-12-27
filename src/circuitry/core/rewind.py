@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import copy
 import json
-import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -35,10 +34,10 @@ from .conditional import ConditionalDefinition
 from .disabled import is_enabled
 from .dynamic import DynamicDefinition, region_effect_names
 from .library_ref import same_entry
-from .loop import LoopDefinition
+from .loop import PASS_KEY, LoopDefinition
 from .reflector import ReflectorDefinition, plan_ended
 from .report import ReportDefinition
-from .resume import effect_completed_ok, saved_unnamed_record
+from .resume import effect_completed_ok, forget_unnamed_record, saved_unnamed_record
 from .use import UseDefinition
 
 __all__ = [
@@ -53,7 +52,6 @@ __all__ = [
 ]
 
 _REDACTED = "***REDACTED***"
-_PASS = re.compile(r"iter_(0|[1-9][0-9]*)\Z")
 _TOKEN_FIELDS = (
     "tokens_sent",
     "tokens_received",
@@ -291,7 +289,7 @@ def _in_effects(
         for i in others:
             for dropped in region_effect_names([effects[i]]) - kept:
                 nodes.pop(dropped, None)
-            _forget_records(holder, f"{prefix}{i}")
+            forget_unnamed_record(holder, f"{prefix}{i}")
 
     def anew() -> list[dict[str, Any]]:
         before = region_effect_names(
@@ -305,7 +303,7 @@ def _in_effects(
                 earlier = _plans(node)[: _planning(effect, node).first]
                 if earlier:
                     nodes[dropped] = {"value": None, "meta": {"iterations": earlier}}
-        _forget_records(holder, key)
+        forget_unnamed_record(holder, key)
         return [level]
 
     inner = _inside(
@@ -376,7 +374,7 @@ def _ran_it(
     effect: Any, nodes: Mapping[str, Any], holder: Any, key: str, name: str
 ) -> bool:
     """False if *effect* is an unnamed ``if`` that is known to have taken
-    another branch than the one that *name* is in."""
+    another branch than the one that *name* is in, or to have ended before it."""
     if getattr(effect, "name", None) or not isinstance(effect, ConditionalDefinition):
         return True
     record = _record(effect, holder, key)
@@ -384,7 +382,7 @@ def _ran_it(
         return True
     branch = record.get("branch")
     return branch in ("then", "else") and name in region_effect_names(
-        _branch(effect, branch)
+        _branch(effect, branch)[: record.get("next")]
     )
 
 
@@ -410,15 +408,6 @@ def _saved(effect: Any, nodes: Mapping[str, Any], holder: Any, key: str) -> Any:
     return None
 
 
-def _forget_records(holder: Any, key: str) -> None:
-    meta = holder.get("meta")
-    records = meta.get("unnamed") if isinstance(meta, dict) else None
-    if not isinstance(records, dict):
-        return
-    for k in [k for k in records if k == key or k.startswith(f"{key}.")]:
-        del records[k]
-    if not records:
-        del meta["unnamed"]
 
 
 def _inside(
@@ -554,10 +543,10 @@ def _in_loop(
     if not effect.name:
         return _in_unnamed_loop(walk, effect, nodes, holder, key, steps, own, load)
     node = nodes[effect.name]
-    match = _PASS.match(steps[0])
+    match = PASS_KEY.match(steps[0])
     passes = sorted(
         int(m.group(1))
-        for m in (_PASS.match(k) for k in node)
+        for m in (PASS_KEY.match(k) for k in node)
         if m is not None and isinstance(node[m.group(0)], dict)
     )
     if match is None or int(match.group(1)) not in passes:
@@ -584,7 +573,7 @@ def _in_loop(
         for i in passes:
             if i != n and i not in keep:
                 node.pop(f"iter_{i}", None)
-                _forget_records(node, f"iter_{i}")
+                forget_unnamed_record(node, f"iter_{i}")
         labels = meta.get("pass_labels")
         if isinstance(labels, list) and not tree:
             del labels[n:]
@@ -601,7 +590,7 @@ def _in_loop(
         walk.notes.append(f"{own}.collected keeps the values from before the change.")
     if whole_pass:
         node[f"iter_{n}"] = {}
-        _forget_records(node, f"iter_{n}")
+        forget_unnamed_record(node, f"iter_{n}")
         return [level, {"at": 0}]
     return [
         level,
@@ -745,7 +734,7 @@ def _in_reflector(
     generated = node.get(effect.generated_key)
     generated = generated if isinstance(generated, dict) else {}
     iterations = [
-        int(m.group(1)) for m in (_PASS.match(k) for k in generated) if m is not None
+        int(m.group(1)) for m in (PASS_KEY.match(k) for k in generated) if m is not None
     ]
     inner_node = node.get(effect.inner.name)
 
@@ -766,7 +755,7 @@ def _in_reflector(
             )
         planning = True
     elif steps[0] == effect.generated_key and len(steps) > 1:
-        match = _PASS.match(steps[1])
+        match = PASS_KEY.match(steps[1])
         k = int(match.group(1)) if match else -1
         plan_node = generated.get(steps[1])
         kept_plans = _planning(effect, node).first + k + 1
@@ -1063,7 +1052,7 @@ def _resume_keeps_inside(
         branch = meta.get("branch")
         if branch not in ("then", "else"):
             return False
-        effects = _branch(effect, branch)
+        effects = _branch(effect, branch)[: meta.get("next")]
         if named:
             return _resume_keeps(effects, saved, saved, f"{branch}.", rest, load)
         return _resume_keeps(effects, nodes, holder, f"{key}.{branch}.", rest, load)
@@ -1072,7 +1061,7 @@ def _resume_keeps_inside(
             effect.effects, saved, saved, "", rest, load, tree=effect.flow == "tree"
         )
     if isinstance(effect, LoopDefinition):
-        match = _PASS.match(rest[0])
+        match = PASS_KEY.match(rest[0])
         if not named or match is None or len(rest) == 1 or effect.flow == "tree":
             return False
         n = int(match.group(1))
@@ -1166,7 +1155,7 @@ def _until_at(
     if isinstance(effect, LoopDefinition):
         here = own
         if named:
-            match = _PASS.match(rest[0])
+            match = PASS_KEY.match(rest[0])
             if match is None or len(rest) == 1:
                 return (
                     f"Name a step in a pass of the loop {own}, "

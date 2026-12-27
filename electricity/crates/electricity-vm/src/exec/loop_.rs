@@ -58,6 +58,8 @@ struct RunState {
     /// `--until`'s step ended in the pass before, as its last one; false if the
     /// loop's question isn't asked any more.
     stopping: Option<bool>,
+    /// The last pass that began, for a loop whose passes run in turn.
+    last_begun: Option<u32>,
 }
 
 /// `--from` a step in the loop: the pass that holds it goes on there, without
@@ -111,7 +113,8 @@ impl RunState {
     }
 
     /// A record says which pass was the last one: they all write the same nodes.
-    fn pass_starts(&self, store: &Store, index: u32) {
+    fn pass_starts(&mut self, store: &Store, index: u32) {
+        self.last_begun = Some(index);
         if let Some(record) = &self.record {
             store.set_leaf(record, key("pass"), Value::from(i64::from(index)));
         }
@@ -137,6 +140,28 @@ impl RunState {
         if let Some(record) = &self.record {
             let passes = self.completed_indices.len() as i64;
             store.set_leaf(record, key("passes"), Value::from(passes));
+        }
+    }
+
+    /// `core/loop.py::_forget_passes_after`: drops the passes after the last one
+    /// that began, which an earlier run left. A `--resume` would go on in the next
+    /// one.
+    fn forget_later_passes(&self, store: &Store, node: &NodeRef) {
+        let Some(last) = self.last_begun else {
+            return;
+        };
+        let later: Vec<Value> = node
+            .borrow()
+            .keys()
+            .filter(|name| {
+                let pass = name.as_str().and_then(crate::rewind::pass_number);
+                pass.is_some_and(|pass| pass > last)
+            })
+            .cloned()
+            .collect();
+        for name in later {
+            node.borrow_mut().shift_remove(&name);
+            super::unnamed::forget_record(store, node, name.as_str().unwrap_or_default());
         }
     }
 
@@ -453,9 +478,14 @@ pub(crate) async fn execute_loop(
         if let (Some(node), Some(meta)) = (&node, &meta) {
             store.set_leaf(node, key("value"), Value::None);
             write_passes(store, meta, "completed_passes", &state.completed_indices);
-            if !state.failed_passes.is_empty() {
+            if state.failed_passes.is_empty() {
+                super::pop_leaf(meta, "failed_passes");
+            } else {
                 write_passes(store, meta, "failed_passes", &state.failed_passes);
             }
+            state.forget_later_passes(store, node);
+            super::pop_leaf(node, "last");
+            super::pop_leaf(node, "collected");
             link_last(store, node, state.last_completed);
             observer.record_totals(&store.snapshot(meta));
             observer.effect_complete(&effect_path, instance, None, false);
@@ -464,6 +494,9 @@ pub(crate) async fn execute_loop(
     }
     if let (Some(_), Some(stop)) = (state.stopping, frame.stop_after()) {
         stop.hand_on();
+        if let (Err(_), Some(node)) = (&outcome, &node) {
+            state.forget_later_passes(store, node);
+        }
     }
 
     let error_text: Option<String> = outcome.as_ref().err().map(|err| match err {
@@ -1423,7 +1456,12 @@ async fn execute_body<'a>(
         }
     }
     let mut region = RegionResume::new(resume);
-    let mut stop = RegionStop::new(pass_frame);
+    let mut stop = RegionStop::new(pass_frame, |first| {
+        // A pass of a loop without a name leaves nothing that a resume reuses.
+        if let (Some(_), Some(records)) = (loop_name, &records) {
+            super::unnamed::forget_effects(store, write_node, body_ops, first, records);
+        }
+    });
     let mut executed: Vec<Value> = Vec::with_capacity(body_ops.len());
     let body_frame = match loop_name {
         // In a pass, paths begin with what is in the body.
@@ -1450,7 +1488,7 @@ async fn execute_body<'a>(
         if token.is_set() {
             return Err(VmError::Cancelled);
         }
-        let question_only = stop.only_asks(child_op)?;
+        let question_only = stop.only_asks(child_op, &region)?;
         match execute_op(
             child_op,
             store,
@@ -1468,10 +1506,10 @@ async fn execute_body<'a>(
         .await
         {
             Ok(outcome) => {
-                stop.after(region.set_at() == Some(index))?;
                 if outcome == super::ExecOutcome::Ran {
                     region.ran();
                 }
+                stop.after(region.set_at() == Some(index), &region)?;
                 executed.push(body_effect_record(child_op));
                 let local = local_writes_of(write_node, baseline, own_names);
                 step_chain = if local.is_empty() {
@@ -1486,7 +1524,12 @@ async fn execute_body<'a>(
                     ))]
                 };
             }
-            Err(e) if e.is_fatal() => return Err(e),
+            Err(e) if e.is_fatal() => {
+                if e == VmError::Stopped {
+                    stop.ended_inside();
+                }
+                return Err(e);
+            }
             Err(e) => {
                 stop.failed();
                 return Err(match &child_op.name {

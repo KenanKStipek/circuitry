@@ -5,6 +5,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Union
 
 from ..adapters import Adapter
@@ -28,6 +29,7 @@ from .resume import (
     RegionResume,
     Resume,
     effect_completed_ok,
+    forget_effects,
     forget_unnamed_records,
     nested_record_key,
     saved_unnamed_record,
@@ -195,6 +197,10 @@ class ConditionalRuntime:
                 meta = {}
                 node["meta"] = meta
             saved_branch = meta.get("branch") if self.resume else None
+            if not self.resume and "branch" in meta:
+                # Its steps run anew. If the question fails now, a later resume
+                # must not take this branch, and what is in it, for this run's.
+                meta["branch"] = None
             meta["created_at"] = _now_iso()
             # Clear a previous call's own completed_at/error before this one
             # runs — this node is reused across a --state/persistence
@@ -258,6 +264,7 @@ class ConditionalRuntime:
                     meta=None,
                     ctx=ctx,
                     saved_branch=saved.get("branch") if self.resume and saved else None,
+                    saved_next=saved.get("next") if saved else None,
                     record=record,
                 )
             except RunStopped:
@@ -279,6 +286,7 @@ class ConditionalRuntime:
         meta: dict[str, Any] | None,
         ctx: dict[str, Any],
         saved_branch: Any = None,
+        saved_next: Any = None,
         record: dict[str, Any] | None = None,
     ) -> None:
         """Evaluate the condition and run the branch it selects.
@@ -289,6 +297,11 @@ class ConditionalRuntime:
         error are reused until the first one that didn't, which runs —
         itself resumed, when it is a container or a ``use`` — along with
         everything after it. The other branch runs from its start.
+
+        *saved_next* is what the record of an unnamed ``if`` says after
+        ``--until``: the first effect of the branch that the run didn't get to.
+        Its steps have no namespace of their own, so a node with the name of a
+        later one can be that of another step.
         """
         from .dynamic import DynamicDefinition, DynamicRuntime
         from .loop import LoopDefinition, LoopRuntime
@@ -402,6 +415,18 @@ class ConditionalRuntime:
             record["branch"] = branch
 
         if self.question_only:
+            goes_on = saved_branch == branch
+            if record is not None and (not goes_on or saved_next is not None):
+                record["next"] = saved_next if goes_on else 0
+            if node is not None:
+                node["value"] = None
+                if not goes_on:
+                    forget_effects(
+                        [*self.defn.then_effects, *self.defn.else_effects],
+                        0,
+                        store=child_store,
+                    )
+                    forget_unnamed_records(node)
             raise RunStopped
 
         branch_indent = "  " * (self.depth + 1)
@@ -419,7 +444,19 @@ class ConditionalRuntime:
             if placed
             else saved_branch is not None and saved_branch == branch
         )
-        stop = RegionStop(self.runtime_config)
+        def stops_before(index: int) -> None:
+            if record is not None:
+                record["next"] = index
+
+        stop = RegionStop(
+            self.runtime_config,
+            region,
+            stops_before
+            if node is None
+            else partial(
+                forget_effects, effects_to_run, store=child_store, prefix=f"{branch}."
+            ),
+        )
         if node is not None and not placed and not region.asks_nodes:
             forget_unnamed_records(node)
 
@@ -433,6 +470,8 @@ class ConditionalRuntime:
             )
 
             for idx, effect in enumerate(effects_to_run):
+                if idx == saved_next:
+                    region.ran()
                 question_only = stop.only_asks(effect)
                 effect_record = self._effect_record(effect=effect, index=idx)
                 type_label = _effect_type_label(effect)
@@ -664,6 +703,9 @@ class ConditionalRuntime:
                             f" {name} [dim]{_elapsed_str(elapsed)}[/dim]"
                         )
 
+                except RunStopped:
+                    stop.ended_inside()
+                    raise
                 except Exception as _branch_exc:
                     if self.verbose and not is_prompt and not is_report:
                         elapsed = time.monotonic() - t0

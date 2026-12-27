@@ -455,6 +455,25 @@ effects:
     assert asked == ["d"]
 
 
+def test_what_a_report_leaves_for_the_next_resume(tmp_path: Path) -> None:
+    before = """
+effects:
+  - {type: prompt, name: a, template: "a"}
+  - {type: prompt, name: c, template: "c"}
+  - {type: prompt, name: d, template: "FAIL"}
+"""
+    first, _ = start(tmp_path, before)
+    assert not first.ok
+    # A report makes nothing stale, so what comes after it doesn't run again.
+    report = '  - {type: report, name: r, message: "new"}\n  - {type: prompt, name: c'
+    document = before.replace("  - {type: prompt, name: c", report)
+    part, asked = start(tmp_path, document, saved(first), resume=True, until_path="prime.r")
+    assert part.ok, part.error
+    assert asked == []
+    _, asked = start(tmp_path, document, saved(part), resume=True)
+    assert asked == ["FAIL"]
+
+
 def test_until_a_step_in_a_use_that_is_reused(tmp_path: Path) -> None:
     document = USE.replace("record_children: false", "record_children: true")
     first, _ = start(tmp_path, document)

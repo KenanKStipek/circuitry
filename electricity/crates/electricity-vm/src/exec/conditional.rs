@@ -90,6 +90,12 @@ pub(crate) fn execute_conditional<'a>(
                 store.set_leaf(&node, key("value"), Value::None);
                 let meta = store.ensure_dict(&node, key("meta")).map_err(store_err)?;
                 write_conditional_meta_start(store, &meta, cond, *threshold, op.labels.as_ref());
+                if resume == Resume::No && meta.borrow().contains_key(&key("branch")) {
+                    // Its steps run anew. If the question fails now, a later
+                    // resume must not take this branch, and what is in it,
+                    // for this run's.
+                    store.set_leaf(&meta, key("branch"), Value::None);
+                }
 
                 // An optional label (#861), rendered against the same
                 // context the condition itself evaluates against,
@@ -123,7 +129,7 @@ pub(crate) fn execute_conditional<'a>(
                     run_ctx,
                     observer,
                     token,
-                    BranchResume::of(&resume, saved_branch),
+                    BranchResume::of(&resume, saved_branch, None),
                     question_only,
                     None,
                 )
@@ -156,11 +162,17 @@ pub(crate) fn execute_conditional<'a>(
             }
             None => {
                 let mut saved_branch = None;
+                let mut saved_next = None;
                 let mut record = None;
                 if let Some(place) = &place {
                     if resume.is_saved() {
-                        saved_branch = unnamed::saved_record(store, place, op)
-                            .and_then(|saved| branch_of(store, &saved));
+                        if let Some(saved) = unnamed::saved_record(store, place, op) {
+                            saved_branch = branch_of(store, &saved);
+                            saved_next = match store.peek(&saved, &key("next")) {
+                                Some(Slot::Value(next)) => super::loop_::small_int(Some(next)),
+                                _ => None,
+                            };
+                        }
                     }
                     let outcome = [("branch", Value::None)];
                     record = Some(unnamed::start_record(store, place, op, &outcome)?);
@@ -178,7 +190,7 @@ pub(crate) fn execute_conditional<'a>(
                     run_ctx,
                     observer,
                     token,
-                    BranchResume::of(&resume, saved_branch),
+                    BranchResume::of(&resume, saved_branch, saved_next),
                     question_only,
                     place.as_ref().zip(record.as_ref()),
                 )
@@ -205,14 +217,20 @@ enum BranchResume {
     /// nothing is asked.
     Placed { then: bool, rest: Resume },
     /// The branch of the saved node, if there is one: it goes on in there when
-    /// the condition selects it again.
-    Saved(Option<String>),
+    /// the condition selects it again. *next* is what the record of an unnamed
+    /// `if` says after `--until`: the first effect of the branch that the run
+    /// didn't get to. Its steps have no namespace of their own, so a node with
+    /// the name of a later one can be that of another step.
+    Saved {
+        branch: Option<String>,
+        next: Option<u32>,
+    },
 }
 
 impl BranchResume {
-    fn of(resume: &Resume, saved_branch: Option<String>) -> Self {
+    fn of(resume: &Resume, branch: Option<String>, next: Option<u32>) -> Self {
         let Some(cursor) = resume.placed() else {
-            return BranchResume::Saved(saved_branch);
+            return BranchResume::Saved { branch, next };
         };
         match cursor.level() {
             Level::Branch { then } => BranchResume::Placed {
@@ -618,10 +636,12 @@ async fn decide_and_run<'a>(
     // branch` -- the condition is re-evaluated every time (above), even
     // under resume; this branch's own steps only skip via `--resume`
     // when it is the exact branch the saved node took.
-    let branch_resume = match branch_resume {
-        BranchResume::Placed { rest, .. } => rest,
-        BranchResume::Saved(Some(saved)) if saved == branch_label => Resume::Saved,
-        BranchResume::Saved(_) => Resume::No,
+    let (branch_resume, saved_next) = match branch_resume {
+        BranchResume::Placed { rest, .. } => (rest, None),
+        BranchResume::Saved { branch, next } if branch.as_deref() == Some(branch_label) => {
+            (Resume::Saved, next)
+        }
+        BranchResume::Saved { .. } => (Resume::No, None),
     };
     let continues = branch_resume != Resume::No;
     let mut region = RegionResume::new(branch_resume);
@@ -646,7 +666,22 @@ async fn decide_and_run<'a>(
             write_model_condition_reply(store, meta, run_ctx, &judgement);
         }
     }
+    let runs_before = |index: usize| {
+        if let Some((_, record)) = recorded {
+            store.set_leaf(record, key("next"), Value::from(index as i64));
+        }
+    };
     if question_only {
+        match (named, saved_next) {
+            (Some((node, _)), _) if !continues => {
+                for ops in [region_ops(then_), else_.as_deref().map_or(&[], region_ops)] {
+                    unnamed::forget_effects(store, node, ops, 0, &RecordRegion::of_group(node));
+                }
+            }
+            (None, Some(next)) => runs_before(next as usize),
+            (None, None) if !continues => runs_before(0),
+            _ => {}
+        }
         return Err(VmError::Stopped);
     }
 
@@ -681,10 +716,18 @@ async fn decide_and_run<'a>(
             frame.display_depth(),
         ))
         .for_a_body();
-    let mut stop = RegionStop::new(&branch_frame);
+    let mut stop = RegionStop::new(&branch_frame, |first| match (named, &records) {
+        (Some((node, _)), Some(records)) => {
+            unnamed::forget_effects(store, node, branch_ops, first, records);
+        }
+        _ => runs_before(first),
+    });
 
     for (index, child_op) in branch_ops.iter().enumerate() {
-        let question_only = stop.only_asks(child_op)?;
+        if saved_next.is_some_and(|next| next as usize == index) {
+            region.ran();
+        }
+        let question_only = stop.only_asks(child_op, &region)?;
         match execute_op(
             child_op,
             store,
@@ -702,10 +745,10 @@ async fn decide_and_run<'a>(
         .await
         {
             Ok(outcome) => {
-                stop.after(region.set_at() == Some(index))?;
                 if outcome == super::ExecOutcome::Ran {
                     region.ran();
                 }
+                stop.after(region.set_at() == Some(index), &region)?;
                 executed.push(effect_record(child_op, index));
                 let local = local_writes(branch_parent, &baseline, &own_names);
                 // `core/scope.py::scope_ctx`'s own early return (`if not
@@ -731,6 +774,7 @@ async fn decide_and_run<'a>(
             }
             Err(e) => {
                 if e == VmError::Stopped {
+                    stop.ended_inside();
                     return Err(e);
                 }
                 stop.failed();

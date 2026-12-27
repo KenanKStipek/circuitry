@@ -29,9 +29,22 @@ from . import harness
 from .normalize import normalize
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
-from run_from_cases import DOCUMENTS, STOPS, Replies, steps
+from run_from_cases import (
+    DOCUMENTS,
+    SHARED_NAMES,
+    STALE,
+    STOPS,
+    Replies,
+    marked,
+    moods,
+    steps,
+)
 
-RUNS = {**DOCUMENTS, **{name: document for name, (document, _, _) in STOPS.items()}}
+RUNS = {
+    **DOCUMENTS,
+    **SHARED_NAMES,
+    **{name: document for name, (document, _, _) in STOPS.items()},
+}
 
 
 class _Ollama(BaseHTTPRequestHandler):
@@ -220,16 +233,46 @@ def test_a_run_from_and_up_to_any_step(
         ):
             found = _differences(engines.cof(first, **cof), engines.electricity(first, *electricity))
             problems += [f"{what} {path}: {found}" for found in found]
-        stopped = engines.cof(inputs, until_path=path)
-        found = _differences(stopped, engines.electricity(inputs, "--until", path))
-        problems += [f"until {path}: {found}" for found in found]
-        if stopped["error"] is None:
-            found = _differences(
-                engines.cof(stopped["state"], resume=True),
-                engines.electricity(stopped["state"], "--resume", "x"),
-            )
-            problems += [f"until {path}, then --resume: {found}" for found in found]
+        for before, state in (("", inputs), (", after a finished run", marked(first))):
+            stopped = engines.cof(state, until_path=path)
+            found = _differences(stopped, engines.electricity(state, "--until", path))
+            problems += [f"until {path}{before}: {found}" for found in found]
+            if stopped["error"] is None:
+                found = _differences(
+                    engines.cof(stopped["state"], resume=True),
+                    engines.electricity(stopped["state"], "--resume", "x"),
+                )
+                problems += [f"until {path}{before}, then --resume: {found}" for found in found]
     assert not problems, f"{len(problems)} differences\n" + "\n".join(problems[:6])
+
+
+@pytest.mark.parametrize("name", STALE)
+def test_what_a_run_up_to_a_step_makes_stale(
+    tmp_path: Path, electricity_binary: Path, ollama: str, name: str
+) -> None:
+    document, step, fails_first, fails_then = STALE[name]
+    engines = Engines(tmp_path, electricity_binary, ollama, document)
+    whole = engines.both(moods())
+    first = engines.both(moods(*fails_first))
+    if fails_first:
+        assert first["error"] is not None
+        left = {**first["state"], **moods(*fails_then)}
+        second = engines.both(left, "--resume", "x", resume=True, until_path=step)
+    else:
+        left = {**marked(first["state"]), **moods(*fails_then)}
+        second = engines.both(left, until_path=step)
+    assert second["last_run"]["stopped_after"] == step
+    third = engines.both({**second["state"], **moods()}, "--resume", "x", resume=True)
+    assert third["error"] is None
+    # What the steps say, not what they were asked with or how often.
+    for path in steps(whole["state"]["prime"]):
+        ends = []
+        for told in (third, whole):
+            node = told["state"]
+            for part in path.split("."):
+                node = node[part]
+            ends.append(node["value"])
+        assert ends[0] == ends[1], path
 
 
 def _library_refs(told: Any) -> list[str]:

@@ -6,11 +6,14 @@
 //! `--resume` goes on from there, and every `finally:` runs. Before that, the
 //! decision that comes next in the same list is made: the `while` of the loop
 //! whose pass ends with the step, or the question of an `if` that follows it.
+//! What an earlier run left of the effects after the step is dropped, or
+//! `--resume` would take it for this run's.
 //!
 //! What Python keeps for each thread is kept here only while a step's end is
 //! handed from an effect to the list around it, with no `.await` in between, so
 //! that no other branch of a tree can take it.
 
+use super::resume::RegionResume;
 use crate::{Frame, VmError};
 use electricity_bytecode::{EffectPath, NodeKind, Op, Region};
 use std::cell::Cell;
@@ -79,14 +82,21 @@ pub(crate) struct RegionStop<'a> {
     /// The step ended in this list; false if nothing more is asked.
     stopping: Option<bool>,
     asked: bool,
+    /// The effect after the one that `only_asks` was called for last.
+    next: usize,
+    forget: Box<dyn Fn(usize) + 'a>,
 }
 
 impl<'a> RegionStop<'a> {
-    pub(crate) fn new(frame: &'a Frame) -> Self {
+    /// *forget* drops what an earlier run saved of the list's effects from an
+    /// index on.
+    pub(crate) fn new(frame: &'a Frame, forget: impl Fn(usize) + 'a) -> Self {
         RegionStop {
             stop: frame.stop_after(),
             stopping: None,
             asked: false,
+            next: 0,
+            forget: Box::new(forget),
         }
     }
 
@@ -94,9 +104,11 @@ impl<'a> RegionStop<'a> {
         self.stopping
     }
 
-    /// Before *op*: an error if the run ends here, true if *op* is an `if` that
-    /// is asked and goes no further.
-    pub(crate) fn only_asks(&mut self, op: &Op) -> Result<bool, VmError> {
+    /// Before each effect *op*: an error if the run ends here, true if *op* is an
+    /// `if` that is asked and goes no further. *region* says what of the list is
+    /// reused.
+    pub(crate) fn only_asks(&mut self, op: &Op, region: &RegionResume) -> Result<bool, VmError> {
+        self.next += 1;
         let Some(question_next) = self.stopping else {
             return Ok(false);
         };
@@ -107,13 +119,27 @@ impl<'a> RegionStop<'a> {
             self.asked = true;
             return Ok(true);
         }
-        Err(VmError::Stopped)
+        Err(self.ends_before(self.next - 1, region))
     }
 
-    /// After *op* ended without an error. *was_set*: it is the one of `--set`.
-    pub(crate) fn after(&mut self, was_set: bool) -> Result<(), VmError> {
+    fn ends_before(&self, index: usize, region: &RegionResume) -> VmError {
+        // After a report nothing else has to run again (see `RegionResume`), so an
+        // ordinary resume still reuses the effects that come next.
+        if !region.asks_nodes() {
+            (self.forget)(index);
+        }
+        VmError::Stopped
+    }
+
+    /// The run ended in the effect that `only_asks` was called for.
+    pub(crate) fn ended_inside(&self) {
+        (self.forget)(self.next);
+    }
+
+    /// After an effect ended without an error. *was_set*: it is the one of `--set`.
+    pub(crate) fn after(&mut self, was_set: bool, region: &RegionResume) -> Result<(), VmError> {
         if self.asked {
-            return Err(VmError::Stopped);
+            return Err(self.ends_before(self.next, region));
         }
         if let Some(stop) = self.stop {
             if let Some(question_next) = stop.take() {

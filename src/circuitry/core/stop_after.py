@@ -5,7 +5,8 @@ which is absolute everywhere (in a tree's branch, in a ``use``'s child, in a
 reflector's plan). The list of effects that the step stands in notices it right
 after the step, on the same thread, and raises ``RunStopped``: every container
 around it is left unfinished and without an error, so an ordinary ``--resume``
-goes on from there, and every ``finally:`` runs.
+goes on from there, and every ``finally:`` runs. What an earlier run left of the
+effects after the step is dropped, or ``--resume`` would take it for this run's.
 
 Before that, the decision that comes next in the same list is made: the
 ``while`` of the loop whose pass ends with the step, or the question of an
@@ -15,11 +16,12 @@ Before that, the decision that comes next in the same list is made: the
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from .cancellation import get_token
 from .disabled import is_enabled
+from .resume import RegionResume
 
 __all__ = ["RUNTIME_CONFIG_KEY", "RegionStop", "RunStopped", "StopAfter", "stop_after"]
 
@@ -87,16 +89,28 @@ def stop_after(runtime_config: Mapping[str, Any]) -> StopAfter | None:
 
 
 class RegionStop:
-    """Watches one list of effects for the step that the run stops after."""
+    """Watches one list of effects for the step that the run stops after.
 
-    def __init__(self, runtime_config: Mapping[str, Any]) -> None:
+    *region* says what of the list is reused, and *forget* drops what an earlier
+    run saved of its effects from an index on."""
+
+    def __init__(
+        self,
+        runtime_config: Mapping[str, Any],
+        region: RegionResume,
+        forget: Callable[[int], None],
+    ) -> None:
         self._stop = stop_after(runtime_config)
+        self._region = region
+        self._forget = forget
+        self._index = -1
         self.stopping = False
         self._asked = False
 
     def only_asks(self, effect: Any) -> bool:
-        """Called before *effect*: raises if the run ends here, True if
+        """Called before each effect: raises if the run ends here, True if
         *effect* is an ``if`` that is asked and goes no further."""
+        self._index += 1
         if not self.stopping or not is_enabled(effect):
             return False
         from .conditional import ConditionalDefinition
@@ -105,12 +119,23 @@ class RegionStop:
         if self._stop.question_next and isinstance(effect, ConditionalDefinition):
             self._asked = True
             return True
-        raise RunStopped
+        raise self._ends_before(self._index)
+
+    def _ends_before(self, index: int) -> RunStopped:
+        # After a report nothing else has to run again (see `RegionResume`), so
+        # an ordinary resume still reuses the effects that come next.
+        if not self._region.asks_nodes:
+            self._forget(index)
+        return RunStopped()
+
+    def ended_inside(self) -> None:
+        """The run ended in the effect that ``only_asks`` was called for."""
+        self._forget(self._index + 1)
 
     def after(self, *, was_set: bool = False) -> None:
         """Called after each effect; *was_set* if it is the one of ``--set``."""
         if self._asked:
-            raise RunStopped
+            raise self._ends_before(self._index + 1)
         if self._stop is None:
             return
         if self._stop.take() or (was_set and self._stop.already_set):

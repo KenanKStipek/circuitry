@@ -12,7 +12,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from run_from_cases import DOCUMENTS, saved, start, steps
+from run_from_cases import (
+    DOCUMENTS,
+    SHARED_NAMES,
+    STALE,
+    marked,
+    moods,
+    saved,
+    start,
+    steps,
+)
 
 
 def settled(node: Any) -> Any:
@@ -80,11 +89,12 @@ def test_a_run_from_any_step_ends_like_the_run_that_it_starts_from(
     assert not problems, "\n".join(f"{path}: {what}" for path, what in problems)
 
 
-@pytest.mark.parametrize("name", DOCUMENTS)
+@pytest.mark.parametrize("before", ["nothing", "a finished run"])
+@pytest.mark.parametrize("name", [*DOCUMENTS, *SHARED_NAMES])
 def test_a_run_up_to_any_step_and_resumed_ends_like_the_whole_run(
-    tmp_path: Path, name: str
+    tmp_path: Path, name: str, before: str
 ) -> None:
-    document = DOCUMENTS[name]
+    document = {**DOCUMENTS, **SHARED_NAMES}[name]
     whole, _ = start(tmp_path, document)
     assert whole.ok, whole.error
     state = saved(whole)
@@ -92,7 +102,8 @@ def test_a_run_up_to_any_step_and_resumed_ends_like_the_whole_run(
     for path in steps(state["prime"]):
         if path.endswith(".clean"):
             continue
-        part, _ = start(tmp_path, document, until_path=path)
+        earlier = None if before == "nothing" else marked(state)
+        part, _ = start(tmp_path, document, earlier, until_path=path)
         if not part.ok:
             problems.append((path, part.error))
             continue
@@ -106,3 +117,27 @@ def test_a_run_up_to_any_step_and_resumed_ends_like_the_whole_run(
         if ends[0] != ends[1]:
             problems.append((path, f"another state: {rest.error}"))
     assert not problems, "\n".join(f"{path}: {what}" for path, what in problems)
+
+
+@pytest.mark.parametrize("name", STALE)
+def test_what_a_run_up_to_a_step_makes_stale_runs_again_after_it(
+    tmp_path: Path, name: str
+) -> None:
+    document, step, fails_first, fails_then = STALE[name]
+    whole, _ = start(tmp_path, document, moods())
+    assert whole.ok, whole.error
+    first, _ = start(tmp_path, document, moods(*fails_first))
+    assert first.ok == (not fails_first)
+    left = saved(first) if fails_first else marked(saved(first))
+    second, _ = start(
+        tmp_path,
+        document,
+        {**left, **moods(*fails_then)},
+        resume=not first.ok,
+        until_path=step,
+    )
+    assert second.ok, second.error
+    assert saved(second)["runtime"]["last_run"]["stopped_after"] == step
+    third, _ = start(tmp_path, document, {**saved(second), **moods()}, resume=True)
+    assert third.ok, third.error
+    assert settled(saved(third)["prime"]) == settled(saved(whole)["prime"])

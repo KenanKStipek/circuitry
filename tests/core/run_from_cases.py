@@ -346,6 +346,128 @@ effects:
     ),
 }
 
+#: A document, a step, and what fails (``FAIL`` in ``input.<name>``) in a first run,
+#: and in one after it that ends after the step. That one makes everything after the
+#: step that the first run left stale. It resumes the first one if that failed.
+STALE = {
+    "the steps after it": (
+        """
+effects:
+  - {type: prompt, name: a, template: "a"}
+  - {type: prompt, name: b, on_error: skip, template: "{{input.b}} b"}
+  - {type: prompt, name: c, template: "c {{b.value}}"}
+  - {type: prompt, name: d, template: "{{input.end}} d"}
+""",
+        "prime.b",
+        ("b", "end"),
+        (),
+    ),
+    "a named if, with a group and an if in it": (
+        """
+effects:
+  - {type: prompt, name: b, on_error: skip, template: "{{input.b}} b"}
+  - type: if
+    name: gate
+    if: {mode: model, template: "yes?"}
+    then:
+      - type: dynamic
+        name: g
+        effects: [{type: prompt, name: c, template: "c {{b.value}}"}]
+      - type: if
+        if: {mode: model, template: "yes?"}
+        then: [{type: prompt, name: d, template: "d {{b.value}}"}]
+      - {type: prompt, name: e, template: "{{input.end}} e"}
+""",
+        "prime.b",
+        ("b", "end"),
+        (),
+    ),
+    "an if without a name": (
+        """
+effects:
+  - {type: prompt, name: b, on_error: skip, template: "{{input.b}} b"}
+  - type: if
+    if: {mode: model, template: "yes?"}
+    then:
+      - {type: prompt, name: c, template: "c {{b.value}}"}
+      - {type: prompt, name: d, template: "{{input.end}} d"}
+""",
+        "prime.b",
+        ("b", "end"),
+        (),
+    ),
+    "a step in an if without a name": (
+        """
+effects:
+  - type: if
+    if: {mode: model, template: "yes?"}
+    then:
+      - {type: prompt, name: b, on_error: skip, template: "{{input.b}} b"}
+      - {type: prompt, name: c, template: "c {{b.value}}"}
+      - {type: prompt, name: d, template: "{{input.end}} d"}
+""",
+        "prime.b",
+        ("b", "end"),
+        (),
+    ),
+    "an if whose question fails after the step": (
+        """
+effects:
+  - {type: prompt, name: b, on_error: skip, template: "{{input.b}} b"}
+  - type: if
+    name: gate
+    on_error: skip
+    if: {mode: model, template: "{{input.question}} yes?"}
+    then: [{type: prompt, name: c, template: "c {{b.value}}"}]
+  - {type: prompt, name: d, template: "{{input.end}} d"}
+""",
+        "prime.b",
+        ("b", "end"),
+        ("question",),
+    ),
+    "a while that fails after the step, and a group passes that over": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    on_error: continue
+    effects:
+      - type: loop
+        name: l
+        max_iterations: 3
+        min_iterations: 1
+        while: {mode: model, template: "{{input.question}} more {{iter.count}} <3?"}
+        body: [{type: prompt, name: x, template: "x {{iter.index}}"}]
+""",
+        "prime.g.l.iter_0.x",
+        (),
+        ("question",),
+    ),
+}
+#: Steps that share a name: which one a node is from can't be seen in it.
+SHARED_NAMES = {
+    "a step after the one that a run ends after": """
+effects:
+  - {type: prompt, name: s, template: "outer"}
+  - type: if
+    if: {mode: model, template: "yes?"}
+    then:
+      - {type: prompt, name: x, template: "x {{s.value}}"}
+      - {type: prompt, name: y, template: "y {{s.value}}"}
+      - {type: prompt, name: s, template: "inner {{y.value}}"}
+  - {type: prompt, name: z, template: "z {{s.value}}"}
+""",
+    "a step in an if that is only asked": """
+effects:
+  - {type: prompt, name: s, template: "outer"}
+  - {type: prompt, name: x, template: "x"}
+  - type: if
+    if: {mode: model, template: "yes?"}
+    then: [{type: prompt, name: s, template: "inner {{x.value}}"}]
+  - {type: prompt, name: z, template: "z {{s.value}}"}
+""",
+}
+
 
 class Replies:
     """Answers by the text of the prompt, fails at a FAIL in it, and notes what it
@@ -412,3 +534,20 @@ def steps(node: Any, path: str = "prime") -> Iterator[str]:
             yield f"{path}.{key}"
         else:
             yield from steps(value, f"{path}.{key}")
+
+
+def marked(state: Any) -> Any:
+    """*state* with ``STALE`` as the value of every prompt and tool in it."""
+    state = json.loads(json.dumps(state))
+    for path in steps(state["prime"]):
+        node = state
+        for part in path.split("."):
+            node = node[part]
+        node["value"] = "STALE"
+    return state
+
+
+def moods(*failing: str) -> Any:
+    """A state with the inputs of a ``STALE`` document."""
+    names = ("b", "question", "end")
+    return {"input": {name: "FAIL" if name in failing else "good" for name in names}}
