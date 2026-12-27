@@ -16,7 +16,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 
 from circuitry.cli.logging_setup import configure_cli_logging, reset_cli_logging
-from circuitry.output import ResilientConsole
+from circuitry.output import ResilientConsole, console, console_on_stderr
 
 
 class _HungUpTTY(io.TextIOBase):
@@ -152,3 +152,28 @@ def test_a_warning_on_stderr_only_shows(capsys: pytest.CaptureFixture[str]) -> N
     finally:
         reset_cli_logging()
     assert capsys.readouterr().err == "WARNING: named ]52;c;ZWNobyBoaQ==\\[2J31m\n"
+
+
+def test_console_on_stderr_asks_that_stream_whether_it_shows_colour(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """stdout is a terminal, stderr a file: no escape sequence goes there."""
+
+    class _Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    out, err = _Terminal(), io.StringIO()
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr("sys.stdout", out)
+    monkeypatch.setattr("sys.stderr", err)
+    monkeypatch.setattr(console, "_color_system", console._detect_color_system())
+
+    with console_on_stderr():
+        console.print("[green]a step[/green]")
+    console.print("[green]the rest[/green]")
+
+    assert err.getvalue() == "a step\n"
+    assert "the rest" in out.getvalue()
+    assert "\x1b[" in out.getvalue()

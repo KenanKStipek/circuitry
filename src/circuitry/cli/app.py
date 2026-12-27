@@ -25,7 +25,7 @@ from ..core.resume import _legacy_document_sha256
 from ..core.saved_state import dumps_saved_state
 from ..core.store import build_persistence_backend
 from ..core.yaml_load import load_yaml
-from ..output import ResilientConsole, print_text, without_controls
+from ..output import ResilientConsole, console_on_stderr, print_text, without_controls
 
 # The wizard host (chat's transcript, verdict, and save logic) — `cof wizard`
 # drives the exact same functions `circuitry.tui.chat.ChatScreen` does, so the
@@ -1218,7 +1218,10 @@ def run_cmd(
             "that succeeds prints nothing."
         ),
     ),
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detailed progress."),
+    verbose: bool = typer.Option(
+        False, "--verbose", "-v",
+        help="Show detailed progress; with --tail, on stderr.",
+    ),
     live_state: Path | None = typer.Option(
         None, "--live-state",
         help="Mirror state atomically to this file while the run goes (at most every "
@@ -1327,7 +1330,8 @@ def run_cmd(
         help=(
             "Print each prompt effect's complexity score, band, and model "
             "choice as it dispatches. Needs runtime.complexity.scoring.enabled; "
-            "prints nothing if scoring is off. Suppressed by --quiet/--json."
+            "prints nothing if scoring is off. Suppressed by --quiet/--json; "
+            "with --tail, on stderr."
         ),
     ),
     decompose_out: Path | None = typer.Option(
@@ -1670,8 +1674,11 @@ def run_cmd(
     # --explain-routing prints its own line per prompt effect as it dispatches
     # (see cli.explain_routing); --quiet and --json both mean "no prose on
     # stdout", so either suppresses it same as the header/status text above.
+    # `--tail` keeps stdout for the value, so it goes to stderr then; the spinner
+    # goes with it, or the two would write over each other on a terminal.
+    progress_console = err_console if tail and explain_routing else console
     effect_start_observer = (
-        make_explain_routing_observer(console.print)
+        make_explain_routing_observer(progress_console.print)
         if explain_routing and not (quiet or json_out)
         else None
     )
@@ -1732,10 +1739,12 @@ def run_cmd(
     # status spinner for the duration of the y/N ask (_status_pausing_prompt)
     # rather than this run losing the spinner outright on the mere chance one
     # might — most interactive runs never need to ask at all.
-    status_cm = console.status("[cyan]Running…[/cyan]") if show_status else nullcontext()
+    status_cm = progress_console.status("[cyan]Running…[/cyan]") if show_status else nullcontext()
     # SIGTERM for the duration of the run only (#338) — same resumable
     # cleanup path Ctrl-C/SIGINT already take, see `cli.interrupts`.
-    with status_cm, sigterm_as_interrupt():
+    with (
+        console_on_stderr() if tail else nullcontext(), status_cm, sigterm_as_interrupt()
+    ):
         if show_status:
             status_holder["status"] = status_cm
         result = run(req)
@@ -1958,7 +1967,10 @@ def run_library_cmd(
             "that succeeds prints nothing."
         ),
     ),
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detailed progress."),
+    verbose: bool = typer.Option(
+        False, "--verbose", "-v",
+        help="Show detailed progress; with --tail, on stderr.",
+    ),
     live_state: Path | None = typer.Option(
         None, "--live-state",
         help="Mirror state atomically to this file while the run goes (at most every "
@@ -2011,7 +2023,8 @@ def run_library_cmd(
         help=(
             "Print each prompt effect's complexity score, band, and model "
             "choice as it dispatches. Needs runtime.complexity.scoring.enabled; "
-            "prints nothing if scoring is off. Suppressed by --quiet/--json."
+            "prints nothing if scoring is off. Suppressed by --quiet/--json; "
+            "with --tail, on stderr."
         ),
     ),
     scoring: bool | None = typer.Option(
@@ -2136,8 +2149,9 @@ def run_library_cmd(
         else:
             initial_state = inline
 
+    progress_console = err_console if tail and explain_routing else console
     effect_start_observer = (
-        make_explain_routing_observer(console.print)
+        make_explain_routing_observer(progress_console.print)
         if explain_routing and not (quiet or json_out)
         else None
     )
@@ -2184,10 +2198,12 @@ def run_library_cmd(
         ),
     )
 
-    status_cm = console.status("[cyan]Running…[/cyan]") if show_status else nullcontext()
+    status_cm = progress_console.status("[cyan]Running…[/cyan]") if show_status else nullcontext()
     # SIGTERM for the duration of the run only (#338) — same resumable
     # cleanup path Ctrl-C/SIGINT already take, see `cli.interrupts`.
-    with status_cm, sigterm_as_interrupt():
+    with (
+        console_on_stderr() if tail else nullcontext(), status_cm, sigterm_as_interrupt()
+    ):
         if show_status:
             status_holder["status"] = status_cm
         result = run(req)

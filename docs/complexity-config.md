@@ -321,7 +321,8 @@ recomputation:
   `why` says to whom.
 
 `--quiet` and `--json` both suppress it, same as the rest of a run's prose
-output. It composes with `--verbose`: the two report different things (token
+output. With `--tail`, it goes to stderr, and so does what `--verbose` prints.
+It composes with `--verbose`: the two report different things (token
 counts and timing vs. score and model choice), so nothing is printed twice.
 
 #### Try it: one orchestration, three answers

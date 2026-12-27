@@ -72,6 +72,29 @@ def test_tail_into_a_pipe_prints_the_value_and_nothing_else(tmp_path: Path) -> N
     assert _cof(tmp_path, "good.yml", "--tail", "--out", "run.json").stdout == "done\n"
 
 
+def test_tail_leaves_stdout_to_the_value_whatever_else_is_asked_for(tmp_path: Path) -> None:
+    """What `--explain-routing` and `--verbose` say goes to stderr."""
+    (tmp_path / "ask.yml").write_text(
+        "model: m\neffects:\n"
+        "  - {name: ask, type: prompt, template: 'What is new?'}\n"
+        "  - {name: say, type: report, message: done}\n",
+        encoding="utf-8",
+    )
+    asked = ("ask.yml", "--dry-run", "--scoring", "--explain-routing", "--verbose")
+
+    tail = _cof(tmp_path, *asked, "--tail")
+    again = _cof(tmp_path, "--last")
+
+    for result in (tail, again):
+        assert json.loads(result.stdout)["message"] == "done", result.stderr
+        assert "▸ prime.ask score" in result.stderr
+        assert "✓" in result.stderr
+    # Without `--tail`, the steps are on stdout, where they were.
+    said = _cof(tmp_path, *asked)
+    assert "✓" in said.stdout
+    assert "✓" not in said.stderr
+
+
 def test_tail_into_a_pipe_still_says_which_run_failed(tmp_path: Path) -> None:
     (tmp_path / "bad.yml").write_text(BAD, encoding="utf-8")
     result = _cof(tmp_path, "bad.yml", "--tail")

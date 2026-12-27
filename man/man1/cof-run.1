@@ -44,7 +44,7 @@ Suppress non-essential output. With --out and without --json, a run that
 succeeds prints nothing.
 .TP
 .B --verbose, -v
-Show detailed progress.
+Show detailed progress; with --tail, on stderr.
 .TP
 .B --live-state
 \fILIVE_STATE\fR Mirror state atomically to this file while the run goes (at
@@ -123,7 +123,7 @@ the orchestration.
 .B --explain-routing
 Print each prompt effect's complexity score, band, and model choice as it
 dispatches. Needs runtime.complexity.scoring.enabled; prints nothing if
-scoring is off. Suppressed by --quiet/--json.
+scoring is off. Suppressed by --quiet/--json; with --tail, on stderr.
 .TP
 .B --decompose-out
 \fIDECOMPOSE_OUT\fR Write every triggered decomposition's generated

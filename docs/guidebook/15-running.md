@@ -47,7 +47,7 @@ false
 
 `jq` is a small program that picks something out of JSON. The path is the one that you know from the document, with a dot in front.
 
-**Only the last value.** `--tail` gives another program, or a file, the value of the last step and nothing around it. On a terminal, `--quiet` leaves out the rest, too. That suits a document that ends with a text:
+**Only the last value.** `--tail` gives another program, or a file, the value of the last step and nothing around it. What `--verbose` prints goes to standard error with it, so the other program gets only the value. On a terminal, `--quiet` leaves out the rest, too. That suits a document that ends with a text:
 
 ```bash
 cof run title.yml -e issue="1h30m is refused" --tail --quiet
