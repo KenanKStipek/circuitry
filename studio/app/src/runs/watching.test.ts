@@ -85,7 +85,17 @@ it("tells a decision, and not every token", async () => {
 });
 
 it("asks before a run that needs something or takes an input, and else starts it", async () => {
-  const none = { needs: [], not_found: [], asks: [], unsupported: [], inputs: [], last: {} };
+  const none = {
+    needs: [],
+    library: [],
+    not_found: [],
+    not_fetched: [],
+    must_fetch: false,
+    asks: [],
+    unsupported: [],
+    inputs: [],
+    last: {},
+  };
   const { watching, pass } = await watch("", { beforeRun: async () => none });
   expect(await watching.beginRun("issue.yml")).toBe(true);
 

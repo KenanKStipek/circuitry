@@ -156,7 +156,10 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
         : [];
       return {
         needs,
+        library: [],
         not_found: [],
+        not_fetched: [],
+        must_fetch: false,
         asks: allowed.has(document) ? [] : needs.map(({ word }) => word),
         unsupported: address.has("unsupported") ? ["The tool `git` isn't in electricity yet"] : [],
         inputs: await inputsOf(document),

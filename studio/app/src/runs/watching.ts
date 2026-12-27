@@ -308,7 +308,8 @@ export function createWatching({ core, failed }: WatchingStart) {
     async beginRun(path: string): Promise<boolean> {
       try {
         const before = await core.beforeRun(path);
-        if (before.asks.length > 0 || before.inputs.length > 0 || before.unsupported.length > 0) {
+        const asks = before.asks.length > 0 || before.inputs.length > 0;
+        if (asks || before.unsupported.length > 0 || before.not_fetched.length > 0) {
           setAsked({ document: path, before, problem: null });
           return false;
         }

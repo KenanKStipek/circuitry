@@ -244,10 +244,19 @@ export type BeforeRun = BeforeRun_Serialize | BeforeRun_Deserialize;
 export type BeforeRun_Deserialize = {
 	needs: Need[],
 	/**
-	 *  The documents that it uses and that aren't found before it runs, as they are written. What
-	 *  they need isn't known.
+	 *  The library documents among what needs something, by the names that the document has for
+	 *  them. A yes to one is recorded as `cof trust` does it. One that has it isn't here.
+	 */
+	library: string[],
+	/**
+	 *  The other documents that it uses and that aren't found before it runs, as they are written.
+	 *  What they need isn't known.
 	 */
 	not_found: string[],
+	/**  The ones in a repository that was never fetched, with the command that fetches it. */
+	not_fetched: string[],
+	/**  No engine starts before that. */
+	must_fetch: boolean,
 	/**  What nobody has said yes to yet, for `RunOptions::allow`. Empty when there is nothing to ask. */
 	asks: string[],
 	/**  Why electricity can't run it. */
@@ -260,10 +269,19 @@ export type BeforeRun_Deserialize = {
 export type BeforeRun_Serialize = {
 	needs: Need[],
 	/**
-	 *  The documents that it uses and that aren't found before it runs, as they are written. What
-	 *  they need isn't known.
+	 *  The library documents among what needs something, by the names that the document has for
+	 *  them. A yes to one is recorded as `cof trust` does it. One that has it isn't here.
+	 */
+	library: string[],
+	/**
+	 *  The other documents that it uses and that aren't found before it runs, as they are written.
+	 *  What they need isn't known.
 	 */
 	not_found: string[],
+	/**  The ones in a repository that was never fetched, with the command that fetches it. */
+	not_fetched: string[],
+	/**  No engine starts before that. */
+	must_fetch: boolean,
 	/**  What nobody has said yes to yet, for `RunOptions::allow`. Empty when there is nothing to ask. */
 	asks: string[],
 	/**  Why electricity can't run it. */
@@ -738,7 +756,10 @@ export type Need = {
 	word: string,
 	/**  `writes or deletes files` */
 	about: string,
-	/**  Which steps need it: `tests · shell`, or `plan · reflector · shell` where a model may use it. */
+	/**
+	 *  Which steps need it: `tests · shell`, or `plan · reflector · shell` where a model may use it.
+	 *  A step of a library document has its name in front: `utilities/fetch · page · http`.
+	 */
 	by: string[],
 };
 

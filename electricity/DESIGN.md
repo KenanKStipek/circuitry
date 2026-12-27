@@ -190,7 +190,8 @@ electricity-redaction    the shared deny-list redaction + capability tags (used 
                           adapters, and runtime plugins alike)
 electricity-config       config.json parsing, the merged runtime: view
 electricity-platform     what the operating system does differently: where a path leads, private
-                         files, ending a program with all it started, stopping a run; one
+                         files, ending a program with all it started, stopping a run, and
+                         where the run is that a document is looked at for; one
                          interface each, with a Unix and a Windows implementation
 electricity              the public library crate (`lib.rs`: `run_orchestration`, embedding API)
 electricity-cli           the binary — argument parsing, signal handling, process exit codes

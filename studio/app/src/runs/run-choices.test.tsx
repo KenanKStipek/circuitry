@@ -54,7 +54,10 @@ async function open(address = "", core: Partial<Core> = {}) {
 
 const before = (more: Partial<BeforeRun>): BeforeRun => ({
   needs: [],
+  library: [],
   not_found: [],
+  not_fetched: [],
+  must_fetch: false,
   asks: [],
   unsupported: [],
   inputs: [],
@@ -138,6 +141,35 @@ it("names the documents that aren't found before the run", async () => {
   expect(dialog.textContent).toContain("Not found from here: lib/child.yml");
   expect(dialog.textContent).not.toContain("It uses");
   expect(screen.getByRole("button", { name: "Allow and Run" })).toBeTruthy();
+});
+
+it("says which needs are a library document's, and where that yes is kept", async () => {
+  const needs = [{ word: "shell", about: "runs programs on this computer", by: ["shelf:list · ls · shell"] }];
+  const asks = ["library:ab12:shelf:list · shell"];
+  const { startRun, press, openFolder } = await open("", {
+    beforeRun: async () => before({ needs, library: ["shelf:list"], asks }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("shelf:list · ls · shell");
+  expect(dialog.textContent).toContain("From a library: shelf:list. That yes is recorded");
+  await press("Allow and Run");
+  expect(startRun.mock.calls[0]?.[2]).toEqual({ label: null, engine: null, allow: asks });
+});
+
+it("names the command for a library that wasn't fetched, and runs nothing before that", async () => {
+  const why = "use ref 'hub:part' cannot be resolved: run `cof library refresh hub`";
+  const { startRun, press, openFolder } = await open("", {
+    beforeRun: async () => before({ not_fetched: [why], must_fetch: true, asks: ["use:hub:part"] }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain(why);
+  expect(dialog.textContent).not.toContain("Allow it?");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Run" }).disabled).toBe(true);
+  expect(startRun).not.toHaveBeenCalled();
 });
 
 it("offers cof for what electricity can't run", async () => {

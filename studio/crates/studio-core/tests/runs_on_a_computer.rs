@@ -53,6 +53,7 @@ impl Desk {
         let mut environment = Environment::default();
         for (name, value) in [
             ("HOME", home.as_os_str()),
+            ("USERPROFILE", home.as_os_str()),
             ("OSI_PROCESS_SCAN", "0".as_ref()),
         ] {
             environment.0.insert(name.into(), value.into());
@@ -435,6 +436,7 @@ impl Desk {
         let mut command = std::process::Command::new(electricity().unwrap());
         command.arg("run").arg(document).arg("--quiet").env_clear();
         command.env("HOME", &self.places.home);
+        command.env("USERPROFILE", &self.places.home);
         command.env("PATH", std::env::var_os("PATH").unwrap());
         command.current_dir(document.parent().unwrap());
         let output = command.output().unwrap();

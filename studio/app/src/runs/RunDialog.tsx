@@ -29,7 +29,7 @@ function RunForm(props: { asked: Asked }) {
   let form!: HTMLFormElement;
   const isUnsupported = () => before().unsupported.length > 0;
   const cof = () => engines()?.cof;
-  const canRun = () => !isUnsupported() || cof()?.new_enough === true;
+  const canRun = () => !before().must_fetch && (!isUnsupported() || cof()?.new_enough === true);
 
   onSettled(() => {
     form.querySelector<HTMLElement>("textarea, button[type=submit]")?.focus();
@@ -85,7 +85,15 @@ function RunForm(props: { asked: Asked }) {
           </Show>
         </section>
       </Show>
-      <Show when={asks()}>
+      <Show when={before().not_fetched.length > 0}>
+        <section aria-label="What must be fetched">
+          <h3 class="sub">Not fetched yet</h3>
+          <ul class="run-needs">
+            <For each={before().not_fetched}>{(why) => <li>{why}</li>}</For>
+          </ul>
+        </section>
+      </Show>
+      <Show when={asks() && !before().must_fetch}>
         <section aria-label="What it needs">
           <Show when={before().needs.length > 0}>
             <h3 class="sub">
@@ -113,6 +121,12 @@ function RunForm(props: { asked: Asked }) {
             </p>
           </Show>
           <p class="muted">Allow it? The Studio asks again when the document needs something else.</p>
+          <Show when={before().library.length > 0}>
+            <p class="muted">
+              From a library: <b>{before().library.join(", ")}</b>. That yes is recorded for each such document until it or
+              something it uses changes, as <code>cof trust</code> does it, and holds for cof and electricity too.
+            </p>
+          </Show>
         </section>
       </Show>
       <Show when={before().inputs.length > 0}>
@@ -153,7 +167,7 @@ function RunForm(props: { asked: Asked }) {
       </Show>
       <div class="pane-actions">
         <Button class="btn btn-primary" type="submit" data-press="off" disabled={!canRun()}>
-          {isUnsupported() ? "Run with cof" : asks() ? "Allow and Run" : "Run"}
+          {isUnsupported() ? "Run with cof" : asks() && !before().must_fetch ? "Allow and Run" : "Run"}
         </Button>
         <Button class="btn btn-ghost" onClick={() => studio.watching.dontRun()}>
           Cancel
