@@ -798,7 +798,8 @@ structure — except at a security-sensitive key (`type`, `provider`,
 `allow_tools`, `allowed_commands`, `shell`, `inline`, `path`, `ref`,
 `orchestration`, and a condition's `mode` that renders to `decision`), where even a value that merely *renders to* what the
 author could have written counts as generated: a Mustache tag that renders
-to `shell` today can render to anything else tomorrow, and a nested
+to `shell` today can render to anything else tomorrow, a tag there that
+waits for a step of the child counts too, and a nested
 `inline:`/`path:`/`ref:`/`orchestration:` that renders to a different
 document than the author wrote must never pass as the author's own just
 because the surrounding structure still matches. A parse failure (the

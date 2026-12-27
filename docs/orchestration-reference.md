@@ -2349,7 +2349,8 @@ security-sensitive field (`type`, `provider`, `allow_tools`,
 condition's `mode` that renders to `decision`) that
 only matches the rendered document's value by coincidence rather than
 appearing in the unrendered text verbatim — a Mustache tag that renders to
-`shell` today can render to anything else tomorrow, and a nested
+`shell` today can render to anything else tomorrow, a tag there that waits
+for a step of the child counts too, and a nested
 `inline:`/`path:`/`ref:`/`orchestration:` that only matches by rendered
 value is never the author's own either.
 
