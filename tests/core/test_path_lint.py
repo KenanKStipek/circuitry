@@ -306,21 +306,21 @@ def test_no_path_that_has_a_value_is_named(seed: int) -> None:
         # No input is declared, so any can be meant.
         "effects: [{type: yield, name: a, template: '{{input.x}}'}]",
         # An item can have names of its own.
-        "interface: {inputs: {cases: {type: array}}}\n"
-        "effects: [{type: yield, name: a, template: '{{#input.cases}}{{input.q}}{{state.q}}{{/input.cases}}'}]",
+        ("interface: {inputs: {cases: {type: array}}}\n"
+        "effects: [{type: yield, name: a, template: '{{#input.cases}}{{input.q}}{{state.q}}{{/input.cases}}'}]"),
         # What stands around a tag is no path, nor is a comment.
         "effects: [{type: yield, name: a, template: 'prime.x.value {{! {{prime.x.value}} }}'}]",
         # A quoted text and other delimiters.
         "effects: [{type: yield, name: a, template: '{{=<% %>=}}{{prime.x.value}}<%={{ }}=%>'}]",
         # A loop without a name has run the step before.
-        "effects: [{type: loop, each: {in: input.items}, body: ["
-        "{type: yield, name: a, template: '{{prime.b.value}}'}, {type: yield, name: b, template: x}]}]",
+        ("effects: [{type: loop, each: {in: input.items}, body: ["
+        "{type: yield, name: a, template: '{{prime.b.value}}'}, {type: yield, name: b, template: x}]}]"),
         # Names that a text brings.
-        "effects: [{type: use, name: u, inline: \"{{{input.plan}}}\\n  - {type: yield, name: c, "
-        "template: '{{prime.b.value}}'}\"}]",
+        ("effects: [{type: use, name: u, inline: \"{{{input.plan}}}\\n  - {type: yield, name: c, "
+        "template: '{{prime.b.value}}'}\"}]"),
         # A loop, a step or a prompt's own input can be called `state`.
-        "effects: [{type: loop, name: l, each: {in: input.items, as: state}, body: ["
-        "{type: yield, name: a, template: '{{state.x}}'}]}]",
+        ("effects: [{type: loop, name: l, each: {in: input.items, as: state}, body: ["
+        "{type: yield, name: a, template: '{{state.x}}'}]}]"),
         "effects: [{type: prompt, name: a, inputs: {state: {x: 1}}, template: '{{state.x}}'}]",
         # The expression of `cel` isn't rendered.
         "effects: [{type: tool, name: a, provider: cel, params: {expr: \"'{{state.input.x}}'\"}}]",

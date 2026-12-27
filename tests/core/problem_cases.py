@@ -260,8 +260,8 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "unknown-state-path", "effects[1].template", "'{{prime.lok.value}}'", "prime.look",
     ),
     "a step that isn't there, close to two": (
-        "effects:\n  - {type: yield, name: draft_1, template: x}\n  - {type: yield, name: draft_2, template: x}\n"
-        "  - {type: yield, name: a, template: '{{prime.draft_3.value}}'}\n",
+        ("effects:\n  - {type: yield, name: draft_1, template: x}\n  - {type: yield, name: draft_2, template: x}\n"
+        "  - {type: yield, name: a, template: '{{prime.draft_3.value}}'}\n"),
         "unknown-state-path", "effects[2].template", "'{{prime.draft_3.value}}'", None,
     ),
     "a step that runs later": (

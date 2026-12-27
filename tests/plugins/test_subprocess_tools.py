@@ -973,6 +973,6 @@ def test_weather_curl_failure_does_not_echo_cmd(
 
 def test_run_binary_names_a_cwd_that_is_missing(tmp_path: Path) -> None:
     missing = str(tmp_path / "gone")
-    with pytest.raises(RuntimeError, match="^cwd not found: .*gone") as raised:
+    with pytest.raises(RuntimeError, match=r"^cwd not found: .*gone") as raised:
         run_binary(binary="echo", args=[], cwd=missing)
     assert "binary not found" not in str(raised.value)
