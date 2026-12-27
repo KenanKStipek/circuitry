@@ -343,7 +343,7 @@ def _random_runs(folder: Path, binary: Path, url: str, seed: int, starts: int = 
                     engines.both(told["state"], from_path=rng.choice(there))
 
 
-@pytest.mark.parametrize("seeds", [range(n, n + 5) for n in range(0, 25, 5)], ids=str)
+@pytest.mark.parametrize("seeds", [range(n, n + 5) for n in range(75, 100, 5)], ids=str)
 def test_random_documents(
     tmp_path: Path,
     electricity_binary: Path,

@@ -1304,13 +1304,6 @@ def run(req: RunRequest) -> RunResult:
             )
             runtime_config[LIBRARY_PINS_KEY] = LibraryPins(library_refs)
             state[root_def.name] = rewound.state[root_def.name]
-            warnings.extend(rewound.notes)
-            state["runtime"]["last_run"]["from"] = {
-                "run_id": earlier_run_id,
-                "step": req.from_path or req.set_values[0][0],
-                "edited": [path for path, _value in req.set_values],
-            }
-            state["runtime"]["last_run"]["reused"] = rewound.reused
         elif req.resume:
             drop_bad_writes(state.get(root_def.name))
         if not req.validate_only and req.until_path is not None:
@@ -1330,6 +1323,14 @@ def run(req: RunRequest) -> RunResult:
                 already_set=req.from_path is None
                 and any(path == req.until_path for path, _value in req.set_values),
             )
+        if rewound is not None:
+            warnings.extend(rewound.notes)
+            state["runtime"]["last_run"]["from"] = {
+                "run_id": earlier_run_id,
+                "step": req.from_path or req.set_values[0][0],
+                "edited": [path for path, _value in req.set_values],
+            }
+            state["runtime"]["last_run"]["reused"] = rewound.reused
 
         # Preflight (Story 1). Resolved but before the run-default adapter is
         # actually built, before any LLM / tool effect runs. ``--skip-preflight``

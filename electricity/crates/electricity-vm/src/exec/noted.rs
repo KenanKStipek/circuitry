@@ -163,7 +163,9 @@ pub(crate) fn begin_step(
     let is_last = with_writes(store, &place.node, |writes| {
         writes::last_write(writes, &place.key, name).and_then(writes::by) == Some(&place.key)
     });
-    if is_last != Some(true) || place.shared_since.is_some() {
+    // A branch of a tree that hasn't finished begins without its node.
+    let is_there = matches!(store.child(parent, &key(name)), Ok(Some(_)));
+    if is_last != Some(true) || place.shared_since.is_some() || !is_there {
         note(store, parent, name, place);
         return Resume::No;
     }
