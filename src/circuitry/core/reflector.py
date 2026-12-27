@@ -23,6 +23,7 @@ from .effect_identity import call_path
 from .label import render_effect_label
 from .primes import REFLECTOR_PRIME_V1
 from .store import Store
+from .template_quote import as_template
 from .templates import render_template
 from .use import UseDefinition, UseRuntime, _clean_yaml_fences
 
@@ -494,13 +495,18 @@ def _best_effort_context(store: Store) -> str:
 def _prepend_prime_to_plan_prompt(
     *, inner: DynamicDefinition, plan_from_step: str, prime_text: str
 ) -> DynamicDefinition:
-    """Shallow-clone DynamicDefinition, prepending prime to the plan prompt's template."""
+    """Shallow-clone DynamicDefinition, prepending prime to the plan prompt's template.
+
+    *prime_text* is rendered already. The tags that are left in it are for the
+    planner to read, so they go through the prompt's own rendering as text."""
     from .prompt import PromptDefinition
+
+    prime = as_template(prime_text)
 
     new_effects: list[Any] = []
     for s in inner.effects:
         if isinstance(s, PromptDefinition) and s.name == plan_from_step:
-            new_effects.append(replace(s, template=prime_text + (s.template or "")))
+            new_effects.append(replace(s, template=prime + (s.template or "")))
         else:
             new_effects.append(s)
 

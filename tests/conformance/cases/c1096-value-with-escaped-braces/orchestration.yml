@@ -1,0 +1,59 @@
+# In double quotes YAML reads a brace out of an escape, or out of two lines. A
+# value that writes its tag like that is text all the same.
+name: c1096-value-with-escaped-braces
+adapter: scripted
+model: test
+effects:
+  - type: use
+    name: child
+    allow_tools: [json]
+    inline: |
+      effects:
+        - {type: yield, name: a, template: SECRET}
+        - {type: yield, name: x, template: "{{input.x}} {{{input.x}}}"}
+        - {type: yield, name: upper_x, template: "{{input.upper_x}} {{{input.upper_x}}}"}
+        - {type: yield, name: u, template: "{{input.u}} {{{input.u}}}"}
+        - {type: yield, name: long_u, template: "{{input.long_u}} {{{input.long_u}}}"}
+        - {type: yield, name: folded, template: "{{input.folded}} {{{input.folded}}}"}
+        - {type: yield, name: before_a_tag, template: "{{{input.brace}}}{{prime.a.meta.error}}"}
+        - type: yield
+          name: quoted
+          template: {{{input.quoted}}}
+        - type: tool
+          name: parsed
+          provider: json
+          params: {mode: stringify}
+          params_json: '{"input": "{{{input.u}}} {{prime.a.meta.error}}"}'
+        - type: use
+          name: deeper
+          inline: |
+            effects:
+              - {type: yield, name: a, template: SECRET}
+              - {type: yield, name: b, template: "{{{input.x}}} {{{input.folded}}}"}
+          outputs: {b: prime.b.value}
+    outputs:
+      x: prime.x.value
+      upper_x: prime.upper_x.value
+      u: prime.u.value
+      long_u: prime.long_u.value
+      folded: prime.folded.value
+      before_a_tag: prime.before_a_tag.value
+      quoted: prime.quoted.value
+      parsed: prime.parsed.value
+      deeper: prime.deeper.value.b
+  - {type: yield, name: escaped, template: "{{{input.x}}}"}
+  - {type: yield, name: folded, template: "{{{input.folded}}}"}
+  - type: reflector
+    name: plan_it
+    prime_template: "Plan it."
+    effects:
+      - {type: prompt, name: propose_steps, template: "propose steps"}
+interface:
+  inputs:
+    x: {type: string, default: '\x7b\x7bprime.a.value}}'}
+    upper_x: {type: string, default: '{\x7B{prime.a.value}}}'}
+    u: {type: string, default: '\u007b\u007bprime.a.value}}'}
+    long_u: {type: string, default: '\U0000007b{prime.a.value}}'}
+    folded: {type: string, default: "{\\\n              {prime.a.value}}"}
+    brace: {type: string, default: '\x7b'}
+    quoted: {type: string, default: '"\x7b\x7bprime.a.value}} {{prime.a.value}}"'}

@@ -724,6 +724,7 @@ fn check_bare_refs(
     loop_names: &BTreeSet<String>,
     location: &str,
 ) -> Result<(), CompileError> {
+    let text: &str = &electricity_template::without_quotes(text, 'x');
     for capture in mustache_tag_regex().captures_iter(text) {
         let key = &capture[1];
         let root = key.split('.').next().unwrap_or(key);
@@ -1219,6 +1220,22 @@ mod tests {
             err.0
                 .contains("bare '{{x.value}}' refers to declared interface input 'x'")
         );
+    }
+
+    #[test]
+    fn bare_input_refs_allows_a_name_in_a_text_that_is_quoted() {
+        let quoted = electricity_template::as_template("{{doc}} {{", false);
+        let check = |text: &str| {
+            check_bare_refs(
+                text,
+                &names(&["doc"]),
+                &names(&[]),
+                &names(&[]),
+                "effects[0]",
+            )
+        };
+        assert!(check(&quoted).is_ok());
+        assert!(check(&format!("{quoted}{{{{doc}}}}")).is_err());
     }
 
     #[test]

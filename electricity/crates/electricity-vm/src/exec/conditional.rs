@@ -105,6 +105,7 @@ pub(crate) fn execute_conditional<'a>(
 
                 let effect_path = frame.effect_path(&op.path);
                 let instance = observer.effect_start(&effect_path, own_label.as_deref());
+                let own_chain = super::scope::enter_container(store, ctx_chain, frame, name, &node);
                 let result = decide_and_run(
                     op,
                     cond,
@@ -113,8 +114,8 @@ pub(crate) fn execute_conditional<'a>(
                     store,
                     &node,
                     Some((&node, &meta)),
-                    ctx_chain,
-                    frame,
+                    &own_chain,
+                    &frame.within(name),
                     run_ctx,
                     observer,
                     token,
@@ -238,9 +239,8 @@ fn write_conditional_meta_start(
 /// keeps faithfully: `build_overlay`'s own `parent = ctx.get("prime")`
 /// read happens once, from *ctx_chain* as it stood *before* the current
 /// step ran -- so a sibling container the *next* step itself creates
-/// still isn't visible to that step's own overlay (Python's own
-/// `scope_ctx` has exactly the same gap; `tests/conditional.rs`'s own
-/// "second branch step" test pins this down). The branch's own first
+/// isn't in that overlay; [`super::scope::enter_container`] puts it there
+/// when it starts (#1095). The branch's own first
 /// step runs against *ctx_chain* exactly as received -- never wrapped
 /// in an overlay at all, since nothing has been written yet to build
 /// one from.
@@ -542,9 +542,16 @@ async fn decide_and_run<'a>(
         }
     }
 
-    let own_names: HashSet<Value> = branch_ops
-        .iter()
-        .filter_map(|o| o.name.clone().map(Value::Str))
+    let branch = if result {
+        Some(then_)
+    } else {
+        else_.as_deref()
+    };
+    let own_names: HashSet<Value> = branch
+        .map(|region| super::dynamic::region_effect_names(region, None))
+        .unwrap_or_default()
+        .into_iter()
+        .map(Value::Str)
         .collect();
     let baseline: HashSet<Value> = branch_parent.borrow().keys().cloned().collect();
     // The branch's own first step runs against *ctx_chain* exactly as
@@ -561,9 +568,11 @@ async fn decide_and_run<'a>(
     // display level deeper than the conditional itself -- the same
     // ambient bump `core/conditional.py::ConditionalRuntime.execute`
     // gives every branch effect (`depth=self.depth + 1`, `:313-410`).
-    let branch_frame = frame.with_display_depth(crate::complexity::depth::branch_or_body_ambient(
-        frame.display_depth(),
-    ));
+    let branch_frame = frame
+        .with_display_depth(crate::complexity::depth::branch_or_body_ambient(
+            frame.display_depth(),
+        ))
+        .for_a_body();
 
     for (index, child_op) in branch_ops.iter().enumerate() {
         match execute_op(
@@ -597,7 +606,14 @@ async fn decide_and_run<'a>(
                 step_chain = if local.is_empty() {
                     ctx_chain.clone()
                 } else {
-                    vec![CtxSource::Live(build_overlay(ctx_chain, &local))]
+                    let overlay = build_overlay(ctx_chain, &local);
+                    vec![CtxSource::Live(super::scope::after_a_step(
+                        store,
+                        overlay,
+                        frame,
+                        branch_parent,
+                        &local,
+                    ))]
                 };
             }
             Err(e) => {

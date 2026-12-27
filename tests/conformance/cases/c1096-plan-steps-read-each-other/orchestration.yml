@@ -1,0 +1,10 @@
+name: c1096-plan-steps-read-each-other
+adapter: scripted
+model: test
+effects:
+  - {type: yield, name: goal, template: "Answer it."}
+  - type: reflector
+    name: plan_it
+    prime_template: "Plan it."
+    effects:
+      - {type: prompt, name: propose_steps, template: "propose steps"}

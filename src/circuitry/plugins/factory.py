@@ -670,6 +670,14 @@ def _supported_names() -> tuple[str, ...]:
 SUPPORTED_PLUGINS = tuple(_supported_names())
 
 
+def unknown_plugin_message(plugin_name: str) -> str:
+    supported = ", ".join(_supported_names())
+    return (
+        f"Unknown plugin: {plugin_name!r}. Supported plugins: {supported}. "
+        "Check the 'provider' field on your tool effect."
+    )
+
+
 def build_plugin(
     *,
     plugin_name: str,
@@ -696,11 +704,7 @@ def build_plugin(
 
     builder = PLUGIN_REGISTRY.get(plugin_name)
     if builder is None:
-        supported = ", ".join(_supported_names())
-        raise ValueError(
-            f"Unknown plugin: {plugin_name!r}. Supported plugins: {supported}. "
-            "Check the 'provider' field on your tool effect."
-        )
+        raise ValueError(unknown_plugin_message(plugin_name))
 
     cfg = plugins_cfg.get(plugin_name) or {}
     if plugin_name == "systemone":

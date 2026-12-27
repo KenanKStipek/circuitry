@@ -1,0 +1,12 @@
+name: c1096-name-in-both
+effects:
+  - {type: yield, name: a, template: "around"}
+  - {type: yield, name: c, template: "around"}
+  - type: use
+    name: u
+    inline: |
+      effects:
+        - {type: yield, name: a, template: "own"}
+        - {type: dynamic, name: g, effects: [{type: yield, name: c, template: "own"}]}
+        - {type: yield, name: b, template: "{{prime.a.value}} {{prime.a.value}} {{prime.g.c.value}} {{prime.c.value}}"}
+    outputs: {b: prime.b.value}

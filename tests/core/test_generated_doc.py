@@ -6,6 +6,9 @@ rules a generated document is held to.
 
 from __future__ import annotations
 
+import pytest
+import yaml
+
 from circuitry.core.compiler import apply_effect_overrides, compile_orchestration
 from circuitry.generated_doc import (
     DECOMPOSITION_SAFE_PROVIDERS,
@@ -101,6 +104,36 @@ def test_a_templated_provider_is_generated_even_when_it_renders_to_the_same_name
         ]
     }
     assert is_generated_inline(raw, rendered) is True
+
+
+@pytest.mark.parametrize(
+    ("key", "generated"),
+    [
+        ("type", True),
+        ("provider", True),
+        ("allow_tools", True),
+        ("allowed_commands", True),
+        ("shell", True),
+        ("path", True),
+        ("ref", True),
+        ("orchestration", True),
+        ("inline", False),
+        ("command", False),
+    ],
+)
+@pytest.mark.parametrize("value", ["'{{prime.a.value}}'", "['x', '{{prime.a.value}}']"])
+def test_a_tag_that_waits_for_a_step_of_the_child(key: str, generated: bool, value: str) -> None:
+    """It is the same text before and after the first rendering (#1096), and
+    decides later. An ``inline`` is judged again when its child loads."""
+    text = f"effects:\n  - {{name: t, params: {{{key}: {value}}}}}\n"
+    assert is_generated_inline(text, yaml.safe_load(text)) is generated
+    without_tag = text.replace("{{prime.a.value}}", "x")
+    assert is_generated_inline(without_tag, yaml.safe_load(without_tag)) is False
+
+
+def test_a_reference_at_a_sensitive_key_is_the_authors_own() -> None:
+    text = "effects: [{name: t, params: {shell: {from: prime.a.value}}}]"
+    assert is_generated_inline(text, yaml.safe_load(text)) is False
 
 
 def test_a_templated_allowed_commands_entry_is_generated() -> None:

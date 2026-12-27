@@ -1,0 +1,9 @@
+prime.plan_it.inner.propose_steps:
+  - text: |
+      done: false
+      effects:
+        - {type: yield, name: a, template: "A"}
+        - {type: yield, name: b, template: "{{prime.a.value}}B"}
+  - text: |
+      done: true
+      effects: []

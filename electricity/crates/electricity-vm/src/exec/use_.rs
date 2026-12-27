@@ -75,6 +75,7 @@
 //! the CLI `-e` text-only one `build_input_namespace`'s own preamble
 //! builds) -- a minimal, additive visibility change, not a reshape of its behaviour.
 
+use crate::exec::child_templates::{Around, render_child_document, render_child_text};
 use crate::exec::live_scope::LiveRoot;
 use crate::exec::{CtxChain, store_err};
 use crate::observer::{InstanceId, ProgressData};
@@ -435,54 +436,6 @@ pub fn canonical_json_digest(value: &Value) -> Result<String, String> {
     Ok(sha256_hex(canonical.as_bytes()))
 }
 
-/// `core/use.py::_render_inline_document` -- renders every string leaf
-/// of *value* through [`crate::compose::render_with_composition`], the
-/// same composition an ordinary `inline:` field's own text gets as a
-/// whole, applied leaf by leaf since there is no whole text here to
-/// render (a reflector's generated plan is handed over already parsed,
-/// #778).
-fn render_inline_document<R: electricity_template::ScopeRoot>(
-    value: &Value,
-    ctx: &R,
-    declared_prompts: &IndexMap<String, String>,
-    effect_names: &BTreeSet<String>,
-) -> Result<Value, String> {
-    match value {
-        Value::Str(s) => crate::compose::render_with_composition(
-            s,
-            ctx,
-            declared_prompts,
-            effect_names,
-            "inline",
-            true,
-        )
-        .map(Value::Str),
-        Value::Dict(dict) => {
-            let mut rendered = Dict::new();
-            for (k, v) in dict {
-                rendered.insert(
-                    k.clone(),
-                    render_inline_document(v, ctx, declared_prompts, effect_names)?,
-                );
-            }
-            Ok(Value::Dict(rendered))
-        }
-        Value::List(items) => {
-            let mut rendered = Vec::with_capacity(items.len());
-            for item in items {
-                rendered.push(render_inline_document(
-                    item,
-                    ctx,
-                    declared_prompts,
-                    effect_names,
-                )?);
-            }
-            Ok(Value::List(rendered))
-        }
-        other => Ok(other.clone()),
-    }
-}
-
 /// `core/outputs.py::normalize_one_output`, against a raw interface-
 /// outputs *spec* value directly (not nested under an effect's own
 /// `outputs:` key the way `electricity-compiler::compile::leaves`'s
@@ -841,6 +794,9 @@ fn check_plan_documents(
 /// A loaded, validated, parsed child document, ready to compile --
 /// [`load_child`]'s own result.
 struct LoadedChild {
+    /// The tags of an inline child that name one of its steps as well as one
+    /// of the document around it.
+    clashes: Vec<String>,
     document: Value,
     /// The path as resolved/displayed (`meta.resolved_path`'s own
     /// value for a file child), or `"inline"`.
@@ -959,24 +915,15 @@ async fn load_child<R: ParamsCtx>(
     };
     match source {
         UseSource::Inline(text) => {
-            let rendered = crate::compose::render_with_composition(
-                &text.source,
+            let around = Around {
                 ctx,
-                run_ctx.declared_prompts,
-                run_ctx.effect_names,
-                "inline",
-                matches!(text.escape, electricity_bytecode::Escape::Html),
-            )?;
-            let cleaned = clean_yaml_fences(&rendered);
-            // `core/use.py::_resolve_orchestration`'s own inline branch
-            // (`use.py:566-577`): with `validate: true`, *every* failure
-            // -- a YAML parse error included -- goes through
-            // `_validate_inline_yaml`'s own `(ok, errors)` and is wrapped
-            // in the "Inline orchestration validation failed:" text; with
-            // `validate: false`, a parse error propagates with no prefix
-            // at all (`str(yaml_error)`), and a non-mapping result gives
-            // the bare "...must be a YAML mapping..." text with no
-            // wrapper, since `_validate_inline_yaml` is never called.
+                declared_prompts: run_ctx.declared_prompts,
+                effect_names: run_ctx.effect_names,
+                escape: matches!(text.escape, electricity_bytecode::Escape::Html),
+            };
+            let mut clashes = Vec::new();
+            let child = render_child_text(&text.source, &around, &mut clashes)?;
+            let cleaned = child.text;
             let document = if validate {
                 // A calendar-invalid timestamp's bare `ValueError`
                 // (issue #528's own comment) is never a `yaml.YAMLError`
@@ -989,7 +936,7 @@ async fn load_child<R: ParamsCtx>(
                 // Parsed once: the inline text's own cost of parsing
                 // doesn't need paying three times over to tell these
                 // three outcomes apart.
-                match electricity_yaml::load_yaml(&cleaned) {
+                match child.document {
                     Err(e @ electricity_yaml::YamlError::InvalidTimestampValue { .. }) => {
                         return Err(e.cof_message());
                     }
@@ -1013,7 +960,7 @@ async fn load_child<R: ParamsCtx>(
                     }
                 }
             } else {
-                let parsed = electricity_yaml::load_yaml(&cleaned).map_err(|e| e.cof_message())?;
+                let parsed = child.document.map_err(|e| e.cof_message())?;
                 if parsed.as_dict().is_none() {
                     return Err(
                         "Inline orchestration must be a YAML mapping with an 'effects' key."
@@ -1033,6 +980,7 @@ async fn load_child<R: ParamsCtx>(
             let document_dir = run_ctx.orchestration_dir.to_path_buf();
             let origin = electricity_compiler::DocumentOrigin::Generated;
             Ok(LoadedChild {
+                clashes,
                 program: compile(&document, &origin),
                 document,
                 label: "inline".to_string(),
@@ -1052,8 +1000,14 @@ async fn load_child<R: ParamsCtx>(
             // ordinary 'inline:' field's own text does -- the parsed
             // document is new (#778), but the plan's own effects still
             // see the reflector's enclosing scope the same way.
-            let rendered =
-                render_inline_document(doc, ctx, run_ctx.declared_prompts, run_ctx.effect_names)?;
+            let around = Around {
+                ctx,
+                declared_prompts: run_ctx.declared_prompts,
+                effect_names: run_ctx.effect_names,
+                escape: true,
+            };
+            let mut clashes = Vec::new();
+            let rendered = render_child_document(doc, &around, &mut clashes)?;
             let document = if validate {
                 if let Err(errors) = validate_inline_yaml(&rendered) {
                     return Err(format!(
@@ -1080,6 +1034,7 @@ async fn load_child<R: ParamsCtx>(
             let document_dir = run_ctx.orchestration_dir.to_path_buf();
             let origin = electricity_compiler::DocumentOrigin::Generated;
             Ok(LoadedChild {
+                clashes,
                 program: compile(&document, &origin),
                 document,
                 label: "inline".to_string(),
@@ -1197,6 +1152,7 @@ async fn load_child<R: ParamsCtx>(
                 }
             };
             Ok(LoadedChild {
+                clashes: Vec::new(),
                 program: compile(&document, &origin),
                 document,
                 label: label.clone(),
@@ -1239,6 +1195,27 @@ enum AttemptProblem {
         message: String,
         child_record: Option<NodeRef>,
     },
+}
+
+fn warn_of_clashes(name: &str, use_op: &UseOp, clashes: &[String]) {
+    let repr = |name: &str| Value::Str(name.to_string()).py_repr();
+    let mut said = BTreeSet::new();
+    for tag in clashes.iter().filter(|tag| said.insert(*tag)) {
+        if matches!(use_op.source, UseSource::InlineDocument(_)) {
+            let reflector = use_op.generating_effect_path_override.as_deref();
+            log::warn!(
+                "Reflector {}: {tag} names a step of the plan and one of the document around it; \
+                 the plan's own counts.",
+                repr(reflector.unwrap_or(name))
+            );
+        } else {
+            log::warn!(
+                "Use {}: {tag} names a step of the child and one of the document around it; the \
+                 child's own counts. Rename one of them to read both.",
+                repr(name)
+            );
+        }
+    }
 }
 
 fn not_retried(message: String) -> AttemptProblem {
@@ -1428,6 +1405,9 @@ async fn attempt_once<R: ParamsCtx>(
     .map_err(not_retried)?;
     let child_limits =
         limits_of_child(name, &loaded, run_ctx.runtime_config).map_err(not_retried)?;
+    if !is_retry {
+        warn_of_clashes(name, use_op, &loaded.clashes);
+    }
     *label = loaded.label.clone();
     set_leaf(
         store,
@@ -1445,6 +1425,17 @@ async fn attempt_once<R: ParamsCtx>(
     }
     if let Some(pin) = &loaded.pin {
         set_leaf(store, meta_node, "library_ref", pin.clone());
+    }
+
+    if matches!(
+        use_op.source,
+        UseSource::Inline(_) | UseSource::InlineDocument(_)
+    ) {
+        // Before the first step, not in the middle (#1096).
+        let unknown = crate::generated_doc::unknown_tool_errors(&loaded.document);
+        if !unknown.is_empty() {
+            return Err(not_retried(unknown.join("; ")));
+        }
     }
 
     // `_check_allowlists` -- the child's own adapter/tool references

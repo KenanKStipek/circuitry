@@ -1,0 +1,47 @@
+name: c1096-inline-steps-read-each-other
+effects:
+  - {type: yield, name: around, template: "O"}
+  - type: use
+    name: u
+    inputs:
+      list: {from: input.items}
+    inline: |
+      effects:
+        - {type: yield, name: a, template: "A"}
+        - {type: yield, name: tags, template: "{{prime.a.value}} {{{prime.a.value}}} {{& a.value}} {{prime.around.value}}"}
+        - {type: yield, name: partial, template: "{{> a}} {{> around}}"}
+        - {type: yield, name: plain, template: {{prime.a.value}}}
+        - type: yield
+          name: sections
+          template: |
+            start
+            {{#prime.a}}
+            in {{value}} {{prime.around.value}}
+            {{/prime.a}}
+            {{^prime.missing.value}}
+            {{#input.items}}{{.}}{{prime.a.value}} {{/input.items}}
+            {{/prime.missing.value}}
+            end
+        - {type: yield, name: delimiters, template: "{{=<% %>=}}<%prime.a.value%> <%prime.around.value%><%={{ }}=%>"}
+        - type: dynamic
+          name: g
+          effects:
+            - {type: yield, name: c, template: "C"}
+            - {type: yield, name: d, template: "{{c.value}}{{prime.g.c.value}}"}
+        - type: loop
+          name: l
+          each: {in: input.list, as: it}
+          body:
+            - {type: yield, name: x, template: "{{it}}{{iter.index}}"}
+            - {type: yield, name: y, template: "{{prime.l.prev.x.value}}-{{x.value}}"}
+        - {type: yield, name: end, template: "{{prime.g.d.value}} {{prime.l.last.y.value}} {{prime.l.iter_0.x.value}}"}
+    outputs:
+      tags: prime.tags.value
+      partial: prime.partial.value
+      plain: prime.plain.value
+      sections: prime.sections.value
+      delimiters: prime.delimiters.value
+      end: prime.end.value
+interface:
+  inputs:
+    items: {type: array, default: ["1", "2"]}

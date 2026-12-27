@@ -1,0 +1,24 @@
+# The template that puts a split prompt's parts together is rendered when they
+# are done: what the first rendering put in is still no tag there.
+name: c1096-value-in-a-merge-template
+adapter: scripted
+model: m
+effects:
+  - type: use
+    name: u
+    inline: |
+      effects:
+        - {type: yield, name: a, template: "OWN"}
+        - {type: yield, name: doc, template: "one two three four five six seven eight nine ten eleven twelve thirteen\n\nfourteen fifteen sixteen seventeen eighteen nineteen twenty"}
+        - type: prompt
+          name: big
+          prompt_type: json
+          schema: {type: object}
+          split:
+            budget_tokens: 20
+            merge:
+              template: "{{{input.evil}}} {{prime.a.value}} {{=<% %>=}}{{#parts}}<{{k}}>{{/parts}}<%={{ }}=%>"
+          template: "{{{prime.doc.value}}}"
+interface:
+  inputs:
+    evil: {type: string, default: "[{{prime.a.value}}]"}

@@ -240,6 +240,38 @@ def static_tool_providers(orch: Any) -> frozenset[str]:
     return frozenset(providers)
 
 
+def unknown_tool_errors(orch: Any) -> list[str]:
+    """One sentence for each step of *orch* that names a tool provider which
+    doesn't exist (#1096): what the step would fail with. A provider written
+    as a template is known only when its step runs."""
+    from .plugins.factory import unknown_plugin_message
+
+    known = _known_providers()
+    errors: list[str] = []
+
+    def walk(effects: Any, path: str) -> None:
+        for effect in effects if isinstance(effects, list) else ():
+            if not isinstance(effect, dict):
+                continue
+            name = effect.get("name")
+            own_path = f"{path}.{name}" if isinstance(name, str) and name else path
+            etype = _normalize_name(effect.get("type"))
+            provider = _normalize_name(effect.get("provider")) if etype == "tool" else None
+            if provider and provider not in known and "{{" not in provider:
+                errors.append(f"{own_path}: {unknown_plugin_message(provider)}")
+            inline = effect.get("inline") if etype == "use" else None
+            walk_document(_best_effort_yaml(inline) if isinstance(inline, str) else effect, own_path)
+
+    def walk_document(document: Any, path: str) -> None:
+        if isinstance(document, dict):
+            walk(document.get("effects") or document.get("steps"), path)
+            for key in ("body", "then", "else", "finally"):
+                walk(document.get(key), path)
+
+    walk_document(orch, "prime")
+    return errors
+
+
 def _walk_shell_allowed_commands(effects: Any, commands: set[str]) -> None:
     if not isinstance(effects, list):
         return
@@ -478,16 +510,19 @@ def _is_sensitive(key: Any, rendered: Any) -> bool:
     )
 
 
-def _same_shape(a: Any, b: Any, *, sensitive: bool = False) -> bool:
+def _same_shape(a: Any, b: Any, *, key: Any = None) -> bool:
     """Whether *a* (parsed from the unrendered template) and *b* (the
     rendered, final document) agree on structure at this node and below.
 
     A scalar is compatible with a scalar — rendering a value in is exactly
-    what "only values templated in" means — unless *sensitive* says this
-    position is one :func:`_is_sensitive` names (#772 rule 6): there, a
+    what "only values templated in" means — unless the *key* that it stands
+    at is one :func:`_is_sensitive` names (#772 rule 6): there, a
     rendered value that merely happens to equal what the author could have
     written is still generated, because a Mustache tag that renders to
-    ``shell`` today can render to anything else tomorrow. A dict/list is
+    ``shell`` today can render to anything else tomorrow. So is a tag that
+    waits for a step of the child (#1096): it is the same text in both, and
+    what it renders to comes later. ``inline`` may have one, since that child
+    is judged by itself when it loads. A dict/list is
     compatible only with a dict/list of the same keys/length, recursively:
     anything a rendered node added or removed relative to the unrendered
     template did not come from the author's own text.
@@ -498,8 +533,7 @@ def _same_shape(a: Any, b: Any, *, sensitive: bool = False) -> bool:
         if set(a) != set(b):
             return False
         return all(
-            _same_shape(a[key], b[key], sensitive=_is_sensitive(key, b[key]))
-            for key in a
+            _same_shape(value, b[name], key=name) for name, value in a.items()
         )
     if isinstance(a, list) or isinstance(b, list):
         if not (isinstance(a, list) and isinstance(b, list)):
@@ -507,9 +541,12 @@ def _same_shape(a: Any, b: Any, *, sensitive: bool = False) -> bool:
         if len(a) != len(b):
             return False
         return all(
-            _same_shape(x, y, sensitive=sensitive) for x, y in zip(a, b, strict=True)
+            _same_shape(x, y, key=key) for x, y in zip(a, b, strict=True)
         )
-    return not (sensitive and a != b)
+    if not _is_sensitive(key, b):
+        return True
+    waits = key != "inline" and isinstance(b, str) and "{{" in b
+    return a == b and not waits
 
 
 def is_generated_inline(raw_template: str, rendered: Any) -> bool:

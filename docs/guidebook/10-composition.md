@@ -360,7 +360,7 @@ Not every group of steps should become a file. Three reasons are good ones:
 
 "It is long" is not enough. A document of twenty steps that all read each other's values has no place to cut. You notice it when you write the interface, and it needs ten inputs.
 
-There is a third way to name a document, beside `path` and `ref`: `inline` takes the text of one. With it, a run can carry out a document that a model has just written. A reflector does the same, and checks more on the way. What such a document may do is in chapter 12.
+There is a third way to name a document, beside `path` and `ref`: `inline` takes the text of one. With it, a run can carry out a document that a model has just written. The text is a template, and is filled in from your state before the document starts. Only the paths to its own steps wait until those have run. A reflector does the same, and checks more on the way. What such a document may do is in chapter 12.
 
 ## What goes wrong
 

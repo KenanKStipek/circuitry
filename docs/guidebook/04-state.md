@@ -215,7 +215,7 @@ It makes a difference. For the issue "Durations of more than a day.", which coul
 
 ## What goes wrong
 
-**The path doesn't begin at the top.** The issue is at `{{input.issue}}`, not at `{{issue}}`. The kind is at `{{prime.facts.value.kind}}`, not at `{{facts.value.kind}}`. Begin with `input`, `prime` or `runtime`, always. You will see shorter forms that work in some places. They stop working when you move the step.
+**The path doesn't begin at the top.** The issue is at `{{input.issue}}`, not at `{{issue}}`. The kind is at `{{prime.facts.value.kind}}`, not at `{{facts.value.kind}}`. Begin with `input`, `prime` or `runtime`, always. You will see shorter forms that work in some places. They stop working when you move the step. The whole path works everywhere, also in the middle of a group.
 
 **The two languages get mixed up.** `state.` belongs in expressions and not in templates:
 

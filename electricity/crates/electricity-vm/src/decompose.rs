@@ -1932,7 +1932,10 @@ fn rewrite_exact(text: &str, old_path: &str, new_name: &str) -> String {
         replacement.push_str(open_literal);
         replacement.push_str(new_name);
         replacement.push_str(close_literal);
-        result = replace_all(&result, &re, &replacement);
+        let Ok(changed) = electricity_template::outside_quotes(&result, |part| {
+            Ok::<_, std::convert::Infallible>(replace_all(part, &re, &replacement))
+        });
+        result = changed;
     }
     result
 }
@@ -3844,6 +3847,13 @@ mod tests {
             rewritten,
             "{{part}} {{{part}}} {{&part}} {{#part}}x{{/part}} {{^part}}y{{/part}} {{other}}"
         );
+    }
+
+    #[test]
+    fn rewrite_exact_leaves_a_text_that_is_quoted() {
+        let quoted = electricity_template::as_template("{{input.doc}} {{", false);
+        let rewritten = rewrite_exact(&format!("{quoted}{{{{input.doc}}}}"), "input.doc", "part");
+        assert_eq!(rewritten, format!("{quoted}{{{{part}}}}"));
     }
 
     #[test]

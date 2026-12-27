@@ -1,6 +1,6 @@
 {
   "spec_case": "issue #511",
-  "description": "A tool naming a provider that is not a cof plugin at all, nested inside a dynamic inside an inline use child.",
+  "description": "A tool naming a provider that is not a cof plugin at all, nested inside a dynamic inside a use child.",
   "engines": ["python", "electricity"],
   "config": "config.json",
   "expect": "failure",
