@@ -131,7 +131,7 @@ And look at what it runs. Anybody can file an issue, and nobody reads it before 
 
 The server listens only to your own computer. How to make it reachable, behind a web server with encryption, is a matter of where it runs. GitHub's pages about webhooks say how to register it.
 
-(Circuitry also has a class `RestTriggerService` in `circuitry.service`, which starts a document that the caller names. Its answer says whether the run worked, not what came out of it, and it isn't one of the parts that [stay as they are](../stability.md). For most purposes ten lines of your own are better: then the program decides which document runs, and not whoever calls.)
+(Circuitry also has a class `RestTriggerService` in `circuitry.service`, which starts a document that the caller names. Its answer has the outputs of the document's interface, and it isn't one of the parts that [stay as they are](../stability.md). For most purposes ten lines of your own are better: then the program decides which document runs, and not whoever calls.)
 
 ## A model of your own
 
@@ -188,7 +188,7 @@ These are the tools that Claude gets:
 
 If the steps of a group run side by side, their prompts come together. In `agent/texts.yml` there are four at once, and they can be answered in any order. For Claude Code, the file [`cof.md`](../../.claude/commands/cof.md) explains all this to the model. Copy it into the folder `.claude/commands` of your project, and `/cof` starts it.
 
-Two things to know. If your configuration names a model, such as `molmo3:8b`, every prompt fails with "host_claude only accepts Claude-family models". Tell Claude to start the run with `override_model`. And the runs live in the server. When the chat ends, so does a run that isn't done.
+One thing to know: the runs live in the server. When the chat ends, so does a run that isn't done.
 
 ## Who asks, and who doesn't
 

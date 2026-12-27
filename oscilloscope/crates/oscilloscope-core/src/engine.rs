@@ -35,6 +35,11 @@ pub struct RunSpec {
     /// given at all -- `osi watch` never sets this, since it never
     /// launches anything.
     pub label: Option<String>,
+    /// `osi <doc> --profile NAME` (#1117): a profile by its name, or, with
+    /// electricity, the path of one ([`find_profile`]).
+    pub profile: Option<String>,
+    /// `osi <doc> --state FILE` (#1117): the state that the run starts from.
+    pub state: Option<PathBuf>,
 }
 
 impl RunSpec {
@@ -83,6 +88,10 @@ pub struct EngineCaps {
     /// still shows its label in osi, it just never reaches the
     /// engine, nor `run_start`/state at all.
     pub label: bool,
+    /// Whether this electricity has `electricity run` with `--state`, which
+    /// the `electricity <config> <document>` form never had. `cof run` always
+    /// had it.
+    pub run_command: bool,
     /// Set when the `--help` probe itself couldn't find the binary at
     /// all: lets a caller skip the "this cof has no --events"
     /// notice in that case, which otherwise printed -- wrongly --
@@ -99,19 +108,23 @@ pub struct EngineCaps {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineError {
-    /// osi still launches electricity with the legacy
-    /// `electricity <config.json> <orchestration.yml>` form (DESIGN.md
-    /// §4.2), which always takes its config as an explicit argument --
-    /// `electricity run`'s own config discovery (#728) isn't used here
-    /// yet. osi refuses rather than inventing an empty `{}` config,
+    /// electricity always gets its config as an explicit argument (DESIGN.md
+    /// §4.2) -- `electricity run`'s own config discovery (#728) isn't used
+    /// here yet. osi refuses rather than inventing an empty `{}` config,
     /// which would silently drop settings `cof` would have applied.
     MissingConfig(String),
+    /// `--state` for an electricity that can't take one.
+    NoStateOption(String),
+    /// No profile of that name, and no file either.
+    ProfileNotFound(String),
 }
 
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            EngineError::MissingConfig(message) => write!(f, "{message}"),
+            EngineError::MissingConfig(message)
+            | EngineError::NoStateOption(message)
+            | EngineError::ProfileNotFound(message) => write!(f, "{message}"),
         }
     }
 }
@@ -288,6 +301,44 @@ fn run_probe(
     })
 }
 
+/// The file of the profile *name*, looked for as `cof run --profile` does it
+/// (`cli/profiles.py::discover_profile_path`): in the folder `profiles` beside
+/// the document, then in the one in *cwd*. For a document from the library it is
+/// the other way round, so that a profile that came with it can't stand in for
+/// the user's own. electricity takes a path only, so *name* can be one, too.
+pub fn find_profile(name: &str, orchestration: &Path, cwd: &Path) -> Result<PathBuf, EngineError> {
+    use electricity_compiler::library::is_cached;
+    let document = electricity_compiler::prompt_files::document_path(orchestration);
+    let beside = document.parent().unwrap_or(&document).join("profiles");
+    let here = cwd.join("profiles");
+    let folders = if !is_cached(orchestration, None) {
+        vec![beside, here]
+    } else if is_cached(cwd, None) {
+        vec![beside]
+    } else {
+        vec![here, beside]
+    };
+    let searched: Vec<PathBuf> = folders
+        .iter()
+        .flat_map(|folder| [".yml", ".yaml"].map(|suffix| folder.join(format!("{name}{suffix}"))))
+        .collect();
+    if let Some(found) = searched.iter().find(|file| file.is_file()) {
+        return Ok(found.clone());
+    }
+    if cwd.join(name).is_file() {
+        return Ok(PathBuf::from(name));
+    }
+    let searched: Vec<String> = searched
+        .iter()
+        .map(|file| file.display().to_string())
+        .collect();
+    Err(EngineError::ProfileNotFound(format!(
+        "profile '{name}' not found. Searched: {}. Give its name without the ending, or the path \
+         of its file",
+        searched.join("; ")
+    )))
+}
+
 pub trait Engine {
     fn name(&self) -> &'static str;
     fn caps(&self) -> EngineCaps;
@@ -295,8 +346,8 @@ pub trait Engine {
 }
 
 /// `cof run <doc> [--config <cfg>] --quiet --live-state <dir>/state.live.json
-/// --out <dir>/state.json [--events <dir>/events.jsonl] [-e k=v]...`
-/// (DESIGN.md §4.1).
+/// --out <dir>/state.json [--events <dir>/events.jsonl] [--profile <name>]
+/// [--state <file>] [-e k=v]...` (DESIGN.md §4.1).
 pub struct CofEngine {
     binary: String,
     caps: EngineCaps,
@@ -357,6 +408,7 @@ impl CofEngine {
                 events,
                 live_state: true,
                 label,
+                run_command: true,
                 missing,
                 timed_out,
             },
@@ -397,6 +449,12 @@ impl Engine for CofEngine {
                 cmd.arg("--label").arg(label);
             }
         }
+        if let Some(profile) = &spec.profile {
+            cmd.arg("--profile").arg(profile);
+        }
+        if let Some(state) = &spec.state {
+            cmd.arg("--state").arg(state);
+        }
         for kv in &spec.sets {
             cmd.arg("-e").arg(kv);
         }
@@ -404,9 +462,11 @@ impl Engine for CofEngine {
     }
 }
 
-/// `electricity <config.json> <orchestration.yml> -e k=v... --out
-/// <dir>/state.json [--events <dir>/events.jsonl] [--live-state
-/// <dir>/state.live.json]` (DESIGN.md §4.2, issue #431):
+/// `electricity run <orchestration.yml> --config <config.json> -e k=v...
+/// [--profile <path>] [--state <file>] --out <dir>/state.json [--events
+/// <dir>/events.jsonl] [--live-state <dir>/state.live.json]` (DESIGN.md §4.2,
+/// issue #431), or `electricity <config.json> <orchestration.yml> ...` for a
+/// build without `run`, which has no `--label` and no `--state` either:
 /// M0-H gave electricity both flags together, so an older build on
 /// `PATH` from before that landed has neither — osi falls back to
 /// supervising it with no observation at all in that case, the same
@@ -447,15 +507,16 @@ impl ElectricityEngine {
         crate::system::in_its_own_group(&mut cmd);
         let outcome = run_probe(cmd, PROBE_TIMEOUT, signals);
         let missing = matches!(&outcome, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
-        let (events, live_state, label, timed_out) = match outcome {
+        let (events, live_state, label, run_command, timed_out) = match outcome {
             Ok(ProbeOutcome::Completed { stdout, stderr }) => (
                 help_mentions(&stdout, &stderr, "--events"),
                 help_mentions(&stdout, &stderr, "--live-state"),
                 help_mentions(&stdout, &stderr, "--label"),
+                help_mentions(&stdout, &stderr, "--state "),
                 false,
             ),
-            Ok(ProbeOutcome::TimedOut) => (false, false, false, true),
-            Err(_) => (false, false, false, false),
+            Ok(ProbeOutcome::TimedOut) => (false, false, false, false, true),
+            Err(_) => (false, false, false, false, false),
         };
         ElectricityEngine {
             binary,
@@ -463,6 +524,7 @@ impl ElectricityEngine {
                 events,
                 live_state,
                 label,
+                run_command,
                 missing,
                 timed_out,
             },
@@ -494,11 +556,29 @@ impl Engine for ElectricityEngine {
             ));
         };
         let mut cmd = Command::new(&self.binary);
-        cmd.arg(config).arg(&spec.orchestration);
+        if self.caps.run_command {
+            cmd.arg("run").arg(&spec.orchestration);
+            cmd.arg("--config").arg(config);
+        } else {
+            cmd.arg(config).arg(&spec.orchestration);
+        }
         for kv in &spec.sets {
             cmd.arg("-e").arg(kv);
         }
-        if self.caps.label {
+        if let Some(profile) = &spec.profile {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let file = find_profile(profile, &spec.orchestration, &cwd)?;
+            cmd.arg("--profile").arg(file);
+        }
+        if let Some(state) = &spec.state {
+            if !self.caps.run_command {
+                return Err(EngineError::NoStateOption(
+                    "this electricity has no --state: use a newer one, or --engine cof".to_string(),
+                ));
+            }
+            cmd.arg("--state").arg(state);
+        }
+        if self.caps.label && self.caps.run_command {
             if let Some(label) = &spec.label {
                 cmd.arg("--label").arg(label);
             }
@@ -576,6 +656,7 @@ mod tests {
                 events: true,
                 live_state: true,
                 label: true,
+                run_command: true,
                 missing: false,
                 timed_out: false,
             },
@@ -586,6 +667,8 @@ mod tests {
             sets: vec!["k=v".to_string()],
             run_dir: PathBuf::from("/tmp/run"),
             label: None,
+            profile: None,
+            state: None,
         };
         let cmd = engine.command(&spec).unwrap();
         let args: Vec<String> = cmd
@@ -605,6 +688,7 @@ mod tests {
             "cof",
             EngineCaps {
                 label: true,
+                run_command: true,
                 ..EngineCaps::default()
             },
         );
@@ -614,6 +698,8 @@ mod tests {
             sets: vec![],
             run_dir: PathBuf::from("/tmp/run"),
             label: Some("ticket 42".to_string()),
+            profile: None,
+            state: None,
         };
         let cmd = engine.command(&spec).unwrap();
         let args: Vec<String> = cmd
@@ -630,6 +716,7 @@ mod tests {
             "cof",
             EngineCaps {
                 label: true,
+                run_command: true,
                 ..EngineCaps::default()
             },
         );
@@ -639,6 +726,8 @@ mod tests {
             sets: vec![],
             run_dir: PathBuf::from("/tmp/run"),
             label: None,
+            profile: None,
+            state: None,
         };
         let cmd = engine.command(&spec).unwrap();
         let args: Vec<String> = cmd
@@ -657,6 +746,8 @@ mod tests {
             sets: vec![],
             run_dir: PathBuf::from("/tmp/run"),
             label: Some("ticket 42".to_string()),
+            profile: None,
+            state: None,
         };
         let cmd = engine.command(&spec).unwrap();
         let args: Vec<String> = cmd
@@ -674,6 +765,7 @@ mod tests {
                 events: false,
                 live_state: true,
                 label: true,
+                run_command: true,
                 missing: false,
                 timed_out: false,
             },
@@ -684,6 +776,8 @@ mod tests {
             sets: vec![],
             run_dir: PathBuf::from("/tmp/run"),
             label: None,
+            profile: None,
+            state: None,
         };
         let cmd = engine.command(&spec).unwrap();
         let args: Vec<String> = cmd
@@ -702,6 +796,8 @@ mod tests {
             sets: vec![],
             run_dir: PathBuf::from("/tmp/run"),
             label: None,
+            profile: None,
+            state: None,
         };
         assert!(matches!(
             engine.command(&spec),
@@ -718,6 +814,8 @@ mod tests {
             sets: vec![],
             run_dir: PathBuf::from("/tmp/run"),
             label: None,
+            profile: None,
+            state: None,
         };
         let cmd = engine.command(&spec).unwrap();
         let args: Vec<String> = cmd
@@ -736,6 +834,7 @@ mod tests {
                 events: true,
                 live_state: true,
                 label: true,
+                run_command: true,
                 missing: false,
                 timed_out: false,
             },
@@ -746,19 +845,23 @@ mod tests {
             sets: vec!["k=v".to_string()],
             run_dir: PathBuf::from("/tmp/run"),
             label: None,
+            profile: None,
+            state: None,
         };
         let cmd = engine.command(&spec).unwrap();
         let args: Vec<String> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        // DESIGN.md §4.2's own argv shape: `<config> <doc> -e k=v...
-        // --out <dir>/state.json [--events ...] [--live-state ...]`.
+        // DESIGN.md §4.2's own argv shape: `run <doc> --config <config>
+        // -e k=v... --out <dir>/state.json [--events ...] [--live-state ...]`.
         assert_eq!(
             args,
             vec![
-                "config.json",
+                "run",
                 "do.yml",
+                "--config",
+                "config.json",
                 "-e",
                 "k=v",
                 "--out",
@@ -777,6 +880,7 @@ mod tests {
             "electricity",
             EngineCaps {
                 label: true,
+                run_command: true,
                 ..EngineCaps::default()
             },
         );
@@ -786,6 +890,8 @@ mod tests {
             sets: vec![],
             run_dir: PathBuf::from("/tmp/run"),
             label: Some("ticket 42".to_string()),
+            profile: None,
+            state: None,
         };
         let cmd = engine.command(&spec).unwrap();
         let args: Vec<String> = cmd
@@ -794,6 +900,95 @@ mod tests {
             .collect();
         let label_idx = args.iter().position(|a| a == "--label").expect("--label");
         assert_eq!(args[label_idx + 1], "ticket 42");
+    }
+
+    fn arguments(engine: &dyn Engine, spec: &RunSpec) -> Vec<String> {
+        let cmd = engine.command(spec).unwrap();
+        cmd.get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// A folder with `do.yml`, and `profiles/large.yml` beside it.
+    fn a_document_with_a_profile() -> (tempfile::TempDir, RunSpec) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("do.yml"), "effects: []\n").unwrap();
+        std::fs::create_dir(dir.path().join("profiles")).unwrap();
+        std::fs::write(dir.path().join("profiles/large.yml"), "model: big\n").unwrap();
+        let spec = RunSpec {
+            orchestration: dir.path().join("do.yml"),
+            config: Some(PathBuf::from("config.json")),
+            sets: vec!["k=v".to_string()],
+            run_dir: PathBuf::from("/tmp/run"),
+            label: None,
+            profile: Some("large".to_string()),
+            state: Some(PathBuf::from("in.json")),
+        };
+        (dir, spec)
+    }
+
+    #[test]
+    fn cof_gets_the_profile_by_its_name_and_the_state() {
+        let (_dir, spec) = a_document_with_a_profile();
+        let args = arguments(&CofEngine::with_caps("cof", EngineCaps::default()), &spec);
+        let tail = ["--profile", "large", "--state", "in.json", "-e", "k=v"];
+        assert!(args.ends_with(&tail.map(str::to_string)), "{args:?}");
+    }
+
+    #[test]
+    fn electricity_gets_the_file_of_the_profile_and_the_state() {
+        let (dir, spec) = a_document_with_a_profile();
+        let caps = EngineCaps {
+            run_command: true,
+            ..EngineCaps::default()
+        };
+        let args = arguments(&ElectricityEngine::with_caps("electricity", caps), &spec);
+        let value_of = |flag: &str| {
+            let at = args.iter().position(|a| a == flag).expect("the option");
+            PathBuf::from(&args[at + 1])
+        };
+        let file = dir.path().join("profiles/large.yml");
+        assert_eq!(
+            value_of("--profile").canonicalize().unwrap(),
+            file.canonicalize().unwrap()
+        );
+        assert_eq!(value_of("--state"), PathBuf::from("in.json"));
+    }
+
+    #[test]
+    fn an_electricity_without_run_refuses_a_state_and_gets_no_label() {
+        let (_dir, mut spec) = a_document_with_a_profile();
+        let caps = EngineCaps {
+            label: true,
+            ..EngineCaps::default()
+        };
+        let engine = ElectricityEngine::with_caps("electricity", caps);
+        let refused = engine.command(&spec).unwrap_err();
+        assert!(refused.to_string().contains("no --state"), "{refused}");
+        spec.state = None;
+        spec.label = Some("ticket 42".to_string());
+        assert!(!arguments(&engine, &spec).contains(&"--label".to_string()));
+    }
+
+    #[test]
+    fn a_profile_beside_the_document_comes_before_one_in_the_folder_and_a_file() {
+        let (dir, spec) = a_document_with_a_profile();
+        let here = tempfile::tempdir().unwrap();
+        std::fs::create_dir(here.path().join("profiles")).unwrap();
+        for file in ["profiles/large.yml", "profiles/own.yaml", "other.yml"] {
+            std::fs::write(here.path().join(file), "model: big\n").unwrap();
+        }
+        let find = |name: &str| find_profile(name, &spec.orchestration, here.path());
+        let beside = dir.path().canonicalize().unwrap();
+        assert_eq!(
+            find("large").unwrap(),
+            beside.join("profiles").join("large.yml")
+        );
+        assert_eq!(find("own").unwrap(), here.path().join("profiles/own.yaml"));
+        assert_eq!(find("other.yml").unwrap(), PathBuf::from("other.yml"));
+        let missing = find("nowhere").unwrap_err().to_string();
+        assert!(missing.starts_with("profile 'nowhere' not found. Searched: "));
+        assert!(missing.contains("nowhere.yaml"), "{missing}");
     }
 
     #[test]
@@ -805,6 +1000,8 @@ mod tests {
             sets: vec![],
             run_dir: PathBuf::from("/tmp/run"),
             label: Some("ticket 42".to_string()),
+            profile: None,
+            state: None,
         };
         let cmd = engine.command(&spec).unwrap();
         let args: Vec<String> = cmd
@@ -822,6 +1019,7 @@ mod tests {
                 events: false,
                 live_state: false,
                 label: true,
+                run_command: true,
                 missing: false,
                 timed_out: false,
             },
@@ -832,6 +1030,8 @@ mod tests {
             sets: vec![],
             run_dir: PathBuf::from("/tmp/run"),
             label: None,
+            profile: None,
+            state: None,
         };
         let cmd = engine.command(&spec).unwrap();
         let args: Vec<String> = cmd

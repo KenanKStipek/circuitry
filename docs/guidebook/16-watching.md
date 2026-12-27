@@ -185,14 +185,14 @@ There are four screens, and a number is the key for each:
 
 The arrow keys choose a step, and Enter opens it: the prompt that was sent, the answer, the error. That works while the run goes on, so you can read the plan while the agent is already at work on it. `t` on the Flow shows the run along a line of time. `?` lists the keys of a screen.
 
-`q` ends `osi`, and Ctrl-C does too. The run that you were watching goes on. That is different if `osi` has started the run itself, as it can for a document that needs nothing but inputs:
+`q` ends `osi`, and Ctrl-C does too. The run that you were watching goes on. That is different if `osi` has started the run itself. It takes `-e`, `--state`, `--profile` and `--config`, as `cof run` does:
 
 ```bash
-osi agent/research.yml -e question="Which units exist?" \
-  -e repo=durations
+osi triage.yml --state runs/7.in.json -e repo=durations \
+  --profile laptop
 ```
 
-Then the run belongs to `osi`: `q` asks whether to stop it, and Ctrl-C stops it at once. (It has no `--profile` and no `--state`, so for our agent we use `osi watch`.) `osi` alone shows all runs on your computer that it can find.
+Then the run belongs to `osi`: `q` asks whether to stop it, and Ctrl-C stops it at once. `osi` alone shows all runs on your computer that it can find.
 
 After three finished runs of the same document, it also knows how long each step usually takes, and says when the run will be over. The [page about osi](../../oscilloscope/README.md) describes everything on the screens.
 
@@ -276,7 +276,7 @@ jq -r 'select(.level == "warning" or .event == "run_failure") |
   runs/all.jsonl
 ```
 
-This is why the warning in the agent has the title in it. A line in this file has the document's name, but not the label of the run. And a run that never started, because an input was missing, has no line at all.
+Every line has the document's name, and the label of the run if it has one. A run that fails before its first step, because an input is missing, has its line, too. It has the label then only if you gave it with `--label`, since the name of the document isn't filled in by then.
 
 The others send the same to a place that you may already use for your programs: `sqlite` and `postgres` to a database, `opentelemetry`, `datadog`, `prometheus` and `sentry` to a service that watches over programs, `kafka` to other programs of yours. There are 31 of them. The [catalog](catalog.md#runtime-plugins) lists all, and [their page](../runtime-plugins.md) has the settings. You can also write your own, a Python class with a few methods; the [guide for plugins](../plugins.md) shows how.
 
@@ -302,7 +302,7 @@ The agent has a `name`, and four reports: what the issue is, that the repair beg
 
 **The events of yesterday are gone.** `--events` begins a new file with every run. Give each run its own, or use a plugin, which adds to its file.
 
-**The plugin has a wrong name.** In `plugins` stands the name of the Python module, `circuitry.runtime_plugins.jsonl_file`, with a line below. Its settings are under its own name, `jsonl-file`, with a hyphen. If the module can't be found, no run starts at all.
+**The plugin has a wrong name.** In `plugins` stands the name of the Python module, `circuitry.runtime_plugins.jsonl_file`, with a line below. Its settings are under its own name, `jsonl-file`, with a hyphen. If the module can't be found, the run goes on without it. A warning says so, with the name and the file it stands in, and so does `cof doctor`.
 
 **`osi` shows nothing.** It looks for `state.live.json` and `events.jsonl` in the folder that you give it. Under other names it doesn't find them.
 
