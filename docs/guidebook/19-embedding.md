@@ -26,7 +26,7 @@ The `adapter=` parameter is the seam: pass an already-constructed object impleme
 
 The rest of the public surface: `validate_orchestration(orchestration_path=)` returns `{ok, errors, warnings}`; `inspect_orchestration` returns static metadata; `inspect_divergence_paths(state=)` walks a finished state and returns every errored node in path order; `run_shared_orchestration` runs a shared-library asset by id and version; `circuitry.adapters.build_adapter` constructs an adapter from config. [API Reference](../api-reference.md) and [Stability](../stability.md) say what is public and how it is versioned.
 
-An embedded caller gets the same two per-effect events a runtime plugin gets (`on_effect_start` / `on_effect_complete`, see [Watching a run](16-watching.md#observability)) by writing one: `run_orchestration` composes every configured runtime plugin's hooks on every run, so a plugin is the public way to observe effects from Python, not a `run_orchestration` keyword.
+An embedded caller gets the same two per-effect events a runtime plugin gets (`on_effect_start` / `on_effect_complete`, see [Watching a run](16-watching.md#a-record-of-all-runs)) by writing one: `run_orchestration` composes every configured runtime plugin's hooks on every run, so a plugin is the public way to observe effects from Python, not a `run_orchestration` keyword.
 
 ## The MCP server: a Claude session as the model
 

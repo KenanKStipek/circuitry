@@ -28,6 +28,8 @@
 
 **Effect.** What the reference and the program's messages call a step.
 
+**Event.** One thing that happened in a run, such as the start or the end of a step. `--events` writes each as a line of JSON.
+
 **Exit code.** The number with which a program ends. 0 means that all went well.
 
 **Fallback.** Another model or provider that is asked when the first one fails, or answers in the wrong form.
@@ -38,7 +40,11 @@
 
 **Interface.** The part at the top of a document that says which inputs it takes and which outputs it gives back, each with a name and a type.
 
+**Label.** A name for a run, a step or a pass that is shown to people. It changes nothing.
+
 **Library.** Documents that can be called by name: the one that comes with Circuitry, a folder of your own, or a folder in a repository on GitHub.
+
+**Live state.** The state of a run that is still going on, which `--live-state` writes into a file.
 
 **Loop.** A step that runs the steps in its body more than once: for each entry of a list, or as long as a condition is a yes.
 
@@ -63,6 +69,8 @@
 **Reference.** `{from: <path>}` in a step's parameters. It hands over the value at that path as it is.
 
 **Reflector.** A step that asks a model for a plan, checks it, and runs it.
+
+**Report.** A step that says something to whoever is watching the run, and does nothing else.
 
 **Routing.** Choosing the model for a prompt by its score.
 

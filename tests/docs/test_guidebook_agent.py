@@ -752,3 +752,49 @@ def test_the_script_gives_the_agent_an_issue_from_github(
     }
     assert state["prime"]["repair"]["value"]["passed"] is True
     assert not list(tmp_path.rglob("oops"))
+
+
+@pytest.mark.parametrize("repaired", [True, False])
+def test_the_agent_reports_what_it_does_in_the_record_of_all_runs(
+    repaired: bool, repo: Path
+) -> None:
+    """With the configuration of the chapter, and the steps that the chapter shows."""
+    agent = EXAMPLES / "16-watching.yml"
+    (shown,) = [
+        yaml.safe_load(block)[0]
+        for block in _blocks("16-watching", "yaml")
+        if "agent/repair.yml" in block
+    ]
+    assert shown in yaml.safe_load(agent.read_text(encoding="utf-8"))["effects"]
+
+    settings = next(
+        json.loads(b) for b in _blocks("16-watching", "json") if "jsonl-file" in b
+    )
+    plugin = settings["runtime"]["runtime_plugins"]["jsonl-file"]
+    assert plugin["path"] == "runs/all.jsonl"
+    record = repo.parent / "all.jsonl"
+    plugin["path"] = str(record)
+    broken = (EXAMPLES / "durations" / "durations.py").read_text(encoding="utf-8")
+    code = REPAIRED if repaired else broken
+    state = _run(
+        agent,
+        repo,
+        {f"prime.repair.attempts.iter_{n}.code": code for n in range(3)},
+        config=CircuitryConfig.from_dict(settings),
+    )
+
+    # A line of its own, and no more than 64 characters of it.
+    assert state["runtime"]["last_run"]["label"] == ISSUE[:64].strip()
+    lines = [json.loads(line) for line in record.read_text("utf-8").splitlines()]
+    assert [line["event"] for line in lines] == [
+        "run_start", "report", "report", "report", "run_success",
+    ]
+    first, second, last = lines[1:4]
+    assert first["message"] == "It is a bug."
+    assert first["data"] == {"error": "invalid duration"}
+    assert len(second["data"]["failures"]) == 2
+    if repaired:
+        assert (last["level"], last["message"]) == ("info", "The tests pass now.")
+    else:
+        assert last["level"] == "warning"
+        assert last["message"].endswith("after three attempts: 1h30m is refused")

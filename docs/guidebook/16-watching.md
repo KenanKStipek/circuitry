@@ -1,40 +1,307 @@
 # Watching a run
 
-Everything a run does is written down while it happens. This chapter shows where to look: on the terminal, in a file, in a stream of events, and in the monitoring you already have.
+The agent works for a minute, and with a larger repository for ten. At the end of this chapter you can see what it is doing in that time, from the same terminal or from another one. The document tells you in its own words how far it is, you know what a run has cost, and every run leaves a line in a place where you find it later.
 
-## On the terminal: `--verbose`
+## A message from the document
 
-`--verbose` prints one start line and one result line per effect. A step inside a loop carries its pass as `[N]`, and a child effect of a `use` is labelled with the `use` that called it. The adapter on a prompt's line is the one the call actually went to, with a failed primary shown before the fallback that answered. The same run also warns when a `while` loop stops at `max_iterations` rather than on its condition. Library warnings — a malformed config, a failed template render, a plugin hook failure — print on stderr at `WARNING`, `INFO` under `--verbose` where a command has it; stdout stays clean for `--json`/`--print`.
+A `report` says something to whoever is watching. That is all it does:
 
-## In a file: `--live-state` and `--events`
+```yaml
+name: "{{input.issue}}"
 
-A tree branch, a `use` child, and a running chain leaf all show up in `--live-state` within its own 0.5 s mirror interval of starting -- every effect republishes the graph the moment it starts. `--events <file>` (also on `cof run-library`) is the complement: a JSONL stream of `run_start`, `dispatch`, `pass`, `start`, `progress`, `end`, `report`, `decision` and `run_end` events, one complete line per event, written the instant each effect dispatches and lands rather than on a 0.5 s timer. It is created (or truncated) before the first effect; a failure to write it is logged once and otherwise ignored and never fails the run — unlike `--live-state`, whose path must be writable up front for its first, synchronous snapshot write. `run_end` is always the last line, written only after `--live-state`'s own final write, and carries the interrupting `signal` (`SIGINT`/`SIGTERM`/`SIGHUP`) when the run was cancelled; a second signal ends the process at once with no `run_end` at all. An effect's own `end` line also carries whatever it added to `runtime.last_run.totals` -- `tokens_sent`/`tokens_received`/`tokens_cached_in`/`tokens_cache_write`/`cost_usd`: an effect carries exactly the keys its own entry in the run's totals has, never more -- so a watcher can total a run's spend while it still runs, without waiting for the totals the finished state carries. The orchestration reference's "Watching a Run" section has the full format.
+effects:
+  - type: prompt
+    name: kind
+    template: |
+      Is this issue a bug, a feature or a question?
+      Answer with the one word, nothing else.
 
-## Messages of your own: `report`
+      Issue: {{input.issue}}
 
-A `report` effect is the orchestration's own voice: it renders a message (plus optional data from the shadow state) and publishes it without doing anything else — no model call, no retries, never a failure. `cof run` prints it as its own line, `▸ <message>` (styled as a warning when `level: warning`), above whatever else is printing, unless `--quiet`/`--json` is set; `--events` gets a matching `report` line. The console line only ever prints on an interactive terminal: never under `--quiet`/`--json`/`--tail`, and never when stdout is piped or redirected, the same auto-quiet check `cof run` already applies elsewhere; `electricity` has no such flags, so it prints the line only when stdout is a TTY. It never starts or ends — it isn't counted as work, so it never appears in `--verbose`'s own start/result lines and never adds to an effect count. A named report also lands in the state graph at its own path, the same as any other named effect; an unnamed one only ever shows up in `--events`/the console.
+  - type: report
+    message: "It is a {{prime.kind.value}}."
+```
 
-A report also reaches every loaded runtime plugin that implements the optional `on_report` hook, and `cof tui`'s Run view — both whether or not `--events` is set. See [Observability](#observability) below and [Terminal UI](../tui.md)'s own "Watching it run" section.
+It asks no model, and it can't make a run fail. `message` is a template like that of a prompt. The agent gets four reports. The first comes after `facts`, and these are the others, around the repair:
 
-## A label for a run
+```yaml
+- type: if
+  if:
+    mode: cel
+    expr: >-
+      size(state.prime.look.bug.value.failures) > 0
+      && size(state.prime.look.bug.value.file) > 0
+  then:
+    - type: report
+      message: "Some tests fail. Trying to repair the code."
+      data:
+        failures: {from: prime.look.bug.value.failures}
 
-A run can carry a label, distinct from osi's generated per-run name: the document's own top-level `name:`, what the orchestration is called, a Mustache template rendered once against its resolved inputs when the run starts (`{{input.ticket}}`, nothing else has run yet), or `--label "TEXT"` — literal text, never rendered, that wins over the document's own. Either way the result is cleaned before it's shown: whitespace runs (line breaks included) collapse to one space, control characters and escape sequences drop, the result is trimmed and cut at 64 characters, and an empty result means no label. A render failure (a malformed template that reached a run without `cof check` catching it first) prints one warning and the run carries on with no label. `--events`' `run_start` and `runtime.last_run` in `--out`/`--live-state` both carry `label` only when the run has one. `--resume` re-renders the document's `name:` from the resumed inputs unless `--label` is given; a `use` child's own `name:` is valid in its own file but never surfaces when it runs as a child. A top-level `description:` says what the orchestration does and changes nothing about a run; a top-level `label:` is refused when the document loads, saying to use `name:`.
+    - type: use
+      name: repair
+      path: agent/repair.yml
+      inputs:
+        repo: {from: input.repo}
+        file: {from: prime.look.bug.value.file}
+        plan: {from: prime.look.bug.value.plan}
+        report: {from: prime.look.bug.value.report}
 
-## Observability
+    - type: if
+      if:
+        mode: cel
+        expr: "state.prime.repair.value.passed == true"
+      then:
+        - type: report
+          message: "The tests pass now."
+      else:
+        - type: report
+          level: warning
+          message: >-
+            The tests still fail after three attempts:
+            {{prime.drafts.title.value}}
+```
 
-The run record *is* the observability. Three layers, from cheapest to most durable:
+While the agent runs, the messages appear on your terminal, one after the other:
 
-**The shadow state file.** `--out` at the end, `--live-state` as it happens, `--json` on stdout. Every effect's `value`, every `meta` — adapter, model, `model_reason`, `prompt_sent`, tokens, timing, error, fallback chain, complexity score and band, decomposition record — and `runtime.effective_settings.sources` saying where every setting came from. A loop's `last` is stored once, as a `{"$ref": "iter_<N>"}` to the pass it aliases ([the reference](../orchestration-reference.md#loop-iteration-paths)). The TUI's Runs view is a browser for exactly this file, and it links those references back.
+```bash
+cof run triage.yml --state runs/7.in.json --profile laptop
+```
 
-**Lifecycle hooks.** Runtime plugins subscribe to `on_run_start`, `on_run_success`, `on_run_failure`, and the balanced per-effect pair `on_effect_start` / `on_effect_complete`. `on_effect_start` fires immediately *before* dispatch, carrying the node as it stands — the resolved model, the rendered prompt, the score — which is where a routing decision is observed at the moment it is made; `on_effect_complete` fires once `value` is final, including on failure. A `use` child's effects fire inside their parent's pair at namespaced paths. A `report` effect fires neither pair — it never counts as work — but fires its own optional `on_report` hook instead, carrying the same fields the `--events` report line does minus its envelope. Plugins observe; they never change control flow, and a plugin that raises any of these hooks is logged and isolated from the run (only the three run-level hooks' failures are also recorded under `runtime.plugins.events`). `cof run --events <file>` writes this same pair, plus `run_start`/`dispatch`/`pass`/`progress`/`report`/`decision`/`run_end`, to a JSONL file, for a watcher outside the process rather than an in-process plugin.
+```
+▸ It is a bug.
+▸ Some tests fail. Trying to repair the code.
+▸ The tests pass now.
+```
 
-**Exporters.** Thirty-odd runtime plugins ship in-tree: OpenTelemetry, Sentry, Datadog, Honeycomb, Prometheus, Loki, CloudWatch, and the persistence backends — [the catalog](catalog.md#runtime-plugins) lists them. They are registered in config, not in documents.
+`data` has values that belong to the message. They aren't printed here, but they are in the records that this chapter comes to. `level: warning` marks a message that somebody should look at. You will need that when you no longer watch every run.
 
-## Anti-patterns
+The last report also repairs something that chapter 15 complained about: a run "succeeds" even if the bug is still there. Now it says so.
 
-**A plugin that steers.** Runtime plugins observe. A plugin that mutates `prime` mid-run has broken the one property everything else relies on.
+The terminal is for people, so reports aren't printed with `--quiet`, `--json` or `--tail`, and not when the output goes to a program or a file. The script `issue.sh` has `--quiet` in it. The records have the reports in any case.
 
-## See also
+## A name for the run
 
-- [Orchestration Reference → Watching a Run](../orchestration-reference.md#watching-a-run-cof-run---events) — the format of every event.
-- [Terminal UI](../tui.md) · [Runtime Plugin Catalog](../runtime-plugins.md) · [Plugin Extension Guide](../plugins.md).
+When three runs go on at the same time, you want to know which is which. `name` at the top of a document is a template for that. It can only read the inputs, because it is filled in before the first step. The agent takes the text of the issue. Circuitry makes one line of it and keeps the first 64 characters, so what remains is mostly the title:
+
+```
+1h30m is refused parse_duration fails on 1h30m with ValueError:
+```
+
+This is the *label* of the run. If you know a better one, say it when you start the run. It wins over the name in the document:
+
+```bash
+sh issue.sh 7 --profile laptop --label "issue 7"
+```
+
+A step can have a `label` too, and that is most useful for a loop. The programs that show a run call a pass by its number, 0 and 1. With a label, each pass has a name of its own:
+
+```yaml
+- type: loop
+  name: reasons
+  each:
+    in: prime.bench.tests.value.failures
+    as: test
+  label: "{{test}}"
+  flow: tree
+  body:
+    - type: prompt
+      name: reason
+      template: |
+        Why does the test {{test}} fail?
+        One sentence: what does the code do wrong?
+```
+
+A label changes nothing in the run. It ends up in every record of it, so don't put a secret in it.
+
+## Every step, on the terminal
+
+`--verbose` prints a line when a step begins and another when it ends, with its model, its time and its tokens. A pass has its number in brackets. This is a small part of what it prints:
+
+```
+✓ ◆ reason [0] ollama · qwen4 @ localhost
+    | 5.58s | ↑468 ↓147 tok
+✓ ◆ reason [1] ollama · qwen4 @ localhost
+    | 9.68s | ↑468 ↓102 tok
+...
+✓ ◆ code [0] ollama · qwen4 @ localhost
+    | 6.50s | ↑687 ↓165 tok
+```
+
+It is the quickest way to find out where the time goes. If a step went to another provider than you thought, you see that here as well, and the one that failed before it.
+
+## From another terminal
+
+What `--verbose` prints is gone when you close the window. Two options write the same into files, while the run goes on:
+
+```bash
+mkdir -p live
+sh issue.sh 7 --profile laptop \
+  --live-state live/state.live.json --events live/events.jsonl
+```
+
+**`--live-state`** is the state so far. The file has the same form as the one from `--out`, and is written again at most twice a second. Any program can read it at any time, because the old file is replaced by a complete new one:
+
+```bash
+jq -r .prime.look.bug.plan.value live/state.live.json
+```
+
+**`--events`** is a list of what happened, in the order in which it happened. Each line is one JSON object:
+
+```
+{"seq":2,"ev":"start","id":1,"path":"prime.facts", ...}
+{"seq":4,"ev":"end","id":1,"path":"prime.facts","ok":true,
+ "ms":747,"tokens_sent":107,"tokens_received":13, ...}
+{"seq":5,"ev":"report","level":"info","message":"It is a bug.",
+ "data":{"error":"invalid duration"}, ...}
+{"seq":31,"ev":"decision","path":"prime.look","kind":"if",
+ "branch":"then","values":{"state.prime.facts.value.kind":
+ "bug", ...}, ...}
+```
+
+(We have put some of the lines on two and left out a few fields.) `start` and `end` belong to a step. `report` is yours. `decision` says which way an `if` or a `while` went, and which values it had read, so you don't have to work out later why the agent did what it did. The last line is `run_end`, with `ok` and the error if there was one. If it is missing and the program is gone, the run was killed.
+
+The state answers "What is there?", and the events answer "What happened, and when?". The [reference](../orchestration-reference.md#watching-a-run-cof-run---events) lists every kind of event with its fields.
+
+## osi
+
+You don't have to read these files yourself. `osi` is a program that shows a run in the terminal. It is a preview, and a program of its own: a single file for macOS and Linux, on the [page with the releases](https://github.com/KenanKStipek/circuitry/releases). Give it the folder with the two files. They must have the names from above:
+
+```bash
+osi watch live --plan triage.yml
+```
+
+![osi in a terminal while the agent repairs the code. Four of six phases are done. In the phase repair, two steps are done, and the first of at most three attempts waits for the model.](../assets/guidebook/osi-flow.svg)
+
+This screen is called Flow. At the top is the whole run, with one mark for each step of the document: four are done, one is running, and `summary` is still ahead. Below is what goes on in the running one. The loop `attempts` is in its first pass of at most three, and its prompt `code` has been waiting for the model for almost seven seconds. After it come `save`, and further down `diff` and `clean_up`. Because of `--plan`, `osi` knows the document and can show what hasn't happened yet.
+
+There are four screens, and a number is the key for each:
+
+| Key | Screen | The question it answers |
+| --- | ------ | ------------------------ |
+| `0` | Tape | What has happened, step by step? |
+| `1` | Signal | Which part of the run uses the tokens? |
+| `2` | Flow | Where is it now, and what is ahead? |
+| `3` | Store | What has each step left in the state? |
+
+The arrow keys choose a step, and Enter opens it: the prompt that was sent, the answer, the error. That works while the run goes on, so you can read the plan while the agent is already at work on it. `t` on the Flow shows the run along a line of time. `?` lists the keys of a screen.
+
+`q` ends `osi`, and Ctrl-C does too. The run that you were watching goes on. That is different if `osi` has started the run itself, as it can for a document that needs nothing but inputs:
+
+```bash
+osi agent/research.yml -e question="Which units exist?" \
+  -e repo=durations
+```
+
+Then the run belongs to `osi`: `q` asks whether to stop it, and Ctrl-C stops it at once. (It has no `--profile` and no `--state`, so for our agent we use `osi watch`.) `osi` alone shows all runs on your computer that it can find.
+
+After three finished runs of the same document, it also knows how long each step usually takes, and says when the run will be over. The [page about osi](../../oscilloscope/README.md) describes everything on the screens.
+
+## What a run has cost
+
+The last line that `cof run` prints has the sums, and they are in the state:
+
+```bash
+jq .runtime.last_run.totals runs/7.json
+```
+
+```json
+{
+  "wall_time_s": 60.523,
+  "effects_run": 41,
+  "tokens_sent": 2602,
+  "tokens_received": 1967,
+  "cost_usd": null
+}
+```
+
+The events say which steps they came from:
+
+```bash
+jq -r 'select(.ev == "end" and .tokens_sent) |
+  "\(.tokens_sent) \(.tokens_received) \(.path)"' \
+  live/events.jsonl
+```
+
+```
+107 13 prime.facts
+80 11 prime.drafts.title
+96 15 prime.drafts.reply
+283 351 prime.duplicates.same
+469 102 prime.look.bug.reasons.iter_0.reason
+469 225 prime.look.bug.reasons.iter_1.reason
+467 700 prime.look.bug.plan
+631 550 prime.repair.attempts.iter_0.code
+```
+
+The plan and the code make up two thirds of what came back. If the agent has to become cheaper or faster, start there.
+
+`cost_usd` is an amount in dollars, if the service itself reports one. Few do: `perplexity`, and the coding agents `pi` and `claude_code`. For all others, multiply the tokens by the prices of your provider. Those for sent and for received tokens are different, and for a received one you pay several times as much. If a provider reads a part of a prompt from its cache, that part costs less. It is counted in `tokens_sent`, and `tokens_cached_in` in the step's `meta` says how much it was.
+
+The sums include the attempts that failed, since you pay for those as well. One thing is missing from them: the question of an `if` or a `while` with `mode: model` that has no name. Without a name it has no place in the state. Give it one, and it counts.
+
+## A record of all runs
+
+One file for each run is good for looking something up. For "Which runs had a problem this week?" you want all of them in one place. That is what *runtime plugins* are for. They are switched on in the configuration, and then they watch every run. The simplest one writes to a file:
+
+```json
+{
+  "plugins": ["circuitry.runtime_plugins.jsonl_file"],
+  "enabled_plugins": ["circuitry.runtime_plugins.jsonl_file"],
+  "runtime": {
+    "runtime_plugins": {
+      "jsonl-file": {
+        "path": "runs/all.jsonl",
+        "include_effects": false
+      }
+    }
+  }
+}
+```
+
+Each run adds a line when it starts, one for each report, and one when it has succeeded or failed. With `include_effects: true`, there is also one for each step. So this shows what went wrong in all the runs so far:
+
+```bash
+jq -r 'select(.level == "warning" or .event == "run_failure") |
+  "\(.timestamp // .ended_at) \(.message // .error)"' \
+  runs/all.jsonl
+```
+
+This is why the warning in the agent has the title in it. A line in this file has the document's name, but not the label of the run. And a run that never started, because an input was missing, has no line at all.
+
+The others send the same to a place that you may already use for your programs: `sqlite` and `postgres` to a database, `opentelemetry`, `datadog`, `prometheus` and `sentry` to a service that watches over programs, `kafka` to other programs of yours. There are 31 of them. The [catalog](catalog.md#runtime-plugins) lists all, and [their page](../runtime-plugins.md) has the settings. You can also write your own, a Python class with a few methods; the [guide for plugins](../plugins.md) shows how.
+
+A plugin watches a run, and isn't meant to change it. If one fails while it runs, the run goes on. But it gets everything: the whole state, with the text of the issue and the code in it. Before you switch one on that sends something to a service, look at what it sends, and who can read it there.
+
+## When nobody watches
+
+For a run at night, one message is enough, and only if something is wrong. The exit code tells you whether the run failed. So the line in your timer can be this one, where `CHAT_URL` is an address at which your chat takes messages:
+
+```bash
+sh issue.sh 7 || curl -d "The agent failed on 7" "$CHAT_URL"
+```
+
+That finds the runs that broke. The ones that worked, but didn't repair the bug, are in `runs/all.jsonl`, as warnings. Look there in the morning.
+
+## The agent so far
+
+The agent has a `name`, and four reports: what the issue is, that the repair begins, and how it ended, well or not. The rest is as it was. The whole document is [`examples/16-watching.yml`](examples/16-watching.yml).
+
+## What goes wrong
+
+**The run doesn't start.** The file for `--live-state` must be in a place where you may write, or the run ends before its first step. The one for `--events` is different: if it can't be written, there is a warning, and the run goes on without it.
+
+**The events of yesterday are gone.** `--events` begins a new file with every run. Give each run its own, or use a plugin, which adds to its file.
+
+**The plugin has a wrong name.** In `plugins` stands the name of the Python module, `circuitry.runtime_plugins.jsonl_file`, with a line below. Its settings are under its own name, `jsonl-file`, with a hyphen. If the module can't be found, no run starts at all.
+
+**`osi` shows nothing.** It looks for `state.live.json` and `events.jsonl` in the folder that you give it. Under other names it doesn't find them.
+
+**The records are copies.** The live state, the events and what a plugin has written all hold parts of the state. If an issue wasn't meant for everybody, neither are they.
+
+## In short
+
+- `report` lets a document say how far it is. With `level: warning`, it says that somebody should look.
+- `name` and `--label` give a run a name, `label` one to a step or a pass.
+- `--verbose` shows every step, `--live-state` keeps the state so far, and `--events` what happened and when.
+- `osi watch` shows a run while it goes on, with every prompt and answer.
+- `runtime.last_run.totals` has the sums of a run, and a runtime plugin keeps a record of all of them.
