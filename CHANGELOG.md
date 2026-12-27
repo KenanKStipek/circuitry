@@ -6,6 +6,124 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-26
+
+What the outside world had broken works again, and a first run shows what the model said. The `mcp` and `notion` tools work with their services' current versions, every provider has a default model that exists, and `web_search` really searches the web. electricity runs twice as many tools, osi takes color themes of your own, and there is [a home page](https://kenankstipek.github.io/circuitry/).
+
+**When you upgrade**
+
+- **`gpg`:** a step that was given a `passphrase` wrote it into the run's state, in all versions before this one. If you used that, delete the state files of those runs (`--out`, `--live-state`, saved runs), or change the passphrase.
+- **`mcp`:** a tool that reports an error fails its step now. With 0.2 it passed for a success, so a document can stop where it used to go on by mistake. A list or a number that a tool returns is the step's value as it is, no longer text.
+- **`web_search`:** a search that names no `engine` uses the first service whose key is in your environment, and its value is then a list of results. `engine: duckduckgo` keeps the old value.
+- **Models:** when neither you nor the document chose a model, each provider has its own default instead of `llama3.1:8b` everywhere. Most of these defaults are new, because the old models were switched off. A run says which model it used, as before.
+- **llama.cpp:** the `llamacpp` adapter looks for its server on port 9931, where llama.cpp has moved, and then on 8080. `base_url` in your config names another one.
+- **`cof run` on a terminal** shows the result before the totals. Output that goes to a file or another program is the same as before.
+
+### Added
+
+- **`web_search` searches the web: with Brave, Tavily, Exa or your own SearXNG
+  server.** Set `BRAVE_API_KEY`, `TAVILY_API_KEY` or `EXA_API_KEY`, or
+  `SEARXNG_URL`, or name one with `engine`. All four give a list of
+  `{title, url, text, date}`, and take `max_results`, `recency`,
+  `include_domains` and `exclude_domains` where the service can do that; the
+  service's own reply is in `meta.raw`. A key only goes to its own service: a
+  document can't say where that is, only your config can. `cof doctor` and
+  `cof check` show which engine is used and what it lacks. See
+  [`docs/plugins/web_search.md`](docs/plugins/web_search.md). (#1016)
+- **Your own color themes in osi.** A TOML file in
+  `~/.config/circuitry/themes/` is a theme: `base` names the theme it starts
+  from, and `[colors]` changes any of its roles, `#rrggbb`. Roles that follow
+  another one, such as the key hints, change with it. `--theme` and
+  `OSI_THEME` take it by its file's name, and `T` goes through your own themes
+  after the built-in ones. `osi themes` (`--json`) lists every theme, light or
+  dark, and where it is from. A file with a mistake is reported with its line,
+  and osi starts without it.
+- **A program that shows a document can ask what is where in it (preview, Rust).**
+  `inspect` in `electricity-compiler` takes the text of an orchestration, saved or
+  not, and returns its steps as a tree, the inputs it declares and reads, what a
+  check says about it, and everything in it that electricity can't run, each with
+  its lines, columns and bytes in the text. It knows which step every template and
+  expression reads, works on a text with mistakes as far as it can be read, and
+  runs nothing. [`electricity/docs/inspect.md`](electricity/docs/inspect.md)
+  describes it. Most problems have the code `other` for now. (#1024)
+- **Circuitry Studio**: the first piece of a desktop app for macOS, Windows and Linux, in `studio/`. Its window has the five screens' tabs, panes that can be resized, a command palette, a help sheet, native menus and osi's ten named color themes, with a preview and a theme each for the system's light and dark. The screens are still empty, and there are no installers yet: `studio/app/README.md` says how to build it. (#1026)
+- **A home page:** <https://kenankstipek.github.io/circuitry/>, with the video, one document beside the run it made, and the guidebook as PDF and EPUB. The installer is there too, so the install command is shorter: `curl -fsSL https://kenankstipek.github.io/circuitry/install.sh | sh`. The logo files are in `docs/assets/brand`. (#1033)
+- **electricity runs Circuitry's command tools:** `git`, `ripgrep`, `pytest`, `sed`, `pandoc`, `docker`, `kubectl`, `linter`, `ocr`, `mediainfo`, `exiftool`, `yt_dlp`, `ping`, `traceroute` and `7z`, and also `gpg`, `diff_patch` and `pdf_render`. It builds 36 of the 77 tools now, and the bundled `agents/agent_loop.yml` runs on it. `osi` shows the command line of a command tool, as it does for `shell`. (#1045)
+
+### Changed
+
+- **A `web_search` that names no `engine` asks the search service that you have set
+  up.** With one of those variables in your environment, its value is the list of
+  results instead of DuckDuckGo's answer; `engine: duckduckgo` keeps that. One with
+  a `base_url` or `query_param` works as before. DuckDuckGo can't do `max_results`,
+  `recency` or a limit to domains, which is an error now, where they were ignored.
+  (#1016)
+- **`cof run` on a terminal shows the result.** A run that ended well used to
+  end with `Run succeeded` and its totals, and what the model said was only in
+  the state. Between the two, `cof run`, `cof run --last` and `cof run-library`
+  now show the declared `interface.outputs`, each with its name, or, for a
+  document without any, the value of the last effect that ran, with its path in
+  the state. (An effect that cleans up under `finally:` counts only when no
+  other has a value.) Text is shown as it is, a list or an object as YAML, and
+  after 40 lines how many more there are. `--print`, `--json`, `--quiet`,
+  `--tail` and output that isn't a terminal give what they gave before.
+
+### Fixed
+
+- **A failed call of the `mcp` tool fails its step again.** With version 2 of the
+  MCP SDK, which cof requires, a tool's error counted as a success and
+  `fail_on_error` did nothing. Structured output is read again too: a list or a
+  number that a tool returns is now the step's `value` as it is, not as text.
+  `operation: list_tools` returns every page of a server's tools, each with its
+  `input_schema`. (#1014)
+- **The `notion` tool works with `notion-client` 3.** `query_database` stopped with
+  an `AttributeError`, with 2.6 and 2.7 as well: a database now holds data sources,
+  and those are queried. With a `database_id` (or a `parent_id` for `create_page`)
+  the database's data source is looked up; if it has several, the error lists their
+  names and ids. The new `data_source_id` names one, and saves the look-up: an
+  integration that may add pages but not read the database needs it for
+  `create_page`. Older versions of `notion-client` 2 still work. (#1015)
+- **`web_search` says so when DuckDuckGo has no answer,** which is so for most
+  questions, and names what to set up for a web search. The effect still succeeds;
+  the warning is in the log, in `meta.warnings` and on its `end` line in
+  `--events`. (#1016)
+- **A run in which nobody chose a model uses the default of the adapter it calls.** With `default_adapter: groq` and no model anywhere, `cof run` sent Groq `llama3.1:8b`, which is a default for Ollama. Now each call gets `runtime.adapters.<name>.default_model` from the config, else the adapter's built-in default, also for a `provider:` on one effect and for each of `provider_fallbacks`; `claude_code`, `pi`, `cyberdiner` (its `default_tier`) and `host_claude` get no model and pick one themselves. Ollama and the local servers still get `llama3.1:8b`, and nothing changes where a document, `--model`, a profile, `CIRCUITRY_MODEL` or the config's `default_model` names one. Both engines.
+- **Built-in default models that their providers have shut down, or have a newer version of, are replaced**: `openai` is `gpt-6-luna` now (`litellm` too), `anthropic` `claude-sonnet-5-6`, `openrouter` `~openai/gpt-luna-latest`, `gemini` `gemini-3.5-flash-lite`, `groq` `openai/gpt-oss-120b`, `together` `zai-org/GLM-5.3-Flash`, `cohere` `command-a-03-2025`, `deepseek` `deepseek-flash`, `xai` `grok-4.3`, `fireworks` `accounts/fireworks/models/glm-5p3-flash`, `nvidia-nim` `qwen/qwen4-35b-a3b`, `databricks` `databricks-gpt-oss-120b` and `qwen-dashscope` `qwen3.7-plus`. When a provider doesn't have the built-in default, the error says that nobody chose it and how to set one. These defaults change when providers retire models: name the model in a document or config that must not change.
+- `cof setup`, `cof doctor` and the TUI list the current Claude and OpenAI models, and `cof setup` suggests a provider's built-in default, not the first and most expensive of its models.
+- **The `llamacpp` adapter finds a current `llama-server`.** It looks on port 9931, the server's default since October 2026, and on 8080 when the connection to 9931 is refused; a `base_url` in the config is used as it is. `cof setup` and `cof doctor` look for the server in the same places and list it. Both engines.
+- **`deterministic: true` no longer fails on models that refuse a temperature**: Claude 4.7 and later, and OpenAI's `gpt-5` and later while they reason, also behind OpenRouter. The temperature 0 that it adds is left out for them, and a warning on the effect says so. A `temperature` that the document sets is still sent. Both engines; [which models](https://github.com/kenankstipek/circuitry/blob/main/docs/orchestration-reference.md#models-that-cant-be-made-deterministic).
+- **A reflector's plan that uses a missing document is refused before it runs.** With
+  a `use` of a `ref:` or `path:` that can't be found, the steps before it ran first,
+  and couldn't be taken back. Now the reflector fails before the plan's first step,
+  and its error names the document. A plan that writes a document in one step and
+  uses it by its path in a later one is refused too, unless that `use` has
+  `on_error: skip` or `continue`. On cof and electricity. (#1020)
+- **The guidebook says what the program does.** A condition's `mode` is required, a CEL
+  expression without `state.` is refused by `cof check`, and only an unset read that
+  decides a CEL expression's result makes it false. The shapes at the start of the
+  chapters have the fields they lacked, and smaller mistakes are corrected: the four
+  complexity switches, the effects `cof score` can't score, the event kinds, which
+  effects have no `on_error`, the `on_report` hook, what a library document may set
+  for `comfyui`, and how a document's `runtime:` block meets config's. The
+  orchestration reference and other pages are corrected where they said the same.
+- **The grammar has every effect and every field.** `yield`, `report` and the missing
+  fields are in it, and a test compares it with the schema.
+- **The PDF and EPUB guidebook show comments in examples as they are written.** The
+  build added a `#` to each comment line at the left margin.
+- **The guidebook's Gordon Pask quotations show that they are parts of longer
+  sentences**, with page numbers.
+- **A second Ctrl-C ends a run at once, with nothing recorded after it.** It kills
+  the `finally:` step that is still running, and then the run. On a busy machine
+  electricity could still write that step's end to `--events` in between, and what
+  came after it; `cof` could where steps run side by side. (#1066)
+
+### Security
+
+- **A `gpg` step no longer saves its passphrase.** With a `passphrase`, a step that
+  succeeded wrote it into the state, in `meta.raw.args`, and in `meta.stderr` where
+  `gpg` had printed it. Both show `***` now, as an error already did. State files of
+  earlier runs still have it: delete them, or change the passphrase. (#1045)
+
 ## [0.2.2] — 2026-12-25
 
 Fixes found right after 0.2.1. electricity no longer crashes when an environment variable isn't valid text. On macOS, a document in the library cache asks for your consent behind a link that nobody may read, too. Upgrade if you use electricity, or if your library cache is behind such a link.
@@ -2806,7 +2924,8 @@ First public release.
 - The PyPI distribution is published as `circuitry-cof` because the `circuitry` name was already taken. The Python import name remains `circuitry` (`from circuitry import run_orchestration`). Install with `pipx install circuitry-cof` once the first release is published, or via the install script for the time being.
 - Circuitry collects no telemetry. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/KenanKStipek/circuitry/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/KenanKStipek/circuitry/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.3.0
 [0.2.2]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.2.2
 [0.2.1]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.2.1
 [0.2.0]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.2.0
