@@ -432,7 +432,7 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn group_or_world_writable_is_refused() {
         let _guard = ENV_MUTATION_LOCK.lock().unwrap();
@@ -449,7 +449,7 @@ mod tests {
         assert!(std::env::var("FOO").is_err());
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn group_only_writable_is_refused() {
         let _guard = ENV_MUTATION_LOCK.lock().unwrap();
@@ -463,7 +463,7 @@ mod tests {
         assert!(std::env::var("FOO").is_err());
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn world_only_writable_is_refused() {
         let _guard = ENV_MUTATION_LOCK.lock().unwrap();
@@ -477,7 +477,7 @@ mod tests {
         assert!(std::env::var("FOO").is_err());
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn unsafe_reason_refuses_an_owner_mismatch_even_at_a_safe_mode() {
         // #471/#468 requires this case,
@@ -489,7 +489,7 @@ mod tests {
         assert!(reason.unwrap().contains("not safe to load"));
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn unsafe_reason_refuses_group_only_writable() {
         let path = Path::new("/home/someone/.config/circuitry/.env");
@@ -497,7 +497,7 @@ mod tests {
         assert!(reason.unwrap().contains("not safe to load"));
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn unsafe_reason_refuses_world_only_writable() {
         let path = Path::new("/home/someone/.config/circuitry/.env");
@@ -505,14 +505,14 @@ mod tests {
         assert!(reason.unwrap().contains("not safe to load"));
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn unsafe_reason_allows_an_owned_unwritable_file() {
         let path = Path::new("/home/someone/.config/circuitry/.env");
         assert_eq!(unsafe_reason(0o600, 1000, 1000, path), None);
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn group_or_world_readable_loads_with_a_softer_warning() {
         let _guard = ENV_MUTATION_LOCK.lock().unwrap();
@@ -530,7 +530,7 @@ mod tests {
         unsafe { std::env::remove_var("READABLE_WARN_468") };
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn an_unreadable_file_is_skipped_with_a_warning() {
         let _guard = ENV_MUTATION_LOCK.lock().unwrap();
@@ -547,7 +547,7 @@ mod tests {
         assert!(std::env::var("FOO").is_err());
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn a_directory_at_the_path_parses_as_empty_not_an_os_error() {
         let _guard = ENV_MUTATION_LOCK.lock().unwrap();
@@ -750,7 +750,7 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has a variable as Unicode.
     #[test]
     fn a_real_non_utf8_value_still_wins_over_the_file() {
         // The real environment wins on

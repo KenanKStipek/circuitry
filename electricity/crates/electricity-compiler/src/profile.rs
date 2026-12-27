@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     fn unreadable_file_reports_the_io_error_reason() {
         use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new("unreadable");

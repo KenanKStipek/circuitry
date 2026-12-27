@@ -182,14 +182,25 @@ jobs:
           [IO.File]::WriteAllText("$PWD/$stage.zip.sha256", "$hash  $stage.zip`n")
 
       - name: Install it with scripts/install.ps1 (electricity only) and start it
-        # As a user has it: Windows PowerShell, twice, the second time over the first.
+        # As a user has it: Windows PowerShell, twice, the second time over the first and as
+        # the release notes write it. Then with an archive that has no program in it, which
+        # has to leave the installed one as it is.
         if: inputs.binary-name == 'electricity'
         shell: powershell
         working-directory: ${{ inputs.workspace-dir }}
         run: |
-          foreach ($time in 1, 2) {
-            ../scripts/install.ps1 -Version "${{ needs.version.outputs.version }}" -From $PWD
-          }
+          $version = "${{ needs.version.outputs.version }}"
+          ../scripts/install.ps1 -Version $version -From $PWD
+          & ([scriptblock]::Create((Get-Content ../scripts/install.ps1 -Raw))) -Version $version -From $PWD
+          $name = "electricity-0.0.0-${{ matrix.target }}"
+          $empty = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP "empty/$name")
+          Copy-Item README.md $empty
+          $zip = Join-Path $empty.Parent.FullName "$name.zip"
+          Compress-Archive $empty.FullName $zip
+          Set-Content "$zip.sha256" "$((Get-FileHash $zip -Algorithm SHA256).Hash)  $name.zip"
+          $failed = $false
+          try { ../scripts/install.ps1 -Version 0.0.0 -From $empty.Parent.FullName } catch { $failed = $true; "As it should: $_" }
+          if (-not $failed) { throw 'an archive without a program was installed' }
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User')
           (Get-Command electricity).Source
           $folders = $env:Path -split ';' -like '*\Circuitry\bin'

@@ -3,6 +3,7 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// A file that *options* creates is for its owner only, from the start.
 pub fn private(options: &mut OpenOptions) -> &mut OpenOptions {
@@ -19,8 +20,9 @@ pub fn create_dir(dir: &Path) -> io::Result<()> {
     DirBuilder::new().mode(0o700).create(dir)
 }
 
-/// Puts the file *from* where *to* is, in one step.
-pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+/// [`super::replace`]. Here a file can be replaced whoever has it open, so
+/// there is nothing to wait for.
+pub fn replace_within(from: &Path, to: &Path, _wait: Duration) -> io::Result<()> {
     std::fs::rename(from, to)
 }
 

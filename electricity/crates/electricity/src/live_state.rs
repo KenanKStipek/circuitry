@@ -28,7 +28,7 @@
 
 use crate::out::render_state;
 use electricity_bytecode::EffectPath;
-use electricity_platform::private_files;
+use electricity_platform::private_files::{self, REPLACE_WAIT};
 use electricity_value::{Dict, Value};
 use electricity_vm::{NodeRef, Store};
 use std::cell::{Cell, RefCell};
@@ -42,6 +42,10 @@ use std::time::{Duration, Instant};
 
 /// `cli/live_state.py::LIVE_STATE_INTERVAL_SECONDS`.
 pub const LIVE_STATE_INTERVAL: Duration = Duration::from_millis(500);
+
+/// How long a write in the middle of a run waits, on Windows, for a program that
+/// has the file open. The run itself waits with it.
+const MID_RUN_WAIT: Duration = Duration::from_millis(200);
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -104,8 +108,8 @@ fn create_temp_file(parent: &Path, file_name: &str) -> io::Result<(PathBuf, fs::
 /// rename stays on one filesystem) -- `cli/live_state.py::_replace_file`'s
 /// own tmp-file-plus-rename shape, with [`create_temp_file`]'s own
 /// `mkstemp`-equivalent exclusive create standing in for Python's own
-/// `tempfile.mkstemp` call.
-fn write_atomic(path: &Path, payload: &str) -> io::Result<()> {
+/// `tempfile.mkstemp` call. *wait*: as [`private_files::replace_within`] has it.
+fn write_atomic(path: &Path, payload: &str, wait: Duration) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -121,7 +125,7 @@ fn write_atomic(path: &Path, payload: &str) -> io::Result<()> {
         .write_all(payload.as_bytes())
         .and_then(|()| file.sync_all());
     drop(file);
-    let result = written.and_then(|()| private_files::replace(&tmp_path, path));
+    let result = written.and_then(|()| private_files::replace_within(&tmp_path, path, wait));
     if result.is_err() {
         let _ = fs::remove_file(&tmp_path);
     }
@@ -472,7 +476,7 @@ impl LiveStateMirror {
     /// it into state can't yet be blamed.
     pub fn write_initial(&self, state: &Value) -> io::Result<()> {
         if let Ok(payload) = render_state(state, false) {
-            write_atomic(&self.path, &payload)?;
+            write_atomic(&self.path, &payload, REPLACE_WAIT)?;
         }
         self.next_due.set(Some(Instant::now() + self.interval));
         Ok(())
@@ -497,6 +501,10 @@ impl LiveStateMirror {
     /// never pays for a snapshot it then discards. A failure here is
     /// recorded (see [`Self::close`]), never propagated: the mirror is
     /// for watchers, not the run's own result.
+    ///
+    /// A file that couldn't be replaced once isn't waited for again until
+    /// [`Self::close`]: a program that keeps it open would hold up the run at
+    /// every write.
     pub fn flush_if_due(&self, store: &Store, snapshot: impl FnOnce() -> Value) {
         if !self.pending.get() {
             return;
@@ -514,7 +522,11 @@ impl LiveStateMirror {
         // `cli/live_state.py::_encode` returning `None` -- not counted as
         // a failure; only an actual write failure below is.
         if let Ok(payload) = render_state(&state, false) {
-            if let Err(err) = write_atomic(&self.path, &payload) {
+            let wait = match self.had_failure.get() {
+                true => Duration::ZERO,
+                false => MID_RUN_WAIT,
+            };
+            if let Err(err) = write_atomic(&self.path, &payload, wait) {
                 self.had_failure.set(true);
                 // `cli/live_state.py::LiveStateMirror._write`'s own
                 // `logger.warning("Could not write --live-state %s: %s",
@@ -538,7 +550,7 @@ impl LiveStateMirror {
     /// can fold that into one warning on the run's result.
     pub fn close(&self, state: &Value) -> bool {
         if let Ok(payload) = render_state(state, false) {
-            if let Err(err) = write_atomic(&self.path, &payload) {
+            if let Err(err) = write_atomic(&self.path, &payload, REPLACE_WAIT) {
                 self.had_failure.set(true);
                 log::warn!(
                     "Could not write --live-state {}: {err}",
@@ -1042,6 +1054,33 @@ mod tests {
         dict.insert(Value::Str("done".to_string()), Value::Bool(true));
         let had_failure = mirror.close(&Value::Dict(dict));
         assert!(!had_failure);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"done\": true}\n");
+        fs::remove_file(&path).unwrap();
+    }
+
+    /// Elsewhere, a file can be replaced whoever has it open.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_a_program_keeps_open_does_not_hold_up_the_run() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let path = temp_path("kept-open");
+        let mirror = LiveStateMirror::with_interval(path.clone(), Duration::ZERO);
+        mirror.write_initial(&Value::Dict(Dict::new())).unwrap();
+        // It lets others read and write the file, but not replace it.
+        let mut options = fs::OpenOptions::new();
+        let kept_open = options.read(true).share_mode(1 | 2).open(&path).unwrap();
+        let store = Store::new();
+        let started = Instant::now();
+        for _ in 0..5 {
+            mirror.mark_pending();
+            mirror.flush_if_due(&store, || Value::Dict(Dict::new()));
+        }
+        let took = started.elapsed();
+        assert!(took < REPLACE_WAIT, "{took:?}");
+        drop(kept_open);
+        let mut dict = Dict::new();
+        dict.insert(Value::Str("done".to_string()), Value::Bool(true));
+        assert!(mirror.close(&Value::Dict(dict)), "no write failed");
         assert_eq!(fs::read_to_string(&path).unwrap(), "{\"done\": true}\n");
         fs::remove_file(&path).unwrap();
     }

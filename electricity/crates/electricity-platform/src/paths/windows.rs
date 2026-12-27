@@ -65,11 +65,12 @@ fn plainly_written(path: PathBuf) -> PathBuf {
 }
 
 /// Whether *name* is the name of a file or folder and nothing else: no stream
-/// of one (`file:stream`), no device (`NUL`, `com1.txt`), and nothing that the
-/// system would drop from it (a dot or a space at its end).
+/// of one (`file:stream`), no device (`NUL`, `com1.txt`), nothing that the
+/// system would drop from it (a dot or a space at its end), and no `/`, which
+/// is a part of a name behind `\\?\` and divides names everywhere else.
 fn is_plain_name(name: &OsStr) -> bool {
     let name = name.to_string_lossy();
-    let strange = |c: char| c < ' ' || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*');
+    let strange = |c: char| c < ' ' || matches!(c, '<' | '>' | ':' | '"' | '/' | '|' | '?' | '*');
     if name.is_empty() || name.ends_with(['.', ' ']) || name.contains(strange) {
         return false;
     }
@@ -206,10 +207,11 @@ pub fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowe
         so_far: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
         why,
     };
-    // (Behind `\\?\` a name is only itself, but for a file's streams.)
+    // (Behind `\\?\` a name is only itself, but for a file's streams. One with
+    // a `/` in it would be several as soon as it is written without that.)
     let is_plain = match is_verbatim(path) {
         true => path.components().all(|part| match part {
-            Component::Normal(name) => !name.to_string_lossy().contains(':'),
+            Component::Normal(name) => !name.to_string_lossy().contains([':', '/']),
             _ => true,
         }),
         false => has_plain_names(path),
@@ -484,6 +486,21 @@ mod tests {
             "naïve ü",
         ] {
             assert!(is_plain_name(OsStr::new(name)), "{name}");
+        }
+    }
+
+    /// Behind `\\?\`, `gone/../../x` is one name, and three without that.
+    #[test]
+    fn a_slash_in_a_name_is_refused() {
+        let scratch = Scratch::new("slash");
+        let own = scratch.folder("own");
+        scratch.file("secret.yml");
+        for path in [r"gone\a/../../../secret.yml", "a/../../secret.yml", "a/b"] {
+            let path = PathBuf::from(format!(r"\\?\{}\{path}", own.display()));
+            assert!(!leads_into(&path, &own), "{path:?}");
+            assert!(follow(&path, None).is_err(), "{path:?}");
+            assert!(!stays_here(&path, &own), "{path:?}");
+            assert_eq!(plainly_written(path.clone()).as_os_str(), path.as_os_str());
         }
     }
 

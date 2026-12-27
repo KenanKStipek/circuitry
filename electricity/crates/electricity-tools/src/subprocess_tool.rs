@@ -1164,7 +1164,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has a variable as Unicode.
     fn merged_env_does_not_panic_on_a_non_utf8_inherited_variable() {
         // `std::env::vars()` panics while
         // iterating the moment *any* inherited variable isn't valid
@@ -1327,7 +1327,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no signals.
     async fn run_binary_with_allow_nonzero_reports_a_signal_killed_exit_code_as_negative() {
         // `Completed::exit_code` is `-signum` for a signal-killed child
         // (issue #459's own "Exit status" bullet) -- `allow_nonzero`

@@ -29,14 +29,11 @@ pub fn create_dir(dir: &Path) -> io::Result<()> {
     std::fs::create_dir(dir)
 }
 
-/// How long [`replace`] waits for a program that has the file open.
-const REPLACE_WAIT: Duration = Duration::from_secs(2);
-
-/// Puts the file *from* where *to* is, in one step. A program that reads *to*
-/// and doesn't let others replace it meanwhile (most don't) is waited for: it
-/// keeps the file open for as long as it takes to read it.
-pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
-    let until = Instant::now() + REPLACE_WAIT;
+/// [`super::replace`]. A program that reads *to* and doesn't let others replace
+/// it meanwhile (most don't) is waited for, as long as *wait*: it keeps the
+/// file open for as long as it takes to read it.
+pub fn replace_within(from: &Path, to: &Path, wait: Duration) -> io::Result<()> {
+    let until = Instant::now() + wait;
     loop {
         let err = match std::fs::rename(from, to) {
             Ok(()) => return Ok(()),
@@ -66,7 +63,7 @@ pub fn write_whole(path: &Path, body: &[u8]) -> io::Result<()> {
     let mut next = name.to_os_string();
     next.push(format!(".{}.tmp", std::process::id()));
     let next = path.with_file_name(next);
-    let written = std::fs::write(&next, body).and_then(|()| replace(&next, path));
+    let written = std::fs::write(&next, body).and_then(|()| super::replace(&next, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&next);
     }
@@ -157,6 +154,7 @@ pub fn unlock(file: &File) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::replace;
     use super::*;
     use std::io::Read;
     use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};

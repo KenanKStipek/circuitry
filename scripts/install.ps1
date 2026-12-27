@@ -53,8 +53,14 @@ param(
         $exe = Join-Path $bin 'electricity.exe'
         # A program that is running can't be replaced, but it can be renamed.
         Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
-        if (Test-Path $exe) { Move-Item $exe "$exe.old" -Force }
-        Copy-Item (Join-Path $work "$name\electricity.exe") $exe
+        $before = Test-Path $exe
+        if ($before) { Move-Item $exe "$exe.old" -Force }
+        try {
+            Copy-Item (Join-Path $work "$name\electricity.exe") $exe
+        } catch {
+            if ($before) { Move-Item "$exe.old" $exe -Force }
+            throw
+        }
         Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
     } finally {
         Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue

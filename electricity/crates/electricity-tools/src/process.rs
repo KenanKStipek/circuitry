@@ -1643,7 +1643,7 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // It ends by its pid what is left; `electricity-cli/tests/windows.rs` has the like.
     #[tokio::test]
     async fn a_background_process_survives_a_step_that_finishes_normally() {
         // Issue #519: `sh`'s own `sleep 8473 &` keeps running in the
@@ -1741,7 +1741,7 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // About a process group; `electricity-cli/tests/windows.rs` has the like.
     #[tokio::test]
     async fn in_loop_cancellation_kills_a_background_process_when_new_session_is_set() {
         // Unlike `dropping_the_future_mid_run_kills_the_child_the_drop_guard`

@@ -149,8 +149,9 @@ terminal, or prints its roff when piped or given `--roff` -- it works even where
 
 ## On Windows
 
-electricity runs on Windows 10 and later. In PowerShell, this installs the
-newest release for the machine's processor into
+electricity runs on Windows 10 and later. Releases after 0.2.2 have an archive
+for it. In PowerShell, this installs the newest release for the machine's
+processor into
 `%LOCALAPPDATA%\Programs\Circuitry\bin`, after a look at its checksum, and puts
 that folder on your `Path`:
 
@@ -197,8 +198,11 @@ with Unix ones. What is different:
   library's document can't name another computer (`\\server\share`), a device
   (`NUL`, `COM1`), a file's stream (`a.yml:x`), or a name that Windows would read
   as another one (`a.yml.`).
-- **Errors** of files and connections have Linux's numbers and words (`[Errno 2]
-  No such file or directory`), whatever language Windows is in.
+- **Errors** that have a number (`[Errno 2] No such file or directory`), as a
+  step that reads a file or connects to a server gives them, have Linux's number
+  and words, whatever language Windows is in. Where a message has only the
+  system's own words in it, like that of a prompt file that can't be read or a
+  download that can't be saved, those are Windows' own.
 - **`clock`** gives an error for a `format` directive that Windows doesn't have
   (`%-d`, `%s`), as Python does there.
 
@@ -208,6 +212,8 @@ so in its own `case.json` (`windows_skip`):
 <!-- windows-skips -->
 - `c-ffmpeg-failure`: the command in its message has no quotes, which a path with `\` gets.
 - `c-shell-background-survives-normal-exit`: its fake asks by a signal whether a process is there; `windows.rs` tests the same.
+- `c1045-command-tool-params`: Windows says `Not a directory` of a missing one too, so its last step has another error.
+- `c1045-command-tools-not-installed`: its path, /nonexistent/mediainfo, names no drive, so it is no absolute path.
 - `c772-author-service-shell-by-reference-accepted`: it expects a service to be ended by SIGTERM.
 - `c772-reflector-plan-runs-a-command-the-document-allows`: it expects the path that printf has on a Unix.
 - `env-vars-get-and-list`: Windows keeps an environment in an order of its own.

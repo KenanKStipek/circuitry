@@ -1067,7 +1067,7 @@ mod tests {
         assert_eq!(resolved, dir.join("sub/x.md"));
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows takes `circle/..` off unseen; `paths/windows.rs` has a circle of its own.
     #[test]
     fn real_path_stops_where_links_go_in_a_circle() {
         let dir = temp_dir("real-path-circle");
@@ -1083,7 +1083,6 @@ mod tests {
 
     /// `core/prompt_files.py::_followed_in`: a path that has left the folder
     /// gets one answer, whether what is there is a link or not.
-    #[cfg(unix)]
     #[test]
     fn followed_in_does_not_tell_what_is_outside() {
         let dir = temp_dir("followed-in");
@@ -1092,12 +1091,12 @@ mod tests {
         const MAX_LINKS: usize = electricity_platform::paths::MAX_LINKS;
         for link in 1..MAX_LINKS {
             let next = format!("l{}", link + 1);
-            std::os::unix::fs::symlink(next, inside.join(format!("l{link}"))).unwrap();
+            symlink(Path::new(&next), &inside.join(format!("l{link}")));
         }
-        std::os::unix::fs::symlink(&outside, inside.join(format!("l{MAX_LINKS}"))).unwrap();
+        symlink(&outside, &inside.join(format!("l{MAX_LINKS}")));
         let first = inside.join("l1");
         assert_eq!(followed_in(Some(&inside), &first).unwrap(), outside);
-        std::os::unix::fs::symlink("elsewhere", &outside).unwrap();
+        symlink(Path::new("elsewhere"), &outside);
         assert_eq!(followed_in(Some(&inside), &first).unwrap(), outside);
         assert!(followed_in(None, &first).is_err());
         assert!(followed_in(Some(&dir), &first).is_err());
@@ -1105,7 +1104,7 @@ mod tests {
 
     /// Through another folder, the system follows a path only where that one
     /// is there: such a path doesn't lead into its own.
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows takes the `..` in a link off unseen; `paths/windows.rs` has these paths.
     #[test]
     fn leads_into_goes_through_no_other_folder() {
         let dir = temp_dir("leads-into");
