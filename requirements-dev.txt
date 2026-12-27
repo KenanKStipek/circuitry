@@ -23,3 +23,7 @@ opentelemetry-sdk==1.45.2
 # Pure Python over httpx: tests/plugins/test_notion.py drives the real client
 # against a local server. quality.yml runs that file with version 2 as well.
 notion-client==3.1.0
+# scripts/build-guidebook.py --print makes the pictures gray with these, and
+# checks the finished file (Python 3.11 or newer); tests/docs/test_guidebook_press.py checks the check.
+pypdf==7.4.2
+pillow==13.0.0; python_version >= "3.11"

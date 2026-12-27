@@ -34,7 +34,7 @@
 
 **Exit code.** The number with which a program ends. 0 means that all went well.
 
-**Expectation.** A rule under `expect` that the result of a step must fulfil. If it doesn't, the step has failed.
+**Expectation.** A rule under `expect` that the result of a step must fulfill. If it doesn't, the step has failed.
 
 **Fallback.** Another model or provider that is asked when the first one fails, or answers in the wrong form.
 
