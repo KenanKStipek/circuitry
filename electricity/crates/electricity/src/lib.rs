@@ -39,12 +39,11 @@ pub use run::{RunRequest, RunResult, Signal};
 /// a cancelled run displaced must finish before the process exits).
 pub use electricity_tools::service::join_pending_teardowns;
 
-/// `electricity_tools::process::kill_every_cleanup_process` --
-/// re-exported the same way, so `electricity-cli`'s own signal-handling
-/// thread can kill a `finally:` step's own tracked process on a
-/// genuine *second* SIGINT/SIGTERM (#796) without its own direct
-/// dependency on `electricity-tools`.
-pub use electricity_tools::process::kill_every_cleanup_process;
+/// `electricity_tools::run_processes::kill_every_process` -- re-exported
+/// the same way, so `electricity-cli`'s own signal-handling thread can end
+/// everything the run has started on a genuine *second* SIGINT/SIGTERM
+/// (#796, #1083) without its own direct dependency on `electricity-tools`.
+pub use electricity_tools::run_processes::kill_every_process;
 
 /// The crate's version, taken from the workspace's `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -856,6 +855,8 @@ struct Observer<'a> {
     /// read, by `effect_complete`) can never carry a stale value from
     /// an unrelated effect into this one's own line.
     pending_totals_meta: std::cell::RefCell<Option<Value>>,
+    /// What the run has to say at its end, for [`run::RunResult::warnings`].
+    warnings: std::cell::RefCell<Vec<String>>,
 }
 
 impl RunObserver for Observer<'_> {
@@ -911,6 +912,10 @@ impl RunObserver for Observer<'_> {
         if let Some(mirror) = self.live_state {
             mirror.mark_pending();
         }
+    }
+
+    fn warning(&self, message: &str) {
+        self.warnings.borrow_mut().push(message.to_string());
     }
 
     fn register_child_graft(&self, node_path: &EffectPath, child_root: &electricity_vm::NodeRef) {
@@ -2448,12 +2453,21 @@ pub async fn run_orchestration_with_config(
     let known_adapters =
         preflight::known_adapter_names(&preflight_results, preflight_runtime.as_ref(), &adapters);
     let known_adapters: Vec<&str> = known_adapters.iter().map(String::as_str).collect();
-    let (hard_results, soft_results) = electricity_config::preflight::classify_preflight_results(
+    let known_tools = preflight::known_tool_names(&preflight_results, preflight_runtime.as_ref());
+    let known_tools: Vec<&str> = known_tools.iter().map(String::as_str).collect();
+    let (hard_results, mut soft_results) =
+        electricity_config::preflight::classify_preflight_results(
+            &loaded.document,
+            preflight_results,
+            &known_adapters,
+            Some(resolved_adapter_name.as_str()),
+        );
+    let (hard_results, missing_tools) = electricity_config::preflight::classify_missing_tools(
         &loaded.document,
-        preflight_results,
-        &known_adapters,
-        Some(resolved_adapter_name.as_str()),
+        hard_results,
+        &known_tools,
     );
+    soft_results.extend(missing_tools);
     let preflight_errors = electricity_config::preflight::format_preflight_errors(&hard_results);
     if !preflight_errors.is_empty() {
         fail!(format!(
@@ -2642,6 +2656,7 @@ pub async fn run_orchestration_with_config(
         live_state: live_mirror.as_ref(),
         next_instance: std::cell::Cell::new(0),
         pending_totals_meta: std::cell::RefCell::new(None),
+        warnings: std::cell::RefCell::new(Vec::new()),
     };
 
     let model = effective.model.clone().unwrap_or_default();
@@ -2716,6 +2731,8 @@ pub async fn run_orchestration_with_config(
         }
         None => exec_fut.await,
     };
+
+    warnings.extend(observer.warnings.take());
 
     let wall_time_s = run_t0.elapsed().as_secs_f64();
     let exec_result = match exec_result {

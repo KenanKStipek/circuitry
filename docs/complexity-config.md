@@ -314,9 +314,10 @@ recomputation:
   guessing a name for a table that isn't configured.
 - **model** — `meta.model`, the model actually about to be dispatched.
 - **why** — `meta.model_reason`: `router` when the band decided, `explicit`
-  when the effect names its own `model:` (or a profile override does),
-  `profile` when a profile names one for the `use` step that called the
-  document, `default` when it inherits the run's. A band naming a different model than
+  when the effect names its own, in `model:` or in a `provider:
+  "adapter:model"` (or a profile override does), `profile` when a profile names
+  one for the `use` step that called the document, `default` when it inherits the
+  run's. A band naming a different model than
   the one on the line is not a contradiction — it is the router deferring, and
   `why` says to whom.
 

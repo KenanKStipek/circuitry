@@ -1,0 +1,263 @@
+//! Every process that the run has started and that still runs, so that a
+//! second SIGINT/SIGTERM can end them all before it ends this one
+//! (`core/cancellation.py::CancellationToken`'s `starting`, `track` and
+//! `end_process`).
+//!
+//! Not only those of a `finally:`, whose token no signal sets: the second
+//! signal can come before the run has seen the first one, and ended what its
+//! body had running.
+
+use electricity_platform::process as platform;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+/// How long the end waits for processes that are just being started. A start
+/// is over in milliseconds, unless its program is on a disk that doesn't
+/// answer.
+const START_WAIT: Duration = Duration::from_secs(5);
+
+/// How long [`kill_groups`] goes on.
+const GROUP_END: Duration = Duration::from_secs(1);
+
+static OF_THIS_RUN: RunProcesses = RunProcesses::new();
+
+struct RunProcesses {
+    list: Mutex<List>,
+    changed: Condvar,
+}
+
+struct List {
+    running: Vec<Process>,
+    /// How many are being started: not in `running` yet.
+    starting: usize,
+    /// This process ends next. Nobody gets out of [`RunProcesses::lock`].
+    is_ending: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Process {
+    pid: u32,
+    /// Whether it is the leader of a process group of its own.
+    has_own_group: bool,
+}
+
+/// One process in the list, until this is dropped.
+pub(crate) struct Listed {
+    all: &'static RunProcesses,
+    process: Option<Process>,
+}
+
+/// Starts a process with *start*, which also gives its pid, and has it in the
+/// list from its first moment on.
+pub(crate) fn start<T, E>(
+    has_own_group: bool,
+    start: impl FnOnce() -> Result<(T, Option<u32>), E>,
+) -> Result<(T, Listed), E> {
+    OF_THIS_RUN.start(has_own_group, start)
+}
+
+/// Kills every process of the run. The caller must end this process next: a
+/// thread whose step's process dies here, or that is about to start another
+/// one, goes no further, so nothing records that step's end.
+///
+/// For a process that is being started this waits until it is, since it can't
+/// be killed before, and would stay.
+pub fn kill_every_process() {
+    OF_THIS_RUN.kill_every_one();
+}
+
+/// Kills the process groups with these leaders until nothing is left of them.
+/// One kill can miss what a member is just forking. The leaders' exit codes
+/// are lost.
+pub(crate) fn kill_groups(mut leaders: Vec<u32>) {
+    let until = Instant::now() + GROUP_END;
+    loop {
+        leaders.retain(|pid| !platform::kill_own_group_and_look(*pid));
+        if leaders.is_empty() || Instant::now() >= until {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+impl RunProcesses {
+    const fn new() -> Self {
+        RunProcesses {
+            list: Mutex::new(List {
+                running: Vec::new(),
+                starting: 0,
+                is_ending: false,
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    /// The list, for a thread that goes on with the run afterwards.
+    fn lock(&self) -> MutexGuard<'_, List> {
+        let mut list = self.lock_even_at_the_end();
+        while list.is_ending {
+            list = self
+                .changed
+                .wait(list)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        list
+    }
+
+    fn lock_even_at_the_end(&self) -> MutexGuard<'_, List> {
+        self.list.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn start<T, E>(
+        &'static self,
+        has_own_group: bool,
+        start: impl FnOnce() -> Result<(T, Option<u32>), E>,
+    ) -> Result<(T, Listed), E> {
+        self.lock().starting += 1;
+        let mut starting = Starting {
+            all: self,
+            started: None,
+        };
+        let (child, pid) = start()?;
+        starting.started = pid.map(|pid| Process { pid, has_own_group });
+        let process = starting.started;
+        drop(starting);
+        Ok((child, Listed { all: self, process }))
+    }
+
+    fn kill_every_one(&self) {
+        let mut list = self.lock_even_at_the_end();
+        list.is_ending = true;
+        let (list, _) = self
+            .changed
+            .wait_timeout_while(list, START_WAIT, |list| list.starting > 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut groups = Vec::new();
+        for process in &list.running {
+            match process.has_own_group {
+                true => groups.push(process.pid),
+                false => platform::kill_group(process.pid),
+            }
+        }
+        kill_groups(groups);
+    }
+}
+
+/// The start of one process, over when this is dropped: also when it failed.
+struct Starting {
+    all: &'static RunProcesses,
+    started: Option<Process>,
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        let mut list = self.all.lock_even_at_the_end();
+        list.starting -= 1;
+        list.running.extend(self.started);
+        self.all.changed.notify_all();
+    }
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        let mut list = self.all.lock();
+        if let Some(at) = list.running.iter().position(|p| Some(*p) == self.process) {
+            list.running.swap_remove(at);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Child, Command};
+    use std::sync::mpsc::channel;
+
+    /// A list that ends without the rest of this program.
+    fn some_run() -> &'static RunProcesses {
+        Box::leak(Box::new(RunProcesses::new()))
+    }
+
+    fn start_a_sleep() -> std::io::Result<(Child, Option<u32>)> {
+        let mut command = Command::new("sleep");
+        command.arg("60");
+        platform::prepare(&mut command, true);
+        let child = command.spawn()?;
+        platform::started(child.id())?;
+        let pid = child.id();
+        Ok((child, Some(pid)))
+    }
+
+    /// Whether *child* has ended, or does within 10 seconds. It is ended then.
+    fn is_ended(mut child: Child) -> bool {
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until {
+            // (An error says that it was waited for already.)
+            if !matches!(child.try_wait(), Ok(None)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        false
+    }
+
+    #[test]
+    fn the_end_waits_for_a_process_that_is_being_started_and_kills_it() {
+        let run = some_run();
+        let (is_starting, starts) = channel();
+        let (has_started, started) = channel();
+        std::thread::spawn(move || {
+            let start = || {
+                is_starting.send(()).unwrap();
+                while !run.lock_even_at_the_end().is_ending {
+                    std::thread::yield_now();
+                }
+                start_a_sleep()
+            };
+            let (child, listed) = run.start(true, start).unwrap();
+            has_started.send(child).unwrap();
+            drop(listed);
+        });
+        starts.recv().unwrap();
+        run.kill_every_one();
+        assert!(is_ended(started.recv().unwrap()));
+    }
+
+    #[test]
+    fn no_process_starts_once_the_end_has_begun() {
+        let run = some_run();
+        run.kill_every_one();
+        let (has_started, started) = channel();
+        std::thread::spawn(move || {
+            let start = || {
+                has_started.send(()).unwrap();
+                Err::<((), Option<u32>), ()>(())
+            };
+            run.start(true, start).err()
+        });
+        assert!(started.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn a_start_that_fails_holds_nothing_up() {
+        let run = some_run();
+        let failed = run.start(true, || Err::<((), Option<u32>), _>("no such program"));
+        assert_eq!(failed.err(), Some("no such program"));
+        let begin = Instant::now();
+        run.kill_every_one();
+        assert!(begin.elapsed() < START_WAIT);
+    }
+
+    #[test]
+    fn a_process_that_is_let_go_is_left_alone() {
+        let run = some_run();
+        let (mut child, listed) = run.start(true, start_a_sleep).unwrap();
+        drop(listed);
+        run.kill_every_one();
+        assert!(matches!(child.try_wait(), Ok(None)));
+        platform::kill_group(child.id());
+        assert!(is_ended(child));
+    }
+}

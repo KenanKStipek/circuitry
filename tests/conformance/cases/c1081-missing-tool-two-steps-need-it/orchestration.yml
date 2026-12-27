@@ -1,0 +1,15 @@
+name: c1081-missing-tool-two-steps-need-it
+effects:
+  - {type: tool, name: optional, provider: awk, on_error: skip, params: {args: ["{print}"], stdin: "x"}}
+  - type: if
+    name: maybe
+    on_error: skip
+    if: {mode: cel, expr: "true"}
+    then:
+      - {type: tool, name: in_branch, provider: awk, params: {args: ["{print}"], stdin: "x"}}
+  - type: loop
+    name: twice
+    while: {mode: cel, expr: "true"}
+    max_iterations: 2
+    body:
+      - {type: tool, name: needed, provider: awk, params: {args: ["{print}"], stdin: "x"}}

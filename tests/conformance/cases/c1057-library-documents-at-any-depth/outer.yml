@@ -1,0 +1,2 @@
+effects:
+  - {type: use, name: inner, path: uses_nested.yml}

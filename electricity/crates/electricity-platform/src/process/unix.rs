@@ -100,6 +100,19 @@ pub fn kill_own_group(pgid: u32) {
     }
 }
 
+/// [`kill_own_group`], and whether nothing was left of the group. It takes the
+/// exit code of the group's leader, since a group lasts until somebody has.
+pub fn kill_own_group_and_look(pgid: u32) -> bool {
+    let pgid = pgid as libc::pid_t;
+    // SAFETY: plain libc calls on a group this process itself made, and no
+    // status is asked for.
+    unsafe {
+        libc::waitpid(pgid, std::ptr::null_mut(), libc::WNOHANG);
+        libc::killpg(pgid, libc::SIGKILL) == -1
+            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
+}
+
 /// `proc.returncode`: `-signum` for a process that a signal killed.
 pub fn exit_code(status: &ExitStatus) -> i32 {
     match status.code() {

@@ -288,6 +288,41 @@ def test_the_cli_keeps_the_source_entry_it_already_had() -> None:
     assert effective.model_locked is True
 
 
+@pytest.mark.parametrize("routing", [False, True])
+@pytest.mark.parametrize("by_profile", [False, True])
+def test_a_provider_that_names_the_model_is_an_explicit_choice(
+    tmp_path: Path, routing: bool, by_profile: bool
+) -> None:
+    """`provider: "adapter:model"` names the step's model like `model:` does
+    (#1102), in the document and in a profile."""
+    path = _write_orch(tmp_path, effect_model=None, routing=routing)
+    pinned = {"provider": f"recording:{EFFECT_MODEL}"}
+    if not by_profile:
+        orch = yaml.safe_load(path.read_text("utf-8"))
+        orch["effects"][0].update(pinned)
+        path.write_text(yaml.safe_dump(orch), "utf-8")
+    profile = {"name": "overlay", "content": {"effects": {"task": pinned}}}
+    adapter = RecordingAdapter()
+    result = run(
+        RunRequest(
+            orchestration_path=path,
+            state_path=None,
+            out_path=None,
+            dry_run=False,
+            validate_only=False,
+            initial_state={},
+            adapter=adapter,
+            skip_preflight=True,
+            config=CircuitryConfig(default_model=CONFIG_MODEL),
+            profile_record=profile if by_profile else None,
+        )
+    )
+    assert result.ok, result.error
+    assert adapter.calls == [EFFECT_MODEL]
+    meta = result.state["prime"]["task"]["meta"]
+    assert (meta["model"], meta["model_reason"]) == (EFFECT_MODEL, "explicit")
+
+
 def test_respect_explicit_false_gives_the_router_the_source_entry() -> None:
     effective = _effective(
         routing={

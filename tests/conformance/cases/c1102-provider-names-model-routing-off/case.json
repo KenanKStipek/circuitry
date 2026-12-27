@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #1102 (model_reason of a step whose provider names the model), routing off",
+  "description": "A provider that names a model is recorded as that step's own choice (explicit), before the call and when every attempt failed; a step with only an adapter is not. When a later attempt answers, the reason is the one of the rest of the chain.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

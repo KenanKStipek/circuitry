@@ -312,6 +312,11 @@ pub fn py_int(value: &Value) -> Result<i64, PyIntError> {
     }
 }
 
+/// Python's `str.isprintable()` for one character.
+pub fn is_py_printable(ch: char) -> bool {
+    crate::generated::is_py_printable(ch)
+}
+
 /// Python's `str.isalnum()` for one character.
 pub fn is_py_alnum(ch: char) -> bool {
     crate::generated::is_py_alnum(ch)

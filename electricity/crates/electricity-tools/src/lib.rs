@@ -46,6 +46,7 @@ pub mod pdf_render;
 pub mod process;
 pub mod regex;
 pub mod registry;
+pub mod run_processes;
 pub mod secrets;
 pub mod service;
 pub mod shell;

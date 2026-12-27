@@ -323,51 +323,164 @@ def test_request_spares_a_process_registered_during_cleanup(
             assert killed == []
 
 
-def test_kill_cleanup_processes_too_kills_a_spared_process(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#796: a *second* signal still ends a `finally:` step's own tracked
-    process -- `cli.interrupts`'s own handler calls
-    `kill_cleanup_processes_too` for that, separately from `request()`
-    (which the first signal already called and which never touches
-    `_event` again)."""
+@pytest.fixture
+def exit_codes(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """What `end_process` would have ended this process with."""
+    codes: list[int] = []
+    monkeypatch.setattr(os, "_exit", codes.append)
+    return codes
+
+
+@pytest.fixture
+def ending_token(exit_codes: list[int]) -> Iterator[CancellationToken]:
+    """One to call `end_process` on. This process goes on after it, so at the
+    end no thread may be left waiting for that end."""
+    del exit_codes  # only so that `os._exit` is replaced
     token = CancellationToken()
+    yield token
+    token.reset()
+
+
+def test_end_process_kills_a_spared_process_and_every_other(
+    monkeypatch: pytest.MonkeyPatch, ending_token: CancellationToken, exit_codes: list[int]
+) -> None:
+    """#796, #1083: a *second* signal ends a `finally:` step's own process,
+    which `request()` spares, and one of the run's body too: the first signal
+    may not have got to that one yet."""
     killed: list[Any] = []
     monkeypatch.setattr(cancellation, "kill_process_group", killed.append)
 
-    proc = _FakeTrackedProc()
-    with token.cleanup():
-        with token.track(proc):
-            token.request()
-            assert killed == []
-            token.kill_cleanup_processes_too()
-            assert killed == [proc]
+    body, cleaning_up = _FakeTrackedProc(), _FakeTrackedProc()
+    with ending_token.track(body):
+        with ending_token.cleanup(), ending_token.track(cleaning_up):
+            ending_token.end_process(130)
+    assert killed == [body, cleaning_up]
+    assert exit_codes == [130]
 
 
-@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
-def test_a_step_that_a_second_signal_kills_gets_no_further() -> None:
+requires_posix = pytest.mark.skipif(
+    os.name != "posix", reason="process groups are POSIX-only"
+)
+
+
+@requires_posix
+def test_a_step_that_a_second_signal_kills_gets_no_further(
+    ending_token: CancellationToken, exit_codes: list[int],
+) -> None:
     """The handler kills the step's process and then ends this one. Between
     the two, another thread's step must not go on from its dead process: it
     would record an end, and what comes after it."""
-    token = CancellationToken()
     started, went_on = threading.Event(), threading.Event()
 
     def step() -> None:
-        with token.cleanup():
+        with ending_token.cleanup():
             proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
-            with token.track(proc):
+            with ending_token.track(proc):
                 started.set()
                 proc.wait()
         went_on.set()
 
-    thread = threading.Thread(target=step)
+    thread = threading.Thread(target=step, daemon=True)
     thread.start()
     assert started.wait(10)
-    token.kill_cleanup_processes_too(then_exit=True)
+    ending_token.end_process(130)
+    assert exit_codes == [130]
     assert not went_on.wait(0.5)
-    token.reset()  # in place of `os._exit`: this process goes on
+    ending_token.reset()  # in place of `os._exit`: this process goes on
     thread.join(10)
     assert went_on.is_set()
+
+
+def _start_a_sleep(token: CancellationToken) -> tuple[subprocess.Popen[bytes], Any]:
+    """Inside `token.starting()`: what `run_tracked` does there. Its caller
+    keeps both: a `track` that nobody holds is over."""
+    proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    tracked = token.track(proc)
+    tracked.__enter__()
+    return proc, tracked
+
+
+@requires_posix
+def test_a_second_signal_waits_for_the_process_that_another_thread_is_starting(
+    ending_token: CancellationToken, exit_codes: list[int],
+) -> None:
+    """#1083: it is in no list yet, so nothing would kill it."""
+    is_starting = threading.Event()
+    started: list[tuple[subprocess.Popen[bytes], Any]] = []
+
+    def step() -> None:
+        with ending_token.starting():
+            is_starting.set()
+            deadline = time.monotonic() + 10
+            while ending_token._ending is None and time.monotonic() < deadline:
+                time.sleep(0.001)
+            started.append(_start_a_sleep(ending_token))
+
+    thread = threading.Thread(target=step, daemon=True)
+    thread.start()
+    assert is_starting.wait(10)
+    ending_token.end_process(130)
+    thread.join(10)
+    assert exit_codes == [130]
+    assert not _pid_exists(started[0][0].pid)
+
+
+@requires_posix
+def test_a_second_signal_that_interrupts_the_start_of_a_process_ends_it_afterwards(
+    ending_token: CancellationToken, exit_codes: list[int],
+) -> None:
+    """#1083: on the main thread the handler runs in the middle of the start."""
+    started: list[tuple[subprocess.Popen[bytes], Any]] = []
+    with ending_token.starting():
+        ending_token.end_process(130)
+        assert exit_codes == []
+        started.append(_start_a_sleep(ending_token))
+    assert exit_codes == [130]
+    assert not _pid_exists(started[0][0].pid)
+
+
+def test_no_thread_starts_a_process_once_a_second_signal_is_there(
+    ending_token: CancellationToken, exit_codes: list[int],
+) -> None:
+    started = threading.Event()
+
+    def step() -> None:
+        with ending_token.starting():
+            started.set()
+
+    ending_token.end_process(130)
+    thread = threading.Thread(target=step, daemon=True)
+    thread.start()
+    assert not started.wait(0.3)
+    ending_token.reset()  # in place of `os._exit`: this process goes on
+    thread.join(10)
+    assert started.is_set()
+
+
+@requires_posix
+def test_end_process_kills_what_outlives_the_process_that_started_it(
+    ending_token: CancellationToken, exit_codes: list[int],
+) -> None:
+    proc = subprocess.Popen(
+        ["sh", "-c", "sleep 60 >/dev/null & echo $!"],
+        stdout=subprocess.PIPE, start_new_session=True,
+    )
+    with ending_token.track(proc):
+        assert proc.stdout is not None
+        child = int(proc.stdout.read())
+        proc.stdout.close()
+        proc.wait()
+        ending_token.end_process(130)
+    assert exit_codes == [130]
+    assert not _pid_exists(child)
+
+
+def _pid_exists(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def test_cleanup_exit_raises_the_parked_signal_only_once_the_outermost_scope_exits(

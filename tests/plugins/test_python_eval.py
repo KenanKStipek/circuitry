@@ -17,6 +17,8 @@ import pytest
 
 pytest.importorskip("RestrictedPython")
 
+import circuitry.plugins.python_eval as python_eval_mod
+from circuitry.core.cancellation import get_token
 from circuitry.plugins.python_eval import PythonEvalPlugin
 
 
@@ -195,6 +197,38 @@ class TestTimeout:
 
 
 class TestCancellation:
+    def test_a_second_signal_kills_a_child_that_has_just_started(self, monkeypatch):
+        # #1083: it was in no list between its start and the wait for it.
+        this_process, real_exit = os.getpid(), os._exit
+        children, alive_at_the_end = [], []
+
+        class SecondSignalAsItStarts(python_eval_mod._FORK_CONTEXT.Process):
+            def start(self):
+                super().start()
+                children.append(self)
+                get_token().end_process(130)
+
+        class Ended(BaseException):
+            """In place of the end of this process."""
+
+        def fake_exit(code):
+            if os.getpid() != this_process:
+                real_exit(code)
+            children[0].join(5)
+            alive_at_the_end.append(children[0].is_alive())
+            raise Ended
+
+        monkeypatch.setattr(
+            python_eval_mod._FORK_CONTEXT, "Process", SecondSignalAsItStarts
+        )
+        monkeypatch.setattr(os, "_exit", fake_exit)
+        try:
+            with pytest.raises(Ended):
+                _run("sleep_fn(60)", inputs={"sleep_fn": time.sleep}, timeout_seconds=60)
+        finally:
+            get_token().reset()
+        assert alive_at_the_end == [False]
+
     def test_long_running_eval_stops_promptly_when_cancelled(self):
         # #357 follow-up: the sandboxed child is a multiprocessing.Process
         # the cancellation token didn't track, so a cancelled run used to

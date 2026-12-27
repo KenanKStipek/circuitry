@@ -155,7 +155,8 @@ never overrules one. Everything below it is a default the router exists to
 replace. Two things worth stating plainly because they surprise people the
 first time:
 
-- **A per-effect `model:` beats `--model`.** This predates routing — an
+- **A per-effect `model:` beats `--model`**, and so does the model in a
+  `provider: "adapter:model"`. This predates routing — an
   effect that names its own model has always opted out of the run default,
   whatever supplied that default. Retarget a specific effect from outside
   the orchestration with a profile's `effects:` block instead.

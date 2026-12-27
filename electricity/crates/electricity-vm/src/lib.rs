@@ -472,6 +472,11 @@ pub async fn execute_root_until(
             String::new(),
             true,
         );
+    let get = |from: &Value, key: &str| from.as_dict()?.get(&Value::from(key)).cloned();
+    let saved_pins = get(ctx, "runtime").and_then(|runtime| get(&runtime, "library_refs"));
+    let frame = frame.with_library_pins(frame::LibraryPins::going_on_from(
+        saved_pins.as_ref().filter(|_| resume != Resume::No),
+    ));
     let result = exec::dynamic::execute_dynamic(
         &program.root,
         store,
@@ -487,6 +492,9 @@ pub async fn execute_root_until(
     .await;
     // `cli/runtime_shim.py::_record_library_pins`, for a run that failed too:
     // they say what it reached for.
+    for warning in frame.library_pins().warnings() {
+        observer.warning(&warning);
+    }
     let pins = frame.library_pins().list();
     if !pins.is_empty() {
         let runtime = store.ensure_dict(&store.root, Value::from("runtime"));

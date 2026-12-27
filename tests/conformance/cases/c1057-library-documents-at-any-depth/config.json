@@ -1,0 +1,32 @@
+{
+  "runtime": {
+    "library": {
+      "sources": [
+        {
+          "type": "folder",
+          "name": "shelf",
+          "path": "__CASE_DIR__/shelf"
+        },
+        {
+          "type": "curation"
+        }
+      ]
+    },
+    "complexity": {
+      "scoring": {
+        "enabled": true
+      },
+      "decomposition": {
+        "enabled": true,
+        "threshold": 10,
+        "max_depth": 1,
+        "max_chunks": 5
+      }
+    },
+    "adapters": {
+      "scripted": {
+        "replies_file": "scripted-replies.yaml"
+      }
+    }
+  }
+}

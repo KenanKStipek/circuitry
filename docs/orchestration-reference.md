@@ -1254,7 +1254,7 @@ time.
   the same as a templated string entry, so neither runtime state nor
   `params_json` can widen what a document is allowed to run.
 
-Tool providers reference a *tool plugin*, not an *adapter*, so the `prompt`-effect `on_error` reclassification above does not apply here: a missing tool-plugin dependency (e.g. `ffmpeg` not on `PATH`) always hard-fails preflight regardless of this effect's `on_error`.
+**`on_error` and preflight — optional tools:** `cof check`/`cof run` check every tool that a document uses before anything runs, and one that isn't ready (`ffmpeg` not on `PATH`, a key that isn't set) stops the run. It is a warning instead (`tool 'gh' unavailable; effects ['related'] will fail and the run goes on`) when the run can do without it: when each step that needs the tool has `on_error: skip` or `continue`, or a group around the step does — a `dynamic` with `on_error: skip` or `continue`, or a `loop` with `break` or `continue`. The run then begins, and each such step fails when it is reached, with the tool's own error in its `meta.error`. An `if`'s own `on_error` is about its condition, not about the steps in its branches; it counts for a `mode: decision` condition, which needs the `systemone` tool. One step that needs the tool and may not fail makes it required again, and the error names that step. A tool that doesn't exist or whose settings are wrong always stops the run. Unlike a tool, an adapter is optional only by the `on_error` of the `prompt` itself (above).
 
 <a id="tool-retries"></a>
 **Retries.** `retries: {max_attempts, backoff_ms}` — same two fields, same default (unset: one attempt, no retry) and the same exponential-backoff-with-jitter curve (capped at 60s) a prompt's `retries` uses: `backoff_ms: 0` means no wait between attempts, and a missing `backoff_ms` is the default of 1000 ms. What counts as worth retrying differs by provider family: an **HTTP-family** tool (`http`, `web_fetch`, `webhook`, `linear`, `systemone`) classifies its failure by status the way an adapter dispatch does — 429, 408 and 5xx retry; any other 4xx (400, 401, 404, 422, ...) does not, so a request that can never succeed doesn't spend the rest of the budget trying. A `Retry-After` response header, when the plugin can read one, overrides the computed wait the same way a prompt's does — parsed per RFC 9110 §10.2.3 on both engines (see `retries` above). Every other (**process**) tool — `shell`, `ffmpeg`, `comfyui`, and the rest — retries on any failure: there is no status to classify, and a process failing once (a transient GPU-watchdog kill, a flaky read) is exactly the case this exists for. `meta.created_at` is the start of the first attempt, not reset on a retry, so a duration computed from it includes every attempt's backoff — the same rule a prompt's and a `use` effect's `retries` use. `meta.retries_used` records how many it took, set on both a successful and a failed outcome alike; it's absent, not `0`, when the first attempt is also the last — again the same as a prompt's and a `use` effect's. When more than one attempt ran, `meta.attempts` keeps every one; see [Every attempt](#every-attempt-metaattempts).
@@ -2086,7 +2086,13 @@ Every `ref:` that resolves through a library source is recorded in the run state
 }
 ```
 
-For a `github` source, `sha` is the pinned commit the cache was fetched at and `cache_path` is the directory it was served from — which is what makes a later run reproduce the identical tree with **no network access at all** (only `cof library refresh` ever fetches). Local sources (`curation`, `folder`) have no commit to pin, so `sha` and `cache_path` are `null` and the resolved `path` is the record. Pins are recorded at every nesting depth, so a ref three orchestrations deep still shows up in the root run state.
+For a `github` source, `sha` is the commit that the cache was at and `cache_path` is the directory it was served from. Local sources (`curation`, `folder`) have no commit, so `sha` and `cache_path` are `null` and the resolved `path` is the record.
+
+There is one list for the run. It has every library document that ran, once, in the order of their first use, however deep it was used: in a child's child, a loop, a branch, a generated plan or the parts of a decomposed prompt.
+
+The list is a record, and nothing reads it to choose a commit. A `ref` always resolves to what the cache has. Only `cof library refresh` changes that, so until then every run gets the same documents, without the network.
+
+A run that is resumed goes on with the saved list, so the documents of finished steps stay on it. If a `ref` that it uses is at another commit by now, both entries are in the list, and the run warns once: ``use 'hub:utilities/critique': it is at commit def4567 now; the run that is being resumed used abc1234.``
 
 **Unfetched sources fail early:**
 
@@ -2201,7 +2207,9 @@ Then each effect type's own extra keys, in this order:
 - **The last entry is the deciding attempt.** Its own fields equal the node's own top-level
   ones (`value`, `error`, a `use`'s `expect`/`child_errors`, a tool's `expect`, a prompt's
   `fallback_attempts`/`tokens_sent`/`tokens_received`); `meta.created_at`/`meta.completed_at`
-  tie to its first/last entry.
+  tie to its first/last entry. The token counts of a prompt that failed are the exception:
+  the entry has those of the attempt's last call, like every other entry, and the node's own
+  `tokens_sent`/`tokens_received` are `null`, because no reply was accepted.
 - **A `use`'s own retry starts from a clean node.** From the second attempt on, the previous
   attempt's child effects are removed from under the node — kept in its own `attempts` entry
   when `record_children` is on — so the final node never mixes an earlier attempt's step (an
@@ -3622,9 +3630,9 @@ kill. A signal that arrives while that child is still being started —
 before this process has even learned its pid — ends it exactly the same
 way, for a first signal: a cancelled run never leaves a process of its
 own behind, nor waits for one with no deadline, no matter how early that
-first signal lands. A second signal ends `cof` at once instead, and a
-process (or a `service`) still starting at that moment can be left
-running.
+first signal lands. A second signal ends `cof` at once instead, and every
+process of the run with it, also one that is being started at that moment.
+Only a `service` that has its record goes on: a later `stop` finds it.
 This covers every `shell`/binary-wrapping
 tool plugin and every HTTP call that goes through curl (every model
 adapter's own prompt, `web_search`, `weather`, ComfyUI's REST calls). A

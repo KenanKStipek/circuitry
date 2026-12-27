@@ -1,0 +1,37 @@
+name: c1081-missing-tool-every-step-may-fail
+effects:
+  - {type: tool, name: own, provider: awk, on_error: skip, params: {args: ["{print}"], stdin: "x"}}
+  - type: dynamic
+    name: group
+    on_error: continue
+    effects:
+      - {type: tool, name: inside, provider: awk, params: {args: ["{print}"], stdin: "x"}}
+      - {type: yield, name: never, template: "not reached"}
+    finally:
+      - {type: tool, name: cleanup, provider: awk, params: {args: ["{print}"], stdin: "x"}}
+  - type: dynamic
+    name: outer
+    on_error: skip
+    effects:
+      - type: if
+        name: maybe
+        if: {mode: cel, expr: "true"}
+        then:
+          - {type: tool, name: deep, provider: awk, params: {args: ["{print}"], stdin: "x"}}
+  - type: loop
+    name: twice
+    while: {mode: cel, expr: "true"}
+    max_iterations: 2
+    on_error: continue
+    body:
+      - {type: tool, name: pass, provider: awk, params: {args: ["{print}"], stdin: "x"}}
+  - type: loop
+    name: once
+    while: {mode: cel, expr: "true"}
+    max_iterations: 2
+    on_error: break
+    body:
+      - {type: tool, name: pass, provider: awk, params: {args: ["{print}"], stdin: "x"}}
+  - {type: yield, name: done, template: "went on"}
+finally:
+  - {type: tool, name: last, provider: awk, on_error: continue, params: {args: ["{print}"], stdin: "x"}}
