@@ -1,0 +1,312 @@
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { settle } from "@ui-sdk/core/testing";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { App } from "../App";
+import type { BeforeRun, Core, Theme } from "../core/core";
+import recordedThemes from "../core/recorded-themes.json";
+import { firstSettings, standInCore } from "../core/stand-in-core";
+import { createStudio, StudioContext } from "../studio";
+
+beforeEach(() => {
+  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
+});
+afterEach(cleanup);
+
+async function open(address = "", core: Partial<Core> = {}) {
+  let leave = (_runs: string[]) => {};
+  const standIn = standInCore(new URLSearchParams(`platform=linux${address}`));
+  const startRun = vi.fn<Core["startRun"]>((...given) => standIn.startRun(...given));
+  const all: Core = { ...standIn, startRun, onLeave: async (asked) => void (leave = asked), ...core };
+  const themes = { themes: recordedThemes as Theme[], problems: [], folder: "" };
+  const systemDark = () => true;
+  const studio = createStudio({
+    core: all,
+    themes,
+    settings: firstSettings,
+    info: { version: "1", platform: "linux" },
+    systemDark,
+  });
+  render(() => (
+    <StudioContext value={studio}>
+      <App core={all} />
+    </StudioContext>
+  ));
+  await settle();
+  const quit = async (runs: string[]) => {
+    leave(runs);
+    await settle();
+  };
+  const press = async (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await settle();
+  };
+  const key = async (key: string, init: KeyboardEventInit = {}) => {
+    fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
+    await settle();
+  };
+  const openFolder = async () => {
+    await key("o", { ctrlKey: true });
+    // It takes more turns than one.
+    await vi.waitFor(() => expect(studio.writing.documentPath()).toBe("issue.yml"));
+  };
+  return { studio, startRun, quit, press, key, openFolder };
+}
+
+const before = (more: Partial<BeforeRun>): BeforeRun => ({
+  needs: [],
+  settings: [],
+  library: [],
+  allowed: [],
+  not_found: [],
+  not_read: [],
+  not_fetched: [],
+  must_fetch: false,
+  asks: [],
+  unsupported: [],
+  inputs: [],
+  last: {},
+  ...more,
+});
+
+it("says what a document needs, and runs it once that is allowed", async () => {
+  const needs = [{ word: "shell", about: "runs programs on this computer", by: ["tests · shell"] }];
+  const { startRun, press, key, studio, openFolder } = await open("", {
+    beforeRun: async () => before({ needs, asks: ["shell:shell"] }),
+  });
+  await openFolder();
+  await key("Enter", { ctrlKey: true });
+  expect((await screen.findByRole("dialog")).textContent).toContain("runs programs on this computer · tests · shell");
+  expect(startRun).not.toHaveBeenCalled();
+  await press("Cancel");
+  expect(startRun).not.toHaveBeenCalled();
+  await key("Enter", { ctrlKey: true });
+  await press("Allow and Run");
+  expect(startRun).toHaveBeenCalledWith("issue.yml", [], { label: null, engine: null, allow: ["shell:shell"] });
+  await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
+});
+
+it("asks for the inputs, with those of the last time, and not without one that is needed", async () => {
+  const span = { start: { line: 0, column: 0, offset: 0 }, end: { line: 0, column: 0, offset: 0 } };
+  const input = { declared: true, type: "string", default: null, description: null, document_path: "", span };
+  const inputs = [
+    { ...input, name: "issue", required: true },
+    { ...input, name: "tone", required: false, default: '"kind"' },
+  ];
+  const { startRun, press, openFolder } = await open("", {
+    beforeRun: async () => before({ inputs, last: { issue: "a bug" } }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const issue = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "issue string" });
+  expect(issue.value).toBe("a bug");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "tone string, optional" }).value).toBe("kind");
+  fireEvent.input(issue, { target: { value: "" } });
+  await press("Run");
+  expect(screen.getByText("issue is needed.")).toBeTruthy();
+  expect(startRun).not.toHaveBeenCalled();
+  fireEvent.input(issue, { target: { value: "another" } });
+  await press("Run");
+  const given = [
+    { name: "issue", value: "another" },
+    { name: "tone", value: "kind" },
+  ];
+  expect(startRun).toHaveBeenCalledWith("issue.yml", given, { label: null, engine: null, allow: [] });
+});
+
+it("asks once more when the document needs something else than was shown, with the inputs as they were given", async () => {
+  const span = { start: { line: 0, column: 0, offset: 0 }, end: { line: 0, column: 0, offset: 0 } };
+  const input = { declared: true, type: "string", default: null, description: null, document_path: "", span };
+  const inputs = [{ ...input, name: "issue", required: true }];
+  const needs = [{ word: "shell", about: "runs programs on this computer", by: ["tests · shell"] }];
+  const beforeRun = vi.fn<Core["beforeRun"]>(async () => before({ inputs, needs, asks: ["shell:shell"] }));
+  beforeRun.mockResolvedValueOnce(before({ inputs }));
+  const refused = async () => Promise.reject(new Error("Nobody has allowed it yet to use shell"));
+  const startRun = vi.fn<Core["startRun"]>(async () => "issue").mockImplementationOnce(refused);
+  const { press, openFolder } = await open("", { beforeRun, startRun });
+  await openFolder();
+  await press("▶ Run");
+  fireEvent.input(await screen.findByRole("textbox", { name: "issue string" }), { target: { value: "a bug" } });
+  await press("Run");
+  expect(await screen.findByText("Nobody has allowed it yet to use shell")).toBeTruthy();
+  expect(screen.getByRole("dialog").textContent).toContain("It uses: shell");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "issue string" }).value).toBe("a bug");
+  await press("Allow and Run");
+  expect(startRun.mock.calls.map(([, , { allow }]) => allow)).toEqual([[], ["shell:shell"]]);
+});
+
+it("names the documents that aren't found before the run", async () => {
+  const { press, openFolder } = await open("", {
+    beforeRun: async () => before({ not_found: ["lib/child.yml"], asks: ["use:lib/child.yml"] }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Not found from here: lib/child.yml");
+  expect(dialog.textContent).not.toContain("It uses");
+  expect(screen.getByRole("button", { name: "Allow and Run" })).toBeTruthy();
+});
+
+it("says which needs are a library document's, and where that yes is kept", async () => {
+  const needs = [{ word: "shell", about: "runs programs on this computer", by: ["shelf:list · ls · shell"] }];
+  const asks = ["library:ab12:shelf:list · shell"];
+  const { startRun, press, openFolder } = await open("", {
+    beforeRun: async () => before({ needs, library: [{ name: "shelf:list", place: "~/shelf/list.yml" }], asks }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("shelf:list · ls · shell");
+  expect(dialog.textContent).toContain("From a library: shelf:list (~/shelf/list.yml). That yes is recorded");
+  await press("Allow and Run");
+  expect(startRun.mock.calls[0]?.[2]).toEqual({ label: null, engine: null, allow: asks });
+});
+
+it("shows what the document sets for its run whole, with the reason, and what can't be read", async () => {
+  const value = `"/tmp/${"x".repeat(3000)}.sh"`;
+  const path = "runtime.adapters.claude_code.binary";
+  const settings = [{ path, value, runs: true, about: "adapter program: what Circuitry executes" }];
+  const { press, openFolder } = await open("", {
+    beforeRun: async () => before({ settings, not_read: ["child.toon"], asks: ["one", "two"] }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain(`▲ ${path} = ${value}adapter program: what Circuitry executes`);
+  expect(dialog.textContent).toContain("It sets which program runs");
+  expect(dialog.textContent).toContain("Can’t be read here: child.toon. What it needs isn’t known.");
+  expect(screen.getByRole("button", { name: "Allow and Run" })).toBeTruthy();
+});
+
+it("keeps a document's names from turning its sentences around, and says what is already allowed", async () => {
+  const name = `hub:${String.fromCodePoint(0x202e)}${"n".repeat(2000)}`;
+  const allowed = [{ name: "learn/http", place: "comes with Circuitry" }];
+  const { press, openFolder } = await open("", {
+    beforeRun: async () => before({ not_found: [name], allowed, asks: ["one"] }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Already allowed: learn/http (comes with Circuitry).");
+  const quoted = [...dialog.querySelectorAll("bdi")].find((bdi) => bdi.textContent!.startsWith("hub:"))!;
+  expect(quoted.textContent).toMatch(/^hub:\\u\{202e\}n+…n+$/);
+  expect(quoted.textContent!.length).toBeLessThan(100);
+  expect(quoted.title.length).toBeGreaterThan(2000);
+});
+
+it("names the command for a library that wasn't fetched, and runs nothing before that", async () => {
+  const why = "use ref 'hub:part' cannot be resolved: run `cof library refresh hub`";
+  const { startRun, press, openFolder } = await open("", {
+    beforeRun: async () => before({ not_fetched: [why], must_fetch: true, asks: ["use:hub:part"] }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain(why);
+  expect(dialog.textContent).not.toContain("Allow it?");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Run" }).disabled).toBe(true);
+  expect(startRun).not.toHaveBeenCalled();
+});
+
+it("offers cof for what electricity can't run", async () => {
+  const { startRun, press, openFolder } = await open("&unsupported=yes", {
+    beforeRun: async () => before({ unsupported: ["The tool `git` isn't in electricity yet"] }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  expect((await screen.findByRole("dialog")).textContent).toContain("The tool `git` isn't in electricity yet");
+  await press("Run with cof");
+  expect(startRun.mock.calls[0]?.[2]).toEqual({ label: null, engine: "cof", allow: [] });
+});
+
+it("asks about the runs that go before it quits", async () => {
+  const [leave, stopRun] = [vi.fn(async () => {}), vi.fn(async () => {})];
+  const { quit, press } = await open("", { leave, stopRun });
+  await quit(["one", "two"]);
+  expect(leave).not.toHaveBeenCalled();
+  await press("Stop Them");
+  expect(stopRun.mock.calls).toEqual([["one"], ["two"]]);
+  expect(leave).toHaveBeenCalledTimes(1);
+
+  await quit(["one"]);
+  await press("Cancel");
+  expect(leave).toHaveBeenCalledTimes(1);
+  await quit(["one"]);
+  await press("Leave It Running");
+  expect(stopRun).toHaveBeenCalledTimes(2);
+  expect(leave).toHaveBeenCalledTimes(2);
+  // Closing the window leaves them going, and doesn't ask.
+  await quit([]);
+  expect(leave).toHaveBeenCalledTimes(3);
+});
+
+it("stays when a run can't be stopped, and asks about that one again", async () => {
+  const leave = vi.fn(async () => {});
+  const refused = async () => Promise.reject(new Error("Can't stop the run. Stop it once more to end it at once"));
+  const stopRun = vi.fn<Core["stopRun"]>(async (id) => (id === "one" ? undefined : refused()));
+  const goingRuns = vi.fn(async () => ["one", "two"]);
+  const { quit, press } = await open("", { leave, stopRun, goingRuns });
+  // The third one has ended by itself.
+  await quit(["one", "two", "three"]);
+  await press("Stop Them");
+  expect((await screen.findByRole("dialog")).textContent).toContain("Stop it once more");
+  expect(leave).not.toHaveBeenCalled();
+  stopRun.mockImplementation(async () => {});
+  await press("Stop It");
+  expect(stopRun.mock.calls.map(([id]) => id)).toEqual(["one", "two", "three", "two"]);
+  expect(leave).toHaveBeenCalledTimes(1);
+
+  stopRun.mockImplementation(refused);
+  goingRuns.mockResolvedValue([]);
+  await quit(["two"]);
+  await press("Stop It");
+  expect(leave).toHaveBeenCalledTimes(2);
+});
+
+it("shows each dialog once, not again and again, also when a button comes to the page with it", async () => {
+  // Showing it sets this attribute. An error is what ends a loop: nothing else gets its turn.
+  let shown = 0;
+  const setAttribute = Object.getOwnPropertyDescriptor(Element.prototype, "setAttribute")!.value as Element["setAttribute"];
+  const spy = vi.spyOn(Element.prototype, "setAttribute").mockImplementation(function (this: Element, name, value) {
+    if (name === "popover" && this.matches(".kit-dialog") && ++shown > 5) throw new Error("the dialog is shown without end");
+    setAttribute.call(this, name, value);
+  });
+  try {
+    const stopRun = () => Promise.reject(new Error("Can't stop the run"));
+    const { studio, quit, press, openFolder } = await open("&needs=yes", { stopRun, goingRuns: async () => ["issue"] });
+    await openFolder();
+    studio.show("runs");
+    await settle();
+    // The Write screen comes with its Run button.
+    studio.newDocument();
+    await settle();
+    expect(screen.getByRole("dialog", { name: "New Document" })).toBeTruthy();
+    expect(shown).toBe(1);
+    studio.setNewDocumentOpen(false);
+    await settle();
+    await press("▶ Run");
+    await screen.findByText(/It uses/);
+    expect(shown).toBe(2);
+    await press("Cancel");
+    await quit(["issue"]);
+    await press("Stop It");
+    await screen.findByText("Can't stop the run");
+    expect(shown).toBe(4);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("lists the runs, selects one with the arrow keys and dismisses it", async () => {
+  const { key, studio } = await open();
+  const selected = () => screen.getByRole("option", { selected: true }).textContent;
+  screen.getByRole("listbox", { name: "Runs" }).focus();
+  expect(selected()).toContain("sandy-coyote");
+  await key("ArrowDown");
+  expect(selected()).toContain("Two chapters");
+  await key("x");
+  expect(screen.queryByText("Two chapters")).toBeNull();
+  expect(selected()).toContain("round-marble");
+  await key("Enter");
+  await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("wait.yml");
+});

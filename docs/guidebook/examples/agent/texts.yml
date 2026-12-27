@@ -1,0 +1,65 @@
+interface:
+  inputs:
+    issue: {type: string, required: true}
+    change: {type: string, required: true}
+  outputs:
+    commit: {type: string, path: prime.parts.commit.value}
+    changelog: {type: string, path: prime.parts.changelog.value}
+    readme: {type: string, path: prime.parts.readme.value}
+    reply: {type: string, path: prime.parts.reply.value}
+
+effects:
+  - type: dynamic
+    name: parts
+    flow: tree
+    effects:
+      - type: prompt
+        name: commit
+        template: |
+          Write a commit message for this change.
+
+          Change:
+          {{input.change}}
+
+          Reported as:
+          {{input.issue}}
+
+          Format: one line of at most 50 characters, a blank
+          line, then a short paragraph on why the change was
+          needed. Return ONLY the commit message.
+
+      - type: prompt
+        name: changelog
+        template: |
+          Write one sentence for the library's changelog saying
+          what works now after this change.
+
+          {{input.change}}
+
+          Return ONLY the sentence.
+
+      - type: prompt
+        name: readme
+        template: |
+          Write one README paragraph explaining which durations
+          can be written, then give three examples of a duration
+          as it should be typed.
+
+          The repaired duration handling:
+          {{input.change}}
+
+          Return ONLY the paragraph and the three examples.
+
+      - type: prompt
+        name: reply
+        template: |
+          Write a three-sentence reply to the person who filed
+          this issue: thank them, then say what was wrong and
+          that it is repaired by the change below.
+
+          {{input.issue}}
+
+          The change:
+          {{input.change}}
+
+          Return ONLY the reply.

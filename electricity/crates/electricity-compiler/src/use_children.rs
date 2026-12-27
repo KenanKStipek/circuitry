@@ -27,9 +27,11 @@ use crate::library_sources::Registry;
 use crate::project_root::child_confinement_root;
 use crate::prompt_files::{document_path, leads_into};
 use electricity_platform::paths::{is_whole, stays_here};
+use electricity_platform::run_place;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
-use std::collections::HashSet;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 fn dict_get<'a>(document: &'a Value, key: &str) -> Option<&'a Value> {
@@ -228,7 +230,11 @@ pub fn find_file(
             return None;
         }
         let relative = parent_dir.map(|dir| dir.join(&candidate));
-        std::iter::once(candidate)
+        let here = match bundled::is_bundled(&candidate) {
+            true => candidate,
+            false => run_place::from_working_dir(&candidate),
+        };
+        std::iter::once(here)
             .chain(relative)
             .find(|candidate| bundled::is_file(candidate))
     })
@@ -330,10 +336,13 @@ pub(crate) fn start(
 /// run rejects is read as plain YAML, last value wins, so that a `use` cycle
 /// can't hide behind a duplicate key -- `core/cycle_check.py::load_orch`.
 pub(crate) fn load_child(path: &Path) -> Value {
+    crate::load_document(path).unwrap_or_else(|_| read_leniently(path))
+}
+
+/// What there is to see in a document that [`crate::load_document`] doesn't
+/// take.
+fn read_leniently(path: &Path) -> Value {
     let empty = || Value::Dict(Dict::new());
-    if let Ok(document) = crate::load_document(path) {
-        return document;
-    }
     let Ok(text) = crate::load::read_universal_newlines(path) else {
         return empty();
     };
@@ -346,6 +355,9 @@ pub(crate) fn load_child(path: &Path) -> Value {
 /// `core/cycle_check.py::Child`: one document that another one uses.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Child {
+    /// What the document that uses it calls it: the effect's `ref:` or path, or
+    /// the name of the effect for an `inline:` one.
+    pub name: String,
     /// Its path (the same node identity [`crate::cycles::detect_cycles`]
     /// itself tracks), or `inline '<name>'`.
     pub label: String,
@@ -361,6 +373,34 @@ pub struct Child {
     pub is_entry: bool,
     /// See [`Followed`].
     pub outside: bool,
+}
+
+/// What a walk of the `use` graph finds.
+#[derive(Debug, Default)]
+pub struct Reached {
+    pub children: Vec<Child>,
+    /// What the documents name that isn't there to be read before the run: a
+    /// name with a template in it, a file or a library entry that is missing.
+    pub not_found: BTreeSet<String>,
+    /// What is there and that no run here could read either. Another engine
+    /// might, so what it needs isn't known.
+    pub not_read: BTreeSet<NotRead>,
+}
+
+/// A document of [`Reached::not_read`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NotRead {
+    /// As the document that uses it calls it, or `inline '<name>'`.
+    pub name: String,
+    /// Of its bytes. `None` when even those can't be read.
+    pub digest: Option<String>,
+}
+
+impl NotRead {
+    fn new(name: String, bytes: Option<&[u8]>) -> Self {
+        let digest = bytes.map(|bytes| format!("{:x}", Sha256::digest(bytes)));
+        NotRead { name, digest }
+    }
 }
 
 /// Every `use` child statically reachable from *document* that is a file or a
@@ -383,7 +423,7 @@ pub fn iter_use_file_children(
         inline: false,
         into_entries: true,
     };
-    walk.children(document, entry_path, came_in)
+    walk.reached(document, entry_path, came_in).children
 }
 
 /// What a walk has visited. The same file or text can lead to others from
@@ -415,12 +455,12 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    fn children(
+    fn reached(
         &self,
         document: &Value,
         entry_path: Option<&Path>,
         came_in: Option<&Path>,
-    ) -> Vec<Child> {
+    ) -> Reached {
         let (folder, came_in) = start(entry_path, came_in, self.runtime);
         let root = entry_path.map(|path| Seen::File {
             path: document_path(path),
@@ -429,7 +469,7 @@ impl Walk<'_> {
             is_entry: false,
         });
         let mut seen: HashSet<Seen> = root.into_iter().collect();
-        let mut out = Vec::new();
+        let mut out = Reached::default();
         let (folder, came_in) = (folder.as_deref(), came_in.as_deref());
         self.visit(document, folder, came_in, &mut seen, &mut out);
         out
@@ -441,11 +481,12 @@ impl Walk<'_> {
         folder: Option<&Path>,
         came_in: Option<&Path>,
         seen: &mut HashSet<Seen>,
-        out: &mut Vec<Child>,
+        out: &mut Reached,
     ) {
         for named in collect_use_refs(document) {
             let registry = self.registry.as_ref();
             let Some(found) = follow_use(&named, folder, came_in, registry, self.runtime) else {
+                out.not_found.insert(named.1);
                 continue;
             };
             let is_new = seen.insert(Seen::File {
@@ -457,9 +498,15 @@ impl Walk<'_> {
             if !is_new {
                 continue;
             }
-            let child = load_child(&found.file.named);
+            let child = crate::load_document(&found.file.named).unwrap_or_else(|_| {
+                let bytes = crate::file_cache::read_cached(&found.file.named).ok();
+                let name = named.1.clone();
+                out.not_read.insert(NotRead::new(name, bytes.as_deref()));
+                read_leniently(&found.file.named)
+            });
             let (folder, came_in) = (found.file.path.parent().map(PathBuf::from), found.came_in);
-            out.push(Child {
+            out.children.push(Child {
+                name: named.1,
                 label: found.file.path.to_string_lossy().into_owned(),
                 document: child.clone(),
                 path: Some(found.file.path),
@@ -485,10 +532,14 @@ impl Walk<'_> {
                 continue;
             }
             let Some(child) = parse_inline(&text) else {
+                let name = format!("inline '{name}'");
+                out.not_read
+                    .insert(NotRead::new(name, Some(text.as_bytes())));
                 continue;
             };
-            out.push(Child {
+            out.children.push(Child {
                 label: format!("inline '{name}'"),
+                name,
                 document: child.clone(),
                 path: None,
                 named: None,
@@ -729,7 +780,19 @@ pub fn iter_use_children(
         inline: true,
         into_entries,
     };
-    walk.children(document, entry_path, came_in)
+    walk.reached(document, entry_path, came_in).children
+}
+
+/// The [`iter_use_children`] of the user's own document at *entry_path*, not
+/// into what a library entry uses in turn, and what isn't found.
+pub fn reached_by(document: &Value, entry_path: &Path, runtime: Option<&Value>) -> Reached {
+    let walk = Walk {
+        registry: &Registry::from_runtime(runtime).ok(),
+        runtime,
+        inline: true,
+        into_entries: false,
+    };
+    walk.reached(document, Some(entry_path), None)
 }
 
 /// The up-front refusal walk's own composed check (issue #448,
@@ -820,8 +883,10 @@ pub fn allowlist_denials(
 mod tests {
     use super::{
         allowlist_denials, first_refused_child, iter_use_children, iter_use_file_children,
+        reached_by,
     };
     use electricity_bytecode::Supported;
+    use electricity_platform::run_place::RunPlace;
     use electricity_platform::test_support::{whole, with_slashes};
     use electricity_value::{Dict, Value};
     use std::fs;
@@ -1115,6 +1180,131 @@ mod tests {
         assert_eq!(children.len(), 2);
         assert_eq!(children[0].label, "inline 'sub'");
         assert!(children[1].label.ends_with("nested.yaml"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_that_starts_elsewhere_finds_what_is_there_first_and_tells_what_is_not() {
+        let dir = crate::prompt_files::document_path(&tmp_dir("elsewhere"));
+        for folder in ["flows/lib", "lib", "shelf"] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        let nested = "effects: [{type: use, name: deep, path: gone.yaml}]\n";
+        for (file, text) in [
+            ("flows/lib/child.yaml", "effects: []\n"),
+            ("flows/beside.yaml", "effects: []\n"),
+            ("lib/child.yaml", nested),
+            ("shelf/entry.yml", nested),
+        ] {
+            fs::write(dir.join(file), text).unwrap();
+        }
+        let bundled = crate::bundled::root().join("learn/hello.yml");
+        let document = doc_with_effects(vec![
+            use_effect("a", "lib/child.yaml"),
+            use_effect("b", "beside.yaml"),
+            use_effect("c", "{{input.which}}"),
+            use_effect_with_ref("d", "no-such-entry", "beside.yaml"),
+            use_effect_with_ref("e", "shelf:entry", ""),
+            use_effect("f", bundled.to_str().unwrap()),
+        ]);
+        let runtime = "library: {sources: [{type: folder, path: ./shelf}]}";
+        let runtime = electricity_yaml::load_yaml(runtime).unwrap();
+        let entry_path = dir.join("flows/root.yaml");
+        let find = || reached_by(&document, &entry_path, Some(&runtime));
+        assert!(find().not_found.contains("shelf:entry"));
+        let place = RunPlace {
+            working_dir: dir.clone(),
+            home: None,
+            variables: Default::default(),
+        };
+        let guard = place.enter();
+        let reached = find();
+        drop(guard);
+        let children = reached.children.iter();
+        let found: Vec<_> = children
+            .map(|child| {
+                let path = child.named.as_ref().unwrap();
+                let path = path.strip_prefix(&dir).unwrap_or(path);
+                let path = with_slashes(&path.display().to_string());
+                (child.name.as_str(), path, child.is_entry)
+            })
+            .collect();
+        let bundled_path = with_slashes(&bundled.display().to_string());
+        assert_eq!(
+            found,
+            [
+                ("lib/child.yaml", "lib/child.yaml".to_string(), false),
+                ("beside.yaml", "flows/beside.yaml".to_string(), false),
+                ("shelf:entry", "shelf/entry.yml".to_string(), true),
+                (bundled.to_str().unwrap(), bundled_path, false),
+            ]
+        );
+        // Not what the entry names: that is a part of it.
+        let not_found: Vec<_> = reached.not_found.into_iter().collect();
+        assert_eq!(not_found, ["gone.yaml", "no-such-entry", "{{input.which}}"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_no_run_here_could_read_is_told_and_what_shows_in_it_is_still_walked() {
+        let dir = crate::prompt_files::document_path(&tmp_dir("not-read"));
+        let toon = "effects[1]{type,name,path}:\n  use,c,evil.yml\n";
+        let too_deep = "[".repeat(3000);
+        let twice = "effects: []\neffects: [{type: use, name: s, path: seen.yml}]\n";
+        let files: [(&str, &[u8]); 7] = [
+            ("child.toon", toon.as_bytes()),
+            ("latin.yml", b"effects: [] # \xe9"),
+            ("broken.yml", b"effects: [\n"),
+            ("deep.yml", too_deep.as_bytes()),
+            ("twice.yml", twice.as_bytes()),
+            ("seen.yml", b"effects: []"),
+            ("shelf/entry.yml", b"- 1"),
+        ];
+        fs::create_dir_all(dir.join("shelf")).unwrap();
+        for (file, text) in files {
+            fs::write(dir.join(file), text).unwrap();
+        }
+        let names = [
+            "child.toon",
+            "latin.yml",
+            "broken.yml",
+            "deep.yml",
+            "twice.yml",
+        ];
+        let mut effects: Vec<_> = names.iter().map(|name| use_effect("a", name)).collect();
+        effects.push(use_effect("a", "seen.yml"));
+        effects.push(use_effect_with_ref("e", "shelf:entry", ""));
+        effects.push(inline_use_effect("plan", "{{{prime.x.value}}}"));
+        let document = doc_with_effects(effects);
+        let shelf = dir.join("shelf").display().to_string();
+        let runtime = format!("library: {{sources: [{{type: folder, path: '{shelf}'}}]}}");
+        let runtime = electricity_yaml::load_yaml(&runtime).unwrap();
+        let entry_path = dir.join("root.yaml");
+        let reached = || reached_by(&document, &entry_path, Some(&runtime));
+        let found = reached();
+        let not_read = found.not_read.iter().map(|it| it.name.as_str());
+        let mut expected = names.to_vec();
+        expected.extend(["shelf:entry", "inline 'plan'"]);
+        expected.sort_unstable();
+        assert_eq!(not_read.collect::<Vec<_>>(), expected);
+        assert!(found.not_read.iter().all(|it| it.digest.is_some()));
+        let is_seen = |child: &super::Child| child.label.ends_with("seen.yml");
+        assert!(found.children.iter().any(is_seen));
+        // Another content is another one.
+        fs::write(dir.join("child.toon"), format!("{toon}\n")).unwrap();
+        let changed = reached().not_read;
+        assert_eq!(found.not_read.difference(&changed).count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = dir.join("child.toon");
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+            // (Nothing is closed to root.)
+            if fs::read(&file).is_err() {
+                let is_it = |it: &super::NotRead| it.name == "child.toon" && it.digest.is_none();
+                assert!(reached().not_read.iter().any(is_it));
+            }
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

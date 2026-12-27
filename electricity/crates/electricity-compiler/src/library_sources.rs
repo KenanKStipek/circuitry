@@ -10,6 +10,7 @@ use crate::finding::Code;
 use crate::library;
 use crate::prompt_files::{document_path, in_its_folder, leads_into, path_is_inside, real_path_in};
 use electricity_config::FetchedTree;
+use electricity_platform::run_place;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::cell::OnceCell;
@@ -173,7 +174,7 @@ impl Source {
     /// `cli/library_sources.py::_build_source`.
     fn from_spec(spec: &Dict, index: usize) -> Result<Source, String> {
         let kind = text(spec, "type").unwrap_or_default().to_lowercase();
-        let home = std::env::home_dir();
+        let home = run_place::home_dir();
         let expand = |path: &str| {
             let path = crate::use_children::python_path(path);
             electricity_config::expand_user(&path.to_string_lossy(), home.as_deref())
@@ -193,7 +194,7 @@ impl Source {
                 let name = text(spec, "name").or_else(|| last_segment(&path));
                 Ok(Source {
                     name: name.unwrap_or_else(|| FOLDER_NAME.to_string()),
-                    kind: Kind::Folder(Folder::new(path)),
+                    kind: Kind::Folder(Folder::new(run_place::from_working_dir(&path))),
                 })
             }
             "github" => {
@@ -212,9 +213,12 @@ impl Source {
                 let name = text(spec, "name").unwrap_or_else(|| own_name.to_string());
                 let cache = given(spec, "cache_dir").map(|dir| expand(&dir.py_str()));
                 let cache = cache.or_else(|| {
-                    electricity_config::cache_root(&library::env_vars(), home.as_deref())
+                    electricity_config::cache_root(&run_place::variables(), home.as_deref())
                 });
-                let dir = cache.map(|cache| cache.join(electricity_config::safe_dir_name(&name)));
+                let dir = cache.map(|cache| {
+                    let cache = run_place::from_working_dir(&cache);
+                    cache.join(electricity_config::safe_dir_name(&name))
+                });
                 let fetched = dir
                     .and_then(|dir| electricity_config::fetched_tree(&dir))
                     .map(|tree| (tree.clone(), Folder::new(tree.folder)));

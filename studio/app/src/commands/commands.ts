@@ -18,7 +18,7 @@ export type Command = {
   menu?: MenuPlace;
   /** Whether it's in the key line: on every screen, or only on those with a tab. */
   keyLine?: "always" | "tabs" | "end";
-  /** It leaves the key line to the screen's own commands while a file is open there. */
+  /** It leaves the key line to the screen's own commands while a file or a run is open there. */
   givesWay?: true;
   /** It runs, stops or deletes something, or can't be undone: the mouse acts when its button comes up. */
   waitsForRelease?: true;
@@ -28,6 +28,8 @@ export type Command = {
   run?: (studio: Studio) => void;
 };
 
+const isRunOpen = ({ watching }: Pick<Studio, "watching">) => watching.run() !== null;
+const hasRuns = ({ watching }: Studio) => (watching.list()?.lines.length ?? 0) > 0;
 const isChangingTheme = (studio: Studio) => studio.screen() === "settings" && studio.own.edited() !== null;
 
 export const COMMANDS: Command[] = [
@@ -68,11 +70,100 @@ export const COMMANDS: Command[] = [
     run: (studio) => studio.closeFile(studio.writing.active()!),
   },
   {
+    id: "run.start",
+    name: "Run",
+    keys: "mod+enter",
+    menu: "file",
+    keyLine: "always",
+    waitsForRelease: true,
+    when: (studio) => studio.documentToRun() !== null,
+    run: (studio) => void studio.runDocument(),
+  },
+  {
+    id: "run.stop",
+    name: "Stop the Run",
+    menu: "file",
+    waitsForRelease: true,
+    when: (studio) => studio.watching.canStop(),
+    run: (studio) => void studio.watching.stop(),
+  },
+  { id: "runs.move", name: "Select", keys: "arrows", screen: "runs", keyLine: "always", when: hasRuns },
+  { id: "runs.open", name: "Open", keys: "enter", screen: "runs", keyLine: "always", when: hasRuns },
+  {
+    id: "runs.dismiss",
+    name: "Dismiss",
+    keys: "x",
+    screen: "runs",
+    keyLine: "always",
+    waitsForRelease: true,
+    when: ({ watching }) => watching.list()?.lines.find(({ id }) => id === watching.line())?.group === "finished",
+    run: ({ watching }) => void watching.dismiss(watching.line()!),
+  },
+  { id: "runs.files", name: "Open a Run’s Files…", menu: "file", run: (studio) => void studio.openRunFiles() },
+  { id: "flow.in", name: "In", keys: "enter", screen: "flow", keyLine: "always", when: isRunOpen },
+  { id: "flow.out", name: "Out", keys: "escape", screen: "flow", keyLine: "always", when: isRunOpen },
+  { id: "store.move", name: "Select", keys: "arrows", screen: "store", keyLine: "always", when: isRunOpen },
+  { id: "store.open", name: "Open", keys: "enter", screen: "store", keyLine: "always", when: isRunOpen },
+  {
+    id: "store.out",
+    name: "Back to the Values",
+    keys: "escape",
+    screen: "store",
+    when: isRunOpen,
+    run: (studio) => studio.storeControls()?.focusValues(),
+  },
+  ...(["flow", "store"] as const).flatMap((screen): Command[] => [
+    {
+      id: `${screen}.follow`,
+      name: "Follow",
+      keys: "f",
+      screen,
+      keyLine: "always",
+      when: isRunOpen,
+      run: ({ watching }) => watching.toggleFollowing(),
+    },
+    {
+      id: `${screen}.reference`,
+      name: "Copy Reference",
+      keys: "y",
+      screen,
+      keyLine: "always",
+      when: ({ watching }) =>
+        isRunOpen({ watching }) && (screen === "flow" ? watching.selected() : watching.selectedValue()) !== null,
+      run: (studio) => void studio.copyReference(),
+    },
+  ]),
+  {
+    id: "store.copy",
+    name: "Copy Value",
+    keys: "c",
+    screen: "store",
+    keyLine: "always",
+    when: ({ watching }) => Boolean(watching.value()?.value),
+    run: (studio) => studio.copyValue(),
+  },
+  {
+    id: "store.search",
+    name: "Search",
+    keys: "/",
+    screen: "store",
+    keyLine: "always",
+    when: isRunOpen,
+    run: (studio) => studio.storeControls()?.search(),
+  },
+  {
+    id: "flow.numbers",
+    name: "Switch Time, Tokens and Cost",
+    keys: "n",
+    screen: "flow",
+    when: isRunOpen,
+    run: (studio) => studio.nextNumbers(),
+  },
+  {
     id: "text.find",
     name: "Find and Replace",
     keys: "mod+f",
     screen: "write",
-    keyLine: "always",
     menu: "view",
     when: (studio) => studio.writing.active() !== null,
     run: (studio) => studio.writing.find(),
@@ -208,7 +299,7 @@ export function canRun(command: Command, studio: Studio): boolean {
       ? "help.open"
       : studio.newDocumentOpen()
         ? "file.new"
-        : studio.leaving() || studio.differenceOpen() || studio.own.asked()
+        : studio.leaving() || studio.differenceOpen() || studio.leavingRuns() || studio.own.asked() || studio.watching.asked()
           ? "none"
           : null;
   return command.run !== undefined && isAvailable(command, studio) && (opener === null || command.id === opener);
@@ -222,13 +313,15 @@ export function runCommand(id: string, studio: Studio) {
 
 /** The commands in the key line now. */
 export function keyLineCommands(studio: Studio): Command[] {
-  const [isSettings, isWriting] = [studio.screen() === "settings", studio.screen() === "write" && studio.writing.active()];
+  const isSettings = studio.screen() === "settings";
+  const isWriting = studio.screen() === "write" && studio.writing.active() !== null;
+  const isWatching = (studio.screen() === "flow" || studio.screen() === "store") && isRunOpen(studio);
   return COMMANDS.filter(
     (command) =>
       command.keyLine &&
       isAvailable(command, studio) &&
       !(command.keyLine === "tabs" && isSettings) &&
-      !(command.givesWay && isWriting),
+      !(command.givesWay && (isWriting || isWatching)),
   );
 }
 

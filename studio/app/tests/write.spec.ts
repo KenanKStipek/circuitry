@@ -112,7 +112,7 @@ test("everything fits in the smallest window, with the files in a drawer", async
   await page.waitForSelector("html[data-ready]");
   await page.keyboard.press("Meta+o");
   const drawer = page.getByRole("dialog", { name: "Files" });
-  await page.getByRole("button", { name: "Files" }).click();
+  await page.getByRole("button", { name: "Files", exact: true }).click();
   await drawer.locator(".tree-row", { hasText: "follow_up" }).click();
   await page.keyboard.press("Enter");
   await expect(drawer).toBeHidden();
@@ -149,6 +149,17 @@ test("a step that is selected in the outline, the text or the drawing is selecte
   await expect(inDrawing).toHaveAttribute("data-step", "effects[1].then[0].body[0]");
   await page.getByRole("button", { name: "prime.fix.prev.review.value" }).click();
   await expect(inDrawing).toHaveAttribute("data-step", "effects[1].then[0].body[1]");
+});
+
+test("what a step did in the latest run is beside who reads it, as long as it is the same step", async ({ page }) => {
+  await open(page);
+  await page.getByRole("treeitem", { name: "review" }).click();
+  const last = page.getByRole("region", { name: "Last run" });
+  await expect(last).toContainText("3 passes · 21.1s");
+  await expect(last).toContainText("13.4 kt · $0.05");
+  await page.getByRole("treeitem", { name: "reply" }).click();
+  // The run never came to it.
+  await expect(last).toHaveCount(0);
 });
 
 test("saves what is typed, and only then", async ({ page }) => {
@@ -222,7 +233,8 @@ test("offers the paths and the keys that fit", async ({ page }) => {
   await page.keyboard.press("Enter");
   await page.keyboard.type("{{pri");
   const offered = page.getByRole("listbox", { name: "Completions" });
-  await expect(offered.getByRole("option", { name: "prime.patch.value" })).toBeVisible();
+  // What it held in the latest run is beside it.
+  await expect(offered.getByRole("option", { name: "prime.patch.value" })).toContainText("import re import pytest");
   await page.keyboard.press("Escape");
   await page.locator(".cm-line", { hasText: "max_effects: 4" }).click();
   await page.keyboard.press("End");

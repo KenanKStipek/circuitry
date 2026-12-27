@@ -55,6 +55,9 @@
 @import "./drawing/drawing.css";
 @import "./write/write.css";
 @import "./write/editor.css";
+@import "./runs/runs.css";
+@import "./flow/flow.css";
+@import "./store/store.css";
 
 @layer base {
   html,
@@ -834,6 +837,14 @@
   :is(.btn-outline, .btn-ghost):hover {
     background: var(--c-bg-surface);
     color: var(--c-text);
+  }
+  .btn.stop {
+    border-color: var(--c-error);
+    background: transparent;
+    color: var(--c-error);
+  }
+  .btn.stop:hover {
+    background: color-mix(in oklab, var(--c-error) 12%, var(--c-background));
   }
   .btn-sm {
     padding: 5px 10px;

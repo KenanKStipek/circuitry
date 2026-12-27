@@ -1809,25 +1809,11 @@ pub async fn run_orchestration_with_config(
     // equivalent: every run here is named by path.
     let allowed: std::collections::BTreeSet<String> =
         req.allow_capabilities.iter().cloned().collect();
-    // The user's own document may name libraries of its own, and the run finds
-    // what it uses there (`cli/runtime_shim.py::run`, `consent_runtime`).
-    let own_library = loaded
-        .document
-        .as_dict()
-        .filter(|_| !in_library_cache)
-        .and_then(|document| document.get(&Value::from("runtime"))?.as_dict())
-        .and_then(|runtime| {
-            Some((
-                Value::from("library"),
-                runtime.get(&Value::from("library"))?.clone(),
-            ))
-        });
-    let consent_runtime = match own_library {
-        None => cfg.runtime.clone(),
-        Some(library) => electricity_config::merge_runtime(
-            cfg.runtime.as_ref(),
-            Some(&Value::Dict([library].into())),
-        ),
+    let consent_runtime = match in_library_cache {
+        true => cfg.runtime.clone(),
+        false => {
+            electricity_compiler::library::consent_runtime(&loaded.document, cfg.runtime.as_ref())
+        }
     };
     let limits = match electricity_compiler::library::enforce_consent(
         &req.orchestration_path,

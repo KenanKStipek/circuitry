@@ -8,6 +8,7 @@ pub mod errors;
 pub mod paths;
 pub mod private_files;
 pub mod process;
+pub mod run_place;
 pub mod stop;
 #[doc(hidden)]
 pub mod test_support;

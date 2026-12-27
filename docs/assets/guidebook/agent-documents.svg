@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="268" viewBox="0 0 480 268" role="img" aria-labelledby="t d">
+<title id="t">The agent as five documents</title>
+<desc id="d">Five documents as boxes. triage.yml finds the facts, writes title and reply, chooses the way and puts the summary together. It gives bug.yml the issue, the error and the repository, and gets back a plan, the failures, the report of the tests and the file. It gives research.yml a question and the repository, and gets an answer. It gives repair.yml the plan and the file, and gets the change, the report and whether the tests passed. Both bug.yml and repair.yml give a folder to tests.yml, which runs pytest and reads what it printed.</desc>
+<rect width="480" height="268" fill="#ffffff"/>
+<rect x="4" y="8" width="92" height="252" fill="#e4e4e4" stroke="#1a1a1a"/>
+<rect x="232" y="8" width="102" height="84" fill="#ffffff" stroke="#1a1a1a"/>
+<rect x="232" y="104" width="102" height="60" fill="#ffffff" stroke="#1a1a1a"/>
+<rect x="232" y="176" width="102" height="84" fill="#ffffff" stroke="#1a1a1a"/>
+<rect x="398" y="92" width="78" height="84" fill="#e4e4e4" stroke="#1a1a1a"/>
+<g font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#1a1a1a">
+  <text x="11" y="39">the facts,</text>
+  <text x="11" y="52">title and reply,</text>
+  <text x="11" y="65">which way,</text>
+  <text x="11" y="78">the summary</text>
+  <text x="239" y="39">reads the code,</text>
+  <text x="239" y="52">runs the tests,</text>
+  <text x="239" y="65">makes a plan</text>
+  <text x="239" y="135">answers a</text>
+  <text x="239" y="148">question</text>
+  <text x="239" y="207">writes the code</text>
+  <text x="239" y="220">until the tests</text>
+  <text x="239" y="233">pass</text>
+  <text x="405" y="123">runs pytest,</text>
+  <text x="405" y="136">reads what it</text>
+  <text x="405" y="149">printed</text>
+</g>
+<g font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10" fill="#1a1a1a">
+  <text x="11" y="24" font-weight="bold">triage.yml</text>
+  <text x="239" y="24" font-weight="bold">bug.yml</text>
+  <text x="239" y="120" font-weight="bold">research.yml</text>
+  <text x="239" y="192" font-weight="bold">repair.yml</text>
+  <text x="405" y="108" font-weight="bold">tests.yml</text>
+  <text x="102" y="23">issue, error, repo</text>
+  <text x="104" y="58">plan, failures,</text>
+  <text x="104" y="70">report, file</text>
+  <text x="102" y="119">question, repo</text>
+  <text x="104" y="154">answer</text>
+  <text x="102" y="191">plan, file, ...</text>
+  <text x="104" y="226">change, report,</text>
+  <text x="104" y="238">passed</text>
+  <text x="342" y="35">folder</text>
+  <text x="342" y="242">folder</text>
+</g>
+<g stroke="#1a1a1a" stroke-width="0.9" fill="none">
+  <path d="M96 28H231"/><path d="M226 25L231 28L226 31"/>
+  <path d="M97 46H232" stroke-dasharray="3 2"/><path d="M102 43L97 46L102 49"/>
+  <path d="M96 124H231"/><path d="M226 121L231 124L226 127"/>
+  <path d="M97 142H232" stroke-dasharray="3 2"/><path d="M102 139L97 142L102 145"/>
+  <path d="M96 196H231"/><path d="M226 193L231 196L226 199"/>
+  <path d="M97 214H232" stroke-dasharray="3 2"/><path d="M102 211L97 214L102 217"/>
+  <path d="M334 40H437V90"/><path d="M434 85L437 90L440 85"/>
+  <path d="M334 228H437V178"/><path d="M434 183L437 178L440 183"/>
+</g>
+</svg>

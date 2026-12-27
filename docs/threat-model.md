@@ -200,7 +200,7 @@ text, so both adapters set `CLAUDE_CODE_DISABLE_ATTACHMENTS=1` (pi can be
 running a Claude Code of its own) and `claude_code` passes
 `--disable-slash-commands`. Which binary runs is
 `runtime.adapters.<name>.binary`, a host setting a limited document cannot
-set (see [What a document can set](guidebook/12-trust.md#what-a-document-can-set)).
+set (see [What a document can set](guidebook/12-trust.md#the-settings-in-a-document)).
 An alias of either adapter (`runtime.adapters.<alias>.adapter`) can add
 variables to that child's environment (`env`), for instance a config
 directory that selects another login. An alias's target is not limited to
@@ -334,7 +334,8 @@ is persisted and which Python modules are imported.
 **The rule.** A file you run by path is trusted like a script you run:
 `cof run ./my.yml`, `cof check` / `cof score` on a path, a local file picked
 in the TUI's Run view, the SDK's `run_orchestration(orchestration_path=...)` /
-`validate_orchestration` and scheduler jobs apply the document's whole
+`validate_orchestration` and scheduler jobs (unless a job, or the SDK call, sets
+`trust_document=False`) apply the document's whole
 `runtime:` block and `plugins:` list — unless that path resolves (symlinks
 followed) inside a refreshable (e.g. `github`) library source's own cache
 directory: that is fetched content regardless of what string named it, the
@@ -391,7 +392,10 @@ it. `trust_orchestration_runtime: true` in config (or
 `CIRCUITRY_TRUST_ORCHESTRATION_RUNTIME=1`) extends trust to every document the
 host runs, including library names, MCP and REST callers and everything
 reachable through `use: ref:`. Enable it only on a host that runs nothing but
-documents its operator wrote or has reviewed. Within the boundary, a document
+documents its operator wrote or has reviewed: any of them can then point an
+adapter at its own server, which receives the prompts and the adapter's
+credentials, change a tool's `binary` or `env`, add an MCP server command,
+redirect persistence, or import Python. Within the boundary, a document
 still uses whatever config allows — the adapters, tools and plugins config
 enables — so the allowlists remain the way to narrow that. Because
 `plugins`/`adapters` merge key by key rather than block by block, a trusted
@@ -402,6 +406,20 @@ from the host rather than dropping it; this is the deep merge working as
 intended for a trusted document, not a leak, but it means a trusted
 document's endpoint choice can run against the host's existing credentials
 for that block.
+
+**Circuitry Studio asks where the engines don't.** There a document runs by a
+click, so before its first run the Studio says what the user's own document
+needs: the capabilities of [Section 9](#9-capability-consent-for-a-document-that-is-not-the-users-own)
+and each setting of its `runtime:` and `plugins:` that `cof trust` would mark in
+a project's config, with its value and the reason. A yes holds for what was
+shown: another tool, or another value of the same setting, is asked about again.
+A used document that isn't found, or that electricity can't read, is named too,
+since `cof` may be able to run it. A setting that is only a limit
+(`timeout_seconds`, `max_output_mb`) isn't asked about, nor what a `use:` child
+sets, which no engine reads. A library document has the one consent that
+`cof trust` and both engines share. The question protects a click, not the
+engines: `cof run` and `electricity run` in a terminal trust the same file as
+before.
 
 ### 7. Project config files
 

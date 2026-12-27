@@ -202,7 +202,7 @@ Every tool, adapter and runtime plugin that comes with Circuitry. `cof list --ex
 
 TOOLS_INTRO = """## Tools
 
-A `tool` step names one of these as its `provider`; [Tools](05-tools.md) shows how. The last column is what using the tool can do on your computer, which a document that isn't your own has to ask for: [Trust](12-trust.md#capability-consent-for-a-fetched-or-referenced-document) explains it. An empty cell means that the tool needs no permission. A few tools need more for some of their parameters, for instance `fs-read` to read a file. [The reference](../orchestration-reference.md#tool) has the parameters.
+A `tool` step names one of these as its `provider`; [Tools](05-tools.md) shows how. The last column is what using the tool can do on your computer, which a document that isn't your own has to ask for: [Trust](12-trust.md#when-you-are-asked) explains it. An empty cell means that the tool needs no permission. A few tools need more for some of their parameters, for instance `fs-read` to read a file. [The reference](../orchestration-reference.md#tool) has the parameters.
 
 """
 
@@ -225,7 +225,7 @@ class Adapter(Protocol):
 
 An orchestration written for one runs on another with no edits, because the document never named the adapter — [Configuration](11-configuration.md) did. Adapters declare an optional `list_models()` (what `cof list --models <adapter>` calls) and are registered in `ADAPTER_REGISTRY`; [Adapter Conformance](../adapter-conformance.md) is the checklist for writing one, and the `adapter=` parameter of the [SDK](19-embedding.md#the-sdk) is how to use one without registering it.
 
-The last column is the model that is asked for [when nobody chooses one](11-configuration.md#when-nobody-chooses-a-model); where the cell is empty, it is `llama3.1:8b`.
+The last column is the model that is asked for [when nobody chooses one](11-configuration.md#when-nobody-chooses); where the cell is empty, it is `llama3.1:8b`.
 
 """
 

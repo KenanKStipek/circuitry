@@ -1,4 +1,5 @@
 import type { Condition, Step } from "../core/core";
+import { visible } from "../kit/quoted";
 
 /** Every step inside this one, at any depth. */
 export const countSteps = (steps: Step[]): number => steps.reduce((sum, step) => sum + 1 + countSteps(step.steps), 0);
@@ -10,8 +11,8 @@ export const titleOf = (step: Step) => step.name?.text || step.kind || "step";
 
 /** What kind of step it is, and what it runs. */
 export function noteOf(step: Step): string {
-  if (step.kind === "tool" && step.provider) return `tool · ${step.provider}`;
-  if (step.kind === "use" && step.uses) return `use · ${step.uses.document.text.split(/[\\/]/).at(-1)}`;
+  if (step.kind === "tool" && step.provider) return `tool · ${visible(step.provider)}`;
+  if (step.kind === "use" && step.uses) return `use · ${visible(step.uses.document.text.split(/[\\/]/).at(-1)!)}`;
   if (!step.kind) return "no type";
   return step.name ? step.kind : "";
 }
@@ -105,7 +106,7 @@ function loopNote(step: Step): string {
   const most = mostPasses(step);
   const upTo = most === null ? "" : `up to ${most === 1 ? "1 pass" : `${most} passes`}`;
   if (!step.each) return upTo;
-  const over = `each ${step.each.as} in ${step.each.in ?? "a list"}`;
+  const over = `each ${visible(step.each.as)} in ${visible(step.each.in ?? "a list")}`;
   return [over, step.flow === "tree" ? "side by side" : "", upTo].filter(Boolean).join(", ");
 }
 

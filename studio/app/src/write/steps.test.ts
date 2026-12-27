@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Outline, Step } from "../core/core";
 import { recorded } from "../test/recorded";
-import { allSteps, readersOf, readsOf, statePathsFor, withoutPlaces, withUsedSteps } from "./steps";
+import { allSteps, readersOf, readersOfInput, readsOf, statePathsFor, withoutPlaces, withUsedSteps } from "./steps";
 
 const { outline } = recorded("issue").inspection;
 const PATCH = "effects[1].then[0].body[0]";
@@ -11,10 +11,12 @@ const stepIn = (outline: Outline, id: string) => allSteps(outline.steps).find(({
 describe("who reads a step", () => {
   it("is each reader once, with what asks and which pass", () => {
     expect(readersOf(outline, REVIEW)).toEqual([
-      { id: "effects[1].then[0]", words: "fix › while" },
-      { id: PATCH, words: "patch, next pass" },
+      { id: "effects[1].then[0]", box: "effects[1].then[0].while", words: "fix › while" },
+      { id: PATCH, box: PATCH, words: "patch, next pass" },
     ]);
     expect(readersOf(outline, "effects[0]")).toEqual([]);
+    expect(readersOfInput(outline, "issue").map(({ words }) => words)).toContain("goal");
+    expect(readersOfInput(outline, "iss")).toEqual([]);
   });
 
   it("reads each path once", () => {

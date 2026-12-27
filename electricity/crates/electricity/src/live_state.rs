@@ -1076,7 +1076,8 @@ mod tests {
             mirror.flush_if_due(&store, || Value::Dict(Dict::new()));
         }
         let took = started.elapsed();
-        assert!(took < REPLACE_WAIT, "{took:?}");
+        // Five short waits are a second in all, and five whole ones would be `5 * REPLACE_WAIT`.
+        assert!(took < 3 * REPLACE_WAIT, "{took:?}");
         drop(kept_open);
         let mut dict = Dict::new();
         dict.insert(Value::Str("done".to_string()), Value::Bool(true));

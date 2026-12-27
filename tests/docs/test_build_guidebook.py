@@ -144,7 +144,7 @@ def test_the_appendices_from_the_code_are_up_to_date() -> None:
 
 
 def _asked(script: ModuleType, md: str) -> list[str]:
-    return re.findall(r"\\roomfor\{(\d+)\}", script.room_for_code(md))
+    return re.findall(r"\\roomfor\{(\d+)\}", script.room_for_blocks(md))
 
 
 def test_a_short_code_block_stays_on_one_page(script: ModuleType) -> None:
@@ -156,13 +156,43 @@ def test_a_short_code_block_stays_on_one_page(script: ModuleType) -> None:
 
 def test_a_heading_is_not_left_alone_above_a_code_block(script: ModuleType) -> None:
     md = "Text.\n\n### The shape\n\n```\nx\n```\n"
-    book = script.room_for_code(md)
+    book = script.room_for_blocks(md)
     assert book.index("\\roomfor{6}") < book.index("### The shape")
     assert book.index("### The shape") < book.index("```\nx\n```")
+
+
+def test_a_table_stays_on_one_page(script: ModuleType) -> None:
+    table = "| a | b |\n| --- | --- |\n| 1 | 2 |\n"
+    assert _asked(script, f"One.\n\n{table}\nTwo.\n\n{table}") == ["6", "6"]
+    # Its last cell takes three lines of half the page's width.
+    wide = f"| a | b |\n| --- | --- |\n| 1 | {'x' * 100} |\n"
+    assert _asked(script, f"One.\n\n{wide}") == ["8"]
+    assert _asked(script, "| a |\n| --- |\n" + "| x |\n" * 40) == ["9"]
+    assert _asked(script, f"```\n{table}```\n") == ["4"]
+    book = script.room_for_blocks(f"### The shape\n\n{table}")
+    assert book.index("\\roomfor{10}") < book.index("### The shape")
 
 
 def test_asking_for_room_changes_nothing_else(script: ModuleType) -> None:
     book = script.assemble(None)
     asked = re.compile(r"\n```\{=latex\}\n\\roomfor\{\d+\}\n```\n\n")
-    assert asked.sub("", script.room_for_code(book)) == book
-    assert len(asked.findall(script.room_for_code(book))) > 100
+    assert asked.sub("", script.room_for_blocks(book)) == book
+    assert len(asked.findall(script.room_for_blocks(book))) > 100
+
+
+def test_the_cover_s_font_is_a_file_where_fontconfig_knows_one(
+    script: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    font = tmp_path / "DejaVuSans.ttf"
+    said = str(font)
+    monkeypatch.setattr(script.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(
+        script.subprocess,
+        "run",
+        lambda command, **_: subprocess.CompletedProcess(command, 0, stdout=said),
+    )
+    assert script._cover_font() == "DejaVu-Sans"
+    font.touch()
+    assert script._cover_font() == said
+    monkeypatch.setattr(script.shutil, "which", lambda name: None)
+    assert script._cover_font() == "DejaVu-Sans"

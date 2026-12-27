@@ -1,0 +1,93 @@
+import { expect } from "@playwright/test";
+import { pane, run, test } from "./run-page";
+
+test("a document that needs more than a model is asked about before its first run, with the keys alone", async ({ page }) => {
+  // The editor goes by the real system for its own keys, so the page has to be on the same one.
+  await page.goto(`/?platform=${process.platform === "darwin" ? "macos" : "linux"}&needs=yes`);
+  await page.waitForSelector("html[data-ready]");
+  await page.keyboard.press("ControlOrMeta+o");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+  await page.locator(".cm-line").first().click();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("It uses: shell, network");
+  await expect(dialog.getByRole("button", { name: "Allow and Run" })).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "issue.yml" })).toBeFocused();
+  await expect(page.getByRole("tab", { name: "Write" })).toHaveAttribute("aria-selected", "true");
+
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(dialog.getByRole("textbox", { name: "issue" })).toBeFocused();
+  await page.keyboard.type("90m is read as 90 seconds");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(page.getByRole("banner")).toContainText("Running");
+});
+
+test("fifty needs and a very long name leave what the document uses and the buttons in sight", async ({ page }) => {
+  for (const [needs, height] of [
+    ["many", 700],
+    ["long", 600],
+  ] as const) {
+    await page.setViewportSize({ width: 960, height });
+    await page.goto(`/?platform=linux&needs=${needs}`);
+    await page.waitForSelector("html[data-ready]");
+    await page.keyboard.press("Control+o");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+    await page.keyboard.press("Control+Enter");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("It uses: shell, network")).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole("button", { name: "Allow and Run" })).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeInViewport({ ratio: 1 });
+    const body = dialog.getByRole("group", { name: "Before it runs" });
+    // It begins at its beginning, and nothing is wider than it.
+    expect(await body.evaluate((it) => [it.scrollTop, it.scrollWidth - it.clientWidth])).toEqual([0, 0]);
+    if (needs === "many") expect(await body.evaluate((it) => it.scrollHeight > it.clientHeight)).toBe(true);
+    await body.evaluate((it) => it.scrollTo(0, it.scrollHeight));
+    if (needs === "long") {
+      // The name is in the refusal, too.
+      await dialog.getByRole("button", { name: "Allow and Run" }).click();
+      await expect(dialog.getByRole("alert")).toContainText("Nobody has allowed it yet to use hub:part/");
+      await expect(dialog.getByRole("button", { name: "Allow and Run" })).toBeInViewport({ ratio: 1 });
+    }
+    await expect(dialog.getByText("It uses: shell, network")).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test("a run that electricity can't make is offered to cof, with the reason", async ({ page }) => {
+  await page.goto("/?platform=linux&unsupported=yes");
+  await page.waitForSelector("html[data-ready]");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("dialog")).toContainText("The tool `git` isn't in electricity yet");
+  await page.getByRole("button", { name: "Run with cof" }).click();
+  await expect(page.getByRole("banner")).toContainText("Running");
+});
+
+test("the runs are opened and dismissed with the keys, and a document that was open is there again", async ({ page }) => {
+  await run(page, 20_000);
+  await page.keyboard.press("1");
+  await page.getByRole("treeitem", { name: "triage.yml" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("triage.yml");
+  await page.keyboard.press("0");
+  const runs = page.getByRole("listbox", { name: "Runs" });
+  await expect(runs.getByRole("group", { name: "Running" })).toContainText("parse_duration");
+  await expect(runs.getByRole("group", { name: "Running" })).toContainText("triage");
+  await expect(runs).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  const finished = runs.getByRole("group", { name: "Finished" }).getByRole("option");
+  const count = await finished.count();
+  await expect(finished.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("x");
+  await expect(finished).toHaveCount(count - 1);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tab", { name: "Flow" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("banner")).toContainText("Two chapters");
+
+  await page.keyboard.press("0");
+  await pane(page, "Documents")
+    .getByRole("button", { name: /triage.yml.*parse-duration/ })
+    .click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("triage.yml");
+});

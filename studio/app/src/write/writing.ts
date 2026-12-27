@@ -2,7 +2,7 @@ import { openSearchPanel } from "@codemirror/search";
 import { EditorSelection, Transaction, type EditorState, type Text, type TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createSignal } from "solid-js";
-import type { Core, FileKind, FileText, Folder, Inspection, OpenedFolder, Version, Vocabulary } from "../core/core";
+import type { Core, FileKind, FileText, Folder, Inspection, LastRun, OpenedFolder, Version, Vocabulary } from "../core/core";
 import type { StepId } from "../drawing/overlay";
 import { applyFix, fixHere, foundIn, nextProblem, selectStep, setInspection } from "./found";
 import { editorFor, noFile, readAt } from "./editor";
@@ -44,12 +44,17 @@ type OpenFile = {
 
 export type Counts = { errors: number; warnings: number };
 
-export type WritingStart = { core: Core; failed: (error: unknown) => void };
+export type WritingStart = {
+  core: Core;
+  failed: (error: unknown) => void;
+  /** What the document that is shown did in its latest run. */
+  lastRun: () => LastRun | null;
+};
 
 const same = { equals: (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b) };
 
 /** The files that are open for writing, and what is known of the document among them. */
-export function createWriting({ core, failed }: WritingStart) {
+export function createWriting({ core, failed, lastRun }: WritingStart) {
   // The files themselves are plain values. The signals below are what the page shows of them.
   let files: OpenFile[] = [];
   let shown: OpenFile | null = null;
@@ -239,6 +244,7 @@ export function createWriting({ core, failed }: WritingStart) {
         state: editorFor(path, kind, text, {
           vocabulary: () => words,
           inspection: () => fileAt(path)?.inspection ?? null,
+          lastRun,
           onGoTo: goTo,
         }),
         saved: null!,
@@ -380,7 +386,11 @@ export function createWriting({ core, failed }: WritingStart) {
       const first = opened.files.find(({ kind }) => kind === "document");
       if (first) await openFile(first.path);
     },
-    openFile,
+    /** Opens a file that somebody chose, and remembers it if it is a document. */
+    async openFile(path: string) {
+      await openFile(path);
+      if (shown?.path === path && shown.kind === "document") core.rememberDocument(path).catch(failed);
+    },
     close,
     look,
     /** Selects a step in the text, the outline and the drawing. */

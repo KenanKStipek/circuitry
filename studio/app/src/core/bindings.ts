@@ -21,6 +21,10 @@ export const commands = {
 	recentFolders: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("recent_folders", undefined, options),
 	/** Opens one of `recent_folders`, by the path that it has there. */
 	openRecentFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedFolder_Serialize>("open_recent_folder", { path }, options),
+	/** The documents opened lately, the last one first. */
+	recentDocuments: (options?: InvokeOptions) => __TAURI_INVOKE<RecentDocument[]>("recent_documents", undefined, options),
+	/** Somebody opened a document of the open folder, so it is one of `recent_documents`. */
+	rememberDocument: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remember_document", { path }, options),
 	/** What changed on the disk: in the folder, and in the files that are open. */
 	look: (open: OpenFile[], options?: InvokeOptions) => __TAURI_INVOKE<Look_Serialize>("look", { open }, options),
 	readFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<FileText>("read_file", { path }, options),
@@ -45,6 +49,8 @@ export const commands = {
 	setUnsaved: (unsaved: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_unsaved", { unsaved }, options),
 	/** Ends the app. The page calls it once it has been asked, and the person has answered. */
 	leave: (options?: InvokeOptions) => __TAURI_INVOKE<void>("leave", undefined, options),
+	/** Opens a link of a text that a model wrote, by a click on it, in the system's browser. */
+	openLink: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_link", { url }, options),
 	/** The page is drawn and can be used. */
 	pageReady: (options?: InvokeOptions) => __TAURI_INVOKE<void>("page_ready", undefined, options),
 	/** The themes, if one of the person's own files changed since the page got them. */
@@ -68,6 +74,8 @@ export const commands = {
 	startRun: (document: string, inputs: RunInput[], options: RunOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<string>("start_run", { document, inputs, options }, _options),
 	/** Asks a run that the Studio started to stop. The second time it ends at once. */
 	stopRun: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("stop_run", { id }, options),
+	/** The runs that the Studio started and that go. */
+	goingRuns: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("going_runs", undefined, options),
 	/** While the list of runs is shown, `RunNews` tells it, and then what changes in it. */
 	showRuns: (shown: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_runs", { shown }, options),
 	/**
@@ -83,10 +91,22 @@ export const commands = {
 	chooseRun: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("choose_run", undefined, options),
 	/** All of one step of the open run: its prompt, its reply, what it read. */
 	runStep: (run: string, id: string, options?: InvokeOptions) => __TAURI_INVOKE<StepDetail_Serialize | null>("run_step", { run, id }, options),
-	/** Everything that the open run has written. */
-	runValues: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<Values_Serialize>("run_values", { run }, options),
+	/** Everything that the open run has written, or only what has the text `search` in it. */
+	runValues: (run: string, search: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Values_Serialize>("run_values", { run, search }, options),
 	/** One of the values of the open run, whole. */
 	runValue: (run: string, id: string, options?: InvokeOptions) => __TAURI_INVOKE<ValueDetail_Serialize | null>("run_value", { run, id }, options),
+	/**
+	 * A picture in the run's folder that one of its values names, as a `data:` address. The page says
+	 * which by its place among the value's `images`.
+	 */
+	runImage: (run: string, id: string, which: number, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("run_image", { run, id, which }, options),
+	/** What there is to say and to ask before a document of the open folder runs. */
+	beforeRun: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<BeforeRun_Serialize>("before_run", { document }, options),
+	/** Takes a finished run out of the list. It is among the earlier ones from then on. */
+	dismissRun: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_run", { id }, options),
+	runDocument: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<RunDocument_Serialize | null>("run_document", { run }, options),
+	/** What each step of a document of the open folder did in the latest run of it. */
+	lastRun: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<LastRun_Serialize | null>("last_run", { document }, options),
 };
 
 /** Events */
@@ -217,6 +237,74 @@ export type Bar_Serialize = {
 	/**  Not there while it runs. */
 	end: number | null,
 	status: StepStatus,
+};
+
+export type BeforeRun = BeforeRun_Serialize | BeforeRun_Deserialize;
+
+export type BeforeRun_Deserialize = {
+	needs: Need[],
+	settings: Setting[],
+	/**
+	 *  The library documents among what needs something. A yes to one is recorded as `cof trust`
+	 *  does it.
+	 */
+	library: FromLibrary[],
+	/**  The library documents that somebody has said yes to. They aren't in `needs`. */
+	allowed: FromLibrary[],
+	/**
+	 *  The other documents that it uses and that aren't found before it runs, as they are written.
+	 *  What they need isn't known.
+	 */
+	not_found: string[],
+	/**
+	 *  The documents that it uses and that are there, but can't be read here. What they need isn't
+	 *  known either.
+	 */
+	not_read: string[],
+	/**  The ones in a repository that was never fetched, with the command that fetches it. */
+	not_fetched: string[],
+	/**  No engine starts before that. */
+	must_fetch: boolean,
+	/**  What nobody has said yes to yet, for `RunOptions::allow`. Empty when there is nothing to ask. */
+	asks: string[],
+	/**  Why electricity can't run it. */
+	unsupported: string[],
+	inputs: Input_Deserialize[],
+	/**  What the inputs were the last time, but for keys and passwords. */
+	last: { [key in string]: string },
+};
+
+export type BeforeRun_Serialize = {
+	needs: Need[],
+	settings: Setting[],
+	/**
+	 *  The library documents among what needs something. A yes to one is recorded as `cof trust`
+	 *  does it.
+	 */
+	library: FromLibrary[],
+	/**  The library documents that somebody has said yes to. They aren't in `needs`. */
+	allowed: FromLibrary[],
+	/**
+	 *  The other documents that it uses and that aren't found before it runs, as they are written.
+	 *  What they need isn't known.
+	 */
+	not_found: string[],
+	/**
+	 *  The documents that it uses and that are there, but can't be read here. What they need isn't
+	 *  known either.
+	 */
+	not_read: string[],
+	/**  The ones in a repository that was never fetched, with the command that fetches it. */
+	not_fetched: string[],
+	/**  No engine starts before that. */
+	must_fetch: boolean,
+	/**  What nobody has said yes to yet, for `RunOptions::allow`. Empty when there is nothing to ask. */
+	asks: string[],
+	/**  Why electricity can't run it. */
+	unsupported: string[],
+	inputs: Input_Serialize[],
+	/**  What the inputs were the last time, but for keys and passwords. */
+	last: { [key in string]: string },
 };
 
 /**  Which list of the step around it (or of the document) a step is in. */
@@ -482,6 +570,14 @@ export type Folder_Serialize = {
 	cut: boolean,
 };
 
+/**  A library document that needs something. */
+export type FromLibrary = {
+	/**  What the document that is run calls it. */
+	name: string,
+	/**  The path of its file, or `comes with Circuitry`. */
+	place: string,
+};
+
 export type Input = Input_Serialize | Input_Deserialize;
 
 export type Input_Deserialize = {
@@ -560,11 +656,61 @@ export type Key_Serialize = {
 	list: boolean,
 };
 
+/**  The latest run of a document. */
+export type LastRun = LastRun_Serialize | LastRun_Deserialize;
+
+/**  The latest run of a document. */
+export type LastRun_Deserialize = {
+	id: string,
+	is_going: boolean,
+	steps: LastStep_Deserialize[],
+};
+
+/**  The latest run of a document. */
+export type LastRun_Serialize = {
+	id: string,
+	is_going: boolean,
+	steps: LastStep_Serialize[],
+};
+
+/**  What a step of the document did in the latest run of it. */
+export type LastStep = LastStep_Serialize | LastStep_Deserialize;
+
+/**  What a step of the document did in the latest run of it. */
+export type LastStep_Deserialize = {
+	/**  Its place in the document as it was then: its `document_path`. */
+	step: string,
+	name: string,
+	kind: string,
+	/**  `3 passes · 21.1s`, and `13.4 kt · $0.05`. */
+	lines: string[],
+	/**  What it wrote last, in one line, and cut. */
+	value?: string | null,
+};
+
+/**  What a step of the document did in the latest run of it. */
+export type LastStep_Serialize = {
+	/**  Its place in the document as it was then: its `document_path`. */
+	step: string,
+	name: string,
+	kind: string,
+	/**  `3 passes · 21.1s`, and `13.4 kt · $0.05`. */
+	lines: string[],
+	/**  What it wrote last, in one line, and cut. */
+	value: string | null,
+};
+
 /**
- *  The window should close, or the app quit, while the page has changes that aren't saved. The page
- *  asks the person, and calls `leave`.
+ *  The window should close, or the app quit, while the page has changes that aren't saved or a run
+ *  goes. The page asks the person, and calls `leave`.
  */
-export type LeaveAsked = null;
+export type LeaveAsked = {
+	/**
+	 *  The runs that the Studio started and that go, when the app quits. A window that is closed
+	 *  leaves them going, and doesn't say so.
+	 */
+	runs: string[],
+};
 
 export type Limit = {
 	/**  The key, `max_iterations`. */
@@ -627,6 +773,19 @@ export type MenuCommand_Serialize = {
 export type MenuPlace = 
 /**  The app's own menu on macOS, and File elsewhere. */
 "app" | "file" | "view" | "help";
+
+/**  Something that a document needs besides a model. */
+export type Need = {
+	/**  The word that `cof trust` has for it, `fs-write`. */
+	word: string,
+	/**  `writes or deletes files` */
+	about: string,
+	/**
+	 *  Which steps need it: `tests · shell`, or `plan · reflector · shell` where a model may use it.
+	 *  A step of a library document has its name in front: `utilities/fetch · page · http`.
+	 */
+	by: string[],
+};
 
 /**  What the page is told, in this order: something whole, then its changes. */
 export type News = News_Serialize | News_Deserialize;
@@ -886,6 +1045,15 @@ export type Read_Serialize = {
 	span: Span,
 };
 
+/**  A document that was opened lately. */
+export type RecentDocument = {
+	/**  Its path in its folder. */
+	path: string,
+	/**  One of `recent_folders`. */
+	folder: string,
+	folder_name: string,
+};
+
 export type RoleColor = RoleColor_Serialize | RoleColor_Deserialize;
 
 export type RoleColor_Deserialize = {
@@ -937,6 +1105,23 @@ export type RunChange_Serialize = {
 	written: Changes_Serialize<WrittenPlan_Serialize> | null,
 	story: Changes_Serialize<StoryLine_Serialize> | null,
 	timeline: Changes_Serialize<Bar_Serialize> | null,
+};
+
+/**  The document that a run is of, as it was when the run began. */
+export type RunDocument = RunDocument_Serialize | RunDocument_Deserialize;
+
+/**  The document that a run is of, as it was when the run began. */
+export type RunDocument_Deserialize = {
+	outline: Outline_Deserialize,
+	/**  Its path in the open folder, if it is there: what runs it again. */
+	file?: string | null,
+};
+
+/**  The document that a run is of, as it was when the run began. */
+export type RunDocument_Serialize = {
+	outline: Outline_Serialize,
+	/**  Its path in the open folder, if it is there: what runs it again. */
+	file: string | null,
 };
 
 export type RunGroup = "running" | 
@@ -1140,6 +1325,11 @@ export type RunOptions_Deserialize = {
 	label?: string | null,
 	/**  electricity, if nothing is said. */
 	engine?: EngineName | null,
+	/**
+	 *  What the person was told and said yes to: the `asks` of `BeforeRun`. The answer holds until
+	 *  the document needs something else.
+	 */
+	allow?: string[],
 };
 
 /**  What the page says of a run it wants. */
@@ -1148,6 +1338,11 @@ export type RunOptions_Serialize = {
 	label: string | null,
 	/**  electricity, if nothing is said. */
 	engine: EngineName | null,
+	/**
+	 *  What the person was told and said yes to: the `asks` of `BeforeRun`. The answer holds until
+	 *  the document needs something else.
+	 */
+	allow: string[],
 };
 
 export type RunStatus = 
@@ -1192,6 +1387,21 @@ export type SavedTheme_Serialize = {
 	/**  Nothing was written if the file isn't the one that the page has seen. */
 	saved: boolean,
 	themes: Themes_Serialize,
+};
+
+/**
+ *  What the document itself sets for its run and `cof trust` marks in a project's config: which
+ *  program runs, or where something is sent.
+ */
+export type Setting = {
+	/**  `runtime.adapters.claude_code.binary` */
+	path: string,
+	/**  All of it as JSON. */
+	value: string,
+	/**  It decides which program runs. These are the first ones. */
+	runs: boolean,
+	/**  Why it matters, in the words of `cof trust`. */
+	about: string,
 };
 
 /**  What the person chose in the page. */
@@ -1673,6 +1883,8 @@ export type ValueDetail_Deserialize = {
 	/**  The step that a later one has to wait for. */
 	usable_after?: string | null,
 	value?: Shown | null,
+	/**  The pictures that it names, as `run_image` counts them. */
+	images: string[],
 	/**  The step in the state, as JSON. */
 	record?: string | null,
 };
@@ -1697,6 +1909,8 @@ export type ValueDetail_Serialize = {
 	/**  The step that a later one has to wait for. */
 	usable_after: string | null,
 	value: Shown | null,
+	/**  The pictures that it names, as `run_image` counts them. */
+	images: string[],
 	/**  The step in the state, as JSON. */
 	record: string | null,
 };
