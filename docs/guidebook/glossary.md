@@ -6,6 +6,8 @@
 
 **Attempt.** One try at a step. With `retries` or `provider_fallbacks` a step can have several.
 
+**Band.** A range of scores, and the model that gets the prompts in it.
+
 **Capability.** What the program's messages call one of the six kinds of things that a document can ask for: `shell`, `python_eval`, `fs-write`, `fs-read`, `network`, `env`.
 
 **CEL.** The language of conditions in a document, such as `state.prime.facts.value.kind == 'bug'`. It reads the state, and answers yes or no, or computes a value.
@@ -60,11 +62,15 @@
 
 **Reflector.** A step that asks a model for a plan, checks it, and runs it.
 
+**Routing.** Choosing the model for a prompt by its score.
+
 **Run.** One execution of a document, from the first step to the last.
 
 **Runtime plugin.** An addition to Circuitry that is switched on in the configuration, and notes or sends on what every run does. A document doesn't call it.
 
 **Schema.** A description of the form that a value must have, in the language JSON Schema.
+
+**Score.** A number from 0 to 100 that says how much there is in a prompt. Circuitry counts it before the prompt is sent, without a model.
 
 **Secret.** A key or a password that a document uses by a name. Where it is, your configuration says.
 

@@ -10,6 +10,7 @@ every machine that runs the tests has them.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -23,9 +24,11 @@ import yaml
 
 from circuitry.adapters.scripted import ScriptedAdapter
 from circuitry.api import run_orchestration
+from circuitry.cli.complexity_config import resolve_complexity_settings
 from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.document_consent import required_capabilities
 from circuitry.cli.runtime_shim import RunRequest, run
+from circuitry.cli.score import score_orchestration
 from circuitry.core.tool import _HTTP_FAMILY_PROVIDERS
 from circuitry.plugins.capabilities import CAPABILITIES
 
@@ -132,7 +135,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The small repository with its two commits, and the programs on `PATH`."""
     programs = {
         # The text to find is the last argument but one.
-        "rg": '[ "$*" = --files ] && exec ls; for a; do text=$path; path=$a; done; exec grep -rnF -- "$text" .',
+        "rg": '[ "$*" = --files ] && exec ls; for a; do text=$path; path=$a; done; exec grep -rnF -C 8 -- "$text" .',
         "gh": "echo 'no git remotes found' >&2; exit 1",
         "pytest": f'exec "{sys.executable}" -m pytest -p no:cacheprovider "$@"',
         # No container: what it was given, and then the program in it.
@@ -479,6 +482,50 @@ def test_the_trust_chapter_says_what_its_documents_ask_for() -> None:
     todos = yaml.safe_load(_blocks("12-trust", "yaml")[0])
     needed = required_capabilities(todos, root_path=None, runtime=None)
     assert asked == ", ".join(sorted(needed))
+
+
+def _settings(chapter: str, block: int) -> CircuitryConfig:
+    """The configuration that *chapter* shows, as `cof` would read it."""
+    settings = json.loads(_blocks(chapter, "json")[block])
+    return CircuitryConfig(runtime=settings["runtime"])
+
+
+def test_the_bands_give_each_step_the_model_that_the_chapter_says(repo: Path) -> None:
+    text = (GUIDEBOOK / "13-complexity.md").read_text("utf-8")
+    rows = re.findall(r"^\| `(\w+)`.*\| (small|large) \|$", text, re.MULTILINE)
+    config = _settings("13-complexity", 0)
+    config.runtime["state"] = {"record_children": True}
+
+    prime = _run(EXAMPLES / "10-composition.yml", repo, config=config)["prime"]
+
+    models: dict[str, set[str]] = {}
+
+    def collect(node: dict[str, Any]) -> None:
+        for name, step in node.items():
+            if name in ("value", "meta") or not isinstance(step, dict):
+                continue
+            if (step.get("meta") or {}).get("complexity"):
+                models.setdefault(name, set()).add(step["meta"]["model"])
+            collect(step)
+
+    collect(prime)
+    names = {"small": "molmo3:8b", "large": "qwen4"}
+    assert models == {step: {names[size]} for step, size in rows}
+
+
+def test_the_scores_that_the_chapter_gives_without_a_run() -> None:
+    text = (GUIDEBOOK / "13-complexity.md").read_text("utf-8")
+    settings = resolve_complexity_settings(_settings("13-complexity", 0).runtime)
+
+    def scores(document: str) -> dict[str, str]:
+        rows = score_orchestration(yaml.safe_load(document), settings=settings)
+        return {row.path: f"{row.result.score:.1f}" for row in rows if row.result}
+
+    (said,) = re.findall(r"a score of ([\d.]+), and the form gets ([\d.]+)\.", text)
+    assert tuple(scores(_blocks("13-complexity", "yaml")[0]).values()) == said
+    listed = re.findall(r"^([\w.]+) +([\d.]+)   (?:light|heavy)$", text, re.MULTILINE)
+    bug = (EXAMPLES / "agent" / "bug.yml").read_text("utf-8")
+    assert scores(bug) == dict(listed)
 
 
 def test_the_profile_gives_the_easy_steps_the_small_model() -> None:
