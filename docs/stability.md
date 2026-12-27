@@ -51,7 +51,7 @@ From [`src/circuitry/adapters/__init__.py`](../src/circuitry/adapters/__init__.p
 - `AnthropicAdapter`
 - `LiteLLMAdapter`
 - `CyberdinerAdapter`
-- `HostClaudeAdapter`, `HostPromptRequest`, `RunCancelled` — the MCP-only adapter (the host Claude session generates each prompt; see [`circuitry-mcp`](guidebook/19-embedding.md#the-mcp-server-a-claude-session-as-the-model)) and its request/cancellation types
+- `HostClaudeAdapter`, `HostPromptRequest`, `RunCancelled` — the MCP-only adapter (the host Claude session generates each prompt; see [`circuitry-mcp`](guidebook/19-embedding.md#from-a-chat-with-claude)) and its request/cancellation types
 - …one `<Provider>Adapter` class per entry in `ADAPTER_REGISTRY` (`cof list --extensions`) — every compiled-in adapter, not a curated subset
 - `ModelLister`, `call_list_models`, `list_adapter_models` — model-listing helpers (`cof list --models`)
 - `validate_generate_result`
@@ -78,10 +78,11 @@ From [`src/circuitry/plugins/__init__.py`](../src/circuitry/plugins/__init__.py)
 
 ### 2. The `cof` CLI
 
-Every subcommand and every flag documented in the Guidebook's chapters on
-[running](guidebook/15-running.md#the-cli-cof),
+Every flag of [`cof run`](guidebook/options.md#cof-run), and every
+subcommand and flag that the Guidebook's chapters on
+[running](guidebook/15-running.md),
 [watching](guidebook/16-watching.md) and
-[resuming](guidebook/17-resuming.md) a run is covered. The contract
+[resuming](guidebook/17-resuming.md) a run show, is covered. The contract
 covers:
 
 - The subcommand name (`run`, `check`, `validate`, `inspect`, `list`,

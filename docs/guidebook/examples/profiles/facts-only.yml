@@ -1,0 +1,6 @@
+inputs:
+  repo: durations
+effects:
+  drafts: {enabled: false}
+  known: {enabled: false}
+  look: {enabled: false}

@@ -483,7 +483,7 @@ supplied or skipped — never a value. Implementation:
 ### 8. The REST trigger service
 
 `circuitry.service.RestTriggerService` is a building block for embedding a
-network-reachable trigger into a host's own HTTP stack ([Embedding](guidebook/19-embedding.md#rest-and-scheduling)) — it is not a deployment
+network-reachable trigger into a host's own HTTP stack ([Embedding](guidebook/19-embedding.md#issues-label-themselves)) — it is not a deployment
 by itself, but a host that wires it up is exposing `orchestration_path` (and
 optionally `out_path`) to whoever can reach the endpoint.
 

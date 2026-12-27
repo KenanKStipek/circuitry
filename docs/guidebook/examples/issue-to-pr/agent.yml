@@ -1,0 +1,218 @@
+name: "Issue {{input.number}}"
+
+runtime:
+  state:
+    record_children: true
+
+interface:
+  inputs:
+    number:
+      type: integer
+      required: true
+      description: The number of the issue.
+    issue:
+      type: string
+      required: true
+      description: The text of the issue.
+    labels:
+      type: array
+      default: []
+      description: The labels that the issue has already.
+    open:
+      type: array
+      default: []
+      description: The open issues, each with its number first.
+    repo:
+      type: string
+      required: true
+      description: The folder with the agent's clone of its fork.
+    publish:
+      type: boolean
+      default: false
+      description: Open a pull request if the repair works.
+    target:
+      type: string
+      default: ""
+      description: The repository on GitHub, as owner/name.
+    account:
+      type: string
+      default: ""
+      description: The account that has the fork.
+  outputs:
+    summary:
+      type: string
+      path: prime.summary.value
+
+prompts:
+  voice:
+    file: voice.md
+
+effects:
+  - type: prompt
+    name: facts
+    prompt_type: json
+    schema:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [bug, feature, question]
+        error:
+          type: string
+      required: [kind, error]
+    template: |
+      Read this issue. Return ONLY a JSON object with two fields:
+      "kind" is bug, feature or question.
+      "error" is the error message that the program printed, or ""
+      if there is none. Copy it without the name of the exception
+      and without a final period.
+
+      Issue: {{input.issue}}
+      {{#input.labels}}
+      Somebody gave it the label "{{.}}".
+      {{/input.labels}}
+
+  - type: prompt
+    name: title
+    template: |
+      {{> voice}}
+
+      Write a title for this issue, at most eight words.
+      Reply with the title only.
+
+      Issue: {{input.issue}}
+
+  - type: report
+    message: >-
+      {{prime.facts.value.kind}}: {{prime.title.value}}
+
+  - type: if
+    name: known
+    if:
+      mode: cel
+      expr: "size(state.input.open) > 0"
+    then:
+      - type: use
+        name: duplicates
+        path: duplicates.yml
+        inputs:
+          issue: {from: input.issue}
+          open: {from: input.open}
+
+      - type: tool
+        name: real
+        provider: cel
+        params:
+          expr: >-
+            state.prime.known.duplicates.value.same.filter(number,
+              state.input.open.exists(issue,
+                issue.startsWith(string(number) + ':')))
+
+  - type: if
+    name: look
+    if:
+      mode: cel
+      expr: >-
+        state.prime.facts.value.kind == 'bug'
+        && state.prime.facts.value.error != ''
+    then:
+      - type: use
+        name: bug
+        path: bug.yml
+        inputs:
+          issue: {from: input.issue}
+          error: {from: prime.facts.value.error}
+          repo: {from: input.repo}
+          bench: "agent-{{input.number}}"
+
+      - type: yield
+        name: next
+        template: "{{prime.look.bug.value.plan}}"
+    else:
+      - type: use
+        name: lookup
+        path: lookup.yml
+        inputs:
+          question: {from: input.issue}
+          repo: {from: input.repo}
+
+      - type: yield
+        name: next
+        template: "{{prime.look.lookup.value.answer}}"
+
+  - type: if
+    name: work
+    if:
+      mode: cel
+      expr: >-
+        size(state.prime.look.bug.value.failures) > 0
+        && size(state.prime.look.bug.value.file) > 0
+    then:
+      - type: use
+        name: repair
+        path: repair.yml
+        resume: restart
+        inputs:
+          repo: {from: input.repo}
+          bench: "agent-{{input.number}}"
+          branch: "agent/issue-{{input.number}}"
+          title: {from: prime.title.value}
+          file: {from: prime.look.bug.value.file}
+          plan: {from: prime.look.bug.value.plan}
+          report: {from: prime.look.bug.value.report}
+
+      - type: if
+        name: result
+        if:
+          mode: cel
+          expr: "state.prime.work.repair.value.passed"
+        then:
+          - type: report
+            message: "The tests pass now."
+        else:
+          - type: report
+            level: warning
+            message: >-
+              Issue {{input.number}}: three attempts, and the
+              tests still fail.
+
+  - type: if
+    name: pull_request
+    if:
+      mode: cel
+      expr: >-
+        state.input.publish
+        && state.prime.work.repair.value.passed == true
+    then:
+      - type: use
+        name: publish
+        path: publish.yml
+        inputs:
+          number: {from: input.number}
+          title: {from: prime.title.value}
+          issue: {from: input.issue}
+          change: {from: prime.work.repair.value.change}
+          repo: {from: input.repo}
+          branch: "agent/issue-{{input.number}}"
+          target: {from: input.target}
+          account: {from: input.account}
+
+  - type: yield
+    name: summary
+    template: |
+      {{input.number}}: {{prime.title.value}}
+      Kind: {{prime.facts.value.kind}}
+      {{#prime.known.real.value}}
+      Reported before: {{.}}
+      {{/prime.known.real.value}}
+
+      {{prime.look.next.value}}
+      {{#prime.work.repair.value.change}}
+
+      The change, and what the tests say about it:
+      {{prime.work.repair.value.change}}
+      {{prime.work.repair.value.report}}
+      {{/prime.work.repair.value.change}}
+      {{#prime.pull_request.publish.value.url}}
+      The pull request: {{prime.pull_request.publish.value.url}}
+      {{/prime.pull_request.publish.value.url}}

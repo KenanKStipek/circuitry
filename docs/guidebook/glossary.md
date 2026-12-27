@@ -26,19 +26,33 @@
 
 **Document.** A YAML file that says what a run does: a list of steps, and the limits they work in. The reference also calls it an *orchestration*.
 
+**Dry run.** Going through a document without asking a model or starting a tool, to see the prompts that it would send.
+
 **Effect.** What the reference and the program's messages call a step.
+
+**Event.** One thing that happened in a run, such as the start or the end of a step. `--events` writes each as a line of JSON.
 
 **Exit code.** The number with which a program ends. 0 means that all went well.
 
+**Expectation.** A rule under `expect` that the result of a step must fulfil. If it doesn't, the step has failed.
+
 **Fallback.** Another model or provider that is asked when the first one fails, or answers in the wrong form.
 
+**Fork.** A copy of a repository on GitHub that belongs to another account. It can suggest changes, and has no rights in the original.
+
 **Group.** A `dynamic`: a step that holds other steps, and says how they run.
+
+**Hook.** A program that Git starts by itself, for instance before each commit.
 
 **Input.** A value that the run gets from outside, for instance with `-e name=World`. A document reads it as `{{input.name}}`.
 
 **Interface.** The part at the top of a document that says which inputs it takes and which outputs it gives back, each with a name and a type.
 
+**Label.** A name for a run, a step or a pass that is shown to people. It changes nothing.
+
 **Library.** Documents that can be called by name: the one that comes with Circuitry, a folder of your own, or a folder in a repository on GitHub.
+
+**Live state.** The state of a run that is still going on, which `--live-state` writes into a file.
 
 **Loop.** A step that runs the steps in its body more than once: for each entry of a list, or as long as a condition is a yes.
 
@@ -52,6 +66,8 @@
 
 **Path.** Where a value is in the state: the names from the top down to it, such as `prime.facts.value.kind`.
 
+**Persistence.** Keeping the state of every run in a database or a file, chosen in the configuration.
+
 **Plan.** A list of steps that a model writes for a `reflector` while the document runs. It is checked and then run as a document of its own.
 
 **Profile.** A file that says how to run a document: with which models, which inputs, and which steps switched off.
@@ -63,6 +79,10 @@
 **Reference.** `{from: <path>}` in a step's parameters. It hands over the value at that path as it is.
 
 **Reflector.** A step that asks a model for a plan, checks it, and runs it.
+
+**Report.** A step that says something to whoever is watching the run, and does nothing else.
+
+**Resume.** Going on with a run that stopped. The steps that were done keep their results, and the others run.
 
 **Routing.** Choosing the model for a prompt by its score.
 
@@ -91,5 +111,7 @@
 **Tool.** What a `tool` step uses to do something that a model can't: read a file, run a program, send a request.
 
 **Tree.** A group whose steps all start together. None can read what another one leaves.
+
+**Webhook.** A message that a service such as GitHub sends to a server of yours as soon as something happens.
 
 **Worktree.** A second copy of a Git repository's files, made by Git beside the first.
