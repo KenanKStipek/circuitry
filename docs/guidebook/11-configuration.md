@@ -124,7 +124,7 @@ effects:
 
 With this as `profiles/plan-only.yml`, `--profile plan-only` makes the agent stop after the plan. The step `repair` is in the state, with an empty value, and `meta.disabled` is `true`. If you switch off a group or a `use`, everything in it is off.
 
-It is a good switch for a reflector, too. With `research: {enabled: false}` in a profile beside `agent/research.yml`, that document runs without asking anybody for a plan. Of course it then finds nothing, and says so. In a document that has other steps to fall back on, it is a way to get the same run every time.
+It is a good switch for a reflector, too. With `research: {enabled: false}` in a profile beside `agent/research.yml`, that document runs without asking anybody for a plan. It then finds nothing, and says so. In a document that has other steps to fall back on, it is a way to get the same run every time.
 
 A path that doesn't exist is an error, with a list of the ones that do:
 
@@ -150,7 +150,7 @@ smaller/faster model.
 
 How fast a computer is, a document can't know. So this limit is in the configuration, one for each adapter, as `timeout_seconds`. `cof setup` writes a generous one for the models on your computer. The `timeout_ms` of a prompt can only make it shorter.
 
-For tools it is the other way round. They get five minutes, or what `runtime.tools.timeout_seconds` says, and the `timeout_ms` of a step can be shorter or longer than that.
+For tools it is the other way round. They get five minutes, and the `timeout_ms` of a step can be shorter or longer than that. For another limit than five minutes, set `timeout_seconds` under `runtime.tools`.
 
 ## Two of the same kind
 

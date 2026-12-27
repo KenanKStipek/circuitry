@@ -385,7 +385,7 @@ Write `prime.tests.value.report`. If what you need isn't among the outputs, add 
 
 **A list goes through a template.** `options: "{{input.options}}"` makes a text of the list, with its quotation marks rewritten as in chapter 5, and the run stops with "could not be converted". Write `{from: input.options}`.
 
-**The document counts on its caller.** A prompt in `research.yml` that reads `{{prime.facts.value.kind}}` gets nothing: there is no `facts` in its state. Whatever it needs has to come in as an input.
+**The document counts on its caller.** `research.yml` can't ask what kind of issue it is. Under `prime.facts` it finds nothing, because `facts` is a step of its caller. Whatever it needs has to come in as an input.
 
 **Two documents call each other.** That would never end, and `cof check` refuses it. It says `Cycle:` and shows the way round.
 
