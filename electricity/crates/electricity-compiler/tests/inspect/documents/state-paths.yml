@@ -48,3 +48,13 @@ effects:
       effects:
         - {type: yield, name: read, template: "{{prime.topic.value}}"}
         - {type: yield, name: again, template: "{{prime.read.value}}"}
+  - type: loop
+    name: tries
+    each: {in: input.items, as: row}
+    body:
+      - {type: yield, name: goal, template: "{{row}}"}
+      - type: reflector
+        name: plan
+        effects:
+          # It reads nothing of the state: no path would be the right one.
+          - {type: prompt, name: propose_steps, template: "{{prime.topic.value}} {{prime.tries.goal.value}}"}

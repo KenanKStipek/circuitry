@@ -129,7 +129,10 @@ class StatePaths:
                     scopes = (*scopes, {step.name: [step]}) if named else scopes
                 scopes = (*scopes, step.steps)
             elif kind != "dynamic":
+                # The steps of a `reflector` read its own node and not the
+                # state, so there is no path to give them.
                 inner = ()
+                scopes = tuple({loop.name: [loop]} for loop in loops if loop.name)
             elif step.is_tree:
                 label = _tree_container_label(effect_path=here, name=step.name)
                 self._trees[f"{here}.effects"] = label

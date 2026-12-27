@@ -474,6 +474,14 @@
         "document_path": "effects[4]",
         "span": "42:4@1827-49:70@2097",
         "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[5].body[1].effects[0]: 'prime.tries.goal' never resolves — 'prime.tries' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{prime.goal.value}}' for the current pass, or 'prime.tries.collected.value' after the loop.",
+        "document_path": "effects[5].body[1].effects[0]",
+        "span": "59:12@2378-59:109@2475",
+        "fix": null
       }
     ]
   },

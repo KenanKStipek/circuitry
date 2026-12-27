@@ -125,6 +125,34 @@ use child 44:11-44:16 [effects[4]] 43:5-50:71
     reads prime.one.value 45:26-45:41 in effects[4].inputs.one.from -> -
     reads prime.topic.value 49:50-49:67 in effects[4].inline -> -
     reads prime.read.value 50:51-50:67 in effects[4].inline -> -
+loop tries 52:11-52:16 [effects[5]] 51:5-60:110
+    state prime.tries
+    field type 51:5-51:9 = 51:11-51:15
+    field name 52:5-52:9 = 52:11-52:16
+    field each 53:5-53:9 = 53:11-53:37
+    field body 54:5-54:9 = 55:7-60:110
+    reads input.items 53:16-53:27 in effects[5].each.in -> -
+    Body
+      yield goal 55:29-55:33 [effects[5].body[0]] 55:9-55:55
+          state prime.tries.iter_<N>.goal
+          field type 55:10-55:14 = 55:16-55:21
+          field name 55:23-55:27 = 55:29-55:33
+          field template 55:35-55:43 = 55:45-55:54
+          reads row 55:48-55:51 in effects[5].body[0].template -> effects[5]
+    Body
+      reflector plan 57:15-57:19 [effects[5].body[1]] 56:9-60:110
+          state prime.tries.iter_<N>.plan
+          field type 56:9-56:13 = 56:15-56:24
+          field name 57:9-57:13 = 57:15-57:19
+          field effects 58:9-58:16 = 60:11-60:110
+          Effects
+            prompt propose_steps 60:34-60:47 [effects[5].body[1].effects[0]] 60:13-60:110
+                state prime.tries.iter_<N>.plan.propose_steps
+                field type 60:14-60:18 = 60:20-60:26
+                field name 60:28-60:32 = 60:34-60:47
+                field template 60:49-60:57 = 60:59-60:109
+                reads prime.topic.value 60:62-60:79 in effects[5].body[1].effects[0].template -> -
+                reads prime.tries.goal.value 60:84-60:106 in effects[5].body[1].effects[0].template -> effects[5]
 input items array 5:5-5:10
 Error MisplacedKey [effects[4].inputs.one.default] 45:43-45:50 Use effect 'child' input 'one' at 'prime.effects[4]': a use input's reference is {from: <path>}, optionally with 'as'; it takes no 'default' -- a path that resolves to nothing passes null, and fails the use when the child's interface marks the input 'required'.
 Warning UnknownStatePath [effects[0].effects[1].body[0]] 15:13-15:110 effects[0].effects[1].body[0]: 'prime.topic' has no value here — 'topic' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.topic'.
@@ -142,3 +170,4 @@ Warning SiblingReference [effects[2].effects[1].body[1]] 36:13-36:91 effects[2].
 Warning LoopReference [effects[3]] 37:5-42:107 effects[3]: 'prime.views.right.one' never resolves — 'prime.views.right' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use 'prime.views.right.last.one.value' for the last pass, or 'collect: one' on the loop and 'prime.views.right.collected.value' for all of them.
 Warning UnknownStatePath [effects[4]] 43:5-50:71 effects[4]: 'prime.one' has no value here — 'one' is a step in 'right', and that is part of its path. From here it is 'prime.views.right.last.one'.
 Warning UnknownStatePath [effects[4]] 43:5-50:71 effects[4]: 'prime.topic' has no value here — 'topic' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.topic'.
+Warning LoopReference [effects[5].body[1].effects[0]] 60:13-60:110 effects[5].body[1].effects[0]: 'prime.tries.goal' never resolves — 'prime.tries' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{prime.goal.value}}' for the current pass, or 'prime.tries.collected.value' after the loop.

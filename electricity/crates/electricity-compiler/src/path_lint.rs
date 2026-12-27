@@ -171,7 +171,17 @@ impl StatePaths {
                 }
                 within.scopes.push(own_steps);
             } else if kind != "dynamic" {
+                // The steps of a `reflector` read its own node and not the
+                // state, so there is no path to give them.
                 inner.clear();
+                within.scopes.clear();
+                for index in &around.loops {
+                    let name = self.steps[*index].name.clone();
+                    if !name.is_empty() {
+                        self.scopes.push(Scope::from([(name, vec![*index])]));
+                        within.scopes.push(self.scopes.len() - 1);
+                    }
+                }
             } else if self.steps[step].is_tree {
                 tree = Some(tree_container_label(Some(&here), Some(&name), "dynamic"));
             }
