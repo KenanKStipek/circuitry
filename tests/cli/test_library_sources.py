@@ -8,6 +8,7 @@ ambiguity warning, and source-qualified resolution.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -203,6 +204,24 @@ def test_folder_source_scans_recursively(tmp_path: Path) -> None:
     entries = {e.name: e for e in FolderSource("local", folder).list_entries()}
     assert set(entries) == {"my_pipeline", "no_comment", "nested/deep"}
     assert entries["nested/deep"].category == "nested"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such permissions")
+def test_a_link_that_cannot_be_followed_hides_no_other_entry(tmp_path: Path) -> None:
+    """Wherever it comes in the order in which the system lists the folder."""
+    shut, root = tmp_path / "shut", tmp_path / "library"
+    shut.mkdir()
+    parts = [root / f"team-{i}" / "part.yml" for i in range(12)]
+    for i, part in enumerate(parts):
+        part.parent.mkdir(parents=True)
+        part.write_text(NO_COMMENT_YML, encoding="utf-8")
+        (root / f"link-{i}.yml").symlink_to("../shut/part.yml")
+    shut.chmod(0)
+    try:
+        found = {entry.path for entry in FolderSource("mine", root).list_entries()}
+    finally:
+        shut.chmod(0o700)
+    assert found == set(parts)
 
 
 def test_folder_source_honours_manifest(tmp_path: Path) -> None:
