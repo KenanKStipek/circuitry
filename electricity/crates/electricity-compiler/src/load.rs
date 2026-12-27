@@ -118,8 +118,10 @@ pub(crate) fn parse_json(text: &str, path: Option<&Path>) -> Result<Value, Parse
                     column: colno - 1,
                 }),
             },
-            ReadError::DuplicateKey { path, key, .. } => ParseError {
-                found: Box::new(Finding::at(path, Code::DuplicateKey, message).with_key(key)),
+            ReadError::DuplicateKey { place, .. } => ParseError {
+                found: Box::new(
+                    Finding::at(place.path, Code::DuplicateKey, message).with_key(place.key),
+                ),
                 mark: None,
             },
             ReadError::Depth { .. } => ParseError {

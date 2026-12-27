@@ -47,6 +47,13 @@ fn loads_accepts_nesting_up_to_the_limit_on_a_2mib_stack() {
     handle.join().unwrap();
 }
 
+/// Each level of nesting has room for a whole error on the stack, so a bigger
+/// one brings the tests on a 2MiB stack closer to its end.
+#[test]
+fn a_read_error_stays_small() {
+    assert!(size_of::<ReadError>() <= 48);
+}
+
 #[test]
 fn dumps_rejects_a_value_nested_past_the_limit() {
     let mut value = Value::List(Vec::new());
