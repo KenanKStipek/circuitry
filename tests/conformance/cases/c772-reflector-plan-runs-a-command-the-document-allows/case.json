@@ -3,5 +3,6 @@
   "description": "The common pattern the reflector guidebook chapter recommends: the document's own literal shell step already allows a command outside the default allowlist; a reflector's plan reusing that same allowed_commands on the same command runs.",
   "engines": ["python", "electricity"],
   "config": "config.json",
-  "expect": "success"
+  "expect": "success",
+  "windows_skip": "it expects the path that printf has on a Unix"
 }

@@ -6,19 +6,20 @@
 //! `agent` tool's `prompt.file` (`agent_prompt_file.rs`).
 
 use electricity_compiler::{DocumentOrigin, compile::compile_document};
+use electricity_platform::test_support::whole;
 use std::path::PathBuf;
 
 fn document(within: &str) -> electricity_value::Value {
     electricity_yaml::load_yaml_last_key_wins(&format!(
         "effects:\n  - type: tool\n    name: decide\n    provider: systemone\n    params:\n      \
          model: m\n      questions: {{q: {{type: noul, instructions: i}}}}\n      \
-         state_file: /project/state.json\n      within: {within}\n"
+         state_file: x\n      within: {within}\n"
     ))
     .unwrap()
 }
 
 fn project() -> PathBuf {
-    PathBuf::from("/project")
+    PathBuf::from(whole("/project"))
 }
 
 fn limited() -> DocumentOrigin {
@@ -37,24 +38,25 @@ fn trusted() -> DocumentOrigin {
 
 #[test]
 fn a_limited_documents_within_must_stay_inside_its_project() {
-    let err = compile_document(&document("/elsewhere"), &limited()).unwrap_err();
+    let err = compile_document(&document(&whole("/elsewhere")), &limited()).unwrap_err();
     assert_eq!(
         err.0,
         "Tool effect 'decide' (systemone) at 'prime.effects[0]': params.within: must lie \
          inside the document's own project (a document the caller did not name by path is \
          confined to it)"
     );
-    assert!(compile_document(&document("/project/data"), &limited()).is_ok());
+    assert!(compile_document(&document(&whole("/project/data")), &limited()).is_ok());
 }
 
 #[test]
 fn a_document_run_by_path_may_name_any_within() {
-    assert!(compile_document(&document("/elsewhere"), &trusted()).is_ok());
+    assert!(compile_document(&document(&whole("/elsewhere")), &trusted()).is_ok());
 }
 
 #[test]
 fn a_generated_document_cannot_use_state_file_or_within() {
-    let err = compile_document(&document("/project"), &DocumentOrigin::Generated).unwrap_err();
+    let err =
+        compile_document(&document(&whole("/project")), &DocumentOrigin::Generated).unwrap_err();
     assert_eq!(
         err.0,
         "Tool effect 'decide' (systemone) at 'prime.effects[0]': params.state_file: 'file:' \
@@ -68,7 +70,7 @@ fn a_generated_document_cannot_use_state_file_or_within() {
 
 #[test]
 fn a_templated_within_is_refused_as_literal() {
-    let err = compile_document(&document("/project/{{input.x}}"), &trusted()).unwrap_err();
+    let err = compile_document(&document(&whole("/project/{{input.x}}")), &trusted()).unwrap_err();
     assert_eq!(
         err.0,
         "Tool effect 'decide' (systemone) at 'prime.effects[0]': params.within must be a \
@@ -80,7 +82,7 @@ fn a_templated_within_is_refused_as_literal() {
 fn a_within_from_input_is_accepted() {
     let yaml = "effects:\n  - type: tool\n    name: decide\n    provider: systemone\n    \
                 params:\n      model: m\n      questions: {q: {type: noul, instructions: i}}\n      \
-                state_file: /project/state.json\n      within: {from: input.dir}\n";
+                state_file: x\n      within: {from: input.dir}\n";
     let doc = electricity_yaml::load_yaml_last_key_wins(yaml).unwrap();
     assert!(compile_document(&doc, &limited()).is_ok());
     assert!(compile_document(&doc, &trusted()).is_ok());

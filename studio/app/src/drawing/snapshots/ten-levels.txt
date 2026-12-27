@@ -1,0 +1,19 @@
+930x546
+frame effects[0] at 10,14 910x522 "level_1" "one after the other"
+step effects[0].effects[0] in effects[0] at 38,46 150x62 "step_1" "prompt"
+frame effects[0].effects[1] in effects[0] at 38,164 854x344 "level_2" "up to 2 passes" passes 2
+question effects[0].effects[1].while in effects[0].effects[1] at 66,196 236x66 "iter.count < 2" "while"
+question effects[0].effects[1].body[0] in effects[0].effects[1] at 354,196 238x66 "input.level > 3" "level_3 · if"
+frame effects[0].effects[1].body[0].then[0] in effects[0].effects[1] at 66,318 758x122 "level_4" "one after the other"
+step effects[0].effects[1].body[0].then[0].effects[0] in effects[0].effects[1].body[0].then[0] at 94,350 194x62 "step_4" "prompt"
+step effects[0].effects[1].body[0].then[0].effects[1] in effects[0].effects[1].body[0].then[0] at 340,350 194x62 "level_5" "loop · 6 steps" folded
+wire effects[0].effects[1].while yes effects[0].effects[1].body[0]: 302,229 351,229
+wire effects[0].effects[1].body[0].then[0].effects[0] next effects[0].effects[1].body[0].then[0].effects[1]: 288,381 337,381
+wire effects[0].effects[1].body[0] yes effects[0].effects[1].body[0].then[0]: 473,262 473,315
+wire effects[0].effects[1].body[0].then[0] again effects[0].effects[1].while: 445,440 445,482 49,482 49,229 63,229
+wire effects[0].effects[1].body[0] no again effects[0].effects[1].while: 592,229 844,229 844,482 49,482 49,229 63,229
+wire effects[0].effects[0] next effects[0].effects[1]: 113,108 113,136 299.5,136 299.5,161
+label yes of effects[0].effects[1].body[0] at 495,285
+label no of effects[0].effects[1].body[0] at 612,220
+label yes of effects[0].effects[1].while at 322,220
+label again of effects[0].effects[1].body[0].then[0] again effects[0].effects[1].while at 645,487

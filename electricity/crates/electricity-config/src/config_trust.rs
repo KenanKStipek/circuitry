@@ -62,7 +62,7 @@ pub fn config_digest(data: &[u8]) -> String {
 /// outcome a resolve failure has in the reference (`Path.resolve()`
 /// never raises; this is only reachable here at all, unlike there).
 pub fn trust_key(path: &Path) -> String {
-    match std::fs::canonicalize(path) {
+    match electricity_platform::paths::canonical(path) {
         Ok(resolved) => resolved.display().to_string(),
         Err(_) => {
             let absolute = if path.is_absolute() {

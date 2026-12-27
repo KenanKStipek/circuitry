@@ -1,0 +1,142 @@
+{
+ "input": {},
+ "runtime": {
+  "last_run": {
+   "run_id": "870beac3-81d0-459c-b9ea-ee5be33985a2",
+   "orchestration_path": "release.yml",
+   "document_hash": "7f500a438cf38a1ddd385a2fba1ad88386e74f12d46c8f06fa0440ad5f3403b2",
+   "dry_run": false,
+   "validate_only": false,
+   "verbose": false,
+   "started_at": "2026-12-27T01:21:24.535045+00:00",
+   "completed_at": "2026-12-27T01:21:24.620166+00:00",
+   "label": "Release 1.4",
+   "totals": {
+    "wall_time_s": 0.091585084,
+    "effects_run": 5,
+    "tokens_sent": 96,
+    "tokens_received": 17,
+    "cost_usd": null
+   }
+  },
+  "plugins": {
+   "contract_version": "1",
+   "configured": [],
+   "loaded": [],
+   "events": []
+  }
+ },
+ "_run_id": "870beac3-81d0-459c-b9ea-ee5be33985a2",
+ "_timestamp": "20261227_012124",
+ "prime": {
+  "value": true,
+  "meta": {
+   "created_at": "2026-12-27T01:21:24.602837+00:00",
+   "completed_at": "2026-12-27T01:21:24.620077+00:00",
+   "adapter": "scripted",
+   "model": "scripted-model",
+   "tokens_sent": null,
+   "tokens_received": null,
+   "error": null,
+   "flow": "chain",
+   "dry_run": false,
+   "labels": null
+  },
+  "version": {
+   "value": "{\"next\": \"1.4.0\"}",
+   "meta": {
+    "created_at": "2026-12-27T01:21:24.603116+00:00",
+    "completed_at": "2026-12-27T01:21:24.603987+00:00",
+    "provider": "json",
+    "error": null,
+    "stdout": null,
+    "stderr": null,
+    "exit_code": null,
+    "waiting_for": null,
+    "params_rendered": {
+     "mode": "stringify",
+     "input": {
+      "next": "1.4.0"
+     }
+    },
+    "raw": {
+     "mode": "stringify"
+    }
+   }
+  },
+  "spelling": {
+   "value": null,
+   "meta": {
+    "created_at": "2026-12-27T01:21:24.604108+00:00",
+    "completed_at": "2026-12-27T01:21:24.618866+00:00",
+    "provider": "shell",
+    "error": "/usr/bin/false failed (exit 1): ",
+    "stdout": null,
+    "stderr": null,
+    "exit_code": 1,
+    "waiting_for": null,
+    "params_rendered": {
+     "command": "false",
+     "allowed_commands": [
+      "false"
+     ]
+    }
+   }
+  },
+  "looks_fine": {
+   "value": {
+    "result": false,
+    "branch": "else",
+    "effects": [
+     {
+      "index": 0,
+      "type": "PromptDefinition",
+      "name": "verdict"
+     }
+    ]
+   },
+   "meta": {
+    "created_at": "2026-12-27T01:21:24.618990+00:00",
+    "completed_at": "2026-12-27T01:21:24.619987+00:00",
+    "error": null,
+    "mode": "cel",
+    "threshold": 0.5,
+    "labels": null,
+    "condition_result": false,
+    "branch": "else"
+   },
+   "verdict": {
+    "value": "The release can go out, and somebody should read its notes once more.",
+    "meta": {
+     "created_at": "2026-12-27T01:21:24.619464+00:00",
+     "completed_at": "2026-12-27T01:21:24.619793+00:00",
+     "adapter": "scripted",
+     "model": "scripted-model",
+     "model_reason": "default",
+     "prompt_type": "text",
+     "prompt_sent": "The spelling check failed. Say in one sentence what that means for {\"next\": \"1.4.0\"}.",
+     "prompt_sent_sha256": "9ab4df4e449d3beda62dacb9783c50106a3a89750bcf28fde8b67d69610897ef",
+     "prompt_chars": 85,
+     "tokens_sent": 96,
+     "tokens_received": 17,
+     "tokens_sent_total": 96,
+     "tokens_received_total": 17,
+     "error": null,
+     "dry_run": false,
+     "fallback_attempts": [
+      {
+       "adapter": "scripted",
+       "model": "scripted-model",
+       "status": "succeeded",
+       "error": null,
+       "tokens_sent": 96,
+       "tokens_received": 17
+      }
+     ],
+     "fallback_recovered": false,
+     "waiting_for": null
+    }
+   }
+  }
+ }
+}

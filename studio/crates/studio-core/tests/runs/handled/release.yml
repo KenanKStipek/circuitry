@@ -1,0 +1,27 @@
+# A failure that the document handles.
+name: Release 1.4
+adapter: scripted
+model: scripted-model
+effects:
+  - type: tool
+    name: version
+    provider: json
+    params: {mode: stringify, input: {next: "1.4.0"}}
+  - type: tool
+    name: spelling
+    provider: shell
+    on_error: continue
+    params: {command: "false", allowed_commands: ["false"]}
+  - type: if
+    name: looks_fine
+    if: {mode: cel, expr: "state.prime.spelling.meta.error == null"}
+    then:
+      - type: yield
+        name: verdict
+        template: "Every word is right."
+    else:
+      - type: prompt
+        name: verdict
+        template: "The spelling check failed. Say in one sentence what that means for {{prime.version.value}}."
+  - type: report
+    message: "Release 1.4.0 is ready"

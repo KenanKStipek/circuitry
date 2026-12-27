@@ -1,0 +1,114 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/agent",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-perplexity-key"
+      ],
+      [
+        "content-length",
+        "136"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"say hello\"}], \"tools\": [{\"type\": \"web_search\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-perplexity-key"
+      ],
+      [
+        "content-length",
+        "136"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"say hello\"}], \"tools\": [{\"type\": \"web_search\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-perplexity-key"
+      ],
+      [
+        "content-length",
+        "133"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"no/such-model\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"say hello\"}], \"tools\": [{\"type\": \"web_search\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-perplexity-key"
+      ],
+      [
+        "content-length",
+        "136"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"say hello\"}], \"tools\": [{\"type\": \"web_search\"}]}"
+  }
+]

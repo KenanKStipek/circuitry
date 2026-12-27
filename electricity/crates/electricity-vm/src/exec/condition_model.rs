@@ -667,6 +667,7 @@ mod tests {
             finish_reason: None,
             warnings: vec!["ignored".to_string()],
             cost_usd: Some(9.0),
+            citations: None,
         }
     }
 

@@ -141,3 +141,28 @@ def test_the_appendices_from_the_code_are_up_to_date() -> None:
         check=False,
     )
     assert run.returncode == 0, run.stderr
+
+
+def _asked(script: ModuleType, md: str) -> list[str]:
+    return re.findall(r"\\roomfor\{(\d+)\}", script.room_for_code(md))
+
+
+def test_a_short_code_block_stays_on_one_page(script: ModuleType) -> None:
+    short = "```yaml\na: 1\nb: 2\n```\n"
+    long = "~~~\n" + "x\n" * 60 + "```\n~~~\n"
+    raw = "```{=latex}\n\\clearpage\n```\n"
+    assert _asked(script, f"One.\n\n{short}\nTwo.\n{long}\n{raw}") == ["3", "9"]
+
+
+def test_a_heading_is_not_left_alone_above_a_code_block(script: ModuleType) -> None:
+    md = "Text.\n\n### The shape\n\n```\nx\n```\n"
+    book = script.room_for_code(md)
+    assert book.index("\\roomfor{6}") < book.index("### The shape")
+    assert book.index("### The shape") < book.index("```\nx\n```")
+
+
+def test_asking_for_room_changes_nothing_else(script: ModuleType) -> None:
+    book = script.assemble(None)
+    asked = re.compile(r"\n```\{=latex\}\n\\roomfor\{\d+\}\n```\n\n")
+    assert asked.sub("", script.room_for_code(book)) == book
+    assert len(asked.findall(script.room_for_code(book))) > 100

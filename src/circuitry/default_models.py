@@ -19,7 +19,7 @@ DEFAULT_MODELS: dict[str, str] = {
     "groq": "openai/gpt-oss-120b",
     # An alias OpenRouter keeps current; the `~` is part of its name.
     "openrouter": "~openai/gpt-luna-latest",
-    "perplexity": "sonar",
+    "perplexity": "perplexity/sonar",
     "xai": "grok-4.3",
     "deepseek": "deepseek-flash",
     "together": "zai-org/GLM-5.3-Flash",

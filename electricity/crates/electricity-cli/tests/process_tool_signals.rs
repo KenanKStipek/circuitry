@@ -34,6 +34,7 @@
 //! [`SleepGuard`] is the fix: a `Drop` guard, scoped to this run's own
 //! unique marker, that `pkill -f`s it unconditionally.
 
+// It looks for processes with `pgrep`; `windows.rs` has the like for Windows.
 #![cfg(unix)]
 
 use std::fs;

@@ -1,0 +1,20 @@
+name: a_name_of_eighty_characters_that_goes_on_and_on_until_nobody_can_read_all_of_itx
+effects:
+  - {type: prompt, name: a_name_of_eighty_characters_that_goes_on_and_on_until_nobody_can_read_all_of_itx, template: "Hello."}
+  - type: if
+    name: WideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWide
+    if: {mode: model, template: "Would you say that this question goes on for so long that nobody can be asked to read all of it at once?"}
+    then:
+      - type: loop
+        name: WideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWide
+        max_iterations: 5
+        while: {mode: cel, expr: "state.prime.a_name_of_eighty_characters_that_goes_on_and_on_until_nobody_can_read_all_of_itx.value != 'done' && state.iter.count < 100"}
+        body:
+          - {type: tool, name: MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM, provider: a_tool_with_a_long_name_too}
+    else:
+      - {type: prompt, name: WideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWide, template: "Hello."}
+  - type: loop
+    name: items
+    each: {in: prime.a_name_of_eighty_characters_that_goes_on_and_on_until_nobody_can_read_all_of_itx.value.with.many.parts, as: an_item_with_a_long_name}
+    body:
+      - {type: prompt, name: x, template: "x"}

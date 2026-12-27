@@ -40,6 +40,7 @@
 //! test" step) -- it is not named individually there, unlike
 //! `signals.rs`/`signals_loop.rs`, which need `--features test-tools`.
 
+// Its fake `claude` is a shell script, and it looks for that with `pgrep`.
 #![cfg(unix)]
 
 use std::fs;

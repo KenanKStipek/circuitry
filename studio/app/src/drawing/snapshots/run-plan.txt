@@ -1,0 +1,28 @@
+930x592
+step effects[0] at 10,16 194x62 "goal" "yield"
+question effects[1] at 256,14 280x66 "Is this a bug?" "triage · if"
+frame effects[1].else[0] at 608,16 220x122 "answer" ""
+step effects[1].else[0].effects[0] in effects[1].else[0] at 636,48 150x62 "reply" "prompt"
+frame effects[1].then[0] at 10,194 910x166 "fix" "up to 5 passes" passes 5
+step effects[1].then[0].body[0] in effects[1].then[0] at 38,228 166.5x62 "patch" "prompt"
+step effects[1].then[0].body[1] in effects[1].then[0] at 256.5,228 166.5x62 "review" "prompt"
+question effects[1].then[0].while in effects[1].then[0] at 475.5,226 416.5x66 "Does this review ask for a change?" "while"
+frame effects[1].then[1] at 10,416 910x166 "follow_up" "up to 3 plans, 4 steps each" passes 3
+question effects[1].then[1].effects[0] in effects[1].then[1] at 38,448 275x66 "What comes next?" "reflector"
+step effects[1].then[1]/changelog_entry in effects[1].then[1] at 341,450 169x62 "changelog_entry" "prompt" written
+step effects[1].then[1]/issue_reply in effects[1].then[1] at 538,450 150x62 "issue_reply" "prompt" written
+step effects[1].then[1]/release_note in effects[1].then[1] at 716,450 150x62 "release_note" "prompt" written
+wire effects[0] next effects[1]: 204,47 253,47
+wire effects[1].then[0].body[0] next effects[1].then[0].body[1]: 204.5,259 253.5,259
+wire effects[1].then[0].body[1] next effects[1].then[0].while: 423.5,259 472.5,259
+wire effects[1].then[0].while again effects[1].then[0].body[0]: 683.5,292 683.5,334 121.5,334 121.5,293
+wire effects[1].then[1].effects[0] next effects[1].then[1]/changelog_entry: 313,481 338,481
+wire effects[1].then[1]/changelog_entry next effects[1].then[1]/issue_reply: 510,481 535,481
+wire effects[1].then[1]/issue_reply next effects[1].then[1]/release_note: 688,481 713,481
+wire effects[1].then[0] next effects[1].then[1]: 583,360 583,413
+wire effects[1] yes effects[1].then[0]: 396,80 396,191
+wire effects[1] no effects[1].else[0]: 536,47 605,47
+label yes: again of effects[1].then[0].while again effects[1].then[0].body[0] at 403,339
+label written by the model while it ran of effects[1].then[1] at 452,574
+label yes of effects[1] at 418,161
+label no of effects[1] at 556,38

@@ -23,17 +23,27 @@ end it gives a block mapping is the start of whatever comes next.
 from __future__ import annotations
 
 import bisect
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import yaml  # type: ignore[import-untyped]
 
-__all__ = ["Document", "Node", "Position", "Span", "TextMap", "compose_with_positions"]
+__all__ = [
+    "Document",
+    "Node",
+    "Position",
+    "Span",
+    "TextMap",
+    "compose_json_with_positions",
+    "compose_with_positions",
+]
 
 Style = Literal["plain", "'", '"', "|", ">"]
 
 _BLANK = " \t\n"
+_SURROGATE_PAIR = re.compile(r"\\u[dD][89abAB]..\\u[dD][c-fC-F]..")
 _WORD_END = re.compile(r"[ \t\n,\[\]{}]")
 
 
@@ -135,8 +145,16 @@ class Document:
         before = self.text[start:offset].encode("utf-8", "surrogatepass")
         return Position(line, offset - start, self._bytes[line] + len(before))
 
+    def position_of_mark(self, line: int, column: int) -> Position:
+        """Where a parser stopped, by its own count of lines and characters."""
+        start = self._lines[min(line, len(self._lines) - 1)]
+        return self.position(min(start + column, len(self.text)))
+
+    def span_of(self, start: int, end: int) -> Span:
+        return Span(self.position(start), self.position(end))
+
     def span(self, node: Node) -> Span:
-        return Span(self.position(node.start), self.position(node.end))
+        return self.span_of(node.start, node.end)
 
     def text_map(self, node: Node) -> TextMap:
         """Where each character of the scalar *node*'s text is written."""
@@ -147,8 +165,36 @@ def compose_with_positions(given: str) -> Document:
     """*given* with the place of every node. Raises what PyYAML raises for a
     text that doesn't parse."""
     document = Document(given)
-    _Reader(document).read()
+    _Reader(document, document.text).read()
     return document
+
+
+def compose_json_with_positions(given: str) -> Document:
+    """:func:`compose_with_positions` for a text that ``json`` reads: the same
+    tree, but what a string says is read by JSON's rules."""
+    document = Document(given)
+    _Reader(document, _json_as_yaml(document.text), is_json=True).read()
+    return document
+
+
+#: What a JSON text may hold and a YAML text may not: half of a surrogate pair
+#: (``\\ud83d``), a tab after a colon, a character that doesn't print.
+_NOT_YAML = re.compile(
+    r"\\u[dD][89a-fA-F][0-9a-fA-F]{2}|\\.|[^\n\x20-\x7e\x85\xa0-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]",
+    re.DOTALL,
+)
+
+
+def _json_as_yaml(text: str) -> str:
+    """*text* with a stand-in of the same length for each of those."""
+
+    def stand_in(match: re.Match[str]) -> str:
+        found = match[0]
+        if found[0] == "\\":
+            return "\\ufffd" if len(found) == 6 else found
+        return " " if found == "\t" else "?"
+
+    return _NOT_YAML.sub(stand_in, text)
 
 
 def _skip_blank(text: str, at: int) -> int:
@@ -184,9 +230,10 @@ def _quote_end(text: str, start: int) -> int:
 
 
 class _Reader:
-    def __init__(self, document: Document) -> None:
+    def __init__(self, document: Document, text: str, *, is_json: bool = False) -> None:
         self.document = document
-        self.text = document.text
+        self.text = text
+        self.is_json = is_json
         self.cursor = 0
         self.anchors: dict[str, Node] = {}
 
@@ -264,8 +311,11 @@ class _Reader:
     def scalar(self, event: Any, before: int, start: int) -> Node:
         text = self.text
         style: Style = event.style if event.style in ("'", '"', "|", ">") else "plain"
+        value = event.value
         if style in ("'", '"'):
             end = _quote_end(text, start)
+            if self.is_json:
+                value = json.loads(self.document.text[start:end])
         elif style == "plain" and event.value == "":
             start = end = before
         else:
@@ -275,7 +325,7 @@ class _Reader:
                 header = len(text) if header < 0 else header
                 end = max(end, header) if event.value.strip("\n") else header
             end = start + len(text[start:end].rstrip(_BLANK))
-        return Node("scalar", start, end, text=event.value, style=style)
+        return Node("scalar", start, end, text=value, style=style)
 
 
 class _Runs:
@@ -319,6 +369,8 @@ def _align_flow(source: str, start: int, end: int, style: Style, out: _Runs) -> 
             at += 2
         elif char == "\\" and style == '"' and source[at + 1 : at + 2] != "\n":
             length = {"x": 4, "u": 6, "U": 10}.get(source[at + 1 : at + 2], 2)
+            if _SURROGATE_PAIR.match(source, at, end):  # JSON's, for one character.
+                length = 12
             out.push(1, at, min(at + length, end))
             at += length
         elif char in _BLANK or (char == "\\" and style == '"'):

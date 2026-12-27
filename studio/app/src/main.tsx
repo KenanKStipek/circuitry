@@ -2,15 +2,17 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { render } from "@solidjs/web";
 import { createSignal } from "solid-js";
-import { App } from "./App";
+import { App, type AppProps } from "./App";
 import type { Core } from "./core/core";
 import { createStudio, StudioContext } from "./studio";
 import "./styles.css";
 import { applyTheme } from "./themes/theme-vars";
 
+const inApp = "__TAURI_INTERNALS__" in window;
+
 /** The app's own core when the page is in the app, and the stand-in in a plain browser. */
 async function findCore(): Promise<Core> {
-  if ("__TAURI_INTERNALS__" in window) return (await import("./core/tauri-core")).tauriCore;
+  if (inApp) return (await import("./core/tauri-core")).tauriCore;
   return (await import("./core/stand-in-core")).standInCore();
 }
 
@@ -23,10 +25,18 @@ system.addEventListener("change", () => setSystemDark(system.matches));
 
 const studio = createStudio({ core, themes, settings, info, systemDark });
 applyTheme(studio.shownTheme());
+
+const address = new URLSearchParams(location.search);
+let write: AppProps["write"];
+if (!inApp && address.has("drawing")) {
+  write = await (await import("./drawing/DrawingPage")).drawingPage(address);
+  studio.show("write");
+}
+
 render(
   () => (
     <StudioContext value={studio}>
-      <App core={core} />
+      <App core={core} write={write} />
     </StudioContext>
   ),
   document.getElementById("app")!,

@@ -11,6 +11,8 @@ use crate::http_client::{self, ConnectTarget, RawRequest, Scheme, SendError, Tim
 use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
 use electricity_compiler::prompt_files::{followed, leads_into};
+use electricity_platform::paths::{canonical, is_whole, stays_here};
+use electricity_platform::private_files;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
@@ -1111,7 +1113,7 @@ fn save_target(params: &Value) -> Result<Option<SaveTarget>, ToolError> {
         ));
     }
     let relative = Path::new(raw.as_str());
-    if relative.is_absolute() {
+    if is_whole(relative) {
         return Err(value_error(format!(
             "HttpPlugin: params['save_to'] must be a relative path, got {}.",
             raw_value.py_repr()
@@ -1140,14 +1142,14 @@ fn save_target(params: &Value) -> Result<Option<SaveTarget>, ToolError> {
             )));
         }
     };
-    let base = base
-        .canonicalize()
-        .map_err(|e| runtime_error(e.to_string()))?;
+    let base = canonical(&base).map_err(|e| runtime_error(e.to_string()))?;
     // `lexical.name in ("", ".", "..")` -- the *literal* final `/`-
     // delimited segment of `raw`, before `Path`'s own parsing drops a
     // trailing `.` component the way `Path::file_name` does (`out/.`
     // would otherwise silently name `out`).
-    let last_segment = raw.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let trimmed = raw.trim_end_matches(std::path::is_separator);
+    let last_segment = trimmed.rsplit(std::path::is_separator).next();
+    let last_segment = last_segment.unwrap_or("");
     if matches!(last_segment, "" | "." | "..") {
         return Err(value_error(format!(
             "HttpPlugin: params['save_to'] {} does not name a file.",
@@ -1158,7 +1160,7 @@ fn save_target(params: &Value) -> Result<Option<SaveTarget>, ToolError> {
         .file_name()
         .expect("the last_segment check above already rejects every case file_name would not");
     let directory = followed(&base.join(relative.parent().unwrap_or(Path::new(""))));
-    if !leads_into(&directory, &base) {
+    if !stays_here(relative, &base) || !leads_into(&directory, &base) {
         return Err(value_error(format!(
             "HttpPlugin: params['save_to'] {} resolves outside {where_text} ({}).",
             raw_value.py_repr(),
@@ -1336,12 +1338,8 @@ fn random_u64() -> u64 {
     RandomState::new().build_hasher().finish()
 }
 
-#[cfg(unix)]
 fn write_temp_file(temp: &Path, body: &[u8]) -> Result<(), ToolError> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true).mode(0o666);
-    options.custom_flags(libc::O_NOFOLLOW);
+    let options = new_file_here();
     let mut file = options.open(temp).map_err(|e| {
         runtime_error(format!(
             "HttpPlugin: could not save {}: {e}",
@@ -1356,22 +1354,12 @@ fn write_temp_file(temp: &Path, body: &[u8]) -> Result<(), ToolError> {
     })
 }
 
-#[cfg(not(unix))]
-fn write_temp_file(temp: &Path, body: &[u8]) -> Result<(), ToolError> {
+/// How a file is opened that must not be there yet, not even as a link.
+fn new_file_here() -> std::fs::OpenOptions {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
-    let mut file = options.open(temp).map_err(|e| {
-        runtime_error(format!(
-            "HttpPlugin: could not save {}: {e}",
-            temp.display()
-        ))
-    })?;
-    std::io::Write::write_all(&mut file, body).map_err(|e| {
-        runtime_error(format!(
-            "HttpPlugin: could not save {}: {e}",
-            temp.display()
-        ))
-    })
+    private_files::not_through_links(&mut options);
+    options
 }
 
 /// `plugins/http.py::_move_into_place` -- replacing a regular file
@@ -1386,7 +1374,7 @@ fn move_into_place(temp: &Path, target: &SaveTarget) -> Result<(), ToolError> {
         )));
     }
     if target.overwrite {
-        std::fs::rename(temp, path).map_err(|e| {
+        private_files::replace(temp, path).map_err(|e| {
             runtime_error(format!(
                 "HttpPlugin: could not save {}: {e}",
                 path.display()
@@ -1406,39 +1394,14 @@ fn move_into_place(temp: &Path, target: &SaveTarget) -> Result<(), ToolError> {
     }
 }
 
-#[cfg(unix)]
 fn replace_exclusively(temp: &Path, path: &Path) -> Result<(), ToolError> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true).mode(0o666);
-    options.custom_flags(libc::O_NOFOLLOW);
-    options.open(path).map_err(|e| {
+    new_file_here().open(path).map_err(|e| {
         runtime_error(format!(
             "HttpPlugin: could not save {}: {e}",
             path.display()
         ))
     })?;
-    if let Err(e) = std::fs::rename(temp, path) {
-        let _ = std::fs::remove_file(path);
-        return Err(runtime_error(format!(
-            "HttpPlugin: could not save {}: {e}",
-            path.display()
-        )));
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn replace_exclusively(temp: &Path, path: &Path) -> Result<(), ToolError> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    options.open(path).map_err(|e| {
-        runtime_error(format!(
-            "HttpPlugin: could not save {}: {e}",
-            path.display()
-        ))
-    })?;
-    if let Err(e) = std::fs::rename(temp, path) {
+    if let Err(e) = private_files::replace(temp, path) {
         let _ = std::fs::remove_file(path);
         return Err(runtime_error(format!(
             "HttpPlugin: could not save {}: {e}",
@@ -1477,33 +1440,6 @@ impl TempFileGuard {
 /// Creates a fresh, empty temporary file beside *target*'s own path,
 /// the same naming/open-flags [`write_temp_file`] uses for an
 /// already-complete body -- opened for incremental writes instead.
-#[cfg(unix)]
-fn open_save_temp_file(target: &SaveTarget) -> Result<(PathBuf, std::fs::File), ToolError> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let directory = make_save_directories(target)?;
-    let file_name = target
-        .path
-        .file_name()
-        .expect("save_target always builds path with a file name");
-    let temp_name = format!(
-        ".{}.{:016x}.part",
-        file_name.to_string_lossy(),
-        random_u64()
-    );
-    let temp = directory.join(temp_name);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true).mode(0o666);
-    options.custom_flags(libc::O_NOFOLLOW);
-    let file = options.open(&temp).map_err(|e| {
-        runtime_error(format!(
-            "HttpPlugin: could not save {}: {e}",
-            temp.display()
-        ))
-    })?;
-    Ok((temp, file))
-}
-
-#[cfg(not(unix))]
 fn open_save_temp_file(target: &SaveTarget) -> Result<(PathBuf, std::fs::File), ToolError> {
     let directory = make_save_directories(target)?;
     let file_name = target
@@ -1516,9 +1452,7 @@ fn open_save_temp_file(target: &SaveTarget) -> Result<(PathBuf, std::fs::File), 
         random_u64()
     );
     let temp = directory.join(temp_name);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    let file = options.open(&temp).map_err(|e| {
+    let file = new_file_here().open(&temp).map_err(|e| {
         runtime_error(format!(
             "HttpPlugin: could not save {}: {e}",
             temp.display()

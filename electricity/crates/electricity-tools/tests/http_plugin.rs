@@ -4,6 +4,7 @@
 //! mock harness can't express yet (redirects, duplicate headers, a
 //! non-UTF-8 body).
 
+use electricity_platform::test_support::symlink;
 use electricity_tools::{CheckResult, ToolCall, ToolPlugin};
 use electricity_value::{CancellationToken, Dict, Value};
 use std::io::{Read, Write};
@@ -736,7 +737,7 @@ fn save_to_temp_dir(name: &str) -> TempDirGuard {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    TempDirGuard(dir.canonicalize().unwrap())
+    TempDirGuard(electricity_platform::paths::canonical(&dir).unwrap())
 }
 
 #[tokio::test]
@@ -1128,13 +1129,12 @@ async fn save_to_a_trailing_dot_component_is_refused() {
     );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn save_to_through_a_symlinked_directory_inside_within_saves_at_the_resolved_path() {
     let within = save_to_temp_dir("symlink-inside");
     let real_dir = within.join("real");
     std::fs::create_dir(&real_dir).unwrap();
-    std::os::unix::fs::symlink(&real_dir, within.join("link")).unwrap();
+    symlink(&real_dir, &within.join("link"));
 
     let body = b"via a symlink";
     let response = format!(
@@ -1161,12 +1161,11 @@ async fn save_to_through_a_symlinked_directory_inside_within_saves_at_the_resolv
     assert_eq!(std::fs::read(real_dir.join("c.bin")).unwrap(), body);
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn save_to_through_a_symlink_leading_outside_within_is_refused_before_any_request() {
     let within = save_to_temp_dir("symlink-outside-within");
     let outside = save_to_temp_dir("symlink-outside-target");
-    std::os::unix::fs::symlink(&outside, within.join("link")).unwrap();
+    symlink(&outside, &within.join("link"));
 
     let token = CancellationToken::new();
     let err = ToolPlugin::execute(
@@ -1181,6 +1180,49 @@ async fn save_to_through_a_symlink_leading_outside_within_is_refused_before_any_
     .await
     .unwrap_err();
     assert!(err.message.contains("resolves outside"), "{}", err.message);
+}
+
+/// A file's stream, a device, and names that Windows would read as another one.
+#[cfg(windows)] // Elsewhere they are names like any other.
+#[tokio::test]
+async fn save_to_refuses_a_name_that_windows_takes_for_something_else() {
+    let within = save_to_temp_dir("strange-names");
+    std::fs::write(within.join("x.bin"), "as it was").unwrap();
+    for name in [
+        "x.bin:stream",
+        "new.bin:stream",
+        "NUL",
+        "nul.bin",
+        "sub/COM1",
+        "x.bin.",
+        "x.bin ",
+        "sub./x.bin",
+    ] {
+        let token = CancellationToken::new();
+        let err = ToolPlugin::execute(
+            &electricity_tools::http::HttpPlugin,
+            params(vec![
+                ("url", Value::Str(format!("http://{}/", closed_port()))),
+                ("save_to", Value::Str(name.to_string())),
+                ("within", Value::Str(within.display().to_string())),
+                ("overwrite", Value::Bool(true)),
+            ]),
+            &call(&token),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.message.contains("resolves outside"),
+            "{name}: {}",
+            err.message
+        );
+    }
+    let left: Vec<_> = std::fs::read_dir(&*within)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["x.bin"]);
+    assert_eq!(std::fs::read(within.join("x.bin")).unwrap(), b"as it was");
 }
 
 #[tokio::test]

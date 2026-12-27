@@ -397,6 +397,7 @@ enum PassOutcome {
         tokens_cached_in: Option<i64>,
         tokens_cache_write: Option<i64>,
         cost_usd: Option<f64>,
+        citations: Option<Vec<Value>>,
         attempts_meta: Vec<Value>,
         winner_adapter: String,
         winner_model: String,
@@ -499,7 +500,10 @@ fn record_reply(
             "finish_reason",
             Value::Str(finish_reason.clone()),
         );
-        if matches!(finish_reason.as_str(), "length" | "max_tokens") {
+        if matches!(
+            finish_reason.as_str(),
+            "length" | "max_tokens" | "max_output_tokens"
+        ) {
             warnings.push(format!(
                 "the reply was cut off by the length limit (finish_reason: {finish_reason}); \
                  raise params.max_tokens"
@@ -906,6 +910,7 @@ async fn generate_with_fallbacks(
                             tokens_cached_in: result.tokens_cached_in,
                             tokens_cache_write: result.tokens_cache_write,
                             cost_usd: result.cost_usd,
+                            citations: result.citations,
                             attempts_meta,
                             winner_adapter: adapter_name.clone(),
                             winner_model: model_name.clone(),
@@ -1440,6 +1445,7 @@ pub(crate) async fn execute_prompt(
     pop_leaf(&meta_node, "warnings");
     pop_leaf(&meta_node, "assets");
     pop_leaf(&meta_node, "cost_usd");
+    pop_leaf(&meta_node, "citations");
     pop_leaf(&meta_node, "template_files");
     pop_leaf(&meta_node, "error_code");
     pop_leaf(&meta_node, "http_status");
@@ -1952,6 +1958,7 @@ pub(crate) async fn execute_prompt(
                 tokens_cached_in,
                 tokens_cache_write,
                 cost_usd,
+                citations,
                 attempts_meta,
                 winner_adapter,
                 winner_model,
@@ -2025,6 +2032,9 @@ pub(crate) async fn execute_prompt(
                 }
                 if let Some(cost_usd) = cost_usd {
                     set_leaf(store, &meta_node, "cost_usd", Value::from(cost_usd));
+                }
+                if let Some(citations) = citations {
+                    set_leaf(store, &meta_node, "citations", Value::List(citations));
                 }
                 let recovered = attempts_meta.len() > 1;
                 let fallback_attempts_for_entry = attempts_meta.clone();
@@ -2905,6 +2915,7 @@ mod tests {
                     finish_reason: None,
                     warnings: Vec::new(),
                     cost_usd: None,
+                    citations: None,
                 })
             }
 
@@ -3025,6 +3036,7 @@ mod tests {
                     finish_reason: None,
                     warnings: Vec::new(),
                     cost_usd: None,
+                    citations: None,
                 })
             }
 
@@ -3129,6 +3141,7 @@ mod tests {
                     finish_reason: None,
                     warnings: Vec::new(),
                     cost_usd: None,
+                    citations: None,
                 })
             }
 

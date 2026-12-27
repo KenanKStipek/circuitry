@@ -14,6 +14,7 @@
 //! POSIX calls are the same on both -- the one thing this test needs
 //! to run unmodified on both of `electricity.yml`'s own runners.
 
+// It is about a Unix terminal.
 #![cfg(unix)]
 
 use std::ffi::CStr;

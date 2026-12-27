@@ -10,7 +10,8 @@ creates a GitHub Release with the changelog excerpt.
 
 The same tag also covers `electricity/`, the preview Rust runner in this
 repository, and `oscilloscope/`, the preview `osi` TUI: the workflow builds
-their release archives (Linux x86_64/aarch64 musl, macOS aarch64) in
+their release archives (Linux x86_64/aarch64 musl, macOS aarch64, and for
+electricity Windows x86_64/aarch64) in
 parallel with the Python build, and attaches them to the same GitHub
 release, marked as a **preview**. The container image
 (`ghcr.io/kenankstipek/electricity`) is pushed by a dedicated

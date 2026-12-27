@@ -1,0 +1,15 @@
+930x544
+step effects[0] at 10,14 194x62 "draft" "prompt"
+frame effects[1] at 10,132 910x284 "review" "up to 3 passes" passes 3
+step effects[1].body[0] in effects[1] at 38,164 150x62 "current" "yield"
+step effects[1].body[1] in effects[1] at 240,164 155x62 "critique_step" "use · critique"
+step effects[1].body[2] in effects[1] at 447,164 150x62 "refine_step" "use · refine"
+question effects[1].while in effects[1] at 38,282 400x66 "Does this paragraph still need su…" "while"
+step effects[2] at 10,472 194x62 "final" "yield"
+wire effects[1].body[0] next effects[1].body[1]: 188,195 237,195
+wire effects[1].body[1] next effects[1].body[2]: 395,195 444,195
+wire effects[1].body[2] next effects[1].while: 522,226 522,254 238,254 238,279
+wire effects[1].while again effects[1].body[0]: 238,348 238,390 21,390 21,195 35,195
+wire effects[0] next effects[1]: 107,76 107,104 266.5,104 266.5,129
+wire effects[1] next effects[2]: 107,416 107,469
+label yes: again of effects[1].while again effects[1].body[0] at 130,395

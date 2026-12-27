@@ -1,0 +1,256 @@
+/*
+ * What is in the editor. CodeMirror puts its own styles on the page, in no layer, so these aren't in
+ * one either: they come later and win.
+ */
+.text-editor .cm-editor {
+  height: 100%;
+  outline: none;
+}
+:is(.text-editor, .difference-texts) .cm-editor {
+  background: var(--c-background);
+  color: var(--c-text);
+}
+:is(.text-editor, .difference-texts) .cm-scroller {
+  font: 450 14.6px/23.4px var(--mono);
+}
+:is(.text-editor, .difference-texts) .cm-content {
+  padding: 0 0 40px;
+  cursor: text;
+  user-select: text;
+}
+:is(.text-editor, .difference-texts) .cm-line {
+  padding: 0 14px 0 4px;
+}
+:is(.text-editor, .difference-texts) .cm-gutters {
+  border: none;
+  background: var(--c-background);
+  color: var(--c-dim);
+}
+.text-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 46px;
+  padding: 0 2px 0 8px;
+}
+.text-editor .cm-foldGutter .cm-gutterElement {
+  width: 14px;
+  text-align: center;
+}
+.text-editor .fold-mark {
+  color: var(--c-dim);
+  opacity: 0;
+}
+.text-editor .fold-mark.folded,
+.text-editor .cm-gutters:hover .fold-mark {
+  opacity: 1;
+}
+.text-editor .folded-step {
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--c-bg-surface);
+  color: var(--c-text);
+  font: inherit;
+}
+.text-editor .step-line {
+  background: color-mix(in oklab, var(--c-selection-bg) 60%, var(--c-background));
+}
+.text-editor .cm-gutterElement.step-line {
+  color: var(--c-accent-primary);
+}
+.text-editor .cm-cursor {
+  border-left: 2px solid var(--c-accent-primary);
+}
+.text-editor .cm-editor .cm-scroller .cm-selectionLayer .cm-selectionBackground {
+  background: color-mix(in oklab, var(--c-accent-primary) 32%, var(--c-background));
+}
+:is(.text-editor, .difference-texts) .cm-content ::selection {
+  background: color-mix(in oklab, var(--c-accent-primary) 32%, var(--c-background));
+}
+.text-editor .cm-selectionMatch {
+  background: color-mix(in oklab, var(--c-accent-primary) 16%, var(--c-background));
+}
+.text-editor .cm-searchMatch {
+  background: color-mix(in oklab, var(--c-warning) 26%, var(--c-background));
+}
+.text-editor .cm-searchMatch-selected {
+  background: color-mix(in oklab, var(--c-warning) 50%, var(--c-background));
+}
+.text-editor .cm-editor .cm-matchingBracket {
+  background: color-mix(in oklab, var(--c-text) 18%, var(--c-background));
+}
+.text-editor .cm-editor .cm-nonmatchingBracket {
+  background: none;
+}
+
+.paint-key {
+  color: var(--c-accent-primary);
+}
+.paint-sign,
+.paint-comment {
+  color: var(--c-dim);
+}
+.paint-string {
+  color: var(--c-status-done);
+}
+.paint-number {
+  color: color-mix(in oklab, var(--c-warning) 72%, var(--c-error));
+}
+.paint-steer {
+  color: var(--c-accent-secondary);
+}
+.paint-template,
+.paint-template .paint-string {
+  color: var(--c-warning);
+}
+
+.problem-mark {
+  text-decoration: underline wavy var(--c-warning);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 4px;
+}
+.problem-mark.error {
+  text-decoration-color: var(--c-error);
+}
+/* As wide as what one sees of the lines, and always there, also when long lines are scrolled. */
+.text-editor .cm-scroller {
+  container-type: inline-size;
+  /* Up to 9,999 lines. */
+  --gutters: 60px;
+}
+.text-editor .problem-room {
+  position: sticky;
+  left: var(--gutters);
+  width: calc(100cqw - var(--gutters));
+  padding: 3px 14px 5px 4px;
+}
+.text-editor .problem-box {
+  padding: 7px 12px;
+  border-left: 3px solid var(--c-warning);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in oklab, var(--c-warning) 9%, var(--c-background));
+  font: 450 14px/1.45 var(--sans);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+.text-editor .problem-box.error {
+  border-color: var(--c-error);
+  background: color-mix(in oklab, var(--c-error) 9%, var(--c-background));
+}
+.problem-sign {
+  margin-right: 7px;
+  color: var(--c-warning);
+}
+.problem-sign.error {
+  color: var(--c-error);
+}
+.problem-box button {
+  margin-left: 9px;
+  color: var(--c-accent-primary);
+  font-weight: 600;
+}
+.problem-box button:hover {
+  text-decoration: underline;
+}
+
+/* Find and replace. */
+.text-editor .cm-panels {
+  border: none;
+  background: var(--c-background);
+  color: var(--c-text);
+}
+.text-editor .cm-panel.cm-search {
+  padding: 0 34px 8px 14px;
+  font: 450 14px/1.6 var(--sans);
+}
+/* "all" selects every one at once, which is one button too many for the room. */
+.text-editor .cm-panel.cm-search [name="select"] {
+  display: none;
+}
+.text-editor .cm-panel.cm-search .cm-textfield {
+  width: 190px;
+  padding: 4px 9px;
+  border: 1.5px solid var(--c-raised);
+  border-radius: 6px;
+  background: var(--c-bg-inset);
+  font: 450 14px/1.4 var(--mono);
+}
+.text-editor .cm-panel.cm-search .cm-button {
+  padding: 5px 9px;
+  border: 1.5px solid var(--c-raised);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--c-fg-muted);
+  font: 550 13.5px/1.1 var(--sans);
+  text-transform: capitalize;
+}
+.text-editor .cm-panel.cm-search .cm-button:hover {
+  background: var(--c-bg-surface);
+  color: var(--c-text);
+}
+.text-editor .cm-panel.cm-search label {
+  color: var(--c-fg-muted);
+  font-size: 13.5px;
+  text-transform: capitalize;
+}
+.text-editor .cm-panel.cm-search [name="close"] {
+  right: 14px;
+  color: var(--c-fg-muted);
+  font-size: 18px;
+}
+
+/* Completions. */
+.text-editor .cm-tooltip.cm-tooltip-autocomplete,
+.text-editor .cm-tooltip.cm-completionInfo {
+  border: 1.5px solid var(--c-raised);
+  border-radius: 6px;
+  background: var(--c-bg-inset);
+  color: var(--c-text);
+}
+.text-editor .cm-tooltip.cm-tooltip-autocomplete > ul {
+  max-height: 260px;
+  font: 450 14px/1.4 var(--mono);
+}
+.text-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  padding: 3px 9px;
+}
+.text-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--c-selection-bg);
+  color: var(--c-selection-fg);
+}
+.text-editor .cm-completionMatchedText {
+  color: var(--c-accent-primary);
+  text-decoration: none;
+}
+.text-editor .cm-completionDetail {
+  margin-left: 14px;
+  color: var(--c-fg-muted);
+  font: italic 0 var(--sans);
+  font-size: 13px;
+  font-style: normal;
+}
+.text-editor .cm-tooltip.cm-completionInfo {
+  max-width: 380px;
+  padding: 7px 11px;
+  font: 450 14px/1.45 var(--sans);
+}
+
+/* The difference between two texts. */
+.difference-texts .cm-line.cm-changedLine {
+  background: color-mix(in oklab, var(--c-accent-primary) 10%, var(--c-background));
+}
+.difference-texts .cm-merge-a .cm-changedLine {
+  background: color-mix(in oklab, var(--c-error) 12%, var(--c-background));
+}
+.difference-texts .cm-merge-b .cm-changedLine {
+  background: color-mix(in oklab, var(--c-status-done) 12%, var(--c-background));
+}
+.difference-texts .cm-merge-a .cm-changedText {
+  background: color-mix(in oklab, var(--c-error) 30%, var(--c-background));
+}
+.difference-texts .cm-merge-b .cm-changedText {
+  background: color-mix(in oklab, var(--c-status-done) 30%, var(--c-background));
+}
+.difference-texts .cm-collapsedLines {
+  background: var(--c-bg-inset);
+  color: var(--c-fg-muted);
+}

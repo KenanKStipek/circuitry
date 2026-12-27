@@ -36,11 +36,18 @@ INSTALL = """\
 pipx install {files}/circuitry_cof-{version}-py3-none-any.whl
 ```
 
-`osi` and `electricity` are single binaries for macOS (Apple silicon) and Linux (x86_64 and arm64). For `osi` on a Mac:
+`osi` and `electricity` are single binaries for macOS (Apple silicon) and Linux (x86_64 and arm64), and `electricity` \
+also for Windows (x86_64 and arm64). For `osi` on a Mac:
 
 ```bash
 curl -L {files}/osi-{cargo_version}-aarch64-apple-darwin.tar.gz | tar xz
 ./osi-{cargo_version}-aarch64-apple-darwin/osi --version
+```
+
+For `electricity` on Windows, in PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm {raw}/scripts/install.ps1))) -Version {version}
 ```
 
 Each archive has a `.sha256` file beside it. electricity also has a container image, \
@@ -85,6 +92,7 @@ def release_notes(changelog: str, version: str, repository: str = DEFAULT_REPOSI
         files=f"{url}/releases/download/v{version}",
         owner=repository.partition("/")[0].lower(),
         tree=tree,
+        raw=f"https://raw.githubusercontent.com/{repository}/v{version}",
     )
     notes = f"{section}\n\n{install}"
     if len(notes) <= GITHUB_LIMIT:

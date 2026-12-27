@@ -84,6 +84,75 @@ effects:
 
 `cof check` also **warns** when a tool's `params.args` holds a value YAML read as a number, boolean or null: the tool receives `str()` of it, so an unquoted `0x1` arrives as `1`, `off` as `False`, `-0` as `0`. Quote the argument.
 
+### Problems as data
+
+`cof check --json` has every error and warning a second time under `problems`, the errors first, for a program that shows them in the text of the document:
+
+```json
+{
+  "code": "unknown-key",
+  "severity": "error",
+  "message": "effects[0]: unknown key 'templte' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
+  "document_path": "effects[0].templte",
+  "span": {"start": {"line": 3, "column": 4, "offset": 44}, "end": {"line": 3, "column": 11, "offset": 51}},
+  "fix": {
+    "span": {"start": {"line": 3, "column": 4, "offset": 44}, "end": {"line": 3, "column": 11, "offset": 51}},
+    "text": "template"
+  }
+}
+```
+
+`message` is the sentence that `errors` or `warnings` has. `span` is where it is in the file: a key, a value or a whole step, from `start` up to, not including, `end`; `null` for the document as a whole and for a problem outside of it. `line` and `column` count from 0, `column` in characters, and `offset` is in bytes of the file. A problem in something used through an alias (`*name`, `<<`) has the place where it is used. A TOON document has no places.
+
+`fix` is the one edit that puts the problem right: `text` in place of what its own `span` covers. It is there only if there is a single clear one, such as the known key for a misspelled one, the new name for an old one, or a missing `state.` or `input.`, and `null` for everything else.
+
+A program should treat a code it doesn't know like `other`: later versions may have more.
+
+| Code | |
+|---|---|
+| `yaml-syntax` | the text isn't YAML |
+| `json-syntax` | the text isn't JSON |
+| `duplicate-key` | a mapping has the same key twice |
+| `empty-document` | there is nothing in the file |
+| `unsupported-format` | the file isn't YAML, JSON or TOON |
+| `unknown-key` | nothing reads this key |
+| `renamed-key` | the key has another name now |
+| `misplaced-key` | the key is known, but not here |
+| `missing-key` | something the step or the document needs isn't there |
+| `conflicting-keys` | two keys that exclude each other, or neither of them |
+| `wrong-type` | the value is of the wrong kind, such as a list for a text |
+| `invalid-value` | the value isn't one of those allowed |
+| `invalid-name` | a step can't have this name |
+| `duplicate-name` | two steps of the same scope have this name |
+| `unknown-type` | there is no such kind of step |
+| `invalid-schema` | a prompt's `schema` is no JSON Schema |
+| `invalid-params` | a tool's `params` are wrong |
+| `unknown-tool` | there is no such tool |
+| `template-syntax` | a template is malformed |
+| `cel-syntax` | an expression is malformed |
+| `unknown-state-path` | a path or a name that is nowhere in the state |
+| `bare-input` | a template reads an input without `input.` |
+| `prompt-reference` | `{{> name}}` or a declared prompt is wrong |
+| `prompt-file` | the file of a prompt can't be used |
+| `secret-reference` | a `{secret: ...}` is wrong, or in the wrong place |
+| `secret-not-allowed` | this document may not name a secret |
+| `unknown-group` | a concurrency group that isn't configured |
+| `invalid-config` | a setting is wrong, or the file it is in isn't used |
+| `use-cycle` | documents use each other in a circle |
+| `child-document` | a document that a `use` step runs has a problem |
+| `not-allowed` | the configuration doesn't allow a tool or an adapter |
+| `not-ready` | something a run needs isn't there on this machine |
+| `deprecated` | an old spelling that still works |
+| `generic-name` | a step is named after a kind of step |
+| `loop-reference` | a path into a loop that doesn't mean what it looks like |
+| `sibling-reference` | a step reads another that runs at the same time |
+| `no-effect` | the setting does nothing here |
+| `not-a-string` | YAML reads an argument as something other than text |
+| `missing-merge-template` | a prompt that may be split can't be merged |
+| `image-not-sent` | the adapter can't send the picture |
+| `host-setting` | the document changes, or tries to change, a host setting |
+| `other` | every other problem |
+
 ---
 
 ## Effect Types
@@ -184,8 +253,9 @@ What lands in `meta` beyond the usual keys, each only when it has something to s
 
 - `meta.assets` — one `{kind, ref, media_type, size, sha256}` per local image (`{kind, ref}` for a URL). The image bytes never enter state.
 - `meta.finish_reason` — the provider's stop reason (`stop`, `length`, `end_turn`, `max_tokens`, ...) when it reports one.
-- `meta.warnings` — a reply cut off at the length limit (`finish_reason` `length`/`max_tokens`), options an adapter ignored, an asset kind no adapter sends.
-- `meta.cost_usd` — the winning attempt's cost in US dollars, when its adapter reports one (`pi`, `claude_code`). The run's `runtime.last_run.totals.cost_usd` sums it.
+- `meta.citations` — the sources of the answer, one `{id, title, url, date, last_updated}` per source, from an adapter that searches the web (`perplexity`); an empty list when the reply names none. See [Perplexity](#perplexity-an-answer-with-its-sources).
+- `meta.warnings` — a reply cut off at the length limit (`finish_reason` `length`/`max_tokens`/`max_output_tokens`), options an adapter ignored, an asset kind no adapter sends.
+- `meta.cost_usd` — the winning attempt's cost in US dollars, when its adapter reports one (`pi`, `claude_code`, `perplexity`). The run's `runtime.last_run.totals.cost_usd` sums it.
 - `meta.prompt_sent` / `meta.prompt_sent_sha256` / `meta.prompt_chars` — the text sent (as `runtime.state.prompt_sent` leaves it), and its SHA-256 and length in characters; always present. See [Recording the prompt text](#recording-the-prompt-text-runtimestateprompt_sent).
 - `meta.template_files` — one `{field, path, sha256, chars}` per `file: {from: ...}` source read at dispatch. See [Reading a prompt file at dispatch](#reading-a-prompt-file-at-dispatch-file-from-state-path).
 - `meta.tokens_sent_total` / `meta.tokens_received_total` — every attempt this dispatch made, failed/retried/fallen-back-from included, summed across all of them; `meta.tokens_sent`/`meta.tokens_received` stay the winning attempt's own count, unchanged in meaning.
@@ -234,12 +304,13 @@ A slow model needs a longer adapter timeout, `runtime.adapters.ollama.timeout_se
 | `ollama` | `stream: true`, newline-delimited JSON; each line carries a `response` (or `message.content`) delta, and may also carry, before or alongside it, a `thinking` (or `message.thinking`) delta, the last one `done: true` with `prompt_eval_count`, `eval_count`, `done_reason` | at the end | at the end |
 | the OpenAI-compatible family (`groq`, `openrouter`, ..., see the adapter table above), `openai` | `stream: true` plus `stream_options: {"include_usage": true}`, server-sent events; `choices[0].delta.content` per event, `usage` in the final event, `finish_reason` on the last choice; a server that reports thinking sends it under `choices[0].delta.reasoning_content`, or under `delta.reasoning` where a server renamed the same field — a delta carrying both with the same text counts once, as `reasoning_content` | at the end | at the end |
 | `anthropic` | `stream: true`, server-sent events; `message_start` carries `usage.input_tokens`, `content_block_delta` the text (a `thinking` content block's own deltas are `thinking_delta`, never `text_delta`; its `signature_delta` and a `redacted_thinking` block carry no text at all), `message_delta` `usage.output_tokens` and `stop_reason` | at the start | at the end |
+| `perplexity` | `stream: true`, server-sent events; `response.output_text.delta` carries the text, the last event (`response.completed` or `response.incomplete`) the usage, the sources and the status | at the end | at the end |
 | `pi` | argv never changes (`--mode json` already prints one event per line); a `message_update` event's own `assistantMessageEvent` carries a `text_delta`/`thinking_delta` (pi's own event shape, not the Anthropic Messages API's), `message_end` the usage and final text | at the end | at the end |
 | `claude_code` | `--output-format stream-json --verbose --include-partial-messages` (plain `--output-format json` with `stream: false`); `stream_event` events wrap a `text_delta`/`thinking_delta`, the terminal `result` event the usage and final text | at the end | at the end |
 | `litellm`, `replicate`, `watsonx`, `cyberdiner`, `host_claude` | unchanged: one complete reply | — | — |
 | `scripted` | a reply may carry `chunks: [...]`; each chunk is one delta | as the reply says | as the reply says |
 
-Either way, the result is parsed from the complete output exactly as a non-streamed call's — the stream only ever feeds `meta.live`/`--events`' own `progress` line. A stream that ends before its own final event (`message_end`/the terminal `result` object) fails the attempt the same way an empty reply already does for a non-streaming adapter. `ollama`, the OpenAI-compatible family and `anthropic` each read their own stream one line at a time; a line that is skipped by design (blank, a comment, an `event:` line, `[DONE]`) says nothing, but a line that isn't any of those and still fails to parse is reported rather than silently dropped — the reply still assembles from whatever did parse, and `meta.warnings` gains one entry naming the adapter, how many lines were skipped and a redacted excerpt of the first one.
+Either way, the result is parsed from the complete output exactly as a non-streamed call's — the stream only ever feeds `meta.live`/`--events`' own `progress` line. A stream that ends before its own final event (`message_end`/the terminal `result` object) fails the attempt the same way an empty reply already does for a non-streaming adapter. `ollama`, the OpenAI-compatible family, `anthropic` and `perplexity` each read their own stream one line at a time; a line that is skipped by design (blank, a comment, an `event:` line, `[DONE]`) says nothing, but a line that isn't any of those and still fails to parse is reported rather than silently dropped — the reply still assembles from whatever did parse, and `meta.warnings` gains one entry naming the adapter, how many lines were skipped and a redacted excerpt of the first one.
 
 Streaming is on by default wherever the table above says so; `runtime.adapters.<name>.stream: false` turns it off for one adapter (a server that misbehaves on a streaming request) and restores that adapter's old, non-streamed request body. `cof check` rejects a non-boolean value. A streamed reply is assembled from its deltas and then handled exactly like a non-streamed one: the text, `tokens_sent`, `tokens_received`, `finish_reason`, the warnings and the error texts are the same either way. A stream that drops or times out fails the attempt with the same classification a dropped or timed-out non-streamed call gets, and partial text is never recorded.
 
@@ -259,7 +330,7 @@ While a prompt effect's own attempt runs — streaming or not — its node carri
 | `tokens_received_estimate` | one per delta received so far — a running estimate, never the final figure; a thinking delta counts towards it exactly like a text one |
 | `chars_received` | characters received so far — thinking and reply text counted together |
 | `tokens_per_second` | `tokens_received_estimate` over the time since `first_token_at`, `null` until there have been at least two deltas and 500ms have passed since the first one (otherwise the figure is dividing by noise) |
-| `phase` | `"thinking"` or `"writing"`, the kind of the latest delta — absent until the first delta of either kind. `pi`, `claude_code`, `ollama`, `anthropic` and the OpenAI-compatible family all publish it (#856, #868); a server that sends no thinking field still gets a `phase`, reading `"writing"` from its first text delta |
+| `phase` | `"thinking"` or `"writing"`, the kind of the latest delta — absent until the first delta of either kind. `pi`, `claude_code`, `ollama`, `anthropic`, `perplexity` and the OpenAI-compatible family all publish it (#856, #868); a server that sends no thinking field still gets a `phase`, reading `"writing"` from its first text delta |
 | `phase_started_at` | when the current unbroken run of `phase` began — the first delta of either kind, or the first delta after `phase` last changed; present exactly when `phase` is, equal to `first_token_at` in the first phase |
 | `thinking_chars` | characters of thinking text received so far — absent until the first thinking delta |
 | `thinking_ms` | milliseconds spent in thinking phases that have *ended* — present exactly when `thinking_chars` is, `0` until the first thinking phase has ended |
@@ -271,6 +342,96 @@ Both tails are live-only: they leave with the rest of `meta.live` once the attem
 While `phase` is `"thinking"`, the time thought so far is `thinking_ms` plus the time since `phase_started_at`; while it is `"writing"`, the time thought is `thinking_ms` and the time written in this stretch is the time since `phase_started_at`. `phase_started_at` and `thinking_ms` are live-only the same way the tails are, and present under the same conditions `phase`/`thinking_chars` already are.
 
 Published once when the attempt starts, once on the first delta, then at most once a second, with a last write when the attempt ends that removes the key — the same cadence and signal safety the `agent` tool's own live publisher already has, reused as is. `--live-state`'s own coalescing applies on top. A retried attempt starts a fresh record, `attempt` one higher. A dry run writes nothing. See "Watching a Run" below for the matching `--events` `progress` line, whose own keys are unchanged by any of this.
+
+#### Perplexity: an answer with its sources
+
+`perplexity` calls Perplexity's [Agent API](https://docs.perplexity.ai/docs/agent-api/quickstart) (`POST <base_url>/v1/agent`), which searches the web, and records the sources of an answer in `meta.citations`:
+
+```yaml
+- type: prompt
+  name: ask
+  provider: perplexity
+  model: sonar
+  template: "What changed in the latest stable release of Rust?"
+- type: prompt
+  name: check
+  template: "Does {{prime.ask.meta.citations.0.url}} belong to the Rust project?"
+```
+
+```json
+"citations": [
+  {"id": 1, "title": "Announcing Rust", "url": "https://blog.example/rust", "date": "2026-11-12", "last_updated": "2026-11-13"}
+]
+```
+
+They are in the order of their `id`, and `[1]` or `[web:1]` in the text means the source with the id 1. `date` and `last_updated` are there when the service knows them. Whether the text has such marks depends on the model and the prompt: ask for them if you need them.
+
+**The model decides whether to search.** An answer without a search is normal, and `meta.citations` is then an empty list, so a document can ask:
+
+```yaml
+- type: if
+  name: searched
+  if:
+    mode: cel
+    expr: "size(state.prime.ask.meta.citations) > 0"
+  then: []
+  else: []
+```
+
+`params: {tool_choice: required}` asks for a search every time.
+
+**Models.** A name of Perplexity's Sonar API, which it no longer supports, goes on working. The Agent API refuses these names, so the request asks for what [Perplexity puts in their place](https://docs.perplexity.ai/docs/agent-api/migrate-from-sonar/how-to); `meta.model` keeps the name that you chose.
+
+| `model` | The request asks for |
+|---|---|
+| `perplexity/sonar` (the default), `sonar` | `model: perplexity/sonar`, with the `web_search` tool |
+| `sonar-pro` | `effort: fast` |
+| `sonar-reasoning-pro` | `effort: low` |
+| `sonar-deep-research` | `effort: high` |
+| any other, such as `openai/gpt-6-luna` | that model, with the `web_search` tool |
+
+An effort level brings a model, instructions and tools of Perplexity's choice. `high` searches from programs that the model writes, and such a reply may list no sources although it searched. An older version of the level lists them: `model: sonar-deep-research` with `params: {effort: high@2026-11-11.0}`.
+
+**`params`.** `max_tokens` is sent as `max_output_tokens`. `stop` is ignored, with a warning: the Agent API has no such setting. These settings of the Sonar API move to where the Agent API takes them:
+
+| `params` key | In the request |
+|---|---|
+| `search_domain_filter`, `search_recency_filter`, `search_after_date_filter`, `search_before_date_filter`, `last_updated_after_filter`, `last_updated_before_filter` | the same name under `filters` of the `web_search` tool |
+| `num_search_results` | `max_results` of the `web_search` tool |
+| `web_search_options.user_location` | `user_location` of the `web_search` tool |
+| `reasoning_effort` | `reasoning.effort` |
+
+Every other key goes into the request as written, `tools` too: a list of your own replaces the `web_search` tool, and nothing is moved into it. Under an effort level it adds to the level's own tools instead, so `sonar-pro`, `sonar-reasoning-pro` and `sonar-deep-research` search even with `tools: []`.
+
+**Settings that the Agent API doesn't have.** The Sonar API's other settings have no field of the same meaning, and the Agent API probably refuses a request that has one, with a 400. Take them out of your document, or use what [Perplexity's guide](https://docs.perplexity.ai/docs/agent-api/migrate-from-sonar/how-to#parameter-reference) suggests:
+
+| Sonar setting | Instead |
+|---|---|
+| `web_search_options.search_context_size` | `max_tokens` and `max_tokens_per_page` on a `web_search` tool of your own |
+| `disable_search` | `tools: []` with `sonar` or another model, `max_tool_calls: 0` with an effort level |
+| `search_mode` | domain filters and the prompt |
+| `return_images` | the `image_search` tool |
+| `return_related_questions` | ask for them in the prompt |
+| `search_language_filter`, `return_videos`, `stream_mode` | nothing |
+
+**`temperature`** may have no effect. An effort level brings OpenAI's reasoning models, and for such models the Agent API can ignore the setting without an error. So `deterministic: true`, which adds temperature 0, doesn't make the replies of `sonar-pro`, `sonar-reasoning-pro` or `sonar-deep-research` repeatable, and no warning says so.
+
+**The rest of the record.** `meta.finish_reason` is the reply's status, `completed`, or the reason why it is incomplete, such as `max_output_tokens`. `meta.cost_usd` is the cost that the reply reports, searches included. `meta.tokens_cached_in` and `meta.tokens_cache_write` are set too. A `system` turn, a `tool` turn and images go as in the OpenAI-compatible family.
+
+**The old address.** A `base_url` in your config is what `/v1/agent` is added to. One that leads to the Sonar API, or to a proxy that speaks OpenAI's form, doesn't work with this adapter any more. Use an adapter that speaks that form, under a name of your own:
+
+```json
+{"runtime": {"adapters": {
+  "sonar_api": {
+    "adapter": "openrouter",
+    "base_url": "https://api.perplexity.ai",
+    "api_key_env": "PERPLEXITY_API_KEY",
+    "default_model": "sonar"
+  }
+}}}
+```
+
+`provider: sonar_api` then sends the requests that `perplexity` used to send, to `<base_url>/chat/completions`, and records no sources. See [Adapter aliases](#adapter-aliases).
 
 #### Recording the prompt text (`runtime.state.prompt_sent`)
 

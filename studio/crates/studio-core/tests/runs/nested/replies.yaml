@@ -1,0 +1,8 @@
+prime.rounds.iter_0.chapters.iter_0.draft:
+  - {text: "The sea was calm that morning.", tokens_sent: 40, tokens_received: 7}
+prime.rounds.iter_0.chapters.iter_1.draft:
+  - {text: "Sand.", tokens_sent: 52, tokens_received: 2}
+prime.rounds.iter_1.chapters.iter_0.draft:
+  - {text: "The sea was calm.", tokens_sent: 40, tokens_received: 5}
+prime.rounds.iter_1.chapters.iter_1.draft:
+  - {text: "Sand, and wind over the dunes.", tokens_sent: 48, tokens_received: 8}

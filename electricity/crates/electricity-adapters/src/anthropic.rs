@@ -379,6 +379,7 @@ fn interpret_body(raw: Value) -> Result<GenerateResult, AdapterError> {
         finish_reason,
         warnings: Vec::new(),
         cost_usd: None,
+        citations: None,
     })
 }
 
@@ -834,6 +835,7 @@ pub fn interpret_streaming_outcome(
             vec![warning]
         },
         cost_usd: None,
+        citations: None,
     })
 }
 

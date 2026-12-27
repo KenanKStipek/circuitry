@@ -1,4 +1,13 @@
-#!/bin/sh
-# Starts the real sed: this directory is the first on PATH, so it is taken off.
-PATH="${PATH#*:}"
-exec sed "$@"
+#!/usr/bin/env python3
+"""Starts the real sed: this directory is the first on PATH, so it is taken off."""
+
+import os
+import shutil
+import subprocess
+import sys
+
+os.environ["PATH"] = os.environ["PATH"].partition(os.pathsep)[2]
+command = shutil.which("sed")
+if command is None:
+    sys.exit("sed is not installed")
+sys.exit(subprocess.run([command, *sys.argv[1:]], check=False).returncode)

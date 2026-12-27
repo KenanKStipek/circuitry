@@ -42,6 +42,7 @@ from circuitry.core.compiler import _compile_prompt
 from circuitry.core.complexity import (
     DEFAULT_KEYWORD_WEIGHTS,
     SIGNAL_NAMES,
+    _match_keywords,
     score,
 )
 from circuitry.core.prompt import _complexity_meta
@@ -447,6 +448,25 @@ def family_keywords() -> list[dict[str, Any]]:
     return cases
 
 
+def family_keyword_words(count: int) -> list[list[Any]]:
+    """``[text, phrases, those that are found]``: texts made of pieces that begin
+    and end words in awkward places, overlap, or are an ending by themselves."""
+    rng = random.Random(1077)
+    pieces = [*"aab_-+. \n7é分", "e", "es", "s", "ed", "ing", "ion", "ions", "a-a", "\u0301", "ẞ", "Σ", "٣", "²"]
+
+    def text(most: int) -> str:
+        return "".join(rng.choice(pieces) for _ in range(rng.randint(1, most)))
+
+    cases: list[list[Any]] = []
+    while len(cases) < count:
+        phrases = sorted({phrase for _ in range(6) if (phrase := text(3)).strip()})
+        # Half of the texts have one of the phrases in them, somewhere.
+        haystack = text(8) + (rng.choice(phrases) + text(4) if phrases and rng.random() < 0.5 else "")
+        found = [phrase for phrase, _ in _match_keywords(haystack, dict.fromkeys(phrases, 1.0))]
+        cases.append([haystack, phrases, found])
+    return cases
+
+
 def family_weights() -> list[dict[str, Any]]:
     cases = [run_case("weights none", rendered_prompt="x", weights=None)]
     cases.append(run_case("weights partial", rendered_prompt="x", weights={"prompt_size": 2.0}))
@@ -836,11 +856,13 @@ def build_cases() -> list[dict[str, Any]]:
 
 def main() -> int:
     cases = build_cases()
+    words = family_keyword_words(400)
     settings_cases = family_settings()
     router_cases = family_router()
     band_named_cases = family_band_named()
     corpus = {
         "score_cases": cases,
+        "keyword_words": words,
         "settings_cases": settings_cases,
         "router_cases": router_cases,
         "band_named_cases": band_named_cases,
@@ -854,7 +876,7 @@ def main() -> int:
             return 1
         return 0
     OUTPUT.write_bytes(data)
-    total = len(cases) + len(settings_cases) + len(router_cases) + len(band_named_cases)
+    total = len(cases) + len(words) + len(settings_cases) + len(router_cases) + len(band_named_cases)
     print(f"wrote {total} case(s) to {OUTPUT}")
     return 0
 

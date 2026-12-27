@@ -1,5 +1,7 @@
 //! A second Ctrl-C kills a `finally:` step's process and ends this one. The
 //! only test of its binary: what it calls leaves the registry locked for good.
+
+// Its step is a shell's `exec`; `windows.rs` of electricity-cli has the like.
 #![cfg(unix)]
 
 use electricity_tools::process::{RunOpts, kill_every_cleanup_process, run_tracked};

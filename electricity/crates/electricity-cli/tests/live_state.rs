@@ -15,6 +15,7 @@
 
 #![cfg(feature = "test-tools")]
 
+use electricity_platform::test_support::{end_group, only_home, own_group, signal_group};
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -107,33 +108,27 @@ impl TestChild {
     /// pid -- `process_group(0)` in [`spawn`] made it its own group
     /// leader, so this never reaches the test binary itself.
     fn send(&self, signum: i32) {
-        unsafe {
-            libc::kill(-(self.child.id() as i32), signum);
-        }
+        signal_group(self.child.id(), signum);
     }
 }
 
 impl Drop for TestChild {
     fn drop(&mut self) {
-        unsafe {
-            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
-        }
+        end_group(self.child.id());
         let _ = self.child.wait();
     }
 }
 
 fn spawn(home: &TempHome, config: &Path, doc: &Path, live: &Path, out: &Path) -> TestChild {
-    use std::os::unix::process::CommandExt as _;
     let mut cmd = Command::new(bin());
-    cmd.env_clear();
-    cmd.env("HOME", &home.path);
+    only_home(&mut cmd, &home.path);
     cmd.env("PATH", std::env::var("PATH").unwrap_or_default());
     cmd.args([config.to_str().unwrap(), doc.to_str().unwrap()]);
     cmd.args(["--live-state", live.to_str().unwrap()]);
     cmd.args(["--out", out.to_str().unwrap()]);
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
-    cmd.process_group(0);
+    own_group(&mut cmd);
     TestChild {
         child: cmd.spawn().expect("spawn electricity"),
     }

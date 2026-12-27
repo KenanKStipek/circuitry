@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, TypeGuard
 
+from .finding import in_field, mistake
 from .state_ns import validate_reference_path
 
 REFERENCE_KEY = "from"
@@ -55,24 +56,33 @@ def compile_timeout_ms(
     form = "an integer, or {from: <path>, default: <positive integer>}"
     keys = set(raw)
     if REFERENCE_KEY not in keys or not keys <= {REFERENCE_KEY, DEFAULT_KEY}:
-        raise ValueError(
+        raise mistake(
             f"{where}: 'timeout_ms' must be {form}; got keys "
-            f"{sorted(str(key) for key in keys)}."
+            f"{sorted(str(key) for key in keys)}.",
+            "invalid-value",
+            "timeout_ms",
         )
     path = raw[REFERENCE_KEY]
     if not isinstance(path, str):
-        raise ValueError(f"{where}: 'timeout_ms' 'from' must be a path string, got {path!r}.")
+        raise mistake(
+            f"{where}: 'timeout_ms' 'from' must be a path string, got {path!r}.",
+            "wrong-type",
+            "timeout_ms.from",
+        )
     path = path.strip()
-    validate_reference_path(
-        path,
-        label=f"{effect_type.capitalize()} effect '{name}' timeout_ms",
-        effect_path=effect_path,
-        loop_names=loop_names,
-    )
+    with in_field(f"timeout_ms.{REFERENCE_KEY}"):
+        validate_reference_path(
+            path,
+            label=f"{effect_type.capitalize()} effect '{name}' timeout_ms",
+            effect_path=effect_path,
+            loop_names=loop_names,
+        )
     default = raw.get(DEFAULT_KEY)
     if DEFAULT_KEY in raw and not _is_positive_integer(default):
-        raise ValueError(
-            f"{where}: 'timeout_ms' 'default' must be a positive integer, got {default!r}."
+        raise mistake(
+            f"{where}: 'timeout_ms' 'default' must be a positive integer, got {default!r}.",
+            "invalid-value",
+            "timeout_ms.default",
         )
     return TimeoutFrom(path=path, default=default)
 

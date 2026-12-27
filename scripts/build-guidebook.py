@@ -85,6 +85,9 @@ OPENINGS = {"The machine steering itself": "part-2.md"}
 APPENDICES = ["grammar.md", "options.md", "catalog.md", "glossary.md"]
 ROMAN = ("I", "II", "III", "IV")
 
+#: How many lines of code stay together on a page of the PDF, see `room_for_code`.
+WHOLE, BEGINNING = 18, 8
+
 HEADING = re.compile(r"^(#{1,5})\s")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 # A link's target, and what stands before it when it is a picture.
@@ -194,6 +197,35 @@ def front_matter() -> dict[str, str]:
 
 def _latex(raw: str) -> str:
     return "```{=latex}\n" + raw + "\n```\n\n"
+
+
+def room_for_code(md: str) -> str:
+    """*md* with the room that each code block needs asked for above it, for
+    the PDF: a block of up to `WHOLE` lines stays on one page, and a longer one
+    is not split in its first `BEGINNING` lines. Where a heading stands right
+    above the block it is asked for above that, or the heading would stay alone
+    at the end of the page."""
+    out: list[str] = []
+    fence, start, raw = "", 0, False
+    for line in md.splitlines(keepends=True):
+        marker = FENCE.match(line.rstrip("\r\n"))
+        if not fence and marker:
+            fence, start = marker.group(1), len(out)
+            raw = marker.group(2).strip().startswith("{=")
+        elif (
+            marker and marker.group(1).startswith(fence) and not marker.group(2).strip()
+        ):
+            fence, inside = "", len(out) - start - 1
+            room = (inside if inside <= WHOLE else BEGINNING) + 1
+            above = start
+            while above and not out[above - 1].strip():
+                above -= 1
+            if above and HEADING.match(out[above - 1]):
+                start, room = above - 1, room + 4
+            if not raw:
+                out.insert(start, "\n" + _latex(f"\\roomfor{{{room}}}"))
+        out.append(line)
+    return "".join(out)
 
 
 def _unnumbered(md: str) -> str:
@@ -321,7 +353,11 @@ LATEX_HEADER = r"""
 % Room for the numbers of chapters and sections from 10 on in the contents.
 \makeatletter
 \patchcmd{\l@chapter}{1.5em}{2em}{}{}
-\renewcommand*\l@section{\@dottedtocline{1}{2em}{3em}}
+\renewcommand*\l@section{\@dottedtocline{1}{2em}{3.6em}}
+% A new page, unless that many lines of code still fit on this one.
+\newcommand{\roomfor}[1]{\par\penalty-100\begingroup
+  \dimen@=#1\baselineskip \dimen@ii=\pagegoal \advance\dimen@ii-\pagetotal
+  \ifdim\dimen@>\dimen@ii \ifdim\dimen@ii>\z@ \vfil\fi \break\fi\endgroup}
 \makeatother
 % The serif and the oblique mono lack a few symbols the guidebook leans on;
 % borrow them from DejaVu Sans, which has the full Dingbats/Misc Symbols blocks.
@@ -523,7 +559,8 @@ def build(out_dir: Path, *, pdf: bool, epub: bool) -> None:
         if pdf:
             if shutil.which("xelatex") is None:
                 sys.exit("xelatex is required for the PDF (TeX Live with fontspec)")
-            book.write_text(assemble(figure_png), encoding="utf-8")
+            text = room_for_code(assemble(figure_png))
+            book.write_text(text, encoding="utf-8")
             front = work / "front.tex"
             front.write_text(_latex_front(), encoding="utf-8")
             header = work / "header.tex"

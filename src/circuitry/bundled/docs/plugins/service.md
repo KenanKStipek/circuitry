@@ -217,7 +217,12 @@ it rather than replacing it. Without a pin, `service` runs any command,
 as before — a host that wants to rely on the shell pin alone still needs
 to leave `service` out of the `enabled_tools` allowlist.
 
-POSIX only (macOS, Linux). The leader's start time comes from
+With `cof`, POSIX only (macOS, Linux). electricity has `service` on Windows
+too, where a service ends with the run that started it, `shell: true` means
+`cmd.exe /d /s /c`, and `stop` ends it at once (see
+[On Windows](https://github.com/KenanKStipek/circuitry/blob/main/electricity/README.md#on-windows)).
+
+The leader's start time comes from
 `/proc/<pid>/stat` on Linux and `ps -o lstart=` elsewhere; the boot time
 from `/proc/stat` or `sysctl -n kern.boottime`. `lsof` is optional.
 

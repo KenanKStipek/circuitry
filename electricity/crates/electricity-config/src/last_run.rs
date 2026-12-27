@@ -10,10 +10,10 @@
 //! engine wrote replays on the other, and in the TUI's own Runs view.
 
 use crate::config::global_config_path;
+use electricity_platform::private_files;
 use electricity_redaction::redact_env_pairs;
 use electricity_value::{Dict, Value};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 /// `cli/last_run.py::LAST_RUN_PATH`: `<home>/.config/circuitry/last-run.json`,
@@ -368,14 +368,14 @@ pub fn write_last_run(path: &Path, args: Dict) {
 }
 
 fn create_0700(dir: &Path) -> io::Result<()> {
-    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+    match private_files::create_dir(dir) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             if let Some(grandparent) = dir.parent() {
                 std::fs::create_dir_all(grandparent)?;
             }
-            match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+            match private_files::create_dir(dir) {
                 Ok(()) => Ok(()),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
                 Err(e) => Err(e),
@@ -394,14 +394,13 @@ fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
     // its own looser mode, and never a symlink planted at this name.
     let _ = std::fs::remove_file(&tmp_path);
     let result = (|| -> io::Result<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp_path)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut file = private_files::private(&mut options).open(&tmp_path)?;
         file.write_all(content.as_bytes())?;
         file.sync_all()?;
-        std::fs::rename(&tmp_path, path)
+        drop(file);
+        private_files::replace(&tmp_path, path)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp_path);

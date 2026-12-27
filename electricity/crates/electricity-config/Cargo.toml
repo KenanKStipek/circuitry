@@ -19,6 +19,7 @@ electricity-redaction = { path = "../electricity-redaction" }
 # free home for the `{secret: ...}` shape predicates both this crate
 # and `electricity-compiler` need.
 electricity-bytecode = { path = "../electricity-bytecode" }
+electricity-platform = { path = "../electricity-platform" }
 indexmap = { version = "2", features = ["serde"] }
 regex = "1"
 # `logger.warning` parity for `CircuitryConfig.from_dict`'s own "Unknown
@@ -28,10 +29,6 @@ log = "0.4"
 # `config_trust`'s own digest -- the same crate/version the workspace
 # already depends on for `hash`'s `sha256` provider (electricity-tools).
 sha2 = "0.10"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-# `located`: where the system says that a file is.
-libc = "0.2"
 
 [dev-dependencies]
 # `Value::Date`/`Value::DateTime` test fixtures only -- the CompareError

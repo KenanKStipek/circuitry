@@ -28,17 +28,17 @@
 //!   OS-specific suffix is compared by location only (DESIGN.md §1,
 //!   §12).
 
+use crate::finding::Code;
 use crate::{CompileError, DocumentOrigin};
 use electricity_bytecode::DispatchFile;
-use electricity_config::strerror;
+use electricity_platform::paths::{follow, is_elsewhere, is_whole};
 use electricity_value::Value;
 use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
-use std::ffi::OsString;
-use std::fmt;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+pub use electricity_platform::paths::{NotFollowed, path_is_inside};
 
 /// A prompt file larger than this is rejected at compile time —
 /// `core/prompt_files.py::MAX_PROMPT_FILE_BYTES`.
@@ -55,7 +55,9 @@ pub(crate) fn compile_declared_prompts(
         Some(value) => value,
     };
     let Value::Dict(raw_dict) = raw else {
-        return Err(CompileError(
+        return Err(CompileError::new(
+            Code::WrongType,
+            "prompts",
             "'prompts' must be a mapping of name to template.".to_string(),
         ));
     };
@@ -65,10 +67,15 @@ pub(crate) fn compile_declared_prompts(
         let name = match key {
             Value::Str(s) if is_declared_prompt_name_shape(s) => s.clone(),
             _ => {
-                return Err(CompileError(format!(
+                let message = format!(
                     "'prompts' key {} must be a valid name ([A-Za-z_][A-Za-z0-9_]*, no '.').",
                     key.py_repr()
-                )));
+                );
+                let mistake = CompileError::new(Code::InvalidName, "prompts", message);
+                return Err(match key {
+                    Value::Str(key) => mistake.with_key(key),
+                    _ => mistake,
+                });
             }
         };
         let field = format!("prompts.{name}");
@@ -120,11 +127,14 @@ pub(crate) fn resolve_text_or_file(
         return Ok(s.clone());
     }
     if is_dispatch_file(value) {
-        return Err(CompileError(format!(
-            "{field}: 'file: {{from: <state path>}}' reads a file when the effect \
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file: {{from: <state path>}}' reads a file when the effect \
              dispatches, and is only for a prompt effect's 'template' and \
              messages[].content."
-        )));
+            ),
+        ));
     }
     if let Some(file_value) = file_shaped(value) {
         if matches!(origin, DocumentOrigin::Text) {
@@ -135,21 +145,30 @@ pub(crate) fn resolve_text_or_file(
         };
         return resolve_prompt_file(file_value, field, document_dir, confinement_root);
     }
-    Err(CompileError(format!(
-        "{field} must be a string or {{file: <path>}}."
-    )))
+    Err(unusable(
+        field,
+        format!("{field} must be a string or {{file: <path>}}."),
+    ))
 }
 
 /// What stands for a prompt file's text in a document whose files aren't
 /// read ([`DocumentOrigin::Text`]).
 const NOT_READ: &str = "(the text of a file)";
 
+/// The error for a prompt file named at *field*.
+fn unusable(field: &str, message: String) -> CompileError {
+    CompileError::new(Code::PromptFile, "", message).in_step(field)
+}
+
 fn no_file_of_its_own(field: &str) -> CompileError {
-    CompileError(format!(
-        "{field}: 'file:' cannot be used here — this document has no \
+    unusable(
+        field,
+        format!(
+            "{field}: 'file:' cannot be used here — this document has no \
          file of its own (it was generated at run time, or has no \
          path: stdin, an SDK string, a 'use: inline' child)."
-    ))
+        ),
+    )
 }
 
 /// The path a `{file: <path_str>}` names, once it is a literal relative one.
@@ -157,24 +176,31 @@ fn literal_path(file_value: &Value, field: &str) -> Result<String, CompileError>
     let path_str = match file_value {
         Value::Str(s) if !electricity_value::pycompat::py_strip(s).is_empty() => s.clone(),
         _ => {
-            return Err(CompileError(format!(
-                "{field}: 'file' must be a non-empty string path."
-            )));
+            return Err(unusable(
+                field,
+                format!("{field}: 'file' must be a non-empty string path."),
+            ));
         }
     };
     if path_str.contains("{{") || path_str.contains("}}") {
-        return Err(CompileError(format!(
-            "{field}: 'file' must be a literal path — it cannot contain a \
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file' must be a literal path — it cannot contain a \
              template tag: {}.",
-            repr_str(&path_str)
-        )));
+                repr_str(&path_str)
+            ),
+        ));
     }
     let raw = Path::new(&path_str);
-    if raw.is_absolute() {
-        return Err(CompileError(format!(
-            "{field}: 'file' must be a relative path, got absolute path {}.",
-            repr_str(&path_str)
-        )));
+    if is_whole(raw) {
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file' must be a relative path, got absolute path {}.",
+                repr_str(&path_str)
+            ),
+        ));
     }
     Ok(path_str)
 }
@@ -193,21 +219,27 @@ pub(crate) fn resolve_prompt_file_path(
     let path_str = literal_path(file_value, field)?;
     let candidate = document_dir.join(&path_str);
     let unresolved = |err: NotFollowed| {
-        CompileError(format!(
-            "{field}: could not resolve 'file' {}: {err}",
-            repr_str(&path_str)
-        ))
+        unusable(
+            field,
+            format!(
+                "{field}: could not resolve 'file' {}: {err}",
+                repr_str(&path_str)
+            ),
+        )
     };
     let root = confinement_root.map(real_path).transpose();
     let root = root.map_err(unresolved)?;
     let resolved = followed_in(root.as_deref(), &candidate).map_err(unresolved)?;
     if let Some(root) = root.filter(|root| !path_is_inside(&resolved, root)) {
-        return Err(CompileError(format!(
-            "{field}: 'file' {} resolves outside the project ({}) — 'file:' \
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file' {} resolves outside the project ({}) — 'file:' \
              paths must stay inside it.",
-            repr_str(&path_str),
-            root.display()
-        )));
+                repr_str(&path_str),
+                root.display()
+            ),
+        ));
     }
     Ok((path_str, resolved))
 }
@@ -224,41 +256,53 @@ fn resolve_prompt_file(
         resolve_prompt_file_path(file_value, field, document_dir, Some(confinement_root))?;
 
     if !resolved.exists() {
-        return Err(CompileError(format!(
-            "{field}: 'file' {} does not exist.",
-            repr_str(&path_str)
-        )));
+        return Err(unusable(
+            field,
+            format!("{field}: 'file' {} does not exist.", repr_str(&path_str)),
+        ));
     }
     if !resolved.is_file() {
-        return Err(CompileError(format!(
-            "{field}: 'file' {} is not a regular file.",
-            repr_str(&path_str)
-        )));
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file' {} is not a regular file.",
+                repr_str(&path_str)
+            ),
+        ));
     }
 
     let metadata = std::fs::metadata(&resolved).map_err(|err| {
-        CompileError(format!(
-            "{field}: 'file' {} could not be read: {err}",
-            repr_str(&path_str)
-        ))
+        unusable(
+            field,
+            format!(
+                "{field}: 'file' {} could not be read: {err}",
+                repr_str(&path_str)
+            ),
+        )
     })?;
     let size = metadata.len();
     if size > MAX_PROMPT_FILE_BYTES {
-        return Err(CompileError(format!(
-            "{field}: 'file' {} is {size} bytes, over the {MAX_PROMPT_FILE_BYTES}-byte \
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file' {} is {size} bytes, over the {MAX_PROMPT_FILE_BYTES}-byte \
              limit for a prompt file.",
-            repr_str(&path_str)
-        )));
+                repr_str(&path_str)
+            ),
+        ));
     }
 
     // Shared with the consent/resume digest (#405): this is the only
     // on-disk read this file gets in the whole load/consent/compile cycle
     // it belongs to -- `crate::file_cache::read_cached`'s own doc comment.
     let bytes = crate::file_cache::read_cached(&resolved).map_err(|err| {
-        CompileError(format!(
-            "{field}: 'file' {} could not be read: {err}",
-            repr_str(&path_str)
-        ))
+        unusable(
+            field,
+            format!(
+                "{field}: 'file' {} could not be read: {err}",
+                repr_str(&path_str)
+            ),
+        )
     })?;
 
     // The bytes actually used, not just the metadata check above: a cache
@@ -267,21 +311,27 @@ fn resolve_prompt_file(
     // resolve_prompt_file`'s own second check.
     let len = bytes.len() as u64;
     if len > MAX_PROMPT_FILE_BYTES {
-        return Err(CompileError(format!(
-            "{field}: 'file' {} is {len} bytes, over the {MAX_PROMPT_FILE_BYTES}-byte \
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file' {} is {len} bytes, over the {MAX_PROMPT_FILE_BYTES}-byte \
              limit for a prompt file.",
-            repr_str(&path_str)
-        )));
+                repr_str(&path_str)
+            ),
+        ));
     }
 
     let text = match std::str::from_utf8(&bytes) {
         Ok(text) => text.to_string(),
         Err(_) => {
-            return Err(CompileError(format!(
-                "{field}: 'file' {} is not valid UTF-8: {}",
-                repr_str(&path_str),
-                describe_utf8_error(&bytes)
-            )));
+            return Err(unusable(
+                field,
+                format!(
+                    "{field}: 'file' {} is not valid UTF-8: {}",
+                    repr_str(&path_str),
+                    describe_utf8_error(&bytes)
+                ),
+            ));
         }
     };
     Ok(universal_newlines(&text))
@@ -327,10 +377,13 @@ pub(crate) fn compile_dispatch_file(
     }
     let key = |name: &str| Value::Str(name.to_string());
     let Some(within_raw) = dict.get(&key("within")) else {
-        return Err(CompileError(format!(
-            "{field}: 'within' is required with 'file: {{from: <path>}}' — the \
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'within' is required with 'file: {{from: <path>}}' — the \
              directory the file must stay inside."
-        )));
+            ),
+        ));
     };
     let mut extra: Vec<String> = dict
         .keys()
@@ -340,10 +393,13 @@ pub(crate) fn compile_dispatch_file(
     if !extra.is_empty() {
         extra.sort();
         let listed: Vec<String> = extra.iter().map(|k| repr_str(k)).collect();
-        return Err(CompileError(format!(
-            "{field}: 'file: {{from: <path>}}' takes only 'file' and 'within'; got [{}].",
-            listed.join(", ")
-        )));
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file: {{from: <path>}}' takes only 'file' and 'within'; got [{}].",
+                listed.join(", ")
+            ),
+        ));
     }
 
     let Some(Value::Dict(file_ref)) = dict.get(&key("file")) else {
@@ -357,10 +413,13 @@ pub(crate) fn compile_dispatch_file(
             electricity_value::pycompat::py_strip(from).to_string()
         }
         _ => {
-            return Err(CompileError(format!(
-                "{field}: 'file' must be a path, or {{from: <state path>}}; got {}.",
-                Value::Dict(file_ref.clone()).py_repr()
-            )));
+            return Err(unusable(
+                field,
+                format!(
+                    "{field}: 'file' must be a path, or {{from: <state path>}}; got {}.",
+                    Value::Dict(file_ref.clone()).py_repr()
+                ),
+            ));
         }
     };
     crate::state_ns::validate_reference_path(
@@ -368,27 +427,34 @@ pub(crate) fn compile_dispatch_file(
         &format!("Prompt {field} file"),
         effect_path,
         loop_names,
-    )?;
+    )
+    .map_err(|err| err.in_field("file.from").in_step(field))?;
 
     let mut within: Option<String> = None;
     let mut within_from: Option<String> = None;
     match within_raw {
         Value::Str(text) => {
             if text.contains("{{") || text.contains("}}") {
-                return Err(CompileError(format!(
-                    "{field}: 'within' must be a literal path — it cannot contain a \
+                return Err(unusable(
+                    field,
+                    format!(
+                        "{field}: 'within' must be a literal path — it cannot contain a \
                      template tag: {}.",
-                    repr_str(text)
-                )));
+                        repr_str(text)
+                    ),
+                ));
             }
             if electricity_value::pycompat::py_strip(text).is_empty()
                 || !Path::new(text).is_absolute()
             {
-                return Err(CompileError(format!(
-                    "{field}: 'within' must be an absolute path, or {{from: input.<name>}}; \
+                return Err(unusable(
+                    field,
+                    format!(
+                        "{field}: 'within' must be an absolute path, or {{from: input.<name>}}; \
                      got {}.",
-                    repr_str(text)
-                )));
+                        repr_str(text)
+                    ),
+                ));
             }
             within = Some(text.clone());
         }
@@ -404,11 +470,14 @@ pub(crate) fn compile_dispatch_file(
             }
         }
         other => {
-            return Err(CompileError(format!(
-                "{field}: 'within' must be an absolute path, or {{from: input.<name>}} — \
+            return Err(unusable(
+                field,
+                format!(
+                    "{field}: 'within' must be an absolute path, or {{from: input.<name>}} — \
                  never an effect's output; got {}.",
-                other.py_repr()
-            )));
+                    other.py_repr()
+                ),
+            ));
         }
     }
 
@@ -420,21 +489,27 @@ pub(crate) fn compile_dispatch_file(
     };
     if let (Some(within), Some(root)) = (&within, &confine_to) {
         let unresolved = |err: NotFollowed| {
-            CompileError(format!(
-                "{field}: could not resolve 'within' {}: {err}",
-                repr_str(within)
-            ))
+            unusable(
+                field,
+                format!(
+                    "{field}: could not resolve 'within' {}: {err}",
+                    repr_str(within)
+                ),
+            )
         };
         let resolved_root = real_path(Path::new(root)).map_err(unresolved)?;
         let resolved_within =
             followed_in(Some(&resolved_root), Path::new(within)).map_err(unresolved)?;
         if !path_is_inside(&resolved_within, &resolved_root) {
-            return Err(CompileError(format!(
-                "{field}: 'within' {} resolves outside the project ({}) — a limited \
+            return Err(unusable(
+                field,
+                format!(
+                    "{field}: 'within' {} resolves outside the project ({}) — a limited \
                  document's 'within' must stay inside it.",
-                repr_str(within),
-                resolved_root.display()
-            )));
+                    repr_str(within),
+                    resolved_root.display()
+                ),
+            ));
         }
     }
     Ok(DispatchFile {
@@ -544,7 +619,7 @@ pub fn read_dispatch_file(
         )));
     }
     let candidate = Path::new(raw_path_str);
-    let joined = if candidate.is_absolute() {
+    let joined = if is_whole(candidate) {
         candidate.to_path_buf()
     } else {
         within_dir.join(candidate)
@@ -638,12 +713,6 @@ pub(crate) fn file_shaped(value: &Value) -> Option<&Value> {
     }
 }
 
-/// `core/prompt_files.py::path_is_inside`: *path* is *root* itself or lies
-/// under it; both already resolved.
-pub(crate) fn path_is_inside(path: &Path, root: &Path) -> bool {
-    path == root || path.starts_with(root)
-}
-
 /// `\r\n` and a lone `\r` both become `\n` -- Python's universal-newline
 /// text-mode translation (`Path.read_text`'s default), applied in two
 /// passes so a run like `\r\r\n` (a lone-CR line ending immediately
@@ -651,23 +720,6 @@ pub(crate) fn path_is_inside(path: &Path, root: &Path) -> bool {
 fn universal_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
-
-/// [`real_path`] didn't get to the end. What `so_far` leads to isn't known, so
-/// nothing is opened because of where that is.
-#[derive(Debug)]
-pub struct NotFollowed {
-    pub so_far: PathBuf,
-    pub why: io::Error,
-}
-
-impl fmt::Display for NotFollowed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&strerror(&self.why))
-    }
-}
-
-/// As many links as one path may lead through. (Linux follows as many, macOS 32.)
-const MAX_LINKS: usize = 40;
 
 /// `core/prompt_files.py::real_path`: where *path* leads, with every link in it
 /// followed, whether there is anything or not -- `fs::canonicalize` needs all of
@@ -683,75 +735,6 @@ pub fn leads_into(path: &Path, root: &Path) -> bool {
     follow(path, Some(root)).is_ok_and(|real| path_is_inside(&real, root))
 }
 
-/// [`real_path`]. *only_in*: the folder that a path somebody else wrote may
-/// lead into. It stops at a `..` out of any other, unless that is above it:
-/// `../there/../lib/x.yml` is a file only where `there` is a folder, so what is
-/// found by it would tell.
-fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowed> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        let here = std::env::current_dir().map_err(|why| NotFollowed {
-            so_far: path.to_path_buf(),
-            why,
-        })?;
-        here.join(path)
-    };
-
-    let mut queue: VecDeque<OsString> = VecDeque::new();
-    push_components(&absolute, &mut queue);
-
-    let mut resolved = PathBuf::from("/");
-    let mut links = 0;
-
-    let is_around =
-        |folder: &Path, root: &Path| path_is_inside(folder, root) || path_is_inside(root, folder);
-
-    while let Some(part) = queue.pop_front() {
-        if part == ".." {
-            if only_in.is_some_and(|root| !is_around(&resolved, root)) {
-                resolved.push(part);
-                resolved.extend(queue);
-                return Err(NotFollowed {
-                    so_far: resolved,
-                    why: io::Error::other("it leads through another folder"),
-                });
-            }
-            resolved.pop();
-            continue;
-        }
-        let here = resolved.join(&part);
-        let found = std::fs::symlink_metadata(&here);
-        if !found.is_ok_and(|meta| meta.file_type().is_symlink()) {
-            resolved = here; // It is no link, or isn't there.
-            continue;
-        }
-        links += 1;
-        let target = if links > MAX_LINKS {
-            Err(io::Error::other("Too many levels of symbolic links"))
-        } else {
-            std::fs::read_link(&here)
-        };
-        let target = match target {
-            Ok(target) => target,
-            Err(why) => {
-                // (`join` of nothing would leave a `/` at the end.)
-                let mut so_far = here;
-                so_far.extend(queue);
-                return Err(NotFollowed { so_far, why });
-            }
-        };
-        if target.is_absolute() {
-            resolved = PathBuf::from("/");
-        }
-        let mut target_queue: VecDeque<OsString> = VecDeque::new();
-        push_components(&target, &mut target_queue);
-        target_queue.append(&mut queue);
-        queue = target_queue;
-    }
-    Ok(resolved)
-}
-
 /// [`real_path`], or as far as that got: to compare, not to open.
 pub fn followed(path: &Path) -> PathBuf {
     real_path(path).unwrap_or_else(|stopped| stopped.so_far)
@@ -765,22 +748,16 @@ pub fn document_path(path: &Path) -> PathBuf {
 
 /// [`real_path`] of *path*, which has to be inside *root*. One that has left it
 /// when a link can't be followed comes back as it is then, so that a path to a
-/// file of the user's gets the same answer whether that is a link or not.
+/// file of the user's gets the same answer whether that is a link or not. So
+/// does one to another computer, which isn't even asked.
 fn followed_in(root: Option<&Path>, path: &Path) -> Result<PathBuf, NotFollowed> {
+    if root.is_some_and(|root| is_elsewhere(path, root)) {
+        return Ok(path.to_path_buf());
+    }
     real_path(path).or_else(|stopped| match root {
         Some(root) if !path_is_inside(&stopped.so_far, root) => Ok(stopped.so_far),
         _ => Err(stopped),
     })
-}
-
-fn push_components(path: &Path, queue: &mut VecDeque<OsString>) {
-    for component in path.components() {
-        match component {
-            Component::Normal(part) => queue.push_back(part.to_os_string()),
-            Component::ParentDir => queue.push_back(OsString::from("..")),
-            Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
-        }
-    }
 }
 
 /// Why *bytes* is not valid UTF-8, formatted exactly like CPython's
@@ -869,10 +846,10 @@ fn utf8_lead_shape(lead: u8) -> Option<(usize, u8, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_platform::test_support::symlink;
     use electricity_value::Dict;
     use std::fs;
     use std::ops::Deref;
-    use std::os::unix::fs::symlink;
 
     fn origin_at(dir: &Path) -> DocumentOrigin {
         DocumentOrigin::File {
@@ -902,10 +879,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "electricity-prompt-files-test-{tag}-{}-{:?}",
             std::process::id(),
-            std::time::SystemTime::now()
+            std::time::UNIX_EPOCH.elapsed().unwrap()
         ));
         fs::create_dir_all(&root).unwrap();
-        TempDir(fs::canonicalize(&root).unwrap())
+        TempDir(electricity_platform::paths::canonical(&root).unwrap())
     }
 
     fn prompts_document(entries: Vec<(&str, Value)>) -> Value {
@@ -1098,7 +1075,7 @@ mod tests {
         let project = temp_dir("symlink-project");
         let outside = temp_dir("symlink-outside");
         fs::write(outside.join("secret.md"), "shh").unwrap();
-        symlink(outside.join("secret.md"), project.join("link.md")).unwrap();
+        symlink(&outside.join("secret.md"), &project.join("link.md"));
         let document = prompts_document(vec![("voice", file_value("link.md"))]);
         let err = compile_declared_prompts(&document, &origin_at(&project)).unwrap_err();
         assert!(
@@ -1113,7 +1090,7 @@ mod tests {
         let project = temp_dir("symlink-inside");
         fs::create_dir(project.join("sub")).unwrap();
         fs::write(project.join("sub/real.md"), "hi").unwrap();
-        symlink(project.join("sub/real.md"), project.join("link.md")).unwrap();
+        symlink(&project.join("sub/real.md"), &project.join("link.md"));
         let document = prompts_document(vec![("voice", file_value("link.md"))]);
         let result = compile_declared_prompts(&document, &origin_at(&project)).unwrap();
         assert_eq!(result.get("voice").unwrap(), "hi");
@@ -1166,7 +1143,7 @@ mod tests {
         assert_eq!(resolved, dir.join("sub/x.md"));
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows takes `circle/..` off unseen; `paths/windows.rs` has a circle of its own.
     #[test]
     fn real_path_stops_where_links_go_in_a_circle() {
         let dir = temp_dir("real-path-circle");
@@ -1182,20 +1159,20 @@ mod tests {
 
     /// `core/prompt_files.py::_followed_in`: a path that has left the folder
     /// gets one answer, whether what is there is a link or not.
-    #[cfg(unix)]
     #[test]
     fn followed_in_does_not_tell_what_is_outside() {
         let dir = temp_dir("followed-in");
         let (inside, outside) = (dir.join("inside"), dir.join("outside"));
         fs::create_dir(&inside).unwrap();
+        const MAX_LINKS: usize = electricity_platform::paths::MAX_LINKS;
         for link in 1..MAX_LINKS {
             let next = format!("l{}", link + 1);
-            std::os::unix::fs::symlink(next, inside.join(format!("l{link}"))).unwrap();
+            symlink(Path::new(&next), &inside.join(format!("l{link}")));
         }
-        std::os::unix::fs::symlink(&outside, inside.join(format!("l{MAX_LINKS}"))).unwrap();
+        symlink(&outside, &inside.join(format!("l{MAX_LINKS}")));
         let first = inside.join("l1");
         assert_eq!(followed_in(Some(&inside), &first).unwrap(), outside);
-        std::os::unix::fs::symlink("elsewhere", &outside).unwrap();
+        symlink(Path::new("elsewhere"), &outside);
         assert_eq!(followed_in(Some(&inside), &first).unwrap(), outside);
         assert!(followed_in(None, &first).is_err());
         assert!(followed_in(Some(&dir), &first).is_err());
@@ -1203,7 +1180,7 @@ mod tests {
 
     /// Through another folder, the system follows a path only where that one
     /// is there: such a path doesn't lead into its own.
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows takes the `..` in a link off unseen; `paths/windows.rs` has these paths.
     #[test]
     fn leads_into_goes_through_no_other_folder() {
         let dir = temp_dir("leads-into");

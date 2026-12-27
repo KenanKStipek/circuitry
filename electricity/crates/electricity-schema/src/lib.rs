@@ -298,6 +298,60 @@ fn type_keyword_factory<'a>(
 pub struct SchemaError {
     pub location: String,
     pub message: String,
+    pub rule: SchemaRule,
+}
+
+/// The kind of keyword a document broke.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchemaRule {
+    /// `additionalProperties`, with the first key there is no place for if it
+    /// is a string.
+    AdditionalProperties(Option<String>),
+    Required,
+    Type,
+    Enum,
+    /// `oneOf`, where each alternative is a key that has to be there.
+    ExclusiveKeys,
+    Other,
+}
+
+impl SchemaRule {
+    fn of_crate(kind: &jsonschema::error::ValidationErrorKind) -> Self {
+        use jsonschema::error::ValidationErrorKind as Kind;
+        match kind {
+            Kind::AdditionalProperties { unexpected } => {
+                Self::AdditionalProperties(unexpected.first().cloned())
+            }
+            Kind::Required { .. } => Self::Required,
+            Kind::Type { .. } => Self::Type,
+            Kind::Enum { .. } => Self::Enum,
+            _ => Self::Other,
+        }
+    }
+
+    fn of_engine(violation: &engine::Violation<'_>) -> Self {
+        match &violation.kind {
+            // `unexpected` is sorted for the message, not as it is written.
+            engine::Kind::AdditionalPropertiesPlain { unexpected }
+            | engine::Kind::AdditionalPropertiesPatterned { unexpected } => {
+                let keys = violation.local_instance.as_dict().map(|dict| dict.keys());
+                let first = keys
+                    .into_iter()
+                    .flatten()
+                    .find(|key| unexpected.contains(key));
+                Self::AdditionalProperties(first.and_then(|key| key.as_str()).map(str::to_string))
+            }
+            engine::Kind::Required { .. } => Self::Required,
+            engine::Kind::Type => Self::Type,
+            engine::Kind::Enum => Self::Enum,
+            engine::Kind::OneOfNotValid { .. } | engine::Kind::OneOfMultipleValid { .. }
+                if violation.chooses_between_keys() =>
+            {
+                Self::ExclusiveKeys
+            }
+            _ => Self::Other,
+        }
+    }
 }
 
 impl SchemaError {
@@ -575,6 +629,7 @@ fn orchestration_errors_crate(schema_instance: &Value) -> Vec<SchemaError> {
             let schema_error = SchemaError {
                 location: orchestration_location(schema_instance, err.instance_path.as_str()),
                 message: substitute_value_prefix(&err.instance, err.to_string()),
+                rule: SchemaRule::of_crate(&err.kind),
             };
             (path, schema_error)
         })
@@ -705,7 +760,11 @@ fn describe_schema_error_engine<'a>(
         }
     }
     let location = location_from_path(&violation.path);
-    SchemaError { location, message }
+    SchemaError {
+        location,
+        message,
+        rule: SchemaRule::of_engine(violation),
+    }
 }
 
 fn violation_context<'a, 'b>(
@@ -815,6 +874,7 @@ pub fn profile_errors(document: &Value) -> Vec<SchemaError> {
         .map(|err| SchemaError {
             location: profile_location(err.instance_path.as_str()),
             message: substitute_value_prefix(&err.instance, err.to_string()),
+            rule: SchemaRule::of_crate(&err.kind),
         })
         .collect()
 }
@@ -2513,6 +2573,7 @@ mod tests {
         let error = SchemaError {
             location: "effects[0].name".to_string(),
             message: "boom".to_string(),
+            rule: super::SchemaRule::Other,
         };
         assert_eq!(error.describe(), "effects[0].name: boom");
         assert_eq!(error.to_string(), error.describe());

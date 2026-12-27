@@ -132,6 +132,12 @@ fn compile_corpus_matches_circuitry() {
         let temp = support::corpus::materialize(&case.name, &case.files);
         let entry = temp.entry_path(&case.entry);
         let document = parse_document(&entry);
+        if cfg!(windows)
+            && case.definition.is_some()
+            && support::corpus::has_a_unix_path(&case.files)
+        {
+            continue; // It is no whole path there, so the document is refused.
+        }
         let root = temp.root.clone();
         let origin = DocumentOrigin::File {
             document_dir: root.clone(),
