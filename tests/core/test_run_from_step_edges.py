@@ -13,6 +13,7 @@ from run_from_cases import STOPS
 
 from circuitry.adapters.base import GenerateResult
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run
+from circuitry.core.rewind import still_runs
 from circuitry.core.saved_state import dumps_saved_state
 
 
@@ -484,3 +485,15 @@ effects:
     assert (spent["tokens_sent"], spent["effects_run"]) == (10 * len(asked), len(asked) - 1)
     ends = [json.loads(line) for line in events.read_text(encoding="utf-8").splitlines()]
     assert sum(line.get("tokens_sent", 0) for line in ends if line["ev"] == "end") == 10 * len(asked)
+
+
+def test_the_document_without_the_steps_and_the_questions_that_are_reused() -> None:
+    gate = {"type": "if", "if": {"mode": "decision"}, "then": ["a", "b"], "else": ["c"]}
+    group = {"type": "dynamic", "effects": ["x", gate, "y"], "finally": ["clean"]}
+    document = {"effects": ["before", group, "after"], "finally": ["last"]}
+    into_the_gate = [{"at": 1}, {"at": 1}, {"branch": "then"}, {"at": 0, "done": True}]
+    left_of_the_gate = {"type": "if", "then": ["b"]}
+    left = {"type": "dynamic", "effects": [left_of_the_gate, "y"], "finally": ["clean"]}
+    assert still_runs(document, into_the_gate) == {"effects": [left, "after"], "finally": ["last"]}
+    in_a_tree = still_runs(document, [{"at": 1, "keep": [2]}])
+    assert in_a_tree == {"effects": ["before", group], "finally": ["last"]}

@@ -1257,6 +1257,57 @@ fn what_is_reused(root_name: &str, prime: &Dict, decisions: &[Dict]) -> (Value, 
     (Value::Dict(totals), reused.steps)
 }
 
+/// `core/rewind.py::still_runs`: *document* without the steps, and the
+/// questions, that a run from *cursor* reuses. A loop, a `use` and a reflector
+/// on the way are left whole.
+pub fn still_runs(document: &Value, cursor: &[Level]) -> Value {
+    let Some(mut group) = document.as_dict().cloned() else {
+        return document.clone();
+    };
+    let name = match is_truthy(get(&group, "effects")) {
+        true => "effects",
+        false => "steps",
+    };
+    let left = effects_still_run(get(&group, name), cursor);
+    group.insert(key(name), left);
+    Value::Dict(group)
+}
+
+fn effects_still_run(effects: Option<&Value>, cursor: &[Level]) -> Value {
+    let (Some(Value::List(effects)), [Level::Effect { at, done, keep }, rest @ ..]) =
+        (effects, cursor)
+    else {
+        return Value::List(Vec::new());
+    };
+    let left = effects.iter().enumerate().filter_map(|(i, effect)| {
+        if i == *at {
+            return (!done).then(|| effect_still_runs(effect, rest));
+        }
+        let runs = match keep {
+            Some(keep) => !keep.contains(&i),
+            None => i > *at,
+        };
+        runs.then(|| effect.clone())
+    });
+    Value::List(left.collect())
+}
+
+fn effect_still_runs(effect: &Value, inside: &[Level]) -> Value {
+    match (effect.as_dict(), inside) {
+        (Some(of), [Level::Branch { then }, rest @ ..]) => {
+            let left = effects_still_run(get(of, branch_name(*then)), rest);
+            let mut of = of.clone();
+            for name in ["if", "then", "else"] {
+                remove(&mut of, name);
+            }
+            of.insert(key(branch_name(*then)), left);
+            Value::Dict(of)
+        }
+        (_, [Level::Effect { .. }, ..]) => still_runs(effect, inside),
+        _ => effect.clone(),
+    }
+}
+
 /// `core/rewind.py::kept_library_refs`: those of `runtime.library_refs` that the
 /// reused steps have used. *saved* and *rewound* are the root's node before and
 /// after [`rewind`].

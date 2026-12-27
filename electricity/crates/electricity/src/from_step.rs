@@ -6,8 +6,8 @@
 use electricity_bytecode::Program;
 use electricity_value::{Dict, Value};
 use electricity_vm::exec::use_::child_loader;
-use electricity_vm::rewind::{Start, kept_library_refs, rewind, until_error};
-use electricity_vm::{Cursor, Resume, StopAfter, Store, hydrate_resumed_state};
+use electricity_vm::rewind::{Start, kept_library_refs, rewind, still_runs, until_error};
+use electricity_vm::{Cursor, Level, Resume, StopAfter, Store, hydrate_resumed_state};
 use indexmap::IndexMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -111,6 +111,16 @@ pub(crate) struct Prepared {
     pub(crate) notes: Vec<String>,
     /// `runtime.last_run.from` and `.reused`.
     pub(crate) begun: Option<(Value, Value)>,
+    cursor: Vec<Level>,
+}
+
+impl Prepared {
+    /// *document* without what this run reuses. None if it isn't told to begin
+    /// at a step.
+    pub(crate) fn still_runs(&self, document: &Value) -> Option<Value> {
+        self.begun.as_ref()?;
+        Some(still_runs(document, &self.cursor))
+    }
 }
 
 /// Rewinds *store* to the step that the run starts from, and checks where it ends.
@@ -131,6 +141,7 @@ pub(crate) fn prepare(
         stop_after: None,
         notes: Vec::new(),
         begun: None,
+        cursor: Vec::new(),
     };
     if !steps.starts_at_a_step() && steps.until.is_none() {
         return Ok(prepared);
@@ -138,7 +149,6 @@ pub(crate) fn prepare(
     let root_key = Value::from(program.root.name.as_deref().unwrap_or("prime"));
     let state = Rc::new(store.snapshot(&store.root));
     let load = child_loader(runtime_config, orchestration_dir, program, state);
-    let mut cursor = Vec::new();
     if steps.starts_at_a_step() {
         let prime = store
             .child(&store.root, &root_key)
@@ -152,8 +162,8 @@ pub(crate) fn prepare(
         let slot = electricity_vm::Slot::Node(node);
         store.root.borrow_mut().insert(root_key.clone(), slot);
         prepared.notes = rewound.notes;
-        cursor = rewound.cursor;
-        prepared.resume = Cursor::new(cursor.clone()).map_or(Resume::No, Resume::At);
+        prepared.cursor = rewound.cursor;
+        prepared.resume = Cursor::new(prepared.cursor.clone()).map_or(Resume::No, Resume::At);
         let edited = set.iter().map(|(path, _)| Value::from(path.as_str()));
         let mut begun = Dict::new();
         begun.insert(Value::from("run_id"), earlier_run_id);
@@ -171,7 +181,7 @@ pub(crate) fn prepare(
             (true, _) => Start::At {
                 from_path: first_step(steps, set),
                 prime: &prime,
-                cursor: &cursor,
+                cursor: &prepared.cursor,
             },
             (false, true) => Start::Saved(&prime),
             (false, false) => Start::Anew,

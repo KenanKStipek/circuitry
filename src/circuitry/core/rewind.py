@@ -48,6 +48,7 @@ __all__ = [
     "Rewound",
     "kept_library_refs",
     "rewind",
+    "still_runs",
     "until_error",
 ]
 
@@ -880,6 +881,37 @@ def _what_is_reused(
         **fields,
     }
     return totals, steps
+
+
+def still_runs(document: Mapping[str, Any], cursor: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """*document* without the steps, and the questions, that a run from *cursor*
+    reuses. A loop, a ``use`` and a reflector on the way are left whole."""
+    key = "effects" if document.get("effects") else "steps"
+    return {**document, key: _effects_still_run(document.get(key), cursor)}
+
+
+def _effects_still_run(effects: Any, cursor: Sequence[Mapping[str, Any]]) -> list[Any]:
+    level, rest = cursor[0], cursor[1:]
+    left = []
+    for i, effect in enumerate(effects if isinstance(effects, list) else []):
+        if i == level["at"]:
+            if not level.get("done"):
+                left.append(_effect_still_runs(effect, rest))
+        elif i not in level["keep"] if "keep" in level else i > level["at"]:
+            left.append(effect)
+    return left
+
+
+def _effect_still_runs(effect: Any, inside: Sequence[Mapping[str, Any]]) -> Any:
+    if not inside or not isinstance(effect, dict):
+        return effect
+    if "branch" in inside[0]:
+        branch = inside[0]["branch"]
+        kept = {k: v for k, v in effect.items() if k not in ("if", "then", "else")}
+        return {**kept, branch: _effects_still_run(effect.get(branch), inside[1:])}
+    if "at" in inside[0]:
+        return still_runs(effect, inside)
+    return effect
 
 
 def kept_library_refs(

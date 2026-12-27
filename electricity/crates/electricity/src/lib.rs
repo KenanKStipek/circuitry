@@ -2427,6 +2427,28 @@ pub async fn run_orchestration_with_config(
         };
     }
 
+    // `--from`, `--set` and `--until` (#1106): before anything is asked or run.
+    let begin = from_step::prepare(
+        &req.steps,
+        &set_values,
+        req.resume,
+        &store,
+        &program,
+        &runtime_config_value,
+        document_folder(&program),
+        earlier_run_id,
+        &now_iso(),
+    );
+    let begin = match begin {
+        Ok(begin) => begin,
+        Err(sentence) => fail!(sentence),
+    };
+    warnings.extend(begin.notes.iter().cloned());
+    if let Some((from, reused)) = &begin.begun {
+        store.set_leaf(&last_run_node, Value::from("from"), from.clone());
+        store.set_leaf(&last_run_node, Value::from("reused"), reused.clone());
+    }
+
     // Step 13: preflight -- always runs (electricity's own CLI shape
     // has no `--skip-preflight`/`--dry-run`).
     // `config.runtime`, never the merged `effective.runtime` (a
@@ -2462,8 +2484,10 @@ pub async fn run_orchestration_with_config(
             &known_adapters,
             Some(resolved_adapter_name.as_str()),
         );
+    let still_runs = begin.still_runs(&loaded.document);
     let (hard_results, missing_tools) = electricity_config::preflight::classify_missing_tools(
         &loaded.document,
+        still_runs.as_ref(),
         hard_results,
         &known_tools,
     );
@@ -2484,28 +2508,6 @@ pub async fn run_orchestration_with_config(
         effective.runtime.as_ref(),
         &adapters,
     ));
-
-    // `--from`, `--set` and `--until` (#1106): before anything is asked or run.
-    let begin = from_step::prepare(
-        &req.steps,
-        &set_values,
-        req.resume,
-        &store,
-        &program,
-        &runtime_config_value,
-        document_folder(&program),
-        earlier_run_id,
-        &now_iso(),
-    );
-    let begin = match begin {
-        Ok(begin) => begin,
-        Err(sentence) => fail!(sentence),
-    };
-    warnings.extend(begin.notes);
-    if let Some((from, reused)) = &begin.begun {
-        store.set_leaf(&last_run_node, Value::from("from"), from.clone());
-        store.set_leaf(&last_run_node, Value::from("reused"), reused.clone());
-    }
 
     // Step 14: the adapter build. `cli/runtime_shim.py::run`'s own
     // `_require_resolved_settings`, deferred to this same relative

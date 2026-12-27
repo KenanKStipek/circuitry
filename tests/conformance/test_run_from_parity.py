@@ -112,10 +112,11 @@ class Engines:
             (folder / name).parent.mkdir(exist_ok=True)
             (folder / name).write_text(text, encoding="utf-8")
 
-    def both(self, state: Any, **how: Any) -> Any:
+    def both(self, state: Any, *extra: str, **how: Any) -> Any:
         """What both engines tell of a run ``from_path``, ``set_values`` or
         ``until_path``, once it is the same."""
         options = [
+            *extra,
             *(["--from", how["from_path"]] if "from_path" in how else []),
             *(o for path, value in how.get("set_values", ()) for o in ("--set", f"{path}.value={value}")),
             *(["--until", how["until_path"]] if "until_path" in how else []),
@@ -273,6 +274,48 @@ def test_the_record_of_library_documents_goes_on_with_those_of_the_reused_steps(
     assert refs(from_path="prime.outer") == everything
     only_one = engines.both(first["state"], set_values=[("prime.one", "x")], until_path="prime.one")
     assert _library_refs(only_one) == ["shelf:one"]
+
+
+NEEDS_AWK = """
+effects:
+  - {type: tool, name: before, provider: awk, on_error: skip, params: {args: ["{print}"], stdin: x}}
+  - type: if
+    name: gate
+    if: {mode: cel, expr: "true"}
+    then:
+      - {type: tool, name: a, provider: awk, params: {args: ["{print}"], stdin: x}}
+      - {type: yield, name: b, template: b}
+  - {type: yield, name: z, template: z}
+"""
+
+
+@pytest.mark.parametrize(
+    ("path", "needed"),
+    [
+        ("prime.gate.b", False),
+        ("prime.z", False),
+        ("prime.gate.a", True),
+        ("prime.gate", True),
+        ("prime.before", True),
+    ],
+)
+def test_only_the_tools_of_steps_that_still_run_have_to_be_there(
+    tmp_path: Path, electricity_binary: Path, ollama: str, path: str, needed: bool
+) -> None:
+    engines = Engines(tmp_path, electricity_binary, ollama, NEEDS_AWK)
+    config = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    config["runtime"]["plugins"] = {"awk": {"binary": "/does/not/exist/awk"}}
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    at = "2026-01-01T00:00:00+00:00"
+    done = {"created_at": at, "completed_at": at, "error": None}
+    step = {"value": "x", "meta": done}
+    gate = {"value": "then", "meta": {**done, "branch": "then"}, "a": step, "b": step}
+    state = {"prime": {"value": True, "meta": done, "before": step, "gate": gate, "z": step}}
+    result = engines.both(state, "--force", from_path=path)
+    if needed:
+        assert "Preflight failed: tool:awk: not ready" in result["error"]
+    else:
+        assert result["error"] is None, result["error"]
 
 
 CHILD = """

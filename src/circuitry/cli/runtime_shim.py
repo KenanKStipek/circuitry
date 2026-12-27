@@ -58,7 +58,14 @@ from ..core.prompt_files import document_folder
 from ..core.prompt_record import prompt_sent_errors
 from ..core.report import build_report_payload
 from ..core.resume import Cursor
-from ..core.rewind import RewindError, Rewound, kept_library_refs, rewind, until_error
+from ..core.rewind import (
+    RewindError,
+    Rewound,
+    kept_library_refs,
+    rewind,
+    still_runs,
+    until_error,
+)
 from ..core.runtime_plugins import (
     PLUGIN_CONTRACT_VERSION,
     PluginContext,
@@ -1261,6 +1268,50 @@ def run(req: RunRequest) -> RunResult:
             resolved_adapter = "_noop"
             resolved_model = effective.model or ""
 
+        until: StopAfter | None = None
+        rewound: Rewound | None = None
+        load_child = child_loader(runtime_config, state)
+        if not req.validate_only and (req.from_path is not None or req.set_values):
+            rewound = rewind(
+                root_def,
+                {root_def.name: state.get(root_def.name)},
+                from_path=req.from_path,
+                set_values=req.set_values,
+                load_child=load_child,
+                now=_now_iso(),
+            )
+            library_refs = kept_library_refs(
+                state["runtime"].pop(LIBRARY_REFS_KEY, None) or [],
+                state.get(root_def.name),
+                rewound.state[root_def.name],
+            )
+            runtime_config[LIBRARY_PINS_KEY] = LibraryPins(library_refs)
+            state[root_def.name] = rewound.state[root_def.name]
+            warnings.extend(rewound.notes)
+            state["runtime"]["last_run"]["from"] = {
+                "run_id": earlier_run_id,
+                "step": req.from_path or req.set_values[0][0],
+                "edited": [path for path, _value in req.set_values],
+            }
+            state["runtime"]["last_run"]["reused"] = rewound.reused
+        if not req.validate_only and req.until_path is not None:
+            problem = until_error(
+                root_def,
+                req.until_path,
+                cursor=rewound.cursor if rewound is not None else (),
+                from_path=req.from_path or (req.set_values[0][0] if req.set_values else None),
+                state=state,
+                resume=req.resume,
+                load_child=load_child,
+            )
+            if problem is not None:
+                raise RewindError(problem)
+            until = StopAfter(
+                req.until_path,
+                already_set=req.from_path is None
+                and any(path == req.until_path for path, _value in req.set_values),
+            )
+
         # Preflight (Story 1). Resolved but before the run-default adapter is
         # actually built, before any LLM / tool effect runs. ``--skip-preflight``
         # opts out for advanced use; ``--dry-run`` also skips it since the
@@ -1287,6 +1338,7 @@ def run(req: RunRequest) -> RunResult:
                 preflight_runtime,
                 file_cache=file_cache,
                 run_adapter=resolved_adapter,
+                still_runs=still_runs(orch, rewound.cursor) if rewound is not None else None,
             )
             preflight_errors = format_preflight_errors(hard_results)
             if preflight_errors:
@@ -1326,50 +1378,6 @@ def run(req: RunRequest) -> RunResult:
             )
             state["runtime"]["last_run"]["completed_at"] = _now_iso()
             return RunResult(ok=True, state=state, warnings=warnings, out_path=resolved_out)
-
-        until: StopAfter | None = None
-        rewound: Rewound | None = None
-        load_child = child_loader(runtime_config, state)
-        if req.from_path is not None or req.set_values:
-            rewound = rewind(
-                root_def,
-                {root_def.name: state.get(root_def.name)},
-                from_path=req.from_path,
-                set_values=req.set_values,
-                load_child=load_child,
-                now=_now_iso(),
-            )
-            library_refs = kept_library_refs(
-                state["runtime"].pop(LIBRARY_REFS_KEY, None) or [],
-                state.get(root_def.name),
-                rewound.state[root_def.name],
-            )
-            runtime_config[LIBRARY_PINS_KEY] = LibraryPins(library_refs)
-            state[root_def.name] = rewound.state[root_def.name]
-            warnings.extend(rewound.notes)
-            state["runtime"]["last_run"]["from"] = {
-                "run_id": earlier_run_id,
-                "step": req.from_path or req.set_values[0][0],
-                "edited": [path for path, _value in req.set_values],
-            }
-            state["runtime"]["last_run"]["reused"] = rewound.reused
-        if req.until_path is not None:
-            problem = until_error(
-                root_def,
-                req.until_path,
-                cursor=rewound.cursor if rewound is not None else (),
-                from_path=req.from_path or (req.set_values[0][0] if req.set_values else None),
-                state=state,
-                resume=req.resume,
-                load_child=load_child,
-            )
-            if problem is not None:
-                raise RewindError(problem)
-            until = StopAfter(
-                req.until_path,
-                already_set=req.from_path is None
-                and any(path == req.until_path for path, _value in req.set_values),
-            )
 
         if needs_real_adapter:
             if req.adapter is not None:
@@ -2647,10 +2655,11 @@ def _classify_missing_tool(
     result: CheckResult,
     usages: list[ToolUsage],
     runtime: dict[str, Any] | None,
-) -> tuple[bool, CheckResult]:
+) -> tuple[bool, CheckResult] | None:
     """Whether the run can do without a tool that isn't ready, and *result*
-    with the steps that decide it. A tool that does not even build (no such
-    name, wrong settings) is a mistake, and never optional."""
+    with the steps that decide it; None if none of *usages* needs it. A tool
+    that does not even build (no such name, wrong settings) is a mistake, and
+    never optional."""
     try:
         tool = build_plugin(plugin_name=tool_name, runtime=runtime or {})
     except (RuntimeError, ValueError):
@@ -2658,6 +2667,8 @@ def _classify_missing_tool(
     if isinstance(tool, WebSearchPlugin):
         # One result for each engine: only the steps that ask that one.
         usages = [u for u in usages if tool.check(u.params, overlaid=u.overlaid) == result]
+    if not usages:
+        return None
     names = {
         may_fail: [u.effect_name or "<unnamed>" for u in usages if u.may_fail is may_fail]
         for may_fail in (True, False)
@@ -2681,6 +2692,7 @@ def classify_preflight_results(
     *,
     file_cache: dict[Path, bytes] | None = None,
     run_adapter: str | None = None,
+    still_runs: dict[str, Any] | None = None,
 ) -> tuple[list[tuple[str, CheckResult]], list[tuple[str, CheckResult]]]:
     """Split raw ``preflight()`` results into ``(hard, soft)``.
 
@@ -2708,6 +2720,10 @@ def classify_preflight_results(
     adapter not failing here has it as a spare (#931): the earlier attempt
     answers first, so the spare never makes the adapter required, and the
     warning says the effect loses it as a fallback.
+
+    *still_runs* is the document without the steps that a run with ``--from``
+    reuses (:func:`circuitry.core.rewind.still_runs`). A tool that only those
+    need is in neither list.
     """
     orch = load_orchestration_file(orchestration_path, file_cache=file_cache)
     usages = collect_adapter_usages(orch, run_adapter or None)
@@ -2717,16 +2733,20 @@ def classify_preflight_results(
         if not result.ok and label.startswith("adapter:")
     }
     dependent = dependent_usages(usages, unavailable)
-    tool_usages = collect_tool_usages(orch)
+    tool_usages = collect_tool_usages(orch if still_runs is None else still_runs)
     hard: list[tuple[str, CheckResult]] = []
     soft: list[tuple[str, CheckResult]] = []
     for label, result in results:
         if not result.ok and label.startswith("tool:"):
             tool_name = label.split(":", 1)[1]
-            may_fail, said = _classify_missing_tool(
+            told = _classify_missing_tool(
                 tool_name, result, tool_usages.get(tool_name, []), runtime
             )
-            (soft if may_fail else hard).append((label, said))
+            if told is not None:
+                may_fail, said = told
+                (soft if may_fail else hard).append((label, said))
+            elif still_runs is None:
+                hard.append((label, result))
             continue
         if result.ok or not label.startswith("adapter:"):
             hard.append((label, result))
