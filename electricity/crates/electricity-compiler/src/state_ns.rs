@@ -1223,6 +1223,22 @@ mod tests {
     }
 
     #[test]
+    fn bare_input_refs_allows_a_name_in_a_text_that_is_quoted() {
+        let quoted = electricity_template::as_template("{{doc}} {{", false);
+        let check = |text: &str| {
+            check_bare_refs(
+                text,
+                &names(&["doc"]),
+                &names(&[]),
+                &names(&[]),
+                "effects[0]",
+            )
+        };
+        assert!(check(&quoted).is_ok());
+        assert!(check(&format!("{quoted}{{{{doc}}}}")).is_err());
+    }
+
+    #[test]
     fn bare_input_refs_allows_namespaced_refs() {
         let mut interface = Dict::new();
         let mut inputs = Dict::new();

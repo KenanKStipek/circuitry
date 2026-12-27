@@ -166,6 +166,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_text_that_is_quoted_has_no_tags() {
+        let quoted = electricity_template::as_template("{{a}} {{#a}}x{{/a}}", false);
+        let template = format!("{quoted} {{{{b}}}}");
+        assert_eq!(extract_references(&template).unwrap(), (1, 0));
+        assert_eq!(reference_names_sorted(&template).unwrap(), ["b"]);
+        assert_eq!(find_tags(&template).unwrap().len(), 1);
+        assert_eq!(
+            rewrite_tag_prefix(&format!("{quoted}{{{{a}}}}"), "a", "c").unwrap(),
+            format!("{quoted}{{{{c}}}}")
+        );
+    }
+
+    #[test]
     fn plain_dotted_and_spaced_names_are_references() {
         assert_eq!(extract_references("{{a}} {{ a.b }}").unwrap(), (2, 0));
     }

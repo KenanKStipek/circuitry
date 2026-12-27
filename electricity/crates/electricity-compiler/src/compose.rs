@@ -1832,6 +1832,32 @@ mod tests {
     }
 
     #[test]
+    fn a_text_that_is_quoted_names_nothing() {
+        let quoted = electricity_template::as_template("{{> nope}} {{doc}} {{", false);
+        let doc = document(vec![template_effect(
+            "a",
+            "yield",
+            &format!("{quoted}{{{{x}}}}"),
+        )]);
+        let decl = declared(&[("intro", quoted.as_str())]);
+        assert_eq!(check_prompt_composition(&doc, &decl, &origin()), Ok(()));
+
+        let other = format!("{quoted}{{{{=<% %>=}}}}");
+        let err = check_prompt_composition(&doc, &declared(&[("intro", &other)]), &origin());
+        assert!(
+            err.unwrap_err()
+                .0
+                .contains("(set-delimiter) is not allowed")
+        );
+
+        let steps = "- {type: yield, name: a, template: '{{x}}'}\n- {type: yield, name: b, \
+                     template: '{{y}}'}";
+        let steps =
+            super::inline_as_written(&electricity_template::as_template(steps, false)).unwrap();
+        assert_eq!(steps.as_list().unwrap().len(), 2);
+    }
+
+    #[test]
     fn a_lone_unmatched_brace_inside_a_partial_tag_is_plain_text_not_an_error() {
         // `_PARTIAL_TAG`'s own `[^}]*` capture group can only extend up
         // to the first literal `}`, so `{{>a}b}}` never closes as a

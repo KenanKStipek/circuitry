@@ -141,5 +141,10 @@ mod tests {
         assert_eq!(paths, ["x", "y.0", "z", "list", "a.b", "find", "q"]);
         assert_eq!(found[0].1, "{{{x}}}");
         assert_eq!(found[5].1, "{{> find}}");
+
+        let mut found = Vec::new();
+        let quoted = electricity_template::as_template("{{x}} {{", false) + "{{y}}";
+        tags(&quoted, &declared, &mut BTreeSet::new(), &mut found);
+        assert_eq!(found, [("y", "{{{y}}}".to_string())]);
     }
 }

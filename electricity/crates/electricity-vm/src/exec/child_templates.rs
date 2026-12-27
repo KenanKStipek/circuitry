@@ -37,7 +37,7 @@ const EFFECT_LISTS: [&str; 6] = ["effects", "steps", "body", "then", "else", "fi
 
 /// The fields of an effect that are rendered when it runs. In one that isn't
 /// listed a value is put in as it is.
-const TEMPLATE_FIELDS: [&str; 13] = [
+const TEMPLATE_FIELDS: [&str; 11] = [
     "assets",
     "criteria",
     "data",
@@ -45,11 +45,9 @@ const TEMPLATE_FIELDS: [&str; 13] = [
     "label",
     "message",
     "messages",
-    "params",
     "params_json",
     "prime_template",
     "prompt",
-    "split",
     "template",
 ];
 /// The keys of a `{from: <path>}`, which isn't rendered (`core/tool.py`).
@@ -820,10 +818,19 @@ fn map_effects(node: &Value, change: &mut Change<'_>) -> Result<Value, String> {
 }
 
 fn map_effect(effect: &Dict, change: &mut Change<'_>) -> Result<Value, String> {
-    let is_use = type_of(effect) == "use";
+    // What is rendered again depends on these two, and they can be tags.
+    let mut kind = Dict::new();
+    for name in ["type", "provider"] {
+        if let Some(value) = get(effect, name) {
+            let value = map_value(value, false, change)?;
+            kind.insert(Value::Str(name.to_string()), value);
+        }
+    }
+    let (is_use, is_tool) = (type_of(&kind) == "use", type_of(&kind) == "tool");
     let mut result = Dict::new();
     for (key, value) in effect {
         let mapped = match value {
+            _ if kind.contains_key(key) => kind[key].clone(),
             _ if is_one_of(key, &EFFECT_LISTS) => map_effects(value, change)?,
             Value::Dict(condition) if is_one_of(key, &CONDITION_FIELDS) => {
                 let is_template = |name: &Value, _: &Value| is_one_of(name, &CONDITION_TEMPLATES);
@@ -833,10 +840,13 @@ fn map_effect(effect: &Dict, change: &mut Change<'_>) -> Result<Value, String> {
                 let is_template = |_: &Value, one: &Value| is_use && one.as_str().is_some();
                 map_fields(inputs, is_template, change)?
             }
-            // A param can be called `from`, and those of `cel` are never
-            // rendered.
+            // A param can be called `from`. Those of `cel` and of a prompt are
+            // never rendered.
             Value::Dict(params) if is_one_of(key, &["params"]) => {
-                map_fields(params, |_, _| !is_cel(effect), change)?
+                map_fields(params, |_, _| is_tool && !is_cel(&kind), change)?
+            }
+            Value::Dict(split) if is_one_of(key, &["split"]) => {
+                map_fields(split, |name, _| is_one_of(name, &["merge"]), change)?
             }
             _ => map_value(value, is_one_of(key, &TEMPLATE_FIELDS), change)?,
         };
@@ -933,4 +943,90 @@ pub(crate) fn render_child_text<R: ScopeRoot>(
         text: readable,
         document,
     })
+}
+
+/// The same as in Circuitry's `tests/core/test_child_templates.py`, where the
+/// rest is as well; the engines are compared by `tests/state_paths.rs` of the
+/// `electricity` crate and by the conformance cases.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn yaml(text: &str) -> Value {
+        electricity_yaml::load_yaml(text).unwrap()
+    }
+
+    /// The first step of a plan with *step* alone.
+    fn rendered(step: &str, around: &Value) -> Value {
+        let around = Around {
+            ctx: around,
+            declared_prompts: &IndexMap::new(),
+            effect_names: &BTreeSet::new(),
+            escape: true,
+        };
+        let plan = yaml(&format!("effects:\n- {step}\n- {{type: yield, name: a}}"));
+        let plan = render_child_document(&plan, &around, &mut Vec::new()).unwrap();
+        at(&plan, &["effects"]).as_list().unwrap()[0].clone()
+    }
+
+    fn at<'v>(value: &'v Value, path: &[&str]) -> &'v Value {
+        path.iter().fold(value, |value, key| {
+            get(value.as_dict().unwrap(), key).unwrap()
+        })
+    }
+
+    #[test]
+    fn a_value_is_as_it_is_where_nothing_is_rendered() {
+        let around = yaml("prime: {v: {value: '{{x}}'}}");
+        let prompt = "{type: prompt, name: p, params: {stop: ['{{{prime.v.value}}}']}, \
+                      split: {separator: '{{{prime.v.value}}}', merge: {template: '{{{prime.v.value}}}'}}}";
+        let prompt = rendered(prompt, &around);
+        assert_eq!(*at(&prompt, &["params"]), yaml("{stop: ['{{x}}']}"));
+        assert_eq!(*at(&prompt, &["split", "separator"]), yaml("'{{x}}'"));
+        let merge = at(&prompt, &["split", "merge", "template"])
+            .as_str()
+            .unwrap();
+        assert_eq!(merge, as_template("{{", false) + "x}}");
+    }
+
+    #[test]
+    fn a_step_of_a_plan_is_what_its_type_and_provider_render_to() {
+        let around = yaml("prime: {v: {value: '{{x}}'}, kind: {value: use}, name: {value: cel}}");
+        for (kind, field, is_quoted) in [
+            ("type: '{{{prime.kind.value}}}'", "inputs", true),
+            (
+                "type: tool, provider: '{{{prime.name.value}}}'",
+                "params",
+                false,
+            ),
+        ] {
+            let step = format!("{{{kind}, name: s, {field}: {{x: '{{{{{{prime.v.value}}}}}}'}}}}");
+            let step = rendered(&step, &around);
+            let read = at(&step, &[field, "x"]).as_str().unwrap();
+            assert_eq!(read.starts_with("{{=<0% "), is_quoted, "{read}");
+        }
+    }
+
+    #[test]
+    fn the_length_of_a_value_adds_no_tags() {
+        let template = "{{{prime.v.value}}} {{prime.a.value}} {{{prime.v.value}}}{{prime.v.value}}";
+        for tag in ["{{#a}}", "{{=<% %>=}}", "{{prime.a.value}}", "{{{", "<0%{{"] {
+            for times in [1, 1000] {
+                let value = tag.repeat(times) + "x";
+                let around = yaml(&format!("prime: {{v: {{value: '{value}'}}}}"));
+                let step = format!("{{type: yield, name: b, template: '{template}'}}");
+                let step = rendered(&step, &around);
+                let tokens =
+                    electricity_template::tokens(at(&step, &["template"]).as_str().unwrap());
+                let is_tag = |token: &electricity_template::TokenKind| {
+                    !matches!(token, electricity_template::TokenKind::Literal(_))
+                };
+                assert_eq!(
+                    tokens.unwrap().into_iter().filter(is_tag).count(),
+                    5,
+                    "{tag}"
+                );
+            }
+        }
+    }
 }

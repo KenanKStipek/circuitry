@@ -302,6 +302,56 @@ def test_a_value_is_quoted_only_where_it_is_rendered_again() -> None:
     assert rendered["effects"][3]["split"]["merge"]["template"] == "{{=<0% %0>=}}{{<0%={{ }}=%0>x}}"
 
 
+def test_a_value_is_as_it_is_where_nothing_is_rendered() -> None:
+    plan = {
+        "effects": [
+            {
+                "type": "prompt",
+                "name": "p",
+                "template": "x",
+                "params": {"stop": ["{{{prime.v.value}}}"]},
+                "split": {"separator": "{{{prime.v.value}}}"},
+            },
+        ]
+    }
+    rendered, _ = _plan(plan, {"v": {"value": "{{x}}"}})
+    assert rendered["effects"][0]["params"] == {"stop": ["{{x}}"]}
+    assert rendered["effects"][0]["split"] == {"separator": "{{x}}"}
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "is_quoted"),
+    [
+        ({"type": "{{{prime.kind.value}}}"}, "inputs", True),
+        ({"type": "tool", "provider": "{{{prime.name.value}}}"}, "params", False),
+    ],
+)
+def test_a_step_of_a_plan_is_what_its_type_and_provider_render_to(
+    kind: dict[str, str], field: str, is_quoted: bool
+) -> None:
+    plan = {"effects": [{**kind, "name": "s", field: {"x": "{{{prime.v.value}}}"}}]}
+    prime = {"v": {"value": "{{x}}"}, "kind": {"value": "use"}, "name": {"value": "cel"}}
+    rendered, _ = _plan(plan, prime)
+    assert rendered["effects"][0][field]["x"].startswith("{{=<0% ") == is_quoted
+
+
+#: From an issue about a workflow of GitHub Actions.
+WORKFLOW = "on ${{ github.ref }} it runs ${{ matrix.os }}"
+
+
+@pytest.mark.parametrize("text", [WORKFLOW, "{{prime.a.value}}", r"\x7b\x7bprime.a.value}}"])
+def test_a_value_in_a_prompt_that_the_child_declares_is_text(text: str) -> None:
+    """The steps that a value brings can use it."""
+    inline = """
+{{{input.steps}}}
+prompts:
+  facts: "Facts: {{{input.text}}}."
+"""
+    steps = f"effects:\n  {A}\n  - {{type: yield, name: b, template: '{{{{> facts}}}} {{{{a.value}}}}'}}"
+    read = _child(inline, "b", steps=steps, text=text)
+    assert read == f"Facts: {text.replace(chr(92) + 'x7b', '{')}. A"
+
+
 def test_the_expression_of_a_cel_tool_has_the_value_as_it_is() -> None:
     inline = (
         f"effects:\n  {A}\n"

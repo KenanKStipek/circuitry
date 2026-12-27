@@ -3850,6 +3850,13 @@ mod tests {
     }
 
     #[test]
+    fn rewrite_exact_leaves_a_text_that_is_quoted() {
+        let quoted = electricity_template::as_template("{{input.doc}} {{", false);
+        let rewritten = rewrite_exact(&format!("{quoted}{{{{input.doc}}}}"), "input.doc", "part");
+        assert_eq!(rewritten, format!("{quoted}{{{{part}}}}"));
+    }
+
+    #[test]
     fn apply_native_merge_joins_text_parts_with_the_default_or_given_separator() {
         let parts = Value::List(vec![
             Value::Str("a".to_string()),

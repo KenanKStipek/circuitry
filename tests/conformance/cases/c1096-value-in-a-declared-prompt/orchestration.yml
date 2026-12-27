@@ -1,0 +1,28 @@
+# A prompt that a child declares can't have tags in other delimiters. A value in
+# it that has a `{{` is no such tag, and it is none of the child's either.
+name: c1096-value-in-a-declared-prompt
+effects:
+  - type: use
+    name: unused
+    inline: |
+      prompts:
+        issue: "{{{input.issue}}}"
+      effects:
+        - {type: yield, name: a, template: "OWN"}
+    outputs: {a: prime.a.value}
+  - type: use
+    name: used
+    inline: |
+      {{{input.steps}}}
+      prompts:
+        issue: "The issue: {{{input.issue}}}"
+    outputs: {b: prime.b.value}
+interface:
+  inputs:
+    issue: {type: string, default: "It fails on ${{ github.ref }}, with {{prime.a.value}}."}
+    steps:
+      type: string
+      default: |-
+        effects:
+          - {type: yield, name: a, template: "OWN"}
+          - {type: yield, name: b, template: "{{> issue}} {{prime.a.value}}"}

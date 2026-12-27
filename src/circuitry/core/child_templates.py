@@ -50,11 +50,9 @@ _TEMPLATE_FIELDS = frozenset(
         "label",
         "message",
         "messages",
-        "params",
         "params_json",
         "prime_template",
         "prompt",
-        "split",
         "template",
     }
 )
@@ -434,9 +432,16 @@ def _map_strings(
         return [effect(one) if isinstance(one, dict) else strings(one, False) for one in node]
 
     def effect(node: dict[str, Any]) -> dict[str, Any]:
-        result = {}
+        # What is rendered again depends on these two, and they can be tags.
+        kind: dict[str, Any] = {
+            key: strings(node[key], False) for key in ("type", "provider") if key in node
+        }
+        is_use, is_tool = _type_of(kind) == "use", _type_of(kind) == "tool"
+        result: dict[str, Any] = {}
         for key, value in node.items():
-            if key in _EFFECT_LISTS:
+            if key in kind:
+                result[key] = kind[key]
+            elif key in _EFFECT_LISTS:
                 result[key] = effect_list(value)
             elif key in _CONDITION_FIELDS and isinstance(value, dict):
                 result[key] = {
@@ -444,14 +449,18 @@ def _map_strings(
                     for name, one in value.items()
                 }
             elif key == "inputs" and isinstance(value, dict):
-                rendered = _type_of(node) == "use"
                 result[key] = {
-                    change_key(name): strings(one, rendered and isinstance(one, str))
+                    change_key(name): strings(one, is_use and isinstance(one, str))
                     for name, one in value.items()
                 }
             elif key == "params" and isinstance(value, dict):
-                # A param can be called `from`, and those of `cel` are never rendered.
-                result[key] = fields(value, not _is_cel(node))
+                # A param can be called `from`. Those of `cel` and of a prompt
+                # are never rendered.
+                result[key] = fields(value, is_tool and not _is_cel(kind))
+            elif key == "split" and isinstance(value, dict):
+                result[key] = {
+                    change_key(name): strings(one, name == "merge") for name, one in value.items()
+                }
             else:
                 result[change_key(key)] = strings(value, key in _TEMPLATE_FIELDS)
         return result
