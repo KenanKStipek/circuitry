@@ -305,6 +305,7 @@ fn result_from_final(
             vec![warning]
         },
         cost_usd: None,
+        citations: None,
     })
 }
 

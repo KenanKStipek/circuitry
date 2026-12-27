@@ -110,6 +110,7 @@ impl FakeAdapter {
             finish_reason: None,
             warnings: Vec::new(),
             cost_usd: None,
+            citations: None,
         })
     }
 }
@@ -951,6 +952,7 @@ fn reply_with(
         finish_reason: finish_reason.map(str::to_string),
         warnings: warnings.into_iter().map(str::to_string).collect(),
         cost_usd: None,
+        citations: None,
     })
 }
 
@@ -2879,6 +2881,7 @@ impl Adapter for StreamingFakeAdapter {
             finish_reason: None,
             warnings: Vec::new(),
             cost_usd: None,
+            citations: None,
         })
     }
 

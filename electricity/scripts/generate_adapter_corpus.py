@@ -5,7 +5,8 @@ decision tables electricity's port has to match exactly:
 
 - the request-building halves (`adapters/ollama.py::_request`,
   `adapters/_openai_compat.py::chat_messages`/`sampling_fields`,
-  `adapters/anthropic.py::_request_body`), driven with `run_curl`
+  `adapters/anthropic.py::_request_body`,
+  `adapters/perplexity.py::_request_body`), driven with `run_curl`
   monkeypatched to record `(url, headers, data, timeout_seconds)` and
   return a scripted `CompletedProcess`;
 - the outcome-interpretation halves (each adapter's own handling of a
@@ -40,11 +41,13 @@ from circuitry.adapters.anthropic import AnthropicAdapter  # noqa: E402
 from circuitry.adapters.base import (  # noqa: E402
     ChatMessage,
     GenerateOptions,
+    GenerateResult,
     ImageInput,
 )
 from circuitry.adapters.lmstudio import LMStudioAdapter  # noqa: E402
 from circuitry.adapters.ollama import OllamaAdapter  # noqa: E402
 from circuitry.adapters.openai import OpenAIAdapter  # noqa: E402
+from circuitry.adapters.perplexity import SONAR_MODELS, PerplexityAdapter  # noqa: E402
 from circuitry.adapters.replicate import ReplicateAdapter  # noqa: E402
 from circuitry.curl_support import (  # noqa: E402
     _MAX_CONFIG_BYTES,
@@ -116,6 +119,13 @@ def _retry_info_json(exc: BaseException) -> dict[str, Any]:
     }
 
 
+def _sources_json(result: GenerateResult) -> dict[str, Any]:
+    """What only an adapter with sources reports (`perplexity`)."""
+    if result.citations is None:
+        return {}
+    return {"cost_usd": result.cost_usd, "citations": list(result.citations)}
+
+
 def _fake_completed(returncode: int, stdout: str, stderr: str) -> CompletedProcess[str]:
     return CompletedProcess(args=["curl"], returncode=returncode, stdout=stdout, stderr=stderr)
 
@@ -151,6 +161,7 @@ def _call_generate(
                 "tokens_cache_write": result.tokens_cache_write,
                 "finish_reason": result.finish_reason,
                 "warnings": list(result.warnings),
+                **_sources_json(result),
             }
         except Exception as exc:
             result_json = {
@@ -206,6 +217,7 @@ def _call_generate_streaming(
                 "tokens_cache_write": result.tokens_cache_write,
                 "finish_reason": result.finish_reason,
                 "warnings": list(result.warnings),
+                **_sources_json(result),
             }
         except Exception as exc:
             result_json = {
@@ -1128,6 +1140,171 @@ def _replicate_outcome_cases() -> list[dict[str, Any]]:
     return cases
 
 
+# ---------------------------------------------------------------------
+# 7. `perplexity` (issue #1064): the Agent API's own request and reply.
+# ---------------------------------------------------------------------
+
+
+def _perplexity_request_cases() -> list[dict[str, Any]]:
+    turns = [
+        {"role": "system", "content": "be nice"},
+        {"role": "user", "content": "describe"},
+        {"role": "tool", "content": "tool out"},
+    ]
+    images = [
+        {"data_hex": "89504e47", "media_type": "image/png", "url": None},
+        {"data_hex": None, "media_type": None, "url": "https://example.com/a.png"},
+    ]
+    filters = {
+        "last_updated_after_filter": "01/01/2026",
+        "top_p": 0.5,
+        "search_domain_filter": ["example.com", "-example.org"],
+    }
+    specs: list[dict[str, Any]] = [
+        *({"model": name, "options": {}} for name in SONAR_MODELS),
+        {"model": "openai/gpt-6-luna", "options": {}},
+        {"model": "sonar", "options": {"messages": turns, "temperature": 0.3, "max_tokens": 50}},
+        {"model": "sonar", "options": {"messages": turns, "images": images}},
+        {"model": "sonar", "options": {"messages": turns[:1], "images": images[1:]}},
+        {"model": "sonar", "options": {"params": filters}},
+        {"model": "sonar-pro", "options": {"params": filters}},
+        {"model": "sonar-pro", "options": {"params": {"num_search_results": 3}}},
+        {"model": "sonar", "options": {"params": {"tools": [], **filters}}},
+        {
+            "model": "sonar-deep-research",
+            "options": {"max_tokens": 5, "params": {"effort": "low", "max_output_tokens": 9}},
+        },
+    ]
+    cases = []
+    for spec in specs:
+        adapter = PerplexityAdapter(streams=False)
+        options = _options_from_json(spec["options"])
+        with mock.patch.dict("os.environ", {"PERPLEXITY_API_KEY": "circuitry-test-fake-key"}):
+            captured, _result = _call_generate(
+                "circuitry.adapters.perplexity",
+                lambda a=adapter, m=spec["model"], o=options: a.generate(
+                    model=m, prompt="hi", options=o
+                ),
+            )
+        cases.append(
+            {
+                "spec": spec,
+                "url": captured.get("url"),
+                "headers": captured.get("headers"),
+                "data": captured.get("data"),
+            }
+        )
+    return cases
+
+
+def _perplexity_outcome_cases() -> list[dict[str, Any]]:
+    """`stream` says which of the two ways of calling curl a case went
+    through; the same reading of a reply serves both."""
+    message = {"type": "message", "content": [{"type": "output_text", "text": " hi[1] "}]}
+    sources = [
+        {"id": 2, "url": "https://example.com/b", "title": "B", "date": None, "snippet": "s"},
+        {"id": 1, "url": "https://example.com/a", "title": "A", "date": "2026-05-01"},
+        {"url": "https://example.com/c", "title": ""},
+        {"id": 3, "title": "without an address"},
+        "no object",
+    ]
+    search = {"type": "search_results", "queries": ["q"], "results": sources}
+    usage = {
+        "input_tokens": 120,
+        "output_tokens": 9,
+        "input_tokens_details": {
+            "cached_tokens": 100,
+            "cache_read_input_tokens": 90,
+            "cache_creation_input_tokens": 15,
+        },
+        "cost": {"currency": "USD", "total_cost": 0.0055},
+    }
+    done = {"status": "completed", "error": None, "output": [search, message], "usage": usage}
+    cut = {
+        "status": "incomplete",
+        "incomplete_details": {"reason": "max_output_tokens"},
+        "output": [message, message],
+        "usage": {
+            "input_tokens": True,
+            "input_tokens_details": {"cached_tokens": 4},
+            "cost": {"currency": "USD", "total_cost": 1},
+        },
+    }
+    failed = {"code": "invalid_request", "message": "invalid request", "type": "invalid_request"}
+    limited = {"code": 429, "message": "try later", "type": "request_rate_limit_exceeded"}
+
+    def sse(*events: Any) -> str:
+        return "".join(f"event: x\ndata: {json.dumps(event)}\n\n" for event in events)
+
+    deltas = (
+        {"type": "response.created", "response": {"status": "in_progress"}},
+        {"type": "response.reasoning.search_results", "results": sources},
+        {"type": "response.output_text.delta", "delta": "hi"},
+        {"type": "response.output_text.delta", "delta": "[1]"},
+    )
+    bodies: list[tuple[bool, str]] = [
+        *(
+            (False, json.dumps(body))
+            for body in (
+                done,
+                cut,
+                {"status": "completed"},
+                {"status": "completed", "output": "x", "usage": [], "error": None},
+                {"status": "completed", "usage": {"cost": {"currency": "EUR", "total_cost": 1}}},
+                {"status": "failed", "error": failed},
+                {"status": "failed", "error": {"type": "overloaded", "code": "x"}},
+                {"status": "failed", "error": "a text"},
+                {"status": "queued"},
+                {},
+                [],
+            )
+        ),
+        (False, "not json"),
+        (True, sse(*deltas, {"type": "response.completed", "response": done})),
+        (True, sse(*deltas, {"type": "response.completed", "response": {"usage": usage}})),
+        (True, sse(*deltas, {"type": "response.completed"})),
+        (True, sse(*deltas, {"type": "response.incomplete", "response": cut})),
+        (True, sse(*deltas, {"type": "response.failed", "error": limited})),
+        (True, sse(*deltas, {"type": "response.failed"})),
+        (True, sse({"error": failed})),
+        (True, sse(*deltas)),
+        (True, ": keepalive\ndata: {broken\n\ndata: 1\n\n" + sse({"type": "response.completed", "response": done}) + "data: [DONE]\n"),
+        (True, json.dumps(done)),
+    ]
+    scripted: list[tuple[bool, int, str, str]] = [
+        *((stream, 0, body, "") for stream, body in bodies),
+        *(
+            (stream, 22, json.dumps({"error": limited}), "curl: (22) The requested URL returned error: 429")
+            for stream in (False, True)
+        ),
+        (True, 18, sse(*deltas), "curl: (18) transfer closed with outstanding read data remaining"),
+        (True, 28, "", ""),
+    ]
+    cases = []
+    for stream, returncode, stdout, stderr in scripted:
+        adapter = PerplexityAdapter(streams=stream)
+        with mock.patch.dict("os.environ", {"PERPLEXITY_API_KEY": "circuitry-test-fake-key"}):
+            call = _call_generate_streaming if stream else _call_generate
+            answer = call(
+                "circuitry.adapters.perplexity",
+                lambda a=adapter: a.generate(model="m", prompt="hi", timeout_seconds=30),
+                returncode=returncode,
+                stdout=stdout,
+                stderr=stderr,
+            )
+        cases.append(
+            {
+                "stream": stream,
+                "returncode": returncode,
+                "stdout": stdout,
+                "stderr": stderr,
+                "model": "m",
+                "result": answer if isinstance(answer, dict) else answer[1],
+            }
+        )
+    return cases
+
+
 def _temperature_cases() -> list[dict[str, Any]]:
     """What `deterministic: true` sends to one model: `without_refused_temperature`."""
     specs: list[tuple[str, dict[str, Any]]] = [
@@ -1259,6 +1436,8 @@ def build_corpus() -> dict[str, Any]:
         "anthropic_streaming_outcome_cases": _anthropic_streaming_outcome_cases(),
         "replicate_request_cases": _replicate_request_cases(),
         "replicate_outcome_cases": _replicate_outcome_cases(),
+        "perplexity_request_cases": _perplexity_request_cases(),
+        "perplexity_outcome_cases": _perplexity_outcome_cases(),
         "temperature_cases": _temperature_cases(),
         "unknown_default_model_hint_cases": _unknown_default_model_hint_cases(),
     }

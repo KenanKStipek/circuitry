@@ -860,6 +860,7 @@ impl Adapter for ScriptedAdapter {
                     finish_reason,
                     warnings: crate::ignored_options_warning(&self.name, options, &[]),
                     cost_usd: None,
+                    citations: None,
                 })
             }
         }

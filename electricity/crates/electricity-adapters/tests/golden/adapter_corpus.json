@@ -2108,6 +2108,1292 @@
       }
     }
   ],
+  "perplexity_request_cases": [
+    {
+      "spec": {
+        "model": "sonar",
+        "options": {}
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"tools\": [{\"type\": \"web_search\"}]}"
+    },
+    {
+      "spec": {
+        "model": "sonar-pro",
+        "options": {}
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"effort\": \"fast\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}]}"
+    },
+    {
+      "spec": {
+        "model": "sonar-reasoning-pro",
+        "options": {}
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"effort\": \"low\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}]}"
+    },
+    {
+      "spec": {
+        "model": "sonar-deep-research",
+        "options": {}
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"effort\": \"high\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}]}"
+    },
+    {
+      "spec": {
+        "model": "openai/gpt-6-luna",
+        "options": {}
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"model\": \"openai/gpt-6-luna\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"tools\": [{\"type\": \"web_search\"}]}"
+    },
+    {
+      "spec": {
+        "model": "sonar",
+        "options": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "be nice"
+            },
+            {
+              "role": "user",
+              "content": "describe"
+            },
+            {
+              "role": "tool",
+              "content": "tool out"
+            }
+          ],
+          "temperature": 0.3,
+          "max_tokens": 50
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"system\", \"content\": \"be nice\"}, {\"type\": \"message\", \"role\": \"user\", \"content\": \"describe\"}, {\"type\": \"message\", \"role\": \"user\", \"content\": \"tool: tool out\"}], \"tools\": [{\"type\": \"web_search\"}], \"temperature\": 0.3, \"max_output_tokens\": 50}"
+    },
+    {
+      "spec": {
+        "model": "sonar",
+        "options": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "be nice"
+            },
+            {
+              "role": "user",
+              "content": "describe"
+            },
+            {
+              "role": "tool",
+              "content": "tool out"
+            }
+          ],
+          "images": [
+            {
+              "data_hex": "89504e47",
+              "media_type": "image/png",
+              "url": null
+            },
+            {
+              "data_hex": null,
+              "media_type": null,
+              "url": "https://example.com/a.png"
+            }
+          ]
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"system\", \"content\": \"be nice\"}, {\"type\": \"message\", \"role\": \"user\", \"content\": \"describe\"}, {\"type\": \"message\", \"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"tool: tool out\"}, {\"type\": \"input_image\", \"image_url\": \"data:image/png;base64,iVBORw==\"}, {\"type\": \"input_image\", \"image_url\": \"https://example.com/a.png\"}]}], \"tools\": [{\"type\": \"web_search\"}]}"
+    },
+    {
+      "spec": {
+        "model": "sonar",
+        "options": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "be nice"
+            }
+          ],
+          "images": [
+            {
+              "data_hex": null,
+              "media_type": null,
+              "url": "https://example.com/a.png"
+            }
+          ]
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"system\", \"content\": \"be nice\"}, {\"type\": \"message\", \"role\": \"user\", \"content\": [{\"type\": \"input_image\", \"image_url\": \"https://example.com/a.png\"}]}], \"tools\": [{\"type\": \"web_search\"}]}"
+    },
+    {
+      "spec": {
+        "model": "sonar",
+        "options": {
+          "params": {
+            "last_updated_after_filter": "01/01/2026",
+            "top_p": 0.5,
+            "search_domain_filter": [
+              "example.com",
+              "-example.org"
+            ]
+          }
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"tools\": [{\"type\": \"web_search\", \"filters\": {\"search_domain_filter\": [\"example.com\", \"-example.org\"], \"last_updated_after_filter\": \"01/01/2026\"}}], \"top_p\": 0.5}"
+    },
+    {
+      "spec": {
+        "model": "sonar-pro",
+        "options": {
+          "params": {
+            "last_updated_after_filter": "01/01/2026",
+            "top_p": 0.5,
+            "search_domain_filter": [
+              "example.com",
+              "-example.org"
+            ]
+          }
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"effort\": \"fast\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"tools\": [{\"type\": \"web_search\", \"filters\": {\"search_domain_filter\": [\"example.com\", \"-example.org\"], \"last_updated_after_filter\": \"01/01/2026\"}}], \"top_p\": 0.5}"
+    },
+    {
+      "spec": {
+        "model": "sonar-pro",
+        "options": {
+          "params": {
+            "num_search_results": 3
+          }
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"effort\": \"fast\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"tools\": [{\"type\": \"web_search\", \"max_results\": 3}]}"
+    },
+    {
+      "spec": {
+        "model": "sonar",
+        "options": {
+          "params": {
+            "tools": [],
+            "last_updated_after_filter": "01/01/2026",
+            "top_p": 0.5,
+            "search_domain_filter": [
+              "example.com",
+              "-example.org"
+            ]
+          }
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"tools\": [], \"last_updated_after_filter\": \"01/01/2026\", \"top_p\": 0.5, \"search_domain_filter\": [\"example.com\", \"-example.org\"]}"
+    },
+    {
+      "spec": {
+        "model": "sonar-deep-research",
+        "options": {
+          "max_tokens": 5,
+          "params": {
+            "effort": "low",
+            "max_output_tokens": 9
+          }
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"effort\": \"low\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"max_output_tokens\": 9}"
+    }
+  ],
+  "perplexity_outcome_cases": [
+    {
+      "stream": false,
+      "returncode": 0,
+      "stdout": "{\"status\": \"completed\", \"error\": null, \"output\": [{\"type\": \"search_results\", \"queries\": [\"q\"], \"results\": [{\"id\": 2, \"url\": \"https://example.com/b\", \"title\": \"B\", \"date\": null, \"snippet\": \"s\"}, {\"id\": 1, \"url\": \"https://example.com/a\", \"title\": \"A\", \"date\": \"2026-05-01\"}, {\"url\": \"https://example.com/c\", \"title\": \"\"}, {\"id\": 3, \"title\": \"without an address\"}, \"no object\"]}, {\"type\": \"message\", \"content\": [{\"type\": \"output_text\", \"text\": \" hi[1] \"}]}], \"usage\": {\"input_tokens\": 120, \"output_tokens\": 9, \"input_tokens_details\": {\"cached_tokens\": 100, \"cache_read_input_tokens\": 90, \"cache_creation_input_tokens\": 15}, \"cost\": {\"currency\": \"USD\", \"total_cost\": 0.0055}}}",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": true,
+        "text": "hi[1]",
+        "raw": {
+          "status": "completed",
+          "error": null,
+          "output": [
+            {
+              "type": "search_results",
+              "queries": [
+                "q"
+              ],
+              "results": [
+                {
+                  "id": 2,
+                  "url": "https://example.com/b",
+                  "title": "B",
+                  "date": null,
+                  "snippet": "s"
+                },
+                {
+                  "id": 1,
+                  "url": "https://example.com/a",
+                  "title": "A",
+                  "date": "2026-05-01"
+                },
+                {
+                  "url": "https://example.com/c",
+                  "title": ""
+                },
+                {
+                  "id": 3,
+                  "title": "without an address"
+                },
+                "no object"
+              ]
+            },
+            {
+              "type": "message",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": " hi[1] "
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "output_tokens": 9,
+            "input_tokens_details": {
+              "cached_tokens": 100,
+              "cache_read_input_tokens": 90,
+              "cache_creation_input_tokens": 15
+            },
+            "cost": {
+              "currency": "USD",
+              "total_cost": 0.0055
+            }
+          }
+        },
+        "tokens_sent": 120,
+        "tokens_received": 9,
+        "tokens_cached_in": 90,
+        "tokens_cache_write": 15,
+        "finish_reason": "completed",
+        "warnings": [],
+        "cost_usd": 0.0055,
+        "citations": [
+          {
+            "id": 1,
+            "title": "A",
+            "url": "https://example.com/a",
+            "date": "2026-05-01"
+          },
+          {
+            "id": 2,
+            "title": "B",
+            "url": "https://example.com/b"
+          },
+          {
+            "url": "https://example.com/c"
+          }
+        ]
+      }
+    },
+    {
+      "stream": false,
+      "returncode": 0,
+      "stdout": "{\"status\": \"incomplete\", \"incomplete_details\": {\"reason\": \"max_output_tokens\"}, \"output\": [{\"type\": \"message\", \"content\": [{\"type\": \"output_text\", \"text\": \" hi[1] \"}]}, {\"type\": \"message\", \"content\": [{\"type\": \"output_text\", \"text\": \" hi[1] \"}]}], \"usage\": {\"input_tokens\": true, \"input_tokens_details\": {\"cached_tokens\": 4}, \"cost\": {\"currency\": \"USD\", \"total_cost\": 1}}}",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": true,
+        "text": "hi[1]  hi[1]",
+        "raw": {
+          "status": "incomplete",
+          "incomplete_details": {
+            "reason": "max_output_tokens"
+          },
+          "output": [
+            {
+              "type": "message",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": " hi[1] "
+                }
+              ]
+            },
+            {
+              "type": "message",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": " hi[1] "
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": true,
+            "input_tokens_details": {
+              "cached_tokens": 4
+            },
+            "cost": {
+              "currency": "USD",
+              "total_cost": 1
+            }
+          }
+        },
+        "tokens_sent": null,
+        "tokens_received": null,
+        "tokens_cached_in": 4,
+        "tokens_cache_write": null,
+        "finish_reason": "max_output_tokens",
+        "warnings": [],
+        "cost_usd": 1.0,
+        "citations": []
+      }
+    },
+    {
+      "stream": false,
+      "returncode": 0,
+      "stdout": "{\"status\": \"completed\"}",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": true,
+        "text": "",
+        "raw": {
+          "status": "completed"
+        },
+        "tokens_sent": null,
+        "tokens_received": null,
+        "tokens_cached_in": null,
+        "tokens_cache_write": null,
+        "finish_reason": "completed",
+        "warnings": [],
+        "cost_usd": null,
+        "citations": []
+      }
+    },
+    {
+      "stream": false,
+      "returncode": 0,
+      "stdout": "{\"status\": \"completed\", \"output\": \"x\", \"usage\": [], \"error\": null}",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": true,
+        "text": "",
+        "raw": {
+          "status": "completed",
+          "output": "x",
+          "usage": [],
+          "error": null
+        },
+        "tokens_sent": null,
+        "tokens_received": null,
+        "tokens_cached_in": null,
+        "tokens_cache_write": null,
+        "finish_reason": "completed",
+        "warnings": [],
+        "cost_usd": null,
+        "citations": []
+      }
+    },
+    {
+      "stream": false,
+      "returncode": 0,
+      "stdout": "{\"status\": \"completed\", \"usage\": {\"cost\": {\"currency\": \"EUR\", \"total_cost\": 1}}}",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": true,
+        "text": "",
+        "raw": {
+          "status": "completed",
+          "usage": {
+            "cost": {
+              "currency": "EUR",
+              "total_cost": 1
+            }
+          }
+        },
+        "tokens_sent": null,
+        "tokens_received": null,
+        "tokens_cached_in": null,
+        "tokens_cache_write": null,
+        "finish_reason": "completed",
+        "warnings": [],
+        "cost_usd": null,
+        "citations": []
+      }
+    },
+    {
+      "stream": false,
+      "returncode": 0,
+      "stdout": "{\"status\": \"failed\", \"error\": {\"code\": \"invalid_request\", \"message\": \"invalid request\", \"type\": \"invalid_request\"}}",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 22) model='m' url=https://api.perplexity.ai/v1/agent: invalid request",
+        "retry": {
+          "retryable": false,
+          "status": 400,
+          "retry_after": null,
+          "error_code": "invalid_request"
+        }
+      }
+    },
+    {
+      "stream": false,
+      "returncode": 0,
+      "stdout": "{\"status\": \"failed\", \"error\": {\"type\": \"overloaded\", \"code\": \"x\"}}",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 22) model='m' url=https://api.perplexity.ai/v1/agent: {\"error\": {\"type\": \"overloaded\", \"code\": \"x\"}}",
+        "retry": {
+          "retryable": true,
+          "status": 429,
+          "retry_after": null,
+          "error_code": "x"
+        }
+      }
+    },
+    {
+      "stream": false,
+      "returncode": 0,
+      "stdout": "{\"status\": \"failed\", \"error\": \"a text\"}",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 22) model='m' url=https://api.perplexity.ai/v1/agent: a text",
+        "retry": {
+          "retryable": false,
+          "status": null,
+          "retry_after": null,
+          "error_code": null
+        }
+      }
+    },
+    {
+      "stream": false,
+      "returncode": 0,
+      "stdout": "{\"status\": \"queued\"}",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 22) model='m' url=https://api.perplexity.ai/v1/agent: the reply holds no answer (status: 'queued')",
+        "retry": {
+          "retryable": false,
+          "status": null,
+          "retry_after": null,
+          "error_code": null
+        }
+      }
+    },
+    {
+      "stream": false,
+      "returncode": 0,
+      "stdout": "{}",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 22) model='m' url=https://api.perplexity.ai/v1/agent: the reply holds no answer (status: None)",
+        "retry": {
+          "retryable": false,
+          "status": null,
+          "retry_after": null,
+          "error_code": null
+        }
+      }
+    },
+    {
+      "stream": false,
+      "returncode": 0,
+      "stdout": "[]",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "RuntimeError",
+        "message": "Perplexity returned no JSON object: []",
+        "retry": {
+          "retryable": false,
+          "status": null,
+          "retry_after": null,
+          "error_code": null
+        }
+      }
+    },
+    {
+      "stream": false,
+      "returncode": 0,
+      "stdout": "not json",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "RuntimeError",
+        "message": "Perplexity returned no JSON object: not json",
+        "retry": {
+          "retryable": false,
+          "status": null,
+          "retry_after": null,
+          "error_code": null
+        }
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 0,
+      "stdout": "event: x\ndata: {\"type\": \"response.created\", \"response\": {\"status\": \"in_progress\"}}\n\nevent: x\ndata: {\"type\": \"response.reasoning.search_results\", \"results\": [{\"id\": 2, \"url\": \"https://example.com/b\", \"title\": \"B\", \"date\": null, \"snippet\": \"s\"}, {\"id\": 1, \"url\": \"https://example.com/a\", \"title\": \"A\", \"date\": \"2026-05-01\"}, {\"url\": \"https://example.com/c\", \"title\": \"\"}, {\"id\": 3, \"title\": \"without an address\"}, \"no object\"]}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"hi\"}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"[1]\"}\n\nevent: x\ndata: {\"type\": \"response.completed\", \"response\": {\"status\": \"completed\", \"error\": null, \"output\": [{\"type\": \"search_results\", \"queries\": [\"q\"], \"results\": [{\"id\": 2, \"url\": \"https://example.com/b\", \"title\": \"B\", \"date\": null, \"snippet\": \"s\"}, {\"id\": 1, \"url\": \"https://example.com/a\", \"title\": \"A\", \"date\": \"2026-05-01\"}, {\"url\": \"https://example.com/c\", \"title\": \"\"}, {\"id\": 3, \"title\": \"without an address\"}, \"no object\"]}, {\"type\": \"message\", \"content\": [{\"type\": \"output_text\", \"text\": \" hi[1] \"}]}], \"usage\": {\"input_tokens\": 120, \"output_tokens\": 9, \"input_tokens_details\": {\"cached_tokens\": 100, \"cache_read_input_tokens\": 90, \"cache_creation_input_tokens\": 15}, \"cost\": {\"currency\": \"USD\", \"total_cost\": 0.0055}}}}\n\n",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": true,
+        "text": "hi[1]",
+        "raw": {
+          "status": "completed",
+          "error": null,
+          "output": [
+            {
+              "type": "search_results",
+              "queries": [
+                "q"
+              ],
+              "results": [
+                {
+                  "id": 2,
+                  "url": "https://example.com/b",
+                  "title": "B",
+                  "date": null,
+                  "snippet": "s"
+                },
+                {
+                  "id": 1,
+                  "url": "https://example.com/a",
+                  "title": "A",
+                  "date": "2026-05-01"
+                },
+                {
+                  "url": "https://example.com/c",
+                  "title": ""
+                },
+                {
+                  "id": 3,
+                  "title": "without an address"
+                },
+                "no object"
+              ]
+            },
+            {
+              "type": "message",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": " hi[1] "
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "output_tokens": 9,
+            "input_tokens_details": {
+              "cached_tokens": 100,
+              "cache_read_input_tokens": 90,
+              "cache_creation_input_tokens": 15
+            },
+            "cost": {
+              "currency": "USD",
+              "total_cost": 0.0055
+            }
+          }
+        },
+        "tokens_sent": 120,
+        "tokens_received": 9,
+        "tokens_cached_in": 90,
+        "tokens_cache_write": 15,
+        "finish_reason": "completed",
+        "warnings": [],
+        "cost_usd": 0.0055,
+        "citations": [
+          {
+            "id": 1,
+            "title": "A",
+            "url": "https://example.com/a",
+            "date": "2026-05-01"
+          },
+          {
+            "id": 2,
+            "title": "B",
+            "url": "https://example.com/b"
+          },
+          {
+            "url": "https://example.com/c"
+          }
+        ]
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 0,
+      "stdout": "event: x\ndata: {\"type\": \"response.created\", \"response\": {\"status\": \"in_progress\"}}\n\nevent: x\ndata: {\"type\": \"response.reasoning.search_results\", \"results\": [{\"id\": 2, \"url\": \"https://example.com/b\", \"title\": \"B\", \"date\": null, \"snippet\": \"s\"}, {\"id\": 1, \"url\": \"https://example.com/a\", \"title\": \"A\", \"date\": \"2026-05-01\"}, {\"url\": \"https://example.com/c\", \"title\": \"\"}, {\"id\": 3, \"title\": \"without an address\"}, \"no object\"]}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"hi\"}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"[1]\"}\n\nevent: x\ndata: {\"type\": \"response.completed\", \"response\": {\"usage\": {\"input_tokens\": 120, \"output_tokens\": 9, \"input_tokens_details\": {\"cached_tokens\": 100, \"cache_read_input_tokens\": 90, \"cache_creation_input_tokens\": 15}, \"cost\": {\"currency\": \"USD\", \"total_cost\": 0.0055}}}}\n\n",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": true,
+        "text": "hi[1]",
+        "raw": {
+          "status": "completed",
+          "usage": {
+            "input_tokens": 120,
+            "output_tokens": 9,
+            "input_tokens_details": {
+              "cached_tokens": 100,
+              "cache_read_input_tokens": 90,
+              "cache_creation_input_tokens": 15
+            },
+            "cost": {
+              "currency": "USD",
+              "total_cost": 0.0055
+            }
+          },
+          "output": [
+            {
+              "type": "search_results",
+              "results": [
+                {
+                  "id": 2,
+                  "url": "https://example.com/b",
+                  "title": "B",
+                  "date": null,
+                  "snippet": "s"
+                },
+                {
+                  "id": 1,
+                  "url": "https://example.com/a",
+                  "title": "A",
+                  "date": "2026-05-01"
+                },
+                {
+                  "url": "https://example.com/c",
+                  "title": ""
+                },
+                {
+                  "id": 3,
+                  "title": "without an address"
+                },
+                "no object"
+              ]
+            },
+            {
+              "type": "message",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "hi[1]"
+                }
+              ]
+            }
+          ]
+        },
+        "tokens_sent": 120,
+        "tokens_received": 9,
+        "tokens_cached_in": 90,
+        "tokens_cache_write": 15,
+        "finish_reason": "completed",
+        "warnings": [],
+        "cost_usd": 0.0055,
+        "citations": [
+          {
+            "id": 1,
+            "title": "A",
+            "url": "https://example.com/a",
+            "date": "2026-05-01"
+          },
+          {
+            "id": 2,
+            "title": "B",
+            "url": "https://example.com/b"
+          },
+          {
+            "url": "https://example.com/c"
+          }
+        ]
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 0,
+      "stdout": "event: x\ndata: {\"type\": \"response.created\", \"response\": {\"status\": \"in_progress\"}}\n\nevent: x\ndata: {\"type\": \"response.reasoning.search_results\", \"results\": [{\"id\": 2, \"url\": \"https://example.com/b\", \"title\": \"B\", \"date\": null, \"snippet\": \"s\"}, {\"id\": 1, \"url\": \"https://example.com/a\", \"title\": \"A\", \"date\": \"2026-05-01\"}, {\"url\": \"https://example.com/c\", \"title\": \"\"}, {\"id\": 3, \"title\": \"without an address\"}, \"no object\"]}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"hi\"}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"[1]\"}\n\nevent: x\ndata: {\"type\": \"response.completed\"}\n\n",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": true,
+        "text": "hi[1]",
+        "raw": {
+          "status": "completed",
+          "output": [
+            {
+              "type": "search_results",
+              "results": [
+                {
+                  "id": 2,
+                  "url": "https://example.com/b",
+                  "title": "B",
+                  "date": null,
+                  "snippet": "s"
+                },
+                {
+                  "id": 1,
+                  "url": "https://example.com/a",
+                  "title": "A",
+                  "date": "2026-05-01"
+                },
+                {
+                  "url": "https://example.com/c",
+                  "title": ""
+                },
+                {
+                  "id": 3,
+                  "title": "without an address"
+                },
+                "no object"
+              ]
+            },
+            {
+              "type": "message",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "hi[1]"
+                }
+              ]
+            }
+          ]
+        },
+        "tokens_sent": null,
+        "tokens_received": null,
+        "tokens_cached_in": null,
+        "tokens_cache_write": null,
+        "finish_reason": "completed",
+        "warnings": [],
+        "cost_usd": null,
+        "citations": [
+          {
+            "id": 1,
+            "title": "A",
+            "url": "https://example.com/a",
+            "date": "2026-05-01"
+          },
+          {
+            "id": 2,
+            "title": "B",
+            "url": "https://example.com/b"
+          },
+          {
+            "url": "https://example.com/c"
+          }
+        ]
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 0,
+      "stdout": "event: x\ndata: {\"type\": \"response.created\", \"response\": {\"status\": \"in_progress\"}}\n\nevent: x\ndata: {\"type\": \"response.reasoning.search_results\", \"results\": [{\"id\": 2, \"url\": \"https://example.com/b\", \"title\": \"B\", \"date\": null, \"snippet\": \"s\"}, {\"id\": 1, \"url\": \"https://example.com/a\", \"title\": \"A\", \"date\": \"2026-05-01\"}, {\"url\": \"https://example.com/c\", \"title\": \"\"}, {\"id\": 3, \"title\": \"without an address\"}, \"no object\"]}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"hi\"}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"[1]\"}\n\nevent: x\ndata: {\"type\": \"response.incomplete\", \"response\": {\"status\": \"incomplete\", \"incomplete_details\": {\"reason\": \"max_output_tokens\"}, \"output\": [{\"type\": \"message\", \"content\": [{\"type\": \"output_text\", \"text\": \" hi[1] \"}]}, {\"type\": \"message\", \"content\": [{\"type\": \"output_text\", \"text\": \" hi[1] \"}]}], \"usage\": {\"input_tokens\": true, \"input_tokens_details\": {\"cached_tokens\": 4}, \"cost\": {\"currency\": \"USD\", \"total_cost\": 1}}}}\n\n",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": true,
+        "text": "hi[1]  hi[1]",
+        "raw": {
+          "status": "incomplete",
+          "incomplete_details": {
+            "reason": "max_output_tokens"
+          },
+          "output": [
+            {
+              "type": "search_results",
+              "results": [
+                {
+                  "id": 2,
+                  "url": "https://example.com/b",
+                  "title": "B",
+                  "date": null,
+                  "snippet": "s"
+                },
+                {
+                  "id": 1,
+                  "url": "https://example.com/a",
+                  "title": "A",
+                  "date": "2026-05-01"
+                },
+                {
+                  "url": "https://example.com/c",
+                  "title": ""
+                },
+                {
+                  "id": 3,
+                  "title": "without an address"
+                },
+                "no object"
+              ]
+            },
+            {
+              "type": "message",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": " hi[1] "
+                }
+              ]
+            },
+            {
+              "type": "message",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": " hi[1] "
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": true,
+            "input_tokens_details": {
+              "cached_tokens": 4
+            },
+            "cost": {
+              "currency": "USD",
+              "total_cost": 1
+            }
+          }
+        },
+        "tokens_sent": null,
+        "tokens_received": null,
+        "tokens_cached_in": 4,
+        "tokens_cache_write": null,
+        "finish_reason": "max_output_tokens",
+        "warnings": [],
+        "cost_usd": 1.0,
+        "citations": [
+          {
+            "id": 1,
+            "title": "A",
+            "url": "https://example.com/a",
+            "date": "2026-05-01"
+          },
+          {
+            "id": 2,
+            "title": "B",
+            "url": "https://example.com/b"
+          },
+          {
+            "url": "https://example.com/c"
+          }
+        ]
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 0,
+      "stdout": "event: x\ndata: {\"type\": \"response.created\", \"response\": {\"status\": \"in_progress\"}}\n\nevent: x\ndata: {\"type\": \"response.reasoning.search_results\", \"results\": [{\"id\": 2, \"url\": \"https://example.com/b\", \"title\": \"B\", \"date\": null, \"snippet\": \"s\"}, {\"id\": 1, \"url\": \"https://example.com/a\", \"title\": \"A\", \"date\": \"2026-05-01\"}, {\"url\": \"https://example.com/c\", \"title\": \"\"}, {\"id\": 3, \"title\": \"without an address\"}, \"no object\"]}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"hi\"}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"[1]\"}\n\nevent: x\ndata: {\"type\": \"response.failed\", \"error\": {\"code\": 429, \"message\": \"try later\", \"type\": \"request_rate_limit_exceeded\"}}\n\n",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 22) model='m' url=https://api.perplexity.ai/v1/agent: try later",
+        "retry": {
+          "retryable": true,
+          "status": 429,
+          "retry_after": null,
+          "error_code": "request_rate_limit_exceeded"
+        }
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 0,
+      "stdout": "event: x\ndata: {\"type\": \"response.created\", \"response\": {\"status\": \"in_progress\"}}\n\nevent: x\ndata: {\"type\": \"response.reasoning.search_results\", \"results\": [{\"id\": 2, \"url\": \"https://example.com/b\", \"title\": \"B\", \"date\": null, \"snippet\": \"s\"}, {\"id\": 1, \"url\": \"https://example.com/a\", \"title\": \"A\", \"date\": \"2026-05-01\"}, {\"url\": \"https://example.com/c\", \"title\": \"\"}, {\"id\": 3, \"title\": \"without an address\"}, \"no object\"]}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"hi\"}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"[1]\"}\n\nevent: x\ndata: {\"type\": \"response.failed\"}\n\n",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 22) model='m' url=https://api.perplexity.ai/v1/agent: {\"error\": {}}",
+        "retry": {
+          "retryable": false,
+          "status": null,
+          "retry_after": null,
+          "error_code": null
+        }
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 0,
+      "stdout": "event: x\ndata: {\"error\": {\"code\": \"invalid_request\", \"message\": \"invalid request\", \"type\": \"invalid_request\"}}\n\n",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 22) model='m' url=https://api.perplexity.ai/v1/agent: invalid request",
+        "retry": {
+          "retryable": false,
+          "status": 400,
+          "retry_after": null,
+          "error_code": "invalid_request"
+        }
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 0,
+      "stdout": "event: x\ndata: {\"type\": \"response.created\", \"response\": {\"status\": \"in_progress\"}}\n\nevent: x\ndata: {\"type\": \"response.reasoning.search_results\", \"results\": [{\"id\": 2, \"url\": \"https://example.com/b\", \"title\": \"B\", \"date\": null, \"snippet\": \"s\"}, {\"id\": 1, \"url\": \"https://example.com/a\", \"title\": \"A\", \"date\": \"2026-05-01\"}, {\"url\": \"https://example.com/c\", \"title\": \"\"}, {\"id\": 3, \"title\": \"without an address\"}, \"no object\"]}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"hi\"}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"[1]\"}\n\n",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 18) model='m' url=https://api.perplexity.ai/v1/agent: curl: (18) transfer closed with outstanding read data remaining",
+        "retry": {
+          "retryable": true,
+          "status": null,
+          "retry_after": null,
+          "error_code": null
+        }
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 0,
+      "stdout": ": keepalive\ndata: {broken\n\ndata: 1\n\nevent: x\ndata: {\"type\": \"response.completed\", \"response\": {\"status\": \"completed\", \"error\": null, \"output\": [{\"type\": \"search_results\", \"queries\": [\"q\"], \"results\": [{\"id\": 2, \"url\": \"https://example.com/b\", \"title\": \"B\", \"date\": null, \"snippet\": \"s\"}, {\"id\": 1, \"url\": \"https://example.com/a\", \"title\": \"A\", \"date\": \"2026-05-01\"}, {\"url\": \"https://example.com/c\", \"title\": \"\"}, {\"id\": 3, \"title\": \"without an address\"}, \"no object\"]}, {\"type\": \"message\", \"content\": [{\"type\": \"output_text\", \"text\": \" hi[1] \"}]}], \"usage\": {\"input_tokens\": 120, \"output_tokens\": 9, \"input_tokens_details\": {\"cached_tokens\": 100, \"cache_read_input_tokens\": 90, \"cache_creation_input_tokens\": 15}, \"cost\": {\"currency\": \"USD\", \"total_cost\": 0.0055}}}}\n\ndata: [DONE]\n",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": true,
+        "text": "hi[1]",
+        "raw": {
+          "status": "completed",
+          "error": null,
+          "output": [
+            {
+              "type": "search_results",
+              "queries": [
+                "q"
+              ],
+              "results": [
+                {
+                  "id": 2,
+                  "url": "https://example.com/b",
+                  "title": "B",
+                  "date": null,
+                  "snippet": "s"
+                },
+                {
+                  "id": 1,
+                  "url": "https://example.com/a",
+                  "title": "A",
+                  "date": "2026-05-01"
+                },
+                {
+                  "url": "https://example.com/c",
+                  "title": ""
+                },
+                {
+                  "id": 3,
+                  "title": "without an address"
+                },
+                "no object"
+              ]
+            },
+            {
+              "type": "message",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": " hi[1] "
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "output_tokens": 9,
+            "input_tokens_details": {
+              "cached_tokens": 100,
+              "cache_read_input_tokens": 90,
+              "cache_creation_input_tokens": 15
+            },
+            "cost": {
+              "currency": "USD",
+              "total_cost": 0.0055
+            }
+          }
+        },
+        "tokens_sent": 120,
+        "tokens_received": 9,
+        "tokens_cached_in": 90,
+        "tokens_cache_write": 15,
+        "finish_reason": "completed",
+        "warnings": [
+          "adapter 'perplexity' skipped 2 stream line(s) that failed to parse; first: '{broken'"
+        ],
+        "cost_usd": 0.0055,
+        "citations": [
+          {
+            "id": 1,
+            "title": "A",
+            "url": "https://example.com/a",
+            "date": "2026-05-01"
+          },
+          {
+            "id": 2,
+            "title": "B",
+            "url": "https://example.com/b"
+          },
+          {
+            "url": "https://example.com/c"
+          }
+        ]
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 0,
+      "stdout": "{\"status\": \"completed\", \"error\": null, \"output\": [{\"type\": \"search_results\", \"queries\": [\"q\"], \"results\": [{\"id\": 2, \"url\": \"https://example.com/b\", \"title\": \"B\", \"date\": null, \"snippet\": \"s\"}, {\"id\": 1, \"url\": \"https://example.com/a\", \"title\": \"A\", \"date\": \"2026-05-01\"}, {\"url\": \"https://example.com/c\", \"title\": \"\"}, {\"id\": 3, \"title\": \"without an address\"}, \"no object\"]}, {\"type\": \"message\", \"content\": [{\"type\": \"output_text\", \"text\": \" hi[1] \"}]}], \"usage\": {\"input_tokens\": 120, \"output_tokens\": 9, \"input_tokens_details\": {\"cached_tokens\": 100, \"cache_read_input_tokens\": 90, \"cache_creation_input_tokens\": 15}, \"cost\": {\"currency\": \"USD\", \"total_cost\": 0.0055}}}",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": true,
+        "text": "hi[1]",
+        "raw": {
+          "status": "completed",
+          "error": null,
+          "output": [
+            {
+              "type": "search_results",
+              "queries": [
+                "q"
+              ],
+              "results": [
+                {
+                  "id": 2,
+                  "url": "https://example.com/b",
+                  "title": "B",
+                  "date": null,
+                  "snippet": "s"
+                },
+                {
+                  "id": 1,
+                  "url": "https://example.com/a",
+                  "title": "A",
+                  "date": "2026-05-01"
+                },
+                {
+                  "url": "https://example.com/c",
+                  "title": ""
+                },
+                {
+                  "id": 3,
+                  "title": "without an address"
+                },
+                "no object"
+              ]
+            },
+            {
+              "type": "message",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": " hi[1] "
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "output_tokens": 9,
+            "input_tokens_details": {
+              "cached_tokens": 100,
+              "cache_read_input_tokens": 90,
+              "cache_creation_input_tokens": 15
+            },
+            "cost": {
+              "currency": "USD",
+              "total_cost": 0.0055
+            }
+          }
+        },
+        "tokens_sent": 120,
+        "tokens_received": 9,
+        "tokens_cached_in": 90,
+        "tokens_cache_write": 15,
+        "finish_reason": "completed",
+        "warnings": [],
+        "cost_usd": 0.0055,
+        "citations": [
+          {
+            "id": 1,
+            "title": "A",
+            "url": "https://example.com/a",
+            "date": "2026-05-01"
+          },
+          {
+            "id": 2,
+            "title": "B",
+            "url": "https://example.com/b"
+          },
+          {
+            "url": "https://example.com/c"
+          }
+        ]
+      }
+    },
+    {
+      "stream": false,
+      "returncode": 22,
+      "stdout": "{\"error\": {\"code\": 429, \"message\": \"try later\", \"type\": \"request_rate_limit_exceeded\"}}",
+      "stderr": "curl: (22) The requested URL returned error: 429",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 22) model='m' url=https://api.perplexity.ai/v1/agent: try later",
+        "retry": {
+          "retryable": true,
+          "status": 429,
+          "retry_after": null,
+          "error_code": "request_rate_limit_exceeded"
+        }
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 22,
+      "stdout": "{\"error\": {\"code\": 429, \"message\": \"try later\", \"type\": \"request_rate_limit_exceeded\"}}",
+      "stderr": "curl: (22) The requested URL returned error: 429",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 22) model='m' url=https://api.perplexity.ai/v1/agent: try later",
+        "retry": {
+          "retryable": true,
+          "status": 429,
+          "retry_after": null,
+          "error_code": "request_rate_limit_exceeded"
+        }
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 18,
+      "stdout": "event: x\ndata: {\"type\": \"response.created\", \"response\": {\"status\": \"in_progress\"}}\n\nevent: x\ndata: {\"type\": \"response.reasoning.search_results\", \"results\": [{\"id\": 2, \"url\": \"https://example.com/b\", \"title\": \"B\", \"date\": null, \"snippet\": \"s\"}, {\"id\": 1, \"url\": \"https://example.com/a\", \"title\": \"A\", \"date\": \"2026-05-01\"}, {\"url\": \"https://example.com/c\", \"title\": \"\"}, {\"id\": 3, \"title\": \"without an address\"}, \"no object\"]}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"hi\"}\n\nevent: x\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"[1]\"}\n\n",
+      "stderr": "curl: (18) transfer closed with outstanding read data remaining",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 18) model='m' url=https://api.perplexity.ai/v1/agent: curl: (18) transfer closed with outstanding read data remaining",
+        "retry": {
+          "retryable": true,
+          "status": null,
+          "retry_after": null,
+          "error_code": null
+        }
+      }
+    },
+    {
+      "stream": true,
+      "returncode": 28,
+      "stdout": "",
+      "stderr": "",
+      "model": "m",
+      "result": {
+        "ok": false,
+        "class": "AdapterCallError",
+        "message": "perplexity request failed (curl exit 28) model='m' url=https://api.perplexity.ai/v1/agent: no response body",
+        "retry": {
+          "retryable": true,
+          "status": null,
+          "retry_after": null,
+          "error_code": null
+        }
+      }
+    }
+  ],
   "temperature_cases": [
     {
       "model": "claude-sonnet-5",

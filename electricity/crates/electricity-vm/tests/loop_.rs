@@ -928,6 +928,7 @@ impl electricity_vm::Adapter for YesAdapter {
             finish_reason: None,
             warnings: Vec::new(),
             cost_usd: None,
+            citations: None,
         })
     }
 

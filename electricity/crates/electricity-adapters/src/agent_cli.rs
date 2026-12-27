@@ -141,6 +141,7 @@ pub fn build_generate_result(
         finish_reason: result.finish_reason,
         warnings: crate::ignored_options_warning(adapter_name, options, &[]),
         cost_usd: result.cost_usd,
+        citations: None,
     }
 }
 

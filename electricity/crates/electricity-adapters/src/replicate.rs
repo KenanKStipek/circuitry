@@ -145,6 +145,7 @@ pub fn interpret_outcome(
         finish_reason: None,
         warnings: crate::ignored_options_warning(name, options, &[]),
         cost_usd: None,
+        citations: None,
     })
 }
 
