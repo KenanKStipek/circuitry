@@ -1,0 +1,62 @@
+- request:
+    method: POST
+    path: /v1/agent
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: text/event-stream
+    body: |
+      event: response.created
+      data: {"type": "response.created", "sequence_number": 0, "response": {"id": "resp_1", "object": "response", "created_at": 1790000000, "model": "fast", "status": "in_progress", "error": null, "incomplete_details": null, "output": [], "usage": null}}
+
+      event: response.failed
+      data: {"type": "response.failed", "sequence_number": 1, "error": {"code": "overloaded", "message": "upstream model is overloaded, please try again later", "type": "overloaded"}}
+- request:
+    method: POST
+    path: /v1/agent
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: text/event-stream
+    body: |
+      : keepalive
+
+      event: response.created
+      data: {"type": "response.created", "sequence_number": 0, "response": {"id": "resp_1", "object": "response", "created_at": 1790000000, "model": "fast", "status": "in_progress", "error": null, "incomplete_details": null, "output": [], "usage": null}}
+
+      event: response.reasoning.search_queries
+      data: {"type": "response.reasoning.search_queries", "sequence_number": 1, "call_id": "call_1", "queries": ["harbour tides"]}
+
+      event: response.reasoning.search_results
+      data: {"type": "response.reasoning.search_results", "sequence_number": 2, "call_id": "call_1", "results": [{"id": 1, "title": "The harbour's tide tables", "url": "https://harbour.example/tides?year=2026&lang=en", "snippet": "Made-up text of a page.", "source": "web", "date": "2026-05-01", "last_updated": "2026-05-02"}, {"id": 2, "title": "Tides, explained", "url": "https://tides.example/why", "snippet": "Made-up text of a page.", "source": "web", "date": null, "last_updated": "2026-03-30"}]}
+
+      event: response.output_text.delta
+      data: {"type": "response.output_text.delta", "sequence_number": 3, "item_id": "msg_1", "output_index": 1, "content_index": 0, "delta": "High tide is "}
+
+      event: response.output_text.delta
+      data: {"type": "response.output_text.delta", "sequence_number": 4, "item_id": "msg_1", "output_index": 1, "content_index": 0, "delta": "at noon[1]."}
+
+      event: response.completed
+      data: {"type": "response.completed", "sequence_number": 5, "response": {"id": "resp_1", "object": "response", "created_at": 1790000000, "model": "openai/gpt-6-luna", "status": "completed", "error": null, "incomplete_details": null, "output": [{"type": "search_results", "queries": ["harbour tides"], "results": [{"id": 1, "title": "The harbour's tide tables", "url": "https://harbour.example/tides?year=2026&lang=en", "snippet": "Made-up text of a page.", "source": "web", "date": "2026-05-01", "last_updated": "2026-05-02"}, {"id": 2, "title": "Tides, explained", "url": "https://tides.example/why", "snippet": "Made-up text of a page.", "source": "web", "date": null, "last_updated": "2026-03-30"}]}, {"type": "message", "id": "msg_1", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "High tide is at noon[1].", "annotations": [], "logprobs": []}]}], "usage": {"input_tokens": 700, "output_tokens": 8, "total_tokens": 708, "input_tokens_details": {"cached_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}, "cost": {"currency": "USD", "input_cost": 0, "output_cost": 0, "total_cost": 0.0022}, "tool_calls_details": {"search_web": {"invocation": 1}}}, "effort": "fast@2026-11-11.0"}}
+- request:
+    method: POST
+    path: /v1/agent
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: text/event-stream
+    body: |
+      event: response.created
+      data: {"type": "response.created", "sequence_number": 0, "response": {"id": "resp_1", "object": "response", "created_at": 1790000000, "model": "fast", "status": "in_progress", "error": null, "incomplete_details": null, "output": [], "usage": null}}
+
+      event: response.reasoning.search_results
+      data: {"type": "response.reasoning.search_results", "sequence_number": 2, "call_id": "call_1", "results": [{"id": 1, "title": "The harbour's tide tables", "url": "https://harbour.example/tides?year=2026&lang=en", "snippet": "Made-up text of a page.", "source": "web", "date": "2026-05-01", "last_updated": "2026-05-02"}, {"id": 2, "title": "Tides, explained", "url": "https://tides.example/why", "snippet": "Made-up text of a page.", "source": "web", "date": null, "last_updated": "2026-03-30"}]}
+
+      event: response.output_text.delta
+      data: {"type": "response.output_text.delta", "sequence_number": 3, "item_id": "msg_1", "output_index": 1, "content_index": 0, "delta": "At one[2]."}
+
+      event: response.completed
+      data: {"type": "response.completed", "sequence_number": 4, "response": {"id": "resp_1", "object": "response", "created_at": 1790000000, "model": "openai/gpt-6-luna", "status": "completed", "error": null, "incomplete_details": null, "output": [], "usage": {"input_tokens": 710, "output_tokens": 4, "total_tokens": 714, "input_tokens_details": {"cached_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}, "cost": {"currency": "USD", "input_cost": 0, "output_cost": 0, "total_cost": 0.002}, "tool_calls_details": {"search_web": {"invocation": 1}}}}}

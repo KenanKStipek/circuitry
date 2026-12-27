@@ -679,7 +679,7 @@ class PromptRuntime:
                   tokens_sent_total, tokens_received_total, error, dry_run,
                   fallback_attempts, fallback_recovered, retries_used?,
                   complexity?, assets?, finish_reason?, warnings?, cost_usd?,
-                  attempts?}
+                  citations?, attempts?}
 
     ``meta.created_at`` is the start of this pass's first attempt, not reset
     on a retry. ``meta.retries_used`` is set on both a successful and a
@@ -704,7 +704,8 @@ class PromptRuntime:
     ``assets`` (one ``{kind, ref, size?, sha256?, media_type?}`` per image
     sent — never the bytes), ``finish_reason`` (when the provider reports
     one), ``cost_usd`` (the winning attempt's cost, when its adapter reports
-    one) and ``warnings`` (a reply cut off at the length limit, options an
+    one), ``citations`` (the sources of the answer, when its adapter reports
+    them) and ``warnings`` (a reply cut off at the length limit, options an
     adapter ignored, an asset kind no adapter sends) appear only when they
     have something to say.
 
@@ -939,6 +940,7 @@ class PromptRuntime:
             "warnings",
             "assets",
             "cost_usd",
+            "citations",
             "template_files",
             "error_code",
             "http_status",
@@ -1243,6 +1245,9 @@ class PromptRuntime:
                     cost_usd = getattr(res, "cost_usd", None)
                     if cost_usd is not None:
                         meta["cost_usd"] = cost_usd
+                    citations = getattr(res, "citations", None)
+                    if citations is not None:
+                        meta["citations"] = list(citations)
                     meta["fallback_attempts"] = attempts_meta
                     meta["fallback_recovered"] = len(attempts_meta) > 1
                     meta["completed_at"] = _now_iso()

@@ -310,7 +310,7 @@ Per-effect-type `meta` (confirmed field sets from live runs):
   one entry per attempt, oldest first -- see "Every attempt" below; issue #668),
   answer? (boolean/number prompt_type only),
   complexity? (scoring enabled only), band? nested under complexity,
-  decomposition? (decomposition triggered only), finish_reason?, warnings?,
+  decomposition? (decomposition triggered only), finish_reason?, warnings?, citations?,
   assets?, template_files? (a `file: {from: ...}` source read at dispatch only),
   error_code? and http_status? (a failed prompt only, from the attempt whose
   error ended the effect -- the last entry of the final pass's own
