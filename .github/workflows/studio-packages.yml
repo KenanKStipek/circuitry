@@ -5,6 +5,7 @@ name: studio packages
 
 on:
   pull_request:
+    # Not on a draft PR; ready_for_review runs them once the PR is marked ready.
     types: [opened, synchronize, reopened, ready_for_review]
     paths: &paths
       - "studio/Cargo.toml"
@@ -33,6 +34,7 @@ permissions:
 
 jobs:
   electricity:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     uses: ./.github/workflows/rust-release-build.yml
     with:
       build-image: false
@@ -42,26 +44,3 @@ jobs:
   packages:
     needs: electricity
     uses: ./.github/workflows/studio-release-build.yml
-
-  # Only for now: what Windows itself says of an app without a certificate.
-  words:
-    strategy:
-      matrix:
-        os: [windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    steps:
-      - shell: python
-        run: |
-          import glob, os, re
-          words = ("protected your PC", "unrecognized app from", "Run anyway")
-          needles = [w.encode(e) for w in words for e in ("utf-8", "utf-16-le")]
-          files = glob.glob("C:/Windows/System32/en-US/*") + glob.glob("C:/Windows/System32/*.dll") + glob.glob("C:/Windows/System32/*.exe") + glob.glob("C:/Windows/SystemResources/*") + glob.glob("C:/Windows/SystemApps/**/*.pri", recursive=True) + glob.glob("C:/Windows/System32/SecurityHealth/**/*", recursive=True)
-          for name in files:
-              if not os.path.isfile(name): continue
-              try: data = open(name, "rb").read()
-              except OSError: continue
-              for needle in needles:
-                  at = data.find(needle)
-                  if at >= 0:
-                      print("|", name, "|", data[max(0, at - 1500):at + 1500].replace(b"\0", b"").decode("latin-1").replace("\n", " ").replace("\r", " "))
