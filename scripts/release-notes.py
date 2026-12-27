@@ -37,7 +37,7 @@ pipx install {files}/circuitry_cof-{version}-py3-none-any.whl
 ```
 
 `osi` and `electricity` are single binaries for macOS (Apple silicon) and Linux (x86_64 and arm64), and `electricity` \
-also for Windows (x86_64 and arm64). For `osi` on a Mac:
+also for Macs with an Intel processor and for Windows (x86_64 and arm64). For `osi` on a Mac:
 
 ```bash
 curl -L {files}/osi-{cargo_version}-aarch64-apple-darwin.tar.gz | tar xz
@@ -50,11 +50,15 @@ For `electricity` on Windows, in PowerShell:
 & ([scriptblock]::Create((irm {raw}/scripts/install.ps1))) -Version {version}
 ```
 
-Each archive has a `.sha256` file beside it. electricity also has a container image, \
+Circuitry Studio, the desktop app, has packages for macOS, Windows and Linux, and brings `electricity` along: \
+[how to install it]({tree}/docs/studio.md).
+
+Each archive and package has a `.sha256` file beside it. electricity also has a container image, \
 `ghcr.io/{owner}/electricity:{cargo_version}`.
 
 **Previews:** [electricity]({tree}/electricity/README.md) runs many orchestrations and refuses, with a clear message, \
-what it doesn't support yet. [osi]({tree}/oscilloscope/README.md) watches and launches a run on either engine.
+what it doesn't support yet. [osi]({tree}/oscilloscope/README.md) watches and launches a run on either engine. \
+[Circuitry Studio]({tree}/studio/README.md) is a desktop app for the same documents.
 """
 
 

@@ -130,8 +130,8 @@ The Studio never edits that file itself.
 Your documents, runs, themes and settings stay, whichever way you remove it.
 
 - **macOS:** Move **Circuitry Studio** from **Applications** to the Trash. To remove its `electricity` too, delete `~/.local/bin/electricity`.
-- **Windows:** **Settings > Apps > Installed apps > Circuitry Studio > Uninstall**. It takes away the `electricity` that the Studio brought, and exactly the entry in your `Path` that it added. One that you installed yourself stays.
-- **Debian, Ubuntu:** `sudo apt remove circuitry-studio`. **Fedora:** `sudo dnf remove circuitry-studio`. The `electricity` in `/usr/bin` goes with it.
+- **Windows:** **Settings > Apps > Installed apps > Circuitry Studio > Uninstall**. It takes away the `electricity` that the Studio brought, and exactly the entry in your `Path` that it added. One that you installed yourself stays. If a document is still running, the uninstaller says that a part of `electricity` is left, and Windows removes it when you sign in next.
+- **Debian, Ubuntu:** `sudo apt remove circuitry-studio`. **Fedora:** `sudo dnf remove circuitry-studio`. **openSUSE:** `sudo zypper remove circuitry-studio`. The `electricity` in `/usr/bin` goes with it.
 - **AppImage:** Delete the file, and `~/.local/bin/electricity`.
 
 To remove the rest as well, delete `studio.json`, the folder `studio`, and the folders `io.github.kenankstipek.circuitry-studio` that are listed under [Where things are](#where-things-are).

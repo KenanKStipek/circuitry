@@ -289,6 +289,12 @@ The workflow marks these as `--prerelease` on GitHub. PyPI accepts the
 release but `pip install circuitry-cof` won't pick it up by default
 (consumers need `pip install --pre`).
 
+The Studio's `.deb` of a release candidate counts as newer than the release's:
+Tauri writes the version as it is, and `dpkg` sorts `0.2.0-rc.1` after `0.2.0`.
+Whoever installed the candidate removes it first (`sudo apt remove
+circuitry-studio`), or lets `apt` go back with `--allow-downgrades`. The `.rpm`
+has `0.2.0~rc.1` and is updated like any other.
+
 ## Yanking a bad release
 
 If a published version has a critical issue, **yank** it on PyPI
