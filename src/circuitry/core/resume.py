@@ -392,7 +392,7 @@ def own_node(node: Any, nodes: Mapping[str, Any], place: str | None, name: str) 
     if place_order(entry["by"]) < place_order(place):
         return None
     before = entry.get("before", ())
-    return next((v["node"] for v in before if v["by"] == place), WRITTEN_OVER)
+    return next((v["node"] for v in before if v["by"] == place and "node" in v), WRITTEN_OVER)
 
 
 def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> Resume:
@@ -430,8 +430,10 @@ def note_writer(store: Store, name: Any, place: str | None, *, goes_on: bool = F
 
     If the group can write a node again (``start_writes``), its ``meta.writes.<name>``
     says who wrote it last: ``by`` is the place, as in ``meta.unnamed``, and ``n`` the
-    order in the group. ``before`` has what was there, the last first, as far as a step
-    that a run can start from has seen it: each at the last time that it began.
+    order in the group. ``before`` has what was there, the last first, from its ``n``
+    ``to`` that of the step that wrote over it, and without a ``node`` if nothing was. It
+    keeps what a step that a run can start from has seen: each at the last time that it
+    began. Without ``before``, nothing was ever there.
     """
     if place is None or name not in store.noted:
         return
@@ -443,23 +445,22 @@ def note_writer(store: Store, name: Any, place: str | None, *, goes_on: bool = F
             return
         begun = [writes[head + other]["n"] for other in store.noted if head + other in writes]
         n = 1 + max(begun, default=0)
-        versions = list(last.get("before", ())) if last else []
         there = store.state.get(name)
         if there is None and store.branch_of is not None:
             there = store.branch_of.get(name)
-        if isinstance(there, dict):
-            by = {"by": last["by"], "n": last["n"]} if last else {"by": None, "n": 0}
-            versions.insert(0, {**by, "node": copy.deepcopy(there)})
-        if last:
-            begun.remove(last["n"])
-        before, newer = [], n
-        for version in versions:
-            if newer == n or any(version["n"] < b <= newer for b in begun):
-                before.append(version)
-            newer = version["n"]
-        entry = {"by": place, "n": n}
-        if before:
-            entry["before"] = before
+        entry: dict[str, Any] = {"by": place, "n": n}
+        if last or isinstance(there, dict):
+            last = last or {"by": None, "n": 0}
+            version = {"by": last["by"], "n": last["n"], "to": n}
+            if isinstance(there, dict):
+                version["node"] = copy.deepcopy(there)
+            versions = [version]
+            if last["n"]:
+                if place != "finally":  # A run can still start from the step before it.
+                    begun.remove(last["n"])
+                versions += last.get("before", [{"by": None, "n": 0, "to": last["n"]}])
+            begun.append(n)
+            entry["before"] = [v for v in versions if any(v["n"] < b <= v["to"] for b in begun)]
         writes[head + name] = entry
 
 
@@ -476,28 +477,30 @@ def take_back(
     place: str,
     name: str,
     is_later: Callable[[Mapping[str, Any]], bool],
-) -> None:
+    begun: int | None = None,
+) -> bool:
     """Undo what was written of *name* later than some moment. There is no node if
-    there was none."""
+    there was none. False if the moment is when *begun* began, and what was there then
+    isn't known any more."""
     entry = last_write(node, place, name)
     if entry is None or not is_later(entry):
-        return
+        return True
     writes, key = node["meta"]["writes"], _of_pass(place) + name
     versions = list(entry.get("before", ()))
     while versions and versions[0]["by"] is not None and is_later(versions[0]):
         versions.pop(0)
-    if not versions:
+    if begun is not None and "before" in entry and not (versions and begun <= versions[0]["to"]):
+        return False
+    last = versions[0] if versions else {"by": None}
+    if "node" in last:
+        nodes[name] = last["node"]
+    else:
         nodes.pop(name, None)
-        del writes[key]
-        return
-    last, earlier = versions[0], versions[1:]
-    nodes[name] = last["node"]
     if last["by"] is None:
         del writes[key]
-        return
-    writes[key] = {"by": last["by"], "n": last["n"]}
-    if earlier:
-        writes[key]["before"] = earlier
+    else:
+        writes[key] = {"by": last["by"], "n": last["n"], "before": versions[1:]}
+    return True
 
 
 def drop_bad_writes(state: Any) -> None:
@@ -514,7 +517,7 @@ def drop_bad_writes(state: Any) -> None:
         if isinstance(meta, dict) and "writes" in meta and not _is_writes(writes):
             del meta["writes"]
         elif isinstance(writes, dict):
-            stack += [v["node"] for entry in writes.values() for v in entry.get("before", ())]
+            stack += [v.get("node") for entry in writes.values() for v in entry.get("before", ())]
         stack += [node[key] for key in node if key not in ("value", "meta")]
 
 
@@ -532,7 +535,8 @@ def _is_entry(entry: Mapping[str, Any]) -> bool:
     newer = _MAX_N
     for version in (entry, *before):
         by, n = version.get("by"), version.get("n")
-        if type(n) is not int or not 0 <= n < newer:
+        to = version.get("to") if version is not entry else _MAX_N
+        if type(n) is not int or type(to) is not int or not 0 <= n < to <= newer:
             return False
         if by is None:
             # From before the group began, so it is the first.
@@ -540,7 +544,7 @@ def _is_entry(entry: Mapping[str, Any]) -> bool:
                 return False
         elif not isinstance(by, str) or not _PLACE.fullmatch(by) or n == 0:
             return False
-        if version is not entry and not isinstance(version.get("node"), dict):
+        if version is not entry and not isinstance(version.get("node", {}), dict):
             return False
         newer = n
     return True

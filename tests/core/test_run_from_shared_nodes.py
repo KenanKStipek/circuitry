@@ -120,6 +120,18 @@ effects:
     finally: [{type: prompt, name: s, template: "clean {{s.value}}"}]
   - {type: prompt, name: z, template: "z {{prime.g.s.value}}"}
 """
+LOOP_THEN_FINALLY = """
+effects:
+  - type: dynamic
+    name: g
+    effects:
+      - type: loop
+        max_iterations: 3
+        each: {in: input.files, as: file}
+        body: [{type: prompt, name: s, template: "{{file}} {{s.value}}"}]
+    finally: [{type: prompt, name: s, template: "clean {{s.value}}"}]
+  - {type: prompt, name: z, template: "z"}
+"""
 CHILD = """
 runtime: {state: {record_children: true}}
 effects:
@@ -170,6 +182,7 @@ AFTER_A_WHOLE_RUN = [
     (GROUP_IN_A_LOOP, "prime.g", ["a r <b q>", "b r", "z"]),
     (FINALLY, "prime.g.x", ["x <s>", "clean <s>", "z <clean <s>>"]),
     (FINALLY, "prime.g.s", ["s", "x <s>", "clean <s>", "z <clean <s>>"]),
+    (LOOP_THEN_FINALLY, "prime.g.s", ["r <q <p >>", "clean <r <q <p >>>", "z"]),
     (CHILD, "prime.child.review", ["review r", "again <patch r after <review q>>", "z <review r>"]),
     (CHILD, "prime.child.patch", ["again <patch r after <review q>>", "z <review r>"]),
 ]
@@ -288,7 +301,7 @@ def test_only_a_group_that_can_write_a_node_again_says_who_wrote_it(tmp_path: Pa
     ]
     # `check` of pass 1 began last after the `plan` of it, which read that of pass 0.
     before = writes["check"]["before"]
-    assert [(version["by"], version["n"]) for version in before] == [("2.body.1", 4)]
+    assert [(v["by"], v["n"], v["to"]) for v in before] == [("2.body.1", 4, 6)]
     assert before[0]["node"]["value"] == "<check <plan p after <check <plan>>>>"
 
     named = PLAN_THEN_REPAIR.replace("  - type: loop\n", "  - type: loop\n    name: repair\n")
@@ -461,9 +474,11 @@ BAD_WRITES = [
     {"patch": _entry(before={})},
     {"patch": _entry(before=[[]])},
     {"patch": _entry(before=[_entry(n=3)])},
-    {"patch": _entry(before=[_entry(n=3, node="p")])},
-    {"patch": _entry(before=[_entry(n=5, node={})])},
-    {"patch": _entry(before=[{"by": None, "n": 0, "node": {}}, _entry(n=1, node={})])},
+    {"patch": _entry(before=[_entry(n=3, to=6)])},
+    {"patch": _entry(before=[_entry(n=3, to=3)])},
+    {"patch": _entry(before=[_entry(n=3, to=4, node="p")])},
+    {"patch": _entry(before=[_entry(n=5, to=5, node={})])},
+    {"patch": _entry(before=[{"by": None, "n": 0, "to": 2}, _entry(n=1, to=2, node={})])},
     # Of another document: `patch` isn't there, and there is no such step.
     {"patch": _entry(by="0.body.1")},
     {"patch": _entry(by="7")},
@@ -553,3 +568,32 @@ effects:
     assert again.ok, again.error
     # The group that failed runs again, and so does everything after it.
     assert now.asked == ["first a", "good b", "second a", "second b", "good z <second a>"]
+
+
+def test_what_a_step_found_may_be_gone_after_a_second_start(tmp_path: Path) -> None:
+    text = """
+effects:
+  - type: loop
+    max_iterations: 3
+    each: {in: input.files, as: file}
+    body:
+      - {type: prompt, name: a, template: "a {{file}} {{c.value}}"}
+      - {type: prompt, name: b, template: "b {{file}} {{c.value}}"}
+      - {type: prompt, name: c, template: "c {{file}}"}
+  - {type: prompt, name: z, template: "z"}
+"""
+    whole, before = start(tmp_path, text, files())
+    asked = before.asked
+    problems = []
+    for first in "abc":
+        for then in "abc":
+            part, _ = start(
+                tmp_path, text, saved(whole), from_path=f"prime.{first}", until_path=f"prime.{first}"
+            )
+            assert part.ok, part.error
+            again, now = start(tmp_path, text, saved(part), from_path=f"prime.{then}")
+            if again.ok and now.asked != asked[-len(now.asked) :]:
+                problems.append(f"{first}, {then}: {now.asked}")
+            elif not again.ok and "isn't in the state any more" not in str(again.error):
+                assert "Start there." in str(again.error)
+    assert not problems, "\n".join(problems)

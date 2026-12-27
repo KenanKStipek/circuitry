@@ -374,7 +374,7 @@ def _in_effects(
     )
     if inner is not None:
         if getattr(effect, "name", None):
-            _drop_later(walk, names, nodes, holder, key, name)
+            _drop_later(walk, names, nodes, holder, key, name, path)
         return [level, *inner]
     if walk.mode == "from":
         node = nodes.get(name)
@@ -384,7 +384,7 @@ def _in_effects(
             # pass, and its planner may read what became of the last plan.
             earlier = _plans(node)[: _planning(effect, node).first]
         _drop_later(
-            walk, names, nodes, holder, key, name, own=region_effect_names([effect])
+            walk, names, nodes, holder, key, name, path, own=region_effect_names([effect])
         )
         if earlier and name not in nodes:
             nodes[name] = {"value": None, "meta": {"iterations": earlier}}
@@ -397,7 +397,7 @@ def _in_effects(
         raise walk.error(
             f"{path}.{name} is a group of steps. Only the value of a step can be set."
         )
-    _drop_later(walk, names, nodes, holder, key, name)
+    _drop_later(walk, names, nodes, holder, key, name, path)
     step = nodes[name]
     meta = _meta(step)
     step["value"] = copy.deepcopy(walk.value)
@@ -416,6 +416,7 @@ def _drop_later(
     holder: dict[str, Any],
     place: str,
     name: str,
+    path: str,
     own: Iterable[str] = (),
 ) -> None:
     """Take back what was written after the step *name* at *place* had begun, and
@@ -439,7 +440,12 @@ def _drop_later(
             if other in names.later or other in own:
                 _as_left(nodes, other, names.left)
         elif other != name or own:
-            take_back(holder, nodes, place, other, is_later)
+            start = begun if names.kept_branches is None else None
+            if not take_back(holder, nodes, place, other, is_later, start):
+                raise walk.error(
+                    f"What {path}.{other} was when {path}.{name} began isn't in the state any "
+                    "more. Start at a step after it, or run the document again."
+                )
 
 
 def _part(left: Mapping[str, Any], name: str) -> Mapping[str, Any]:
@@ -618,7 +624,7 @@ def _left_before(names: _Names, holder: Any, place: str, name: str) -> Mapping[s
     if entry is None:
         node = names.left.get(name)
     else:
-        node = entry["before"][0]["node"] if entry.get("before") else None
+        node = entry["before"][0].get("node") if entry.get("before") else None
     return node if isinstance(node, dict) else {}
 
 
