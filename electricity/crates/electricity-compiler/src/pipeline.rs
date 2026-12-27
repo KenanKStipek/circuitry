@@ -940,6 +940,10 @@ pub(crate) fn check_document(
     let runtime = merged_runtime.as_ref();
     let adapters = provider_names::misspelled_adapters(document, runtime);
     checked.warnings.extend(adapters);
+    if let Err(err) = electricity_config::validate_complexity(document, runtime) {
+        checked.errors = vec![complexity_finding(document, path, &err.0)];
+        return checked;
+    }
     let mut errors = concurrency_config_errors(runtime);
     if errors.is_empty() {
         errors = electricity_config::prompt_sent_errors(runtime);
@@ -960,6 +964,23 @@ pub(crate) fn check_document(
             .extend(cycle.err().map(CompileError::into_finding));
     }
     checked
+}
+
+/// What is wrong with `runtime.complexity`, and the file it is in: the
+/// document's own block goes instead of the config's.
+fn complexity_finding(document: &Value, path: Option<&Path>, message: &str) -> Finding {
+    let complexity = Value::Str("complexity".to_string());
+    let block = runtime_block(document).and_then(Value::as_dict);
+    if !block.is_some_and(|runtime| runtime.contains_key(&complexity)) {
+        return Finding::at("", Code::InvalidConfig, format!("the config: {message}"));
+    }
+    let file = match path.and_then(Path::file_name) {
+        Some(name) => format!("{}: ", name.to_string_lossy()),
+        None => String::new(),
+    };
+    // The sentence begins with the setting that it is about.
+    let place = message.split([':', ' ']).next().unwrap_or_default();
+    Finding::at(place, Code::InvalidConfig, format!("{file}{message}"))
 }
 
 /// A loaded, not-yet-checked document -- [`prepare_document`]'s own

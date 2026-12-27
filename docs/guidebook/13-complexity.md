@@ -258,7 +258,7 @@ catch-all band — an entry with no 'max' — so every score
 resolves to a model.
 ```
 
-`cof check` doesn't look at this part of the configuration, and says "Valid". `cof score` does look.
+`cof check` says it too, before you run anything, and names the file that the setting is in.
 
 **A hard step gets the small model.** It is short and reads little, like the riddle. Name a model for it, or give it `routing: heavy` in a profile. A lower line for all steps is the wrong cure.
 

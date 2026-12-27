@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import signal
 import threading
 import time
@@ -87,7 +88,13 @@ from .allowlist import (
     tool_params_in,
     walk_orchestration_refs,
 )
-from .config import CircuitryConfig, trust_store_path, where_a_plugin_is_configured
+from .complexity_config import ComplexityConfigError, resolve_complexity_settings
+from .config import (
+    CircuitryConfig,
+    config_files,
+    trust_store_path,
+    where_a_plugin_is_configured,
+)
 from .document_consent import ConsentPrompt, enforce_consent
 from .effective_settings import (
     ORCHESTRATION_RUNTIME_KEYS,
@@ -2175,6 +2182,15 @@ def _validate(
         lint_warnings += splitting_merge_warnings(orch, merged_runtime)
         adapter_slips = misspelled_adapters(orch, merged_runtime)
         lint_warnings += [found for _name, found in adapter_slips]
+        try:
+            resolve_complexity_settings(merged_runtime)
+        except ComplexityConfigError as exc:
+            of_document = "complexity" in accepted_orch_runtime
+            file = orchestration_path.name if of_document else config_files(config)
+            # The sentence begins with the setting that it is about.
+            place = re.split("[: ]", str(exc), maxsplit=1)[0] if of_document else ""
+            error = Finding(f"{file}: {exc}", "invalid-config", place)
+            return {"ok": False, "errors": [error], "warnings": lint_warnings}
         secret_sources = secret_definition_sources(
             named_secrets,
             config_runtime=config.runtime if config is not None else None,

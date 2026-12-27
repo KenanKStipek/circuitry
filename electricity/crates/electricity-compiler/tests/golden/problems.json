@@ -7496,6 +7496,51 @@
     ]
   },
   {
+    "name": "complexity without a band for the rest",
+    "entry": "doc.yml",
+    "text": "runtime:\n  complexity:\n    scoring: {enabled: true}\n    routing: {enabled: true, bands: [{name: a, max: 21, model: b}]}\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-config",
+        "severity": "error",
+        "message": "doc.yml: runtime.complexity.routing.bands must end with a catch-all band — an entry with no 'max' — so every score resolves to a model. Drop 'max' from runtime.complexity.routing.bands[0] or append a new entry.",
+        "document_path": "runtime.complexity.routing.bands",
+        "span": "3:36@88-3:66@118",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "complexity with a signal there isn't",
+    "entry": "doc.yml",
+    "text": "runtime: {complexity: {scoring: {weights: {lenght: 1}}}}\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-config",
+        "severity": "error",
+        "message": "doc.yml: runtime.complexity.scoring.weights: unknown signal 'lenght'. Valid signals: keywords, output_schema, output_size, prompt_size, prompt_type, state_references, structural_position.",
+        "document_path": "runtime.complexity.scoring.weights",
+        "span": "0:42@42-0:53@53",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "routing without the scores",
+    "entry": "doc.yml",
+    "text": "runtime: {complexity: {routing: {enabled: true, bands: [{model: b}]}}}\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-config",
+        "severity": "error",
+        "message": "doc.yml: runtime.complexity.routing.enabled is true but runtime.complexity.scoring.enabled is false. Routing consumes complexity scores, so it requires the scorer — set runtime.complexity.scoring.enabled to true or turn routing off.",
+        "document_path": "runtime.complexity.routing.enabled",
+        "span": "0:42@42-0:46@46",
+        "fix": null
+      }
+    ]
+  },
+  {
     "name": "Windows line endings and text beyond ASCII",
     "entry": "doc.yml",
     "text": "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",

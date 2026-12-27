@@ -337,6 +337,19 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "effects:\n  - {type: prompt, name: a, template: x, provider_fallbacks: [antropic]}\n",
         "invalid-value", "effects[0].provider_fallbacks[0]", "antropic", "anthropic",
     ),
+    "complexity without a band for the rest": (
+        ("runtime:\n  complexity:\n    scoring: {enabled: true}\n"
+        "    routing: {enabled: true, bands: [{name: a, max: 21, model: b}]}\neffects:\n" + STEP),
+        "invalid-config", "runtime.complexity.routing.bands", "[{name: a, max: 21, model: b}]", None,
+    ),
+    "complexity with a signal there isn't": (
+        "runtime: {complexity: {scoring: {weights: {lenght: 1}}}}\neffects:\n" + STEP,
+        "invalid-config", "runtime.complexity.scoring.weights", "{lenght: 1}", None,
+    ),
+    "routing without the scores": (
+        "runtime: {complexity: {routing: {enabled: true, bands: [{model: b}]}}}\neffects:\n" + STEP,
+        "invalid-config", "runtime.complexity.routing.enabled", "true", None,
+    ),
     "Windows line endings and text beyond ASCII": (
         "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",
         "unknown-key", "effects[0].labl", "labl", "label",
