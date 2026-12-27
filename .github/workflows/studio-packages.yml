@@ -51,8 +51,11 @@ jobs:
       - shell: python
         run: |
           import re
-          data = open("C:/Windows/System32/en-US/smartscreen.exe.mui", "rb").read()
-          text = data.decode("utf-16-le", "replace") + data[1:].decode("utf-16-le", "replace") + data.decode("utf-8", "replace")
-          for line in text.splitlines():
-              if re.search(r"<(label|button|a|span|div|h1|h2|p|title)\b", line) and re.search(r">[^<]*[A-Za-z]{2}[^<]*<", line):
-                  print("|", line.strip()[:400])
+          for name in ("en-US/smartscreen.exe.mui", "smartscreen.exe", "en-US/smartscreenps.dll.mui", "smartscreenps.dll"):
+              try: data = open("C:/Windows/System32/" + name, "rb").read()
+              except OSError as error: print(error); continue
+              both = data.decode("latin-1") + "\n" + data.replace(b"\0", b"").decode("latin-1")
+              for text in sorted(set(re.findall(r"[\x09\x20-\x7e\x80-\xff]{6,}", both))):
+                  if re.search(r"protected your|prevented|unrecognized|anyway|at risk|More info", text, re.I):
+                      at = re.search(r"protected your|prevented|unrecognized|anyway|at risk|More info", text, re.I).start()
+                      print("|", name, "|", text[max(0, at - 200):at + 300])
