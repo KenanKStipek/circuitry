@@ -1358,9 +1358,9 @@ mod tests {
         }
         let nested = "effects: [{type: use, name: deep, path: gone.yaml}]\n";
         for (file, text) in [
-            ("flows/lib/child.yaml", "effects: []\n"),
-            ("flows/beside.yaml", "effects: []\n"),
-            ("lib/child.yaml", nested),
+            ("flows/lib/child.yaml", nested),
+            ("here.yaml", "effects: []\n"),
+            ("lib/child.yaml", "effects: []\n"),
             ("shelf/entry.yml", nested),
         ] {
             fs::write(dir.join(file), text).unwrap();
@@ -1368,9 +1368,9 @@ mod tests {
         let bundled = crate::bundled::root().join("learn/hello.yml");
         let document = doc_with_effects(vec![
             use_effect("a", "lib/child.yaml"),
-            use_effect("b", "beside.yaml"),
+            use_effect("b", "here.yaml"),
             use_effect("c", "{{input.which}}"),
-            use_effect_with_ref("d", "no-such-entry", "beside.yaml"),
+            use_effect_with_ref("d", "no-such-entry", "here.yaml"),
             use_effect_with_ref("e", "shelf:entry", ""),
             use_effect("f", bundled.to_str().unwrap()),
         ]);
@@ -1400,8 +1400,8 @@ mod tests {
         assert_eq!(
             found,
             [
-                ("lib/child.yaml", "lib/child.yaml".to_string(), false),
-                ("beside.yaml", "flows/beside.yaml".to_string(), false),
+                ("lib/child.yaml", "flows/lib/child.yaml".to_string(), false),
+                ("here.yaml", "here.yaml".to_string(), false),
                 ("shelf:entry", "shelf/entry.yml".to_string(), true),
                 (bundled.to_str().unwrap(), bundled_path, false),
             ]
