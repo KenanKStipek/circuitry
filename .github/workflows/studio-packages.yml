@@ -45,17 +45,23 @@ jobs:
 
   # Only for now: what Windows itself says of an app without a certificate.
   words:
-    runs-on: windows-latest
+    strategy:
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - shell: python
         run: |
-          import re
-          for name in ("en-US/smartscreen.exe.mui", "smartscreen.exe", "en-US/smartscreenps.dll.mui", "smartscreenps.dll"):
-              try: data = open("C:/Windows/System32/" + name, "rb").read()
-              except OSError as error: print(error); continue
-              both = data.decode("latin-1") + "\n" + data.replace(b"\0", b"").decode("latin-1")
-              for text in sorted(set(re.findall(r"[\x09\x20-\x7e\x80-\xff]{6,}", both))):
-                  if re.search(r"protected your|prevented|unrecognized|anyway|at risk|More info", text, re.I):
-                      at = re.search(r"protected your|prevented|unrecognized|anyway|at risk|More info", text, re.I).start()
-                      print("|", name, "|", text[max(0, at - 200):at + 300])
+          import glob, os, re
+          words = ("protected your PC", "unrecognized app from", "Run anyway")
+          needles = [w.encode(e) for w in words for e in ("utf-8", "utf-16-le")]
+          files = glob.glob("C:/Windows/System32/en-US/*") + glob.glob("C:/Windows/System32/*.dll") + glob.glob("C:/Windows/System32/*.exe") + glob.glob("C:/Windows/SystemResources/*") + glob.glob("C:/Windows/SystemApps/**/*.pri", recursive=True) + glob.glob("C:/Windows/System32/SecurityHealth/**/*", recursive=True)
+          for name in files:
+              if not os.path.isfile(name): continue
+              try: data = open(name, "rb").read()
+              except OSError: continue
+              for needle in needles:
+                  at = data.find(needle)
+                  if at >= 0:
+                      print("|", name, "|", data[max(0, at - 1500):at + 1500].replace(b"\0", b"").decode("latin-1").replace("\n", " ").replace("\r", " "))
