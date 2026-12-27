@@ -1,373 +1,485 @@
 # Loop
 
-The loop body executes, writes state, and the continuation condition evaluates against that new state — each iteration's output is the next iteration's input. This is feedback in the literal cybernetic sense: the output of the system is fed back as input, and the system decides from what it observes whether to go around again.
+A `loop` runs the same steps more than once. At the end of this chapter you can do something for each entry of a list, repeat a piece of work until it is good enough, let each pass learn from the one before, and set a limit. The agent repairs the code and runs the tests until they pass.
 
-Two kinds of loop answer two kinds of question. `each` asks "for every one of these?" and walks a collection. `while` asks "again?" and consults a condition — a CEL expression over the latest test run, or the model reading the latest draft. Neither is capped unless you say so. An `each` loop walks a collection resolved before its first pass, so it can run long but never forever. A `while` loop runs until its condition says stop, and one whose condition never does runs indefinitely. `max_iterations` is the ceiling you set over that runaway feedback. It is opt-in, and when you set it, it must be at least 1: `cof check` rejects `max_iterations: 0`.
+## Once for each
 
-## The shape
-
-```
-Loop ::= { type: 'loop', body: Effect+,
-           each: { in: STATE_PATH | BINDING_PATH,        — resolves to an array; may start at an outer loop's as
-                   as?: NAME,                            — defaults to item
-                   truncate?: BOOL }                     — default false: too long a collection fails the loop
-           ⊕ while: Condition,                           — checked before each pass; always sequential
-           name?: NAME,                                  — named ⇒ iter_<N> / last / collected nodes
-           collect?: NAME,                               — a body step; needs a named loop
-           flow?: 'chain' | 'tree', max_concurrency?: INT≥1,   — each loops only
-           max_iterations?: INT≥1,                       — no default; an each collection may not exceed it
-           min_iterations?: INT,                        — while loops only; each: no effect, cof check warns
-           on_error?: 'fail'|'break'|'continue',
-           labels?: MAP, label?: TEMPLATE, description?: STRING }
-```
-
-`body` and exactly one of `each` / `while` are required. `cof check` rejects a loop with neither or both, so a misspelled `whlie:` is an error rather than a loop that runs zero passes and reports a clean finish.
-
-## `each` — over a collection
+Three issues came in over night. What kind is each of them?
 
 ```yaml
-- type: loop
-  name: diagnoses
-  each:
-    in: prime.failures.value
-    as: test
-  collect: diagnose
-  body:
-    - type: prompt
-      name: diagnose
-      template: "Explain why this test fails, in two sentences: {{test}}"
+effects:
+  - type: loop
+    name: kinds
+    each:
+      in: input.issues
+      as: issue
+    collect: kind
+    body:
+      - type: prompt
+        name: kind
+        template: |
+          Is this issue a bug, a feature or a question?
+          Answer with the one word, nothing else.
+
+          Issue: {{issue}}
+
+  - type: yield
+    name: list
+    template: |
+      {{#prime.kinds.collected.value}}
+      - {{.}}
+      {{/prime.kinds.collected.value}}
 ```
 
-`each.in` is a root-relative state path that must resolve to an array at run time — `input.failures` for a caller-supplied list, `prime.failures.value` for the output of an `array`/`json` prompt or of a tool that returns a list, or a `runtime.` path. `as` names the current element for the body (`item` by default). The body runs once per element, in order.
+A list is easier to write in a file than on the command line. This is `issues.json`:
 
-The path is checked statically for its root — a bare key or a `state.` spelling is a hard error from `cof check`, with the fix named — and dynamically for its type. A path that resolves to nothing, or to something that is not a list, ends the loop with termination reason `collection_unresolved` and zero passes. Never silent success: a text prompt that was supposed to produce a list, and produced prose, is caught here.
-
-```yaml
-# ✗ at run time — failures is text; each.in needs an array, so the loop terminates collection_unresolved
-- type: prompt
-  name: failures
-  template: "List the failing tests in this pytest output: {{{prime.test_run.value}}}"
-- type: loop
-  name: diagnoses
-  each: {in: prime.failures.value, as: test}
-  body:
-    - type: prompt
-      name: diagnose
-      template: "Explain why this test fails, in two sentences: {{test}}"
+```json
+{
+  "issues": [
+    "parse_duration fails on 1h30m with ValueError: ...",
+    "Please support days, like 2d.",
+    "How do I get minutes instead of seconds?"
+  ]
+}
 ```
 
-The fix is upstream: `prompt_type: array` with a schema, so the producing prompt is held to the shape the loop needs.
-
-**The collection is the bound.** An `each` loop knows its length before the first pass, so hitting `max_iterations` is never a runaway; it means the list is longer than you said it could be. Without `max_iterations`, the loop runs every element, and nothing below applies. With it, a collection with more elements than the cap fails the loop at start, with no pass run. The error names both numbers and the `each.in` path: *each loop 'diagnoses' (prime.failures.value): collection has 12 items but max_iterations is 8 — …*. This bounds check is gated by the loop's own `on_error` exactly like a failed pass is — see [Errors in a loop](#errors-in-a-loop) — so `on_error: break`/`continue` let the run continue past it instead of stopping. Raise the cap, bound the collection upstream, or say that the first *N* are enough:
-
-```yaml
-- type: loop
-  name: diagnoses
-  max_iterations: 8
-  each: {in: prime.failures.value, as: test, truncate: true}
-  body:
-    - type: prompt
-      name: diagnose
-      template: "Explain why this test fails, in two sentences: {{test}}"
+```bash
+cof run kinds.yml --state issues.json
 ```
 
-With `truncate: true` the loop diagnoses the first eight failing tests and records why it stopped: termination reason `max_iterations_reached`, plus `termination.unvisited`, the count of tests it never reached. A shorter list is not truncated; the list can end before the cap.
+```
+Run succeeded
 
-**In parallel.** An `each` loop is a chain by default. `flow: tree` runs every pass concurrently — the loop's *iterations* fan out, while the steps inside one pass still run in order — and `max_concurrency` bounds the pool. Left unset, it falls back to `ThreadPoolExecutor`'s own `min(32, cpu_count + 4)` — not "every iteration at once": `each.in` has no default bound on collection size, unlike a `dynamic` tree's fixed, author-declared effect list, so an unset pool size here is deliberately capped. Results are assembled in the original order whatever order they finished in:
+prime.list.value
+- Bug
+- Feature
+- Question
 
-```yaml
-- type: loop
-  name: diagnoses
-  flow: tree
-  max_concurrency: 4
-  collect: diagnose
-  each: {in: prime.failures.value, as: test}
-  body:
-    - type: prompt
-      name: diagnose
-      template: "Explain why this test fails, in two sentences: {{test}}"
+Totals: 1.0s  ·  5 effects  ·  ↑127 ↓3 tok
 ```
 
-Each pass writes into its own isolated state and cannot see its siblings'; their results are merged in order when the last one lands. Watching the run is a different matter. Every step inside a pass reports to observers at its full path, `prime.diagnoses.iter_3.diagnose`, as it starts and as it lands: the `--live-state` mirror shows the finished diagnoses while the others are still running, and the TUI, effect observers and runtime plugins hear about each one from the worker thread that ran it.
+The steps under `body` run once for each entry of the list. One time through is a *pass*. `each.in` is the path to the list, without braces, and `as` gives the entry a name for the time of the pass. In the template it is `{{issue}}`, with nothing before it.
 
-## `while` — until the condition says stop
+![Three passes, one for each entry of the list, and the list of their results.](../assets/guidebook/loop-each.svg)
 
-```yaml
-- type: loop
-  name: polish
-  while:
-    mode: model
-    template: "Read this reply to an issue reporter. Does it still need changes before it is posted?\n\n{{prime.revise.value}}"
-  min_iterations: 1
-  max_iterations: 5
-  body:
-    - type: prompt
-      name: revise
-      template: "Revise this maintainer reply so it is accurate, polite and brief: {{prime.reply.value}}"
-```
+Every pass has a place of its own in the state, `iter_0`, `iter_1` and so on, and the count starts at 0. The answer about the second issue is at `prime.kinds.iter_1.kind.value`. But mostly you want all of them. `collect: kind` puts the value of the step `kind` from every pass into one list, in the order of the passes, at `prime.kinds.collected.value`. From there, a section (chapter 4) puts it into a text, and another loop could go through it.
 
-The condition is evaluated *before* each pass, once the loop has run at least `min_iterations` passes; a pass `min_iterations` still forces runs without the condition being evaluated at all — not evaluated and overridden, never evaluated, so it costs no model call and reads no state. Once evaluated, the condition sees the pass that just finished under the same within-iteration names the body uses — `{{prime.revise.value}}` in the condition is the latest revision. `min_iterations` is the way to say "always revise at least once" regardless of what the condition would have answered — and `max_iterations` stops the loop whatever the model thinks. It has no default: without it, a `while` loop runs until its condition says stop, however many passes that takes. A loop stopped that way completes normally, but it is not recorded as converged: its termination reason is `max_iterations_reached`, and a `--verbose` run prints a warning line. A `while` loop is always sequential; `flow` does not apply.
+## A list that the run finds
 
-Model mode wraps the template the way `if` does, and ends by saying what each answer does — *"… If the condition is true, answer yes: the loop runs again. If it is not true, answer no: the loop ends. Answer (yes/no):"* — and parses the reply just as leniently (see [If](07-if.md)): `Yes.`/`yes, because …`/`**TRUE**` continue, `No.`/`false!` stop, and an answer that doesn't parse as either raises instead of silently stopping the loop. Each check's raw reply, adapter and model land on `meta.answer`/`meta.adapter`/`meta.model`. So phrase it as a question whose *yes* means "go around again".
+You could have written three prompts for three issues. A loop is for when you don't know the number. The agent has this problem with failing tests: it wants to ask about each of them, and only `pytest` knows how many there are.
 
-A [decision model](07-if.md#how-sure) can judge the pass instead, with `mode: decision`. It answers with a probability, and `threshold` sets how sure it has to be to go around again:
-
-```yaml
-- type: loop
-  name: polish_until_sure
-  while:
-    mode: decision
-    model: jev-latest
-    question: "Does this reply to an issue reporter still need changes before it is posted?"
-    state: {from: prime.redraft.value}
-    threshold: 0.7
-  min_iterations: 1
-  max_iterations: 5
-  body:
-    - type: prompt
-      name: redraft
-      template: "Revise this maintainer reply so it is accurate, polite and brief: {{prime.reply.value}}"
-```
-
-The last check's number is on `meta.probability`, and every check's own is on its `decision` line in [`--events`](../orchestration-reference.md#watching-a-run-cof-run---events).
-
-CEL mode is deterministic, and reads whatever the previous pass left in state:
+`pytest` prints a line for each, such as `FAILED test_durations.py::test_hours_and_minutes`. The tool `regex` finds all pieces of a text that fit a pattern, and gives a list:
 
 ```yaml
 - type: tool
-  name: test_run
-  provider: pytest
-  params: {args: [-q], cwd: "{{input.repo}}", allow_nonzero: true}
+  name: failing
+  provider: regex
+  params:
+    pattern: "^FAILED (\\S+)"
+    flags: [MULTILINE]
+    input: {from: prime.look.bench.tests.value}
+
 - type: loop
-  name: candidates
+  name: reasons
+  each:
+    in: prime.look.failing.value
+    as: test
+  flow: tree
+  max_concurrency: 4
+  collect: reason
+  body:
+    - type: prompt
+      name: reason
+      template: |
+        Why does the test {{test}} fail?
+        One sentence: what does the code do wrong?
+
+        The code:
+        {{prime.look.context.search.value}}
+
+        What the tests say:
+        {{prime.look.bench.tests.value}}
+```
+
+The list has to be a real list. A tool can make one, and so can a prompt with `prompt_type: array` and a schema.
+
+`flow: tree` starts all passes together, as with the steps of a group, and `max_concurrency` says how many may run at a time. The steps inside one pass still go one after the other. The collected list has the order of the entries, whichever pass was done first. Use a tree when no pass needs to know about another one, which is nearly always so when you go through a list.
+
+**When the list may be long.** A loop over a list ends by itself, but ninety failing tests are ninety prompts. `max_iterations: 20` is a limit, and a list that is longer fails the loop before the first pass, so that you don't believe later that everything was looked at. If the first twenty are enough for you, say so:
+
+```yaml
+- type: loop
+  name: reasons
+  max_iterations: 20
+  each:
+    in: prime.look.failing.value
+    as: test
+    truncate: true
+  body:
+    - type: prompt
+      name: reason
+      template: "Why does the test {{test}} fail? One sentence."
+```
+
+How many were left out is in the state, at `prime.look.reasons.value.termination.unvisited`.
+
+## Again, until it is good enough
+
+In chapter 3, a prompt took a promise out of a reply, and put in another one. Once is not always enough. Here one prompt writes and another one criticizes, until there is nothing left to criticize:
+
+```yaml
+effects:
+  - type: loop
+    name: talk
+    while:
+      mode: cel
+      expr: "size(state.prime.critic.value.promises) > 0"
+    min_iterations: 1
+    max_iterations: 4
+    body:
+      - type: prompt
+        name: reply
+        template: |
+          Reply as the maintainer to whoever filed this issue.
+          Three sentences.
+
+          Issue: {{input.issue}}
+          {{#prime.talk.prev}}
+
+          Your last draft was:
+          {{prime.talk.prev.reply.value}}
+
+          Write it again without these promises:
+          {{#prime.talk.prev.critic.value.promises}}
+          - {{.}}
+          {{/prime.talk.prev.critic.value.promises}}
+          Answer with the new text only.
+          {{/prime.talk.prev}}
+
+      - type: prompt
+        name: critic
+        prompt_type: json
+        schema:
+          type: object
+          properties:
+            promises:
+              type: array
+              items: {type: string}
+          required: [promises]
+        template: |
+          Find every promise in this text: everything that the
+          writer says they will do, or that will happen.
+          Return ONLY a JSON object with one field, "promises",
+          a list of quotations. If there is none, the list is [].
+
+          Text:
+          {{prime.reply.value}}
+```
+
+Instead of a list, this loop has a condition, under `while`. It is the same as the one of an `if` (chapter 7), with the same modes, and it means: go round again, as long as this is a yes. Here a rule is enough. Are there any promises left?
+
+We gave it the issue about `1h30m`, and the larger of our two models went round three times. Each draft had three sentences. These are the last ones, with what the critic found:
+
+- First pass: "I'm aiming to get this into a release later this week." The critic quoted this sentence.
+- Second pass: "Let me know what you find and I'll take it from there." The critic quoted "I'll take it from there."
+- Third pass: "It would help if you could confirm it holds up on your inputs." Nothing to quote, and the loop ended.
+
+The second draft shows why it is a loop. The promise was gone, and a new one was there.
+
+**What a pass knows of the one before.** `{{prime.talk.prev.reply.value}}` is the reply of the last pass, and `{{prime.talk.prev.critic.value.promises}}` what the critic said about it. In the first pass there is no pass before it, so `prev` isn't there. That is why everything that has to do with it stands in a section: the first time, the prompt ends after the issue. This is the part to get right in every such loop. A pass that doesn't read the one before it does the same work again and hopes for better luck.
+
+**When the condition is asked.** Before every pass. But before the first one there is nothing to ask about: no critic has said anything, the path is a gap, a gap is a no, and the loop would be over before it began. `min_iterations: 1` lets the first pass run without asking.
+
+**The limit.** If the critic always found something, this loop would never end. A loop has no limit unless you write one, and a loop with a `while` should always have one. `max_iterations: 4` stops it after four passes, good or not. Take the number of passes that you'd be willing to pay for.
+
+The condition can also be a question to a model. A yes means another pass, so ask "Does this reply still promise something?" and not "Is it good now?".
+
+## It corrects what you look at
+
+There is more to see in that run. All three drafts of the reply had this sentence in them:
+
+```
+I've pushed a fix on the `fix/compound-duration` branch that
+tokenizes repeated number/unit groups and sums them.
+```
+
+There is no such branch. Nobody has fixed anything. The model made it up in the first pass and carried it through to the end. The critic had read it three times, and it was right to say nothing. The question was about promises, and this is no promise. It is a lie about the past.
+
+So a loop makes a text better in the one respect that you ask about, and leaves everything else as it is. More passes don't help with that. Another question does, or a check that isn't a model at all.
+
+## Where everything is
+
+A step in a loop has more than one value, one for each pass. So there are several paths to it, and which one you need depends on where you stand.
+
+**Inside the loop,** in the body and in the condition, leave out the names around the loop. The path begins with what is in the loop:
+
+- `prime.reply.value`: this pass.
+- `prime.talk.prev.reply.value`: the pass before. For this one, the loop needs a name, and its passes have to run one after the other.
+- `{{issue}}`: the entry, under the name you gave it with `as`. In a rule it is `state.issue`.
+- `{{_loop_index}}`: the number of the pass, from 0.
+
+**After the loop,** begin at the top, as everywhere:
+
+- `prime.talk.last.reply.value`: the last pass that was completed.
+- `prime.talk.iter_0.reply.value`: a certain pass.
+- `prime.kinds.collected.value`: one step from all passes, if there is a `collect`.
+
+If the loop is in a group, the group's name belongs into the paths after the loop, and not into those inside it. The agent's loop is in a group called `repair`. Inside it, the pass before is `prime.attempts.prev`. After it, the last pass is `prime.repair.attempts.last`.
+
+What was there before the loop, you read inside it as you always did: `{{input.issue}}`, or `{{prime.look.plan.value}}`. If a step in the loop has the same name as one before it, the name means the step in the loop.
+
+**Without a name,** a loop has no `iter_0`, no `last` and no `prev`. Each pass writes over the one before, and after the loop you find the last one at `prime.reply.value`. Give a loop a name, unless you are sure that nobody will ever ask how it got there.
+
+## Why did it stop?
+
+A loop with a `while` can end in two ways: the condition was a no, or the limit was reached. The run goes on after both. To the next step they are not the same, so look:
+
+```yaml
+- type: if
+  name: done
+  if:
+    mode: cel
+    expr: >-
+      state.prime.talk.value.termination.reason
+      == 'condition_false'
+  then:
+    - type: yield
+      name: text
+      template: "{{prime.talk.last.reply.value}}"
+  else:
+    - type: yield
+      name: text
+      template: |
+        Four drafts, and each promises something.
+        Please write this reply yourself.
+```
+
+| `termination.reason` | What happened |
+| --- | --- |
+| `condition_false` | the `while` was a no |
+| `max_iterations_reached` | the limit ended it |
+| `collection_exhausted` | every entry had its pass |
+| `collection_unresolved` | `each.in` led to no list; there was no pass |
+| `condition_error` | the condition had no answer |
+| `error` | a pass failed |
+
+Next to it is `iterations`, the number of passes that were completed.
+
+## When a pass fails
+
+A step that fails in a loop fails the pass, and `on_error` on the loop says what then:
+
+| `on_error` | The loop |
+| --- | --- |
+| `fail` | stops the run; this is what you get if you write nothing |
+| `break` | ends, and keeps the passes before |
+| `continue` | leaves this pass out, and does the next one |
+
+With `continue`, a list of a hundred issues gets its answers even when one of them breaks the prompt. `collected` then has 99 entries, not 100 with a hole. The number of the pass that failed is in `meta.failed_passes`, and what it did up to there is in its `iter_` entry. If you need to know which answer belongs to which issue, let the step give both.
+
+## Loops in loops
+
+The body can hold any steps, also an `if`, or another loop. (Groups are better left out. In a body, they change the paths once more.) The inner loop can go through a list that is a part of the outer one's entry:
+
+```yaml
+- type: loop
+  name: files
+  each:
+    in: input.files
+    as: file
+  body:
+    - type: loop
+      name: tests
+      each:
+        in: file.tests
+        as: test
+      collect: reason
+      body:
+        - type: prompt
+          name: reason
+          template: |
+            Why does {{test}} in {{file.name}} fail?
+            One sentence.
+```
+
+Give the two entries different names. And before you write such a thing, ask whether the inner loop wouldn't be better off in a document of its own, which the outer one calls (chapter 10).
+
+## The agent so far
+
+The agent has read the code, knows which tests fail, has asked for the reason of each, and has a plan that takes these reasons into account. Now it does the work. In a new group `repair`, it makes a copy of the repository, as in chapter 6, and then goes round in it:
+
+```yaml
+- type: loop
+  name: attempts
   while:
     mode: cel
-    expr: "state.prime.check.meta.exit_code != 0"
+    expr: "state.prime.tests.meta.exit_code != 0"
   min_iterations: 1
   max_iterations: 3
   body:
-    - type: prompt
-      name: patch
-      template: "Write a unified diff for this repository that makes the failing tests pass. Output the diff only.\n\n{{{prime.test_run.value}}}"
     - type: tool
-      name: check
-      provider: git
-      params: {args: [apply, --check, "-"], cwd: "{{input.repo}}", stdin: "{{{prime.patch.value}}}\n", allow_nonzero: true}
+      name: before
+      provider: fs
+      params:
+        path: {from: prime.repair.target.value}
+
+    - type: prompt
+      name: code
+      template: |
+        Repair this file. Answer with the whole new file
+        and nothing else: no explanation, no backticks.
+
+        The plan:
+        {{prime.look.plan.value}}
+
+        The file:
+        {{prime.before.value}}
+
+        What the tests say about it:
+        {{#prime.attempts.prev}}
+        {{prime.attempts.prev.tests.value}}
+        {{/prime.attempts.prev}}
+        {{^prime.attempts.prev}}
+        {{prime.look.bench.tests.value}}
+        {{/prime.attempts.prev}}
+
+    - type: tool
+      name: save
+      provider: fs
+      params:
+        mode: write
+        path: {from: prime.repair.target.value}
+        content: "{{{prime.code.value}}}\n"
+
+    - type: tool
+      name: tests
+      provider: pytest
+      timeout_ms: 120000
+      params:
+        args: [-q, --tb=short]
+        cwd: "{{{input.repo}}}/../agent-bench"
+        allow_nonzero: true
 ```
 
-`git apply --check` only asks whether the patch would apply; `check` records the answer as its exit code, and the loop drafts another patch until one applies, three times at most. After the loop, `prime.candidates.last.patch.value` is the patch that passed the check. `min_iterations: 1` is what starts the loop here: without it the condition would be checked before any pass has run, reading `check` before it exists, and the loop would terminate `condition_false` without ever drafting a patch.
+Read the file, write it anew, save it, run the tests. The condition is the exit code of `pytest`: as long as it isn't 0, go round again, three times at most. Nobody's opinion is asked.
 
-A `mode: cel` condition also sees `state.iter.index`: the index of the *last finished* pass — `-1` on the check before the first pass, `N - 1` once N passes have run (a pass that failed under `on_error: continue` still counts here, since the condition only knows a pass ran, not whether it finished). This is the index of the pass that just ran, not the one about to run, so `state.iter.index + 1 < 3` caps a loop at 3 passes. `state.iter.count` is the same count without the offset — `0` before the first pass, `N` once N have run — so `state.iter.count < 3` reads the same thing without the `+ 1`. Either combines with other state as a condition (`state.iter.count < 3 && state.prime.check.meta.exit_code != 0`).
+A pass learns from the one before in two ways. The file on the disk is the one that the last pass has written. And the prompt gets what the tests said about it. In the first pass, those are the results from `look`.
 
-One thing a CEL condition cannot do is read the loop's own `collected` or `last` — both are written when the loop *completes*, so from inside the loop the path is missing, and an expression that a missing path decides is `false`. A `while` written that way runs zero passes and terminates `condition_false`. *Where* you read loop state matters as much as *what* you read; the next section is the map.
+We ran the agent four times with the larger model. Three times, the first attempt was right. The fourth time, it went like this:
 
-### Refining across passes
+![Two passes of the repair. The error that the tests find in the first pass is read by the second one, which repairs it.](../assets/guidebook/loop-while.svg)
 
-The condition sees the previous pass. The *body* of a named loop now does too: `prime.<loop>.prev.<step>.value` (and `.meta`) is the previous **completed** pass — absent on the first pass, so a template renders it empty and a CEL `has()` check reads false. It works for both `each` and `while`, in chain flow; a `flow: tree` body referencing it is a `cof check` error, since tree passes run in parallel and there is no previous one to read. Nested loops: each loop's `prev` is its own, independent of any enclosing loop's.
+The first attempt had the right idea and a mistake in it: a name that was used before it was there. That made things worse. Three tests failed now, and before it had been two. The second pass got its own code back, with the line and the message, `NameError: name 'segment' is not defined`, and put it right.
+
+This is the difference from chapter 7. There, a model said what it thought of a plan. Here the world answers.
+
+After the loop, a last step keeps the change, because the copy is about to go: `git diff` prints it, and its value is in the state. Then `finally` removes the copy. The summary ends with the diff and with what the tests said. Your own files are as they were, and you decide what to do with the change. In the last chapter, the agent opens a pull request with it.
+
+The whole document is [`examples/08-loop.yml`](examples/08-loop.yml). In short form:
+
+```
+facts           a prompt with a schema
+drafts          a tree: title, reply
+look            an if: is it a bug with an error message?
+  context       a tree: search, history, related
+  bench         checkout, tests, clean_up
+  failing       the names of the tests that fail
+  reasons       a loop: why does each of them fail?
+  plan          a prompt
+  file          the file in which the error was found
+  plan          the other way: only a prompt
+repair          if a test fails, and a file was found
+  checkout
+  target        where the copy of that file is
+  attempts      a loop: before, code, save, tests
+  diff          what has changed
+  clean_up
+summary         a yield
+```
+
+The second look from chapter 7 is gone. The tests say more. But they are needed: `repair` only runs if a test fails, because without one nobody could tell whether the repair works.
+
+One thing hasn't changed since chapter 5. `pytest` runs code that a model has written, with your permissions. The copy protects your files from the agent's edits, not your computer from its code. Chapter 12 says what does.
+
+**With the small model,** the loop goes round three times and stops at its limit. It wrote the same wrong pattern in every pass, read the same two errors, and wrote it again. We gave it a different prompt, and one more step that explains the error first. We let every pass start from the original file, and showed it the attempt that had failed. In twenty-nine runs, it found the repair four times, and always in the first pass. A loop hands a model its mistakes. If the model can't see what is wrong with them, the next pass is no better than the last, and costs as much. When a loop stops at its limit, don't raise the limit. Look at what the passes did, and change the prompt or the model.
+
+## What goes wrong
+
+**The path leads to no list.** That is a gap, not an error. The loop does nothing, the run succeeds, and there is a warning on the terminal:
 
 ```yaml
+# ✗ at run time: the prompt answers with a text, not a list
 - type: prompt
-  name: draft
-  template: "Write a single paragraph on: {{input.topic}}"
+  name: failing
+  template: |
+    List the tests that fail:
+    {{prime.look.bench.tests.value}}
+
 - type: loop
-  name: review
-  max_iterations: 3
-  min_iterations: 1
-  while:
-    mode: model
-    template: "Does this paragraph still need revision for clarity or brevity?\n\n{{prime.refine.value}}"
+  name: reasons
+  each:
+    in: prime.failing.value
+    as: test
   body:
     - type: prompt
-      name: critique
-      template: >-
-        Critique this paragraph for clarity and brevity:
-        {{#prime.review.prev}}{{prime.review.prev.refine.value}}{{/prime.review.prev}}{{^prime.review.prev}}{{prime.draft.value}}{{/prime.review.prev}}
-    - type: prompt
-      name: refine
-      template: "Rewrite the paragraph addressing this critique: {{prime.critique.value}}"
+      name: reason
+      template: "Why does the test {{test}} fail? One sentence."
 ```
 
-`critique` reads the *previous* pass's `refine` — never *this* pass's own (unwritten) `refine`, and never the first pass's `draft` forever the way a bare `{{prime.draft.value}}` would. On the first pass `prime.review.prev` is absent, so the inverted Mustache section (`{{^prime.review.prev}}`) falls back to the pre-loop `draft`; from the second pass on, the regular section (`{{#prime.review.prev}}`) takes over and reads the growing refinement instead. [`patterns/critique_refine_loop`](../../src/circuitry/curation/patterns/critique_refine_loop.yml) is the complete version of this shape.
-
-Before `prev`, the only way to build on a loop's own previous output was an **unnamed** loop overwriting the same name it reads (a `while` loop's body reusing the name `test_run` for both the seed before the loop and every pass's own rerun) — at the cost of losing `iter_<N>` and `collected` for every pass. `prev` keeps both: the body sees the previous pass, and a named loop still records each one, so prefer it unless a loop genuinely has nothing worth keeping history of.
-
-## `collect`
-
-`collect: <step>` gathers one body step's value from every pass into an array at `prime.<loop>.collected.value`, in pass order. It needs a named loop — the array has to live somewhere, and `cof check` rejects `collect` on an unnamed loop, naming the fix (give the loop a `name`) — and it is the usual way a loop hands its work to the effect after it:
-
-```yaml
-- type: prompt
-  name: plan
-  template: "Plan one fix that accounts for all of these diagnoses: {{prime.diagnoses.collected.value}}"
+```
+WARNING: Loop collection path 'prime.failing.value' resolved to
+str instead of list; running zero iterations
 ```
 
-A collect target that a profile switched off contributes no slot, and nothing after a pass that broke the loop is collected. A pass dropped under `on_error: continue` is, today, the exception; [Errors in a loop](#errors-in-a-loop) says what it leaves.
+A path that doesn't begin with `input` or `prime` (or with the entry of an outer loop) is an error of `cof check`.
 
-## Five read forms, one per question
+**The condition reads something from before the loop.** Then its answer never changes, and the loop runs to its limit, or not at all. The condition has to look at something that the body writes.
 
-This is the table to keep. Five *different* questions get five *different* paths, and substituting one for another does not fail — it renders something plausible and wrong.
-
-| You want | Write | Legal where |
-| --- | --- | --- |
-| A step's output in the **current pass** | `{{prime.<step>.value}}` | inside the body, and inside the `while` condition |
-| The **previous completed pass** | `{{prime.<loop>.prev.<step>.value}}` | inside the body only — chain flow (`each`/`while`); absent on the first pass |
-| One **specific past pass** | `{{prime.<loop>.iter_<N>.<step>.value}}` | **after** the loop only |
-| The **final completed pass** | `{{prime.<loop>.last.<step>.value}}` | **after** the loop only |
-| **Every** pass's output of one step | `{{prime.<loop>.collected.value}}` | after the loop (requires `collect`) |
-
-The rules of the form:
-
-- **Resolution is a scope chain.** Inside the body, `prime.<step>` means the current iteration first, then the enclosing scope, then root. A root input or an effect that ran before the loop keeps resolving; a body step named the same as an outer effect shadows it, inside the body only.
-- **`prev` is the previous pass that completed, body-only.** Chain flow only — a `flow: tree` body referencing it is a `cof check` error, since tree passes run in parallel. Absent (not an empty node) before the first pass, so a template renders it empty and CEL's `has()` reads false. See [Refining across passes](#refining-across-passes) above.
-- **`last` is the last pass that completed.** A pass that errored under `on_error: continue` or `break` is skipped in favour of the one before it; a loop that ran zero passes writes no `last` key, so a read of it renders empty rather than serving a stale value. Prefer `last` over guessing an `N` — for a `while` loop, and for a data-dependent `each` loop, `N` is unknowable.
-- **`iter_<N>` inside the body is a trap.** `N` is a constant, so it does not render empty — it renders *pass N's* output during every pass, which looks right on pass N and is stale on every other. `cof check` warns — on `{{prime.<loop>.iter_<N>.value}}` and on the equivalent `{{> <loop>.iter_<N>}}` alike.
-- **`prime.<loop>.<step>.value` does not resolve, by design.** `prime.<loop>` is the loop's own node — `iter_<N>`, `last`, `collected`, `value`, `meta` — and never holds body step names. `cof check` warns — on that direct path and on the equivalent `{{> <loop>.<step>}}` partial reference alike, since both read the exact same, never-populated state.
-- **The bare form `{{<step>.value}}` also works** and means the same node; it is accepted, not preferred, because a bare name can collide with a caller-supplied key.
-- In CEL the same forms apply with the `state.` prefix: `state.prime.<step>.value`.
+**The first pass, every time.** `iter_0` in the body is the first pass, also in the fifth:
 
 ```yaml
-# ⚠ validates with a warning — iter_0 inside the body pins every pass to the first
+# ⚠ every pass reads the trace of the first one
 - type: loop
-  name: diagnoses
-  each: {in: input.failures, as: test}
+  name: reasons
+  each:
+    in: input.tests
+    as: test
   body:
     - type: prompt
       name: trace
-      template: "Name the function this test exercises: {{test}}"
+      template: "Which function does {{test}} call? The name only."
     - type: prompt
-      name: diagnose
-      template: "Explain why the test fails, given the function it exercises: {{prime.diagnoses.iter_0.trace.value}}"
+      name: reason
+      template: |
+        Why does {{test}} fail? It calls
+        {{prime.reasons.iter_0.trace.value}}.
 ```
 
-The correct within-pass read is `{{prime.trace.value}}`. [Troubleshooting State Paths](../troubleshooting-state-paths.md) has a symptom table — what `meta.prompt_sent` looks like for each wrong form — for the day one slips through.
+`cof check` warns about it. What was meant is `{{prime.trace.value}}`, the trace of this pass.
 
-## Named or not
+**The step is looked for in the loop itself.** `{{prime.talk.reply.value}}` is empty, after the loop and inside it. Under the name of the loop are its passes, not its steps. Write `last`, or one of the other paths from above.
 
-A **named** loop records everything above: `iter_<N>` per pass, `last`, `collected`, and a summary at the node itself:
-
-```
-prime.diagnoses.value.iterations               # passes completed
-prime.diagnoses.value.termination.reason       # why it stopped (below)
-prime.diagnoses.value.effects_by_iteration     # what each pass ran
-prime.diagnoses.meta.mode                      # "each", or the while condition's "model" / "cel" / "decision"
-prime.diagnoses.meta.max_iterations / min_iterations   # max_iterations only when set
-prime.diagnoses.meta.each_in_path / each_as    # each loops
-prime.diagnoses.iter_0.diagnose.value
-prime.diagnoses.last.diagnose.value
-prime.diagnoses.collected.value
-```
-
-In a saved shadow state — `--out`, `--json`, the `--live-state` mirror — `last` is not a second copy of the final pass. It is written once as a reference, `"last": {"$ref": "iter_2"}`, and every reader that loads the file links it back. [The reference](../orchestration-reference.md#loop-iteration-paths) has the details. Inside the run, `prime.diagnoses.last.diagnose.value` reads the same as always.
-
-An **unnamed** loop is transparent: the body writes at stable paths in the enclosing scope, and each pass overwrites the last. No `iter_<N>`, no `last`, no `collected`. It is the right shape when only the final pass matters and nothing downstream needs the history. `collect` on an unnamed loop has nowhere to write, so `cof check` rejects it:
+**`collect` without a name.** The list needs a place, and only a loop with a name has one:
 
 ```yaml
-# ✗ — no name, so no collected node: give the loop a name to fix this
+# ✗ give the loop a name
 - type: loop
-  collect: diagnose
-  each: {in: input.failures, as: test}
+  collect: reason
+  each:
+    in: input.tests
+    as: test
   body:
     - type: prompt
-      name: diagnose
-      template: "Explain why this test fails, in two sentences: {{test}}"
+      name: reason
+      template: "Why does the test {{test}} fail? One sentence."
 ```
 
-**Termination reasons** — every completed named loop records one: `collection_exhausted` (every element done), `condition_false` (the `while` said stop), `max_iterations_reached` (the cap you set: a `while` that never said stop, or a truncated `each`, which also records `unvisited`), `collection_unresolved` (`each.in` was not an array), `condition_error` (the `while` condition could not be evaluated, under `break` or `continue`), `error` (the loop failed; `termination.detail` and `meta.error` say why). They are CEL-readable — `state.prime.candidates.value.termination.reason == 'max_iterations_reached'` is a fine thing to branch on after a loop whose patches never applied.
+**The body does the work of the loop.** A prompt in the body that says "summarize all of these issues" doesn't need a loop, or the loop doesn't need that prompt. One entry, one task.
 
-## Progress while it runs
+## In short
 
-A named loop carries `prime.<name>.meta.progress` while it is running, not only once it finishes:
-
-```
-prime.render.meta.progress.done       # passes completed so far
-prime.render.meta.progress.total      # each: the collection length; while: max_iterations, or null if uncapped
-prime.render.meta.progress.elapsed_s  # wall time since the loop started
-prime.render.meta.progress.eta_s      # average pass time × passes remaining; null until a pass has
-                                       # completed, or whenever total itself is unknown
-```
-
-It updates every pass — the same `on_write` publish a chain loop already does per pass (so `--live-state` and any state observer see it move), and the same per-iteration publish a `flow: tree` loop's isolated branches already do. A `--verbose` run watching a real terminal (never under `--quiet`/`--json`, never when stdout isn't a TTY) also shows one updating line for the loop currently running — `shots 7/32, ~4 min left` for a bounded `each`, `attempts 2/3` for a bounded `while`. It costs one `time.monotonic()` call and a few float operations per pass: cheap enough to leave on for a multi-hour ladder or film render.
-
-## Naming a pass
-
-`label:` names a pass, so a watcher sees what it is about rather than `iter_2`. It is a Mustache template, rendered at the start of every pass against that pass's own bindings (`as:`, `iter.index`) — the loop's own `name:` is unchanged, and its own `start` line carries no label of its own:
-
-```yaml
-- type: loop
-  name: parts
-  each: {in: "prime.outline.value.parts", as: "part"}
-  label: "{{part.name}}"
-  body:
-    - type: prompt
-      name: paint
-      label: "paint {{part.name}}"
-      template: "Describe {{part.name}} for the final render."
-```
-
-A `--events` watcher sees a `pass` line, naming that pass, right before `paint`'s own `start` line, which carries its own label too (`"label":"paint roof"`, right after `path`) — the name of the part being painted, not `iter_2`. `meta.pass_labels` on `parts` keeps every pass's own label so far, by index, once the run finishes or while it is still going. Any effect can carry a `label:`, the same way — see [Orchestration Reference → Labelling an effect](../orchestration-reference.md#labelling-an-effect) for the cleaning rule, what a render failure does, and where it shows up in state.
-
-## Errors in a loop
-
-`on_error` on a loop governs a failed *pass*, and the same too-long-collection bounds check an `each` loop runs before its first pass ("The collection is the bound", above): `fail` (default) propagates; `break` ends the loop at the failed pass, keeping what completed before it; `continue` drops the pass and goes on. In a `tree` loop every pass is already running, so `break` and `continue` both let the other passes finish and drop the failed ones, and `fail` raises the lowest-index failure deterministically — naming that pass's iteration — rather than whichever concurrent pass happened to raise first. Under `break` and `continue` alike, `last` is the last pass that completed, never the failed one.
-
-`collected` holds the values of the passes that produced one, in pass order, and never loses a completed pass: a failed pass is left out entirely — the same contract a disabled collect target already has — even if the collect target itself produced a value before a later body effect in that same pass failed. The loop's `meta.failed_passes` lists the indices of every pass that failed, so failing tests `[test_a, test_b, test_c]` with `test_b` erroring under `on_error: continue` collects `[diagnosis-of-a, diagnosis-of-c]` with `meta.failed_passes: [1]`. The failed pass's own `iter_<N>` node still exists, with whatever body effects ran before the failure and an error in `meta` on the one that failed — reading it directly is how to see what a dropped pass actually did.
-
-## Inside nested containers
-
-`{{test}}` and `{{_loop_index}}` reach every effect in the body however deeply it is wrapped — an `if` branch, a grouping `dynamic`, an inner loop. An inner loop's `as` shadows the outer's if they share a name; give them different names. A CEL condition in the body reads the same two as `state.test` and `state.iter.index`, and a branch step reads the branch's earlier steps, as [If](07-if.md) describes:
-
-```yaml
-- type: loop
-  name: diagnoses
-  each: {in: input.failures, as: test}
-  body:
-    - type: if
-      if: {mode: cel, expr: "state.test.startsWith('tests/integration/')"}
-      then:
-        - type: prompt
-          name: services
-          template: "List the external services this integration test needs: {{test}}"
-        - type: prompt
-          name: diagnose
-          template: "Explain why failing test {{_loop_index}} fails: {{test}}. It needs these services: {{prime.services.value}}"
-      else:
-        - type: prompt
-          name: diagnose
-          template: "Explain why failing test {{_loop_index}} fails: {{test}}"
-```
-
-An inner loop can iterate a field of the outer loop's element. `each.in` may start at an enclosing loop's `as` binding, the same way a CEL path or a `use` input `{from: …}` can:
-
-```yaml
-- type: loop
-  name: suites
-  each: {in: input.suites, as: suite}
-  body:
-    - type: loop
-      name: failing
-      each: {in: suite.tests, as: test}
-      collect: diagnose
-      body:
-        - type: prompt
-          name: diagnose
-          template: "In {{suite.file}}, explain why this test fails: {{test}}"
-```
-
-With `input.suites` as `[{file: tests/test_durations.py, tests: [test_hours_and_minutes, test_all_units]}, …]`, each suite's inner loop walks that suite's own failing tests. A root that is neither a namespace nor a binding in scope fails `cof check`, and the error lists the bindings that are in scope.
-
-## Anti-patterns
-
-**Iterating prose.** `each.in` on a `text` prompt. Make the producer an `array` prompt with a schema.
-
-**Reading `collected` or `last` from inside the loop.** Both are written when the loop completes. Inside, read `{{prime.<step>.value}}`.
-
-**`iter_0` inside the body.** Stale data with a warning. Above.
-
-**Unbounded feedback.** A model-mode `while` with no `max_iterations` and a question the model tends to answer *yes* to does not stop; with `max_iterations: 100` it is a hundred model calls. Set the cap to the number of passes you would accept, and make the condition ask for *stop* evidence, not *continue* enthusiasm.
-
-**A plural body.** `summarize_articles` as a single prompt inside the loop is a sign the loop is not doing the iterating. One element, one singular step.
-
-## See also
-
-- [Orchestration Reference → `loop`](../orchestration-reference.md#loop), [Referencing a sibling within an iteration](../orchestration-reference.md#referencing-a-sibling-within-an-iteration), and [Labelling an effect](../orchestration-reference.md#labelling-an-effect).
-- [`learn/loop`](../../src/circuitry/curation/learn/loop.yml) · [`patterns/critique_refine_loop`](../../src/circuitry/curation/patterns/critique_refine_loop.yml).
+- `each` runs its body once for each entry of a list, `while` as long as a condition is a yes.
+- `collect` puts one step's value from every pass into a list.
+- `prev` is the pass before. Without it, a loop repeats itself.
+- Give every `while` a `max_iterations`, and ask afterwards why it stopped.
+- A loop corrects what its condition looks at. If you can, let that be a program and not an opinion.

@@ -40,6 +40,7 @@ SHOWN = {
     "05-tools": ["plan"],
     "06-errors": ["bench"],
     "07-if": ["check"],
+    "08-loop": ["failing", "reasons", "attempts"],
 }
 REPLIES = {
     "prime.kind": "Bug",
@@ -50,7 +51,24 @@ REPLIES = {
     "prime.plan": "1. Allow more than one unit.",
     "prime.look.plan": "1. Allow more than one unit.",
     "prime.look.check": "yes",
+    "prime.look.reasons.iter_0.reason": "It reads one unit only.",
+    "prime.look.reasons.iter_1.reason": "It stops after the minutes.",
 }
+
+
+REPAIRED = r'''"""Durations as people write them: 90s, 5m, 2h, 1h30m."""
+
+import re
+
+SECONDS = {"s": 1, "m": 60, "h": 3600}
+
+
+def parse_duration(text):
+    """Return the number of seconds in a duration."""
+    if not re.fullmatch(r"(\d+[smh])+", text.strip()):
+        raise ValueError("invalid duration")
+    pairs = re.findall(r"(\d+)([smh])", text)
+    return sum(int(number) * SECONDS[unit] for number, unit in pairs)'''
 
 
 def _blocks(chapter: str, language: str) -> list[str]:
@@ -131,10 +149,15 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _run(
-    agent: Path, repo: Path, issue: str = ISSUE, **replies: str
+    agent: Path, repo: Path, replies: dict[str, str] | None = None
 ) -> dict[str, Any]:
-    """The state after *agent* ran; *replies* are by step name, over `REPLIES`."""
-    texts = REPLIES | {f"prime.{name}": text for name, text in replies.items()}
+    """The state after *agent* ran, with *replies* over `REPLIES`."""
+    code = (EXAMPLES / "durations" / "durations.py").read_text(encoding="utf-8")
+    attempts = {
+        "prime.repair.attempts.iter_0.code": code.replace("match is None", "match"),
+        "prime.repair.attempts.iter_1.code": REPAIRED,
+    }
+    texts = REPLIES | attempts | (replies or {})
     replies_file = repo.parent / "replies.yml"
     replies_file.write_text(
         yaml.safe_dump({path: [{"text": text}] for path, text in texts.items()}),
@@ -142,7 +165,7 @@ def _run(
     )
     result = run_orchestration(
         orchestration_path=agent.resolve(),
-        state={"issue": issue, "labels": ["parser"], "repo": str(repo)},
+        state={"issue": ISSUE, "labels": ["parser"], "repo": str(repo)},
         config=CircuitryConfig(),
         adapter=ScriptedAdapter(replies_file=str(replies_file)),
     )
@@ -187,8 +210,40 @@ def test_the_agent_looks_at_the_code_only_for_a_bug_with_an_error(repo: Path) ->
     assert "Second look: this plan can work." in bug["summary"]["value"]
 
     for facts in ('{"kind": "question", "error": ""}', '{"kind": "bug", "error": ""}'):
-        prime = _run(agent, repo, facts=facts)["prime"]
+        prime = _run(agent, repo, {"prime.facts": facts})["prime"]
         assert set(prime["look"]) == {"value", "meta", "plan"}
         assert "Nobody has" in prime["look"]["plan"]["meta"]["prompt_sent"]
         assert "Allow more than one unit." in prime["summary"]["value"]
         assert "Second look" not in prime["summary"]["value"]
+
+
+def test_the_agent_repairs_the_code_in_a_copy_and_reads_its_last_attempt(
+    repo: Path,
+) -> None:
+    prime = _run(EXAMPLES / "08-loop.yml", repo)["prime"]
+
+    assert len(prime["look"]["reasons"]["collected"]["value"]) == 2
+    assert "- It stops after the minutes." in prime["look"]["plan"]["meta"]["prompt_sent"]
+
+    attempts = prime["repair"]["attempts"]
+    assert attempts["value"]["iterations"] == 2
+    assert attempts["value"]["termination"]["reason"] == "condition_false"
+    first, second = attempts["iter_0"], attempts["iter_1"]
+    assert "2 failed, 2 passed" in first["code"]["meta"]["prompt_sent"]
+    assert "3 failed" in first["tests"]["value"] or "4 failed" in first["tests"]["value"]
+    assert first["tests"]["value"].strip() in second["code"]["meta"]["prompt_sent"]
+    assert "4 passed" in second["tests"]["value"]
+
+    assert "+    if not re.fullmatch" in prime["summary"]["value"]
+    assert "4 passed" in prime["summary"]["value"]
+    code = (EXAMPLES / "durations" / "durations.py").read_text(encoding="utf-8")
+    assert (repo / "durations.py").read_text(encoding="utf-8") == code
+    assert not (repo.parent / "agent-bench").exists()
+
+
+def test_the_agent_stops_after_three_attempts(repo: Path) -> None:
+    same = {f"prime.repair.attempts.iter_{n}.code": "import re" for n in range(3)}
+    prime = _run(EXAMPLES / "08-loop.yml", repo, same)["prime"]
+    value = prime["repair"]["attempts"]["value"]
+    assert value["iterations"] == 3
+    assert value["termination"]["reason"] == "max_iterations_reached"

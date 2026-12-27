@@ -24,9 +24,13 @@
 
 **Input.** A value that the run gets from outside, for instance with `-e name=World`. A document reads it as `{{input.name}}`.
 
+**Loop.** A step that runs the steps in its body more than once: for each entry of a list, or as long as a condition is a yes.
+
 **MCP.** The Model Context Protocol, a common way for services to offer tools to programs that work with models.
 
 **Model.** What answers a prompt: a language model on your computer or at a provider.
+
+**Pass.** One time through the body of a loop. Each has its own place in the state, `iter_0`, `iter_1` and so on.
 
 **Path.** Where a value is in the state: the names from the top down to it, such as `prime.facts.value.kind`.
 
