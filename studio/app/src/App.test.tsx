@@ -27,7 +27,7 @@ async function open({ settings = firstSettings, core = {} }: { settings?: Settin
   const [systemDark, setSystemDark] = createSignal(true);
   const studio = createStudio({
     core: all,
-    themes: recordedThemes as Theme[],
+    themes: await all.themes(),
     settings,
     info: { version: "1.2.3", platform: "linux" },
     systemDark,
