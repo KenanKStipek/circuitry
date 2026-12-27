@@ -3148,7 +3148,9 @@
       "errors": [
         "Tool effect 'x' param 'params.n' at 'prime.effects[0]': 'state.topic' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.state.topic' for caller-supplied values or 'prime.<effect>.value' for effect outputs."
       ],
-      "warnings": []
+      "warnings": [
+        "effects[0]: 'state.topic' has no value in a template — only expressions have 'state'. Write 'input.topic' for a caller's value or 'prime.topic.value' for a step's."
+      ]
     },
     "run_error": "Tool effect 'x' param 'params.n' at 'prime.effects[0]': 'state.topic' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.state.topic' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
     "definition": null,
@@ -7156,7 +7158,9 @@
     "validate": {
       "ok": true,
       "errors": [],
-      "warnings": []
+      "warnings": [
+        "effects[0]: 'prime.prep' has no value — no step has this name."
+      ]
     },
     "run_error": null,
     "definition": {
@@ -7381,7 +7385,9 @@
       "errors": [
         "prime.effects[0].params.prompt: 'within' must be an absolute path, or {from: input.<name>} — never an effect's output; got {'from': 'prime.prep.value'}."
       ],
-      "warnings": []
+      "warnings": [
+        "effects[0]: 'prime.prep' has no value — no step has this name."
+      ]
     },
     "run_error": "prime.effects[0].params.prompt: 'within' must be an absolute path, or {from: input.<name>} — never an effect's output; got {'from': 'prime.prep.value'}.",
     "definition": null,
@@ -7590,7 +7596,9 @@
     "validate": {
       "ok": true,
       "errors": [],
-      "warnings": []
+      "warnings": [
+        "effects[0]: 'prime.plan' has no value — no step has this name."
+      ]
     },
     "run_error": null,
     "definition": {

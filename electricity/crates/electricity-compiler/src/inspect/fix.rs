@@ -35,6 +35,7 @@ pub(super) fn of_value(at: &At<'_>, correction: &Correction, document: &Value) -
     match correction {
         Correction::Rename(_) => None,
         Correction::Replace(new) => at.edit(0..text.len(), new.clone()),
+        Correction::Rewrite(range, new) => at.edit(range.clone(), new.clone()),
         Correction::BareInput(tag) => {
             let name = text.get(tag.clone())?;
             at.edit(tag.clone(), format!("input.{name}"))

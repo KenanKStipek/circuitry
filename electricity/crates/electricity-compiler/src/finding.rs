@@ -83,6 +83,8 @@ pub(crate) enum Correction {
     StateName(StateName),
     /// The Mustache tag at these bytes lacks `input.`.
     BareInput(Range<usize>),
+    /// These bytes of the value, written as this instead.
+    Rewrite(Range<usize>, String),
 }
 
 /// `written` is where a name of the state should be. What it should be depends

@@ -1619,6 +1619,14 @@
         "document_path": "effects[0].params.n.from",
         "span": "5:16@84-5:29@97",
         "fix": null
+      },
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'state.topic' has no value in a template — only expressions have 'state'. Write 'input.topic' for a caller's value or 'prime.topic.value' for a step's.",
+        "document_path": "effects[0].params.n.from",
+        "span": "5:16@84-5:29@97",
+        "fix": null
       }
     ]
   },
@@ -3269,7 +3277,16 @@
       "compile",
       "agent_prompt_file_from_state"
     ],
-    "problems": []
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.prep' has no value — no step has this name.",
+        "document_path": "effects[0].params.prompt.file.from",
+        "span": "6:21@111-6:49@139",
+        "fix": null
+      }
+    ]
   },
   {
     "case": [
@@ -3338,6 +3355,14 @@
         "message": "prime.effects[0].params.prompt: 'within' must be an absolute path, or {from: input.<name>} — never an effect's output; got {'from': 'prime.prep.value'}.",
         "document_path": "effects[0].params.prompt",
         "span": "5:14@90-5:71@147",
+        "fix": null
+      },
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.prep' has no value — no step has this name.",
+        "document_path": "effects[0].params.prompt.within.from",
+        "span": "5:53@129-5:69@145",
         "fix": null
       }
     ]
@@ -3418,7 +3443,16 @@
       "compile",
       "agent_params_json_that_is_not_json_before_rendering_is_not_checked"
     ],
-    "problems": []
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.plan' has no value — no step has this name.",
+        "document_path": "effects[0].params_json",
+        "span": "6:17@156-6:41@180",
+        "fix": null
+      }
+    ]
   },
   {
     "case": [
@@ -7029,6 +7063,156 @@
         "message": "effects[0].body[0].body[0].effects[1]: 'prime.t.look' has no value here — it is in another branch of the 'flow: tree' dynamic 't' ('effects[0].body[0].body[0]'), and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.",
         "document_path": "effects[0].body[0].body[0].effects[1]",
         "span": "13:10@271-13:68@329",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: yield, name: a, template: 'ü {{input.topc}} {{input.topic}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].template",
+        "span": "2:37@91-2:71@126",
+        "fix": [
+          "2:42@97-2:52@107",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, in a section",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: yield, name: a, template: '{{#input.topc}}x{{/input.topc}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].template",
+        "span": "2:37@91-2:70@124",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, in a from",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: tool, name: a, provider: json, params: {mode: stringify, input: {from: input.topc}}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].params.input.from",
+        "span": "2:82@136-2:92@146",
+        "fix": [
+          "2:82@136-2:92@146",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, in a prompt",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\nprompts: {intro: 'On {{input.topc}}'}\neffects:\n  - {type: yield, name: a, template: '{{> intro}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "prompts.intro: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "prompts.intro",
+        "span": "1:17@62-1:36@81",
+        "fix": [
+          "1:23@68-1:33@78",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a step that isn't there",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: look, template: x}\n  - {type: yield, name: a, template: '{{prime.lok.value}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[1]: 'prime.lok' has no value — no step has this name. Did you mean 'prime.look'?",
+        "document_path": "effects[1].template",
+        "span": "2:37@89-2:58@110",
+        "fix": [
+          "2:40@92-2:49@101",
+          "prime.look"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a step that isn't there, close to two",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: draft_1, template: x}\n  - {type: yield, name: draft_2, template: x}\n  - {type: yield, name: a, template: '{{prime.draft_3.value}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[2]: 'prime.draft_3' has no value — no step has this name. Did you mean 'prime.draft_2' or 'prime.draft_1'?",
+        "document_path": "effects[2].template",
+        "span": "3:37@138-3:62@163",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step that runs later",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: a, template: '{{prime.look.value}}'}\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.look' has no value yet — 'look' runs after this step.",
+        "document_path": "effects[0].template",
+        "span": "1:37@46-1:59@68",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "state in a template",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: yield, name: a, template: 'On {{state.input.topic}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'state.input.topic' has no value in a template — only expressions have 'state'. Write 'input.topic'.",
+        "document_path": "effects[0].template",
+        "span": "2:37@91-2:63@117",
+        "fix": [
+          "2:43@97-2:60@114",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "state in a template, and no namespace",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: a, template: '{{state.topic}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'state.topic' has no value in a template — only expressions have 'state'. Write 'input.topic' for a caller's value or 'prime.topic.value' for a step's.",
+        "document_path": "effects[0].template",
+        "span": "1:37@46-1:54@63",
         "fix": null
       }
     ]

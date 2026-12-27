@@ -2,18 +2,25 @@
 //! like (#1095): ports `core/path_lint.py`, whose module docstring lists them.
 //! [`StatePaths`] knows every named step of a document and where it is, and
 //! follows a path from where it is written. A name that it doesn't know, or
-//! that two steps have, gets no warning.
+//! that two steps have, gets no warning. A name that nothing in the document
+//! can have written is looked for only where a text is rendered ([`reads`]),
+//! never in the words around a tag.
 
 use crate::compose::{
     all_effect_names, flow_or_strategy, inline_as_written, is_tree_flow, partial_references,
     tree_container_label,
 };
-use crate::finding::{Code, Finding};
+use crate::finding::{Code, Correction, Finding};
+use crate::state_ns::{
+    NAMESPACES, declared_input_names, is_truthy, iter_template_strings, nested_strings,
+};
+use crate::structural::close_names;
 use electricity_pyre::is_py_word_char;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use regex::Regex;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::sync::LazyLock;
 
 /// `core/path_lint.py::CHILD_KEYS` -- deliberately narrower than
@@ -27,6 +34,20 @@ pub(crate) const CHILD_KEYS: [&str; 5] = ["effects", "then", "else", "body", "fi
 /// digit) warns in cof too.
 static ITER_SEGMENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^iter_\d+$").expect("static regex"));
+
+/// A comment, or a tag that reads: its sign and its path.
+static TAG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)\{\{!.*?\}\}|\{\{\{?\s*([#^/&]?)\s*([A-Za-z0-9_.\-]+)\s*\}?\}\}")
+        .expect("static regex")
+});
+static PATH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.\-]+$").expect("static regex"));
+/// A tag that can bring a whole part of a document, such as a step.
+static WHOLE_PART: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{\{[{&#^>]").expect("static regex"));
+
+/// Input types whose section has no names of its own.
+const SCALAR_TYPES: [&str; 4] = ["string", "number", "integer", "boolean"];
 
 /// What a loop's own node has besides its passes.
 const LOOP_KEYS: [&str; 3] = ["value", "meta", "collected"];
@@ -57,7 +78,37 @@ struct Place {
     scopes: Vec<usize>,
     loops: Vec<usize>,
     container: Option<usize>,
+    /// In a `reflector`, whose steps read its own node.
+    in_reflector: bool,
 }
+
+/// `core/path_lint.py::_Read`: a path that a rendered text reads.
+struct Read {
+    path: String,
+    /// The field of the step that has the text, and the path's bytes in it.
+    at: String,
+    range: Range<usize>,
+    /// Whether a fix can be made here: not in a section's name, whose end has
+    /// it too, nor in a text that quotes another.
+    can_fix: bool,
+    /// In a section whose items can have names of their own.
+    in_items: bool,
+}
+
+/// `core/path_lint.py::_OwnNames`: the names that a step brings to its own
+/// texts.
+#[derive(Default)]
+struct OwnNames {
+    bound: BTreeSet<String>,
+    /// Inputs and steps of an `inline:` child.
+    inputs: BTreeSet<String>,
+    steps: BTreeSet<String>,
+    /// Whether nothing tells the names of the `inline:` child.
+    unknown_child: bool,
+}
+
+/// The sentence for a path that is always empty, and what to write instead.
+type Gap = (String, Option<String>);
 
 /// What is wrong with a path: the path up to there, the code, the sentence.
 type Wrong = (String, Code, String);
@@ -71,6 +122,15 @@ pub(crate) struct StatePaths {
     lists: Vec<Option<String>>,
     places: HashMap<String, Place>,
     named: Scope,
+    declared: BTreeSet<String>,
+    /// The paths of the inputs that are a text, a number, or a yes or no.
+    scalars: BTreeSet<String>,
+    /// Every name of a step, wherever it is.
+    step_names: BTreeSet<String>,
+    /// What a loop binds, or a step is called.
+    bound: BTreeSet<String>,
+    /// A step without a name writes its own steps where nothing tells.
+    writes_unknown_names: bool,
 }
 
 fn get<'a>(dict: &'a Dict, key: &str) -> Option<&'a Value> {
@@ -79,12 +139,19 @@ fn get<'a>(dict: &'a Dict, key: &str) -> Option<&'a Value> {
 
 impl StatePaths {
     pub(crate) fn new(document: &Value, effects: Option<&Value>) -> Self {
+        let declared = declared_input_names(document);
+        let step_names = all_effect_names(document);
         let mut paths = StatePaths {
             steps: Vec::new(),
             scopes: vec![Scope::new()],
             lists: Vec::new(),
             places: HashMap::new(),
             named: Scope::new(),
+            scalars: scalar_inputs(document, &declared),
+            declared,
+            bound: step_names.clone(),
+            step_names,
+            writes_unknown_names: false,
         };
         let at_the_top = Place {
             scopes: vec![0],
@@ -131,6 +198,14 @@ impl StatePaths {
                 _ => String::new(),
             };
             let named = !name.is_empty();
+            if matches!(kind.as_str(), "reflector" | "use") && !named {
+                self.writes_unknown_names = true;
+            }
+            if let Some(each) = get(dict, "each").and_then(Value::as_dict) {
+                let bound = get(each, "as").filter(|name| is_truthy(name));
+                let bound = bound.map_or_else(|| "item".to_string(), Value::py_str);
+                self.bound.insert(bound);
+            }
             let own_steps = self.new_scope(Scope::new());
             let step = self.steps.len();
             let mut place = around.clone();
@@ -152,6 +227,7 @@ impl StatePaths {
             }
 
             let mut within = place.clone();
+            within.in_reflector |= kind == "reflector";
             let mut inner = vec![own_steps];
             let mut tree = None;
             if named {
@@ -224,7 +300,183 @@ impl StatePaths {
                 }
             }
         }
+        let reads = reads(effect, &self.scalars);
+        found.extend(self.gaps(&reads, where_, Some(place), &own_names(effect)));
         found
+    }
+
+    /// `core/path_lint.py::StatePaths.prompt_warnings`: the same for a
+    /// declared prompt, which any step can use.
+    pub(crate) fn prompt_warnings(&self, text: &str, where_: &str) -> Vec<Finding> {
+        let reads = reads_in(text, "", &self.scalars);
+        self.gaps(&reads, where_, None, &OwnNames::default())
+    }
+
+    /// `core/path_lint.py::StatePaths._gaps`: what to say about *reads* that
+    /// can only be empty. Each name is said once.
+    fn gaps(
+        &self,
+        reads: &[Read],
+        where_: &str,
+        place: Option<&Place>,
+        own: &OwnNames,
+    ) -> Vec<Finding> {
+        let mut found = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for read in reads {
+            let mut names = read.path.split('.');
+            let root = names.next().unwrap_or_default();
+            let names: Vec<&str> = names.collect();
+            if names.is_empty()
+                || names.contains(&"")
+                || own.bound.contains(root)
+                || (own.unknown_child && read.at == "inline" && root != "state")
+            {
+                continue;
+            }
+            let gap = match (root, place) {
+                ("state", _) => self.state_gap(&names, read),
+                ("input", _) if !own.inputs.contains(names[0]) && !read.in_items => {
+                    self.input_gap(names[0])
+                }
+                ("prime", Some(place)) if !own.steps.contains(names[0]) => {
+                    self.step_gap(&names, place)
+                }
+                _ => None,
+            };
+            let name = format!("{root}.{}", names[0]);
+            let Some((message, instead)) = gap else {
+                continue;
+            };
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let wrong = if root == "state" { &read.path } else { &name };
+            let end = read.range.start + wrong.len();
+            let at = match read.at.as_str() {
+                "" => where_.to_string(),
+                at => format!("{where_}.{at}"),
+            };
+            let mut finding =
+                Finding::at(at, Code::UnknownStatePath, format!("{where_}: {message}"));
+            finding.fix = instead
+                .filter(|_| read.can_fix && is_only(&name, read, reads))
+                .map(|instead| Correction::Rewrite(read.range.start..end, instead));
+            found.push(finding);
+        }
+        found
+    }
+
+    /// `core/path_lint.py::StatePaths._state_gap`: for `state.` in a template.
+    fn state_gap(&self, names: &[&str], read: &Read) -> Option<Gap> {
+        let why = format!(
+            "'{}' has no value in a template — only expressions have 'state'.",
+            read.path
+        );
+        let name = names[0];
+        if NAMESPACES.contains(&name) {
+            let path = names.join(".");
+            return Some((format!("{why} Write '{path}'."), Some(path)));
+        }
+        if self.bound.contains("state") || read.in_items {
+            return None;
+        }
+        let message = format!(
+            "{why} Write 'input.{name}' for a caller's value or 'prime.{name}.value' for a step's."
+        );
+        Some((message, None))
+    }
+
+    /// `core/path_lint.py::StatePaths._input_gap`.
+    fn input_gap(&self, name: &str) -> Option<Gap> {
+        let declared = &self.declared;
+        if declared.is_empty() || declared.contains(name) || self.bound.contains("input") {
+            return None;
+        }
+        let close = close_names(name, declared);
+        let message = format!(
+            "'input.{name}' is none of the inputs that this document declares, so it is empty \
+             unless a caller gives it anyway.{}",
+            did_you_mean("input", &close)
+        );
+        Some((
+            message,
+            the_only(&close).map(|name| format!("input.{name}")),
+        ))
+    }
+
+    /// `core/path_lint.py::StatePaths._step_gap`: for a step that nothing can
+    /// have written yet, or that isn't there.
+    fn step_gap(&self, names: &[&str], place: &Place) -> Option<Gap> {
+        if place.in_reflector || self.bound.contains("prime") {
+            return None;
+        }
+        let mut scopes = place.scopes.iter().rev().map(|scope| &self.scopes[*scope]);
+        let Some(mut scope) = scopes.find(|scope| scope.contains_key(names[0])) else {
+            if self.writes_unknown_names || self.step_names.contains(names[0]) {
+                return None;
+            }
+            let close = close_names(names[0], &self.readable(place));
+            let message = format!(
+                "'prime.{}' has no value — no step has this name.{}",
+                names[0],
+                did_you_mean("prime", &close)
+            );
+            return Some((
+                message,
+                the_only(&close).map(|name| format!("prime.{name}")),
+            ));
+        };
+        for (at, name) in names.iter().enumerate() {
+            let step = &self.steps[self.the_one(scope.get(*name)?, place)?];
+            if self.runs_later(place, step) {
+                let path = names[..=at].join(".");
+                let message =
+                    format!("'prime.{path}' has no value yet — '{name}' runs after this step.");
+                return Some((message, None));
+            }
+            if step.is_loop {
+                return None;
+            }
+            scope = &self.scopes[step.steps];
+        }
+        None
+    }
+
+    /// `core/path_lint.py::StatePaths._readable`: the steps that
+    /// `prime.<name>` can mean at *place*.
+    fn readable(&self, place: &Place) -> BTreeSet<String> {
+        let scopes = place.scopes.iter().flat_map(|scope| &self.scopes[*scope]);
+        let can_be_read = |steps: &[usize]| {
+            self.the_one(steps, place).is_some_and(|index| {
+                let step = &self.steps[index];
+                step.position != place.position
+                    && !self.runs_later(place, step)
+                    && self.tree_between(place, step).is_none()
+            })
+        };
+        scopes
+            .filter(|(_, steps)| can_be_read(steps))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// `core/path_lint.py::StatePaths._runs_later`: whether *step* stands
+    /// after *place* in the same list of steps, one after another, and no loop
+    /// has run it before.
+    fn runs_later(&self, place: &Place, step: &Step) -> bool {
+        let mut both = place.position.iter().zip(&step.position);
+        let Some(depth) = both.position(|(one, other)| one != other) else {
+            return false;
+        };
+        let ((list, index), (other_list, other_index)) =
+            (place.position[depth], step.position[depth]);
+        // A loop without a name has what its pass before wrote.
+        let again = place.loops.iter().any(|index| {
+            let around = &self.steps[*index];
+            around.name.is_empty() && around.position.len() <= depth
+        });
+        list == other_list && index < other_index && self.lists[list].is_none() && !again
     }
 
     /// `core/path_lint.py::StatePaths._follow`.
@@ -349,6 +601,163 @@ impl StatePaths {
         let around = |step: &&usize| place.position.starts_with(&self.steps[**step].position);
         steps.iter().find(around).copied()
     }
+}
+
+fn kind_of(effect: &Dict) -> String {
+    match get(effect, "type").filter(|kind| is_truthy(kind)) {
+        Some(kind) => py_strip(&kind.py_str()).to_lowercase(),
+        None => String::new(),
+    }
+}
+
+/// `core/path_lint.py::_own_names`.
+fn own_names(effect: &Dict) -> OwnNames {
+    let given = get(effect, "inputs").and_then(Value::as_dict);
+    let inputs: BTreeSet<String> = given
+        .into_iter()
+        .flat_map(|given| given.keys().map(Value::py_str))
+        .collect();
+    if kind_of(effect) != "use" {
+        return OwnNames {
+            bound: inputs,
+            ..OwnNames::default()
+        };
+    }
+    let Some(inline) = get(effect, "inline").and_then(Value::as_str) else {
+        return OwnNames::default();
+    };
+    let brings_a_part = WHOLE_PART.is_match(&electricity_template::without_quotes(inline, 'x'));
+    match inline_as_written(inline).filter(|child| child.as_dict().is_some() && !brings_a_part) {
+        Some(child) => OwnNames {
+            inputs: &inputs | &declared_input_names(&child),
+            steps: all_effect_names(&child),
+            ..OwnNames::default()
+        },
+        None => OwnNames {
+            unknown_child: true,
+            ..OwnNames::default()
+        },
+    }
+}
+
+/// `core/path_lint.py::_scalar_inputs`.
+fn scalar_inputs(document: &Value, declared: &BTreeSet<String>) -> BTreeSet<String> {
+    let inputs = document
+        .as_dict()
+        .and_then(|document| get(document, "interface")?.as_dict())
+        .and_then(|interface| get(interface, "inputs")?.as_dict());
+    let is_scalar = |name: &&String| {
+        let type_ = inputs
+            .and_then(|inputs| get(inputs, name)?.as_dict())
+            .and_then(|input| get(input, "type")?.as_str());
+        type_.is_some_and(|type_| SCALAR_TYPES.contains(&type_))
+    };
+    declared
+        .iter()
+        .filter(is_scalar)
+        .map(|name| format!("input.{name}"))
+        .collect()
+}
+
+/// `core/path_lint.py::_reads`: every path in the texts of *effect* that are
+/// rendered, and in its `{from: <path>}`, without those of the effects in it.
+fn reads(effect: &Dict, scalars: &BTreeSet<String>) -> Vec<Read> {
+    let kind = kind_of(effect);
+    let mut texts = iter_template_strings(effect);
+    texts.retain(|(at, _)| kind == "use" || !at.starts_with("inputs"));
+    let mut add = |value: Option<&Value>, at: &str| {
+        texts.extend(value.map_or_else(Vec::new, |value| nested_strings(value, at)));
+    };
+    let expect = get(effect, "expect").and_then(Value::as_dict);
+    add(
+        expect.and_then(|expect| get(expect, "template")),
+        "expect.template",
+    );
+    add(get(effect, "label"), "label");
+    if kind == "report" {
+        add(get(effect, "message"), "message");
+        add(get(effect, "data"), "data");
+    }
+    let provider = get(effect, "provider").and_then(Value::as_str);
+    if kind == "tool" && provider.is_some_and(|name| py_strip(name).to_lowercase() == "cel") {
+        // The expression, which is never rendered.
+        texts.retain(|(at, _)| at != "params.expr");
+    }
+    let mut found = Vec::new();
+    for (at, text) in texts {
+        if at.ends_with(".from") && PATH.is_match(&text) {
+            found.push(Read {
+                range: 0..text.len(),
+                path: text,
+                at,
+                can_fix: true,
+                in_items: false,
+            });
+        } else {
+            found.extend(reads_in(&text, &at, scalars));
+        }
+    }
+    found
+}
+
+/// `core/path_lint.py::_reads_in`.
+fn reads_in(text: &str, at: &str, scalars: &BTreeSet<String>) -> Vec<Read> {
+    let plain = electricity_template::without_quotes(text, 'x');
+    if plain.contains("{{=") {
+        return Vec::new(); // Other delimiters: the tags aren't where they look to be.
+    }
+    let mut found = Vec::new();
+    let mut sections: Vec<bool> = Vec::new();
+    for tag in TAG.captures_iter(&plain) {
+        let Some(path) = tag.get(2) else {
+            continue;
+        };
+        let sign = tag.get(1).map_or("", |sign| sign.as_str());
+        if sign == "/" {
+            sections.pop();
+            continue;
+        }
+        let opens = matches!(sign, "#" | "^");
+        found.push(Read {
+            path: path.as_str().to_string(),
+            at: at.to_string(),
+            range: path.range(),
+            can_fix: plain == text && !opens,
+            in_items: sections.contains(&true),
+        });
+        if opens {
+            sections.push(sign == "#" && !scalars.contains(path.as_str()));
+        }
+    }
+    found
+}
+
+/// `core/path_lint.py::_is_only`: whether *read* is the one place of its text
+/// that has *name*.
+fn is_only(name: &str, read: &Read, reads: &[Read]) -> bool {
+    let has_it = |other: &&Read| {
+        let rest = other.path.strip_prefix(name);
+        other.at == read.at && rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    };
+    reads.iter().filter(has_it).count() == 1
+}
+
+fn the_only(close: &[String]) -> Option<&String> {
+    match close {
+        [name] => Some(name),
+        _ => None,
+    }
+}
+
+fn did_you_mean(root: &str, close: &[String]) -> String {
+    if close.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = close
+        .iter()
+        .map(|name| format!("'{root}.{name}'"))
+        .collect();
+    format!(" Did you mean {}?", names.join(" or "))
 }
 
 fn is_pass(name: &str) -> bool {

@@ -3,10 +3,8 @@
 //! unknown-key check uses -- covering `finally:` children and the label
 //! for non-string keys.
 //!
-//! Only the single piece `structural.rs` actually calls --
-//! `get_close_matches(word, sorted(known), n=1, cutoff=0.8)[0]` -- is
-//! ported: a word, a list of possibilities already sorted ascending, and
-//! the single best match at or above a cutoff, or none. `difflib.
+//! Only `get_close_matches` is ported: a word, a list of possibilities,
+//! and the best matches at or above a cutoff. `difflib.
 //! SequenceMatcher`'s `quick_ratio`/`real_quick_ratio` short-circuits are
 //! not reproduced: both are proven upper bounds on `ratio()` (the
 //! stdlib's own module docs), so `ratio() >= cutoff` alone decides
@@ -147,43 +145,40 @@ fn ratio(a: &[char], b: &[char]) -> f64 {
     2.0 * matches as f64 / total as f64
 }
 
-/// `difflib.get_close_matches(word, possibilities, n=1, cutoff=cutoff)[0]`
-/// (or `None` for an empty result) -- the only call shape
-/// `structural.rs` ever makes. *possibilities* must already be sorted
-/// ascending (as `core/document_check.py` always passes `sorted(known)`)
-/// since a tie is broken by `heapq.nlargest(1, ...)`'s own tuple-
-/// ordering rule: among equally-scored candidates, the
-/// lexicographically *greatest* possibility wins, regardless of which
-/// one `possibilities` lists first.
+/// `difflib.get_close_matches(word, possibilities, n=1, cutoff=cutoff)[0]`,
+/// or `None` for an empty result.
 pub fn get_close_match<'a>(
     word: &str,
     possibilities: &'a [String],
     cutoff: f64,
 ) -> Option<&'a str> {
+    get_close_matches(word, possibilities, 1, cutoff)
+        .first()
+        .copied()
+}
+
+/// `difflib.get_close_matches(word, possibilities, n=n, cutoff=cutoff)`: the
+/// best first. `heapq.nlargest` compares the whole `(ratio, possibility)`, so
+/// of two with the same ratio the lexicographically *greater* comes first.
+pub fn get_close_matches<'a>(
+    word: &str,
+    possibilities: &'a [String],
+    n: usize,
+    cutoff: f64,
+) -> Vec<&'a str> {
     let b: Vec<char> = word.chars().collect();
-    let mut best: Option<(f64, &'a str)> = None;
-    for possibility in possibilities {
+    let scored = possibilities.iter().map(|possibility| {
         let a: Vec<char> = possibility.chars().collect();
-        let score = ratio(&a, &b);
-        if score < cutoff {
-            continue;
-        }
-        best = Some(match best {
-            Some((best_score, best_name))
-                if score < best_score
-                    || (score == best_score && possibility.as_str() < best_name) =>
-            {
-                (best_score, best_name)
-            }
-            _ => (score, possibility.as_str()),
-        });
-    }
-    best.map(|(_, name)| name)
+        (ratio(&a, &b), possibility.as_str())
+    });
+    let mut close: Vec<_> = scored.filter(|(score, _)| *score >= cutoff).collect();
+    close.sort_by(|(one, a), (other, b)| other.total_cmp(one).then(b.cmp(a)));
+    close.into_iter().take(n).map(|(_, name)| name).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::get_close_match;
+    use super::{get_close_match, get_close_matches};
 
     /// Recorded from CPython directly:
     /// `difflib.get_close_matches("whlie", ["while", "yield", "loop"], n=1, cutoff=0.8)`
@@ -223,5 +218,16 @@ mod tests {
     fn tie_breaks_toward_the_lexicographically_greater_possibility() {
         let known = vec!["ac".to_string(), "ad".to_string()];
         assert_eq!(get_close_match("ab", &known, 0.0), Some("ad"));
+    }
+
+    /// Recorded from CPython: `difflib.get_close_matches("item",
+    /// ["item_a", "item_b", "items", "other"], n=3, cutoff=0.8)`.
+    #[test]
+    fn the_best_come_first_and_the_greater_of_two_that_tie() {
+        let known = ["item_a", "item_b", "items", "other"].map(str::to_string);
+        assert_eq!(
+            get_close_matches("item", &known, 3, 0.8),
+            ["items", "item_b", "item_a"]
+        );
     }
 }

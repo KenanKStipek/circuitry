@@ -95,6 +95,18 @@ pub(crate) fn near_miss(key: &str, known: &BTreeSet<String>) -> Option<String> {
     difflib::get_close_match(&normalized, &sorted, 0.8).map(|s| s.to_string())
 }
 
+/// `core/document_check.py::close_names`: those of *known* that *name* may be
+/// a misspelling of, the closest first and three at most.
+pub(crate) fn close_names(name: &str, known: &BTreeSet<String>) -> Vec<String> {
+    let normalized = name.trim().to_lowercase().replace('-', "_");
+    if known.contains(&normalized) {
+        return vec![normalized];
+    }
+    let sorted: Vec<String> = known.iter().cloned().collect();
+    let close = difflib::get_close_matches(&normalized, &sorted, 3, 0.8);
+    close.into_iter().map(str::to_string).collect()
+}
+
 /// `type(x).__name__` -- the *unqualified* class name Python's own
 /// `__name__` attribute gives, unlike [`Value::type_name`] (shared
 /// across crates for other purposes, e.g. a comparison-type error),
