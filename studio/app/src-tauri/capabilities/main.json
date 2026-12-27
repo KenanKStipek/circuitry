@@ -37,6 +37,7 @@
     "allow-choose-electricity",
     "allow-start-run",
     "allow-stop-run",
+    "allow-going-runs",
     "allow-show-runs",
     "allow-open-run",
     "allow-close-run",

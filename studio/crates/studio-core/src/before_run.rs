@@ -10,6 +10,7 @@ use electricity_config::{
     ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, SHELL, capabilities_of, redacted_env_pairs,
     required_capabilities,
 };
+use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -192,13 +193,14 @@ impl Needed {
         let mut of_steps = BTreeSet::new();
         for step in document.as_dict().map(steps_in).unwrap_or_default() {
             let text = |name: &str| step.get(&Value::from(name)).and_then(Value::as_str);
-            let kind = text("type").unwrap_or_default();
-            let with = text("provider").unwrap_or(kind);
+            let kind = py_strip(text("type").unwrap_or_default()).to_lowercase();
+            let with = text("provider").unwrap_or(&kind);
             let name = text("name").unwrap_or_default();
             let needs = needs_of(step);
             let mut of_tools = BTreeSet::new();
-            // Each tool that a model may use there is a need of its own.
-            let tools = step.get(&Value::from("allow_tools"));
+            // Each tool that a model may use there is a need of its own. Other steps ignore the key.
+            let allows = matches!(kind.as_str(), "reflector" | "use");
+            let tools = step.get(&Value::from("allow_tools")).filter(|_| allows);
             let tools = tools.and_then(Value::as_list).unwrap_or(&[]).iter();
             for tool in tools.filter_map(Value::as_str) {
                 for word in capabilities_of(tool).intersection(&needs) {
@@ -357,6 +359,23 @@ effects:
             let asks = both.asks(&places, &path);
             assert_eq!(asks, [format!("shell:{kind} · shell")]);
         }
+    }
+
+    #[test]
+    fn tools_that_a_step_ignores_are_not_what_it_needs() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.yml");
+        let write = |step: &str| {
+            std::fs::write(&path, format!("effects:\n  - {step}\n")).unwrap();
+            Needed::of(&path, folder.path()).unwrap()
+        };
+        let tool = write("{type: tool, name: tests, provider: shell, allow_tools: [ripgrep]}");
+        let by = |by: &str| [("shell".to_string(), vec![by.to_string()])];
+        assert_eq!(words(&tool), by("tests · shell"));
+        assert!(tool.keys.contains("shell:shell"), "{:?}", tool.keys);
+        // The type is read as the engine reads it.
+        let model = write("{type: ' Reflector ', name: next, allow_tools: [ripgrep]}");
+        assert_eq!(words(&model)[0], by("next · reflector · ripgrep")[0]);
     }
 
     #[test]

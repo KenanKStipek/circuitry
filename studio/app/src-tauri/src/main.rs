@@ -172,4 +172,22 @@ mod tests {
         let committed = std::fs::read_to_string(committed).unwrap_or_default();
         assert_eq!(committed.replace("\r\n", "\n"), now);
     }
+
+    /// The app refuses a command without a permission, and the page's own tests don't meet that:
+    /// they have a stand-in for the app. The build fails for a permission that `build.rs` has no
+    /// command for, so this holds for its list too.
+    #[test]
+    fn the_page_may_use_every_command() {
+        let bindings = include_str!("../../src/core/bindings.ts");
+        let calls = bindings.split("__TAURI_INVOKE<").skip(1);
+        let name = |call: &'static str| call.split_once(">(\"")?.1.split_once('"');
+        let commands: Vec<&str> = calls.map(|call| name(call).expect("a name").0).collect();
+        assert!(commands.contains(&"going_runs"), "{commands:?}");
+        let allowed = include_str!("../capabilities/main.json");
+        let refused = commands.into_iter().filter(|command| {
+            let permission = format!("\"allow-{}\"", command.replace('_', "-"));
+            !allowed.contains(&permission)
+        });
+        assert_eq!(refused.collect::<Vec<_>>(), Vec::<&str>::new());
+    }
 }

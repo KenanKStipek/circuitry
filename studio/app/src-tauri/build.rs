@@ -34,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "choose_electricity",
     "start_run",
     "stop_run",
+    "going_runs",
     "show_runs",
     "open_run",
     "close_run",
