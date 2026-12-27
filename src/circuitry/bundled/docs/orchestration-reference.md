@@ -2702,7 +2702,7 @@ An explicit `outputs:` on the `use` effect takes precedence over the child's `in
 
 On a terminal, `cof run` and `cof run-library` show the declared outputs when a run ends well, each with its name (`null` for one without a value; nothing when none has one). A document that declares none shows the value of the last effect that ran and has one, with its path in the state; an effect under `finally:` counts only when no other has a value. `--print`, `--json`, `--quiet` and `--tail` turn this off, and output that isn't a terminal never has it.
 
-For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say.
+For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state. With `--quiet` and without `--json`, a run that has an `--out` and ends well prints nothing. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say.
 
 ---
 

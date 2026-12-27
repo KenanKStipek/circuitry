@@ -844,6 +844,9 @@ def test_a_success_with_out_prints_the_same_object_on_both_engines(
     assert json.loads(printed["cof"]) == {
         "ok": True, "error": None, "warnings": [], "state_out": "out.json",
     }
+    for quiet in ([*args, "--quiet"], ["--last", "--quiet"]):
+        for engine in ENGINES:
+            assert _run(engine, electricity_binary, case_dir, home_dir, quiet).stdout == ""
 
 
 @pytest.mark.parametrize("engine", ENGINES)

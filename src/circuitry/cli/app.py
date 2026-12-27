@@ -1210,7 +1210,14 @@ def run_cmd(
     json_out: bool = typer.Option(
         False, "--json", help="Machine-readable output only (minimal logs)."
     ),
-    quiet: bool = typer.Option(False, "--quiet", help="Suppress non-essential output."),
+    quiet: bool = typer.Option(
+        False,
+        "--quiet",
+        help=(
+            "Suppress non-essential output. With --out and without --json, a run "
+            "that succeeds prints nothing."
+        ),
+    ),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detailed progress."),
     live_state: Path | None = typer.Option(
         None, "--live-state",
@@ -1372,6 +1379,7 @@ def run_cmd(
     if resume and last:
         console.print("[red]Error:[/red] --resume and --last are mutually exclusive.")
         raise typer.Exit(code=1)
+    silent_success = quiet and not json_out
 
     # --last: replay stashed args
     stashed_trust: bool | None = None
@@ -1849,7 +1857,7 @@ def run_cmd(
     # Print --print (or default print for --json with no --out)
     if not tail and (print_state or (not resolved_out and json_out)):
         console.print_json(dumps_saved_state(result.state, pretty=pretty))
-    elif json_out and not tail:
+    elif json_out and not (tail or silent_success):
         _print_json_result(ok=True, error=None, warnings=result.warnings, state_out=resolved_out)
 
 
@@ -1942,7 +1950,14 @@ def run_library_cmd(
     json_out: bool = typer.Option(
         False, "--json", help="Machine-readable output only (minimal logs)."
     ),
-    quiet: bool = typer.Option(False, "--quiet", help="Suppress non-essential output."),
+    quiet: bool = typer.Option(
+        False,
+        "--quiet",
+        help=(
+            "Suppress non-essential output. With --out and without --json, a run "
+            "that succeeds prints nothing."
+        ),
+    ),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detailed progress."),
     live_state: Path | None = typer.Option(
         None, "--live-state",
@@ -2037,6 +2052,7 @@ def run_library_cmd(
     ),
 ):
     configure_cli_logging(verbose=verbose)
+    silent_success = quiet and not json_out
 
     # Auto-pipe detection (before mutual exclusivity check so --tail wins in
     # pipes) — exactly as `cof run` does, so `run-library ... --tail | cat`
@@ -2280,7 +2296,7 @@ def run_library_cmd(
 
     if not tail and (print_state or (not out and json_out)):
         console.print_json(dumps_saved_state(result.state, pretty=pretty))
-    elif json_out and not tail:
+    elif json_out and not (tail or silent_success):
         _print_json_result(ok=True, error=None, warnings=result.warnings, state_out=out)
 
 

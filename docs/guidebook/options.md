@@ -18,7 +18,7 @@ Execute an orchestration.
 | `--print` | Print resulting state JSON to stdout. |
 | `--dry-run` | Skip adapter calls; validate/plan only. |
 | `--json` | Machine-readable output only (minimal logs). |
-| `--quiet` | Suppress non-essential output. |
+| `--quiet` | Suppress non-essential output. With --out and without --json, a run that succeeds prints nothing. |
 | `--verbose`, `-v` | Show detailed progress. |
 | `--live-state` LIVE_STATE | Mirror state atomically to this file while the run goes (at most every 0.5 s, and once more when it ends). For live monitoring. |
 | `--events` EVENTS | Write a JSONL stream of effect starts and ends to this file as the run goes (created or truncated up front). Shows what --live-state cannot: a running tree branch, use child, or chain leaf. |
@@ -139,7 +139,7 @@ Fetch and run a shared library orchestration.
 | `--print` | Print resulting state JSON to stdout. |
 | `--dry-run` | Skip adapter calls; validate/plan only. |
 | `--json` | Machine-readable output only (minimal logs). |
-| `--quiet` | Suppress non-essential output. |
+| `--quiet` | Suppress non-essential output. With --out and without --json, a run that succeeds prints nothing. |
 | `--verbose`, `-v` | Show detailed progress. |
 | `--live-state` LIVE_STATE | Mirror state atomically to this file while the run goes (at most every 0.5 s, and once more when it ends). For live monitoring. |
 | `--events` EVENTS | Write a JSONL stream of effect starts and ends to this file as the run goes (created or truncated up front). Shows what --live-state cannot: a running tree branch, use child, or chain leaf. |

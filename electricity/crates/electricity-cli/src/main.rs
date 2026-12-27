@@ -373,7 +373,7 @@ const OPTION_TABLE: &[OptionRow] = &[
         flags: "--quiet",
         metavar: None,
         scope: Scope::Both,
-        help: "Suppress non-essential output (accepted for parity).",
+        help: "Suppress non-essential output: with --out, a run that succeeds prints nothing.",
     },
     OptionRow {
         flags: "--profile",
@@ -1709,7 +1709,8 @@ fn install_secret_safe_panic_hook() {
 
 /// `electricity`'s own non-TTY stdout contract (issue #431's "CLI
 /// output" decision, "Same as `cof` when stdout is not a terminal"):
-/// success with `--out` prints `{"ok": true, ...}` (#1113); success without
+/// success with `--out` prints `{"ok": true, ...}` (#1113), or nothing when
+/// this command line has `--quiet`; success without
 /// `--out` prints the state JSON; a failure prints `{"ok": false, ...}` regardless of
 /// `--out`. `--pretty` governs only the success-without-`--out` case --
 /// `--out`'s own file is `electricity::out::write_out`'s job, not this
@@ -1731,6 +1732,7 @@ fn print_stdout_contract(
     result: &RunResult,
     out_path: Option<&Path>,
     pretty: bool,
+    quiet: bool,
 ) -> Result<(), String> {
     if !result.ok {
         // `state_out` names *out_path* only when a file was actually
@@ -1747,11 +1749,13 @@ fn print_stdout_contract(
         return Ok(());
     }
     if out_path.is_some() {
-        write_stdout(&electricity::out::result_payload(
-            None,
-            &result.warnings,
-            out_path,
-        ));
+        if !quiet {
+            write_stdout(&electricity::out::result_payload(
+                None,
+                &result.warnings,
+                out_path,
+            ));
+        }
     } else if let Some(state) = &result.state {
         let rendered = electricity::out::render_state_for_stdout(state, pretty)
             .map_err(|err| err.to_string())?;
@@ -1906,6 +1910,8 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         write_stdout("Error: --resume and --last are mutually exclusive.\n");
         return ExitCode::from(1);
     }
+    // Not the last run's: a run into a pipe is always stashed as a quiet one.
+    let silent_success = run_args.quiet;
     let mut last_stash_update: Option<electricity_value::Dict> = None;
     if run_args.last {
         let refused = options_refused_beside_last(&run_args);
@@ -2278,7 +2284,8 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                 signal: None,
                 resume_refused: true,
             };
-            if let Err(err) = print_stdout_contract(&result, None, run_args.pretty) {
+            if let Err(err) = print_stdout_contract(&result, None, run_args.pretty, silent_success)
+            {
                 print_stderr_contract(&result);
                 write_stderr(&format!(
                     "electricity: could not serialize run state: {err}\n"
@@ -2387,8 +2394,12 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // comment).
     signal_guard.disarm();
 
-    if let Err(err) = print_stdout_contract(&result, effective_out_path.as_deref(), run_args.pretty)
-    {
+    if let Err(err) = print_stdout_contract(
+        &result,
+        effective_out_path.as_deref(),
+        run_args.pretty,
+        silent_success,
+    ) {
         print_stderr_contract(&result);
         write_stderr(&format!(
             "electricity: could not serialize run state: {err}\n"

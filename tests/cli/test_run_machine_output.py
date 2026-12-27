@@ -51,6 +51,14 @@ def test_json_with_out_prints_one_object_for_a_success_and_a_failure(
     assert list(failure) == list(json.loads(good.stdout))
 
 
+def test_quiet_into_a_pipe_prints_nothing_for_a_success(tmp_path: Path) -> None:
+    (tmp_path / "good.yml").write_text(GOOD, encoding="utf-8")
+    (tmp_path / "bad.yml").write_text(BAD, encoding="utf-8")
+    assert _cof(tmp_path, "good.yml", "--out", "run.json", "--quiet").stdout == ""
+    assert json.loads(_cof(tmp_path, "good.yml", "--out", "run.json", "--quiet", "--json").stdout)["ok"]
+    assert not json.loads(_cof(tmp_path, "bad.yml", "--out", "run.json", "--quiet").stdout)["ok"]
+
+
 def test_json_without_out_still_prints_the_state(tmp_path: Path) -> None:
     (tmp_path / "good.yml").write_text(GOOD, encoding="utf-8")
     assert json.loads(_cof(tmp_path, "good.yml", "--json").stdout)["prime"]["say"]["value"] == "done"
