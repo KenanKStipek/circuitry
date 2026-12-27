@@ -6,9 +6,7 @@
     python scripts/build-guidebook.py --pdf      # just the PDF
     python scripts/build-guidebook.py --out DIR  # somewhere else
 
-Requires pandoc (3.x) and, for the PDF, xelatex with the DejaVu fonts. The
-EPUB cover is rendered from the shape-of-the-language figure with ImageMagick
-when it is available and skipped otherwise.
+Requires pandoc (3.x) and, for the PDF, xelatex with the DejaVu fonts.
 
 The chapters stay ordinary GitHub-flavoured markdown; this script only
 assembles them: the dedication, the acknowledgements and the preface of
@@ -32,6 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 GUIDEBOOK = ROOT / "docs" / "guidebook"
 FIGURE = ROOT / "docs" / "assets" / "shape-of-the-language.svg"
+COVER = ROOT / "docs" / "assets" / "guidebook" / "cover.png"
 REPO_URL = "https://github.com/KenanKStipek/circuitry/blob/main/"
 
 TITLE = "The Circuitry Guidebook"
@@ -464,90 +463,6 @@ def _rasterise(svg: Path, png: Path) -> bool:
     return png.exists()
 
 
-def _cover_font() -> str:
-    """DejaVu Sans as a file, where fontconfig knows one: an ImageMagick that was
-    built without fontconfig, as on a Mac, doesn't find it by its name."""
-    match = shutil.which("fc-match")
-    if match is not None:
-        asked = [match, "-f", "%{file}", "DejaVu Sans"]
-        found = subprocess.run(asked, capture_output=True, text=True, check=False).stdout
-        if Path(found).is_file():
-            return found
-    return "DejaVu-Sans"
-
-
-def _render_cover(workdir: Path, figure_png: Path | None) -> Path | None:
-    """Compose a portrait cover from the figure; None when ImageMagick is missing."""
-    convert = shutil.which("magick") or shutil.which("convert")
-    if convert is None:
-        return None
-    cover = workdir / "cover.png"
-    font = _cover_font()
-    cmd = [
-        convert,
-        "-size",
-        "1600x2400",
-        "xc:#121212",
-        "-fill",
-        "#e8e8e8",
-        "-gravity",
-        "north",
-        "-font",
-        font,
-        "-pointsize",
-        "110",
-        "-annotate",
-        "+0+300",
-        "The Circuitry",
-        "-pointsize",
-        "110",
-        "-annotate",
-        "+0+430",
-        "Guidebook",
-        "-pointsize",
-        "40",
-        "-fill",
-        "#9a9a9a",
-        "-annotate",
-        "+0+620",
-        SUBTITLE,
-    ]
-    if figure_png is not None and figure_png.exists():
-        cmd += [
-            "(",
-            str(figure_png),
-            "-resize",
-            "1440x",
-            ")",
-            "-gravity",
-            "center",
-            "-geometry",
-            "+0+150",
-            "-composite",
-        ]
-    cmd += [
-        "-fill",
-        "#9a9a9a",
-        "-gravity",
-        "south",
-        "-font",
-        font,
-        "-pointsize",
-        "40",
-        "-annotate",
-        "+0+220",
-        "Kenan Stipek",
-        str(cover),
-    ]
-    try:
-        subprocess.run(cmd, check=True, capture_output=True)
-    except (subprocess.CalledProcessError, OSError) as exc:
-        said = exc.stderr.decode() if isinstance(exc, subprocess.CalledProcessError) else str(exc)
-        print(f"cover: skipped: {said.strip()}", file=sys.stderr)
-        return None
-    return cover
-
-
 def build(out_dir: Path, *, pdf: bool, epub: bool) -> None:
     if shutil.which("pandoc") is None:
         sys.exit("pandoc is required: https://pandoc.org/installing.html")
@@ -593,9 +508,7 @@ def build(out_dir: Path, *, pdf: bool, epub: bool) -> None:
                 "-o",
                 str(target),
             ]
-            cover = _render_cover(work, figure_png)
-            if cover:
-                cmd += ["--epub-cover-image", str(cover)]
+            cmd += ["--epub-cover-image", str(COVER)]
             subprocess.run(cmd, check=True)
             print(f"wrote {target}")
         if pdf:

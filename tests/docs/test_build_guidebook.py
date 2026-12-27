@@ -181,21 +181,3 @@ def test_asking_for_room_changes_nothing_else(script: ModuleType) -> None:
     asked = re.compile(r"\n```\{=latex\}\n\\roomfor\{\d+\}\n```\n\n")
     assert asked.sub("", script.room_for_blocks(book)) == book
     assert len(asked.findall(script.room_for_blocks(book))) > 100
-
-
-def test_the_cover_s_font_is_a_file_where_fontconfig_knows_one(
-    script: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    font = tmp_path / "DejaVuSans.ttf"
-    said = str(font)
-    monkeypatch.setattr(script.shutil, "which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(
-        script.subprocess,
-        "run",
-        lambda command, **_: subprocess.CompletedProcess(command, 0, stdout=said),
-    )
-    assert script._cover_font() == "DejaVu-Sans"
-    font.touch()
-    assert script._cover_font() == said
-    monkeypatch.setattr(script.shutil, "which", lambda name: None)
-    assert script._cover_font() == "DejaVu-Sans"
