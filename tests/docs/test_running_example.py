@@ -70,6 +70,37 @@ def test_book_build_lists_every_chapter_in_order() -> None:
     assert _build_script_parts() == chapters
 
 
+# The chapters that each file names by number without a link, in the order of the
+# text: a link says where it goes, a plain "chapter 9" has only its number.
+NAMED_BY_NUMBER = {
+    "01-first-run.md": ["state"],
+    "02-prompt.md": ["decomposition", "complexity", "decomposition"],
+    "03-dynamic.md": ["errors", "resuming"],
+    "05-tools.md": ["errors", "testing"],
+    "10-composition.md": ["errors", "testing", "resuming"],
+    "11-configuration.md": ["complexity"],
+    "14-decomposition.md": ["reflector", "dynamic", "composition", "state"],
+}
+MENTION = re.compile(r"\bchapters? (\d+(?:(?:, | and |, and )\d+)*)", re.IGNORECASE)
+
+
+def test_a_chapter_named_by_number_is_the_one_that_is_meant() -> None:
+    number = {p.stem[3:]: int(p.name[:2]) for p in GUIDEBOOK.glob("[0-9][0-9]-*.md")}
+    found = {
+        p.name: [
+            int(n)
+            for mention in MENTION.findall(p.read_text(encoding="utf-8"))
+            for n in re.findall(r"\d+", mention)
+        ]
+        for p in sorted(GUIDEBOOK.glob("*.md"))
+    }
+    meant = {
+        name: [number[chapter] for chapter in chapters]
+        for name, chapters in NAMED_BY_NUMBER.items()
+    }
+    assert {name: numbers for name, numbers in found.items() if numbers} == meant
+
+
 def _slug(text: str) -> str:
     """GitHub's heading anchor: lower-case, punctuation dropped, spaces to hyphens."""
     text = re.sub(r"[^\w\- ]", "", text.strip().lower())

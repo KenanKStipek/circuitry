@@ -6,7 +6,7 @@ Every tool, adapter and runtime plugin that comes with Circuitry. `cof list --ex
 
 ## Tools
 
-A `tool` step names one of these as its `provider`; [Tools](05-tools.md) shows how. The last column is what using the tool can do on your computer, which a document that isn't your own has to ask for: [Trust](12-trust.md#capability-consent-for-a-fetched-or-referenced-document) explains it. An empty cell means that the tool only works on what the step gives it. A few tools need more for some of their parameters, for instance `fs-read` to read a file. [The reference](../orchestration-reference.md#tool) has the parameters.
+A `tool` step names one of these as its `provider`; [Tools](05-tools.md) shows how. The last column is what using the tool can do on your computer, which a document that isn't your own has to ask for: [Trust](12-trust.md#capability-consent-for-a-fetched-or-referenced-document) explains it. An empty cell means that the tool needs no permission. A few tools need more for some of their parameters, for instance `fs-read` to read a file. [The reference](../orchestration-reference.md#tool) has the parameters.
 
 ### Values and text
 
