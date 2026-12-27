@@ -13,7 +13,7 @@ use studio_core::examples::{self, Example};
 use studio_core::files::{self, FileText, Version, Written};
 use studio_core::project::{Folder, Look, OpenFile, Project, Runtime, config_runtime};
 use studio_core::settings::{Settings, SettingsFile, short_path};
-use studio_core::themes::{self, Theme};
+use studio_core::themes::{DraftTheme, DrawnTheme, SavedTheme, Theme, Themes, ThemesFolder};
 use studio_core::vocabulary::{self, Key};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
@@ -24,6 +24,9 @@ use crate::window;
 pub struct Studio {
     home: PathBuf,
     pub file: SettingsFile,
+    themes: ThemesFolder,
+    /// The themes that the page has.
+    sent_themes: Mutex<Option<Themes>>,
     /// The folder that is open.
     project: Mutex<Option<Project>>,
     /// The page has changes that aren't saved, and is asked before the app ends.
@@ -37,6 +40,8 @@ impl Studio {
         let home = std::env::home_dir().ok_or("Can't find your home folder")?;
         Ok(Studio {
             file: SettingsFile::in_home(&home),
+            themes: ThemesFolder::in_home(&home),
+            sent_themes: Mutex::new(None),
             home,
             project: Mutex::new(None),
             unsaved: AtomicBool::new(false),
@@ -50,6 +55,24 @@ impl Studio {
 
     pub fn has_unsaved(&self) -> bool {
         self.unsaved.load(Ordering::Relaxed)
+    }
+
+    /// Every theme, as it is on the disk now.
+    pub fn all_themes(&self) -> Vec<Theme> {
+        self.themes.load().themes
+    }
+
+    /// The themes for the page, and whether it has others.
+    fn send_themes(&self) -> (Themes, bool) {
+        // The disk is read while this is held, so that what was read before never comes after.
+        let mut sent = self
+            .sent_themes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let now = self.themes.load();
+        let is_new = sent.as_ref() != Some(&now);
+        *sent = Some(now.clone());
+        (now, is_new)
     }
 
     fn project(&self) -> MutexGuard<'_, Option<Project>> {
@@ -108,9 +131,9 @@ pub struct AppInfo {
     platform: Platform,
 }
 
-#[tauri::command]
-pub fn themes() -> Vec<Theme> {
-    themes::all()
+#[tauri::command(async)]
+pub fn themes(studio: State<'_, Studio>) -> Themes {
+    studio.send_themes().0
 }
 
 #[tauri::command]
@@ -124,7 +147,7 @@ pub fn save_settings(
     studio: State<'_, Studio>,
     settings: Settings,
 ) -> Result<(), String> {
-    window::follow_theme(&window, &settings);
+    window::follow_theme(&window, &settings, &studio.all_themes());
     studio.file.save_settings(settings)
 }
 
@@ -282,4 +305,53 @@ pub fn page_ready(app: AppHandle) {
         println!("the page is ready");
         app.exit(0);
     }
+}
+
+/// The themes, if one of the person's own files changed since the page got them.
+#[tauri::command(async)]
+pub fn look_at_themes(window: WebviewWindow, studio: State<'_, Studio>) -> Option<Themes> {
+    let (themes, is_new) = studio.send_themes();
+    if is_new {
+        window::follow_theme(&window, &studio.file.settings(), &themes.themes);
+    }
+    is_new.then_some(themes)
+}
+
+/// How a theme of the person's own looks while they change it. Nothing is written.
+#[tauri::command(async)]
+pub fn draw_theme(studio: State<'_, Studio>, draft: DraftTheme) -> Result<DrawnTheme, String> {
+    studio.themes.draw(&draft)
+}
+
+#[tauri::command(async)]
+pub fn create_theme(studio: State<'_, Studio>, draft: DraftTheme) -> Result<Themes, String> {
+    studio.themes.create(&draft)?;
+    Ok(studio.send_themes().0)
+}
+
+/// Writes a theme if its file still is what the page has seen; without `seen`, if there is none.
+#[tauri::command(async)]
+pub fn save_theme(
+    window: WebviewWindow,
+    studio: State<'_, Studio>,
+    draft: DraftTheme,
+    seen: Option<Version>,
+) -> Result<SavedTheme, String> {
+    let saved = studio.themes.save(&draft, seen.as_ref())?;
+    let (themes, _) = studio.send_themes();
+    window::follow_theme(&window, &studio.file.settings(), &themes.themes);
+    Ok(SavedTheme { saved, themes })
+}
+
+#[tauri::command(async)]
+pub fn rename_theme(studio: State<'_, Studio>, name: String, to: String) -> Result<Themes, String> {
+    studio.themes.rename(&name, &to)?;
+    Ok(studio.send_themes().0)
+}
+
+/// Moves a theme's file to the system's trash.
+#[tauri::command(async)]
+pub fn delete_theme(studio: State<'_, Studio>, name: String) -> Result<Themes, String> {
+    studio.themes.delete(&name)?;
+    Ok(studio.send_themes().0)
 }

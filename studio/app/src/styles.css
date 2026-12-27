@@ -369,6 +369,9 @@
     background: var(--c-selection-bg);
     color: var(--c-selection-fg);
   }
+  .palette-item[data-highlighted] kbd {
+    color: inherit;
+  }
   .palette-empty {
     padding: 14px 10px 4px;
     color: var(--c-fg-muted);
@@ -393,13 +396,44 @@
   }
 
   /* Settings. */
+  .theme-list {
+    outline: none;
+  }
   .themes {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 250px));
     gap: 12px;
-    outline: none;
+  }
+  .themes + .sub,
+  .theme-problems {
+    margin-top: 20px;
+  }
+  .theme-problems p {
+    margin-bottom: 8px;
+    font-size: 14.5px;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .theme-problems code {
+    display: block;
+    color: var(--c-fg-muted);
+    font-size: 13px;
+  }
+  .theme-problems .problem-sign {
+    float: left;
+  }
+  /* What can be done stays in view while the rest is scrolled. */
+  .pane-actions.staying {
+    position: sticky;
+    bottom: -10px;
+    flex-wrap: wrap;
+    margin-bottom: -10px;
+    padding-bottom: 16px;
+    background: var(--c-background);
   }
   .theme-card {
+    /* The buttons below stay over the end of the list. */
+    scroll-margin: 12px 0 72px;
     height: 96px;
     padding: 11px 13px;
     border: 1.5px solid var(--c-raised);
@@ -414,6 +448,10 @@
     font-size: 15px;
     font-weight: 620;
     white-space: nowrap;
+  }
+  .theme-title span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .theme-signs {
     overflow: hidden;
@@ -459,6 +497,125 @@
     height: 18px;
     border: 1px solid var(--c-raised);
     border-radius: 4px;
+  }
+  .colors-hint {
+    margin-top: 16px;
+    padding: 0 4px;
+    font-size: 15px;
+  }
+  .role-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 10px;
+    min-height: 31px;
+    padding: 2px 4px;
+    font-size: 15px;
+  }
+  .role-name :is(small, button) {
+    display: block;
+    color: var(--c-fg-muted);
+    font: 450 13px/17px var(--sans);
+    text-align: left;
+  }
+  .role-name button,
+  .role-weak button {
+    color: var(--c-accent-primary);
+  }
+  .role-again:hover,
+  .role-weak button:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .role-weak {
+    grid-column: 1 / -1;
+    margin: 2px 0 6px;
+    padding: 5px 9px;
+    border-left: 3px solid var(--c-warning);
+    border-radius: 0 5px 5px 0;
+    background: color-mix(in oklab, var(--c-warning) 9%, var(--c-background));
+    font-size: 13.5px;
+    line-height: 1.4;
+  }
+  .role-weak > span {
+    color: var(--c-warning);
+  }
+  .role-weak button {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .role-weak i {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border: 1px solid var(--c-raised);
+    border-radius: 3px;
+    vertical-align: -1px;
+  }
+  .role-more {
+    margin-top: 12px;
+  }
+  .role-more summary {
+    padding: 4px;
+    color: var(--c-fg-muted);
+    font: 600 14px/1.4 var(--sans);
+  }
+  .color-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .color-text {
+    width: 78px;
+    padding: 3px 6px;
+    border: 1.5px solid var(--c-raised);
+    border-radius: 5px;
+    background: var(--c-bg-inset);
+    color: var(--c-text);
+    font: 450 13.5px/18px var(--mono);
+  }
+  .color-swatch {
+    display: block;
+    width: 34px;
+    height: 20px;
+  }
+  .color-swatch i {
+    display: block;
+    height: 100%;
+    border: 1px solid var(--c-raised);
+    border-radius: 4px;
+  }
+  .color-popover {
+    padding: 12px;
+    border: 1.5px solid var(--c-border-focused);
+    border-radius: 8px;
+    background: var(--c-background);
+    color: var(--c-text);
+  }
+  .color-area {
+    width: 220px;
+    height: 150px;
+    border-radius: 5px;
+    background: var(--color-area-background);
+  }
+  .color-slider {
+    height: 14px;
+    margin-top: 14px;
+    border-radius: 7px;
+    background: var(--color-slider-background);
+  }
+  .color-thumb {
+    width: 18px;
+    height: 18px;
+    margin: -9px;
+    border: 3px solid var(--c-background);
+    border-radius: 50%;
+    outline: 2px solid var(--c-text);
+    background: var(--color-picker-color);
+  }
+  .color-slider .color-thumb {
+    margin-top: -2px;
+    margin-bottom: 0;
   }
   .setting {
     display: flex;
