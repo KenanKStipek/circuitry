@@ -795,7 +795,7 @@ class LoopRuntime:
                                         )
                                         all_submitted.append(future)
                                         future_to_idx[future] = idx
-                            _tree_done = 0
+                            _tree_done = len(results) + len(kept_failed)
                             # as_completed_promptly, not stdlib
                             # as_completed: a signal landing on a
                             # worker thread rather than this one must
@@ -815,7 +815,7 @@ class LoopRuntime:
                                 except Exception as exc:
                                     errors[i] = exc
                                 finally:
-                                    _tree_done += 1
+                                    _tree_done += i not in unfinished
                                     _tree_progress = _loop_progress(
                                         _loop_t0, _tree_done, _progress_total
                                     )

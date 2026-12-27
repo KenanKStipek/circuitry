@@ -19,6 +19,7 @@
 //! start whenever two such calls overlapped (`id`s came out reversed).
 
 use electricity_value::{Dict, Value};
+use electricity_vm::totals::effect_totals_fields;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -249,6 +250,25 @@ impl EventLog {
             Value::from(std::process::id() as i64),
         );
         self.write_line("run_start", Value::Dict(payload));
+    }
+
+    /// Once, right after `run_start`, for a run that starts from a step of an
+    /// earlier one: where, and what it reuses. No other line tells of the steps
+    /// that are reused.
+    pub fn reused(&self, from: &Value, totals: &Value) {
+        if self.disabled.get() {
+            return;
+        }
+        let mut payload = Dict::new();
+        payload.insert(Value::from("v"), Value::from(1));
+        payload.insert(Value::from("seq"), Value::from(self.take_seq() as i64));
+        payload.insert(Value::from("ts"), Value::Str(now_iso_ms()));
+        payload.insert(Value::from("ev"), Value::from("reused"));
+        payload.insert(Value::from("from"), from.clone());
+        for (field, value) in totals.as_dict().into_iter().flatten() {
+            payload.insert(field.clone(), value.clone());
+        }
+        self.write_line("reused", Value::Dict(payload));
     }
 
     pub fn on_dispatch(&self, path: &str, branches: usize, concurrency: usize) {

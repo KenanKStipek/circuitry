@@ -1824,10 +1824,6 @@ async fn run_each_tree<'a>(
                 .with_display_depth(
                     crate::complexity::depth::branch_or_body_ambient(frame.display_depth()),
                 );
-                // A tree-flow `each` pass never resumes granularly
-                // (this module's own doc comment, and `execute_loop`'s
-                // own `resume_eligible` check, which excludes it) --
-                // always `false`, regardless of the ambient run.
                 let result = execute_body(
                     body_ops,
                     store,
@@ -1882,7 +1878,7 @@ async fn run_each_tree<'a>(
                 }
             }
             if let Some(m) = meta {
-                let done = (results.len() + errors.len()) as u32;
+                let done = (results.len() + errors.len() + kept_failed.len()) as u32;
                 store.set_leaf(
                     m,
                     key("progress"),
@@ -1940,6 +1936,7 @@ async fn run_each_tree<'a>(
     }
 
     state.failed_passes = errors.keys().chain(&kept_failed).copied().collect();
+    state.failed_passes.sort_unstable();
     if let (true, Some(stop)) = (until, stop) {
         if unfinished && !(on_error == OnError::Fail && !errors.is_empty()) {
             return Err(VmError::Stopped);

@@ -42,6 +42,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use electricity::CancellationToken;
+use electricity::from_step::{StepRange, remembered_set};
 use electricity::run::{RunRequest, RunResult, Signal};
 use signals::{SIGHUP, SIGINT, SIGTERM, Signals};
 
@@ -57,6 +58,7 @@ Usage: electricity <config.json> <orchestration.yml> [-e key=value]... [--out st
                     [--out state.json] [--live-state state.json] [--events events.jsonl]
                     [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]
                     [--pretty] [--profile <path>] [--state state.json] [--resume MODE] [--force]
+                    [--from PATH] [--set PATH.value=VALUE]... [--until PATH]
                     [--last]
        electricity man [run] [--roff]
 
@@ -191,6 +193,8 @@ struct RunArgs {
     /// given, the state file still seeds the run, just without the
     /// skip-and-continue behaviour.
     resume: Option<String>,
+    /// `--from`, `--set` and `--until` (`run` only).
+    steps: StepRange,
     /// `--force` (issue #727, `run` only).
     force: bool,
     /// `--last` (issue #760, `run` only) -- replay the most recently
@@ -409,10 +413,32 @@ const OPTION_TABLE: &[OptionRow] = &[
                that changed since the saved run unless --force.",
     },
     OptionRow {
+        flags: "--from",
+        metavar: Some("path"),
+        scope: Scope::Run,
+        help: "Start from this step of an earlier run (as in prime.fix.iter_1.review): \
+               everything before it is reused as recorded, it and what comes after it runs. \
+               Needs --state <file>, --resume last or --last, whose file isn't changed.",
+    },
+    OptionRow {
+        flags: "--set",
+        metavar: Some("path.value=value"),
+        scope: Scope::Run,
+        help: "Give a step of an earlier run this value (or =@file, what is in the file). The \
+               run goes on after it, or starts at --from. Repeatable with --from.",
+    },
+    OptionRow {
+        flags: "--until",
+        metavar: Some("path"),
+        scope: Scope::Run,
+        help: "End the run after this step, and after the question that comes right after it. \
+               That is a success, and --resume can go on from there.",
+    },
+    OptionRow {
         flags: "--force",
         metavar: None,
         scope: Scope::Run,
-        help: "With --resume, continue even though the orchestration's content changed \
+        help: "With --resume, --from or --set, continue even though the orchestration's content changed \
                since the saved run (or it carries no recorded digest at all).",
     },
     OptionRow {
@@ -422,7 +448,8 @@ const OPTION_TABLE: &[OptionRow] = &[
         help: "Replay the most recent run's own arguments from the stash cof run --last \
                uses (same file, keys and redaction). The options that say how the run is \
                shown and saved count beside it, for this run and the next --last: --out, \
-               --pretty, --live-state, --events, --label, --quiet. So does \
+               --pretty, --live-state, --events, --label, --quiet. So do --from and --set, \
+               which start from the last run's --out, and --until. So does \
                --allow-capabilities, for this run only. Any other option is an error, and \
                so is an orchestration.",
     },
@@ -660,6 +687,11 @@ const ELECTRICITY_EXAMPLES: &[(&str, &str)] = &[
         "electricity run orchestration.yml --state state.json --resume continue",
         "Resumes a previous run from its saved state, skipping any named effect \
          that already finished without error.",
+    ),
+    (
+        "electricity run orchestration.yml --state state.json --from prime.draft --until prime.draft",
+        "Runs one step of a previous run again, with everything before it as it was \
+         recorded.",
     ),
 ];
 
@@ -959,6 +991,9 @@ const RUN_FLAGS: &[(&str, Arity)] = &[
     ("--state", Arity::Value),
     ("-s", Arity::Value),
     ("--resume", Arity::Value),
+    ("--from", Arity::Value),
+    ("--set", Arity::Value),
+    ("--until", Arity::Value),
     ("--force", Arity::Boolean),
     ("--last", Arity::Boolean),
 ];
@@ -1008,6 +1043,25 @@ fn normalize_path_str(raw: &str) -> String {
     }
 }
 
+fn opt_text(value: Option<&String>) -> electricity_value::Value {
+    use electricity_value::Value;
+    value.map_or(Value::None, |text| Value::from(text.as_str()))
+}
+
+/// The steps that a run begins at and ends after, for `--last`, which may run
+/// in another folder than *cwd*.
+fn insert_steps(args: &mut electricity_value::Dict, steps: &StepRange, cwd: &Path) {
+    use electricity_value::Value;
+    let set = electricity_config::redacted_env_pairs(&remembered_set(&steps.set, cwd));
+    let set = match set.is_empty() {
+        true => Value::None,
+        false => Value::List(set.into_iter().map(Value::Str).collect()),
+    };
+    args.insert(Value::from("from"), opt_text(steps.from.as_ref()));
+    args.insert(Value::from("set"), set);
+    args.insert(Value::from("until"), opt_text(steps.until.as_ref()));
+}
+
 /// `cli/app.py::_save_last_run`'s own dict literal, in the exact same
 /// key order (issue #760) -- a stash either engine wrote must read back
 /// the same in the other, and `electricity-config::last_run::LastRun`'s
@@ -1031,13 +1085,6 @@ fn last_run_stash_args(
     cwd: Option<&Path>,
 ) -> electricity_value::Dict {
     use electricity_value::{Dict, Value};
-
-    fn opt_str(value: Option<&String>) -> Value {
-        match value {
-            Some(s) => Value::Str(s.clone()),
-            None => Value::None,
-        }
-    }
 
     fn opt_path_str(value: Option<&String>) -> Value {
         match value {
@@ -1070,6 +1117,9 @@ fn last_run_stash_args(
         Value::Str("state".to_string()),
         opt_path_str(run_args.state.as_ref()),
     );
+    insert_steps(&mut args, &run_args.steps, cwd.unwrap_or(Path::new("")));
+    // `cof run --resume <run-id>` keeps the run here; electricity has none.
+    args.insert(Value::from("from_run"), Value::None);
     let out_value = run_args
         .out
         .clone()
@@ -1122,18 +1172,18 @@ fn last_run_stash_args(
     );
     args.insert(
         Value::Str("label".to_string()),
-        opt_str(run_args.label.as_ref()),
+        opt_text(run_args.label.as_ref()),
     );
     args.insert(Value::Str("tail".to_string()), Value::Bool(false));
     args.insert(Value::Str("skip_preflight".to_string()), Value::Bool(false));
     args.insert(
         Value::Str("profile".to_string()),
-        opt_str(run_args.profile.as_ref()),
+        opt_text(run_args.profile.as_ref()),
     );
     args.insert(Value::Str("profile_from_state".to_string()), Value::None);
     args.insert(
         Value::Str("adapter".to_string()),
-        opt_str(run_args.adapter.as_ref()),
+        opt_text(run_args.adapter.as_ref()),
     );
     args.insert(Value::Str("model".to_string()), Value::None);
     args.insert(
@@ -1191,6 +1241,7 @@ struct ParsedFlags {
     label: Option<String>,
     state: Option<String>,
     resume: Option<String>,
+    steps: StepRange,
     force: bool,
     last: bool,
     positionals: Vec<String>,
@@ -1217,6 +1268,7 @@ fn parse_flags(
         label: None,
         state: None,
         resume: None,
+        steps: StepRange::default(),
         force: false,
         last: false,
         positionals: Vec::new(),
@@ -1287,6 +1339,9 @@ fn parse_flags(
                     "--label" => parsed.label = Some(value),
                     "--state" | "-s" => parsed.state = Some(value),
                     "--resume" => parsed.resume = Some(value),
+                    "--from" => parsed.steps.from = Some(value),
+                    "--set" => parsed.steps.set.push(value),
+                    "--until" => parsed.steps.until = Some(value),
                     _ => unreachable!("every Arity::Value flag is handled above"),
                 }
                 i += if inline_value.is_some() { 1 } else { 2 };
@@ -1395,6 +1450,7 @@ fn classify(args: &[String]) -> Action {
             quiet: parsed.quiet,
             state: None,
             resume: None,
+            steps: StepRange::default(),
             force: false,
             last: false,
             via_run: false,
@@ -1447,6 +1503,7 @@ fn classify_run(args: &[String]) -> Action {
             quiet: parsed.quiet,
             state: parsed.state,
             resume: parsed.resume,
+            steps: parsed.steps,
             force: parsed.force,
             last: true,
             via_run: true,
@@ -1466,6 +1523,7 @@ fn classify_run(args: &[String]) -> Action {
             quiet: parsed.quiet,
             state: parsed.state,
             resume: parsed.resume,
+            steps: parsed.steps,
             force: parsed.force,
             last: parsed.last,
             via_run: true,
@@ -1975,13 +2033,37 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             ));
             return ExitCode::from(2);
         }
-        if stash.has_redacted_secrets() {
-            write_stdout("Error: previous run included redacted secrets in -e values.\n");
+        // `--from` and `--set` start from what the last run saved, with its
+        // inputs. Its file stays as it is, so this run has none of its own unless
+        // `--out` names one.
+        let from_the_last = run_args.steps.starts_at_a_step();
+        let has_steps = run_args.steps != StepRange::default();
+        if from_the_last && stash.out_path().is_none() {
             write_stdout(
-                "Re-run explicitly with the secret supplied via env var or config file \
-                 (recommended), or via -e for this invocation.\n",
+                "Error: The last run did not use --out, so it saved no state to start from.\n",
             );
             return ExitCode::from(1);
+        }
+        if from_the_last {
+            run_args.state = stash.out_path().map(path_to_string);
+        } else {
+            run_args.state = stash.state_path().map(path_to_string);
+            run_args.inputs = stash.env_pairs();
+            run_args.steps.from = stash.from_step();
+            run_args.steps.set = stash.set_pairs();
+            run_args.steps.until = run_args.steps.until.take().or_else(|| stash.until_step());
+        }
+        for (flag, pairs) in [("-e", &run_args.inputs), ("--set", &run_args.steps.set)] {
+            if electricity_config::has_redacted_secrets(pairs) {
+                write_stdout(&format!(
+                    "Error: previous run included redacted secrets in {flag} values.\n"
+                ));
+                write_stdout(
+                    "Re-run explicitly with the secret supplied via env var or config file \
+                     (recommended), or via -e for this invocation.\n",
+                );
+                return ExitCode::from(1);
+            }
         }
         // A stash either engine wrote must read back the same -- except
         // for a setting `cof run` has a flag for and electricity's own
@@ -2006,7 +2088,6 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         // counts beside `--last`.
         run_args.orchestration = stash.orchestration();
         run_args.config = stash.config_path().map(path_to_string);
-        run_args.state = stash.state_path().map(path_to_string);
         // Resolve a relative stashed `orchestration`/`config`/`state`
         // against the working directory *that run* ran from, not this
         // invocation's own cwd (issue #776) -- a stash with no `cwd` key
@@ -2048,9 +2129,8 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                 }
             }
         }
-        run_args.inputs = stash.env_pairs();
         let changed = changed_beside_last(&run_args);
-        if !changed.is_empty() {
+        if has_steps || !changed.is_empty() {
             use electricity_value::Value;
             let mut args = stash.args.clone();
             for (key, path) in [
@@ -2062,7 +2142,14 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                     args.insert(Value::Str(key.to_string()), Value::Str(path.clone()));
                 }
             }
+            if from_the_last {
+                let out = run_args.out.as_deref().map(normalize_path_str);
+                args.insert(Value::from("out"), out.map_or(Value::None, Value::Str));
+                args.insert(Value::from("env_vars"), Value::None);
+                args.insert(Value::from("from_run"), Value::None);
+            }
             if let Ok(cwd) = std::env::current_dir() {
+                insert_steps(&mut args, &run_args.steps, &cwd);
                 args.insert(
                     Value::Str("cwd".to_string()),
                     Value::Str(cwd.display().to_string()),
@@ -2073,7 +2160,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             }
             last_stash_update = Some(args);
         }
-        if run_args.out.is_none() {
+        if run_args.out.is_none() && !from_the_last {
             run_args.out = stash.out_path().map(path_to_string);
         }
         run_args.pretty |= stash.pretty();
@@ -2217,6 +2304,15 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // never `ExitCode::from(2)`.
     let mut resume_state_path = run_args.state.clone().map(PathBuf::from);
     let mut resume_default_out_path: Option<PathBuf> = None;
+    let starts_at_a_step = run_args.steps.starts_at_a_step();
+    if starts_at_a_step && run_args.state.is_none() && run_args.resume.is_none() {
+        signal_guard.disarm();
+        write_stdout(
+            "Error: --from and --set start from an earlier run. Name its state with --state \
+             <file>, --resume last, --resume <run-id> or --last.\n",
+        );
+        return ExitCode::from(1);
+    }
     if run_args.resume.is_some() {
         let refusal = if run_args.state.is_some() {
             resume_default_out_path = run_args.state.clone().map(PathBuf::from);
@@ -2297,6 +2393,12 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         }
     }
 
+    if starts_at_a_step {
+        // The earlier run's file is never where this one is saved without being
+        // asked, and `--last` starts from it once more.
+        resume_default_out_path = None;
+        run_args.state = resume_state_path.clone().map(path_to_string);
+    }
     let req = RunRequest {
         config_path: explicit_config_path,
         orchestration_path,
@@ -2312,9 +2414,10 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         label_override: run_args.label.clone(),
         armed: true,
         state_path: resume_state_path,
-        resume: run_args.resume.is_some(),
+        resume: run_args.resume.is_some() && !starts_at_a_step,
         resume_default_out: resume_default_out_path.clone(),
         force: run_args.force,
+        steps: run_args.steps.clone(),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -46,7 +46,8 @@ def parse_set(pairs: Sequence[str] | None, state: Mapping[str, Any]) -> dict[str
             try:
                 text = Path(text[1:]).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as exc:
-                raise ValueError(f"--set {path}{_VALUE}: Could not read {pair.partition('=@')[2]}: {exc}") from exc
+                why = exc.strerror if isinstance(exc, OSError) else "It isn't UTF-8 text."
+                raise ValueError(f"--set {path}{_VALUE}: Could not read {text[1:]}: {why}") from exc
             text = text.removesuffix("\n")
         value: Any = text
         if not isinstance(step_value(state, path), str):

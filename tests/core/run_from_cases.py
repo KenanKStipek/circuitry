@@ -90,6 +90,18 @@ effects:
 EACH_TREE = EACH.replace("    on_error: continue\n", "    flow: tree\n").replace(
     "{{#prime.files.prev}}, after{{/prime.files.prev}}", ""
 )
+FAILING_TREE = """
+effects:
+  - type: loop
+    name: files
+    flow: tree
+    on_error: continue
+    each: {in: input.files, as: file}
+    body:
+      - {type: prompt, name: a, template: "a {{file}}"}
+      - {type: prompt, name: b, template: "{{#iter.index}}FAIL{{/iter.index}} {{file}}"}
+  - {type: prompt, name: c, template: "c"}
+"""
 NESTED = """
 effects:
   - type: loop
@@ -156,10 +168,159 @@ DOCUMENTS = {
     "while": WHILE,
     "each": EACH,
     "each, tree": EACH_TREE,
+    "each, tree, with a failure": FAILING_TREE,
     "a loop in a loop": NESTED,
     "a loop without a name": UNNAMED_LOOP,
     "use": USE,
     "reflector": REFLECTOR,
+}
+
+#: A document, the step that a run ends after, and what it asks (``?`` is a
+#: question). What is around the step fails, or is another kind of thing.
+STOPS = {
+    "a group passes the failure over, and a question comes next": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    on_error: continue
+    effects: [{type: prompt, name: x, template: "FAIL x"}]
+  - type: if
+    if: {mode: model, template: "MORE?"}
+    then: [{type: prompt, name: b, template: "b"}]
+""",
+        "prime.g.x",
+        ["FAIL x"],
+    ),
+    "the question after the step fails, and a group passes that over": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    on_error: continue
+    effects:
+      - {type: prompt, name: x, template: "x"}
+      - type: if
+        if: {mode: model, template: "FAIL?"}
+        then: [{type: prompt, name: b, template: "b"}]
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.g.x",
+        ["x", "?"],
+    ),
+    "the while after the step fails, and a group passes that over": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    on_error: continue
+    effects:
+      - type: loop
+        name: l
+        max_iterations: 3
+        min_iterations: 1
+        while: {mode: model, template: "FAIL?"}
+        body: [{type: prompt, name: x, template: "x"}]
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.g.l.iter_0.x",
+        ["x", "?"],
+    ),
+    "a pass that failed at the step asks nothing": (
+        """
+effects:
+  - type: loop
+    name: l
+    max_iterations: 3
+    min_iterations: 1
+    on_error: continue
+    while: {mode: model, template: "MORE?"}
+    body: [{type: prompt, name: x, template: "FAIL x"}]
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.l.iter_0.x",
+        ["FAIL x"],
+    ),
+    "a cleanup with a group in it runs whole": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    on_error: continue
+    effects: [{type: prompt, name: x, template: "FAIL x"}]
+    finally:
+      - type: dynamic
+        name: tidy
+        effects:
+          - {type: prompt, name: one, template: "one"}
+          - {type: prompt, name: two, template: "two"}
+      - {type: prompt, name: three, template: "three"}
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.g.x",
+        ["FAIL x", "one", "two", "three"],
+    ),
+    "a cleanup that fails after the step, and a group passes that over": (
+        """
+effects:
+  - type: dynamic
+    name: outer
+    on_error: continue
+    effects:
+      - type: dynamic
+        name: g
+        effects: [{type: prompt, name: x, template: "x"}]
+        finally: [{type: prompt, name: tidy, template: "FAIL tidy"}]
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.outer.g.x",
+        ["x", "FAIL tidy"],
+    ),
+    "a use that tries again": (
+        """
+effects:
+  - type: use
+    name: child
+    retries: {max_attempts: 2, backoff_ms: 0}
+    on_error: continue
+    inline: |
+      interface: {inputs: {}, outputs: {out: prime.x.value}}
+      effects:
+        - {type: prompt, name: before, template: "before"}
+        - {type: prompt, name: x, template: "FAIL x"}
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.child.x",
+        ["before", "FAIL x", "before", "FAIL x"],
+    ),
+    "a report": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    effects:
+      - {type: prompt, name: a, template: "a"}
+      - {type: report, message: "without a name"}
+      - {type: prompt, name: b, template: "b"}
+      - {type: report, name: x, message: "here"}
+      - {type: prompt, name: c, template: "c"}
+""",
+        "prime.g.x",
+        ["a", "b"],
+    ),
+    "a group with a report without a name": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    effects:
+      - {type: report, message: "without a name"}
+      - {type: prompt, name: b, template: "b"}
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.g",
+        ["b"],
+    ),
 }
 
 

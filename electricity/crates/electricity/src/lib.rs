@@ -16,6 +16,7 @@ use std::io::IsTerminal as _;
 use std::path::Path;
 
 pub mod events;
+pub mod from_step;
 pub mod label;
 pub mod live_state;
 pub mod out;
@@ -189,6 +190,7 @@ use electricity_bytecode::{
 };
 use electricity_config::CircuitryConfig;
 use electricity_value::{Dict, Value};
+use electricity_vm::totals::effect_totals_fields;
 use electricity_vm::{Limiter, RunContext, RunObserver, Store};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1048,6 +1050,14 @@ fn format_report_line(
     }
 }
 
+/// The folder that the document's own relative paths are read in.
+fn document_folder(program: &electricity_bytecode::Program) -> &Path {
+    match &program.document {
+        Some(document) => &document.resolved_directory,
+        None => Path::new("."),
+    }
+}
+
 /// `state.setdefault("runtime", {}).setdefault("last_run", {})`, then
 /// `["completed_at"] = ...; ["totals"] = ...` -- issue #431's run-wiring
 /// steps 17/18, applied uniformly whether `runtime.last_run` already
@@ -1463,6 +1473,7 @@ pub async fn run_orchestration_with_config(
     // than rebuilding the namespace from `-e` alone the way the
     // ordinary (no `--state`) path below does; with no `-e` at all,
     // the resumed `input` is left exactly as the saved state had it.
+    let is_resumed = req.resume || req.steps.starts_at_a_step();
     if req.state_path.is_some() {
         if !req.inputs.is_empty() {
             let (restored_input, _) =
@@ -1475,7 +1486,7 @@ pub async fn run_orchestration_with_config(
                     // changed it -- `cli/app.py`'s own `saved_input`
                     // snapshot, taken the same way, right before its own
                     // `apply_inline_overrides` call.
-                    let old_values: indexmap::IndexMap<Value, Value> = if req.resume {
+                    let old_values: indexmap::IndexMap<Value, Value> = if is_resumed {
                         restored_input
                             .keys()
                             .map(|k| (k.clone(), peeked_value(&store, &input_node, k)))
@@ -1486,7 +1497,7 @@ pub async fn run_orchestration_with_config(
                     for (k, v) in &restored_input {
                         store.set_leaf(&input_node, k.clone(), v.clone());
                     }
-                    if req.resume {
+                    if is_resumed {
                         warn_resumed_input_changes(&loaded.document, &old_values, &restored_input);
                     }
                 }
@@ -1502,7 +1513,7 @@ pub async fn run_orchestration_with_config(
                     // missing `saved_input` as `{}` rather than silently
                     // warning nothing the way a bare `replace_input_
                     // namespace` would.
-                    if req.resume {
+                    if is_resumed {
                         warn_resumed_input_changes(
                             &loaded.document,
                             &indexmap::IndexMap::new(),
@@ -1527,7 +1538,7 @@ pub async fn run_orchestration_with_config(
     // outright, matching `cli/runtime_shim.py`'s own `_load_state`,
     // which never checks a hash at all) and skipped entirely by
     // `--force`.
-    if req.resume && !req.force {
+    if (req.resume || req.steps.starts_at_a_step()) && !req.force {
         // `cli/app.py::_resolve_resume_state`'s own `last_run_record =
         // loaded.get("runtime", {}).get("last_run") if isinstance(...,
         // dict) else None` -- a missing/non-dict `runtime` means
@@ -1594,6 +1605,11 @@ pub async fn run_orchestration_with_config(
             }
         }
     }
+
+    let set_values = match from_step::parse_set(&req.steps.set, &store) {
+        Ok(values) => values,
+        Err(sentence) => fail_no_resume_state!(sentence),
+    };
 
     // `electricity-config`'s own first caller (vm-lanes.md's own row for
     // this module): between resolve_config and effective_settings, the
@@ -2036,6 +2052,13 @@ pub async fn run_orchestration_with_config(
     )
     .ok();
 
+    let earlier_run_id = store
+        .child(&runtime_node, &Value::from("last_run"))
+        .ok()
+        .flatten()
+        .map_or(Value::None, |last_run| {
+            peeked_value(&store, &last_run, &Value::from("run_id"))
+        });
     // `state["runtime"]["last_run"] = {...}` (`cli/runtime_shim.py::run`,
     // ~:754) replaces the whole dict, rather than updating into whatever
     // `--state` resumed -- a stale `label`/`totals` from the saved run
@@ -2448,6 +2471,28 @@ pub async fn run_orchestration_with_config(
         &adapters,
     ));
 
+    // `--from`, `--set` and `--until` (#1106): before anything is asked or run.
+    let begin = from_step::prepare(
+        &req.steps,
+        &set_values,
+        req.resume,
+        &store,
+        &program,
+        &runtime_config_value,
+        document_folder(&program),
+        earlier_run_id,
+        &now_iso(),
+    );
+    let begin = match begin {
+        Ok(begin) => begin,
+        Err(sentence) => fail!(sentence),
+    };
+    warnings.extend(begin.notes);
+    if let Some((from, reused)) = &begin.begun {
+        store.set_leaf(&last_run_node, Value::from("from"), from.clone());
+        store.set_leaf(&last_run_node, Value::from("reused"), reused.clone());
+    }
+
     // Step 14: the adapter build. `cli/runtime_shim.py::run`'s own
     // `_require_resolved_settings`, deferred to this same relative
     // position (right before the adapter is actually built) -- Python
@@ -2584,6 +2629,9 @@ pub async fn run_orchestration_with_config(
                 .and_then(|n| n.to_str()),
             run_label.as_deref(),
         );
+        if let Some((from, reused)) = &begin.begun {
+            log.reused(from, reused);
+        }
         log
     });
 
@@ -2598,11 +2646,7 @@ pub async fn run_orchestration_with_config(
 
     let model = effective.model.clone().unwrap_or_default();
     let registry = tool_registry();
-    let orchestration_dir: &Path = program
-        .document
-        .as_ref()
-        .map(|doc| doc.resolved_directory.as_path())
-        .unwrap_or_else(|| Path::new("."));
+    let orchestration_dir = document_folder(&program);
     let run_ctx = RunContext {
         registry: &registry,
         limiter: &limiter,
@@ -2648,18 +2692,15 @@ pub async fn run_orchestration_with_config(
     // bare `rt` runtime rather than `electricity-cli`'s `enable_all`
     // one) would otherwise panic on, for a feature it never asked for.
     let ctx_snapshot = store.snapshot(&store.root);
-    let mut exec_fut = std::pin::pin!(electricity_vm::execute_root(
+    let mut exec_fut = std::pin::pin!(electricity_vm::execute_root_until(
         &program,
         &store,
         &ctx_snapshot,
         &run_ctx,
         &observer,
         token,
-        if req.resume {
-            electricity_vm::Resume::Saved
-        } else {
-            electricity_vm::Resume::No
-        },
+        begin.resume,
+        begin.stop_after.clone(),
     ));
     let exec_result = match &live_mirror {
         Some(mirror) => {
@@ -2677,6 +2718,24 @@ pub async fn run_orchestration_with_config(
     };
 
     let wall_time_s = run_t0.elapsed().as_secs_f64();
+    let exec_result = match exec_result {
+        Err(electricity_vm::VmError::Stopped) => Ok(()),
+        result => result,
+    };
+    if let (Ok(()), Some(stop)) = (&exec_result, &begin.stop_after) {
+        if stop.reached() {
+            store.set_leaf(
+                &last_run_node,
+                Value::from("stopped_after"),
+                Value::from(stop.path()),
+            );
+        } else {
+            warnings.push(format!(
+                "--until {}: the run never got to this step, so it ran to its end.",
+                stop.path()
+            ));
+        }
+    }
     let (ok, error, signal) = match exec_result {
         Ok(()) => {
             let last_run_node = store

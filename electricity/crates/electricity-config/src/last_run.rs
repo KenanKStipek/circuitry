@@ -42,6 +42,14 @@ pub struct LastRun {
     pub error: String,
 }
 
+/// Whether one of the `NAME=VALUE` *pairs* has a value that was cut out of it.
+pub fn has_redacted_secrets(pairs: &[String]) -> bool {
+    pairs.iter().any(|pair| {
+        pair.split_once('=')
+            .is_some_and(|(_, value)| value.contains(REDACTED))
+    })
+}
+
 impl LastRun {
     /// `LastRun.ok`.
     pub fn ok(&self) -> bool {
@@ -117,7 +125,26 @@ impl LastRun {
     /// `env_vars` list; a non-string entry is dropped, matching the
     /// reference's own tolerant read.
     pub fn env_pairs(&self) -> Vec<String> {
-        match self.args.get(&Value::Str("env_vars".to_string())) {
+        self.pairs("env_vars")
+    }
+
+    /// `from`: the `--from` of the stashed run.
+    pub fn from_step(&self) -> Option<String> {
+        self.str_field("from")
+    }
+
+    /// `set`: its `--set`s, with the whole path of a file that one names.
+    pub fn set_pairs(&self) -> Vec<String> {
+        self.pairs("set")
+    }
+
+    /// `until`: its `--until`.
+    pub fn until_step(&self) -> Option<String> {
+        self.str_field("until")
+    }
+
+    fn pairs(&self, key: &str) -> Vec<String> {
+        match self.args.get(&Value::from(key)) {
             Some(Value::List(items)) => items
                 .iter()
                 .filter_map(|item| match item {
@@ -136,10 +163,7 @@ impl LastRun {
     /// this checks for the marker anywhere past the first `=`, not just
     /// an exact `=***REDACTED***` suffix.
     pub fn has_redacted_secrets(&self) -> bool {
-        self.env_pairs().iter().any(|pair| {
-            pair.split_once('=')
-                .is_some_and(|(_, value)| value.contains(REDACTED))
-        })
+        has_redacted_secrets(&self.env_pairs()) || has_redacted_secrets(&self.set_pairs())
     }
 
     fn bool_field(&self, key: &str) -> bool {
@@ -256,6 +280,9 @@ impl LastRun {
         }
         if self.skip_preflight() {
             return Some("--skip-preflight");
+        }
+        if self.str_field("from_run").is_some() {
+            return Some("--resume <run-id>");
         }
         if self.model().is_some() {
             return Some("--model");

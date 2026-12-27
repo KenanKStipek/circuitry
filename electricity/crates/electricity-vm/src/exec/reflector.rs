@@ -115,6 +115,7 @@ pub(crate) async fn execute_reflector(
     // not a stale `meta.error` a prior one left behind (`core/
     // reflector.py::ReflectorRuntime.execute`'s own matching clear).
     store.set_leaf(&meta_node, key("error"), Value::None);
+    super::pop_leaf(&meta_node, "completed_at");
 
     // An optional label (#861), rendered against exactly the context a
     // sibling effect at this position sees (as `core/reflector.py::
