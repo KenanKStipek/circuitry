@@ -4,9 +4,11 @@
     outline: none;
     user-select: none;
   }
+  .files-drawer {
+    width: 340px;
+  }
   .tree-row {
-    display: grid;
-    grid-template-columns: 20px 1fr auto;
+    display: flex;
     align-items: baseline;
     gap: 4px;
     height: 27px;
@@ -17,14 +19,23 @@
     white-space: nowrap;
   }
   .tree-name {
+    flex: 0 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* With too little room the name stays whole, not the type of the step. */
   .tree-aside {
+    flex: 0 1000 auto;
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--c-fg-muted);
     font: 450 13.5px/27px var(--mono);
   }
   .tree-sign {
+    flex: 0 0 20px;
     color: var(--c-fg-muted);
     font-family: var(--mono);
     text-align: center;

@@ -50,10 +50,12 @@ export function TopBar() {
           </>
         )}
       </Show>
-      <Show when={studio.screen() === "settings" && studio.narrow()}>
-        <Button class="btn btn-outline btn-sm" onClick={() => studio.setDrawerOpen(true)}>
-          Themes
-        </Button>
+      <Show when={studio.drawerTitle()}>
+        {(title) => (
+          <Button class="btn btn-outline btn-sm" onClick={() => studio.setDrawerOpen(true)}>
+            {title()}
+          </Button>
+        )}
       </Show>
       <span class="grow" />
       <TabsList class="screen-tabs" aria-label="Screens">

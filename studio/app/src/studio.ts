@@ -94,6 +94,11 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     setNarrow,
     drawerOpen,
     setDrawerOpen,
+    /** What is in the drawer: this screen's left pane, in a window that has no room for it. */
+    drawerTitle: () => {
+      if (!narrow()) return null;
+      return screen() === "settings" ? "Themes" : screen() === "write" && folder() ? "Files" : null;
+    },
     /** The drawing on this screen, if there is one. */
     drawing,
     setDrawing,

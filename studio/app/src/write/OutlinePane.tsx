@@ -10,7 +10,8 @@ const SIGNS: Record<string, string> = { if: "◆", conditional: "◆", loop: "�
 
 /** The document's steps, a row for each. */
 export function OutlinePane() {
-  const { writing } = useStudio();
+  const studio = useStudio();
+  const { writing } = studio;
   const [folded, setFolded] = createSignal<StepId[]>([]);
   const steps = createMemo(() => writing.inspection()?.outline.steps ?? []);
   const branches = createMemo(() => allSteps(steps()).flatMap(({ step }) => (step.steps.length > 0 ? [step.document_path] : [])));
@@ -45,9 +46,11 @@ export function OutlinePane() {
           onValueChange={(id) => id !== null && writing.select(id)}
           expanded={branches().filter((id) => !folded().includes(id))}
           onExpandedChange={(open) => setFolded(branches().filter((id) => !open.includes(id)))}
-          onAction={(_id, { event }) => {
+          onAction={(id, { event }) => {
             // Enter goes on to the text. A click only selects.
-            if (event instanceof KeyboardEvent) writing.focusText();
+            if (!(event instanceof KeyboardEvent)) return;
+            studio.setDrawerOpen(false);
+            void writing.enter(id);
           }}
         >
           <For each={steps()}>{(step) => row(step, 0)}</For>

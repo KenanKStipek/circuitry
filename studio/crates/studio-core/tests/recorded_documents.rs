@@ -48,26 +48,54 @@ fn all_documents() -> Vec<Recorded> {
     found
 }
 
-#[test]
-fn the_pages_recorded_documents_are_these() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../app/src/core/recorded-documents.json"
-    );
-    // One line for each document.
-    let documents: Vec<_> = all_documents()
+/// `issue` while somebody writes in it, with the mistakes that one makes.
+fn edited_documents() -> Vec<Recorded> {
+    let issue = include_str!("drawings/issue.yml").replace("\r\n", "\n");
+    [
+        ("a misspelt key", "max_iterations: 3", "max_iteratoins: 3"),
+        ("a renamed step", "name: patch", "name: change"),
+        (
+            "half a line",
+            "max_effects: 4\n",
+            "max_effects: 4\n        effec\n",
+        ),
+    ]
+    .map(|(name, before, after)| {
+        assert_eq!(issue.matches(before).count(), 1);
+        let text = issue.replace(before, after);
+        Recorded {
+            name: name.to_string(),
+            inspection: inspect(&text),
+            text,
+        }
+    })
+    .into()
+}
+
+/// One line for each document.
+fn assert_recorded(file: &str, documents: &[Recorded]) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../app/src/core")
+        .join(file);
+    let documents: Vec<_> = documents
         .iter()
         .map(|document| serde_json::to_string(document).unwrap())
         .collect();
     let now = format!("[\n{}\n]\n", documents.join(",\n"));
     if std::env::var_os("UPDATE_RECORDED").is_some() {
-        std::fs::write(path, &now).unwrap();
+        std::fs::write(&path, &now).unwrap();
     }
-    let recorded = std::fs::read_to_string(path).unwrap_or_default();
+    let recorded = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(
         recorded.replace("\r\n", "\n") == now,
-        "recorded-documents.json isn't what `inspect` says now: UPDATE_RECORDED=1 writes it again"
+        "{file} isn't what `inspect` says now: UPDATE_RECORDED=1 writes it again"
     );
+}
+
+#[test]
+fn the_pages_recorded_documents_are_these() {
+    assert_recorded("recorded-documents.json", &all_documents());
+    assert_recorded("recorded-edits.json", &edited_documents());
 }
 
 /// The keys and the examples, as the page's stand-in for the app answers with them.

@@ -43,7 +43,7 @@ function placed({ outline, problems, unsupported }: Inspection, text: Text): Pic
   });
   const problem = (kind: Mark, message: string, path: string, span: Span | null, fix: Fix | null): PlacedProblem => ({
     kind,
-    words: message.startsWith(`${path}: `) ? message.slice(path.length + 2) : message,
+    words: withoutPlace(message, path),
     ...(span ? trimmed(range(span), text) : { from: 0, to: 0 }),
     fix: fix && { ...range(fix.span), insert: fix.text },
   });
@@ -56,6 +56,12 @@ function placed({ outline, problems, unsupported }: Inspection, text: Text): Pic
     ],
     reads: reads.flatMap(({ step, span }) => (step === null ? [] : [{ ...range(span), step }])),
   };
+}
+
+/** The sentence without the step that it begins with: it is shown at that step. */
+function withoutPlace(message: string, path: string) {
+  const [start, place = ""] = /^([\w.[\]-]+): /.exec(message) ?? [""];
+  return place && (path === place || path.startsWith(`${place}.`)) ? message.slice(start.length) : message;
 }
 
 /** Without the empty lines and the indentation after its last word. */
@@ -107,7 +113,9 @@ export const foundField = StateField.define<Found>({
       // A step before it may be new or gone, and then its id is another one.
       const before = found.steps.find(({ id }) => id === found.selected);
       const still = before && now.steps.find(({ from }) => from === before.from);
-      const selected = still ?? (found.selected === null ? undefined : stepAt(now.steps, line.from, state.doc));
+      // With the cursor at the start nobody has chosen a step yet.
+      const isChosen = found.selected !== null || state.selection.main.head > 0;
+      const selected = still ?? (isChosen ? stepAt(now.steps, state.selection.main.head, state.doc) : undefined);
       found = { ...now, selected: selected?.id ?? null, told: new Set(now.problems.filter(isTold).map(telling)) };
     }
     return found;

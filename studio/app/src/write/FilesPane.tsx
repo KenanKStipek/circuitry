@@ -68,7 +68,9 @@ export function FilesPane() {
         expanded={expanded()}
         onExpandedChange={setExpanded}
         onAction={(path) => {
-          if (writing.folder()?.files.some((file) => file.path === path)) return writing.openFile(path);
+          if (!writing.folder()?.files.some((file) => file.path === path)) return;
+          studio.setDrawerOpen(false);
+          return writing.openFile(path);
         }}
       >
         <TreeItem class="tree-branch" value={FOLDER} branch>

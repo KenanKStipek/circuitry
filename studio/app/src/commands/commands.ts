@@ -130,9 +130,8 @@ export const COMMANDS: Command[] = [
     id: "drawer.toggle",
     name: "Left Pane",
     keys: "mod+b",
-    screen: "settings",
     keyLine: "always",
-    when: (studio) => studio.narrow(),
+    when: (studio) => studio.drawerTitle() !== null,
     run: (studio) => studio.setDrawerOpen(!studio.drawerOpen()),
   },
   {

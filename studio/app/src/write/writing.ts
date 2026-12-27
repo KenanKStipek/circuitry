@@ -6,7 +6,7 @@ import type { Core, FileKind, FileText, Folder, Inspection, OpenedFolder, Versio
 import type { StepId } from "../drawing/overlay";
 import { applyFix, fixHere, foundIn, nextProblem, selectStep, setInspection } from "./found";
 import { editorFor, noFile, readAt } from "./editor";
-import { changeBetween } from "./places";
+import { changeBetween, placeOf } from "./places";
 import { allSteps, withoutPlaces, withUsedSteps } from "./steps";
 
 /** After this long without a key the text is read, and after this long it is checked with what is on the disk. */
@@ -171,10 +171,12 @@ export function createWriting({ core, failed }: WritingStart) {
     publish();
   };
 
+  const stepOf = (id: StepId) =>
+    allSteps(document?.inspection?.outline.steps ?? []).find(({ step }) => step.document_path === id)?.step;
+
   const goTo = (id: StepId) => {
     if (!document) return;
-    const step =
-      document.inspection && allSteps(document.inspection.outline.steps).find((it) => it.step.document_path === id)?.step;
+    const step = stepOf(id);
     const here = inThisText(document, id);
     if (shown !== document) show(document);
     wanted = id;
@@ -350,7 +352,16 @@ export function createWriting({ core, failed }: WritingStart) {
     look,
     /** Selects a step in the text, the outline and the drawing. */
     select: goTo,
-    focusText: () => view?.focus(),
+    /** Goes on to a step's lines, also in the file of a document that this one uses. */
+    async enter(id: StepId) {
+      const step = stepOf(id);
+      if (step?.file && theFolder?.files.some(({ path }) => path === step.file)) {
+        await openFile(step.file);
+        if (shown?.path !== step.file) return;
+        change(shown, { selection: { anchor: placeOf(shown.state.doc, step.span.start) }, scrollIntoView: true });
+      }
+      view?.focus();
+    },
     saveShown: () => (shown ? save(shown) : Promise.resolve(true)),
     /** Saves a file. If the disk has something else by now, it is shown with that, and isn't saved. */
     async savePath(path: string) {

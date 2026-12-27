@@ -1,7 +1,8 @@
 import { Show } from "solid-js";
 import { Drawing } from "../drawing/Drawing";
 import { Pane } from "../frame/Pane";
-import { Split } from "../frame/Split";
+import { Split, type SplitPart } from "../frame/Split";
+import { Drawer } from "../kit/drawer";
 import { useStudio } from "../studio";
 import { FilesPane } from "./FilesPane";
 import { OutlinePane } from "./OutlinePane";
@@ -10,15 +11,25 @@ import { TextPane } from "./TextPane";
 
 /** A document as text, as an outline and as a drawing. A step is selected in all three. */
 export function WriteScreen() {
+  const studio = useStudio();
+  const text: SplitPart = { name: "Text", size: 38, min: "300px", content: () => <TextPane /> };
+  const flow: SplitPart = { name: "Flow", size: 47, min: "300px", content: RightPanes };
   return (
-    <Split
-      id="write"
-      parts={[
-        { name: "Files", size: 15, min: "190px", content: LeftPanes },
-        { name: "Text", size: 38, min: "300px", content: () => <TextPane /> },
-        { name: "Flow", size: 47, min: "300px", content: RightPanes },
-      ]}
-    />
+    <Show
+      when={studio.narrow()}
+      fallback={<Split id="write" parts={[{ name: "Files", size: 15, min: "190px", content: LeftPanes }, text, flow]} />}
+    >
+      <Split
+        id="write-narrow"
+        parts={[
+          { ...text, size: 50 },
+          { ...flow, size: 50 },
+        ]}
+      />
+      <Drawer open={studio.drawerOpen()} onClose={() => studio.setDrawerOpen(false)} title="Files" class="files-drawer">
+        <LeftPanes />
+      </Drawer>
+    </Show>
   );
 }
 
@@ -56,7 +67,7 @@ function FlowPane() {
             outline={inspection().outline}
             selected={writing.selected()}
             onSelect={writing.select}
-            onEnter={() => writing.focusText()}
+            onEnter={(id) => void writing.enter(id)}
             label={`The drawing of ${writing.documentPath()}`}
             onControls={studio.setDrawing}
           />
