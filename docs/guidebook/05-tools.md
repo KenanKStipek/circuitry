@@ -160,6 +160,8 @@ Many programs can print JSON. Then `parse: json` turns the output into a value w
 
 `{{prime.issue.value.title}}` is then the title, and nobody had to take a text apart.
 
+One more way to fail is to say too much. A search in the wrong folder can print more than any model reads, and all of it would go into the state and the next prompt. So a step brings back 10 MB at most. A program that prints more is stopped, the step fails, and `meta.stdout` has the beginning, which is usually enough to see what went wrong. If you do want that much, say so with `max_output_mb: 50` in `params`. The same limit holds for a file that `fs` reads and for what `http` gets from the web.
+
 ## Files, programs, and the web
 
 These are the tools you will use most.

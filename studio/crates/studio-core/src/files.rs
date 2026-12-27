@@ -149,7 +149,7 @@ fn temporary_file(folder: &Path) -> std::io::Result<tempfile::NamedTempFile> {
     builder.prefix(".studio-").tempfile_in(folder)
 }
 
-fn bytes(path: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn bytes(path: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
     let failed = |error: std::io::Error| format!("Can’t read {name}: {error}");
     match std::fs::metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -167,7 +167,7 @@ fn decoded<'b>(bytes: &'b [u8], name: &str) -> Result<&'b str, String> {
     std::str::from_utf8(bytes).map_err(|_| format!("{name} isn’t text in UTF-8"))
 }
 
-fn version(bytes: &[u8]) -> Version {
+pub(crate) fn version(bytes: &[u8]) -> Version {
     let digest = Sha256::digest(bytes);
     Version(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }

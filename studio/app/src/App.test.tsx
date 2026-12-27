@@ -27,7 +27,7 @@ async function open({ settings = firstSettings, core = {} }: { settings?: Settin
   const [systemDark, setSystemDark] = createSignal(true);
   const studio = createStudio({
     core: all,
-    themes: recordedThemes as Theme[],
+    themes: await all.themes(),
     settings,
     info: { version: "1.2.3", platform: "linux" },
     systemDark,
@@ -210,6 +210,55 @@ describe("the themes", () => {
     const { press, saved } = await open();
     await press("T", { shiftKey: true });
     expect(saved).toHaveBeenCalledWith({ ...firstSettings, theme: "catppuccin-latte" });
+  });
+});
+
+describe("a theme that is being changed", () => {
+  const nameIt = async (name: string) => {
+    fireEvent.input(screen.getByRole("textbox", { name: "Name" }), { target: { value: name } });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Make It" }));
+    await settle();
+  };
+
+  it("goes into the new one that is made from it, without a question", async () => {
+    const { studio } = await open();
+    studio.makeOwnTheme();
+    await settle();
+    await nameIt("ink");
+    await studio.setColor("background", "#101010");
+    await settle();
+    studio.makeOwnTheme();
+    await settle();
+    expect(studio.leaving()).toBeNull();
+    await nameIt("ink-2");
+    expect([studio.usedTheme(), studio.own.edited(), background()]).toEqual(["ink-2", null, "#101010"]);
+  });
+
+  it("stays on show when a file can't be saved and the window doesn't close", async () => {
+    let ask = () => {};
+    const { press, studio } = await open({ core: { onLeave: async (asked) => void (ask = asked) } });
+    await press("o", { ctrlKey: true });
+    const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
+    view.dispatch({ changes: { from: 0, insert: "# mine\n" } });
+    await settle();
+    // A copy of a theme that isn't in use is only shown.
+    studio.openSettings();
+    await settle();
+    await press("ArrowRight");
+    await press("d");
+    await nameIt("paper");
+    await studio.setColor("background", "#fafafa");
+    await settle();
+    expect([studio.own.edited(), studio.usedTheme()]).toEqual(["paper", "catppuccin-mocha"]);
+
+    (window as unknown as { studioDisk: Map<string, string> }).studioDisk.set("issue.yml", "theirs");
+    ask();
+    await settle();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Save" }));
+    await settle();
+    expect(heading()).toBe("issue.yml");
+    expect([studio.own.edited(), background()]).toEqual(["paper", "#fafafa"]);
   });
 });
 

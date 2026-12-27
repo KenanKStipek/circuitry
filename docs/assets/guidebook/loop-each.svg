@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="170" viewBox="0 0 480 170" role="img" aria-labelledby="t d">
+<title id="t">A loop over a list</title>
+<desc id="d">On the left a list of three issues. An arrow goes from each entry to a pass of its own, iter_0, iter_1 and iter_2, in which the step kind answers Bug, Feature and Question. An arrow goes from each pass to the collected list on the right, which has the three answers in the same order.</desc>
+<rect width="480" height="170" fill="#ffffff"/>
+<g font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#1a1a1a">
+  <text x="8" y="18">the list</text>
+  <text x="196" y="18">the passes</text>
+  <text x="368" y="18">collected</text>
+</g>
+<rect x="4" y="26" width="158" height="138" fill="none" stroke="#8a8a8a"/>
+<rect x="364" y="26" width="110" height="138" fill="none" stroke="#8a8a8a"/>
+<rect x="192" y="36" width="142" height="34" fill="#ededed" stroke="#1a1a1a"/>
+<rect x="192" y="78" width="142" height="34" fill="#ededed" stroke="#1a1a1a"/>
+<rect x="192" y="120" width="142" height="34" fill="#ededed" stroke="#1a1a1a"/>
+<g font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10" fill="#1a1a1a">
+  <text x="10" y="57">parse_duration fails ...</text>
+  <text x="200" y="50" font-weight="bold">iter_0</text>
+  <text x="200" y="64">kind: Bug</text>
+  <text x="374" y="57">Bug</text>
+  <text x="10" y="99">Please support days ...</text>
+  <text x="200" y="92" font-weight="bold">iter_1</text>
+  <text x="200" y="106">kind: Feature</text>
+  <text x="374" y="99">Feature</text>
+  <text x="10" y="141">How do I get minutes ...</text>
+  <text x="200" y="134" font-weight="bold">iter_2</text>
+  <text x="200" y="148">kind: Question</text>
+  <text x="374" y="141">Question</text>
+</g>
+<g stroke="#1a1a1a" stroke-width="0.9" fill="none">
+  <path d="M164 53H190"/><path d="M185 50L190 53L185 56"/>
+  <path d="M336 53H362"/><path d="M357 50L362 53L357 56"/>
+  <path d="M164 95H190"/><path d="M185 92L190 95L185 98"/>
+  <path d="M336 95H362"/><path d="M357 92L362 95L357 98"/>
+  <path d="M164 137H190"/><path d="M185 134L190 137L185 140"/>
+  <path d="M336 137H362"/><path d="M357 134L362 137L357 140"/>
+</g>
+</svg>

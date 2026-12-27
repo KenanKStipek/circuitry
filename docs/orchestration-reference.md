@@ -254,7 +254,7 @@ What lands in `meta` beyond the usual keys, each only when it has something to s
 - `meta.assets` — one `{kind, ref, media_type, size, sha256}` per local image (`{kind, ref}` for a URL). The image bytes never enter state.
 - `meta.finish_reason` — the provider's stop reason (`stop`, `length`, `end_turn`, `max_tokens`, ...) when it reports one.
 - `meta.citations` — the sources of the answer, one `{id, title, url, date, last_updated}` per source, from an adapter that searches the web (`perplexity`); an empty list when the reply names none. See [Perplexity](#perplexity-an-answer-with-its-sources).
-- `meta.warnings` — a reply cut off at the length limit (`finish_reason` `length`/`max_tokens`/`max_output_tokens`), options an adapter ignored, an asset kind no adapter sends.
+- `meta.warnings` — a reply cut off at the length limit (`finish_reason` `length`/`max_tokens`/`max_output_tokens`), options an adapter ignored, an asset kind no adapter sends, or a prompt with more than 1 MB of text, which few models read whole: it is sent all the same, and the warning says how large it is and which value in it is the largest, by its path (`the prompt has 65.2 MB of text, more than most models read; the largest value in it is prime.search.value, with 65.1 MB`).
 - `meta.cost_usd` — the winning attempt's cost in US dollars, when its adapter reports one (`pi`, `claude_code`, `perplexity`). The run's `runtime.last_run.totals.cost_usd` sums it.
 - `meta.prompt_sent` / `meta.prompt_sent_sha256` / `meta.prompt_chars` — the text sent (as `runtime.state.prompt_sent` leaves it), and its SHA-256 and length in characters; always present. See [Recording the prompt text](#recording-the-prompt-text-runtimestateprompt_sent).
 - `meta.template_files` — one `{field, path, sha256, chars}` per `file: {from: ...}` source read at dispatch. See [Reading a prompt file at dispatch](#reading-a-prompt-file-at-dispatch-file-from-state-path).
@@ -764,7 +764,7 @@ Repeats a `body` of effects for each element of a collection (`each`) or while a
 | `while.model`, `while.question`, `while.state`, `while.threshold`, `while.criteria` | | decision only | | As the same fields of [`if`](#if); *yes* means another pass. The node keeps the last check's `meta.probability` and tokens, and `meta.tokens_sent_total`/`meta.tokens_received_total` over every check |
 | `max_iterations` | integer | no | — (no cap) | Hard cap on iterations. Unset means the loop runs until its collection is exhausted (`each`) or its condition is false (`while`). For `each`, when set, the collection must not be longer than it unless `each.truncate: true` is set — see [Loop termination](#loop-termination). |
 | `min_iterations` | integer | no | `0` | Minimum iterations to run before the condition is checked at all. A forced pass does not evaluate the condition and discard the answer — it never evaluates it. `while` loops only; on an `each` loop it has no effect and `cof check` warns. |
-| `on_error` | string | no | `fail` | `fail`, `break`, `continue` |
+| `on_error` | string | no | `fail` | `fail`, `break`, `continue`. With `flow: tree` every pass is already running, so `break` and `continue` both let the others finish and leave out the failed ones, and `fail` raises the failure of the lowest pass |
 | `label` | string | no | — | Mustache template rendered at the start of *every pass*, against that pass's own bindings (`each.as`, `iter.index`) — names the pass, not the loop; the loop's own `start` line carries no label of its own. See [Labelling an effect](#labelling-an-effect) |
 | `labels` | object | no | — | Arbitrary metadata annotations, recorded on `meta.labels` (named only — an unnamed loop has no node to carry it) |
 
@@ -969,7 +969,8 @@ The bare form above (`{{<step>.value}}` for `{{prime.<step>.value}}`) works
 the same way in *every* container, not only inside a loop body or an `if`
 branch: at the document root, inside a `dynamic` (`chain` or `tree`), inside
 a `use` effect's own child document, in a `finally:` block, and inside a
-reflector's or a decomposition plan's own generated effects. "The
+decomposition plan's own generated effects. (Not in a reflector's plan: its
+Mustache tags are rendered before it starts, see [`reflector`](#reflector).) "The
 container's own effects" includes an unnamed (transparent) `if`'s own
 branches and an unnamed loop's own body, at any depth through further
 unnamed nesting — they write their own effects straight into the enclosing
@@ -981,12 +982,12 @@ A bare head naming an effect of the nearest enclosing container resolves
 exactly as the dotted form at that point would — live, after `resume:
 restart`, with saved or resumed state, and inside a `flow: tree` branch's
 own snapshot. A nested container (any `dynamic` but the document's own
-root, a `use`/reflector/decomposition child's own root) resolves through
+root, a `use`/decomposition child's own root) resolves through
 its own self-alias — its declared name, always a live top-level context key
 while it renders its own children's templates — rather than a dotted path
 computed from its place in the chain, which would not be live while a loop
 body, an `if` branch or a tree branch is running it; the document's own
-root and a `use`/reflector/decomposition child's own root resolve through
+root and a `use`/decomposition child's own root resolve through
 `prime` the same way, since that is their own self-alias too.
 
 This is the same lookup consulted only once Mustache's own scope chain has
@@ -1011,11 +1012,11 @@ bare at all from there (write `{{input.<name>}}`). It is a hard error from
 
 ### `reflector`
 
-A planning-time effect. Instead of executing a fixed set of effects, the reflector reads state, generates a Dynamic plan, and executes it. It can run multiple planning cycles (`max_iterations`). Used for adaptive, open-ended tasks where the number of steps is not known ahead of time.
+A planning-time effect. Instead of executing a fixed set of effects, the reflector asks a model for a plan, checks it, and executes it. It can run multiple planning cycles (`max_iterations`). Used for adaptive, open-ended tasks where the number of steps is not known ahead of time.
 
 The built-in prime constrains the plan's step descriptions and every generated effect's `template` to ASD-STE100 Simplified Technical English — short, imperative, unambiguous sentences — so generated steps read consistently for the small models and humans that consume them next. A custom `prime_template` opts out of this constraint; it is the author's choice to keep it or not.
 
-**State output path:** `prime.<name>.plan.*` (runtime-generated keys)
+**State output paths:** `prime.<name>.generated.iter_<cycle>.<effect>.value` for what an effect of a plan left, `prime.<name>.inner.<plan_from_step>.value` for the last plan as the model wrote it, and `prime.<name>.meta.iterations` for one record per cycle (`done`, `stop`, `parsed`, `plan_text`, `error`). `prime.<name>.value` is `true` when planning finished, and `false` when a cycle failed, which fails the reflector and with it the run: it has no `on_error` of its own.
 
 | Field | Type | Required | Default | Constraints |
 |-------|------|----------|---------|-------------|
@@ -1035,18 +1036,34 @@ The built-in prime constrains the plan's step descriptions and every generated e
 
 **Example:**
 ```yaml
+- type: yield
+  name: goal          # the planner reads its goal from prime.goal.value
+  template: "{{input.user_goal}}"
+
 - type: reflector
-  name: goal
+  name: research
   max_iterations: 3
   effects:
     - type: prompt
       name: propose_steps
-      prompt_type: json
-      template: "Given the goal '{{input.user_goal}}', what are the next steps?"
-    - type: prompt
-      name: execute
-      template: "Execute: {{prime.goal.propose_steps.value}}"
+      template: "Write the plan now."
 ```
+
+**The plan** is a YAML document with a `done` flag and a list of `effects`; code
+fences around it are tolerated. An empty `effects` list ends the reflector. So does
+`done: true`, without running the effects beside it, unless `stop_on_done: false`.
+
+**What the planner sees.** The built-in planning text with the goal in it (below),
+and the template of the planning prompt, which renders against the reflector's own
+node and not against the run's root: `{{input.x}}` and `{{prime.x.value}}` are
+empty there, and `{{generated.iter_0.<effect>.value}}` is what an earlier cycle's
+effect left.
+
+**What the plan sees.** It runs as a child document with its own state, so it
+reads neither the parent's `input` nor its `prime`. Its strings are rendered once,
+against the reflector's surroundings, before the child starts. A Mustache tag in a
+plan that names another effect of the same plan is therefore empty; `{from: <path>}`
+and CEL expressions are resolved while the plan runs, and do read it.
 
 **A plan is checked before it runs.** One that isn't a valid orchestration, or
 that has a `use` of a document that can't be found (`ref:`, `path:` or
@@ -1062,7 +1079,7 @@ one whose name still has a Mustache tag in it, and one whose failure an
 path in a later one, unless that `use` has such an `on_error`.
 
 A reflector is the effect most worth switching off for a single run: a profile
-with `effects.goal.enabled: false` turns agentic planning off while leaving the
+with `effects.research.enabled: false` turns agentic planning off while leaving the
 rest of the orchestration intact — see [Disabling Effects](#disabling-effects).
 
 **`prime_template` renders with Mustache** — the same rule as any other prompt
@@ -1244,6 +1261,34 @@ Not every plugin can actually be bounded by it:
 | Process-group timeout: the whole group is killed on overrun, the CLI and everything it started | `agent` (one budget for the whole session, its repair turn included) |
 | Ignored — pure in-memory, nothing to bound | `cel`, `json`, `xml`, `csv`, `regex`, `hash`, `hex`, `uuid`, `base64`, `gzip`, `zip`, `tar`, `fs`, `env_vars`, `validate_yaml`, `html_extract`, `pdf_extract`, `math`, `clock`, `system_info`, `process_list` |
 | Ignored — has its own, separate bound instead | `service` (its readiness wait, `params.ready_timeout_ms`, default 60s, is capped by the effect's budget; the process it starts is not bounded by it — it is meant to outlive the call), `port_check` (`params.timeout_ms`, socket-level, default 2s), `surrealdb` (the SDK's own socket timeout), `embed`/`rerank`/`vector_search` (local inference; the first call per model can also trigger an unbounded download) |
+
+<a id="tool-output-limit"></a>
+**Output limit:** one step brings back at most 10 MB (a MB is 1,048,576 bytes), so that a search over the wrong folder can't fill the memory, the state and the next prompt. `max_output_mb` changes it: a number over 0, a fraction too. There is no "unlimited"; a large number does it. The first of these that is set counts:
+
+1. `params.max_output_mb` on the step,
+2. `runtime.plugins.<tool>.max_output_mb` in config,
+3. `runtime.plugins.max_output_mb` in config, for every tool.
+
+```yaml
+- type: tool
+  name: log
+  provider: git
+  params:
+    args: [log, --patch]
+    max_output_mb: 50
+```
+
+Over the limit the step fails at once, and isn't tried again, whatever `retries` says: it would be the same. `value` is `null`, `on_error` applies, and `meta.error` names the limit and the setting that raises it. Up to the limit, nothing changes.
+
+| What is counted | Where |
+|---|---|
+| Each of the two streams of a program, `stdout` and `stderr`, while it prints. Over the limit the program is stopped with everything it started, as on a timeout, also under `allow_nonzero`. `meta.stdout` and `meta.stderr` have what it had printed, and the one that went over ends with `[cut here: more than 10 MB came]`; `meta.exit_code` is `null` | Every tool that runs a program: `shell`, `git`, `gh`, `ripgrep`, `pytest`, `ffmpeg`, `docker`, `gpg`, `diff_patch`, `pdf_render` and the rest of that family |
+| The body of an answer, an error's too, as it is once unpacked. One whose `Content-Length` is over the limit is refused before it is read | `http`, `web_fetch`, `webhook`, `linear`, `rss`, `web_search`, `weather`, `comfyui` (an image only with `image_output: base64`), `s3` `mode: get` without `path`. `http` never asks for a packed body and doesn't unpack one, so it counts such a body as it came |
+| A file that becomes the value, or a text that a library read | `fs` `mode: read`, `csv` with `from_path`, `gzip` unpacking a value, `pdf_extract` `mode: text`, `wikipedia` `summary` and `text`, `playwright` `text` and `html`, the text of an `mcp` result |
+
+What goes to a file isn't counted: `http` with `save_to` has its own `max_bytes`. The `agent` tool, the databases and the other tools that aren't in the table have no such limit yet, and `systemone` refuses an answer of more than 32 MB by itself.
+
+A document that isn't trusted (a library entry, a generated plan) may lower the limit for its own steps. It can't raise it over what the config says, or over 10 MB when the config says nothing: a larger number counts as that.
 
 **Capability consent (#275):** a document that did not come from the user's
 own disk — a `cof run-library`/`run_shared_orchestration` asset, a remote

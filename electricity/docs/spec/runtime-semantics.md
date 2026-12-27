@@ -597,6 +597,15 @@ at all, so a `{{> name}}` tag in one of them is always the plain partial
 error §3.3/§1.4 already describe for any other malformed tag — identical
 before and after #396.
 
+A prompt whose rendered text has more than 1,048,576 bytes of UTF-8 is still
+sent (`core/large_prompt.py`, `electricity-vm/src/large_prompt.rs`, #1093).
+Before the first attempt `meta.warnings` gets `the prompt has <n> MB of text,
+more than most models read; the largest value in it is <path>, with <n> MB`:
+the largest of the values its tags name (a declared prompt's own tags in its
+place) and of the files it reads (`the file that <path> names`), the first of
+several as large. A tag that doesn't render alone is left out, and without
+any value the warning ends after `read`.
+
 ### 3.5 `{from: path}` references
 
 A leaf exactly `{"from": "<path>"}` (optionally `{"from": ..., "default": ...}`)

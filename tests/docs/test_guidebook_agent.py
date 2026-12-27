@@ -1,6 +1,7 @@
 """The guidebook's issue agent runs, and is the agent that its chapters show.
 
-`docs/guidebook/examples/NN-name.yml` is the agent as it stands after a chapter.
+`docs/guidebook/examples/NN-name.yml` is the agent as it stands after a chapter;
+the other documents there are the ones that it uses.
 Each one runs here with the `scripted` adapter: the words are made up, the
 steps, the paths and the programs are not. `git` and `pytest` are the real
 ones, on a copy of `examples/durations`. `rg` and `gh` are stand-ins, since not
@@ -27,7 +28,7 @@ from circuitry.core.tool import _HTTP_FAMILY_PROVIDERS
 
 GUIDEBOOK = Path("docs/guidebook")
 EXAMPLES = GUIDEBOOK / "examples"
-AGENTS = sorted(EXAMPLES.glob("*.yml"))
+AGENTS = sorted(EXAMPLES.glob("[0-9][0-9]-*.yml"))
 FENCE = re.compile(r"^```(\w+)\n(.*?)^```", re.MULTILINE | re.DOTALL)
 ISSUE = (
     "parse_duration fails on 1h30m with ValueError: invalid duration. 90m works."
@@ -39,6 +40,8 @@ SHOWN = {
     "03-dynamic": ["summary"],
     "05-tools": ["plan"],
     "06-errors": ["bench"],
+    "07-if": ["check"],
+    "08-loop": ["failing", "reasons", "attempts"],
 }
 REPLIES = {
     "prime.kind": "Bug",
@@ -47,7 +50,26 @@ REPLIES = {
     "prime.drafts.title": "1h30m is refused",
     "prime.drafts.reply": "Thank you.",
     "prime.plan": "1. Allow more than one unit.",
+    "prime.look.plan": "1. Allow more than one unit.",
+    "prime.look.check": "yes",
+    "prime.look.reasons.iter_0.reason": "It reads one unit only.",
+    "prime.look.reasons.iter_1.reason": "It stops after the minutes.",
 }
+
+
+REPAIRED = r'''"""Durations as people write them: 90s, 5m, 2h, 1h30m."""
+
+import re
+
+SECONDS = {"s": 1, "m": 60, "h": 3600}
+
+
+def parse_duration(text):
+    """Return the number of seconds in a duration."""
+    if not re.fullmatch(r"(\d+[smh])+", text.strip()):
+        raise ValueError("invalid duration")
+    pairs = re.findall(r"(\d+)([smh])", text)
+    return sum(int(number) * SECONDS[unit] for number, unit in pairs)'''
 
 
 def _blocks(chapter: str, language: str) -> list[str]:
@@ -56,11 +78,13 @@ def _blocks(chapter: str, language: str) -> list[str]:
 
 
 def _steps(node: Any) -> dict[str, Any]:
-    """Every step in *node*, by its name."""
+    """Every named step in *node*, by its name; of two with one name, the first."""
     found: dict[str, Any] = {}
     for step in node:
-        found[step["name"]] = step
-        found |= _steps(step.get("effects", []))
+        inside: dict[str, Any] = {step["name"]: step} if "name" in step else {}
+        for key in ("effects", "then", "else", "body"):
+            inside = _steps(step.get(key, [])) | inside
+        found = inside | found
     return found
 
 
@@ -98,7 +122,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The small repository with its two commits, and the programs on `PATH`."""
     programs = {
         # The text to find is the last argument but one.
-        "rg": 'for a; do text=$path; path=$a; done; exec grep -rnF -- "$text" .',
+        "rg": '[ "$*" = --files ] && exec ls; for a; do text=$path; path=$a; done; exec grep -rnF -- "$text" .',
         "gh": "echo 'no git remotes found' >&2; exit 1",
         "pytest": f'exec "{sys.executable}" -m pytest -p no:cacheprovider "$@"',
     }
@@ -125,17 +149,31 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return repo
 
 
-def _run(agent: Path, repo: Path) -> dict[str, Any]:
-    replies = repo.parent / "replies.yml"
-    replies.write_text(
-        yaml.safe_dump({path: [{"text": text}] for path, text in REPLIES.items()}),
+def _run(
+    agent: Path, repo: Path, replies: dict[str, str | list[str]] | None = None
+) -> dict[str, Any]:
+    """The state after *agent* ran, with *replies* over `REPLIES`."""
+    code = (EXAMPLES / "durations" / "durations.py").read_text(encoding="utf-8")
+    attempts = {
+        "prime.repair.attempts.iter_0.code": code.replace("match is None", "match"),
+        "prime.repair.attempts.iter_1.code": REPAIRED,
+    }
+    texts: dict[str, str | list[str]] = {**REPLIES, **attempts, **(replies or {})}
+    replies_file = repo.parent / "replies.yml"
+    replies_file.write_text(
+        yaml.safe_dump(
+            {
+                path: [{"text": t} for t in ([text] if isinstance(text, str) else text)]
+                for path, text in texts.items()
+            }
+        ),
         encoding="utf-8",
     )
     result = run_orchestration(
         orchestration_path=agent.resolve(),
         state={"issue": ISSUE, "labels": ["parser"], "repo": str(repo)},
         config=CircuitryConfig(),
-        adapter=ScriptedAdapter(replies_file=str(replies)),
+        adapter=ScriptedAdapter(replies_file=str(replies_file)),
     )
     assert result.ok, result.error
     return result.state
@@ -169,3 +207,159 @@ def test_the_agent_leaves_no_copy_behind(repo: Path) -> None:
         ["git", "worktree", "list"], cwd=repo, check=True, capture_output=True, text=True
     )
     assert len(listed.stdout.splitlines()) == 1
+
+
+def test_the_agent_looks_at_the_code_only_for_a_bug_with_an_error(repo: Path) -> None:
+    agent = EXAMPLES / "07-if.yml"
+    bug = _run(agent, repo)["prime"]
+    assert bug["look"]["check"]["value"]["branch"] == "then"
+    assert "Second look: this plan can work." in bug["summary"]["value"]
+
+    for facts in ('{"kind": "question", "error": ""}', '{"kind": "bug", "error": ""}'):
+        prime = _run(agent, repo, {"prime.facts": facts})["prime"]
+        assert set(prime["look"]) == {"value", "meta", "plan"}
+        assert "Nobody has" in prime["look"]["plan"]["meta"]["prompt_sent"]
+        assert "Allow more than one unit." in prime["summary"]["value"]
+        assert "Second look" not in prime["summary"]["value"]
+
+
+def test_the_agent_repairs_the_code_in_a_copy_and_reads_its_last_attempt(
+    repo: Path,
+) -> None:
+    prime = _run(EXAMPLES / "08-loop.yml", repo)["prime"]
+
+    assert len(prime["look"]["reasons"]["collected"]["value"]) == 2
+    assert "- It stops after the minutes." in prime["look"]["plan"]["meta"]["prompt_sent"]
+
+    attempts = prime["repair"]["attempts"]
+    assert attempts["value"]["iterations"] == 2
+    assert attempts["value"]["termination"]["reason"] == "condition_false"
+    first, second = attempts["iter_0"], attempts["iter_1"]
+    assert "2 failed, 2 passed" in first["code"]["meta"]["prompt_sent"]
+    assert "3 failed" in first["tests"]["value"] or "4 failed" in first["tests"]["value"]
+    assert first["tests"]["value"].strip() in second["code"]["meta"]["prompt_sent"]
+    assert "4 passed" in second["tests"]["value"]
+
+    assert "+    if not re.fullmatch" in prime["summary"]["value"]
+    assert "4 passed" in prime["summary"]["value"]
+    code = (EXAMPLES / "durations" / "durations.py").read_text(encoding="utf-8")
+    assert (repo / "durations.py").read_text(encoding="utf-8") == code
+    assert not (repo.parent / "agent-bench").exists()
+
+
+def test_the_agent_stops_after_three_attempts(repo: Path) -> None:
+    same = {f"prime.repair.attempts.iter_{n}.code": "import re" for n in range(3)}
+    prime = _run(EXAMPLES / "08-loop.yml", repo, same)["prime"]
+    value = prime["repair"]["attempts"]["value"]
+    assert value["iterations"] == 3
+    assert value["termination"]["reason"] == "max_iterations_reached"
+
+
+def test_the_agent_never_repairs_a_test(repo: Path) -> None:
+    """`rg` promises no order: here the test with the message is found first."""
+    rg = repo.parent / "bin" / "rg"
+    rg.write_text('#!/bin/sh\ngrep -rnF -- "invalid duration" . | sort -r\n', "utf-8")
+    test = repo / "test_durations.py"
+    test.write_text(test.read_text("utf-8") + "# invalid duration\n", "utf-8")
+
+    prime = _run(EXAMPLES / "08-loop.yml", repo)["prime"]
+
+    assert prime["look"]["context"]["search"]["value"].startswith("./test_durations.py")
+    assert prime["look"]["file"]["value"] == ["./durations.py"]
+    assert "+++ b/durations.py" in prime["repair"]["diff"]["value"]
+
+
+def _plan(repo: Path, *providers: str) -> str:
+    steps = [
+        {
+            "type": "tool",
+            "name": f"look_{n}",
+            "provider": provider,
+            "params": {
+                "args": ["--line-number", "seconds", "."],
+                "cwd": str(repo),
+                "allow_nonzero": True,
+            },
+        }
+        for n, provider in enumerate(providers)
+    ]
+    return yaml.safe_dump({"done": False, "effects": steps})
+
+
+QUESTION = {"prime.facts": '{"kind": "question", "error": ""}'}
+RESEARCH = "prime.look.research"
+
+
+def test_the_reflector_chapter_shows_the_steps_of_its_documents() -> None:
+    lookup, *fragments = _blocks("09-reflector", "yaml")
+    steps_shown = [
+        step
+        for fragment in map(yaml.safe_load, fragments)
+        for step in (fragment["effects"] if isinstance(fragment, dict) else fragment)
+    ]
+    shown = {step["name"]: step for step in yaml.safe_load(lookup)["effects"]}
+    research = _steps(
+        yaml.safe_load((EXAMPLES / "research.yml").read_text("utf-8"))["effects"]
+    )
+    for name in ("files", "research", "found"):
+        assert shown[name] == research[name], name
+    assert shown["answer"]["template"] == research["answer"]["template"]
+    document = yaml.safe_load((EXAMPLES / "research.yml").read_text("utf-8"))
+    guard = document["effects"][-1]["if"]
+    assert guard in [step.get("if") for step in steps_shown]
+
+    agent = yaml.safe_load((EXAMPLES / "09-reflector.yml").read_text("utf-8"))
+    (look,) = [s for s in agent["effects"] if s.get("name") == "look"]
+    assert look["else"] in [yaml.safe_load(fragment) for fragment in fragments]
+
+
+def test_a_refused_plan_is_written_again_with_the_reason(repo: Path) -> None:
+    replies: dict[str, str | list[str]] = {
+        **QUESTION,
+        f"{RESEARCH}.research.inner.propose_steps": [
+            _plan(repo, "ripgrep", "git"),
+            _plan(repo, "ripgrep", "ripgrep"),
+        ],
+        f"{RESEARCH}.answer": "Divide it by 60.",
+    }
+    prime = _run(EXAMPLES / "09-reflector.yml", repo, replies)["prime"]
+
+    child = prime["look"]["research"]
+    refused, ran = child["research"]["meta"]["iterations"]
+    assert "add 'git' to allow_tools" in refused["error"]
+    assert ran["error"] is None
+    planner = child["research"]["inner"]["propose_steps"]["meta"]["prompt_sent"]
+    assert f"answer this question about a\nprogram: {ISSUE}" in planner
+    assert "add 'git' to allow_tools" in planner
+    assert len(child["found"]["value"]) == 2
+    asked = child["answer"]["meta"]["prompt_sent"]
+    assert "Return the number of seconds in a duration." in asked
+    assert "Divide it by 60." in prime["summary"]["value"]
+
+
+@pytest.mark.parametrize(
+    "plan", ["refused", "done", "done with steps", "no steps", "no text", "no hits"]
+)
+def test_when_nothing_was_found_nobody_is_asked_for_an_answer(
+    plan: str, repo: Path
+) -> None:
+    search = _plan(repo, "ripgrep")
+    plans = {
+        "refused": [_plan(repo, "git")] * 3,
+        "done": ["done: true"],
+        "done with steps": [search.replace("done: false", "done: true")],
+        "no steps": ["done: false\neffects: []"],
+        "no text": ["```yaml\n```"],
+        "no hits": [search.replace("- seconds", "- no such text")],
+    }
+    replies: dict[str, str | list[str]] = {
+        **QUESTION,
+        f"{RESEARCH}.research.inner.propose_steps": plans[plan],
+        f"{RESEARCH}.answer": "Made up.",
+    }
+    prime = _run(EXAMPLES / "09-reflector.yml", repo, replies)["prime"]
+    research = prime["look"]["research"]
+    assert len(research["research"]["meta"]["iterations"]) == len(plans[plan])
+    assert research["research"]["value"] is (plan != "refused")
+    assert "Made up." not in prime["summary"]["value"]
+    assert "Nothing was found out." in prime["summary"]["value"]

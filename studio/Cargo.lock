@@ -4073,13 +4073,16 @@ dependencies = [
  "electricity-config",
  "electricity-value",
  "electricity-yaml",
+ "gio",
  "libc",
+ "objc2-foundation",
  "oscilloscope-core",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "specta",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

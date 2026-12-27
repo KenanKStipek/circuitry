@@ -8,7 +8,10 @@
 //! needs.
 
 use crate::http_client::{self, ConnectTarget, RawRequest, Scheme, SendError, TimeoutModel};
-use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
+use crate::output_limit::read_file_limited;
+use crate::{
+    CheckResult, ErrorCause, OutputLimit, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult,
+};
 use async_trait::async_trait;
 use electricity_compiler::prompt_files::{followed, leads_into};
 use electricity_platform::paths::{canonical, is_whole, stays_here};
@@ -1490,6 +1493,15 @@ fn save_over_cap_error(declared: Option<usize>, save: &SaveTarget) -> ToolError 
     runtime_error(text)
 }
 
+/// How the error for a body over the step's limit starts.
+fn body_of(status: u16) -> String {
+    if (200..300).contains(&status) {
+        "the response body".to_string()
+    } else {
+        format!("HTTP {status}: the response body")
+    }
+}
+
 /// One hop's own request/response, streaming straight to a fresh
 /// temporary file when *save* is set (issue #726) instead of
 /// collecting the body into memory at all -- bounded by *save*'s own
@@ -1500,20 +1512,38 @@ fn save_over_cap_error(declared: Option<usize>, save: &SaveTarget) -> ToolError 
 /// `_SAVE_CHUNK_BYTES` loop. `RawResponse::body` is always empty in
 /// that case; the caller reads the temp file back itself for a
 /// non-2xx error excerpt (bounded the same way -- a documented,
-/// narrow divergence from `cof run`'s own unbounded `exc.read()` on
-/// that path, DESIGN.md §13).
+/// narrow divergence from `cof run`, which holds that body to the
+/// step's output limit alone, DESIGN.md §13).
 async fn send_hop(
     client: &http_client::HttpClient,
     connect_target: &http_client::ConnectTarget,
     raw_request: &http_client::RawRequest,
     timeout: http_client::TimeoutModel,
     save: Option<&SaveTarget>,
+    output_limit: Option<&OutputLimit>,
     original_url: &str,
 ) -> Result<(http_client::RawResponse, Option<StreamedSave>), ToolError> {
     let Some(save) = save else {
-        let response = http_client::send(client, connect_target, raw_request, timeout)
-            .await
-            .map_err(|e| send_error_to_tool_error(e, original_url))?;
+        let response = match output_limit {
+            None => http_client::send(client, connect_target, raw_request, timeout).await,
+            Some(limit) => {
+                http_client::send_limited(
+                    client,
+                    connect_target,
+                    raw_request,
+                    timeout,
+                    limit.max_bytes,
+                )
+                .await
+            }
+        }
+        .map_err(|e| send_error_to_tool_error(e, original_url))?;
+        if let (Some(limit), Some(http_client::SendError::BodyOverCap { declared })) =
+            (output_limit, &response.body_error)
+        {
+            let declared = declared.map(|bytes| bytes as u64);
+            return Err(limit.exceeded_by(&body_of(response.status), declared));
+        }
         return Ok((response, None));
     };
     let (temp_path, mut file) = open_save_temp_file(save)?;
@@ -2152,6 +2182,7 @@ impl ToolPlugin for HttpPlugin {
                 &raw_request,
                 timeout,
                 parsed.save.as_ref(),
+                call.output_limit,
                 &original_url,
             )
             .await;
@@ -2197,8 +2228,18 @@ impl ToolPlugin for HttpPlugin {
             // taken next (`finalize_streamed_save` above is the only
             // place that ever keeps one).
             if let Some(streamed) = &streamed {
+                if let Some(limit) = call.output_limit {
+                    if streamed.bytes > limit.max_bytes as u64 {
+                        // The size is only named when the response named it, as
+                        // for a body that is not saved.
+                        let declared = find_header(&response.headers, "content-length")
+                            .and_then(|bytes| bytes.parse().ok());
+                        return Err(limit.exceeded_by(&body_of(status), declared));
+                    }
+                }
                 if let Some(path) = streamed.guard.path() {
-                    response.body = std::fs::read(path).unwrap_or_default();
+                    response.body = read_file_limited(path, &body_of(status), call.output_limit)
+                        .unwrap_or(Ok(Vec::new()))?;
                 }
             }
 

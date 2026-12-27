@@ -135,6 +135,7 @@ async fn every_recorded_call_answers_as_circuitry_does() {
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         };
         let plugin = build_plugin(text(case, "provider"), &Value::None).unwrap();
         let got = answer(plugin.execute(params, &call).await);

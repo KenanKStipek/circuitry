@@ -9,7 +9,9 @@
 //! in config, not in orchestration YAML.
 
 use crate::process::{self, ProcError, RunOpts};
-use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
+use crate::{
+    CheckResult, ErrorCause, OutputLimit, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult,
+};
 use async_trait::async_trait;
 use electricity_json::loads;
 use electricity_platform::environment::variable_name;
@@ -91,6 +93,7 @@ impl ToolPlugin for GenericSubprocessTool {
             call.armed,
             call.token,
             call.on_live,
+            call.output_limit,
         )
         .await?;
         if parse_json {
@@ -377,6 +380,7 @@ pub(crate) async fn run_binary(
     armed: bool,
     token: &CancellationToken,
     on_live: Option<&dyn Fn(process::LiveTail)>,
+    output_limit: Option<&OutputLimit>,
 ) -> Result<ToolResult, ToolError> {
     let validated_args = validate_args(args)?;
     let mut cmd = Vec::with_capacity(validated_args.len() + 1);
@@ -391,6 +395,7 @@ pub(crate) async fn run_binary(
         new_session: armed,
         env_remove: Vec::new(),
         env_set: Vec::new(),
+        output_limit: output_limit.cloned(),
     };
 
     let completed = match process::run_tracked(&cmd, &opts, token, on_live, None, None).await {
@@ -422,6 +427,7 @@ pub(crate) async fn run_binary(
         Err(ProcError::Cancelled) => {
             return Err(ToolError::message("cancelled"));
         }
+        Err(ProcError::OutputLimit(error)) => return Err(*error),
         Err(ProcError::Other { py_class, message }) => {
             return Err(ToolError {
                 py_class,
@@ -615,6 +621,7 @@ pub(crate) async fn run_command(
         timeout: Some(Duration::from_secs(u64::from(call.timeout_seconds))),
         input: input.map(|text| text.as_bytes().to_vec()),
         new_session: call.armed,
+        output_limit: call.output_limit.cloned(),
         ..RunOpts::default()
     };
     let error = |py_class, message| ToolError {
@@ -644,6 +651,7 @@ pub(crate) async fn run_command(
             }
             ProcError::Decode(message) => error(PyExc::UnicodeDecodeError, message),
             ProcError::Cancelled => ToolError::message("cancelled"),
+            ProcError::OutputLimit(error) => *error,
             ProcError::Other { py_class, message } => error(py_class, message),
         })
 }
@@ -1063,6 +1071,7 @@ mod tests {
             false,
             &token,
             None,
+            None,
         )
         .await
         .unwrap_err();
@@ -1106,6 +1115,7 @@ mod tests {
             false,
             &token,
             None,
+            None,
         )
         .await
         .unwrap_err();
@@ -1135,6 +1145,7 @@ mod tests {
             false,
             &token,
             None,
+            None,
         )
         .await
         .unwrap_err();
@@ -1155,6 +1166,7 @@ mod tests {
             "set runtime.plugins.awk.binary",
             false,
             &token,
+            None,
             None,
         )
         .await
@@ -1207,6 +1219,7 @@ mod tests {
             false,
             &token,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -1238,6 +1251,7 @@ mod tests {
             "set runtime.plugins.awk.binary",
             false,
             &token,
+            None,
             None,
         )
         .await
@@ -1281,6 +1295,7 @@ mod tests {
                 false,
                 token,
                 None,
+                None,
             )
             .await
             .unwrap_err();
@@ -1317,6 +1332,7 @@ mod tests {
             false,
             &token,
             None,
+            None,
         )
         .await
         .unwrap_err();
@@ -1345,6 +1361,7 @@ mod tests {
             "set runtime.plugins.awk.binary",
             false,
             &token,
+            None,
             None,
         )
         .await

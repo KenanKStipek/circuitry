@@ -13,6 +13,7 @@ import { toast, Toasts } from "./kit/toast";
 import { EmptyScreen } from "./screens/EmptyScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { TABS, useStudio, type Tab } from "./studio";
+import { ThemeDialog } from "./themes/ThemeDialog";
 import { applyTheme } from "./themes/theme-vars";
 import { Difference } from "./write/Difference";
 import { LeaveDialog } from "./write/LeaveDialog";
@@ -76,7 +77,11 @@ export function App(props: AppProps) {
       .then(() => props.core.pageReady())
       .catch((error: unknown) => toast.error(String(error)));
     // Another program can change a file while this window has the focus, but mostly it did before.
-    const look = () => void (document.hasFocus() && studio.writing.look());
+    const look = () => {
+      if (document.hasFocus()) void studio.writing.look();
+      // One changes a theme's file with this window beside the editor.
+      if (!document.hidden) void studio.own.look();
+    };
     const looking = setInterval(look, LOOK_EVERY_MS);
     window.addEventListener("focus", look);
     return () => {
@@ -94,7 +99,7 @@ export function App(props: AppProps) {
   );
 
   createEffect(
-    () => studio.writing.unsaved().length > 0,
+    () => studio.writing.unsaved().length > 0 || studio.own.edited() !== null,
     (unsaved) => void props.core.setUnsaved(unsaved),
   );
 
@@ -147,7 +152,15 @@ export function App(props: AppProps) {
             </Show>
           }
         >
-          <Show when={studio.settings().follow_system} fallback={<span class="muted">osi has the same themes.</span>}>
+          <Show
+            when={studio.settings().follow_system}
+            fallback={
+              <>
+                <span class="muted">Your own themes are files in</span> {studio.own.all().folder}
+                <span class="muted">, and osi reads the same ones.</span>
+              </>
+            }
+          >
             <span class="muted">The system is</span> {studio.systemDark() ? "dark" : "light"}
             <span class="muted"> now. Choose a dark theme and a light one.</span>
           </Show>
@@ -159,6 +172,7 @@ export function App(props: AppProps) {
       <NewDocument />
       <Difference />
       <LeaveDialog />
+      <ThemeDialog />
       <Toasts />
     </Tabs>
   );
