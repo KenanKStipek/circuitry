@@ -68,6 +68,7 @@ def test_a_file_that_is_ready(tmp_path: Path) -> None:
         (b"0 0 0 RG", "color (RG)"),
         (b"0 0 0 1 k", "color (k)"),
         (b"/DeviceRGB cs", "color (/DeviceRGB)"),
+        (b"/Pattern cs /P0 scn 0 0 9 9 re f", "color (/Pattern)"),
         (b"0.7 w 0 0 m 9 9 l S", "a line of 0.70 pt"),
         (b"0.5 0 0 0.5 0 0 cm 0.8 w 0 0 m 9 9 l S", "a line of 0.40 pt"),
         (b"0 0 100 0.6 re f", "a line of 0.60 pt"),

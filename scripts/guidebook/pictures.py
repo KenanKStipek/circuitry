@@ -91,6 +91,7 @@ def photo_to_gray(source: Path, target: Path) -> None:
 
     with Image.open(source) as image:
         gray = image.convert("L")
+    # The Studio's light theme: its ground is 239, and the lightest thing on it, a block of code, 229.
     dark, light, ground = 45, 232, 236
 
     def tone(value: int) -> int:

@@ -112,7 +112,10 @@ def _content(holder: Any, resources: Any, reader: Any, m: Matrix) -> Iterator[st
             here = _times(tuple(map(float, operands)), here)  # type: ignore[arg-type]
         elif operator == b"w":
             line = float(operands[0])
-        elif operator == b"g" or (operator in (b"sc", b"scn") and len(operands) == 1):
+        elif operator == b"g" or (
+            # A pattern has a name there; its color space says that it is one.
+            operator in (b"sc", b"scn") and len(operands) == 1 and isinstance(operands[0], (int, float))
+        ):
             gray = float(operands[0])
         elif operator in STROKES | FILLS:
             if operator in STROKES and line * _scale(here) < THINNEST_LINE - SLACK:
