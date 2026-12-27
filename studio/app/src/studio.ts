@@ -1,5 +1,5 @@
 import { createContext, createSignal, useContext, type Accessor } from "solid-js";
-import type { AppInfo, Core, OpenedFolder, RunInput, Settings, Theme } from "./core/core";
+import type { AppInfo, Core, OpenedFolder, RecentDocument, RunInput, Settings, Theme } from "./core/core";
 import type { DrawingControls } from "./drawing/Drawing";
 import type { StepId } from "./drawing/overlay";
 import { nextNumbers, type Numbers } from "./flow/outline-rows";
@@ -37,6 +37,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const [folder, setFolder] = createSignal<OpenedFolder | null>(null);
   /** The folders opened lately, the last one first. */
   const [recent, setRecent] = createSignal<string[]>([]);
+  const [recentDocuments, setRecentDocuments] = createSignal<RecentDocument[]>([]);
   const [previewed, setPreviewed] = createSignal<string | null>(null);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [helpOpen, setHelpOpen] = createSignal(false);
@@ -79,12 +80,18 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       const opened = await opening;
       if (opened) setFolder(opened);
       core.recentFolders().then(setRecent, failed);
-      if (!opened) return;
+      if (!opened) return false;
       if (byHand) showTab("write");
       await writing.openFolder(opened);
+      return true;
     } catch (error) {
       failed(error);
+      return false;
     }
+  };
+
+  const openElsewhere = async (its: string, path: string) => {
+    if (await showFolder(core.openRecentFolder(its), true)) await writing.openFile(path);
   };
 
   const copy = (text: string, what: string) =>
@@ -252,6 +259,14 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     openRecentFolder: (path: string) => leave(allFiles(), () => void showFolder(core.openRecentFolder(path), true)),
     /** The other folders that were opened lately. */
     recentFolders: () => recent().filter((path) => path !== folder()?.path),
+    /** The documents opened lately, of any folder. */
+    recentDocuments,
+    lookAtRecentDocuments: () => void core.recentDocuments().then(setRecentDocuments, failed),
+    async openRecentDocument({ folder: its, path }: RecentDocument) {
+      if (its !== folder()?.path) return leave(allFiles(), () => void openElsewhere(its, path));
+      showTab("write");
+      await writing.openFile(path);
+    },
     documentExamples: () => core.documentExamples(),
     /** Shows a theme without choosing it. */
     preview: (theme: Theme) => setPreviewed(theme.name),

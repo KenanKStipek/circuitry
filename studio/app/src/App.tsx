@@ -97,7 +97,7 @@ export function App(props: AppProps) {
     };
     const look = () => {
       if (!document.hasFocus()) return;
-      studio.writing.look();
+      void studio.writing.look();
       if (studio.watching.lastRun()?.is_going) lookAtLastRun();
     };
     const looking = setInterval(look, LOOK_EVERY_MS);
@@ -128,6 +128,7 @@ export function App(props: AppProps) {
     () => studio.screen(),
     (screen) => {
       if (isReady) studio.watching.showList(screen === "runs");
+      if (screen === "runs") studio.lookAtRecentDocuments();
       studio.watching.showStore(screen === "store");
     },
   );

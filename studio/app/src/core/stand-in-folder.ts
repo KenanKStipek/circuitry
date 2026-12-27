@@ -7,6 +7,8 @@ type FolderCore = Pick<
   | "openLastFolder"
   | "recentFolders"
   | "openRecentFolder"
+  | "recentDocuments"
+  | "rememberDocument"
   | "look"
   | "readFile"
   | "writeFile"
@@ -29,6 +31,7 @@ export function standInFolder(documents: () => Promise<{ name: string; text: str
   let disk: Promise<Map<string, string>> | undefined;
   let shown = "";
   let contents = "";
+  let remembered: string[] = [];
   const files = () => (disk ??= fill());
   const fill = async () => {
     const all = await documents();
@@ -63,6 +66,10 @@ export function standInFolder(documents: () => Promise<{ name: string; text: str
     // Shown is a folder once it was opened, and at a first start there is none.
     recentFolders: async () => (shown ? [PATH] : []),
     openRecentFolder: open,
+    recentDocuments: async () => remembered.map((path) => ({ path, folder: PATH, folder_name: "parse-duration" })),
+    async rememberDocument(path) {
+      remembered = [path, ...remembered.filter((known) => known !== path)];
+    },
     async look(openFiles) {
       const now = await files();
       const folder = await list();

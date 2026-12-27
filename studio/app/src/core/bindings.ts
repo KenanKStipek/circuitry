@@ -21,6 +21,10 @@ export const commands = {
 	recentFolders: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("recent_folders", undefined, options),
 	/** Opens one of `recent_folders`, by the path that it has there. */
 	openRecentFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedFolder_Serialize>("open_recent_folder", { path }, options),
+	/** The documents opened lately, the last one first. */
+	recentDocuments: (options?: InvokeOptions) => __TAURI_INVOKE<RecentDocument[]>("recent_documents", undefined, options),
+	/** Somebody opened a document of the open folder, so it is one of `recent_documents`. */
+	rememberDocument: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remember_document", { path }, options),
 	/** What changed on the disk: in the folder, and in the files that are open. */
 	look: (open: OpenFile[], options?: InvokeOptions) => __TAURI_INVOKE<Look_Serialize>("look", { open }, options),
 	readFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<FileText>("read_file", { path }, options),
@@ -923,6 +927,15 @@ export type Read_Serialize = {
 	step: string | null,
 	document_path: string,
 	span: Span,
+};
+
+/**  A document that was opened lately. */
+export type RecentDocument = {
+	/**  Its path in its folder. */
+	path: string,
+	/**  One of `recent_folders`. */
+	folder: string,
+	folder_name: string,
 };
 
 /**  What is different from the last time. What isn't there is as it was. */

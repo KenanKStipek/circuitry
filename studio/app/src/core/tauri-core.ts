@@ -13,6 +13,10 @@ export const tauriCore: Core = {
   openLastFolder: () => commands.openLastFolder(),
   recentFolders: () => commands.recentFolders(),
   openRecentFolder: (path) => commands.openRecentFolder(path),
+  recentDocuments: () => commands.recentDocuments(),
+  async rememberDocument(path) {
+    await commands.rememberDocument(path);
+  },
   look: (open) => commands.look(open),
   readFile: (path) => commands.readFile(path),
   writeFile: (path, text, seen) => commands.writeFile(path, text, seen),

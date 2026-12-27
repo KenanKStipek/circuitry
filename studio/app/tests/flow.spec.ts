@@ -58,6 +58,47 @@ test("the timeline leads to a pass, and can be looked at closely", async ({ page
   await expect(pane(page, "Step")).toContainText("pass 2 › patch");
 });
 
+test("the steps are gone through with the keys alone", async ({ page }) => {
+  await run(page, 90_000);
+  const outline = page.getByRole("listbox", { name: "Steps of the run" });
+  await expect(outline).toBeFocused();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
+  await expect(pane(page, "Decision")).toContainText("triage");
+  await page.keyboard.press("Home");
+  await expect(pane(page, "Step")).toContainText("goal");
+  // Into the drawing, along a wire, into the steps of a box and out again.
+  await page.keyboard.press("Enter");
+  await expect(box(page, "effects[0]")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(box(page, "effects[1]")).toBeFocused();
+  await expect(box(page, "effects[1]")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("while a run goes only what changes is drawn again", async ({ page }) => {
+  await run(page, 36_000);
+  await page.evaluate(() => {
+    const drawn = new Set<string>();
+    Object.assign(window, { drawn });
+    new MutationObserver((changes) => {
+      for (const { target } of changes) {
+        const element = target instanceof Element ? target : target.parentElement;
+        const part = element?.closest("[data-step], .bar, [role=option], .story-line, .pane, header, .totals");
+        drawn.add(part?.getAttribute("data-step") ?? part?.id ?? "");
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+  // The review is written now, in the second pass.
+  await page.clock.runFor(1_500);
+  const drawn = await page.evaluate(() => [...(window as unknown as { drawn: Set<string> }).drawn]);
+  expect(drawn).toContain(REVIEW);
+  expect(drawn).toContain(`outline-${REVIEW}`);
+  for (const still of ["effects[0]", "effects[1].then[0].body[0]", "effects[1].then[1]", "effects[2]"]) {
+    expect(drawn).not.toContain(still);
+    expect(drawn).not.toContain(`outline-${still}`);
+  }
+});
+
 test("a run is stopped with the button", async ({ page }) => {
   await run(page, 20_000);
   await page.getByRole("button", { name: "■ Stop" }).click();

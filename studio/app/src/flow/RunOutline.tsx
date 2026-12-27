@@ -1,8 +1,9 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, For, onSettled, Show } from "solid-js";
 import { SIGNS, STATUS_WORDS } from "../drawing/look";
 import type { Overlay } from "../drawing/overlay";
 import { Pane } from "../frame/Pane";
 import { Button } from "../kit/button";
+import { takeFocus } from "../kit/take-focus";
 import { timeText } from "../runs/clock";
 import { useStudio } from "../studio";
 import { outlineRows, rowFor, type Numbers, type OutlineRow } from "./outline-rows";
@@ -18,12 +19,6 @@ export function RunOutline(props: { overlay: Overlay | undefined }) {
     return document && view && props.overlay ? outlineRows(document.outline, view, props.overlay) : [];
   });
   const selected = createMemo(() => rowFor(rows(), watching.selected()?.step ?? null));
-  const move = (by: number) => {
-    const at = rows().findIndex(({ id }) => id === selected());
-    const next = rows()[Math.min(Math.max(at + by, 0), rows().length - 1)];
-    if (next) watching.select(next.id);
-  };
-  const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10, End: Infinity, Home: -Infinity };
   return (
     <Pane
       title="Document"
@@ -34,25 +29,45 @@ export function RunOutline(props: { overlay: Overlay | undefined }) {
       }
     >
       <Show when={watching.document()} fallback={<p class="muted">Its text is gone.</p>}>
-        <div
-          class="run-outline"
-          role="listbox"
-          aria-label="Steps of the run"
-          tabindex="0"
-          aria-activedescendant={selected() === null ? undefined : `outline-${selected()}`}
-          onKeyDown={(event) => {
-            const by = steps[event.key];
-            if (by === undefined || event.metaKey || event.ctrlKey || event.altKey) return;
-            move(by);
-            event.preventDefault();
-          }}
-        >
-          <For each={rows()} keyed={(row) => row.id}>
-            {(row) => <Row row={row()} isSelected={selected() === row().id} />}
-          </For>
-        </div>
+        <Steps rows={rows()} selected={selected()} />
       </Show>
     </Pane>
+  );
+}
+
+function Steps(props: { rows: OutlineRow[]; selected: string | null }) {
+  const studio = useStudio();
+  const { watching } = studio;
+  let listbox!: HTMLDivElement;
+  onSettled(() => takeFocus(listbox));
+  const move = (by: number) => {
+    const at = props.rows.findIndex(({ id }) => id === props.selected);
+    const next = props.rows[Math.min(Math.max(at + by, 0), props.rows.length - 1)];
+    if (next) watching.select(next.id);
+  };
+  const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10, End: Infinity, Home: -Infinity };
+  return (
+    <div
+      ref={(element) => (listbox = element)}
+      class="run-outline"
+      role="listbox"
+      aria-label="Steps of the run"
+      tabindex="0"
+      aria-activedescendant={props.selected === null ? undefined : `outline-${props.selected}`}
+      onKeyDown={(event) => {
+        const by = steps[event.key];
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if (by !== undefined) move(by);
+        // On into the drawing, where the keys go along the wires.
+        else if (event.key === "Enter") studio.drawing()?.focus();
+        else return;
+        event.preventDefault();
+      }}
+    >
+      <For each={props.rows} keyed={(row) => row.id}>
+        {(row) => <Row row={row()} isSelected={props.selected === row().id} />}
+      </For>
+    </div>
   );
 }
 

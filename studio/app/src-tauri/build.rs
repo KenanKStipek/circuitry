@@ -9,6 +9,8 @@ const COMMANDS: &[&str] = &[
     "open_last_folder",
     "recent_folders",
     "open_recent_folder",
+    "recent_documents",
+    "remember_document",
     "look",
     "read_file",
     "write_file",

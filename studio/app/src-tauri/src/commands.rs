@@ -189,6 +189,38 @@ pub fn open_recent_folder(studio: State<'_, Studio>, path: String) -> Result<Ope
     studio.open(&folder.ok_or_else(|| format!("The folder {path} is gone"))?)
 }
 
+/// A document that was opened lately.
+#[derive(Serialize, Type)]
+pub struct RecentDocument {
+    /// Its path in its folder.
+    path: String,
+    /// One of `recent_folders`.
+    folder: String,
+    folder_name: String,
+}
+
+/// The documents opened lately, the last one first.
+#[tauri::command(async)]
+pub fn recent_documents(studio: State<'_, Studio>) -> Vec<RecentDocument> {
+    let documents = studio.file.documents().into_iter();
+    let documents = documents.map(|document| RecentDocument {
+        folder: short_path(&document.folder, &studio.home),
+        folder_name: match document.folder.file_name() {
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => document.folder.to_string_lossy().into_owned(),
+        },
+        path: document.path,
+    });
+    documents.collect()
+}
+
+/// Somebody opened a document of the open folder, so it is one of `recent_documents`.
+#[tauri::command(async)]
+pub fn remember_document(studio: State<'_, Studio>, path: String) -> Result<(), String> {
+    let folder = studio.file.folder().ok_or("No folder is open")?;
+    studio.file.save_document(&folder, &path)
+}
+
 /// What changed on the disk: in the folder, and in the files that are open.
 #[tauri::command(async)]
 pub fn look(studio: State<'_, Studio>, open: Vec<OpenFile>) -> Result<Look, String> {

@@ -12,6 +12,8 @@
     "allow-open-last-folder",
     "allow-recent-folders",
     "allow-open-recent-folder",
+    "allow-recent-documents",
+    "allow-remember-document",
     "allow-look",
     "allow-read-file",
     "allow-write-file",

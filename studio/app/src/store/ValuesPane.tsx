@@ -3,6 +3,7 @@ import type { ValueRow } from "../core/core";
 import { quoted } from "../flow/decision-words";
 import { Pane } from "../frame/Pane";
 import { Button } from "../kit/button";
+import { takeFocus } from "../kit/take-focus";
 import { useStudio } from "../studio";
 import { groupsAround, keyOf, unfolded } from "./folding";
 
@@ -78,7 +79,7 @@ export function ValuesPane() {
       },
       focusValues: () => tree.focus({ preventScroll: true }),
     });
-    if (!document.activeElement?.closest(".pane, [role=dialog]")) tree.focus({ preventScroll: true });
+    takeFocus(tree);
     return () => studio.setStoreControls(null);
   });
 

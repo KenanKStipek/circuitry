@@ -14,6 +14,7 @@ import type {
   OpenedFolder_Serialize,
   OpenFile,
   Outline_Serialize,
+  RecentDocument,
   RunChange_Serialize,
   RunDocument_Serialize,
   RunInput,
@@ -46,6 +47,7 @@ export type {
   OpenFile,
   Platform,
   ProjectFile,
+  RecentDocument,
   RunInput,
   RunStatus,
   StepStatus,
@@ -98,6 +100,10 @@ export interface Core {
   /** The short paths of the folders opened lately, the last one first. */
   recentFolders(): Promise<string[]>;
   openRecentFolder(path: string): Promise<OpenedFolder>;
+  /** The documents opened lately, the last one first, each in one of `recentFolders`. */
+  recentDocuments(): Promise<RecentDocument[]>;
+  /** Somebody opened a document of the open folder. */
+  rememberDocument(path: string): Promise<void>;
   /** What changed on the disk since the last look: in the folder, and in the files that are open. */
   look(open: OpenFile[]): Promise<Look>;
   readFile(path: string): Promise<FileText>;

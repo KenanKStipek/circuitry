@@ -4,6 +4,7 @@ import { SIGNS, STATUS_WORDS } from "../drawing/look";
 import { Pane } from "../frame/Pane";
 import { Split } from "../frame/Split";
 import { Button } from "../kit/button";
+import { takeFocus } from "../kit/take-focus";
 import { EmptyScreen } from "../screens/EmptyScreen";
 import { useStudio } from "../studio";
 import { timeText } from "./clock";
@@ -37,6 +38,24 @@ function DocumentsPane() {
     (studio.folder() ? (studio.writing.folder()?.files ?? []) : []).filter(({ kind }) => kind === "document");
   return (
     <Pane title="Documents">
+      <Show when={studio.recentDocuments().length > 0}>
+        <h3 class="sub">Lately</h3>
+        <div class="run-documents">
+          <For each={studio.recentDocuments()}>
+            {(document) => (
+              <Button
+                class="tree-row"
+                title={`${document.folder}/${document.path}`}
+                onClick={() => studio.openRecentDocument(document)}
+              >
+                <span class="tree-sign">·</span>
+                <span class="tree-name">{document.path}</span>
+                <span class="tree-aside">{document.folder_name}</span>
+              </Button>
+            )}
+          </For>
+        </div>
+      </Show>
       <Show when={documents().length > 0}>
         <h3 class="sub">In {studio.writing.folder()?.name}</h3>
         <div class="run-documents">
@@ -58,7 +77,7 @@ function DocumentsPane() {
         </div>
       </Show>
       <Show when={studio.recentFolders().length > 0}>
-        <h3 class="sub">Opened Lately</h3>
+        <h3 class="sub">Other Folders</h3>
         <div class="run-documents">
           <For each={studio.recentFolders()}>
             {(path) => (
@@ -97,10 +116,7 @@ function RunsPane() {
     document.getElementById(optionId(next.id))?.scrollIntoView({ block: "nearest" });
   };
   const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10, End: Infinity, Home: -Infinity };
-  // The arrow keys work at once, unless something else on this screen was chosen meanwhile.
-  onSettled(() => {
-    if (!document.activeElement?.closest(".pane, [role=dialog]")) listbox.focus({ preventScroll: true });
-  });
+  onSettled(() => takeFocus(listbox));
   return (
     <Pane title="Runs" about="On This Computer, from the Studio, osi and the Terminal">
       <div

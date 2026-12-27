@@ -386,7 +386,11 @@ export function createWriting({ core, failed, lastRun }: WritingStart) {
       const first = opened.files.find(({ kind }) => kind === "document");
       if (first) await openFile(first.path);
     },
-    openFile,
+    /** Opens a file that somebody chose, and remembers it if it is a document. */
+    async openFile(path: string) {
+      await openFile(path);
+      if (shown?.path === path && shown.kind === "document") core.rememberDocument(path).catch(failed);
+    },
     close,
     look,
     /** Selects a step in the text, the outline and the drawing. */

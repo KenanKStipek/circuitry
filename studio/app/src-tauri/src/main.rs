@@ -21,6 +21,8 @@ fn page_interface() -> Builder<tauri::Wry> {
             commands::open_last_folder,
             commands::recent_folders,
             commands::open_recent_folder,
+            commands::recent_documents,
+            commands::remember_document,
             commands::look,
             commands::read_file,
             commands::write_file,
