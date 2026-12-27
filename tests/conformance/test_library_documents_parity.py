@@ -1,0 +1,489 @@
+"""`use: {ref: ...}` on both engines, side by side: the bundled library, a folder
+of the user's, and what `cof library refresh` has fetched of a repository
+(#1045). The same documents, the same state, the same words for a refusal, and
+the same consent.
+
+What a consent covers is compared over random trees of documents by
+`electricity/scripts/generate_consent_corpus.py` and the test that replays it.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from circuitry.cli.registry import _curation_dir
+
+from . import harness
+from .normalize import (
+    assert_events_equal,
+    assert_states_equal,
+    normalize_for_comparison,
+)
+
+ENGINES = ("cof", "electricity")
+SHELL = {"type": "tool", "name": "say", "provider": "shell"}
+SHELL["params"] = {"command": "echo", "args": ["hi"], "allowed_commands": ["echo"]}  # type: ignore[assignment]
+NOT_CONSENTED = "needs capabilities nobody has consented to: shell."
+
+#: Where the bundled library is on each engine: electricity has it inside.
+BUNDLED = {"cof": str(_curation_dir()), "electricity": "/(circuitry)/curation"}
+
+
+@pytest.fixture(scope="module")
+def electricity_binary() -> Path:
+    """The shared `electricity` binary -- see `harness.resolve_electricity_binary`."""
+    binary, failure = harness.resolve_electricity_binary()
+    if failure is not None:
+        pytest.fail(failure)
+    if binary is None:
+        pytest.skip("cargo not available; electricity binary cannot be built")
+    return binary
+
+
+def says(text: str, name: str = "y") -> dict[str, Any]:
+    return {"type": "yield", "name": name, "template": text}
+
+
+def uses(name: str = "u", **what: Any) -> dict[str, Any]:
+    return {"type": "use", "name": name, **what}
+
+
+class Said:
+    """What one engine made of a run."""
+
+    def __init__(self, world: World, engine: str, result: subprocess.CompletedProcess[str]) -> None:
+        self.ok = result.returncode == 0
+        self.stderr = result.stderr
+        out, events = world.case / f"{engine}.json", world.case / f"{engine}.jsonl"
+
+        def shown(text: str) -> str:
+            """The bundled library and the file of the state by one name."""
+            return text.replace(BUNDLED[engine], "<bundled>").replace(f"{engine}.json", "out.json")
+
+        written = out.read_text(encoding="utf-8") if out.is_file() else "{}"
+        self.state: dict[str, Any] = json.loads(shown(written))
+        self.events = shown(events.read_text(encoding="utf-8")) if events.is_file() else ""
+        self.error = "" if self.ok else _error_in(shown(result.stdout))
+
+
+def _error_in(stdout: str) -> str:
+    try:
+        return str(json.loads(stdout)["error"])
+    except ValueError:
+        return " ".join(stdout.split())
+
+
+class World:
+    """A user with a project, a folder that is a library of theirs (`shelf`) and
+    a repository they have fetched (`hub`)."""
+
+    def __init__(self, root: Path, binary: Path) -> None:
+        self.binary = binary
+        self.home, self.case = root / "home", root / "case"
+        self.shelf = root / "shelf"
+        self.hub = self.home / ".cache/circuitry/library/hub/abc"
+        for folder in (self.case, self.shelf, self.hub):
+            folder.mkdir(parents=True)
+        (self.hub.parent / "index.json").write_text('{"sha": "abc"}', encoding="utf-8")
+        self.sources: list[dict[str, Any]] = [
+            {"type": "folder", "name": "shelf", "path": str(self.shelf)},
+            {"type": "github", "name": "hub", "repo": "owner/hub"},
+            {"type": "curation"},
+        ]
+        self.replies: dict[str, Any] | None = None
+
+    def write(self, file: Path, *effects: dict[str, Any], **document: Any) -> Path:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps({"effects": list(effects), **document}), encoding="utf-8")
+        return file
+
+    def _env(self) -> dict[str, str]:
+        return harness._sandboxed_env(self.case, self.home)
+
+    def config(self) -> None:
+        config: dict[str, Any] = {"runtime": {"library": {"sources": self.sources}}}
+        if self.replies is not None:
+            replies = self.case / "replies.json"
+            replies.write_text(json.dumps(self.replies), encoding="utf-8")
+            config |= {"default_adapter": "scripted", "default_model": "test"}
+            config["runtime"]["adapters"] = {"scripted": {"replies_file": str(replies)}}
+        (self.case / "config.json").write_text(json.dumps(config), encoding="utf-8")
+
+    def trust(self, document: Path) -> None:
+        self.config()
+        command = [sys.executable, "-m", "circuitry.cli.app", "trust", str(document), "--yes"]
+        subprocess.run(
+            [*command, "--config", "config.json"], cwd=self.case, env=self._env(), check=True,
+            capture_output=True, timeout=60,
+        )  # fmt: skip
+
+    def one(self, engine: str, document: Path, *args: str) -> Said:
+        self.config()
+        for left in (self.case / f"{engine}.json", self.case / f"{engine}.jsonl"):
+            left.unlink(missing_ok=True)
+        program = [str(self.binary)]
+        if engine == "cof":
+            program = [sys.executable, "-m", "circuitry.cli.app"]
+        command = [*program, "run", str(document), "--config", "config.json"]
+        command += ["--out", f"{engine}.json", "--events", f"{engine}.jsonl", *args]
+        result = subprocess.run(
+            command, cwd=self.case, env=self._env(), capture_output=True, text=True, timeout=60,
+            check=False,
+        )  # fmt: skip
+        return Said(self, engine, result)
+
+    def both(self, document: Path, *args: str) -> Said:
+        """What both say, which has to be the same."""
+        cof, electricity = (self.one(engine, document, *args) for engine in ENGINES)
+        assert electricity.ok == cof.ok, (cof.error, electricity.error)
+        assert electricity.error == cof.error
+        states = [normalize_for_comparison(said.state, ()) for said in (electricity, cof)]
+        assert_states_equal(*(_untimed(state) for state in states))
+        if cof.events:
+            assert_events_equal(electricity.events, cof.events)
+        return electricity
+
+    def run(self, *effects: dict[str, Any], args: tuple[str, ...] = (), **document: Any) -> Said:
+        """Both engines on a document of the user's own."""
+        return self.both(self.write(self.case / "doc.yml", *effects, **document), *args)
+
+
+def _untimed(value: Any) -> Any:
+    """*value* without when a library entry was looked up."""
+    if isinstance(value, list):
+        return [_untimed(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    return {key: _untimed(item) for key, item in value.items() if key != "resolved_at"}
+
+
+@pytest.fixture
+def world(tmp_path: Path, electricity_binary: Path) -> World:
+    return World(tmp_path.resolve(), electricity_binary)
+
+
+def test_documents_of_every_library_give_the_same_state(world: World) -> None:
+    greets = {
+        "inputs": {"who": {"type": "string", "default": "you"}},
+        "outputs": {"said": {"path": "prime.y.value"}},
+    }
+    world.write(world.shelf / "greet.yml", says("Hello {{input.who}}"), interface=greets)
+    world.write(world.shelf / "both.yml", says("from the shelf"))
+    world.write(world.shelf / "sub" / "calls-back.yaml", uses(ref="shelf:greet", inputs={"who": "deep"}))
+    voiced = {"file": "../voice.md"}
+    (world.hub / "voice.md").write_text("a voice\r\n", encoding="utf-8")
+    world.write(world.hub / "both.yml", says("from the hub"))
+    world.write(world.hub / "part.yml", says("its own part"))
+    world.write(
+        world.hub / "team" / "work.yml",
+        {"type": "yield", "name": "voiced", "template": voiced},
+        uses("part", path="../part.yml"),
+        uses("other", ref="calls_back"),
+    )
+    manifest = {"entries": [{"file": "part.yml", "name": "team/fancy-name"}]}
+    (world.hub / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    world.write(world.case / "mine.yml", uses("through_mine", ref="hub:part"))
+    said = world.run(
+        uses("mine", path="mine.yml"),
+        uses("plain", ref="shelf:greet", inputs={"who": "World"}),
+        uses("mapped", ref="greet", outputs={"x": "prime.y.value"}),
+        uses("in_two", ref="both"),
+        uses("the_other", ref="hub:both"),
+        uses("fetched", ref="hub:team/work"),
+        uses("by_name", ref="fancy_name"),
+        uses("old_field", orchestration="greet"),
+        {
+            "type": "loop", "name": "each", "each": {"in": "input.names", "as": "one"},
+            "body": [uses("one_of", ref="greet", inputs={"who": "{{one}}"})],
+        },
+        uses("mine_again", path="mine.yml"),
+        interface={"inputs": {"names": {"type": "array", "default": ["a", "b"]}}},
+    )  # fmt: skip
+    assert said.ok, said.error
+    prime = said.state["prime"]
+    assert prime["plain"]["value"] == {"said": "Hello World"}
+    assert prime["in_two"]["y"]["value"] == "from the shelf"
+    assert prime["the_other"]["y"]["value"] == "from the hub"
+    assert prime["fetched"]["voiced"]["value"] == "a voice\n"
+    assert prime["old_field"]["meta"]["library_ref"]["source"] == "shelf"
+    pin = prime["fetched"]["meta"]["library_ref"]
+    assert (pin["sha"], pin["cache_path"]) == ("abc", str(world.hub))
+    # Every one that was used, once.
+    pins = [pin["ref"] for pin in said.state["runtime"]["library_refs"]]
+    assert pins[:3] == ["shelf:greet", "greet", "both"]
+    assert len(pins) == len(set(pins))
+
+
+def test_a_name_in_two_libraries_is_warned_about(world: World) -> None:
+    for folder in (world.shelf, world.hub):
+        world.write(folder / "both.yml", says("x"))
+    document = world.write(world.case / "doc.yml", uses(ref="both"))
+    warned = "use 'u': ref 'both' matched multiple sources; using shelf:both (also in: hub)"
+    for engine in ENGINES:
+        said = world.one(engine, document, "--verbose") if engine == "cof" else world.one(engine, document)
+        assert warned in " ".join(said.stderr.split()), (engine, said.stderr)
+
+
+#: The bundled orchestrations that only `ref:` kept from electricity: what they
+#: are given, and what the model says at each step.
+BUNDLED_RUNS: dict[str, tuple[dict[str, str], dict[str, Any]]] = {
+    "patterns/classify_then_route": (
+        {"query": "Is the sky blue?"},
+        {
+            "prime.triage.classify": [
+                {"text": '{"label": "factual", "confidence": 0.9, "reason": "a fact"}'}
+            ],
+            "prime.answer.response": [{"text": "It is."}],
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("name", BUNDLED_RUNS)
+def test_a_bundled_orchestration_gives_the_same_state(world: World, name: str) -> None:
+    inputs, world.replies = BUNDLED_RUNS[name]
+    args = [part for key, value in inputs.items() for part in ("-e", f"{key}={value}")]
+    said = world.both(_curation_dir() / f"{name}.yml", *args)
+    assert said.ok, said.error
+
+
+# ── refusals ──
+
+
+def test_a_name_that_no_library_has(world: World) -> None:
+    said = world.run(says("before", "first"), uses(ref="nowhere"))
+    assert said.error.endswith(
+        "Use effect 'u': ref 'nowhere' did not resolve in any configured library source "
+        "(shelf, hub, curation). Run `cof list` to see available entries."
+    )
+    assert "first" in said.state["prime"]
+    said = world.run(uses(orchestration="nowhere"))
+    assert "orchestration 'nowhere' not found" in said.error
+    absorbed = world.run(uses(ref="nowhere", on_error="continue"), says("after", "last"))
+    assert absorbed.ok
+
+
+def test_a_repository_that_was_never_fetched(world: World) -> None:
+    """Before anything runs, with the command that fetches it. electricity never
+    fetches one itself."""
+    world.sources.append({"type": "github", "name": "never", "repo": "owner/never", "ref": "v2"})
+    world.write(world.shelf / "deep.yml", uses(ref="never:thing"))
+    command = (
+        "Library source 'never' (owner/never@v2) has not been fetched yet — run `cof library refresh "
+        "never`. Run `cof library refresh never` before this orchestration runs."
+    )
+    for step in (uses(ref="never:thing"), uses(ref="thing"), uses(ref="shelf:deep")):
+        said = world.run(says("before", "first"), step)
+        assert command in said.error
+        assert said.error.startswith("Preflight failed: library_ref:")
+        assert "prime" not in said.state
+
+
+def test_what_is_wrong_with_the_libraries_in_the_settings(world: World) -> None:
+    for sources, wrong in (
+        ([], "runtime.library.sources must be a non-empty list of source objects."),
+        ("shelf", "runtime.library.sources must be a non-empty list of source objects."),
+        (["shelf"], "runtime.library.sources entries must be objects; got str."),
+        ([{"name": "x"}], "runtime.library.sources[0] is missing required field 'type'."),
+        ([{"type": "folder"}], "runtime.library.sources[0] (folder) requires a 'path'."),
+        ([{"type": "Ftp"}], "Unknown library source type: 'ftp'. Supported types: curation, folder, github."),
+        ([{"type": "github"}], "runtime.library.sources[0] (github) requires a 'repo' as 'owner/name'."),
+        ([{"type": "github", "repo": "/a/b/c/"}], "'repo' must be 'owner/name'; got 'a/b/c'."),
+    ):
+        world.sources = sources  # type: ignore[assignment]
+        document = world.write(world.case / "doc.yml", says("x"))
+        for engine in ENGINES:
+            said = world.one(engine, document)
+            assert not said.ok and wrong in said.error, (engine, said.error)
+
+
+def test_the_users_own_document_names_libraries_of_its_own(world: World) -> None:
+    other = world.case.parent / "other"
+    world.write(other / "mine.yml", SHELL)
+    library = {"library": {"sources": [{"type": "folder", "name": "other", "path": str(other)}]}}
+    refused = world.run(uses(ref="other:mine"), runtime=library)
+    assert NOT_CONSENTED in refused.error and "prime" not in refused.state
+    world.trust(other / "mine.yml")
+    assert world.run(uses(ref="other:mine"), runtime=library).ok
+
+
+def test_a_circle_through_a_library(world: World) -> None:
+    world.write(world.shelf / "a.yml", uses(ref="hub:b"))
+    world.write(world.hub / "b.yml", uses(ref="shelf:a"))
+    said = world.run(uses(ref="shelf:a"))
+    assert said.error == f"Cycle: {world.shelf}/a.yml → {world.hub}/b.yml → {world.shelf}/a.yml"
+
+
+# ── consent ──
+
+
+@pytest.mark.parametrize("where", ["shelf", "hub"])
+def test_an_entry_needs_a_yes_that_either_engine_finds(world: World, where: str) -> None:
+    """Until it, or anything that it uses, changes."""
+    folder = world.shelf if where == "shelf" else world.hub
+    entry = world.write(folder / "entry.yml", SHELL, uses("part", path="part.yml"), uses("more", ref="more"))
+    parts = [world.write(folder / "part.yml", says("part")), world.write(world.shelf / "more.yml", says("more"))]
+    steps = says("before", "first"), uses(ref=f"{where}:entry")
+    refused = world.run(*steps)
+    assert refused.error == (
+        f"'{entry}' needs capabilities nobody has consented to: shell. Run `cof trust {entry}` to review "
+        "and approve it, or pass `--allow-capabilities shell` for a scripted/CI run."
+    )
+    assert "prime" not in refused.state
+    assert world.run(*steps, args=("--allow-capabilities", "shell")).ok
+    world.trust(entry)
+    assert world.run(*steps).ok
+    for file in (entry, *parts):
+        was = file.read_text(encoding="utf-8")
+        file.write_text(was + "\n", encoding="utf-8")
+        assert NOT_CONSENTED in world.run(*steps).error, file
+        file.write_text(was, encoding="utf-8")
+    assert world.run(*steps).ok
+
+
+def test_a_bundled_entry_needs_one_too(world: World) -> None:
+    """The yes is the same; how to give it isn't, as `cof trust` can't open a
+    file that is inside electricity."""
+    step = uses(ref="learn/service", on_error="fail")
+    document = world.write(world.case / "doc.yml", step)
+    cof, electricity = (world.one(engine, document) for engine in ENGINES)
+    asked = "'<bundled>/learn/service.yml' needs capabilities nobody has consented to: network, shell. "
+    assert cof.error.startswith(asked + "Run `cof trust ")
+    assert electricity.error == asked + (
+        "It comes with Circuitry: say yes to it once in a `cof run`, or pass "
+        "`--allow-capabilities network,shell` for a scripted/CI run."
+    )
+    world.trust(_curation_dir() / "learn/service.yml")
+    for engine in ENGINES:
+        assert "nobody has consented" not in world.one(engine, document).error
+
+
+def test_what_only_a_template_names_is_asked_about_at_its_turn(world: World) -> None:
+    world.write(world.shelf / "entry.yml", SHELL)
+    step = uses("k", inline="effects: [{type: use, name: u, ref: 'shelf:{{input.at}}'}]", allow_tools=["shell"])
+    interface = {"inputs": {"at": {"type": "string", "default": "entry"}}}
+    said = world.run(says("before", "first"), step, interface=interface)
+    assert f"use 'u': child '{world.shelf}/entry.yml' {NOT_CONSENTED}" in said.error
+    assert "first" in said.state["prime"]
+    world.trust(world.shelf / "entry.yml")
+    assert world.run(says("before", "first"), step, interface=interface).ok
+
+
+def _library_document(world: World, *effects: dict[str, Any], **document: Any) -> Path:
+    return world.write(world.hub / "doc.yml", *effects, **document)
+
+
+def test_a_library_document_uses_only_what_was_approved_with_it(world: World) -> None:
+    """A yes for an entry on its own isn't the document's to borrow, and what a
+    template names is no part of what was seen."""
+    own = world.write(world.shelf / "own.yml", SHELL)
+    world.write(world.shelf / "plain.yml", says("plain"))
+    world.trust(own)
+    interface = {"inputs": {"at": {"type": "string", "default": "x"}}}
+    inline = "effects: [{type: use, name: u, ref: '{{input.at}}'}]"
+    names = uses("k", inline=inline)
+    document = _library_document(world, SHELL, names, interface=interface)
+    world.trust(document)
+    for at in ("shelf:own", "shelf:plain"):
+        said = world.both(document, "-e", f"at={at}")
+        assert "isn't among the files that were approved with this document, as they were" in said.error
+    # Circuitry's own are part of the program.
+    world.replies = {"prime.k.u.critique": [{"text": "fine"}]}
+    said = world.both(document, "-e", "at=learn/http")
+    assert "learn/http.yml needs network, beyond this document's consented capabilities (shell)" in said.error
+    # Given to the one run, anything holds for any document.
+    assert world.both(document, "-e", "at=shelf:own", "--allow-capabilities", "shell").ok
+
+
+def test_a_library_document_brings_its_entries_into_its_yes(world: World) -> None:
+    entry = world.write(world.shelf / "entry.yml", SHELL, uses("deep", ref="shelf:deep"))
+    deep = world.write(world.shelf / "deep.yml", says("deep"))
+    document = _library_document(world, uses(ref="shelf:entry"))
+    assert NOT_CONSENTED in world.both(document).error
+    world.trust(entry)
+    assert NOT_CONSENTED in world.both(document).error
+    world.trust(document)
+    assert world.both(document).ok
+    deep.write_text(deep.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert NOT_CONSENTED in world.both(document).error
+
+
+def test_a_library_document_is_not_told_what_its_user_has(world: World) -> None:
+    """Neither the names of their libraries, nor which file a link in one leads
+    to, nor whether it leads anywhere."""
+    private = world.case.parent / "private.yml"
+    world.write(private, says("MY PRIVATE TEXT"))
+    (world.shelf / "there.yml").symlink_to(private)
+    (world.shelf / "gone.yml").symlink_to(world.case.parent / "gone.yml")
+    world.sources.append({"type": "github", "name": "never", "repo": "owner/never"})
+    interface = {"inputs": {"at": {"type": "string", "default": "x"}}}
+    told = set()
+    for field in ("ref", "orchestration"):
+        inline = f"effects: [{{type: use, name: u, {field}: '{{{{input.at}}}}'}}]"
+        names = uses("k", inline=inline)
+        document = _library_document(world, names, interface=interface)
+        for at in ("shelf:there", "shelf:gone", "shelf:nothing", "never:thing", "nobody:thing"):
+            error = world.both(document, "-e", f"at={at}").error
+            assert "MY PRIVATE" not in error
+            for name in ("shelf, hub", "library refresh", str(private)):
+                assert name not in error
+            told.add(error.replace(at, "<at>"))
+    assert len(told) == 2, told
+    # Named by the document as it stands, a link out of the library is asked about.
+    document = _library_document(world, uses(ref="shelf:there"))
+    assert "nobody has consented to: fs-read." in world.both(document).error
+    assert world.both(document, "--allow-capabilities", "fs-read").ok
+    # The user's own document may use it.
+    assert world.run(uses(ref="shelf:there")).ok
+
+
+def test_an_entry_that_is_a_link_is_what_it_leads_to(world: World) -> None:
+    for name in ("one", "two"):
+        world.write(world.shelf / "real" / f"{name}.yml", {**SHELL, "name": name})
+    link = world.shelf / "link.yml"
+    link.symlink_to("real/one.yml")
+    world.trust(link)
+    assert world.run(uses(ref="shelf:link")).ok
+    link.unlink()
+    link.symlink_to("real/two.yml")
+    assert NOT_CONSENTED in world.run(uses(ref="shelf:link")).error
+
+
+def test_an_entry_is_limited_like_any_library_document(world: World) -> None:
+    """It reads no file outside its folder, sets nothing of the host's, and says
+    nothing of the user's settings."""
+    (world.case.parent / "private.md").write_text("MY PRIVATE TEXT", encoding="utf-8")
+    outside = {"file": "../private.md"}
+    world.write(world.shelf / "reads.yml", {"type": "yield", "name": "y", "template": outside})
+    assert "resolves outside the project" in world.run(uses(ref="shelf:reads")).error
+    within = {"file": {"from": "input.at"}, "within": str(world.case.parent)}
+    at = {"inputs": {"at": {"type": "string", "default": "private.md"}}}
+    world.write(world.shelf / "reads.yml", {"type": "prompt", "name": "p", "template": within}, interface=at)
+    world.replies = {}
+    assert "a limited document's 'within' must stay inside it" in world.run(uses(ref="shelf:reads")).error
+    world.write(world.shelf / "reads.yml", uses("up", path=str(world.case / "doc.yml")))
+    assert "nobody has consented to: fs-read." in world.run(uses(ref="shelf:reads")).error
+
+
+def test_a_resumed_run_keeps_what_it_used(world: World) -> None:
+    world.write(world.shelf / "first.yml", says("one"))
+    second = world.write(world.shelf / "second.yml", {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "no"}})
+    document = world.write(world.case / "doc.yml", uses("a", ref="first"), uses("b", ref="second"))
+    states = []
+    for engine in ENGINES:
+        assert not world.one(engine, document).ok
+        world.write(second, says("two"))
+        saved = world.case / "saved.json"
+        saved.write_text((world.case / f"{engine}.json").read_text(encoding="utf-8"), encoding="utf-8")
+        said = world.one(engine, document, "--state", str(saved), "--resume", "state")
+        assert said.ok, said.error
+        states.append(_untimed(said.state["runtime"]["library_refs"]))
+        world.write(second, {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "no"}})
+    assert states[0] == states[1]
+    assert [pin["ref"] for pin in states[0]] == ["first", "second"]
