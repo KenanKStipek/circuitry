@@ -38,7 +38,6 @@ from circuitry.core.cancellation import (
     acquire_promptly,
     as_completed_promptly,
     deferred_signal_region,
-    get_token,
     kill_process_group,
     kill_tracked_process,
     poll_promptly,
@@ -46,26 +45,6 @@ from circuitry.core.cancellation import (
     submit_with_context,
     wait_for_cancelled_branches,
 )
-
-
-@pytest.fixture(autouse=True)
-def _restore_process_signal_state():
-    """Same fixture as `tests.cli.test_interrupts`: this file's own
-    `sigterm_as_interrupt`/real-SIGINT test mutates process-wide signal
-    handlers and the module-level `CancellationToken` singleton --
-    undo both after every test here,
-    regardless of what the test itself left behind, so this file can
-    never leak state into a test that runs after it (e.g. a later `cof
-    run` subprocess test finding SIGHUP still `SIG_IGN`).
-    """
-    sigs = [signal.SIGINT, signal.SIGTERM]
-    if hasattr(signal, "SIGHUP"):
-        sigs.append(signal.SIGHUP)
-    previous = {sig: signal.getsignal(sig) for sig in sigs}
-    yield
-    for sig, handler in previous.items():
-        signal.signal(sig, handler)
-    get_token().reset()
 
 
 class _FakeTrackedProc:

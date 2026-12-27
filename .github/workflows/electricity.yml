@@ -22,6 +22,12 @@ on:
       - ".github/workflows/release.yml"
       - "pyproject.toml"
 
+# A push to a pull request ends the runs of the commit it replaces. On main
+# every commit keeps its own run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

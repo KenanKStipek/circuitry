@@ -35,7 +35,7 @@ cof doctor
 The full quality gate matches CI:
 
 ```bash
-pytest -q --cov=circuitry          # tests + coverage
+pytest -q -n auto --cov=circuitry  # tests + coverage
 ruff check .                       # lint
 mypy src                           # static types
 ```
@@ -114,7 +114,7 @@ Breaking changes get a `!` after the type/scope, e.g. `feat(adapter)!: drop lega
 
 Before opening a PR:
 
-- [ ] All tests pass locally (`pytest -q`)
+- [ ] All tests pass locally (`pytest -q -n auto`)
 - [ ] `ruff check .` and `mypy src` are clean
 - [ ] You added or updated tests for any behavior change
 - [ ] You added a changelog fragment — a **new file** `changelog.d/<issue-or-pr>.<type>.md` — rather than editing [`CHANGELOG.md`](CHANGELOG.md) (see [Changelog fragments](#changelog-fragments))
