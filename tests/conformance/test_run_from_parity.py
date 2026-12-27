@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from circuitry.cli.config import resolve_config
 from circuitry.cli.runtime_shim import RunRequest, run
@@ -32,7 +31,7 @@ from . import harness
 from .normalize import normalize
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
-from random_run_from_documents import INPUT, document, prompts
+from random_run_from_documents import INPUT, NO_ANSWER, document, prompts
 from run_from_cases import (
     DOCUMENTS,
     SHARED_NAMES,
@@ -53,7 +52,7 @@ RUNS = {
 
 
 class _Ollama(BaseHTTPRequestHandler):
-    #: How the prompt begins that it doesn't answer.
+    #: The prompt that it doesn't answer.
     fails_at: str | None = None
 
     def do_GET(self) -> None:
@@ -63,7 +62,7 @@ class _Ollama(BaseHTTPRequestHandler):
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = asked["prompt"]
         try:
-            if self.fails_at is not None and prompt.startswith(self.fails_at):
+            if prompt == self.fails_at or NO_ANSWER in prompt:
                 raise RuntimeError("no reply")
             text = Replies().generate(prompt=prompt).text
         except RuntimeError as e:
@@ -313,16 +312,14 @@ def _random_runs(folder: Path, binary: Path, url: str, seed: int, starts: int = 
     """Both engines run a random document, let it break somewhere, and go on from what is
     left: from steps in it, up to one, and after that with ``--resume`` or from another."""
     rng = random.Random(seed)
-    text = yaml.safe_dump(document(rng), sort_keys=False)
     folder.mkdir(exist_ok=True)
+    text = document(rng, folder)
     engines = Engines(folder, binary, url, text)
     whole = engines.both({"input": INPUT})
     assert whole["error"] is None, whole["error"]
-    there = sorted(prompts(whole["state"]["prime"]))
-    if not there:
-        return
-    # A prompt begins with its own number and that of the pass.
-    _Ollama.fails_at = f"P{rng.randint(1, 8)} i{rng.choice(['', '0', '1'])}"
+    asked = dict(prompts(whole["state"]["prime"]))
+    there = sorted(asked)
+    _Ollama.fails_at = rng.choice(sorted(asked.values()))
     try:
         broken = engines.both({"input": INPUT})["state"]
     finally:

@@ -13,7 +13,7 @@ use crate::exec::is_truthy;
 use crate::exec::reflector::{plan_ended, plan_use_op};
 use crate::frame::same_entry;
 use crate::totals::effect_totals_fields;
-use crate::writes::{self, Own, TakenBack, drop_bad_writes, is_parallel};
+use crate::writes::{self, NodeBefore, Own, TakenBack, drop_bad_writes, is_parallel};
 use electricity_bytecode::{
     LeafKind, NodeKind, OnError, Op, ReflectorOp, Region, ResumeMode, UseOp,
 };
@@ -904,7 +904,7 @@ fn inside(
             matches!(leaf.as_ref(), LeafKind::Use(op) if op.resume_mode == ResumeMode::Restart)
         }
     };
-    let left = left_before(list, record_key, steps[0]);
+    let left = left_before(walk, list, record_key, steps[0], &own)?;
     let node = dict_mut(list.nodes_mut(), steps[0]);
     if restarts && walk.mode != Mode::Edit {
         is_there(walk, node, rest, &own, &left)?;
@@ -923,13 +923,24 @@ fn inside(
     }
 }
 
-/// `core/rewind.py::_left_before`: the node of the group *name* at *place* as it was
-/// before the group began.
-fn left_before(list: &List<'_>, place: &str, name: &str) -> Dict {
+/// `core/rewind.py::_left_before`: the node of the group *name* at *place*, at the path
+/// *own*, as it was before the group began.
+fn left_before(
+    walk: &Walk<'_>,
+    list: &List<'_>,
+    place: &str,
+    name: &str,
+    own: &str,
+) -> Result<Dict, String> {
     let entry = writes_in(list.holder).and_then(|writes| writes::last_write(writes, place, name));
-    match entry {
-        None => part(&list.names.left, name),
-        Some(entry) => writes::node_before(entry).cloned().unwrap_or_default(),
+    match entry.map(writes::node_before) {
+        None => Ok(part(&list.names.left, name)),
+        Some(NodeBefore::Node(node)) => Ok(node.clone()),
+        Some(NodeBefore::Gone) if walk.mode != Mode::Edit => Err(walk.error(format!(
+            "What was in {own} when it began isn't in the state any more. Start at a step after \
+             it, or run the document again."
+        ))),
+        Some(NodeBefore::Nothing | NodeBefore::Gone) => Ok(Dict::new()),
     }
 }
 
@@ -1022,6 +1033,10 @@ fn in_if(
     own: &str,
     load: &ChildLoader,
 ) -> Result<Vec<Level>, String> {
+    let left = match &effect.name {
+        Some(own_name) => left_before(walk, list, record_key, own_name, own)?,
+        None => Dict::new(),
+    };
     let region = group_region(effect);
     let name = steps[0];
     let in_branch = |then: bool| names_of_ops(branch(region, then)).contains(name);
@@ -1080,10 +1095,9 @@ fn in_if(
             )));
         }
     }
-    let mut own_names = Names::default();
+    let mut own_names = Names::with(left);
     let list = match &effect.name {
         Some(own_name) => {
-            own_names.left = left_before(list, record_key, own_name);
             let node = dict_mut(list.nodes_mut(), own_name);
             has_all_writes(walk, node, effects, &[], &format!("{of_branch}."), own)?;
             if walk.mode != Mode::Edit {
@@ -1143,7 +1157,7 @@ fn in_loop(
     let Some(own_name) = &effect.name else {
         return in_unnamed_loop(walk, effect, tree, list, record_key, steps, own, load);
     };
-    let loop_left = left_before(list, record_key, own_name);
+    let loop_left = left_before(walk, list, record_key, own_name, own)?;
     let node = dict_mut(list.nodes_mut(), own_name);
     if tree && walk.mode != Mode::Edit && !loop_left.is_empty() {
         is_there(walk, node, steps, own, &loop_left)?;

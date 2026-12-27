@@ -149,9 +149,24 @@ fn before(entry: &Dict) -> impl Iterator<Item = &Value> {
     .iter()
 }
 
-/// The version that the step of *entry* wrote over, if something was there.
-pub(crate) fn node_before(entry: &Dict) -> Option<&Dict> {
-    get(before(entry).next()?.as_dict()?, "node")?.as_dict()
+/// What the step of *entry* wrote over.
+pub(crate) enum NodeBefore<'a> {
+    Node(&'a Dict),
+    Nothing,
+    /// A later step had written over it, and has been taken back since.
+    Gone,
+}
+
+pub(crate) fn node_before(entry: &Dict) -> NodeBefore<'_> {
+    if get(entry, "before").is_none() {
+        return NodeBefore::Nothing;
+    }
+    match before(entry).next().and_then(Value::as_dict) {
+        Some(version) if number(version, "to") == n(entry) => get(version, "node")
+            .and_then(Value::as_dict)
+            .map_or(NodeBefore::Nothing, NodeBefore::Node),
+        _ => NodeBefore::Gone,
+    }
 }
 
 /// `core/resume.py::last_write`: who wrote *name* last in the list that *place* is in.

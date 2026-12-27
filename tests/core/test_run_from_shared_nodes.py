@@ -6,17 +6,11 @@ a run from any of them begins with the state as it was then (#1106).
 from __future__ import annotations
 
 import json
-import random
-import re
 from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
-from random_run_from_documents import INPUT, document, prompts
 from run_from_cases import BAD_WRITES, LOOP_IN_A_LOOP, REPAIR, saved, start
-
-from circuitry.adapters.base import GenerateResult
 
 DRAFT_THEN_REVISE = """
 effects:
@@ -284,73 +278,6 @@ effects:
     again, now = start(tmp_path, text, saved(whole), from_path="prime.l.iter_1.x")
     assert again.ok, again.error
     assert now.asked == before.asked[4:]
-
-
-class Numbered:
-    """Answers each question with another text, and breaks at the one that it is told."""
-
-    name = "numbered"
-
-    def __init__(self, breaks_at: int | None = None, first: int = 0) -> None:
-        self.asked: list[str] = []
-        self._breaks_at = breaks_at
-        self._first = first
-
-    def generate(self, *, prompt: str, **_: Any) -> GenerateResult:
-        number = len(self.asked)
-        self.asked.append(prompt)
-        if number == self._breaks_at:
-            raise RuntimeError("no reply")
-        # Without the number, the answers would be the same in two passes.
-        text = f"{abs(hash(plain(prompt))) % 10**6}#{self._first + number}"
-        return GenerateResult(text=text, raw={}, tokens_sent=1, tokens_received=1)
-
-
-def plain(prompt: str) -> str:
-    return re.sub(r"#\d+", "", prompt)
-
-
-def ask(
-    tmp_path: Path, text: str, state: Any = None, breaks_at: int | None = None, **how: Any
-) -> tuple[Any, list[str]]:
-    adapter = Numbered(breaks_at, 0 if state is None else 1000)
-    result, _ = start(tmp_path, text, state or {"input": INPUT}, adapter=adapter, **how)
-    return result, adapter.asked
-
-
-#: Why a run may not start from a step whose node is there: an earlier pass left it.
-_ALSO_REFUSED = "took the '(then|else)' branch of"
-_REFUSED = f"{_ALSO_REFUSED}|again after|didn't finish\\. Start there\\.|again in the last pass"
-_REFUSED += "|There is no pass"
-
-
-@pytest.mark.parametrize("seeds", [range(n, n + 10) for n in range(0, 40, 10)], ids=str)
-def test_a_run_from_any_step_of_a_random_document_asks_what_was_asked_then(
-    tmp_path: Path, seeds: range
-) -> None:
-    problems = []
-    for seed in seeds:
-        rng = random.Random(seed)
-        text = yaml.safe_dump(document(rng), sort_keys=False)
-        whole, asked = ask(tmp_path, text)
-        assert whole.ok, (seed, whole.error)
-        for breaks_at in (None, rng.randrange(len(asked)) if asked else None):
-            first = whole if breaks_at is None else ask(tmp_path, text, breaks_at=breaks_at)[0]
-            state = saved(first)
-            for step in sorted(prompts(state["prime"])):
-                node = state
-                for part in step.split("."):
-                    node = node[part]
-                failed = node["meta"].get("error")
-                number = breaks_at if failed else int(node["value"].partition("#")[2])
-                again, now = ask(tmp_path, text, state, from_path=step)
-                if not again.ok:
-                    may = _ALSO_REFUSED if number == breaks_at or breaks_at is None else _REFUSED
-                    if now or not re.search(may, str(again.error)):
-                        problems.append(f"seed {seed}, broke at {breaks_at}, {step}: {again.error}")
-                elif [plain(p) for p in now] != [plain(p) for p in asked[number:]]:
-                    problems.append(f"seed {seed}, broke at {breaks_at}, {step}: asked {now}")
-    assert not problems, "\n".join(problems)
 
 
 def without_writes(node: Any) -> Any:

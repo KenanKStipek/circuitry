@@ -619,7 +619,7 @@ def _inside(
         return None
     rest = steps[1:] if named else steps
     own = f"{path}.{steps[0]}" if named else path
-    left = _left_before(names, holder, key, steps[0]) if named else {}
+    left = _left_before(walk, names, holder, key, steps[0], own) if named else {}
     because = None
     if named and walk.mode != "edit":
         if getattr(effect, "resume", None) == "restart":
@@ -645,13 +645,25 @@ def _inside(
     raise walk.error(f"{own} is one step, with no steps in it.")
 
 
-def _left_before(names: _Names, holder: Any, place: str, name: str) -> Mapping[str, Any]:
-    """The node of the group *name* at *place* as it was before the group began."""
+def _left_before(
+    walk: _Walk, names: _Names, holder: Any, place: str, name: str, own: str
+) -> Mapping[str, Any]:
+    """The node of the group *name* at *place*, at the path *own*, as it was before the
+    group began."""
     entry = writes_of(holder, place).get(name)
     if entry is None:
         node = names.left.get(name)
     else:
-        node = entry["before"][0].get("node") if entry.get("before") else None
+        version: Mapping[str, Any] = next(iter(entry.get("before", ())), {})
+        node = version.get("node")
+        if "before" in entry and version.get("to") != entry["n"]:
+            # A later step had written over the group, and has been taken back since.
+            if walk.mode == "edit":
+                return {}
+            raise walk.error(
+                f"What was in {own} when it began isn't in the state any more. Start at a "
+                "step after it, or run the document again."
+            )
     return node if isinstance(node, dict) else {}
 
 

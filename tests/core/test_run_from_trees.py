@@ -254,6 +254,7 @@ def test_a_run_that_ended_in_a_later_pass_knows_what_is_from_the_one_before(
 ) -> None:
     text = f"""
 effects:
+  - {{type: prompt, name: a, template: "a"}}
   - type: loop
     max_iterations: 3
     each: {{in: input.files, as: file}}
@@ -265,12 +266,34 @@ effects:
             name.upper(), f'{{type: prompt, name: {name}, template: "{name} {{{{file}}}}"}}'
         )
     whole, asked = whole_run(tmp_path, text)
-    assert whole["prime"]["meta"]["unnamed"]["0"]["n"] == 3  # The last pass began with `c`.
+    assert whole["prime"]["meta"]["unnamed"]["1"]["n"] == 4  # The last pass began with `c`.
     stopped, now = start(tmp_path, text, whole, from_path="prime.c", until_path="prime.c")
     assert stopped.ok, stopped.error
-    assert now.asked == [asked[2]]
+    assert now.asked == [asked[3]]
     refused, now = start(tmp_path, text, saved(stopped), from_path=step)
     assert why in str(refused.error)
+    assert now.asked == []
+
+
+def test_a_group_whose_beginning_the_state_no_longer_has_is_refused(tmp_path: Path) -> None:
+    text = """
+effects:
+  - type: loop
+    max_iterations: 3
+    each: {in: input.files, as: file}
+    body: [{type: dynamic, name: g, effects: [{type: prompt, name: a, template: "a {{file}} {{a.value}}"}]}]
+  - {type: prompt, name: x, template: "x"}
+  - type: if
+    if: {mode: cel, expr: "true"}
+    then: [{type: dynamic, name: g, effects: [{type: prompt, name: b, template: "b"}]}]
+"""
+    whole, _ = whole_run(tmp_path, text)
+    # A run up to `x` takes back the second `g`. What the last pass of the loop found in
+    # the first one was left out when the second one began.
+    stopped, _ = start(tmp_path, text, whole, from_path="prime.x", until_path="prime.x")
+    assert stopped.ok, stopped.error
+    refused, now = start(tmp_path, text, saved(stopped), from_path="prime.g.a")
+    assert "What was in prime.g when it began isn't in the state any more." in str(refused.error)
     assert now.asked == []
 
 

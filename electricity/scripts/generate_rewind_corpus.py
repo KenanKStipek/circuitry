@@ -30,7 +30,6 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "core"))
 
-import yaml
 from _compiler_corpus import write_or_check
 from random_run_from_documents import INPUT
 from random_run_from_documents import document as random_document
@@ -149,7 +148,7 @@ effects:
 """,
 }
 #: The random documents, by their seeds. The states of the others are long.
-RANDOM = (0, 2, 3, 4)
+RANDOM = (10, 20, 31)
 #: Not in any state.
 NOWHERE = ["a", "prime", "prime.", "prime.nope", "prime.nope.x"]
 
@@ -320,7 +319,7 @@ def about_writes(folder: Path) -> Iterator[dict[str, Any]]:
             del state["prime"]["meta"]["writes"]
         yield told_from(f"writes: {json.dumps(writes)}", REPAIR, state)
     for seed in RANDOM:
-        text = yaml.safe_dump(random_document(random.Random(seed)), sort_keys=False)
+        text = random_document(random.Random(seed))
         result, _ = start(folder, text, {"input": INPUT}, adapter=Short())
         yield told_from(f"random document {seed}", text, saved(result))
 
