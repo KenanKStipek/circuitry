@@ -420,7 +420,7 @@ pub(crate) fn check_prompt_composition(
 /// `lint.rs`'s own flow-alias warning does, duplicated rather than shared:
 /// a 4-entry alias list is cheaper to repeat here than a dependency
 /// between the two modules for it.
-fn is_tree_flow(value: Option<&Value>) -> bool {
+pub(crate) fn is_tree_flow(value: Option<&Value>) -> bool {
     if !is_truthy(value) {
         return false;
     }
@@ -436,7 +436,7 @@ fn is_tree_flow(value: Option<&Value>) -> bool {
 /// "flow") or effect.get("strategy") or "chain")` resolves with, unlike
 /// `Option::or_else`'s missing-key-only fallback (which would miss a
 /// `flow: ""`/`flow: null` alongside a real `strategy: tree`).
-fn flow_or_strategy(effect: &Value) -> Option<&Value> {
+pub(crate) fn flow_or_strategy(effect: &Value) -> Option<&Value> {
     let flow = dict_get(effect, "flow");
     if is_truthy(flow) {
         flow
@@ -445,7 +445,11 @@ fn flow_or_strategy(effect: &Value) -> Option<&Value> {
     }
 }
 
-fn tree_container_label(effect_path: Option<&str>, name: Option<&str>, kind: &str) -> String {
+pub(crate) fn tree_container_label(
+    effect_path: Option<&str>,
+    name: Option<&str>,
+    kind: &str,
+) -> String {
     match effect_path {
         None => "the document's own top-level 'flow: tree'".to_string(),
         Some(path) => match name {

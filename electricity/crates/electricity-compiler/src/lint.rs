@@ -2,18 +2,14 @@
 //! full -- deprecated effect-type/flow aliases, an effect named after its
 //! own type, a tool's `params.args` entries YAML turned into a non-string
 //! scalar, `min_iterations` on an `each` loop, `threshold:` on a built-in
-//! `if`, and the loop-body reference footguns (`iter_<N>`, `last`,
-//! `prime.<loop>.<body_step>`). Advisory only: nothing here ever turns a
-//! valid document invalid, and every message is Circuitry's own, word for
-//! word.
+//! `if`, and paths of state that read nothing (`path_lint.rs`). Advisory
+//! only: nothing here ever turns a valid document invalid, and every message
+//! is Circuitry's own, word for word.
 
-use crate::compose::partial_references;
 use crate::finding::{Code, Correction, Finding, messages};
+use crate::path_lint::{CHILD_KEYS, StatePaths};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
-use regex::Regex;
-use std::collections::HashSet;
-use std::sync::LazyLock;
 
 /// `core/lint.py::CANONICAL_EFFECT_TYPES`.
 const CANONICAL_EFFECT_TYPES: [&str; 9] = [
@@ -48,29 +44,8 @@ fn is_type_keyword(name: &str) -> bool {
             .any(|(alias, _)| *alias == name)
 }
 
-/// `core/lint.py::_CHILD_KEYS` -- deliberately narrower than
-/// `structural.rs`'s own `CHILD_KEYS`: a legacy top-level `steps:` is
-/// handled once, by [`lint_effects_or_steps`], not walked as a nested
-/// child key too.
-const CHILD_KEYS: [&str; 5] = ["effects", "then", "else", "body", "finally"];
-
-/// `core/lint.py::_ITER_SEGMENT`: a fixed-iteration path segment, e.g.
-/// `iter_0`. `\d` (not `[0-9]`) to match Python's own Unicode digit
-/// class -- `prime.outer.iter_\u0661` (an Arabic-Indic digit) warns in
-/// cof too.
-static ITER_SEGMENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^iter_\d+$").expect("static regex"));
-
 fn dict_get<'a>(dict: &'a Dict, key: &str) -> Option<&'a Value> {
     dict.get(&Value::Str(key.to_string()))
-}
-
-/// A loop whose iteration is in progress at the point being linted --
-/// `core/lint.py::_LoopScope`.
-#[derive(Clone)]
-struct LoopScope {
-    name: Option<String>,
-    body_names: HashSet<String>,
 }
 
 /// `core/lint.py::lint_orchestration`.
@@ -88,8 +63,9 @@ pub(crate) fn lint_findings(document: &Value) -> Vec<Finding> {
     check_flow(dict_get(dict, "flow"), "top level", &mut found);
 
     let effects = lint_effects_or_steps(dict);
-    walk(effects, "effects", &mut found, &[]);
-    walk(dict_get(dict, "finally"), "finally", &mut found, &[]);
+    let paths = StatePaths::new(document, effects);
+    walk(effects, "effects", &mut found, &paths);
+    walk(dict_get(dict, "finally"), "finally", &mut found, &paths);
 
     found
 }
@@ -109,32 +85,7 @@ fn lint_effects_or_steps(dict: &Dict) -> Option<&Value> {
     }
 }
 
-fn is_loop(effect: &Dict) -> bool {
-    matches!(dict_get(effect, "type"), Some(Value::Str(s)) if py_strip(s).to_lowercase() == "loop")
-}
-
-/// `core/lint.py::_loop_scope`.
-fn loop_scope(effect: &Dict) -> LoopScope {
-    let mut body_names = HashSet::new();
-    if let Some(Value::List(body)) = dict_get(effect, "body") {
-        for child in body {
-            if let Some(child_dict) = child.as_dict() {
-                if let Some(Value::Str(name)) = dict_get(child_dict, "name") {
-                    if !name.is_empty() {
-                        body_names.insert(name.clone());
-                    }
-                }
-            }
-        }
-    }
-    let name = match dict_get(effect, "name") {
-        Some(Value::Str(name)) if !name.is_empty() => Some(name.clone()),
-        _ => None,
-    };
-    LoopScope { name, body_names }
-}
-
-fn walk(effects: Option<&Value>, path: &str, found: &mut Vec<Finding>, loops: &[LoopScope]) {
+fn walk(effects: Option<&Value>, path: &str, found: &mut Vec<Finding>, paths: &StatePaths) {
     let Some(Value::List(items)) = effects else {
         return;
     };
@@ -143,228 +94,10 @@ fn walk(effects: Option<&Value>, path: &str, found: &mut Vec<Finding>, loops: &[
             continue;
         };
         let here = format!("{path}[{index}]");
-
-        let inner_owned: Vec<LoopScope>;
-        let inner: &[LoopScope] = if is_loop(effect_dict) {
-            let mut scopes = loops.to_vec();
-            scopes.push(loop_scope(effect_dict));
-            inner_owned = scopes;
-            &inner_owned
-        } else {
-            loops
-        };
-
-        check_effect(effect_dict, &here, found, inner);
+        check_effect(effect_dict, &here, found, paths);
         for key in CHILD_KEYS {
-            walk(
-                dict_get(effect_dict, key),
-                &format!("{here}.{key}"),
-                found,
-                inner,
-            );
-        }
-    }
-}
-
-/// `core/lint.py::_reference_strings`: every string an effect renders or
-/// evaluates, minus its child effect lists.
-fn reference_strings(effect: &Dict) -> Vec<String> {
-    fn collect(value: &Value, found: &mut Vec<String>) {
-        match value {
-            Value::Str(s) => found.push(s.clone()),
-            Value::Dict(d) => {
-                for v in d.values() {
-                    collect(v, found);
-                }
-            }
-            Value::List(items) => {
-                for v in items {
-                    collect(v, found);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    let mut found = Vec::new();
-    for (key, value) in effect {
-        if let Some(key_str) = key.as_str() {
-            if CHILD_KEYS.contains(&key_str) {
-                continue;
-            }
-        }
-        collect(value, &mut found);
-    }
-    found
-}
-
-/// One `prime.<name>.<segment>` reference, found by a literal scan for
-/// `prime.<name>.` with a hand-checked `\b` before it, then the longest
-/// run of `electricity_pyre::is_py_word_char` (first character
-/// restricted to `[A-Za-z_]`) after it -- `core/lint.py::
-/// _check_loop_references`'s own pattern. A literal scan rather than a
-/// regex compiled per loop name for two reasons: a loop name of a few
-/// hundred KB can exceed the `regex` crate's default compiled-size
-/// limit, and `is_py_word_char` is CPython 3.11's own `\w` membership
-/// table, not Rust's wider Unicode word class (which also counts
-/// combining marks). Non-overlapping, left to right, like
-/// `re.finditer`: a successful match resumes the scan after it; a
-/// failed one (no boundary, or no valid segment) resumes one character
-/// later.
-fn find_scope_references<'t>(text: &'t str, name: &str) -> Vec<&'t str> {
-    let prefix = format!("prime.{name}.");
-    let mut found = Vec::new();
-    let mut search_from = 0usize;
-    while let Some(offset) = text[search_from..].find(&prefix) {
-        let start = search_from + offset;
-        let boundary_ok = match text[..start].chars().next_back() {
-            Some(prev) => !electricity_pyre::is_py_word_char(prev),
-            None => true,
-        };
-        if !boundary_ok {
-            search_from = start + 1;
-            continue;
-        }
-        let after_prefix = start + prefix.len();
-        let mut rest = text[after_prefix..].chars();
-        let Some(first) = rest.next() else {
-            search_from = start + 1;
-            continue;
-        };
-        if !(first.is_ascii_alphabetic() || first == '_') {
-            search_from = start + 1;
-            continue;
-        }
-        let mut end = after_prefix + first.len_utf8();
-        for ch in rest {
-            if !electricity_pyre::is_py_word_char(ch) {
-                break;
-            }
-            end += ch.len_utf8();
-        }
-        found.push(&text[after_prefix..end]);
-        search_from = end;
-    }
-    found
-}
-
-/// The warning for one loop-qualified *segment* a reference named,
-/// whichever of the two syntaxes it was written in -- `core/lint.py::
-/// _loop_reference_warning`. *tag* is that literal text, quoted back at
-/// the author; *partial_syntax* picks the matching spelling for the
-/// suggested fix, since `{{prime.<step>.value}}` and `{{> <step>}}` read
-/// the same state.
-fn loop_reference_warning(
-    where_: &str,
-    name: &str,
-    body_names: &HashSet<String>,
-    segment: &str,
-    tag: &str,
-    partial_syntax: bool,
-) -> Option<String> {
-    let (generic_current_pass, concrete_current_pass, last_fix, collected_fix) = if partial_syntax {
-        (
-            "{{> <step>}}".to_string(),
-            format!("{{{{> {segment}}}}}"),
-            format!("{{{{> {name}.last.<step>}}}}"),
-            format!("{{{{> {name}.collected}}}}"),
-        )
-    } else {
-        (
-            "{{prime.<step>.value}}".to_string(),
-            format!("{{{{prime.{segment}.value}}}}"),
-            format!("prime.{name}.last.<step>.value"),
-            format!("prime.{name}.collected.value"),
-        )
-    };
-
-    if ITER_SEGMENT.is_match(segment) {
-        let pass = segment.strip_prefix("iter_").unwrap_or(segment);
-        return Some(format!(
-            "{where_}: '{tag}' names a fixed pass of the loop it sits inside. It does \
-             not fail — it resolves to pass {pass}'s output in every iteration, so \
-             every later pass reads stale data. Use '{generic_current_pass}' for the \
-             current pass; iter_<N> is only meaningful outside the loop."
-        ));
-    }
-    if segment == "last" {
-        return Some(format!(
-            "{where_}: '{tag}' inside the loop it names resolves to the previous pass \
-             at best — 'last' is written when the loop completes. Use \
-             '{generic_current_pass}' for the current pass; '{last_fix}' is only \
-             meaningful after the loop."
-        ));
-    }
-    if body_names.contains(segment) {
-        return Some(format!(
-            "{where_}: '{tag}' never resolves — 'prime.{name}' is the loop's own node \
-             (iter_<N>, last, collected, meta), not a scope its body steps live in. Use \
-             '{concrete_current_pass}' for the current pass, or '{collected_fix}' after \
-             the loop."
-        ));
-    }
-    None
-}
-
-/// `core/lint.py::_check_loop_references`: flags the loop-body reference
-/// forms that silently do the wrong thing, in either spelling -- a direct
-/// `prime.<loop>.<segment>` path, or the dotted `{{> <loop>.<segment>}}`
-/// partial-reference form (#405), which reads the exact same state and
-/// fails the exact same silent way.
-fn check_loop_references(
-    effect: &Dict,
-    where_: &str,
-    warnings: &mut Vec<Finding>,
-    loops: &[LoopScope],
-) {
-    let named: Vec<&LoopScope> = loops.iter().filter(|scope| scope.name.is_some()).collect();
-    if named.is_empty() {
-        return;
-    }
-
-    let mut seen: HashSet<String> = HashSet::new();
-    for text in reference_strings(effect) {
-        for scope in &named {
-            let name = scope.name.as_ref().expect("filtered to named scopes");
-            let body_names = &scope.body_names;
-            for segment in find_scope_references(&text, name) {
-                let key = format!("{name}.{segment}");
-                if seen.contains(&key) {
-                    continue;
-                }
-                let tag = format!("prime.{name}.{segment}");
-                if let Some(warning) =
-                    loop_reference_warning(where_, name, body_names, segment, &tag, false)
-                {
-                    seen.insert(key);
-                    warnings.push(Finding::at(where_, Code::LoopReference, warning));
-                }
-            }
-        }
-
-        for ref_name in partial_references(&text) {
-            let Some((head, rest)) = ref_name.split_once('.') else {
-                continue;
-            };
-            let segment = rest.split('.').next().unwrap_or(rest);
-            for scope in &named {
-                let name = scope.name.as_ref().expect("filtered to named scopes");
-                if head != name.as_str() {
-                    continue;
-                }
-                let key = format!("{name}.{segment}");
-                if seen.contains(&key) {
-                    continue;
-                }
-                let body_names = &scope.body_names;
-                let tag = format!("{{{{> {ref_name}}}}}");
-                if let Some(warning) =
-                    loop_reference_warning(where_, name, body_names, segment, &tag, true)
-                {
-                    seen.insert(key);
-                    warnings.push(Finding::at(where_, Code::LoopReference, warning));
-                }
-            }
+            let child_path = format!("{here}.{key}");
+            walk(dict_get(effect_dict, key), &child_path, found, paths);
         }
     }
 }
@@ -429,7 +162,7 @@ fn check_flow(flow: Option<&Value>, where_: &str, warnings: &mut Vec<Finding>) {
 }
 
 /// `core/lint.py::_check_effect`.
-fn check_effect(effect: &Dict, where_: &str, warnings: &mut Vec<Finding>, loops: &[LoopScope]) {
+fn check_effect(effect: &Dict, where_: &str, warnings: &mut Vec<Finding>, paths: &StatePaths) {
     let effect_type = match dict_get(effect, "type") {
         Some(Value::Str(s)) => py_strip(s).to_lowercase(),
         _ => String::new(),
@@ -473,7 +206,7 @@ fn check_effect(effect: &Dict, where_: &str, warnings: &mut Vec<Finding>, loops:
         }
     }
 
-    check_loop_references(effect, where_, warnings, loops);
+    warnings.extend(paths.warnings(effect, where_));
 
     if effect_type == "tool" {
         check_tool_args(dict_get(effect, "params"), where_, warnings);

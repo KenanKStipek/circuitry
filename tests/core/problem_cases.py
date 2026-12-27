@@ -198,6 +198,20 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         + cel("look.value == 'x'").replace("name: look", "name: b"),
         "unknown-state-path", "effects[1].if.expr", "\"look.value == 'x'\"", None,
     ),
+    "a step of a loop, after the loop": (
+        "effects:\n  - {type: loop, name: l, each: {in: input.items}, body: [" + STEP.strip()[2:] + "]}\n"
+        "  - {type: yield, name: a, template: '{{prime.l.look.value}}'}\n",
+        "loop-reference", "effects[1]", "{type: yield, name: a, template: '{{prime.l.look.value}}'}", None,
+    ),
+    "a step of a group, without the group": (
+        "effects:\n  - {type: dynamic, name: g, effects: [" + STEP.strip()[2:] + "]}\n"
+        "  - {type: yield, name: a, template: '{{prime.look.value}}'}\n",
+        "unknown-state-path", "effects[1]", "{type: yield, name: a, template: '{{prime.look.value}}'}", None,
+    ),
+    "a step in another branch": (
+        "flow: tree\neffects:\n" + STEP + "  - {type: yield, name: a, template: '{{prime.look.value}}'}\n",
+        "sibling-reference", "effects[1]", "{type: yield, name: a, template: '{{prime.look.value}}'}", None,
+    ),
     "Windows line endings and text beyond ASCII": (
         "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",
         "unknown-key", "effects[0].labl", "labl", "label",

@@ -1,0 +1,50 @@
+# Paths that look right and read nothing, and beside them those that are right.
+name: state paths
+interface:
+  inputs:
+    items: {type: array}
+effects:
+  - type: dynamic
+    name: gather
+    effects:
+      - {type: yield, name: topic, template: "x {{prime.gather.topic.value}}"}
+      - type: loop
+        name: rows
+        each: {in: input.items, as: row}
+        body:
+          - {type: yield, name: read, template: "{{row}} {{prime.topic.value}} {{prime.gather.topic.value}}"}
+          - type: if
+            if: {mode: cel, expr: "state.prime.gather.rows.read.value != ''"}
+            then:
+              - {type: yield, name: score, template: "{{prime.read.value}} {{prime.gather.rows.iter_0.read.value}}"}
+              - {type: yield, name: note, template: "{{prime.rows.prev.read.value}} {{prime.gather.rows.last.read.value}} {{prime.gather.rows.score.value}}"}
+      - type: yield
+        name: after
+        template: "{{prime.gather.rows.last.read.value}} {{prime.gather.rows.read.value}} {{prime.gather.rows.prev.read.value}}"
+  - {type: yield, name: outside, template: "{{prime.read.value}} {{prime.rows.last}} {{prime.gather.rows.iter_0.score.value}}"}
+  - type: dynamic
+    name: views
+    flow: tree
+    effects:
+      - {type: yield, name: left, template: "left"}
+      - type: loop
+        name: right
+        flow: tree
+        each: {in: input.items, as: row}
+        body:
+          - {type: yield, name: one, template: "{{prime.views.left.value}} {{prime.views.right.prev.one.value}} {{prime.gather.topic.value}}"}
+          - {type: yield, name: two, template: "{{prime.left.value}} {{prime.one.value}}"}
+  - type: tool
+    name: keep
+    provider: json
+    params:
+      mode: stringify
+      input: {left: {from: prime.views.left.value}, one: {from: prime.views.right.one.value, default: ""}}
+  - type: use
+    name: child
+    inputs: {one: {from: prime.one.value, default: ""}}
+    inline: |
+      name: child
+      effects:
+        - {type: yield, name: read, template: "{{prime.topic.value}}"}
+        - {type: yield, name: again, template: "{{prime.read.value}}"}

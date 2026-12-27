@@ -345,6 +345,139 @@
     ]
   },
   {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/state-paths.yml",
+    "problems": [
+      {
+        "code": "misplaced-key",
+        "severity": "error",
+        "message": "Use effect 'child' input 'one' at 'prime.effects[4]': a use input's reference is {from: <path>}, optionally with 'as'; it takes no 'default' -- a path that resolves to nothing passes null, and fails the use when the child's interface marks the input 'required'.",
+        "document_path": "effects[4].inputs.one.default",
+        "span": "44:42@1895-44:49@1902",
+        "fix": null
+      },
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0].effects[1].body[0]: 'prime.topic' has no value here — 'topic' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.topic'.",
+        "document_path": "effects[0].effects[1].body[0]",
+        "span": "14:12@385-14:109@482",
+        "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].effects[1].body[1]: 'prime.gather.rows.read' never resolves — 'prime.gather.rows' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{prime.read.value}}' for the current pass, or 'prime.gather.rows.collected.value' after the loop.",
+        "document_path": "effects[0].effects[1].body[1]",
+        "span": "15:12@495-19:157@874",
+        "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].effects[1].body[1].then[0]: 'prime.gather.rows.iter_0' names a fixed pass of the loop it sits inside. It does not fail — it resolves to pass 0's output in every iteration, so every later pass reads stale data. Use '{{prime.<step>.value}}' for the current pass; iter_<N> is only meaningful outside the loop.",
+        "document_path": "effects[0].effects[1].body[1].then[0]",
+        "span": "18:16@616-18:116@716",
+        "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].effects[1].body[1].then[1]: 'prime.gather.rows.last' inside the loop it names resolves to the previous pass at best — 'last' is written when the loop completes. Use '{{prime.<step>.value}}' for the current pass; 'prime.gather.rows.last.<step>.value' is only meaningful after the loop.",
+        "document_path": "effects[0].effects[1].body[1].then[1]",
+        "span": "19:16@733-19:157@874",
+        "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].effects[1].body[1].then[1]: 'prime.gather.rows.score' never resolves — 'prime.gather.rows' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{prime.score.value}}' for the current pass, or 'prime.gather.rows.collected.value' after the loop.",
+        "document_path": "effects[0].effects[1].body[1].then[1]",
+        "span": "19:16@733-19:157@874",
+        "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].effects[2]: 'prime.gather.rows.read' never resolves — 'prime.gather.rows' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use 'prime.gather.rows.last.read.value' for the last pass, or 'collect: read' on the loop and 'prime.gather.rows.collected.value' for all of them.",
+        "document_path": "effects[0].effects[2]",
+        "span": "20:8@883-22:128@1043",
+        "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].effects[2]: 'prime.gather.rows.prev' has no value outside the loop — 'prev' is the pass before, for the steps of its body. Use 'prime.gather.rows.last.<step>.value' for the last pass.",
+        "document_path": "effects[0].effects[2]",
+        "span": "20:8@883-22:128@1043",
+        "fix": null
+      },
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[1]: 'prime.read' has no value here — 'read' is a step in 'rows', and that is part of its path. From here it is 'prime.gather.rows.last.read'.",
+        "document_path": "effects[1]",
+        "span": "23:4@1048-23:127@1171",
+        "fix": null
+      },
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[1]: 'prime.rows' has no value here — 'rows' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.rows'.",
+        "document_path": "effects[1]",
+        "span": "23:4@1048-23:127@1171",
+        "fix": null
+      },
+      {
+        "code": "sibling-reference",
+        "severity": "warning",
+        "message": "effects[2].effects[1].body[0]: 'prime.views.left' has no value here — it is in another branch of the 'flow: tree' dynamic 'views' ('effects[2]'), and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.",
+        "document_path": "effects[2].effects[1].body[0]",
+        "span": "34:12@1411-34:142@1541",
+        "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[2].effects[1].body[0]: 'prime.views.right.prev' has no value in a loop with 'flow: tree' — its passes run at the same time, so there is none before. Use 'flow: chain' if the body needs the pass before.",
+        "document_path": "effects[2].effects[1].body[0]",
+        "span": "34:12@1411-34:142@1541",
+        "fix": null
+      },
+      {
+        "code": "sibling-reference",
+        "severity": "warning",
+        "message": "effects[2].effects[1].body[1]: 'prime.left' has no value here — 'left' is a step in 'views', and that is part of its path. 'prime.views.left' has no value here — it is in another branch of the 'flow: tree' dynamic 'views' ('effects[2]'), and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.",
+        "document_path": "effects[2].effects[1].body[1]",
+        "span": "35:12@1554-35:90@1632",
+        "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[3]: 'prime.views.right.one' never resolves — 'prime.views.right' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use 'prime.views.right.last.one.value' for the last pass, or 'collect: one' on the loop and 'prime.views.right.collected.value' for all of them.",
+        "document_path": "effects[3]",
+        "span": "36:4@1637-41:106@1822",
+        "fix": null
+      },
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[4]: 'prime.one' has no value here — 'one' is a step in 'right', and that is part of its path. From here it is 'prime.views.right.last.one'.",
+        "document_path": "effects[4]",
+        "span": "42:4@1827-49:70@2097",
+        "fix": null
+      },
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[4]: 'prime.topic' has no value here — 'topic' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.topic'.",
+        "document_path": "effects[4]",
+        "span": "42:4@1827-49:70@2097",
+        "fix": null
+      }
+    ]
+  },
+  {
     "file": "electricity/crates/electricity-compiler/tests/inspect/documents/unknown-state.yml",
     "problems": [
       {
@@ -1179,6 +1312,14 @@
         "message": "Loop 'shots' at 'prime.effects[0]': 'prime.shots.prev' is not defined in flow: tree — tree passes run in parallel, so there is no previous pass to read. Use flow: chain (the default) if the body needs the previous pass, or remove the reference.",
         "document_path": "effects[0]",
         "span": "1:4@13-8:55@190",
+        "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].body[0]: 'prime.shots.prev' has no value in a loop with 'flow: tree' — its passes run at the same time, so there is none before. Use 'flow: chain' if the body needs the pass before.",
+        "document_path": "effects[0].body[0]",
+        "span": "6:8@101-8:55@190",
         "fix": null
       }
     ]
@@ -6775,6 +6916,51 @@
         "message": "CEL expression at 'prime.effects[1]': 'look' is not defined ('state' is the only root). Write 'state.input.look' for caller-supplied values or 'state.prime.look' for effect outputs.",
         "document_path": "effects[1].if.expr",
         "span": "2:37@130-2:56@149",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step of a loop, after the loop",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: loop, name: l, each: {in: input.items}, body: [{type: yield, name: look, template: x}]}\n  - {type: yield, name: a, template: '{{prime.l.look.value}}'}\n",
+    "problems": [
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[1]: 'prime.l.look' never resolves — 'prime.l' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use 'prime.l.last.look.value' for the last pass, or 'collect: look' on the loop and 'prime.l.collected.value' for all of them.",
+        "document_path": "effects[1]",
+        "span": "2:4@112-2:62@170",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step of a group, without the group",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: dynamic, name: g, effects: [{type: yield, name: look, template: x}]}\n  - {type: yield, name: a, template: '{{prime.look.value}}'}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[1]: 'prime.look' has no value here — 'look' is a step in 'g', and that is part of its path. From here it is 'prime.g.look'.",
+        "document_path": "effects[1]",
+        "span": "2:4@93-2:60@149",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step in another branch",
+    "entry": "doc.yml",
+    "text": "flow: tree\neffects:\n  - {type: yield, name: look, template: x}\n  - {type: yield, name: a, template: '{{prime.look.value}}'}\n",
+    "problems": [
+      {
+        "code": "sibling-reference",
+        "severity": "warning",
+        "message": "effects[1]: 'prime.look' has no value here — it is in another branch of the document's own top-level 'flow: tree', and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.",
+        "document_path": "effects[1]",
+        "span": "3:4@67-3:60@123",
         "fix": null
       }
     ]

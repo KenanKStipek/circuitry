@@ -163,6 +163,7 @@ pub mod library_sources;
 pub mod lint;
 pub mod load;
 pub mod overrides;
+mod path_lint;
 pub mod pipeline;
 pub mod profile;
 pub mod project_root;
