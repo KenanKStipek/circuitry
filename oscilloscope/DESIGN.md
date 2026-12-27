@@ -190,7 +190,7 @@ Two inputs feed these rules: the plan (§5), and a sequence of observations. An 
    - A saved node ahead of the first step this run starts reads as it was saved: the run reuses it. Until that first step starts, every saved node does.
    - A saved node after that step in the same chain (a `finally:` step comes after everything in its `try` body), or inside a container after it, reads as if it were absent, so rule 1 applies and it waits until this run starts it.
    - The branches of a tree container have no order between them: a finished branch stays finished, since the run reuses each one on its own. A tree loop runs every pass again, so once it starts its saved passes drop out: they have no rows of their own, and count as queued until this run starts them.
-   - The steps of a `use: inline` child aren't in the plan, and neither are those of a `use: path:` child osi couldn't compile (the `use` stays one leaf there too), so they have no order between them: while the `use` runs, a saved one reads as it was saved until this run starts it again, and they are listed after the planned steps beside them, by `created_at`. When the `use` itself waits, its saved steps drop out with it.
+   - The steps of a `use: inline` child aren't in the plan, and neither are those of a `use: path:` or `ref:` child osi couldn't compile (the `use` stays one leaf there too), so they have no order between them: while the `use` runs, a saved one reads as it was saved until this run starts it again, and they are listed after the planned steps beside them, by `created_at`. When the `use` itself waits, its saved steps drop out with it.
    - Rows follow the plan's order, not `created_at`, for as long as the state holds a saved node.
    - Without a plan there is no order to apply, and a saved node reads as it was saved until the events say this run started it. The Store shows what the state holds, a waiting step's saved value included.
 
@@ -445,7 +445,7 @@ osi compiles the document with `electricity_compiler::check_for_run(path, &Check
 - Turn each plan path into a pattern. A `Pass(L)` segment matches `iter_<n>`, and `n` becomes the pass index for that loop.
 - Transparent ops add no segment, so their children match in the parent's scope. One concrete path can then match several plan ops: `then`/`else` reusing a name, or an unnamed `if`. osi keeps them as one merged row, with a list of candidate plan ops.
 - `finally` ops share the container's scope.
-- **`use` with `path`:** osi compiles the child file (with a cycle guard) and grafts its root's children under the `use` node, stripping the child's `prime`. The child's inputs come from its parent as the run renders them, which a plan can't know, so each input the child declares without a `default:`, required or not, is compiled with a stand-in of its declared type (`""`, `0`, `false`, `[]`, `{}`; `""` when it declares none): the value is checked, never compiled into the steps (issue #943). Every plan osi compiles does this: a run's own, `osi watch --plan`, and each run on Runs. The child is looked for where the engines look: an absolute path as it is, then relative to the run's working directory (osi's own when osi starts the run; skipped when osi only watches a run, whose working directory it doesn't know), then relative to the parent document's directory. A child osi finds nowhere is left out with nothing said, since the run may still find it. A child osi finds that doesn't compile is left out too, and the status line on a run's own screens says so (§6.3h); Runs says nothing.
+- **`use` with `path` or `ref`:** osi compiles the child document (with a cycle guard) and grafts its root's children under the `use` node, stripping the child's `prime`. The child's inputs come from its parent as the run renders them, which a plan can't know, so each input the child declares without a `default:`, required or not, is compiled with a stand-in of its declared type (`""`, `0`, `false`, `[]`, `{}`; `""` when it declares none): the value is checked, never compiled into the steps (issue #943). Every plan osi compiles does this: a run's own, `osi watch --plan`, and each run on Runs. The child is looked for where the engines look: an absolute path as it is, then relative to the run's working directory (osi's own when osi starts the run; skipped when osi only watches a run, whose working directory it doesn't know), then relative to the parent document's directory. A document of a library finds a file that came with it ahead of those. A `ref:` is looked up as electricity looks it up, in the libraries that the config or the user's own document names, the one that comes with Circuitry included; nothing is fetched. An `orchestration:` is a file, or else a name in a library. A child osi finds nowhere is left out with nothing said, since the run may still find it. A child osi finds that doesn't compile is left out too, and the status line on a run's own screens says so (§6.3h); Runs says nothing.
 - **A reflector's own steps** are compiled at `<reflector>.<step>`, and both engines run and report them at `<reflector>.inner.<step>`. The plan has them there, also in a reflector inside a `use` child, a loop or another reflector (issue #998).
 - **`use` with `inline`, and reflector `generated.iter_N`:** these have no static plan. Their rows are created as paths are first seen. The type is guessed from the shape of `meta`, the same rule the reference's SQL plugins use -- except for `meta.adapter`: the root and a `dynamic` always write the scope's effective `adapter`/`model` into their own node too, and a model-mode `if`/loop writes them alongside its own `condition_result`/`branch` or `progress_total` as the record of a real model call (a `use` writes neither). So a node's own `progress_total`/`each_in_path` (`Loop`), `branch`/`condition_result` (`If`), or `flow`/`mode` (a bare container) all win over `meta.adapter`, whether or not the node has children of its own in the flattened state -- only once none of those match does `meta.adapter` mean `Prompt` (issue #616). `meta.provider` (`Tool`) and `meta.orchestration`/`resolved_path` (`Use`, a leaf that still counts even though it has children of its own) are unaffected -- neither engine writes those to a container.
 
@@ -468,7 +468,7 @@ oscilloscope/
   Cargo.toml                      # workspace; path deps on ../electricity/crates/electricity-compiler, -bytecode
   crates/
     oscilloscope-core/            # no terminal code
-      plan.rs      # PlanTree from Program (+ use path children), path patterns
+      plan.rs      # PlanTree from Program (+ use path/ref children), path patterns
       observe.rs   # live-state poller (mtime/size/inode, reread on rename), events tailer (partial-line safe)
       model.rs     # RunModel: rows, status (§2), loop progress, totals, `$ref` handling
       diff.rs      # snapshot diff -> Vec<LogLine>, events -> Vec<LogLine>, time-sorted by meta timestamps
@@ -627,11 +627,11 @@ shown with a trailing `+` (`3/3+`).
 A `use` leaf's own children, not the `use` node itself, are the real
 planned/done units (counting both, for
 a `use: path:` child whose children are separately grafted into the
-plan, or neither, for a `use: inline:`/`ref:` child, which has no
+plan, or neither, for a `use: inline:` child, which has no
 static plan at all, let "done" outrun "planned" once a `use` child's
 effects actually landed in state). A `path:` child's children are
-statically known (grafted, §5), so "planned" is exact for it from the
-start; an `inline:`/`ref:` child's are only known once discovered in
+statically known (grafted, §5; a `ref:` child's are too), so "planned" is exact for it from the
+start; an `inline:` child's are only known once discovered in
 state, so "planned"/"done" count whatever of its children have
 actually appeared so far, falling back to the `use` node itself
 only while nothing under it has ever been discovered
@@ -647,7 +647,7 @@ start/end hooks and so never writes a node of its own (§1.3/§1.4)
 either. This matches `runtime.last_run.totals.effects_run`, the
 engine's own count: "every completed node, the root and the containers
 included" (§1.2). Under no plan at all (`osi watch`, §7, or an
-`inline:`/`ref:` `use` child's own un-plotted descendants), a node
+`inline:` `use` child's own un-plotted descendants), a node
 `from_meta_shape` can't name from its own `meta` keys but that still
 has real children in state is counted as a container too — only a
 container ever has them — so a bare `dynamic` with no distinguishing
@@ -697,7 +697,7 @@ or a grafted `use: path:` child is covered too, and `false` again when
 some other op shares that exact path, DESIGN.md §5's own `then`/`else`
 name reuse, since that op's row must still show) keeps it out. Where
 the plan has no real entry at that path at all (`osi watch`, a `use:
-inline:`/`ref:` child), `RunModel::is_report_event_path` (from the
+inline:` child), `RunModel::is_report_event_path` (from the
 report's own `--events` line, and only once the node's own value also
 has the report shape) does the same job instead -- never when the plan
 already has something to say about the path, so a named `if`/
@@ -734,7 +734,7 @@ move by hand turns follow off, and `f` toggles it.
     is (its plan entry is matched through the loop's own `iter_*`
     placeholder)
     and a `use: path:` child's is too (its plan is grafted under the
-    `use` node, §5) — but a `use: inline:`/`ref:` child's is not: it
+    `use` node, §5) — but a `use: inline:` child's is not: it
     has no static plan at all, and `--events` carries no effect kind
     (§3), so such a row cannot be told apart from a running *tool* by
     path and events alone. A row that *does* have a state node applies
@@ -3209,7 +3209,7 @@ plain stream a TUI that can't start falls back to print the same text on stderr,
 `osi:`, since nothing draws over them. While the TUI owns the terminal, the notice never goes to
 stderr, where it would land on the frame and garble the header row.
 
-A plan that compiled without the steps of a `use: path:` child, because the child doesn't compile,
+A plan that compiled without the steps of a `use: path:` or `ref:` child, because the child doesn't compile,
 is said the same way on a run's own screens (issue #943): `▸ couldn't compile a plan for build
 (parts/build.yml: <reason>); the steps inside show as they start`. When several children don't
 compile, every one is named ahead of the first one's reason, of which only the first line is given:

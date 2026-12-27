@@ -1,0 +1,3 @@
+{
+  "error": "Preflight failed: library_ref:hub:greet: not ready \u2014 use ref 'hub:greet' cannot be resolved: Library source 'hub' (owner/hub@main) has not been fetched yet \u2014 run `cof library refresh hub`. Run `cof library refresh hub` before this orchestration runs.. Re-run with --skip-preflight to bypass."
+}

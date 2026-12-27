@@ -1,0 +1,3 @@
+{
+  "error": "'<CASE_DIR>/shelf/runs.yml' needs capabilities nobody has consented to: shell. Run `cof trust <CASE_DIR>/shelf/runs.yml` to review and approve it, or pass `--allow-capabilities shell` for a scripted/CI run."
+}

@@ -1,0 +1,4 @@
+effects:
+  - {type: yield, name: voiced, template: {file: ../voice.md}}
+  - {type: use, name: beside, path: ../part.yml}
+  - {type: use, name: other, ref: "shelf:greet"}

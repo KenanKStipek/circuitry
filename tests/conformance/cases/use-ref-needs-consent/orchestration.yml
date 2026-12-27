@@ -1,0 +1,4 @@
+name: use-ref-needs-consent
+effects:
+  - {type: yield, name: before, template: ran}
+  - {type: use, name: u, ref: "shelf:runs"}

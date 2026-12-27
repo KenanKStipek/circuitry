@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1045 (`use: {ref: ...}` on both engines)",
+  "description": "Two documents of the library that comes with Circuitry, one by its full name and one by the last part of it. Where that library is differs from one engine to the other and one computer to the next: `<CURATION>` stands for it.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json"
+}

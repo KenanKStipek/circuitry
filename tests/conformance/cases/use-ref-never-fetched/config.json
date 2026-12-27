@@ -1,0 +1,14 @@
+{
+  "runtime": {
+    "library": {
+      "sources": [
+        {
+          "type": "github",
+          "name": "hub",
+          "repo": "owner/hub",
+          "cache_dir": "__CASE_DIR__/fetched"
+        }
+      ]
+    }
+  }
+}

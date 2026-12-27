@@ -1,0 +1,3 @@
+{
+  "error": "prime.u: use 'u' -> nothing-of-the-kind: Use effect 'u': ref 'nothing-of-the-kind' did not resolve in any configured library source (shelf, curation). Run `cof list` to see available entries."
+}

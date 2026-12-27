@@ -1370,7 +1370,7 @@ pub struct RunModel {
     /// caller ever looks it up by it.
     reports_by_path: BTreeMap<String, ReportSighting>,
     /// Every path a report event has ever named (#610's "no plan"
-    /// fallback): `osi watch` and a `use: inline:`/`ref:` child have
+    /// fallback): `osi watch` and a `use: inline:` child have
     /// no compiled plan to resolve a report's own path from, so
     /// filtering a report's state node out of the tree falls back to
     /// this set instead of `PlanTree::is_report_path`.
@@ -2322,7 +2322,7 @@ impl RunModel {
     }
 
     /// Whether `path` is report-only by the "no plan" fallback:
-    /// `osi watch` and a `use: inline:`/`ref:` child have no compiled
+    /// `osi watch` and a `use: inline:` child have no compiled
     /// plan to resolve a report's own path from, so the paths seen on
     /// `--events` stand in for `PlanTree::is_report_path` there. Only
     /// when the plan genuinely has nothing to say about `path` at
@@ -3544,8 +3544,8 @@ impl RunModel {
             // become a tree row either, or it reads like a step and
             // changes folding. With a plan, `PlanTree::is_report_path`
             // resolves this exactly, `iter_*`/grafted `use` children
-            // included; with none (`osi watch`, a `use: inline:`/
-            // `ref:` child), `--events`' own report paths are the
+            // included; with none (`osi watch`, a `use: inline:`
+            // child), `--events`' own report paths are the
             // only source of truth there is -- `is_report_event_path`
             // only trusts them where the plan has no real entry at
             // that path and the node's own value has the report

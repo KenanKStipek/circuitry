@@ -180,8 +180,8 @@ pub use lint::lint_warnings;
 pub use load::load_document;
 pub use pipeline::{
     Loaded, apply_declared_inputs, build_input_namespace, build_input_namespace_best_effort,
-    check_for_run, check_report, post_state_checks, pre_input_checks, pre_state_checks,
-    prepare_document, seeded_input_namespace,
+    check_for_run, check_report, merged_runtime_block, post_state_checks, pre_input_checks,
+    pre_state_checks, prepare_document, seeded_input_namespace,
 };
 pub use structural::{structural_errors, unknown_key_warnings};
 

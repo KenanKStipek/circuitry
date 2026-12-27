@@ -315,8 +315,9 @@ write — only the shape check at comparison time.
 
 A third category, `redact_runtime_strings`, is matched by neither key name
 nor exact location: a literal substring — the case directory's own
-absolute path, its `fakes/` subdirectory, a mock HTTP server's ephemeral
-port — replaced wherever it appears inside *any* string leaf, because it
+absolute path, its `fakes/` subdirectory, the folder of the library that
+comes with Circuitry (`<CURATION>`; electricity has it inside, under
+`/(circuitry)/curation`), a mock HTTP server's ephemeral port — replaced wherever it appears inside *any* string leaf, because it
 can land at a genuinely unpredictable key (a subprocess timeout naming the
 resolved binary it ran, e.g. `c-shell-path-fake`'s own `raw.binary`; a
 configured `base_url` `effective_settings.runtime` echoes back verbatim,

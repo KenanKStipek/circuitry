@@ -11,7 +11,13 @@ use serde_json::Value;
 use electricity_bytecode::{
     EffectPath, LeafKind, NodeKind, OnError, Op, PathSegment, Program, Region, UseSource,
 };
-use electricity_compiler::{CheckOptions, RunCheckError, check_for_run};
+use electricity_compiler::library_sources::Registry;
+use electricity_compiler::project_root::child_confinement_root;
+use electricity_compiler::prompt_files::{document_path, leads_into};
+use electricity_compiler::{
+    CheckOptions, DocumentOrigin, RunCheckError, check_for_run, file_cache, library,
+    merged_runtime_block, post_state_checks, pre_state_checks, prepare_document,
+};
 
 /// `-e key=value` parsing, re-exported so a caller of `compile`
 /// never needs its own direct dependency on the `electricity` crate
@@ -65,7 +71,7 @@ fn plan_check_options(
     }
 }
 
-/// [`compile`] for a `use: path:` child (issue #943), whose inputs
+/// [`compile`] for a `use` child (issue #943), whose inputs
 /// come from its parent's `inputs:` as the run renders them, which a
 /// plan can't know: each one it declares without a `default:` gets a
 /// [`stand_in_inputs`] value. An input's value is only ever checked
@@ -76,13 +82,30 @@ fn plan_check_options(
 ///
 /// The stand-ins go in as a whole `input` namespace, not one entry
 /// each, so an input named `prime` or `_token` is met too.
-fn compile_use_child(path: &Path, config: Option<&Path>) -> Result<Program, RunCheckError> {
+///
+/// `came_in` is the folder of a library's document that names this one by its
+/// path: the files that it reads can be anywhere in there, as in a run.
+fn compile_use_child(
+    path: &Path,
+    came_in: Option<&Path>,
+    config: Option<&Path>,
+) -> Result<Program, RunCheckError> {
+    let _files = file_cache::enter();
     let mut options = plan_check_options(config, &indexmap::IndexMap::new());
     options.profile_inputs.insert(
         "input".to_string(),
         electricity_value::Value::Dict(stand_in_inputs(path)),
     );
-    check_for_run(path, &options)
+    let mut loaded = prepare_document(path, &options)?;
+    let runtime = options.config_runtime.as_ref();
+    loaded.confinement_root = child_confinement_root(&loaded.document_dir, runtime, came_in);
+    loaded.origin = DocumentOrigin::File {
+        document_dir: loaded.document_dir.clone(),
+        confinement_root: loaded.confinement_root.clone(),
+    };
+    let runtime = merged_runtime_block(&options, &loaded.document);
+    pre_state_checks(&loaded, &options, runtime.as_ref())?;
+    post_state_checks(&loaded, runtime.as_ref())
 }
 
 /// A value of its declared type for every input the document at `path`
@@ -173,7 +196,7 @@ fn read_document_description(path: &Path) -> Option<String> {
 }
 
 /// The config [`compile_with_discovery`] actually used, when it used
-/// one at all: a `use: path:` child must
+/// one at all: a `use` child must
 /// compile against this exact same config, not the original call's
 /// own (possibly absent) `--config` argument, or a `group:` defined
 /// only in a discovered global/project config -- resolved fine for the
@@ -491,13 +514,13 @@ struct TrieNode {
     report: bool,
 }
 
-/// A `use: path:` step whose child document osi couldn't compile
+/// A `use` step whose child document osi couldn't compile
 /// (issue #943), so the plan holds the step and none of the child's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UncompiledUse {
     /// The `use` step's own plan path.
     pub path: String,
-    /// The child document, as the step's own `path:` writes it.
+    /// The child document, as the step's own `path:` or `ref:` writes it.
     pub child: String,
     /// Why, in the compiler's own words.
     pub reason: String,
@@ -577,7 +600,7 @@ pub struct PlanTree {
     /// program, so read off the document file itself; `None` when
     /// the document has none.
     document_description: Option<String>,
-    /// Every `use: path:` child left out of the plan because it
+    /// Every `use` child left out of the plan because it
     /// doesn't compile, in document order.
     uncompiled_uses: Vec<UncompiledUse>,
 }
@@ -778,36 +801,45 @@ impl PlanTree {
         Self::from_program_with_config(program, None, None)
     }
 
-    /// `from_program`, compiling any `use: path:` child with the same
+    /// `from_program`, compiling any `use` child that is a file or a
+    /// library's document with the same
     /// config the top-level document itself was compiled with, so a
     /// child that relies on the same config-defined
     /// `concurrency_groups` its parent does grafts the same way a real
     /// run of it would check out. Its inputs get stand-ins
     /// ([`compile_use_child`]). `working_dir` is the run's, where a
     /// child's `path:` is looked for first; `None` when osi only
-    /// watches the run, and so doesn't know it.
+    /// watches the run, and so doesn't know it. A `ref:` is looked up in
+    /// the libraries that the config, or the document itself, names.
     pub fn from_program_with_config(
         program: &Program,
         config: Option<&Path>,
         working_dir: Option<&Path>,
     ) -> Self {
-        Self::from_program_with_loader(program, working_dir, &|child| {
-            compile_use_child(child, config)
-        })
+        let config_runtime = config.and_then(|config| {
+            plan_check_options(Some(config), &Default::default()).config_runtime
+        });
+        let runtime = with_own_library(program, config_runtime);
+        Self::from_program_with_loader(
+            program,
+            working_dir,
+            runtime.as_ref(),
+            &|child: &UseChild| compile_use_child(&child.file, child.brought_in(), config),
+        )
     }
 
-    /// `from_program`, with the `use: path:` child-document loader
+    /// `from_program`, with the `use` child-document loader
     /// swapped out — lets a test exercise the grafting walk itself
     /// (DESIGN.md §5) against a hand-built child `Program`,
     /// independent of whether `electricity-compiler` can compile it.
-    /// The loader still only ever gets called for a real,
-    /// canonicalizable file on disk —
-    /// `try_graft_use`'s existing missing-file/cycle checks run first,
-    /// unchanged.
+    /// The loader only ever gets called for a document that is there
+    /// and that isn't used by itself: `try_graft_use` checks both
+    /// first. `runtime` names the libraries.
     fn from_program_with_loader(
         program: &Program,
         working_dir: Option<&Path>,
-        loader: &dyn Fn(&Path) -> Result<Program, RunCheckError>,
+        runtime: Option<&electricity_value::Value>,
+        loader: &ChildLoader<'_>,
     ) -> Self {
         let mut trie = TrieNode::default();
         let mut all_paths = Vec::new();
@@ -819,9 +851,7 @@ impl PlanTree {
             .map(|d| d.resolved_directory.clone());
         let mut cycle_guard = Vec::new();
         if let Some(doc) = &program.document {
-            if let Ok(canon) = PathBuf::from(&doc.path_as_given).canonicalize() {
-                cycle_guard.push(canon);
-            }
+            cycle_guard.push(document_path(Path::new(&doc.path_as_given)));
         }
         let mut earlier_siblings = HashMap::new();
         let mut later_siblings = HashMap::new();
@@ -829,9 +859,15 @@ impl PlanTree {
         let mut unnamed_if_decisions = Vec::new();
         let mut unnamed_loop_body_paths = HashSet::new();
         let mut uncompiled_uses = Vec::new();
+        let libraries = Libraries {
+            registry: Registry::from_runtime(runtime).ok(),
+            runtime,
+        };
         let mut ctx = WalkCtx {
             working_dir,
             base_dir: base_dir.as_deref(),
+            came_in: None,
+            libraries: &libraries,
             cycle_guard: &mut cycle_guard,
             all_paths: &mut all_paths,
             leaf_paths: &mut leaf_paths,
@@ -870,7 +906,7 @@ impl PlanTree {
         }
     }
 
-    /// Every `use: path:` step whose child document doesn't compile
+    /// Every `use` step whose child document doesn't compile
     /// (issue #943), in document order.
     pub fn uncompiled_uses(&self) -> &[UncompiledUse] {
         &self.uncompiled_uses
@@ -981,10 +1017,24 @@ impl PlanTree {
     }
 }
 
+/// The libraries that a run looks a `ref:` up in.
+struct Libraries<'a> {
+    /// `None` when there is a mistake in how they are configured, which the
+    /// engine says.
+    registry: Option<Registry<'a>>,
+    runtime: Option<&'a electricity_value::Value>,
+}
+
+/// Compiles the document of a `use` step.
+type ChildLoader<'a> = dyn Fn(&UseChild) -> Result<Program, RunCheckError> + 'a;
+
 struct WalkCtx<'a> {
     /// The run's working directory, when osi knows it.
     working_dir: Option<&'a Path>,
     base_dir: Option<&'a Path>,
+    /// The folder that the document came in, when it is a library's.
+    came_in: Option<&'a Path>,
+    libraries: &'a Libraries<'a>,
     cycle_guard: &'a mut Vec<PathBuf>,
     all_paths: &'a mut Vec<String>,
     leaf_paths: &'a mut Vec<String>,
@@ -995,7 +1045,7 @@ struct WalkCtx<'a> {
     unnamed_if_decisions: &'a mut Vec<UnnamedIfDecision>,
     unnamed_loop_body_paths: &'a mut HashSet<String>,
     uncompiled_uses: &'a mut Vec<UncompiledUse>,
-    loader: &'a dyn Fn(&Path) -> Result<Program, RunCheckError>,
+    loader: &'a ChildLoader<'a>,
 }
 
 /// `path`, with every `iter_<n>` segment replaced by the `iter_*`
@@ -1595,9 +1645,7 @@ fn walk_op(
     match &op.kind {
         NodeKind::Leaf(leaf) => match leaf.as_ref() {
             LeafKind::Use(use_op) => {
-                if let UseSource::Path(child_rel) = &use_op.source {
-                    try_graft_use(child_rel, &path, trie, ctx);
-                }
+                try_graft_use(&use_op.source, &path, trie, ctx);
             }
             LeafKind::Reflector(r) => {
                 // Compiled at `<reflector>.<step>`, while both engines run
@@ -1796,50 +1844,136 @@ fn walk_transparent_branch(
     }
 }
 
-/// The file a `use: path:` value names, looked for in the engines' own
-/// order (cof's `core/use.py::resolve_filesystem_use_path`,
-/// electricity's `exec/use_.rs::resolve_path_child`): an absolute path
-/// as it is, then relative to the run's working directory, then to the
-/// parent document's. `working_dir` is `None` for a run whose working
-/// directory osi doesn't know.
-fn find_use_child(
-    child_rel: &str,
-    working_dir: Option<&Path>,
-    document_dir: Option<&Path>,
-) -> Option<PathBuf> {
-    // `join` gives an absolute `child_rel` back as it is.
-    [working_dir, document_dir]
-        .into_iter()
-        .flatten()
-        .map(|dir| dir.join(child_rel))
-        .find(|file| file.is_file())
+/// The document of a `use` step.
+struct UseChild {
+    /// Its file, or its path in the library that is part of electricity.
+    file: PathBuf,
+    /// The folder it came in when it is a library's.
+    came_in: Option<PathBuf>,
+    /// Whether the library was asked for it, rather than another of its
+    /// documents for a file beside it.
+    is_entry: bool,
 }
 
-/// Compiles a `use: path:`'s child document and grafts its root's
+impl UseChild {
+    /// The folder that it came in along with the library's document that names
+    /// it by its path.
+    fn brought_in(&self) -> Option<&Path> {
+        self.came_in.as_deref().filter(|_| !self.is_entry)
+    }
+}
+
+/// The `runtime:` block that a run of *program* finds its libraries in: the
+/// config's, and the `library:` of the document's own, which it may have when
+/// it is the user's.
+fn with_own_library(
+    program: &Program,
+    config_runtime: Option<electricity_value::Value>,
+) -> Option<electricity_value::Value> {
+    let library = electricity_value::Value::from("library");
+    let is_a_librarys = program.document.as_ref().is_some_and(|document| {
+        library::is_cached(Path::new(&document.path_as_given), config_runtime.as_ref())
+    });
+    let own = program
+        .runtime_block
+        .as_ref()
+        .filter(|_| !is_a_librarys)
+        .and_then(|runtime| runtime.as_dict()?.get(&library).cloned());
+    let Some(own) = own else {
+        return config_runtime;
+    };
+    let own = electricity_value::Value::Dict([(library, own)].into());
+    electricity_config::merge_runtime(config_runtime.as_ref(), Some(&own))
+}
+
+/// The document that a `use` step names, found in the engine's own
+/// order (cof's `core/use.py::UseRuntime._find_orchestration`,
+/// electricity's `exec/use_.rs::find_orchestration`): a `path:` on the disk, a
+/// `ref:` in the libraries, an `orchestration:` in one and then the other.
+/// `None` for an `inline:` child, and for one that isn't found.
+fn find_use_child(source: &UseSource, ctx: &WalkCtx) -> Option<UseChild> {
+    let (path, reference) = match source {
+        UseSource::Path(path) => (Some(path), None),
+        UseSource::Ref(reference) => (None, Some(reference)),
+        UseSource::Orchestration(either) => (Some(either), Some(either)),
+        UseSource::Inline(_) | UseSource::InlineDocument(_) => return None,
+    };
+    let runtime = ctx.libraries.runtime;
+    if let Some(file) = path.and_then(|path| find_use_file(path, ctx)) {
+        let is_entry = ctx.came_in.is_none() && library::is_cached(&file, runtime);
+        let came_in = match is_entry {
+            true => Some(library::library_root(&file, runtime)),
+            false => ctx.came_in.map(Path::to_path_buf),
+        };
+        return Some(UseChild {
+            file,
+            came_in,
+            is_entry,
+        });
+    }
+    let entry = ctx
+        .libraries
+        .registry
+        .as_ref()?
+        .resolve(reference?)
+        .ok()??;
+    Some(UseChild {
+        came_in: Some(library::library_root(&entry.path, runtime)),
+        file: entry.path,
+        is_entry: true,
+    })
+}
+
+/// The file that a `path:` names: for a library's document, one that came with
+/// it; an absolute path as it is; then relative to the run's working directory,
+/// and to the parent document's.
+fn find_use_file(path: &str, ctx: &WalkCtx) -> Option<PathBuf> {
+    // `join` gives an absolute `path` back as it is.
+    let beside = ctx.base_dir.map(|dir| dir.join(path));
+    let own = beside.as_ref().filter(|file| {
+        let came_with_it = |root| file.is_file() && leads_into(file, root);
+        ctx.came_in.is_some_and(came_with_it)
+    });
+    own.cloned().or_else(|| {
+        let near_the_run = ctx.working_dir.map(|dir| dir.join(path));
+        let mut files = near_the_run.into_iter().chain(beside.clone());
+        files.find(|file| file.is_file())
+    })
+}
+
+/// Compiles the document that a `use` step names and grafts its root's
 /// children under `use_path` (DESIGN.md §5), stripping the child's own
 /// `prime` the same way the run's own state does. Any failure (missing
 /// file, compile error, cycle) leaves the `use` a plain leaf: its
 /// children are then discovered from observations alone, same as a
 /// `use: inline` child. A compile error is kept in
-/// [`PlanTree::uncompiled_uses`] for osi to say; a file osi doesn't
+/// [`PlanTree::uncompiled_uses`] for osi to say; a document osi doesn't
 /// find is not, since the run may find it from a working directory
 /// osi doesn't know.
-fn try_graft_use(child_rel: &str, use_path: &EffectPath, trie: &mut TrieNode, ctx: &mut WalkCtx) {
-    let Some(child_file) = find_use_child(child_rel, ctx.working_dir, ctx.base_dir) else {
+fn try_graft_use(
+    source: &UseSource,
+    use_path: &EffectPath,
+    trie: &mut TrieNode,
+    ctx: &mut WalkCtx,
+) {
+    let Some(child) = find_use_child(source, ctx) else {
         return;
     };
-    let Ok(canon) = child_file.canonicalize() else {
-        return;
-    };
-    if ctx.cycle_guard.contains(&canon) {
+    let real = document_path(&child.file);
+    if ctx.cycle_guard.contains(&real) {
         return;
     }
-    let child_program = match (ctx.loader)(&child_file) {
+    let child_program = match (ctx.loader)(&child) {
         Ok(child_program) => child_program,
         Err(err) => {
             ctx.uncompiled_uses.push(UncompiledUse {
                 path: display_path(use_path),
-                child: child_rel.to_string(),
+                child: match source {
+                    UseSource::Path(name)
+                    | UseSource::Ref(name)
+                    | UseSource::Orchestration(name) => name.clone(),
+                    _ => display_path(use_path),
+                },
                 reason: err.to_string(),
             });
             return;
@@ -1852,7 +1986,7 @@ fn try_graft_use(child_rel: &str, use_path: &EffectPath, trie: &mut TrieNode, ct
         given.extend(defaults);
     }
 
-    ctx.cycle_guard.push(canon);
+    ctx.cycle_guard.push(real);
     let child_base_dir = child_program
         .document
         .as_ref()
@@ -1861,6 +1995,8 @@ fn try_graft_use(child_rel: &str, use_path: &EffectPath, trie: &mut TrieNode, ct
         let mut child_ctx = WalkCtx {
             working_dir: ctx.working_dir,
             base_dir: child_base_dir.as_deref(),
+            came_in: child.came_in.as_deref(),
+            libraries: ctx.libraries,
             cycle_guard: ctx.cycle_guard,
             all_paths: ctx.all_paths,
             leaf_paths: ctx.leaf_paths,
@@ -2373,9 +2509,9 @@ mod tests {
             adapter: None,
             model: None,
         };
-        let loader = move |_: &Path| Ok(child_program.clone());
+        let loader = move |_: &UseChild| Ok(child_program.clone());
 
-        let plan = PlanTree::from_program_with_loader(&program, None, &loader);
+        let plan = PlanTree::from_program_with_loader(&program, None, None, &loader);
         assert!(plan.is_report_path("prime.first.status"));
     }
 
@@ -3074,9 +3210,9 @@ effects:
             adapter: None,
             model: None,
         };
-        let loader = move |_: &Path| Ok(child_program.clone());
+        let loader = move |_: &UseChild| Ok(child_program.clone());
 
-        let plan = PlanTree::from_program_with_loader(&program, None, &loader);
+        let plan = PlanTree::from_program_with_loader(&program, None, None, &loader);
         let m = plan
             .match_path("prime.first.c_nap")
             .expect("the use child's own root should be stripped, grafting c_nap directly under prime.first");
@@ -3224,6 +3360,129 @@ effects:
             "{uses:?}"
         );
         assert_eq!(uses[1].path, "prime.outer.inner");
+    }
+
+    const ONE_YIELD: &str = "effects: [{type: yield, name: NAME, template: x}]\n";
+
+    /// Writes *files* in *dir*, and the config of a run whose libraries are the
+    /// folder `shelf` and what was fetched into `cache/hub`.
+    fn a_project_with_libraries(dir: &Path, files: &[(&str, &str)]) -> PathBuf {
+        let shelf = dir.join("shelf").display().to_string();
+        let cache = dir.join("cache").display().to_string();
+        let config = serde_json::json!({"runtime": {"library": {"sources": [
+            {"type": "folder", "name": "shelf", "path": shelf},
+            {"type": "github", "name": "hub", "repo": "owner/hub", "cache_dir": cache},
+            {"type": "curation"},
+        ]}}});
+        let config = config.to_string();
+        let index = ("cache/hub/index.json", r#"{"sha": "abc"}"#);
+        for (name, text) in files.iter().chain([&index, &("settings.json", &config)]) {
+            let file = dir.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        dir.join("settings.json")
+    }
+
+    fn plan_with_libraries(document: &str, files: &[(&str, &str)]) -> PlanTree {
+        let dir = tempfile::tempdir().unwrap();
+        let config = a_project_with_libraries(dir.path(), files);
+        let main = dir.path().join("docs/main.yml");
+        std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+        std::fs::write(&main, document).unwrap();
+        let program = compile(&main, Some(&config), &indexmap::IndexMap::new()).unwrap();
+        PlanTree::from_program_with_config(&program, Some(&config), Some(dir.path()))
+    }
+
+    #[test]
+    fn the_steps_of_a_librarys_document_are_planned_as_a_files_are() {
+        let yields = |name: &str| ONE_YIELD.replace("NAME", name);
+        let work = "\
+prompts: {voice: {file: ../voice.md}}
+effects:
+  - {type: use, name: beside, path: ../part.yml}
+  - {type: use, name: other, ref: greet}
+";
+        let part = "\
+prompts: {voice: {file: voice.md}}
+effects: [{type: yield, name: in_the_part, template: '{{> voice}}'}]
+";
+        let plan = plan_with_libraries(
+            "\
+effects:
+  - {type: use, name: bundled, ref: utilities/critique}
+  - {type: use, name: old_field, orchestration: utilities/refine}
+  - {type: use, name: folder, ref: 'shelf:greet'}
+  - {type: use, name: fetched, ref: 'hub:team/work'}
+  - {type: use, name: nowhere, ref: nowhere}
+",
+            &[
+                ("shelf/greet.yml", &yields("in_the_shelf")),
+                ("cache/hub/abc/team/work.yml", work),
+                ("cache/hub/abc/part.yml", part),
+                ("cache/hub/abc/voice.md", "a voice"),
+            ],
+        );
+        assert_eq!(plan.uncompiled_uses(), []);
+        assert_eq!(
+            plan.leaf_paths(),
+            [
+                "prime.bundled",
+                "prime.bundled.critique",
+                "prime.old_field",
+                "prime.old_field.refine",
+                "prime.folder",
+                "prime.folder.in_the_shelf",
+                "prime.fetched",
+                "prime.fetched.beside",
+                "prime.fetched.beside.in_the_part",
+                "prime.fetched.other",
+                "prime.fetched.other.in_the_shelf",
+                "prime.nowhere",
+            ]
+        );
+    }
+
+    /// Whatever the run's working directory has under the same name.
+    #[test]
+    fn a_librarys_document_uses_the_file_that_came_with_it() {
+        let yields = |name: &str| ONE_YIELD.replace("NAME", name);
+        let plan = plan_with_libraries(
+            "effects: [{type: use, name: u, ref: 'shelf:outer'}]\n",
+            &[
+                (
+                    "shelf/outer.yml",
+                    "effects: [{type: use, name: p, path: part.yml}]\n",
+                ),
+                ("shelf/part.yml", &yields("its_own")),
+                ("part.yml", &yields("the_users")),
+            ],
+        );
+        assert_eq!(
+            plan.leaf_paths(),
+            ["prime.u", "prime.u.p", "prime.u.p.its_own"]
+        );
+    }
+
+    #[test]
+    fn the_users_own_document_can_name_libraries_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let mine = dir.path().join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join("a.yml"), ONE_YIELD.replace("NAME", "in_a")).unwrap();
+        let main = dir.path().join("main.yml");
+        let sources = serde_json::json!([{"type": "folder", "name": "mine", "path": mine}]);
+        std::fs::write(
+            &main,
+            format!(
+                "runtime: {{library: {{sources: {sources}}}}}\n\
+                 effects: [{{type: use, name: u, ref: 'mine:a'}}]\n"
+            ),
+        )
+        .unwrap();
+        let program = compile(&main, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = PlanTree::from_program_with_config(&program, None, None);
+        assert_eq!(plan.leaf_paths(), ["prime.u", "prime.u.in_a"]);
     }
 
     #[test]

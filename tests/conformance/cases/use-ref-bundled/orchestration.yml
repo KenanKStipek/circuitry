@@ -1,0 +1,14 @@
+name: use-ref-bundled
+adapter: scripted
+model: test
+effects:
+  - type: use
+    name: look
+    ref: utilities/critique
+    inputs: {content: A draft., criteria: clarity}
+  - type: use
+    name: mend
+    ref: refine
+    inputs:
+      content: A draft.
+      feedback: {from: prime.look.value.critique, as: json}

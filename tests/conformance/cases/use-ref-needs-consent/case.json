@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1045 (`use: {ref: ...}` on both engines)",
+  "description": "A document of a library that runs a command nobody has said yes to is refused before the first step runs.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "config": "config.json"
+}

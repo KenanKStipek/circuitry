@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1045 (`use: {ref: ...}` on both engines)",
+  "description": "A name that no library has fails its step, with the libraries that were asked.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "config": "config.json"
+}

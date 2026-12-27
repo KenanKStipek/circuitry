@@ -986,7 +986,7 @@ fn flatten_state_tree(
 /// `kind` is [`RowKind::Prompt`] — known for a tree-loop pass (matched
 /// against the compiled plan's own `iter_*` placeholder) and a `use:
 /// path:` child (its plan is grafted under the `use` node, DESIGN.md
-/// §5), but *not* for a `use: inline:`/`ref:` child, which has no
+/// §5), but *not* for a `use: inline:` child, which has no
 /// static plan at all and so cannot be told apart from a running tool
 /// by path and events alone — an inherent gap in what `--events`
 /// carries (DESIGN.md §3: "No effect kind"), not something this count
@@ -1588,7 +1588,7 @@ fn build_header(
             // children are the real planned units, not the `use` node
             // itself -- counting both (already true for a `path:`
             // child whose own children are separately grafted into
-            // `countable_paths`) or neither (an `inline:`/`ref:` child,
+            // `countable_paths`) or neither (an `inline:` child,
             // which has no static plan at all) is what let `done`
             // outrun `planned` once a `use` child's effects actually
             // landed in state.
@@ -1645,7 +1645,7 @@ fn build_header(
                 .any(|(p, ())| p.as_str() != path.as_str())
         } else if kind == RowKind::Unknown {
             // No plan entry at all (`osi watch`, or an
-            // `inline:`/`ref:` use child), and no distinguishing
+            // `inline:` use child), and no distinguishing
             // `meta` shape either (`from_meta_shape`'s own
             // catch-all) -- but a node with real children in
             // state is still some container that genuinely ran
@@ -2227,7 +2227,7 @@ fn row_kind_for_with_has_children(
 /// the identical rule applied again in `build_header`'s own
 /// `effects_done` filter, to "done" too --
 /// for a `use` with no *static* children of its own
-/// (`inline:`/`ref:`; a `path:` child is handled by the caller
+/// (`inline:`; a `path:` child is handled by the caller
 /// instead, via its own already-separate `leaf_paths` entries).
 /// Counts whatever of its children have actually been *discovered* in
 /// state so far, one each, falling back to the `use` node itself

@@ -12,6 +12,9 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -30,9 +33,6 @@ ENGINES = ("cof", "electricity")
 SHELL = {"type": "tool", "name": "say", "provider": "shell"}
 SHELL["params"] = {"command": "echo", "args": ["hi"], "allowed_commands": ["echo"]}  # type: ignore[assignment]
 NOT_CONSENTED = "needs capabilities nobody has consented to: shell."
-
-#: Where the bundled library is on each engine: electricity has it inside.
-BUNDLED = {"cof": str(_curation_dir()), "electricity": "/(circuitry)/curation"}
 
 
 @pytest.fixture(scope="module")
@@ -64,11 +64,15 @@ class Said:
 
         def shown(text: str) -> str:
             """The bundled library and the file of the state by one name."""
-            return text.replace(BUNDLED[engine], "<bundled>").replace(f"{engine}.json", "out.json")
+            return text.replace(harness.BUNDLED_LIBRARY[engine], "<bundled>").replace(f"{engine}.json", "out.json")
 
         written = out.read_text(encoding="utf-8") if out.is_file() else "{}"
         self.state: dict[str, Any] = json.loads(shown(written))
         self.events = shown(events.read_text(encoding="utf-8")) if events.is_file() else ""
+        #: How many of the model's replies at each step nobody asked for.
+        self.left_over = harness.read_leftover_replies(
+            world.left_over, replies_file=world.case / "replies.json" if world.replies else None
+        )
         self.error = "" if self.ok else _error_in(shown(result.stdout))
 
 
@@ -97,6 +101,7 @@ class World:
             {"type": "curation"},
         ]
         self.replies: dict[str, Any] | None = None
+        self.left_over = self.case / "left-over.json"
 
     def write(self, file: Path, *effects: dict[str, Any], **document: Any) -> Path:
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -104,7 +109,8 @@ class World:
         return file
 
     def _env(self) -> dict[str, str]:
-        return harness._sandboxed_env(self.case, self.home)
+        env = harness._sandboxed_env(self.case, self.home)
+        return {**env, "CIRCUITRY_TEST_SCRIPTED_LEFTOVER_REPLIES_FILE": str(self.left_over)}
 
     def config(self) -> None:
         config: dict[str, Any] = {"runtime": {"library": {"sources": self.sources}}}
@@ -125,7 +131,7 @@ class World:
 
     def one(self, engine: str, document: Path, *args: str) -> Said:
         self.config()
-        for left in (self.case / f"{engine}.json", self.case / f"{engine}.jsonl"):
+        for left in (self.case / f"{engine}.json", self.case / f"{engine}.jsonl", self.left_over):
             left.unlink(missing_ok=True)
         program = [str(self.binary)]
         if engine == "cof":
@@ -230,6 +236,10 @@ def test_a_name_in_two_libraries_is_warned_about(world: World) -> None:
         assert warned in " ".join(said.stderr.split()), (engine, said.stderr)
 
 
+def _critique(score: int, *issues: str) -> dict[str, str]:
+    return {"text": json.dumps({"score": score, "issues": issues, "strengths": ["short"]})}
+
+
 #: The bundled orchestrations that only `ref:` kept from electricity: what they
 #: are given, and what the model says at each step.
 BUNDLED_RUNS: dict[str, tuple[dict[str, str], dict[str, Any]]] = {
@@ -242,15 +252,107 @@ BUNDLED_RUNS: dict[str, tuple[dict[str, str], dict[str, Any]]] = {
             "prime.answer.response": [{"text": "It is."}],
         },
     ),
+    "patterns/critique_refine_loop": (
+        {"topic": "cold starts"},
+        {
+            "prime.draft": [{"text": 'A "first" draft & more.'}],
+            # The first critique scores it low and names no issue: `expect:` asks again.
+            "prime.review.iter_0.critique_step.critique": [_critique(3), _critique(4, "Say why")],
+            "prime.review.iter_0.refine_step.refine": [{"text": "A second draft."}],
+            "prime.review.iter_1.critique_step.critique": [_critique(9)],
+            "prime.review.iter_1.refine_step.refine": [{"text": "A third draft."}],
+            "prime.review": [{"text": "yes"}, {"text": "no"}],
+        },
+    ),
+    "patterns/parallel_then_judge": (
+        {"topic": "REST"},
+        {
+            "prime.styles": [{"text": '["sceptic", "fan", "old hand"]'}],
+            **{
+                f"prime.variants.iter_{n}.candidate": [{"text": f'Opening "{n}"'}] for n in range(3)
+            },
+            "prime.pick.judge": [
+                {"text": json.dumps({"index": 1, "candidate": 'Opening "1"', "reason": "It moves."})}
+            ],
+        },
+    ),
+    "recipes/meeting_notes": (
+        {"transcript": "Ada: we ship on Friday. Bo: I'll write the notes."},
+        {
+            "prime.parse.summary.summarize": [{"text": "The team ships on Friday."}],
+            "prime.parse.notes": [
+                {
+                    "text": json.dumps(
+                        {
+                            "attendees": ["Ada", "Bo"],
+                            "decisions": [{"topic": "release", "outcome": "Friday"}],
+                            "action_items": [{"owner": "Bo", "task": "write the notes", "due": ""}],
+                        }
+                    )
+                }
+            ],
+        },
+    ),
+    "recipes/research_brief": (
+        {"topic": "Why is the sky blue?", "sources": '["<server>/sky", "<server>/gone"]'},
+        {
+            "prime.plan.decompose": [{"text": '["Say what light is", "Say what air does"]'}],
+            "prime.gather.iter_0.answer": [{"text": "Light is a wave."}],
+            "prime.gather.iter_1.answer": [{"text": "Air scatters the blue."}],
+            "prime.brief": [{"text": "Air scatters blue light."}],
+            "prime.review.critique": [_critique(8, "Say more")],
+        },
+    ),
 }
 
 
+class _Pages(BaseHTTPRequestHandler):
+    """A server with one page."""
+
+    def do_GET(self) -> None:
+        body = b"The sky is blue."
+        # `send_response` would add the time.
+        self.send_response_only(200 if self.path == "/sky" else 404)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
+@pytest.fixture
+def pages() -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Pages)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+    thread.join()
+
+
 @pytest.mark.parametrize("name", BUNDLED_RUNS)
-def test_a_bundled_orchestration_gives_the_same_state(world: World, name: str) -> None:
+def test_a_bundled_orchestration_gives_the_same_state(world: World, pages: str, name: str) -> None:
+    """Every reply is used, so every step of it ran."""
     inputs, world.replies = BUNDLED_RUNS[name]
-    args = [part for key, value in inputs.items() for part in ("-e", f"{key}={value}")]
+    given = {key: value.replace("<server>", pages) for key, value in inputs.items()}
+    args = [part for key, value in given.items() for part in ("-e", f"{key}={value}")]
     said = world.both(_curation_dir() / f"{name}.yml", *args)
     assert said.ok, said.error
+    assert said.left_over == {}
+    if name == "recipes/research_brief":
+        assert said.state["prime"]["fetch"]["collected"]["value"] == [
+            f"Source: {pages}/sky\nThe sky is blue.\n"
+        ]
+
+
+def test_a_bundled_orchestration_with_a_tool_that_electricity_lacks(world: World) -> None:
+    """Refused for the tool, by its name, before anything runs."""
+    world.replies = {}
+    said = world.one("electricity", _curation_dir() / "recipes/comic_strip.yml")
+    assert not said.ok and "comfyui" in said.error
+    assert "ref" not in said.error.split() and "prime" not in said.state
 
 
 # ── refusals ──
