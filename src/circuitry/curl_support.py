@@ -35,6 +35,7 @@ from typing import Any
 
 from . import http_conventions
 from .core.cancellation import run_tracked
+from .core.output_limit import OutputLimitExceeded
 
 
 def redact_host_url(url: str) -> str:
@@ -491,9 +492,12 @@ def run_curl(
         form_fields=form_fields,
         report_status=report_status,
     )
-    if os.name == "nt":
-        return _run_curl_windows(cmd, config_bytes, data, text=text)
-    return _run_curl_posix(cmd, config_bytes, data, text=text)
+    try:
+        if os.name == "nt":
+            return _run_curl_windows(cmd, config_bytes, data, text=text)
+        return _run_curl_posix(cmd, config_bytes, data, text=text)
+    except OutputLimitExceeded as exc:
+        raise OutputLimitExceeded("the response body has", exc.limit) from None
 
 
 def probe_head(url: str, *, timeout_seconds: int) -> subprocess.CompletedProcess[str]:

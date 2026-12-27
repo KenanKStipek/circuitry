@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..core.output_limit import decode_text, read_file_limited
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
 
@@ -53,7 +54,7 @@ class CsvPlugin:
         if not isinstance(text, str):
             raise ValueError("csv: parse requires params['input'] as a string.")
         if _as_bool(params.get("from_path")):
-            text = Path(text).expanduser().read_text(encoding="utf-8")
+            text = decode_text(read_file_limited(Path(text).expanduser(), "csv"), "utf-8")
         has_header = _as_bool(params.get("has_header"), default=True)
         reader = _csv.reader(io.StringIO(text), delimiter=delimiter)
         rows = list(reader)

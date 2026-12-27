@@ -42,6 +42,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .core.output_limit import read_requests_body, step_output_limit
+
 #: The only two schemes a request URL (or an adapter's `base_url`) may use.
 ALLOWED_SCHEMES = ("http", "https")
 
@@ -556,6 +558,11 @@ def requests_session(requests: Any) -> Any:
 
     class Session(requests.Session):  # type: ignore[misc]
         trust_env: bool
+
+        def request(self, *args: Any, **kwargs: Any) -> Any:
+            if step_output_limit() is None:
+                return super().request(*args, **kwargs)
+            return read_requests_body(super().request(*args, **{**kwargs, "stream": True}))
 
         # Both look at `trust_env` for nothing but that file.
         def prepare_request(self, request: Any) -> Any:

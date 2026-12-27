@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .. import http_conventions
+from ..core.output_limit import held_to_limit
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
 
@@ -131,9 +132,9 @@ class PlaywrightPlugin:
                         f"{http_conventions.scrub_embedded_urls(str(exc))}"
                     ) from exc
                 if mode == "text":
-                    value: Any = page.inner_text("body")
+                    value: Any = held_to_limit(page.inner_text("body"), "playwright: the page")
                 elif mode == "html":
-                    value = page.content()
+                    value = held_to_limit(page.content(), "playwright: the page")
                 else:
                     steps = params.get("steps") or []
                     if not isinstance(steps, list):
