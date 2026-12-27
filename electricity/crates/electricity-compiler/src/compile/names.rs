@@ -6,6 +6,7 @@
 //! `^[A-Za-z_][A-Za-z0-9_]*$`.
 
 use crate::CompileError;
+use crate::finding::Code;
 use electricity_value::Value;
 
 /// Collides with structural slots the runtime itself writes onto an
@@ -40,53 +41,81 @@ pub(crate) fn validate_name(
     effect_path: &str,
 ) -> Result<String, CompileError> {
     let Value::Str(name) = name else {
-        return Err(CompileError(format!(
-            "{effect_type} effect at '{effect_path}' must define a string 'name'."
-        )));
+        return Err(CompileError::new(
+            Code::WrongType,
+            "name",
+            format!("{effect_type} effect at '{effect_path}' must define a string 'name'."),
+        ));
     };
 
     if name.trim().is_empty() {
-        return Err(CompileError(format!(
-            "{effect_type} effect at '{effect_path}' has an empty/whitespace-only name."
-        )));
+        return Err(CompileError::new(
+            Code::InvalidName,
+            "name",
+            format!("{effect_type} effect at '{effect_path}' has an empty/whitespace-only name."),
+        ));
     }
     if name != name.trim() {
-        return Err(CompileError(format!(
-            "Invalid name '{name}' for {effect_type} at '{effect_path}': \
+        return Err(CompileError::new(
+            Code::InvalidName,
+            "name",
+            format!(
+                "Invalid name '{name}' for {effect_type} at '{effect_path}': \
              leading/trailing whitespace is not allowed."
-        )));
+            ),
+        ));
     }
     if name.contains('.') {
-        return Err(CompileError(format!(
-            "Invalid name '{name}' for {effect_type} at '{effect_path}': \
+        return Err(CompileError::new(
+            Code::InvalidName,
+            "name",
+            format!(
+                "Invalid name '{name}' for {effect_type} at '{effect_path}': \
              '.' is not allowed in names."
-        )));
+            ),
+        ));
     }
     if name.chars().any(char::is_whitespace) {
-        return Err(CompileError(format!(
-            "Invalid name '{name}' for {effect_type} at '{effect_path}': \
+        return Err(CompileError::new(
+            Code::InvalidName,
+            "name",
+            format!(
+                "Invalid name '{name}' for {effect_type} at '{effect_path}': \
              whitespace is not allowed in names."
-        )));
+            ),
+        ));
     }
     if is_iter_pass_pattern(name) {
-        return Err(CompileError(format!(
-            "Invalid name '{name}' for {effect_type} at '{effect_path}': \
+        return Err(CompileError::new(
+            Code::InvalidName,
+            "name",
+            format!(
+                "Invalid name '{name}' for {effect_type} at '{effect_path}': \
              reserved loop iteration segment pattern 'iter_<n>' is not allowed."
-        )));
+            ),
+        ));
     }
     if RESERVED_EFFECT_NAMES.contains(&name.as_str()) {
-        return Err(CompileError(format!(
-            "Invalid name '{name}' for {effect_type} at '{effect_path}': \
+        return Err(CompileError::new(
+            Code::InvalidName,
+            "name",
+            format!(
+                "Invalid name '{name}' for {effect_type} at '{effect_path}': \
              '{name}' is reserved — it collides with a structural slot the \
              runtime itself writes ('value', 'meta', 'input', 'prime', \
              'runtime'). Choose a different name."
-        )));
+            ),
+        ));
     }
     if !is_valid_name_pattern(name) {
-        return Err(CompileError(format!(
-            "Invalid name '{name}' for {effect_type} at '{effect_path}': \
+        return Err(CompileError::new(
+            Code::InvalidName,
+            "name",
+            format!(
+                "Invalid name '{name}' for {effect_type} at '{effect_path}': \
              expected pattern [A-Za-z_][A-Za-z0-9_]*."
-        )));
+            ),
+        ));
     }
     Ok(name.clone())
 }

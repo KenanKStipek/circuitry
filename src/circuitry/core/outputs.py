@@ -23,6 +23,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from .finding import mistake
+
 __all__ = ["normalize_outputs"]
 
 
@@ -39,9 +41,11 @@ def normalize_outputs(raw: Any, *, context: str) -> dict[str, str]:
     if raw is None:
         return {}
     if not isinstance(raw, Mapping):
-        raise ValueError(
+        raise mistake(
             f"{context}: outputs must be a mapping of name -> "
-            "{path: <state path>}, not " + type(raw).__name__ + "."
+            "{path: <state path>}, not " + type(raw).__name__ + ".",
+            "wrong-type",
+            "outputs",
         )
 
     normalized: dict[str, str] = {}
@@ -54,24 +58,30 @@ def _normalize_one(spec: Any, *, context: str, key: str) -> str:
     if isinstance(spec, str):
         path = spec.strip()
         if not path:
-            raise ValueError(
+            raise mistake(
                 f"{context}: output '{key}' is an empty string. "
-                f"Give it a state path — {key}: {{path: prime.<effect>.value}}."
+                f"Give it a state path — {key}: {{path: prime.<effect>.value}}.",
+                "invalid-value",
+                f"outputs.{key}",
             )
         return path
 
     if isinstance(spec, Mapping):
         declared = spec.get("path")
         if not isinstance(declared, str) or not declared.strip():
-            raise ValueError(
+            raise mistake(
                 f"{context}: output '{key}' has no 'path'. "
                 f"Canonical form is {key}: {{path: prime.<effect>.value}} "
-                f"(the bare string {key}: prime.<effect>.value is also accepted)."
+                f"(the bare string {key}: prime.<effect>.value is also accepted).",
+                "missing-key",
+                f"outputs.{key}",
             )
         return declared.strip()
 
-    raise ValueError(
+    raise mistake(
         f"{context}: output '{key}' must be an object with a 'path' key "
         f"(canonical) or a bare state-path string (shorthand); "
-        f"got {type(spec).__name__}."
+        f"got {type(spec).__name__}.",
+        "wrong-type",
+        f"outputs.{key}",
     )

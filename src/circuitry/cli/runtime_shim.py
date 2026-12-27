@@ -5,7 +5,7 @@ import logging
 import signal
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -44,11 +44,13 @@ from ..core.document_check import (
     unknown_key_warnings,
 )
 from ..core.dynamic import DynamicRuntime
+from ..core.finding import Finding
 from ..core.interface_inputs import check_interface_inputs
 from ..core.label import clean_label as _clean_label
 from ..core.label import render_document_label
 from ..core.outputs import normalize_outputs
 from ..core.parsed_stdout import parsed_stdout_errors
+from ..core.problems import finding_of, problems
 from ..core.prompt_files import document_folder
 from ..core.prompt_record import prompt_sent_errors
 from ..core.report import build_report_payload
@@ -1847,6 +1849,48 @@ def validate(
     trust_document: bool = False,
     skip_adapter_check: bool = False,
 ) -> dict[str, Any]:
+    """What ``cof check`` says of the document: ``ok``, its ``errors`` and
+    ``warnings`` as sentences, and both again as ``problems``, with a code, a
+    place and sometimes a fix (``core.problems``)."""
+    file_cache: dict[Path, bytes] = {}
+    report = _validate(
+        orchestration_path,
+        config=config,
+        skip_preflight=skip_preflight,
+        trust_document=trust_document,
+        skip_adapter_check=skip_adapter_check,
+        file_cache=file_cache,
+    )
+    errors, warnings = report["errors"], report["warnings"]
+    report["problems"] = problems(
+        file_cache[orchestration_path].decode("utf-8"),
+        orchestration_path.suffix.lower(),
+        errors,
+        warnings,
+        read=lambda: load_orchestration_file(orchestration_path, file_cache=file_cache),
+    )
+    report["errors"] = [str(error) for error in errors]
+    report["warnings"] = [str(warning) for warning in warnings]
+    return report
+
+
+def _coded(sentences: Iterable[str], code: str) -> list[str]:
+    """*sentences* with this code, but for those that have one."""
+    return [
+        sentence if isinstance(sentence, Finding) else Finding(sentence, code)
+        for sentence in sentences
+    ]
+
+
+def _validate(
+    orchestration_path: Path,
+    *,
+    config: CircuitryConfig | None = None,
+    skip_preflight: bool = False,
+    trust_document: bool = False,
+    skip_adapter_check: bool = False,
+    file_cache: dict[Path, bytes],
+) -> dict[str, Any]:
     # *trust_document*: the caller named this file by path, as `cof check`
     # does — see RunRequest.trust_document.
     # *skip_adapter_check*: passed straight through to `preflight()`. A
@@ -1855,7 +1899,9 @@ def validate(
     # document that validates here also runs — see `preflight`'s own
     # docstring for exactly what stays checked (#265 part 4/9).
     # A skipped (untrusted) project config: the checks below ran without it.
-    config_warnings = config.resolution_warnings() if config is not None else []
+    config_warnings = _coded(
+        config.resolution_warnings() if config is not None else [], "invalid-config"
+    )
     # Same cache-path override `run()` applies (#343): a document named by a
     # path inside a library source's own cache directory is fetched content,
     # so `cof check`'s "Applied host settings" notice and `trusted` merge
@@ -1885,13 +1931,12 @@ def validate(
         trust_document = effective_document_trust(
             trust_document, orchestration_path, library_registry
         )
-    # This command's own load/compile cycle (#405): built once here and
-    # reused below by the actual parse and by `compile_orchestration`
-    # further down, so a `{file: ...}` prompt source referenced from this
-    # document is never read from disk more than once for this one check.
+    # *file_cache* is this command's own load/compile cycle (#405): reused
+    # below by the actual parse and by `compile_orchestration` further down,
+    # so a `{file: ...}` prompt source referenced from this document is never
+    # read from disk more than once for this one check.
     from ..core.prompt_files import read_file_cached
 
-    file_cache: dict[Path, bytes] = {}
     text = (
         read_file_cached(orchestration_path, file_cache)
         .decode("utf-8")
@@ -1900,7 +1945,8 @@ def validate(
         .strip()
     )
     if not text:
-        return {"ok": False, "errors": ["Orchestration file is empty."], "warnings": config_warnings}
+        empty = Finding("Orchestration file is empty.", "empty-document")
+        return {"ok": False, "errors": [empty], "warnings": config_warnings}
 
     # Advisory lint (deprecated aliases, type-keyword effect names). Populated
     # as soon as the document parses and carried through every exit below —
@@ -1919,12 +1965,13 @@ def validate(
         # Host settings the document sets are dropped at run time, or applied
         # with a notice when it is trusted; say which here too, whether or not
         # the rest of the file is valid.
-        lint_warnings += orchestration_host_setting_warnings(
+        host_setting_warnings = orchestration_host_setting_warnings(
             orch,
             config or CircuitryConfig(),
             trust_document=trust_document,
             document_name=orchestration_path.name,
         )
+        lint_warnings += _coded(host_setting_warnings, "host-setting")
 
         document_errors = structural_errors(orch)
         if document_errors:
@@ -1953,7 +2000,7 @@ def validate(
             if allowlist_errors:
                 return {
                     "ok": False,
-                    "errors": allowlist_errors,
+                    "errors": _coded(allowlist_errors, "not-allowed"),
                     "warnings": lint_warnings,
                 }
 
@@ -2048,7 +2095,7 @@ def validate(
         if concurrency_config_errors:
             return {
                 "ok": False,
-                "errors": concurrency_config_errors,
+                "errors": _coded(concurrency_config_errors, "invalid-config"),
                 "warnings": lint_warnings,
             }
         # An alias whose own `api_key_env` is malformed is already reported
@@ -2068,10 +2115,12 @@ def validate(
         if state_config_errors:
             return {
                 "ok": False,
-                "errors": state_config_errors,
+                "errors": _coded(state_config_errors, "invalid-config"),
                 "warnings": lint_warnings,
             }
-        group_name_errors = unknown_concurrency_group_errors(root_def, frozenset(groups))
+        group_name_errors = unknown_concurrency_group_errors(
+            root_def, frozenset(groups), orch
+        )
         if group_name_errors:
             return {
                 "ok": False,
@@ -2085,11 +2134,12 @@ def validate(
             if isinstance(document_adapter, str) and document_adapter.strip()
             else (config.default_adapter if config is not None else None)
         )
-        lint_warnings += image_asset_warnings(
+        image_warnings = image_asset_warnings(
             orch,
             default_adapter=run_adapter,
             runtime_cfg=config.runtime if config is not None else None,
         )
+        lint_warnings += _coded(image_warnings, "image-not-sent")
 
         from ..core.cycle_check import detect_cycles
         cycle = detect_cycles(
@@ -2101,7 +2151,7 @@ def validate(
         if cycle is not None:
             return {
                 "ok": False,
-                "errors": [f"Cycle: {' → '.join(cycle)}"],
+                "errors": [Finding(f"Cycle: {' → '.join(cycle)}", "use-cycle")],
                 "warnings": lint_warnings,
             }
 
@@ -2127,10 +2177,13 @@ def validate(
         if child_check_errors:
             return {
                 "ok": False,
-                "errors": child_check_errors,
+                "errors": _coded(child_check_errors, "child-document"),
                 "warnings": lint_warnings,
             }
-        lint_warnings = [*lint_warnings, *child_check_warnings]
+        lint_warnings = [
+            *lint_warnings,
+            *_coded(child_check_warnings, "child-document"),
+        ]
 
         # Preflight gate (Story 1). Same gating policy as allowlist — only
         # runs when the caller supplied a config so programmatic callers
@@ -2158,10 +2211,13 @@ def validate(
             if preflight_errors:
                 return {
                     "ok": False,
-                    "errors": preflight_errors,
+                    "errors": _coded(preflight_errors, "not-ready"),
                     "warnings": lint_warnings,
                 }
-            lint_warnings = [*lint_warnings, *format_preflight_warnings(soft_results)]
+            lint_warnings = [
+                *lint_warnings,
+                *_coded(format_preflight_warnings(soft_results), "not-ready"),
+            ]
             web_search_engines = [
                 result.message
                 for label, result in preflight_results
@@ -2178,7 +2234,7 @@ def validate(
             **({"web_search": web_search_engines} if web_search_engines else {}),
         }
     except Exception as e:
-        return {"ok": False, "errors": [str(e)], "warnings": lint_warnings}
+        return {"ok": False, "errors": [finding_of(e)], "warnings": lint_warnings}
 
 
 def with_document_aliases(

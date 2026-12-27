@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The `difflib` corpus: `core.document_check._near_miss` (which wraps
+"""The `difflib` corpus: `core.document_check.near_miss` (which wraps
 `difflib.get_close_matches`, cutoff 0.8, plus the `_MISTAKEN_FOR` table) on
 a handful of probe words against Circuitry's own real known-key sets --
 not a hand-typed value, so a future change to a known-key set or to the
@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _compiler_corpus import write_or_check
 
-from circuitry.core.document_check import _known_effect_keys, _near_miss
+from circuitry.core.document_check import _known_effect_keys, near_miss
 
 OUTPUT = (
     Path(__file__).resolve().parent.parent
@@ -69,7 +69,7 @@ def main() -> int:
             {
                 "word": word,
                 "known_set": known_set,
-                "expected": _near_miss(word, known),
+                "expected": near_miss(word, known),
             }
         )
     text = json.dumps(cases, indent=2, ensure_ascii=False) + "\n"

@@ -8,4 +8,4 @@ yield twice 6:11-6:16 [steps[1]] 5:5-7:16
     field type 5:5-5:9 = 5:11-5:16
     field name 6:5-6:9 = 6:11-6:16
     field template 7:5-7:13 = 7:15-7:16
-Error Other [] - top level: 'effects' is a required property
+Error MissingKey [] - top level: 'effects' is a required property
