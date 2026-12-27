@@ -54,12 +54,16 @@ fn the_pages_recorded_documents_are_these() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../app/src/core/recorded-documents.json"
     );
-    // One line for each document.
+    // One line for each document. What electricity can't run is said with its version, which is no
+    // reason to record everything again with every release.
     let documents: Vec<_> = all_documents()
         .iter()
         .map(|document| serde_json::to_string(document).unwrap())
         .collect();
-    let now = format!("[\n{}\n]\n", documents.join(",\n"));
+    let now = format!("[\n{}\n]\n", documents.join(",\n")).replace(
+        concat!("electricity ", env!("CARGO_PKG_VERSION"), " is"),
+        "electricity 0.0.0 is",
+    );
     if std::env::var_os("UPDATE_RECORDED").is_some() {
         std::fs::write(path, &now).unwrap();
     }
