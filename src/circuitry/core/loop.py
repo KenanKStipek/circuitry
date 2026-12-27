@@ -38,8 +38,9 @@ from .disabled import is_disabled_node, is_enabled
 from .effect_identity import model_call, nested_container
 from .label import render_effect_label
 from .resume import effect_completed_ok
+from .scope import enter_container, place_node, with_own_writes
 from .scope import local_writes as _local_writes_state
-from .scope import scope_ctx as _scope_ctx
+from .scope import step_ctx as _step_ctx
 from .store import Store
 from .templates import render_template
 
@@ -301,7 +302,9 @@ class LoopRuntime:
         # The last `mode: decision` answer, None when it had none.
         self._decision: Decision | None = None
 
-    def execute(self, *, store: Store, ctx: dict[str, Any]) -> None:
+    def execute(
+        self, *, store: Store, ctx: dict[str, Any], in_body: bool = False
+    ) -> None:
         # Reset at the top of every execute() call, not just __init__: this
         # same Loop instance re-executes once per outer pass when it sits
         # inside another loop's body or a --state resume, and a prior pass's
@@ -451,6 +454,9 @@ class LoopRuntime:
             if isinstance(pass_labels, list):
                 del pass_labels[resume_from:]
 
+            ctx = enter_container(
+                ctx, store=store, name=self.defn.name, node=node, in_body=in_body
+            )
             child_store = store.child(self.defn.name)
             # Before the first iteration, so the loop's own start brackets
             # every start/complete pair its body produces.
@@ -899,7 +905,7 @@ class LoopRuntime:
                             iter_ctx[self.defn.each_def.as_name] = item
                             iter_ctx["_loop_index"] = idx
                             iter_ctx["iter"] = {"index": idx}
-                            iter_ctx = self._with_prev(iter_ctx, prev_writes)
+                            iter_ctx = self._with_prev(iter_ctx, prev_writes, child_store)
 
                             try:
                                 iter_effects, iter_writes = self._execute_body(
@@ -1052,7 +1058,9 @@ class LoopRuntime:
                                 "iter": {"index": iteration_count - 1, "count": iteration_count},
                             }
                             try:
-                                eval_ctx = _scope_ctx(cond_ctx, last_writes)
+                                eval_ctx = _step_ctx(
+                                cond_ctx, store=child_store, local=last_writes
+                            )
                                 should_continue = self._evaluate_condition(
                                     store=child_store,
                                     ctx=eval_ctx,
@@ -1137,7 +1145,7 @@ class LoopRuntime:
                             "_loop_index": iteration_count,
                             "iter": {"index": iteration_count},
                         }
-                        iter_ctx = self._with_prev(iter_ctx, prev_writes)
+                        iter_ctx = self._with_prev(iter_ctx, prev_writes, child_store)
                         try:
                             iter_effects, last_writes = self._execute_body(
                                 store=child_store,
@@ -1600,7 +1608,10 @@ Answer (yes/no):"""
         return _local_writes_state(iter_store.state, baseline, self._body_names())
 
     def _with_prev(
-        self, iter_ctx: dict[str, Any], prev_writes: dict[str, Any] | None
+        self,
+        iter_ctx: dict[str, Any],
+        prev_writes: dict[str, Any] | None,
+        loop_store: Store,
     ) -> dict[str, Any]:
         """Layer ``prime.<loop>.prev`` onto *iter_ctx* for the pass about to run.
 
@@ -1631,7 +1642,11 @@ Answer (yes/no):"""
         prime[self.defn.name] = own_node
         iter_ctx = dict(iter_ctx)
         iter_ctx["prime"] = prime
-        return iter_ctx
+        names = loop_store.scope_names
+        if names == ("prime", self.defn.name):
+            return iter_ctx
+        # The loop is in a group: `prev` is at its full path too (#1095).
+        return place_node(iter_ctx, names, {**loop_store.state, "prev": prev_writes})
 
     def _execute_body(
         self,
@@ -1696,6 +1711,8 @@ Answer (yes/no):"""
         if self.defn.name:
             iter_key = f"iter_{iteration}"
             iter_store = store.child(iter_key)
+            # In a pass, paths begin with what is in the body.
+            iter_store.scope_names = ("prime",)
         else:
             iter_store = store
 
@@ -1712,6 +1729,11 @@ Answer (yes/no):"""
         # Overlays are always rebuilt from the context the iteration started
         # with, never from the previous overlay — layering copies on copies
         # would freeze whatever the enclosing scope looked like one step ago.
+        if not self.defn.name:
+            # What the pass before left, for the first step of this one.
+            ctx = with_own_writes(
+                ctx, store=iter_store, local=self._local_writes(iter_store, baseline)
+            )
         base_ctx = ctx
         for effect in self.defn.body:
             # A cancelled run (#356) must not start the next
@@ -1748,7 +1770,11 @@ Answer (yes/no):"""
                 executed.append(effect_record)
                 # Expose the skip node to later body effects on the same terms
                 # as a produced one (see the sibling merge below).
-                ctx = _scope_ctx(base_ctx, self._local_writes(iter_store, baseline))
+                ctx = _step_ctx(
+                    base_ctx,
+                    store=iter_store,
+                    local=self._local_writes(iter_store, baseline),
+                )
                 continue
 
             existing_node = iter_store.state.get(name)
@@ -1780,7 +1806,11 @@ Answer (yes/no):"""
                         f" {name} [dim](resumed)[/dim]"
                     )
                 executed.append(effect_record)
-                ctx = _scope_ctx(base_ctx, self._local_writes(iter_store, baseline))
+                ctx = _step_ctx(
+                    base_ctx,
+                    store=iter_store,
+                    local=self._local_writes(iter_store, baseline),
+                )
                 continue
             # The first body effect that isn't reused continues inside
             # itself when it can; every effect after it runs whole. An
@@ -1862,7 +1892,7 @@ Answer (yes/no):"""
                         ancestors=self._child_ancestors,
                         label_prefix=self._label_prefix,
                         resume=effect_resume,
-                    ).execute(store=iter_store, ctx_override=ctx)
+                    ).execute(store=iter_store, ctx_override=ctx, in_body=True)
 
                 elif isinstance(effect, ConditionalDefinition):
                     ConditionalRuntime(
@@ -1878,7 +1908,7 @@ Answer (yes/no):"""
                         depth=self.depth + 1,
                         ancestors=self._child_ancestors,
                         resume=effect_resume,
-                    ).execute(store=iter_store, ctx=ctx)
+                    ).execute(store=iter_store, ctx=ctx, in_body=True)
 
                 elif isinstance(effect, LoopDefinition):
                     LoopRuntime(
@@ -1895,7 +1925,7 @@ Answer (yes/no):"""
                         ancestors=self._child_ancestors,
                         label_prefix=self._label_prefix,
                         resume=effect_resume,
-                    ).execute(store=iter_store, ctx=ctx)
+                    ).execute(store=iter_store, ctx=ctx, in_body=True)
 
                 elif isinstance(effect, ReflectorDefinition):
                     ReflectorRuntime(
@@ -2033,7 +2063,11 @@ Answer (yes/no):"""
             # unnamed loops go through the same overlay, so adding or removing
             # a loop's `name:` no longer silently changes which spelling
             # resolves.
-            ctx = _scope_ctx(base_ctx, self._local_writes(iter_store, baseline))
+            ctx = _step_ctx(
+                base_ctx,
+                store=iter_store,
+                local=self._local_writes(iter_store, baseline),
+            )
 
         return (
             {

@@ -274,6 +274,10 @@ class Store:
     #: label rendered empty, nor for a loop with no ``label:`` at all.
     pass_started: Callable[[str, int, str], None] | None = None
     _path_prefix: str = ""
+    #: The path at which this store's own node is read, name by name from the
+    #: top (``("prime", "group")``). Not :attr:`own_path`: a pass of a named
+    #: loop starts again at ``("prime",)``.
+    scope_names: tuple[str, ...] = ()
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
     #: The top-level state dict this store is a view into; None for a root.
     _root_state: dict[str, Any] | None = field(default=None, repr=False)
@@ -391,6 +395,7 @@ class Store:
             open_instance_id=self.open_instance_id,
             pass_started=self.pass_started,
             _path_prefix=new_prefix,
+            scope_names=(*self.scope_names, path),
             _lock=self._lock,
             _root_state=self.root_state,
             _true_root=self.true_root_state,
@@ -460,6 +465,7 @@ class Store:
                     self.open_instance_id, self._path_prefix
                 ),
                 pass_started=_prefixed_pass_started_cb(self.pass_started, self._path_prefix),
+                scope_names=self.scope_names,
                 _lock=self._lock,
                 _true_root=self.true_root_state,
             )

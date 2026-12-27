@@ -24,7 +24,7 @@ from .disabled import is_enabled
 from .effect_identity import model_call
 from .label import render_effect_label
 from .resume import effect_completed_ok
-from .scope import local_writes, scope_ctx
+from .scope import enter_container, local_writes, step_ctx
 from .store import Store
 from .templates import render_template
 
@@ -161,7 +161,9 @@ class ConditionalRuntime:
         # The last `mode: decision` answer, None when it had none.
         self._decision: Decision | None = None
 
-    def execute(self, *, store: Store, ctx: dict[str, Any]) -> None:
+    def execute(
+        self, *, store: Store, ctx: dict[str, Any], in_body: bool = False
+    ) -> None:
         # Named decision: create a node for this conditional
         # Transparent control: effects merge directly into parent
         is_named = bool(self.defn.name)
@@ -196,6 +198,9 @@ class ConditionalRuntime:
                 meta["label"] = label
             else:
                 meta.pop("label", None)
+            ctx = enter_container(
+                ctx, store=store, name=self.defn.name, node=node, in_body=in_body
+            )
             child_store = store.child(self.defn.name)
             # Before the condition is evaluated, so the decision's own start
             # brackets every start/complete pair its branch produces.
@@ -374,8 +379,12 @@ class ConditionalRuntime:
                     executed_effects.append(effect_record)
                     # Expose the skip node to later branch steps on the same
                     # terms as a produced one (see the sibling merge below).
-                    ctx = scope_ctx(
-                        base_ctx, local_writes(child_store.state, branch_baseline, branch_names)
+                    ctx = step_ctx(
+                        base_ctx,
+                        store=child_store,
+                        local=local_writes(
+                            child_store.state, branch_baseline, branch_names
+                        ),
                     )
                     continue
 
@@ -408,8 +417,12 @@ class ConditionalRuntime:
                             f" {name} [dim](resumed)[/dim]"
                         )
                     executed_effects.append(effect_record)
-                    ctx = scope_ctx(
-                        base_ctx, local_writes(child_store.state, branch_baseline, branch_names)
+                    ctx = step_ctx(
+                        base_ctx,
+                        store=child_store,
+                        local=local_writes(
+                            child_store.state, branch_baseline, branch_names
+                        ),
                     )
                     continue
                 # The first branch effect that isn't reused continues inside
@@ -460,7 +473,7 @@ class ConditionalRuntime:
                             depth=self.depth + 2,
                             ancestors=self._ancestors,
                             resume=effect_resume,
-                        ).execute(store=child_store, ctx_override=ctx)
+                        ).execute(store=child_store, ctx_override=ctx, in_body=True)
 
                     elif isinstance(effect, ConditionalDefinition):
                         ConditionalRuntime(
@@ -476,7 +489,7 @@ class ConditionalRuntime:
                             depth=self.depth + 1,
                             ancestors=self._ancestors,
                             resume=effect_resume,
-                        ).execute(store=child_store, ctx=ctx)
+                        ).execute(store=child_store, ctx=ctx, in_body=True)
 
                     elif isinstance(effect, LoopDefinition):
                         LoopRuntime(
@@ -492,7 +505,7 @@ class ConditionalRuntime:
                             depth=self.depth + 1,
                             ancestors=self._ancestors,
                             resume=effect_resume,
-                        ).execute(store=child_store, ctx=ctx)
+                        ).execute(store=child_store, ctx=ctx, in_body=True)
 
                     elif isinstance(effect, ReflectorDefinition):
                         ReflectorRuntime(
@@ -589,8 +602,12 @@ class ConditionalRuntime:
                 # {{prime.<step>.value}} and the bare {{<step>.value}}. This is
                 # what lets a step read a sibling earlier in the same branch,
                 # in a loop body exactly as at the top level.
-                ctx = scope_ctx(
-                    base_ctx, local_writes(child_store.state, branch_baseline, branch_names)
+                ctx = step_ctx(
+                    base_ctx,
+                    store=child_store,
+                    local=local_writes(
+                        child_store.state, branch_baseline, branch_names
+                    ),
                 )
 
             if node:

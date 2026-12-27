@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .store import Store
 
 
 def scope_ctx(ctx: dict[str, Any], local: dict[str, Any]) -> dict[str, Any]:
@@ -44,3 +47,74 @@ def local_writes(
         for key, value in state.items()
         if key not in baseline or key in own_names
     }
+
+
+def enter_container(
+    ctx: dict[str, Any],
+    *,
+    store: Store,
+    name: str,
+    node: dict[str, Any],
+    in_body: bool,
+) -> dict[str, Any]:
+    """What the steps in a container that starts now read: *ctx* with the
+    container's live *node* at its full path (#1095).
+
+    Mostly it is there already. It isn't when ``prime`` is a copy that an
+    ``if`` branch or a loop pass made before the container existed, or when
+    the container is in a branch of a tree, whose writes nobody sees before
+    the tree is done. Then only the dicts on the way to it are copied.
+
+    *in_body*: the container stands directly in an ``if`` branch or in a loop's
+    body, where the steps after it read it as ``prime.<name>``. So do the
+    steps in it, unless that is the name of the outermost container around.
+    """
+    names = store.scope_names
+    if in_body and names[1:2] != (name,):
+        ctx = place_node(ctx, ("prime", name), node)
+    return place_node(ctx, (*names, name), node)
+
+
+def step_ctx(
+    ctx: dict[str, Any], *, store: Store, local: dict[str, Any]
+) -> dict[str, Any]:
+    """:func:`scope_ctx`, with the writes also at the full path of the
+    container that they are in. An unnamed ``if`` or loop writes into the
+    container around it, and in a branch of a tree that isn't in *ctx*."""
+    return with_own_writes(scope_ctx(ctx, local), store=store, local=local)
+
+
+def with_own_writes(
+    ctx: dict[str, Any], *, store: Store, local: dict[str, Any]
+) -> dict[str, Any]:
+    """*ctx* with the *local* writes at *store*'s own full path, if its node
+    isn't there anyway."""
+    names = store.scope_names
+    if not local or len(names) < 2:
+        return ctx
+    node = _node_at(ctx, names)
+    if node is store.state:
+        return ctx
+    around = node if isinstance(node, dict) else {}
+    return place_node(ctx, names, {**around, **local})
+
+
+def _node_at(ctx: dict[str, Any], names: tuple[str, ...]) -> Any:
+    node: Any = ctx
+    for name in names:
+        node = node.get(name) if isinstance(node, dict) else None
+    return node
+
+
+def place_node(
+    ctx: dict[str, Any], names: tuple[str, ...], node: dict[str, Any]
+) -> dict[str, Any]:
+    """*ctx* with *node* at the path *names*. Copies the dicts on the way,
+    and nothing if *node* is there already."""
+    if _node_at(ctx, names) is node:
+        return ctx
+    head, rest = names[0], names[1:]
+    if not rest:
+        return {**ctx, head: node}
+    inner = ctx.get(head)
+    return {**ctx, head: place_node(inner if isinstance(inner, dict) else {}, rest, node)}
