@@ -1,10 +1,9 @@
 """The README and the guidebook share one running example: an issue-to-fix agent.
 
 These tests hold the pieces that span files together: the README's first
-orchestration and the chapter 14 capstone validate as the files a reader would
+orchestration and the last chapter's documents validate as the files a reader would
 save, the book build lists every chapter, and every relative link and anchor in
-the README, the docs index and the guidebook resolves (chapter 14 was renamed,
-and a stale link fails silently on GitHub).
+the README and in `docs/` resolves (a stale one fails silently on GitHub).
 """
 
 from __future__ import annotations
@@ -63,7 +62,7 @@ def _build_script_parts() -> list[str]:
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return [name for _, chapters in module.PARTS for name in chapters]
+    return module.chapters()
 
 
 def test_book_build_lists_every_chapter_in_order() -> None:
@@ -89,7 +88,7 @@ def _anchors(path: Path) -> set[str]:
     return anchors
 
 
-_LINKED_DOCS = [README, Path("docs/index.md"), *sorted(GUIDEBOOK.glob("*.md"))]
+_LINKED_DOCS = [README, *sorted(Path("docs").rglob("*.md"))]
 
 
 @pytest.mark.parametrize("doc", _LINKED_DOCS, ids=[str(p) for p in _LINKED_DOCS])

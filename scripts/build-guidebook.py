@@ -193,8 +193,17 @@ def _latex(raw: str) -> str:
 
 
 def _unnumbered(md: str) -> str:
-    """*md* with its (shifted) chapter headings out of the numbering."""
-    return re.sub(r"^(## .+?)\s*$", r"\1 {-}", md, flags=re.MULTILINE)
+    """*md* with its (shifted) chapter headings out of the numbering. LaTeX
+    leaves the last numbered chapter in the page's head there, so say which."""
+    return re.sub(
+        r"^## (.+?)\s*$",
+        lambda m: (
+            f"## {m.group(1)} {{-}}\n\n"
+            + _latex(f"\\markright{{\\MakeUppercase{{{m.group(1)}}}}}").rstrip()
+        ),
+        md,
+        flags=re.MULTILINE,
+    )
 
 
 def assemble(include_figure: Path | None, *, for_epub: bool = False) -> str:
@@ -256,9 +265,18 @@ def assemble(include_figure: Path | None, *, for_epub: bool = False) -> str:
                 )
             out.append(_rewrite_links(_unnumbered(body), anchors).strip() + "\n\n")
         out += [chapter(name, str(next(numbers))) for name in names]
-    # Appendices: LaTeX letters them (A, B, …) and gives them a part of their own.
-    out.append("# Appendices {-}\n\n")
-    out.append(_latex("\\appendix"))
+    # Appendices: LaTeX letters them (A, B, …). Written out for it, because
+    # pandoc's own heading would put the page after this one in the contents.
+    if for_epub:
+        out.append("# Appendices {-}\n\n")
+    else:
+        out.append(
+            _latex(
+                "\\clearpage\\phantomsection\n"
+                "\\addcontentsline{toc}{part}{Appendices}\\part*{Appendices}\n"
+                "\\appendix"
+            )
+        )
     out += [chapter(name, "ABCDEFG"[i]) for i, name in enumerate(APPENDICES)]
     return "".join(out)
 
@@ -276,8 +294,8 @@ def _latex_front() -> str:
     dedication = front_matter()["dedication"].strip("*")
     return (
         "\\thispagestyle{empty}\\vspace*{\\fill}\n"
-        f"\\noindent This book describes Circuitry {version()}. The newest edition is at "
-        "\\url{https://kenankstipek.github.io/circuitry/}.\n"
+        f"\\noindent This book describes Circuitry {version()}. \\\\"
+        "The newest edition is at \\url{https://kenankstipek.github.io/circuitry/}.\n"
         "\\clearpage\\thispagestyle{empty}\\vspace*{0.25\\textheight}\n"
         f"\\begin{{center}}\\itshape {dedication}\\end{{center}}\n"
         "\\clearpage\n"
@@ -296,6 +314,11 @@ LATEX_HEADER = r"""
 \usepackage{etoolbox}
 \usepackage{microtype}
 \setlength{\emergencystretch}{3em}
+% Room for the numbers of chapters and sections from 10 on in the contents.
+\makeatletter
+\patchcmd{\l@chapter}{1.5em}{2em}{}{}
+\renewcommand*\l@section{\@dottedtocline{1}{2em}{3em}}
+\makeatother
 % The serif and the oblique mono lack a few symbols the guidebook leans on;
 % borrow them from DejaVu Sans, which has the full Dingbats/Misc Symbols blocks.
 \usepackage{newunicodechar}

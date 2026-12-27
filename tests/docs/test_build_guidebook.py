@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -28,8 +30,9 @@ def script() -> ModuleType:
 
 
 def _sources(script: ModuleType) -> list[Path]:
-    names = [name for _, chapters in script.PARTS for name in chapters]
-    return [script.GUIDEBOOK / name for name in [*names, *script.APPENDICES]]
+    return [
+        script.GUIDEBOOK / name for name in [*script.chapters(), *script.APPENDICES]
+    ]
 
 
 def test_every_code_block_is_in_the_book_as_it_is_in_its_chapter(
@@ -73,3 +76,60 @@ def test_only_headings_outside_a_code_block_shift(
 ) -> None:
     shifted = script._shift_headings(f"# Title\n\n{block}\n## Section\n")
     assert shifted == f"## Title\n\n{block}\n### Section\n"
+
+
+def test_the_book_has_every_file_of_the_guidebook(script: ModuleType) -> None:
+    used = {path.name for path in _sources(script)} | set(script.OPENINGS.values())
+    files = {path.name for path in script.GUIDEBOOK.glob("*.md")}
+    assert files - used == {script.FRONT, "README.md", "build.md"}
+
+
+@pytest.mark.parametrize("for_epub", [False, True], ids=["pdf", "epub"])
+def test_the_front_matter_stands_before_the_first_chapter(
+    script: ModuleType, for_epub: bool
+) -> None:
+    book = script.assemble(None, for_epub=for_epub)
+    before = book[: book.index("First run {#first-run}")]
+    front = script.front_matter()
+    for piece in ("acknowledgements", "preface"):
+        for paragraph in front[piece].split("\n\n")[1:]:
+            assert paragraph in before
+    assert "<!--" not in before
+    # The PDF has these before its contents.
+    opening = before if for_epub else script._latex_front()
+    assert front["dedication"].strip("*") in opening
+    assert f"describes Circuitry {script.version()}." in opening
+
+
+def test_part_two_begins_with_its_opening(script: ModuleType) -> None:
+    book = script.assemble(None)
+    part = book.index("\n# The machine steering itself\n")
+    opening = book.index("\n## What Circuitry borrows from Gordon Pask {-}\n")
+    assert book.index("\n## Errors {#errors}\n") < part < opening
+    assert opening < book.index("\n## If {#if}\n")
+
+
+def test_an_epub_has_the_numbers_that_the_text_uses(script: ModuleType) -> None:
+    book = script.assemble(None, for_epub=True)
+    for name in script.chapters():
+        title = script._chapter_title((script.GUIDEBOOK / name).read_text("utf-8"))
+        assert f"\n## {int(name[:2])}. {title} {{#" in book
+    assert "\n# Part II. The machine steering itself\n" in book
+
+
+def test_every_link_inside_the_book_has_its_heading(script: ModuleType) -> None:
+    book = CODE_BLOCK.sub("", script.assemble(None))
+    pinned = set(re.findall(r"\{#([\w-]+)\}$", book, re.MULTILINE))
+    titles = {script._slug(title) for _, title in HEADING.findall(book)}
+    links = set(re.findall(r"\]\(#([^)]+)\)", book))
+    assert links and links <= pinned | titles
+
+
+def test_the_appendices_from_the_code_are_up_to_date() -> None:
+    run = subprocess.run(
+        [sys.executable, "scripts/generate-guidebook-appendices.py", "--check"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stderr
