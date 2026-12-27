@@ -44,6 +44,12 @@ test("fifty needs and a very long name leave what the document uses and the butt
     expect(await body.evaluate((it) => [it.scrollTop, it.scrollWidth - it.clientWidth])).toEqual([0, 0]);
     if (needs === "many") expect(await body.evaluate((it) => it.scrollHeight > it.clientHeight)).toBe(true);
     await body.evaluate((it) => it.scrollTo(0, it.scrollHeight));
+    if (needs === "long") {
+      // The name is in the refusal, too.
+      await dialog.getByRole("button", { name: "Allow and Run" }).click();
+      await expect(dialog.getByRole("alert")).toContainText("Nobody has allowed it yet to use hub:part/");
+      await expect(dialog.getByRole("button", { name: "Allow and Run" })).toBeInViewport({ ratio: 1 });
+    }
     await expect(dialog.getByText("It uses: shell, network")).toBeInViewport({ ratio: 1 });
   }
 });

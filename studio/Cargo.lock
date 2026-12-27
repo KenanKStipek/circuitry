@@ -4105,7 +4105,6 @@ dependencies = [
  "electricity-config",
  "electricity-json",
  "electricity-platform",
- "electricity-redaction",
  "electricity-value",
  "electricity-yaml",
  "gio",

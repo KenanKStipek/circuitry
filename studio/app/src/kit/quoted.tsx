@@ -1,8 +1,5 @@
-/**
- * What can't be seen, or turns the text after it around: control characters, direction marks, and signs without
- * any width. The two joiners (U+200C, U+200D) belong to how some scripts and emoji are written.
- */
-const HIDDEN = /[\p{Cc}\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu;
+/** What can't be seen, or turns the text after it around. U+2800 is a sign without any dots. */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Bidi_Control}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
 /** A text of a document as it is, with a name for what nobody would see: `a\u{202e}b`. */
 export const visible = (text: string) => text.replaceAll(HIDDEN, (sign) => `\\u{${sign.codePointAt(0)!.toString(16)}}`);

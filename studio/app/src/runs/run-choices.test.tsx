@@ -164,7 +164,7 @@ it("says which needs are a library document's, and where that yes is kept", asyn
 it("shows what the document sets for its run whole, with the reason, and what can't be read", async () => {
   const value = `"/tmp/${"x".repeat(3000)}.sh"`;
   const path = "runtime.adapters.claude_code.binary";
-  const settings = [{ path, value, about: "adapter program: what Circuitry executes" }];
+  const settings = [{ path, value, runs: true, about: "adapter program: what Circuitry executes" }];
   const { press, openFolder } = await open("", {
     beforeRun: async () => before({ settings, not_read: ["child.toon"], asks: ["one", "two"] }),
   });
@@ -172,7 +172,7 @@ it("shows what the document sets for its run whole, with the reason, and what ca
   await press("▶ Run");
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain(`▲ ${path} = ${value}adapter program: what Circuitry executes`);
-  expect(dialog.textContent).toContain("It sets: 1 setting of its own run");
+  expect(dialog.textContent).toContain("It sets which program runs");
   expect(dialog.textContent).toContain("Can’t be read here: child.toon. What it needs isn’t known.");
   expect(screen.getByRole("button", { name: "Allow and Run" })).toBeTruthy();
 });

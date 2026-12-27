@@ -1396,8 +1396,10 @@ export type SavedTheme_Serialize = {
 export type Setting = {
 	/**  `runtime.adapters.claude_code.binary` */
 	path: string,
-	/**  All of it as JSON, but for keys and passwords. */
+	/**  All of it as JSON. */
 	value: string,
+	/**  It decides which program runs. These are the first ones. */
+	runs: boolean,
 	/**  Why it matters, in the words of `cof trust`. */
 	about: string,
 };

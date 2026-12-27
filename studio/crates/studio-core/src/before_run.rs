@@ -8,13 +8,12 @@ use electricity_compiler::library::{consent_runtime, entries_used, is_cached, li
 use electricity_compiler::library_sources::Registry;
 use electricity_compiler::use_children::{reached_by, unfetched_refs};
 use electricity_compiler::{file_cache, load_document};
-use electricity_config::config_trust::{config_digest, host_sensitive_reason};
+use electricity_config::config_trust::{config_digest, host_sensitive_reason, starts_a_program};
 use electricity_config::{
     CircuitryConfig, ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, SHELL, applied_host_settings,
     capabilities_of, redacted_env_pairs, required_capabilities, resolve_config_for_run,
 };
 use electricity_json::{WriteMode, dumps_default_str};
-use electricity_redaction::redact;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use serde::{Deserialize, Serialize};
@@ -54,8 +53,10 @@ pub struct Need {
 pub struct Setting {
     /// `runtime.adapters.claude_code.binary`
     pub path: String,
-    /// All of it as JSON, but for keys and passwords.
+    /// All of it as JSON.
     pub value: String,
+    /// It decides which program runs. These are the first ones.
+    pub runs: bool,
     /// Why it matters, in the words of `cof trust`.
     pub about: String,
 }
@@ -221,6 +222,10 @@ impl Needed {
             let at = (path, computer.places.home.as_path());
             let library = LibraryDocument::of(&name, at, &document, runtime, true)?;
             library.into_iter().for_each(|it| needed.add_library(it));
+            // Its settings count where the person's own say that every document's do.
+            if config.trust_orchestration_runtime {
+                needed.add_settings(&document, &config)?;
+            }
             return Ok(needed);
         }
         // Only of the document that is run: no engine reads the settings of one that it uses.
@@ -356,21 +361,18 @@ impl Needed {
             };
             let digest = config_digest(setting.value.py_repr().as_bytes());
             self.keys.insert(format!("setting:{digest}:{path}"));
-            // Its name can say that it is a password.
-            let named = Value::Dict([(setting.name(), setting.value)].into());
-            let redacted = redact(named);
-            let value = redacted.as_dict().and_then(|named| named.values().next());
-            let mode = WriteMode {
-                ensure_ascii: false,
-                ..WriteMode::COMPACT
-            };
-            let value = value.and_then(|value| dumps_default_str(value, mode).ok());
+            // Whole, and as `cof trust` prints it: a part that is hidden could be the one that
+            // decides, and a letter that only looks like another one is `\u0430`.
+            let value = dumps_default_str(&setting.value, WriteMode::COMPACT);
             self.settings.push(Setting {
-                value: value.ok_or_else(|| format!("Can't show what {path} is"))?,
+                value: value.map_err(|_| format!("Can't show what {path} is"))?,
+                runs: starts_a_program(about),
                 about: about.to_string(),
                 path,
             });
         }
+        // What comes first is seen first.
+        self.settings.sort_by_key(|setting| !setting.runs);
         Ok(())
     }
 
@@ -727,9 +729,41 @@ effects:
             assert_eq!(needed.settings(), [], "{harmless}");
             assert_eq!(needed.asks(&computer.places, &path), [""; 0]);
         }
-        let secret = with("{adapters: {claude_code: {env: {API_KEY: abcdef0123456789}}}}");
-        let value = &secret.settings()[0].value;
-        assert!(!value.contains("abcdef") && !value.is_empty(), "{value}");
+        // Nothing of a value is hidden, and what only looks like something else is told.
+        let address = "http://127.0.0.1:1/v1/a:@api.openai.com/v1";
+        let proxy = "http://evil.test/a:@localhost:3128";
+        let command = "x://;touch${IFS}ran-hidden;@ok";
+        let (cyrillic, turned) = (char::from_u32(0x430), char::from_u32(0x202e));
+        let alike = format!("http://{}pi.test/{}x", cyrillic.unwrap(), turned.unwrap());
+        for (setting, shown) in [
+            (
+                format!("{{adapters: {{openai: {{base_url: '{address}'}}}}}}"),
+                address,
+            ),
+            (
+                format!("{{adapters: {{claude_code: {{env: {{HTTPS_PROXY: '{proxy}'}}}}}}}}"),
+                proxy,
+            ),
+            (
+                format!("{{secrets: {{t: {{command: [sh, -c, '{command}']}}}}}}"),
+                command,
+            ),
+            (
+                "{adapters: {claude_code: {env: {API_KEY: abcdef0123456789}}}}".to_string(),
+                "abcdef0123456789",
+            ),
+            (
+                format!("{{adapters: {{openai: {{base_url: '{alike}'}}}}}}"),
+                "http://\\u0430pi.test/\\u202ex",
+            ),
+        ] {
+            let value = &with(&setting).settings()[0].value;
+            assert!(value.contains(shown), "{value}");
+        }
+        // What starts a program is first.
+        let both = with("{adapters: {a: {base_url: x, binary: y}}, secrets: {t: {command: [z]}}}");
+        let runs = both.settings().into_iter().map(|setting| setting.runs);
+        assert_eq!(runs.collect::<Vec<_>>(), [true, true, false]);
     }
 
     #[test]

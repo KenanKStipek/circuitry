@@ -1,5 +1,5 @@
 import { createSignal, For, onSettled, Show } from "solid-js";
-import type { Engines } from "../core/core";
+import type { Engines, Setting } from "../core/core";
 import { several } from "../drawing/words";
 import { Button } from "../kit/button";
 import { Dialog } from "../kit/dialog";
@@ -43,6 +43,13 @@ function FromLibrary(props: { all: { name: string; place: string }[] }) {
       )}
     </For>
   );
+}
+
+/** Which program runs is said by itself: it is what matters most. */
+function whatItSets(settings: Setting[]) {
+  const others = settings.filter(({ runs }) => !runs).length;
+  if (others === settings.length) return `It sets: ${several(others, "setting")} of its own run`;
+  return `It sets which program runs${others === 0 ? "" : `, and ${several(others, "other setting")} of its own run`}`;
 }
 
 /** The names of documents, in a sentence. */
@@ -132,7 +139,7 @@ function RunForm(props: { asked: Asked }) {
             </h3>
           </Show>
           <Show when={before().settings.length > 0}>
-            <h3 class="sub">It sets: {several(before().settings.length, "setting")} of its own run</h3>
+            <h3 class="sub">{whatItSets(before().settings)}</h3>
           </Show>
           <Show when={unknown() > 0}>
             <h3 class="sub">Not known: the needs of {several(unknown(), "document")} that it uses</h3>

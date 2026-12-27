@@ -471,8 +471,11 @@ fn a_library_document_is_asked_about_once_until_it_changes() {
     let [library] = &before.library[..] else {
         panic!("{:?}", before.library);
     };
-    let place = Path::new("~/project/shelf/list.yml").display().to_string();
-    assert_eq!((&*library.name, &library.place), ("shelf:list", &place));
+    let place = library.place.replace('\\', "/");
+    assert_eq!(
+        (&*library.name, &*place),
+        ("shelf:list", "~/project/shelf/list.yml")
+    );
     assert_eq!(library_words(&before.asks), ["shelf:list · shell"]);
     assert_eq!(before.needs[0].by, ["shelf:list · ls · shell"]);
     assert!(before.not_found.is_empty() && before.asks.len() == 1);
@@ -600,6 +603,29 @@ fn a_program_that_the_document_names_starts_only_after_a_yes_and_one_of_a_used_d
         page = desk.open();
     }
     assert!(!other_ran.exists() && !configured_ran.exists());
+}
+
+#[test]
+fn the_settings_of_a_fetched_document_are_told_where_the_person_trusts_every_document() {
+    let desk = Desk::new();
+    desk.has_libraries();
+    let cached = desk
+        .places
+        .home
+        .join(".cache/circuitry/library/hub/abc/fetched.yml");
+    std::fs::write(
+        &cached,
+        "runtime: {adapters: {a: {binary: x}}}\neffects: []\n",
+    )
+    .unwrap();
+    let page = desk.open();
+    let settings = || page.runs.before_run(&cached, None).unwrap().settings;
+    assert_eq!(settings(), []);
+    let config = desk.places.home.join(".config/circuitry/config.json");
+    let mut all: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    all["trust_orchestration_runtime"] = json!(true);
+    std::fs::write(&config, all.to_string()).unwrap();
+    assert_eq!(settings()[0].path, "runtime.adapters.a.binary");
 }
 
 #[test]

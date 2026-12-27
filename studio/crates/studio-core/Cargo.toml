@@ -14,7 +14,6 @@ electricity-compiler = { path = "../../../electricity/crates/electricity-compile
 electricity-config = { path = "../../../electricity/crates/electricity-config" }
 electricity-json = { path = "../../../electricity/crates/electricity-json" }
 electricity-platform = { path = "../../../electricity/crates/electricity-platform" }
-electricity-redaction = { path = "../../../electricity/crates/electricity-redaction" }
 electricity-value = { path = "../../../electricity/crates/electricity-value" }
 electricity-yaml = { path = "../../../electricity/crates/electricity-yaml" }
 # Runs, their numbers and their words, as osi has them.

@@ -191,6 +191,13 @@ pub fn host_sensitive_reason(dotted_key: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether a [`host_sensitive_reason`] is that the setting decides which program
+/// or code runs.
+pub fn starts_a_program(reason: &str) -> bool {
+    let words = ["Circuitry executes", "Circuitry starts", "imports Python"];
+    words.iter().any(|words| reason.contains(words))
+}
+
 /// Python's `shlex.quote`, narrowed to what a filesystem path ever
 /// needs: empty, or containing anything outside
 /// `[A-Za-z0-9_@%+=:,./-]`, is single-quoted (with any embedded `'`
@@ -300,6 +307,23 @@ mod tests {
         env.insert(TRUST_PROJECT_CONFIG_ENV.to_string(), "1".to_string());
         let state = check_trust(&config_path, b"{}", &store_path, &env);
         assert_eq!(state, TrustState::Env);
+    }
+
+    #[test]
+    fn a_reason_says_whether_a_program_starts() {
+        for (key, starts) in [
+            ("runtime.adapters.claude_code.binary", true),
+            ("runtime.plugins.git.env.PATH", true),
+            ("runtime.plugins.mcp.servers.fs.command", true),
+            ("runtime.secrets.token.command", true),
+            ("plugins", true),
+            ("runtime.adapters.openai.base_url", false),
+            ("runtime.secrets.token.env", false),
+            ("runtime.library.sources", false),
+        ] {
+            let reason = host_sensitive_reason(key).unwrap();
+            assert_eq!(starts_a_program(reason), starts, "{key}");
+        }
     }
 
     #[test]

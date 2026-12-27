@@ -208,6 +208,12 @@
   .run-dialog .pane-actions {
     flex: none;
   }
+  /* A name of the document's can be in it. It never pushes the buttons away. */
+  .run-dialog .form-error {
+    flex: none;
+    max-height: 88px;
+    overflow-y: auto;
+  }
   .run-title {
     font-family: var(--mono);
   }

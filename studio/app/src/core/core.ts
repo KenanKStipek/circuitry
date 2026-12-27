@@ -40,6 +40,7 @@ import type {
 } from "./bindings";
 
 export type {
+  Setting,
   Branch,
   Colors,
   DraftTheme,
