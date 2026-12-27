@@ -81,6 +81,7 @@ effects:
       - type: use
         name: tests
         path: tests.yml
+        expect: "value.passed || size(value.failures) > 0"
         inputs:
           folder: "{{{input.repo}}}/../agent-bench"
     finally:

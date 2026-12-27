@@ -26,11 +26,15 @@
 
 **Document.** A YAML file that says what a run does: a list of steps, and the limits they work in. The reference also calls it an *orchestration*.
 
+**Dry run.** Going through a document without asking a model or starting a tool, to see the prompts that it would send.
+
 **Effect.** What the reference and the program's messages call a step.
 
 **Event.** One thing that happened in a run, such as the start or the end of a step. `--events` writes each as a line of JSON.
 
 **Exit code.** The number with which a program ends. 0 means that all went well.
+
+**Expectation.** A rule under `expect` that the result of a step must fulfil. If it doesn't, the step has failed.
 
 **Fallback.** Another model or provider that is asked when the first one fails, or answers in the wrong form.
 

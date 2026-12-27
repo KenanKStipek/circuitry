@@ -1,0 +1,42 @@
+{
+  "prime.facts": [
+    {
+      "text": "{\"kind\":\"bug\",\"error\":\"invalid duration\"}"
+    }
+  ],
+  "prime.drafts.title": [
+    {
+      "text": "Duration Parsing Fails for 1h30m"
+    }
+  ],
+  "prime.drafts.reply": [
+    {
+      "text": "Thank you for reporting this issue. We will look into it this week."
+    }
+  ],
+  "prime.known.duplicates.same": [
+    {
+      "text": "[103,121]"
+    }
+  ],
+  "prime.look.bug.reasons.iter_0.reason": [
+    {
+      "text": "The regex `r\"(\\d+)([smh])\"` only matches a single number‑and‑unit pair, so a compound duration like `\"1h30m\"` (or `\"2m5s\"`) doesn't match `fullmatch` and falls through to the `ValueError` — it needs to find all number/unit pairs (e.g. with `re.findall`) and sum them."
+    }
+  ],
+  "prime.look.bug.reasons.iter_1.reason": [
+    {
+      "text": "The regex `r\"(\\d+)([smh])\"` only matches a single number‑unit pair, so a compound duration like `\"2m5s\"` doesn't `fullmatch` and the function wrongly raises `ValueError` — it needs to match repeated `\\d+[smh]` segments and sum them (the two passing tests are just single-unit inputs)."
+    }
+  ],
+  "prime.look.bug.plan": [
+    {
+      "text": "**Repair plan — `parse_duration` in `durations.py`**\n\n1. **Line 10** — replace the single‑pair `re.fullmatch` with a pattern that repeats the number‑and‑unit segment (and collect all matches, e.g. via `re.findall`) so `\"1h30m\"` yields two pairs instead of none.\n2. **Lines 11–12** — change the guard from \"no match object\" to \"no pairs collected\", so the same `ValueError(\"invalid duration\")` still fires for empty input, unknown units, or leftover characters.\n3. **Lines 13–14** — replace the two‑variable unpack and single multiply with a loop that accumulates each pair's `int(number) * SECONDS[unit]` and returns the total; then re‑run the durations tests to confirm both `90m` and `1h30m` pass."
+    }
+  ],
+  "prime.repair.attempts.iter_0.code": [
+    {
+      "text": "\"\"\"Durations as people write them: 90s, 5m, 2h.\"\"\"\n\nimport re\n\nSECONDS = {\"s\": 1, \"m\": 60, \"h\": 3600}\n\n\ndef parse_duration(text):\n    \"\"\"Return the number of seconds in a duration.\"\"\"\n    cleaned = text.strip()\n    pairs = re.findall(r\"(\\d+)([smh])\", cleaned)\n    if not pairs or re.sub(r\"\\d+[smh]\", \"\", cleaned):\n        raise ValueError(\"invalid duration\")\n    total = 0\n    for number, unit in pairs:\n        total += int(number) * SECONDS[unit]\n    return total"
+    }
+  ]
+}

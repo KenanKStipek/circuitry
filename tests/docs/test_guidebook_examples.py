@@ -39,7 +39,7 @@ PROFILES = sorted((GUIDEBOOK / "examples" / "profiles").glob("*.yml"))
 EXAMPLES = sorted({*(GUIDEBOOK / "examples").rglob("*.yml")} - {*PROFILES})
 # Chapters whose code fits a printed page.
 FITTING_CHAPTERS = [
-    path.name for path in sorted(GUIDEBOOK.glob("[01][0-9]-*.md")) if path.name < "18"
+    path.name for path in sorted(GUIDEBOOK.glob("[01][0-9]-*.md")) if path.name < "19"
 ]
 PAGE_WIDTH = 68
 CODE_BLOCK = re.compile(r"^```[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)

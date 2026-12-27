@@ -900,7 +900,9 @@ def test_a_group_whose_copy_is_gone_starts_over(restart: bool, repo: Path) -> No
     agent = _agent_of_chapter_17(repo)
     bug = repo.parent / "agent" / "bug.yml"
     document = yaml.safe_load(bug.read_text("utf-8"))
-    assert document["effects"][1] in [
+    before = yaml.safe_load(bug.read_text("utf-8"))["effects"][1]
+    del before["effects"][1]["expect"]  # Chapter 18 adds it.
+    assert before in [
         step
         for block in _blocks("17-resuming", "yaml")
         if isinstance(steps := yaml.safe_load(block), list)
@@ -930,3 +932,130 @@ def test_a_group_whose_copy_is_gone_starts_over(restart: bool, repo: Path) -> No
     assert second.ok is restart, second.error
     if not restart:
         assert "bench.tests" in (second.error or "")
+
+
+needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="the script needs jq")
+
+
+def _folder_of_the_reader(repo: Path) -> Path:
+    """The examples as a reader has them, with `cof` on the `PATH`."""
+    folder = repo.parent
+    for name in ("agent", "tests", "profiles"):
+        shutil.copytree(EXAMPLES / name, folder / name)
+    for name in ("test.sh", "cases.sh", "cases.json"):
+        shutil.copy(EXAMPLES / name, folder / name)
+    shutil.copy(EXAMPLES / "18-testing.yml", folder / "triage.yml")
+    cof = folder / "bin" / "cof"
+    main = "from circuitry.cli.app import app; app()"
+    cof.write_text(f'#!/bin/sh\nexec "{sys.executable}" -c "{main}" "$@"\n', "utf-8")
+    cof.chmod(0o755)
+    return folder
+
+
+def _sh(folder: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["sh", *args],
+        cwd=folder,
+        env={**os.environ, "HOME": str(folder / "home")},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_testing_chapter_shows_its_files() -> None:
+    chapter = "18-testing"
+    for name in ("test.sh", "cases.sh"):
+        assert (EXAMPLES / name).read_text("utf-8") in _blocks(chapter, "bash")
+    text = (GUIDEBOOK / f"{chapter}.md").read_text(encoding="utf-8")
+    assert (EXAMPLES / "replies.jq").read_text("utf-8") in text
+    config, cases = (json.loads(block) for block in _blocks(chapter, "json"))
+    assert config == json.loads((EXAMPLES / "tests" / "config.json").read_text("utf-8"))
+    known = json.loads((EXAMPLES / "cases.json").read_text("utf-8"))
+    assert len(known) == 12
+    assert all(case in known for case in cases)
+    shown = [yaml.safe_load(block) for block in _blocks(chapter, "yaml")]
+    profile = (EXAMPLES / "profiles" / "facts-only.yml").read_text("utf-8")
+    assert yaml.safe_load(profile) in shown
+    steps = [step for block in shown if isinstance(block, list) for step in block]
+    bug = yaml.safe_load((EXAMPLES / "agent" / "bug.yml").read_text("utf-8"))
+    assert bug["effects"][1]["effects"][1] in steps
+    agent = yaml.safe_load((EXAMPLES / "18-testing.yml").read_text("utf-8"))
+    (known_if,) = [s for s in agent["effects"] if s.get("name") == "known"]
+    assert known_if["then"][1] in steps
+
+
+@needs_jq
+@pytest.mark.parametrize("misspelled", [False, True])
+def test_the_script_tests_the_agent_with_the_answers_of_an_old_run(
+    misspelled: bool, repo: Path
+) -> None:
+    folder = _folder_of_the_reader(repo)
+    if misspelled:
+        repair = folder / "agent" / "repair.yml"
+        text = repair.read_text("utf-8")
+        repair.write_text(text.replace("{{input.plan}}", "{{input.plans}}"), "utf-8")
+    done = _sh(folder, "test.sh")
+    assert (done.returncode == 0) is not misspelled, done.stdout + done.stderr
+
+
+@needs_jq
+def test_the_answers_of_a_run_are_replies_for_the_next(repo: Path) -> None:
+    folder = _folder_of_the_reader(repo)
+    replies = json.loads((folder / "tests" / "1h30m.replies.json").read_text("utf-8"))
+    state = _run(
+        folder / "triage.yml",
+        repo,
+        {path: answers[0]["text"] for path, answers in replies.items()},
+        inputs=json.loads((folder / "tests" / "1h30m.in.json").read_text("utf-8")),
+    )
+    (folder / "run.json").write_text(dumps_saved_state(state), encoding="utf-8")
+    program = str((EXAMPLES / "replies.jq").resolve())
+    done = subprocess.run(
+        ["jq", "-f", program, "run.json"],
+        cwd=folder, check=True, capture_output=True, text=True,
+    )
+    again = json.loads(done.stdout)
+    assert {path: again[path] for path in replies if path != "prime.facts"} == {
+        path: replies[path] for path in replies if path != "prime.facts"
+    }
+    assert json.loads(again["prime.facts"][0]["text"])["kind"] == "bug"
+
+
+@needs_jq
+def test_the_script_counts_the_right_answers(repo: Path) -> None:
+    folder = _folder_of_the_reader(repo)
+    answer = json.dumps({"kind": "bug", "error": ""})
+    (folder / "scripted-replies.yaml").write_text(
+        yaml.safe_dump({"prime.facts": [{"text": answer}]}), encoding="utf-8"
+    )
+    done = _sh(folder, "cases.sh", "--adapter", "scripted")
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    assert lines[-1] == "4 of 12"
+    assert "question, not bug: Does this work with Python 3.8?" in lines
+
+
+def test_a_repository_without_tests_stops_the_agent(repo: Path) -> None:
+    for args in (["rm", "--quiet", "test_durations.py"],
+                 ["-c", "user.name=Ada", "-c", "user.email=ada@example.com",
+                  "commit", "--quiet", "--message", "No tests"]):
+        subprocess.run(["git", *args], cwd=repo, check=True)
+    folder = _folder_of_the_reader(repo)
+    replies: dict[str, str | None] = {**REPLIES}
+    result = _continue(folder / "triage.yml", replies, {"issue": ISSUE, "repo": str(repo)})
+    assert not result.ok
+    assert "expect failed: value.passed || size(value.failures) > 0" in (result.error or "")
+
+
+def test_a_duplicate_that_does_not_exist_is_left_out(repo: Path) -> None:
+    state = _run(
+        EXAMPLES / "18-testing.yml",
+        repo,
+        {"prime.known.duplicates.same": "[3, 128]"},
+        inputs={"open": ["3: 4m5s fails", "12: Weeks, please"]},
+    )
+    assert state["prime"]["known"]["real"]["value"] == [3]
+    summary = state["prime"]["summary"]["value"]
+    assert "Reported before: 3" in summary
+    assert "128" not in summary
