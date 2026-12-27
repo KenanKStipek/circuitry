@@ -1,0 +1,8 @@
+# The document's own steps are a tree.
+name: side-by-side
+flow: tree
+effects:
+  - {type: prompt, name: left, template: "Left."}
+  - {type: prompt, name: right, template: "Right."}
+finally:
+  - {type: report, name: done, message: "Both are done"}

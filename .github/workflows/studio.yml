@@ -10,6 +10,9 @@ on:
       - "oscilloscope/crates/oscilloscope-core/**"
       - "electricity/crates/**"
       - "electricity/Cargo.toml"
+      - "electricity/vendor/**"
+      # The page's tests use recordings of the bundled documents.
+      - "src/circuitry/curation/**"
       - ".github/workflows/studio.yml"
   push:
     branches:

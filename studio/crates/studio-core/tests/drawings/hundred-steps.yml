@@ -1,0 +1,163 @@
+# A hundred steps.
+name: hundred-steps
+effects:
+  - {type: prompt, name: ask_0, template: 'Ask 0.'}
+  - type: loop
+    name: round_0
+    max_iterations: 3
+    while: {mode: cel, expr: 'state.iter.count < 3'}
+    body:
+      - {type: prompt, name: step_0_0, template: 'Step 0.'}
+      - {type: prompt, name: step_0_1, template: 'Step 1.'}
+      - {type: prompt, name: step_0_2, template: 'Step 2.'}
+      - {type: prompt, name: step_0_3, template: 'Step 3.'}
+      - {type: prompt, name: step_0_4, template: 'Step 4.'}
+      - {type: prompt, name: step_0_5, template: 'Step 5.'}
+  - type: if
+    if: {mode: cel, expr: 'state.input.level > 0'}
+    then:
+      - {type: report, name: told_0, message: 'Level 0'}
+  - {type: prompt, name: ask_1, template: 'Ask 1.'}
+  - type: loop
+    name: round_1
+    max_iterations: 3
+    while: {mode: cel, expr: 'state.iter.count < 3'}
+    body:
+      - {type: prompt, name: step_1_0, template: 'Step 0.'}
+      - {type: prompt, name: step_1_1, template: 'Step 1.'}
+      - {type: prompt, name: step_1_2, template: 'Step 2.'}
+      - {type: prompt, name: step_1_3, template: 'Step 3.'}
+      - {type: prompt, name: step_1_4, template: 'Step 4.'}
+      - {type: prompt, name: step_1_5, template: 'Step 5.'}
+  - type: if
+    if: {mode: cel, expr: 'state.input.level > 1'}
+    then:
+      - {type: report, name: told_1, message: 'Level 1'}
+  - {type: prompt, name: ask_2, template: 'Ask 2.'}
+  - type: loop
+    name: round_2
+    max_iterations: 3
+    while: {mode: cel, expr: 'state.iter.count < 3'}
+    body:
+      - {type: prompt, name: step_2_0, template: 'Step 0.'}
+      - {type: prompt, name: step_2_1, template: 'Step 1.'}
+      - {type: prompt, name: step_2_2, template: 'Step 2.'}
+      - {type: prompt, name: step_2_3, template: 'Step 3.'}
+      - {type: prompt, name: step_2_4, template: 'Step 4.'}
+      - {type: prompt, name: step_2_5, template: 'Step 5.'}
+  - type: if
+    if: {mode: cel, expr: 'state.input.level > 2'}
+    then:
+      - {type: report, name: told_2, message: 'Level 2'}
+  - {type: prompt, name: ask_3, template: 'Ask 3.'}
+  - type: loop
+    name: round_3
+    max_iterations: 3
+    while: {mode: cel, expr: 'state.iter.count < 3'}
+    body:
+      - {type: prompt, name: step_3_0, template: 'Step 0.'}
+      - {type: prompt, name: step_3_1, template: 'Step 1.'}
+      - {type: prompt, name: step_3_2, template: 'Step 2.'}
+      - {type: prompt, name: step_3_3, template: 'Step 3.'}
+      - {type: prompt, name: step_3_4, template: 'Step 4.'}
+      - {type: prompt, name: step_3_5, template: 'Step 5.'}
+  - type: if
+    if: {mode: cel, expr: 'state.input.level > 3'}
+    then:
+      - {type: report, name: told_3, message: 'Level 3'}
+  - {type: prompt, name: ask_4, template: 'Ask 4.'}
+  - type: loop
+    name: round_4
+    max_iterations: 3
+    while: {mode: cel, expr: 'state.iter.count < 3'}
+    body:
+      - {type: prompt, name: step_4_0, template: 'Step 0.'}
+      - {type: prompt, name: step_4_1, template: 'Step 1.'}
+      - {type: prompt, name: step_4_2, template: 'Step 2.'}
+      - {type: prompt, name: step_4_3, template: 'Step 3.'}
+      - {type: prompt, name: step_4_4, template: 'Step 4.'}
+      - {type: prompt, name: step_4_5, template: 'Step 5.'}
+  - type: if
+    if: {mode: cel, expr: 'state.input.level > 4'}
+    then:
+      - {type: report, name: told_4, message: 'Level 4'}
+  - {type: prompt, name: ask_5, template: 'Ask 5.'}
+  - type: loop
+    name: round_5
+    max_iterations: 3
+    while: {mode: cel, expr: 'state.iter.count < 3'}
+    body:
+      - {type: prompt, name: step_5_0, template: 'Step 0.'}
+      - {type: prompt, name: step_5_1, template: 'Step 1.'}
+      - {type: prompt, name: step_5_2, template: 'Step 2.'}
+      - {type: prompt, name: step_5_3, template: 'Step 3.'}
+      - {type: prompt, name: step_5_4, template: 'Step 4.'}
+      - {type: prompt, name: step_5_5, template: 'Step 5.'}
+  - type: if
+    if: {mode: cel, expr: 'state.input.level > 5'}
+    then:
+      - {type: report, name: told_5, message: 'Level 5'}
+  - {type: prompt, name: ask_6, template: 'Ask 6.'}
+  - type: loop
+    name: round_6
+    max_iterations: 3
+    while: {mode: cel, expr: 'state.iter.count < 3'}
+    body:
+      - {type: prompt, name: step_6_0, template: 'Step 0.'}
+      - {type: prompt, name: step_6_1, template: 'Step 1.'}
+      - {type: prompt, name: step_6_2, template: 'Step 2.'}
+      - {type: prompt, name: step_6_3, template: 'Step 3.'}
+      - {type: prompt, name: step_6_4, template: 'Step 4.'}
+      - {type: prompt, name: step_6_5, template: 'Step 5.'}
+  - type: if
+    if: {mode: cel, expr: 'state.input.level > 6'}
+    then:
+      - {type: report, name: told_6, message: 'Level 6'}
+  - {type: prompt, name: ask_7, template: 'Ask 7.'}
+  - type: loop
+    name: round_7
+    max_iterations: 3
+    while: {mode: cel, expr: 'state.iter.count < 3'}
+    body:
+      - {type: prompt, name: step_7_0, template: 'Step 0.'}
+      - {type: prompt, name: step_7_1, template: 'Step 1.'}
+      - {type: prompt, name: step_7_2, template: 'Step 2.'}
+      - {type: prompt, name: step_7_3, template: 'Step 3.'}
+      - {type: prompt, name: step_7_4, template: 'Step 4.'}
+      - {type: prompt, name: step_7_5, template: 'Step 5.'}
+  - type: if
+    if: {mode: cel, expr: 'state.input.level > 7'}
+    then:
+      - {type: report, name: told_7, message: 'Level 7'}
+  - {type: prompt, name: ask_8, template: 'Ask 8.'}
+  - type: loop
+    name: round_8
+    max_iterations: 3
+    while: {mode: cel, expr: 'state.iter.count < 3'}
+    body:
+      - {type: prompt, name: step_8_0, template: 'Step 0.'}
+      - {type: prompt, name: step_8_1, template: 'Step 1.'}
+      - {type: prompt, name: step_8_2, template: 'Step 2.'}
+      - {type: prompt, name: step_8_3, template: 'Step 3.'}
+      - {type: prompt, name: step_8_4, template: 'Step 4.'}
+      - {type: prompt, name: step_8_5, template: 'Step 5.'}
+  - type: if
+    if: {mode: cel, expr: 'state.input.level > 8'}
+    then:
+      - {type: report, name: told_8, message: 'Level 8'}
+  - {type: prompt, name: ask_9, template: 'Ask 9.'}
+  - type: loop
+    name: round_9
+    max_iterations: 3
+    while: {mode: cel, expr: 'state.iter.count < 3'}
+    body:
+      - {type: prompt, name: step_9_0, template: 'Step 0.'}
+      - {type: prompt, name: step_9_1, template: 'Step 1.'}
+      - {type: prompt, name: step_9_2, template: 'Step 2.'}
+      - {type: prompt, name: step_9_3, template: 'Step 3.'}
+      - {type: prompt, name: step_9_4, template: 'Step 4.'}
+      - {type: prompt, name: step_9_5, template: 'Step 5.'}
+  - type: if
+    if: {mode: cel, expr: 'state.input.level > 9'}
+    then:
+      - {type: report, name: told_9, message: 'Level 9'}
