@@ -11,9 +11,11 @@ EPUB cover is rendered from the shape-of-the-language figure with ImageMagick
 when it is available and skipped otherwise.
 
 The chapters stay ordinary GitHub-flavoured markdown; this script only
-assembles them: it shifts every chapter heading down one level so the three
-acts become parts, rewrites cross-chapter links into in-book anchors and
-repo-relative links into GitHub URLs, and prepends a title block.
+assembles them: the dedication, the acknowledgements and the preface of
+`front.md`, the first chapter, the parts (Part II with its opening), and the
+appendices. It shifts every chapter heading down one level so the parts are on
+top, and rewrites cross-chapter links into in-book anchors and repo-relative
+links into GitHub URLs.
 """
 
 from __future__ import annotations
@@ -34,13 +36,53 @@ REPO_URL = "https://github.com/KenanKStipek/circuitry/blob/main/"
 TITLE = "The Circuitry Guidebook"
 SUBTITLE = "Cybernetic orchestration, one primitive at a time"
 
+FRONT = "front.md"
+# What `front.md` consists of, as its comments name them, in this order.
+FRONT_PIECES = ("dedication", "acknowledgements", "preface")
+
+# The chapters by part; the first one stands before Part I. A part's opening,
+# where it has one, is a file of its own whose first heading is the part's.
+START = ["01-first-run.md"]
 PARTS: list[tuple[str, list[str]]] = [
-    ("The machine", ["02-prompt.md", "03-dynamic.md", "04-state.md", "05-tools.md", "06-errors.md"]),
-    ("The machine steering itself", ["07-if.md", "08-loop.md", "09-reflector.md"]),
-    ("Documents and models", ["10-composition.md", "11-configuration.md", "13-complexity.md", "14-decomposition.md"]),
-    ("Running it", ["15-running.md", "20-issue-to-pull-request.md"]),
+    (
+        "The machine",
+        [
+            "02-prompt.md",
+            "03-dynamic.md",
+            "04-state.md",
+            "05-tools.md",
+            "06-errors.md",
+        ],
+    ),
+    (
+        "The machine steering itself",
+        ["07-if.md", "08-loop.md", "09-reflector.md"],
+    ),
+    (
+        "Documents and models",
+        [
+            "10-composition.md",
+            "11-configuration.md",
+            "12-trust.md",
+            "13-complexity.md",
+            "14-decomposition.md",
+        ],
+    ),
+    (
+        "Running it",
+        [
+            "15-running.md",
+            "16-watching.md",
+            "17-resuming.md",
+            "18-testing.md",
+            "19-embedding.md",
+            "20-issue-to-pull-request.md",
+        ],
+    ),
 ]
-APPENDICES = ["grammar.md"]
+OPENINGS = {"The machine steering itself": "part-2.md"}
+APPENDICES = ["grammar.md", "options.md", "catalog.md", "glossary.md"]
+ROMAN = ("I", "II", "III", "IV")
 
 HEADING = re.compile(r"^(#{1,5})\s")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -120,15 +162,70 @@ def _rewrite_links(md: str, chapter_anchors: dict[str, str]) -> str:
     return LINK.sub(fix, md)
 
 
-def assemble(include_figure: Path | None) -> str:
-    chapters = [name for _, names in PARTS for name in names] + APPENDICES
+def chapters() -> list[str]:
+    """Every chapter's file, in the order of the book."""
+    return [*START, *(name for _, names in PARTS for name in names)]
+
+
+def version() -> str:
+    """The version of Circuitry that the book describes."""
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
+    if match is None:
+        raise RuntimeError("pyproject.toml has no version")
+    return match.group(1)
+
+
+def front_matter() -> dict[str, str]:
+    """The pieces of `front.md`: each follows a comment with its name."""
+    text = (GUIDEBOOK / FRONT).read_text(encoding="utf-8")
+    parts = re.split(r"^<!-- (\w+) -->\n", text, flags=re.MULTILINE)
+    pieces = {
+        name: body.strip() for name, body in zip(parts[1::2], parts[2::2], strict=True)
+    }
+    if tuple(pieces) != FRONT_PIECES:
+        raise ValueError(f"{FRONT} has {tuple(pieces)}, not {FRONT_PIECES}")
+    return pieces
+
+
+def _latex(raw: str) -> str:
+    return "```{=latex}\n" + raw + "\n```\n\n"
+
+
+def _unnumbered(md: str) -> str:
+    """*md* with its (shifted) chapter headings out of the numbering."""
+    return re.sub(r"^(## .+?)\s*$", r"\1 {-}", md, flags=re.MULTILINE)
+
+
+def assemble(include_figure: Path | None, *, for_epub: bool = False) -> str:
+    """The whole book as one Markdown text.
+
+    LaTeX numbers the chapters itself. An EPUB's readers and pandoc would begin
+    again at 1 in every part, while the text says "chapter 8", so *for_epub*
+    writes the numbers into the headings.
+    """
     anchors = {
         name: _slug(_chapter_title((GUIDEBOOK / name).read_text(encoding="utf-8")))
-        for name in chapters
+        for name in [*chapters(), *APPENDICES]
     }
+    # What stands in the book without a number of its own.
+    anchors[FRONT] = "about-this-book"
+    anchors["README.md"] = "about-this-book"
+    for name in OPENINGS.values():
+        opening = (GUIDEBOOK / name).read_text(encoding="utf-8")
+        anchors[name] = _slug(
+            _chapter_title(opening.replace("## ", "# ").split("\n", 1)[1])
+        )
 
-    out: list[str] = []
-    out.append(
+    def chapter(name: str, number: str) -> str:
+        md = _shift_headings((GUIDEBOOK / name).read_text(encoding="utf-8"))
+        md = _pin_chapter_anchor(md, anchors[name])
+        if for_epub:
+            md = re.sub(r"^## ", f"## {number}. ", md, count=1, flags=re.MULTILINE)
+        return _rewrite_links(md, anchors).strip() + "\n\n"
+
+    front = front_matter()
+    title_block = (
         "---\n"
         f'title: "{TITLE}"\n'
         f'subtitle: "{SUBTITLE}"\n'
@@ -136,42 +233,55 @@ def assemble(include_figure: Path | None) -> str:
         "lang: en-US\n"
         "---\n\n"
     )
-    intro = (GUIDEBOOK / "README.md").read_text(encoding="utf-8")
-    # The index page becomes an unnumbered front-matter chapter: keep the
-    # framing, drop the chapter list and the format notes (the book's own
-    # table of contents replaces them).
-    intro = intro.split("## Chapters", 1)[0]
-    intro = intro.replace("# The Circuitry Guidebook\n", "## Introduction {-}\n", 1)
-    intro = intro.replace(
-        "the [README](../../README.md)",
-        "the [README](https://github.com/KenanKStipek/circuitry#readme)",
-    )
-    out.append(intro.strip() + "\n\n")
+    out = [title_block]
+    if for_epub:  # the PDF has both before its contents: `_latex_front`
+        out.append(f"## The version {{- .unlisted}}\n\n{_edition()}\n\n")
+        out.append(f"## Dedication {{- .unlisted}}\n\n{front['dedication']}\n\n")
+    for piece in ("acknowledgements", "preface"):
+        md = _unnumbered(_shift_headings(front[piece]))
+        out.append(_rewrite_links(md, anchors) + "\n\n")
     if include_figure is not None:
         out.append(f"![Circuitry — the shape of the language]({include_figure})\n\n")
-    how = (
-        (GUIDEBOOK / "README.md")
-        .read_text(encoding="utf-8")
-        .split("## How to read the examples", 1)[1]
-    )
-    how = how.split("## Other formats", 1)[0]
-    out.append("### How to read the examples {-}\n" + how.strip() + "\n\n")
 
-    for part_title, names in PARTS:
-        out.append(f"# {part_title}\n\n")
-        for name in names:
-            md = (GUIDEBOOK / name).read_text(encoding="utf-8")
-            md = _shift_headings(md)
-            md = _pin_chapter_anchor(md, anchors[name])
-            out.append(_rewrite_links(md, anchors).strip() + "\n\n")
-    # Appendices: LaTeX letters them (A, B, …); other writers ignore the raw block.
-    out.append("```{=latex}\n\\appendix\n```\n\n")
-    for name in APPENDICES:
-        md = (GUIDEBOOK / name).read_text(encoding="utf-8")
-        md = _shift_headings(md)
-        md = _pin_chapter_anchor(md, anchors[name])
-        out.append(_rewrite_links(md, anchors).strip() + "\n\n")
+    numbers = iter(range(1, 100))
+    out += [chapter(name, str(next(numbers))) for name in START]
+    for roman, (part, names) in zip(ROMAN, PARTS, strict=True):
+        out.append(f"# Part {roman}. {part}\n\n" if for_epub else f"# {part}\n\n")
+        if part in OPENINGS:
+            opening = (GUIDEBOOK / OPENINGS[part]).read_text(encoding="utf-8")
+            title, _, body = opening.partition("\n")
+            if title != f"# Part {roman}. {part}":
+                raise ValueError(
+                    f"{OPENINGS[part]} does not open Part {roman}: {title}"
+                )
+            out.append(_rewrite_links(_unnumbered(body), anchors).strip() + "\n\n")
+        out += [chapter(name, str(next(numbers))) for name in names]
+    # Appendices: LaTeX letters them (A, B, …) and gives them a part of their own.
+    out.append("# Appendices {-}\n\n")
+    out.append(_latex("\\appendix"))
+    out += [chapter(name, "ABCDEFG"[i]) for i, name in enumerate(APPENDICES)]
     return "".join(out)
+
+
+def _edition() -> str:
+    return (
+        f"This book describes Circuitry {version()}. The newest edition is at "
+        "<https://kenankstipek.github.io/circuitry/>."
+    )
+
+
+def _latex_front() -> str:
+    """What stands between the title page and the contents of the PDF: the
+    version on the second page, and the dedication on the third."""
+    dedication = front_matter()["dedication"].strip("*")
+    return (
+        "\\thispagestyle{empty}\\vspace*{\\fill}\n"
+        f"\\noindent This book describes Circuitry {version()}. The newest edition is at "
+        "\\url{https://kenankstipek.github.io/circuitry/}.\n"
+        "\\clearpage\\thispagestyle{empty}\\vspace*{0.25\\textheight}\n"
+        f"\\begin{{center}}\\itshape {dedication}\\end{{center}}\n"
+        "\\clearpage\n"
+    )
 
 
 LATEX_HEADER = r"""
@@ -350,7 +460,6 @@ def build(out_dir: Path, *, pdf: bool, epub: bool) -> None:
                 "figure: skipped (no rsvg-convert or Chromium found)", file=sys.stderr
             )
         book = work / "book.md"
-        book.write_text(assemble(figure_png), encoding="utf-8")
 
         common = [
             "pandoc",
@@ -361,11 +470,11 @@ def build(out_dir: Path, *, pdf: bool, epub: bool) -> None:
             "--toc",
             "--toc-depth=2",
             "--top-level-division=part",
-            "--number-sections",
             "--resource-path",
             str(work),
         ]
         if epub:
+            book.write_text(assemble(figure_png, for_epub=True), encoding="utf-8")
             css = work / "epub.css"
             css.write_text(EPUB_CSS, encoding="utf-8")
             target = out_dir / "circuitry-guidebook.epub"
@@ -387,6 +496,9 @@ def build(out_dir: Path, *, pdf: bool, epub: bool) -> None:
         if pdf:
             if shutil.which("xelatex") is None:
                 sys.exit("xelatex is required for the PDF (TeX Live with fontspec)")
+            book.write_text(assemble(figure_png), encoding="utf-8")
+            front = work / "front.tex"
+            front.write_text(_latex_front(), encoding="utf-8")
             header = work / "header.tex"
             header.write_text(LATEX_HEADER, encoding="utf-8")
             target = out_dir / "circuitry-guidebook.pdf"
@@ -395,8 +507,11 @@ def build(out_dir: Path, *, pdf: bool, epub: bool) -> None:
                 "--to",
                 "pdf",
                 "--pdf-engine=xelatex",
+                "--number-sections",
                 "-H",
                 str(header),
+                "-B",
+                str(front),
                 "-V",
                 "documentclass=book",
                 "-V",

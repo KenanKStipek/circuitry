@@ -281,13 +281,17 @@ def _same_names(kind: str, described: set[str], known: set[str]) -> None:
 
 def catalog() -> str:
     _same_names("tools", {n for g in TOOLS.values() for n in g}, set(PLUGIN_REGISTRY))
-    _same_names("adapters", {n for g in ADAPTERS.values() for n in g}, set(ADAPTER_REGISTRY))
+    _same_names(
+        "adapters", {n for g in ADAPTERS.values() for n in g}, set(ADAPTER_REGISTRY)
+    )
     shipped = {
         path.stem
         for path in (ROOT / "src" / "circuitry" / "runtime_plugins").glob("*.py")
         if not path.stem.startswith("_")
     }
-    _same_names("runtime plugins", {n for g in RUNTIME_PLUGINS.values() for n in g}, shipped)
+    _same_names(
+        "runtime plugins", {n for g in RUNTIME_PLUGINS.values() for n in g}, shipped
+    )
 
     out = [GENERATED, CATALOG_INTRO, TOOLS_INTRO]
     for group, tools in TOOLS.items():
@@ -295,7 +299,9 @@ def catalog() -> str:
         for name, purpose in tools.items():
             needs = [c for c in CAPABILITIES if c in capabilities_of(name)]
             rows.append((f"`{name}`", purpose, ", ".join(f"`{c}`" for c in needs)))
-        out.append(f"### {group}\n\n{_table(('Tool', 'What it does', 'Needs'), rows)}\n")
+        out.append(
+            f"### {group}\n\n{_table(('Tool', 'What it does', 'Needs'), rows)}\n"
+        )
     out.append(ADAPTERS_INTRO)
     for group, adapters in ADAPTERS.items():
         rows = []
@@ -308,7 +314,9 @@ def catalog() -> str:
             else:
                 default = ""
             rows.append((f"`{name}`", reaches, default))
-        out.append(f"### {group}\n\n{_table(('Adapter', 'Model from', 'Default'), rows)}\n")
+        out.append(
+            f"### {group}\n\n{_table(('Adapter', 'Model from', 'Default'), rows)}\n"
+        )
     out.append(RUNTIME_PLUGINS_INTRO)
     out.append(
         _table(
@@ -340,7 +348,9 @@ def _command(path: str, command: Any) -> str:
         if man_pages._is_argument(param):
             name = f"`{value}`"
         else:
-            name = ", ".join(f"`{flag}`" for flag in man_pages._flag_text(param).split(", "))
+            name = ", ".join(
+                f"`{flag}`" for flag in man_pages._flag_text(param).split(", ")
+            )
             name += f" {value}" if value else ""
         rows.append((name.replace("|", "\\|"), _prose(man_pages._option_help(param))))
     if rows:
