@@ -1,11 +1,11 @@
 //! The engines on this computer: `electricity`, which runs the documents, and `cof` for what
 //! electricity can't run yet. Finds them, and says which version each is.
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -140,7 +140,7 @@ fn output_of(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     oscilloscope_core::system::in_its_own_group(&mut command);
-    let mut child = command.spawn().ok()?;
+    let mut child = start(&mut command).ok()?;
     let mut output = child.stdout.take()?;
     let (sender, answer) = mpsc::channel();
     std::thread::spawn(move || {
@@ -154,6 +154,21 @@ fn output_of(
     }
     let succeeded = child.wait().is_ok_and(|status| status.success());
     answer.ok()?.ok().filter(|_| succeeded)
+}
+
+/// Starts a program that the Studio may have put in place a moment ago. A process that another
+/// thread starts at the same time holds what was being written until its own program begins, and
+/// Linux doesn't run a file that somebody can still write to ("Text file busy").
+pub(crate) fn start(command: &mut Command) -> std::io::Result<Child> {
+    let end = Instant::now() + Duration::from_secs(2);
+    loop {
+        match command.spawn() {
+            Err(error) if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            started => return started,
+        }
+    }
 }
 
 /// Writes *value* to a file that is the person's alone, in one step.
@@ -179,6 +194,26 @@ mod tests {
         assert_eq!(numbers("0.3.0rc1"), Some([0, 3, 0]));
         assert_eq!(numbers("(preview)"), None);
         assert!(numbers("0.10.0") > numbers("0.2.2"));
+    }
+
+    /// (macOS starts it all the same.)
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_is_still_open_for_writing_starts_once_it_is_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("program");
+        std::fs::write(&program, "#!/bin/sh\nexit 7\n").unwrap();
+        std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+        let open = std::fs::OpenOptions::new().append(true).open(&program);
+        let open = open.unwrap();
+        let closed = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(open);
+        });
+        let status = start(&mut Command::new(&program)).unwrap().wait().unwrap();
+        assert_eq!(status.code(), Some(7));
+        closed.join().unwrap();
     }
 
     /// The files hold no program, so neither says its version: only where it is counts here.
