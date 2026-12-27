@@ -1,9 +1,11 @@
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { syntaxTree } from "@codemirror/language";
 import type { Text } from "@codemirror/state";
-import type { Inspection, Vocabulary } from "../core/core";
+import type { Inspection, LastRun, Vocabulary } from "../core/core";
+import { quoted } from "../flow/decision-words";
 import { foundIn, stepAt } from "./found";
-import { statePathsFor } from "./steps";
+import { lastOf } from "./last-run";
+import { allSteps, statePathsFor, type StatePath } from "./steps";
 
 /** A line `  - key: value`: where its key begins, and what it is. */
 type Line = { indent: number; item: boolean; key: string | null; value: string; empty: boolean };
@@ -69,10 +71,24 @@ export function aroundOf(text: Text, place: number, vocabulary: Vocabulary): Aro
   return { keys: typed(keys, type), has: others.flatMap(({ key }) => key ?? []), key: own.key };
 }
 
+/** So much of a value is beside its path. */
+const DETAIL = 44;
+const cut = (text: string) => (text.length > DETAIL ? `${text.slice(0, DETAIL - 1).trimEnd()}…` : text);
+
 const inText = (name: string) => name === "BlockLiteralContent" || name === "QuotedLiteral";
 
 /** What one can write here: a key, one of its values, or the path of something in the state. */
-export function completions(vocabulary: () => Vocabulary, inspection: () => Inspection | null) {
+export function completions(
+  vocabulary: () => Vocabulary,
+  inspection: () => Inspection | null,
+  lastRun: () => LastRun | null = () => null,
+) {
+  /** What a step held in the latest run, or else what kind it is. */
+  const detailOf = ({ step: id, about }: StatePath) => {
+    const step = allSteps(inspection()?.outline.steps ?? []).find(({ step }) => step.document_path === id)?.step;
+    const value = step && lastOf(lastRun(), step)?.value;
+    return value ? cut(quoted(value)) : about;
+  };
   const paths = (context: CompletionContext): CompletionResult | null => {
     const { state, pos } = context;
     const line = state.doc.lineAt(pos);
@@ -87,7 +103,7 @@ export function completions(vocabulary: () => Vocabulary, inspection: () => Insp
     const steps = outline ? statePathsFor(outline, here) : [];
     const inputs = new Map((inspection()?.inputs ?? []).map(({ name, description, type }) => [name, { description, type }]));
     const options: Completion[] = [
-      ...steps.map(({ path, about }) => ({ label: path, detail: about, type: "path" })),
+      ...steps.map((path) => ({ label: path.path, detail: detailOf(path), type: "path" })),
       ...Array.from(inputs, ([name, { description, type }]) => ({
         label: `input.${name}`,
         detail: type ?? "input",

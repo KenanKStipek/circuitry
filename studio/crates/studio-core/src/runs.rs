@@ -2,6 +2,7 @@
 //! their files, ten times a second while a run goes that somebody looks at, and sleeps when there is
 //! nothing to read. What it finds goes to the page through one function, in order.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -16,12 +17,15 @@ use oscilloscope_core::system;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::before_run::{self, Needed};
+pub use crate::before_run::{BeforeRun, FromLibrary, Need, Setting};
+use crate::document::{self, Outline};
 use crate::engine::{self, Engine, EngineName};
 use crate::run_detail::{StepDetail, ValueDetail, Values};
 use crate::run_folder::{self, Launch, RunFolder};
 use crate::run_list::{self, Listing, RunList, RunListChange};
 use crate::run_reader::Computer;
-use crate::run_view::{RunChange, RunView};
+use crate::run_view::{LastStep, LocalZone, RunChange, RunView};
 use crate::run_watch::{self, Process, Source, Watched};
 use crate::settings::{SettingsFile, short_path};
 
@@ -51,6 +55,10 @@ pub struct RunOptions {
     pub label: Option<String>,
     /// electricity, if nothing is said.
     pub engine: Option<EngineName>,
+    /// What the person was told and said yes to: the `asks` of `BeforeRun`. The answer holds until
+    /// the document needs something else.
+    #[serde(default)]
+    pub allow: Vec<String>,
 }
 
 /// An input's name and its value, as text.
@@ -77,6 +85,22 @@ pub struct EngineInfo {
     pub place: String,
 }
 
+/// The document that a run was of, as it was then.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RanDocument {
+    /// Where it is, or was.
+    pub path: Option<PathBuf>,
+    pub outline: Outline,
+}
+
+/// The latest run of a document.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct LastRun {
+    pub id: String,
+    pub is_going: bool,
+    pub steps: Vec<LastStep>,
+}
+
 /// A run that the Studio started and looks after until its engine is gone.
 struct Own {
     folder: RunFolder,
@@ -92,6 +116,8 @@ struct Open {
     run: Watched,
     /// What the page has.
     sent: Option<RunView>,
+    /// Something else than its files says something new about it.
+    is_other: bool,
 }
 
 struct State {
@@ -228,6 +254,30 @@ impl Runs {
         Ok(self.engines())
     }
 
+    /// What there is to say and to ask before *document* runs, which is in the open *folder* or
+    /// somewhere else. Nothing of it is run.
+    pub fn before_run(&self, document: &Path, folder: Option<&Path>) -> Result<BeforeRun, String> {
+        let (document, text) = read_whole(document)?;
+        let started_in = starts_in(&document, folder);
+        let needed = Needed::of(&document, &started_in, &self.computer)?;
+        let places = &self.computer.places;
+        let (folder, name) = folder_and_name(&document);
+        Ok(BeforeRun {
+            asks: needed.asks(places, &document),
+            needs: needed.needs(),
+            settings: needed.settings(),
+            library: needed.library(false),
+            allowed: needed.library(true),
+            not_read: needed.not_read(),
+            not_found: needed.not_found(),
+            not_fetched: needed.not_fetched(),
+            must_fetch: needed.must_fetch(),
+            unsupported: unsupported(&text, &document),
+            inputs: document::inspect(folder, &name, &text, None).inputs,
+            last: before_run::last_inputs(places, &document),
+        })
+    }
+
     /// Starts a run of *document*, which is in the open *folder* or somewhere else. Answers with the
     /// run's id.
     pub fn start(
@@ -237,17 +287,34 @@ impl Runs {
         inputs: &[RunInput],
         options: &RunOptions,
     ) -> Result<String, String> {
-        let shown = document.file_name().unwrap_or(document.as_os_str());
-        let shown = shown.to_string_lossy();
-        let failed = |error: std::io::Error| format!("Can't read {shown}: {error}");
-        let document = whole_path(document).map_err(failed)?;
-        let text = std::fs::read_to_string(&document).map_err(failed)?;
         let name = options.engine.unwrap_or(EngineName::Electricity);
+        // Before the document is read: it takes a moment, in which that could change.
+        let engine = self.engine(name);
+        let (document, text) = read_whole(document)?;
         if name == EngineName::Electricity {
-            can_run(&text, &document)?;
+            let reasons = unsupported(&text, &document);
+            if !reasons.is_empty() {
+                return Err(reasons.join("\n"));
+            }
+        }
+        let started_in = starts_in(&document, folder);
+        let needed = Needed::of(&document, &started_in, &self.computer)?;
+        if needed.must_fetch() {
+            return Err(needed.not_fetched().join("\n"));
+        }
+        let places = &self.computer.places;
+        let asks = needed.asks(places, &document);
+        // It can have changed since the person was told.
+        let untold = asks.iter().filter(|need| !options.allow.contains(need));
+        let untold: BTreeSet<&str> = untold.map(|need| before_run::word_of(need)).collect();
+        if !untold.is_empty() {
+            let untold = Vec::from_iter(untold).join(", ");
+            return Err(format!("Nobody has allowed it yet to use {untold}"));
+        }
+        if !asks.is_empty() {
+            needed.allow(places, &document)?;
         }
         let word = name.as_str();
-        let engine = self.engine(name);
         let engine = engine.ok_or_else(|| format!("{word} isn't installed"))?;
         if !engine.new_enough {
             let version = engine.version.as_deref().unwrap_or("this one");
@@ -256,18 +323,17 @@ impl Runs {
                 short_path(&engine.path, &self.computer.places.home)
             ));
         }
-        // Where a terminal would be: the project's own config is looked for there.
-        let folder = folder.and_then(|folder| whole_path(folder).ok());
-        let folder = folder.filter(|folder| document.starts_with(folder));
-        let beside = document.parent().unwrap_or(&document);
         let inputs = inputs.iter();
         let inputs = inputs.map(|input| (input.name.clone(), input.value.clone()));
+        let inputs: Vec<(String, String)> = inputs.collect();
+        // Without them the next form is empty, and this run goes all the same.
+        let _ = before_run::keep_inputs(places, &document, &inputs);
         let label = options.label.as_deref().map(str::trim);
         let launch = Launch {
             document: &document,
             text: &text,
-            started_in: folder.as_deref().unwrap_or(beside),
-            inputs: &inputs.collect::<Vec<_>>(),
+            started_in: &started_in,
+            inputs: &inputs,
             label: label.filter(|label| !label.is_empty()),
             engine: &engine,
         };
@@ -314,18 +380,22 @@ impl Runs {
         }
         let pid = own.folder.note.pid;
         let mut told = system::ask_to_stop(pid);
-        if own.folder.note.stop_asked {
+        let is_second = own.folder.note.stop_asked || own.folder.note.stop_failed;
+        if is_second {
             own.told_twice.get_or_insert_with(Instant::now);
             // `cof` can't be asked on Windows, and neither can an engine that has just started.
             told = told.or_else(|_| system::end_now(pid));
         }
-        let again = match own.folder.note.stop_asked {
+        let again = match is_second {
             true => "",
             false => ". Stop it once more to end it at once",
         };
         let told = told.map_err(|error| format!("Can't stop the run: {error}{again}"));
-        // Also when it can't be asked: the next time counts as the second.
-        own.folder.note.stop_asked = true;
+        // It isn't stopping when it couldn't be asked, but the next time counts as the second.
+        match told {
+            Ok(()) => own.folder.note.stop_asked = true,
+            Err(_) => own.folder.note.stop_failed = true,
+        }
         // Without the note only the reason of its end would be missing.
         let _ = own.folder.save();
         state.look_now();
@@ -355,7 +425,29 @@ impl Runs {
         state.open = Some(Open {
             run: Watched::new(source, &self.computer),
             sent: None,
+            is_other: false,
         });
+        drop(state);
+        self.shared.wake.notify_all();
+        Ok(())
+    }
+
+    /// Takes a finished run out of the list, as osi's `x` does. Its files stay, and it is among the
+    /// earlier ones from then on.
+    pub fn dismiss(&self, id: &str) -> Result<(), String> {
+        let mut state = self.shared.state();
+        let source = state.find(id).ok_or("This run isn't there any more")?;
+        let noted = source.note.as_ref().and_then(|note| note.ended_at.as_ref());
+        if noted.is_none() && source.end.is_none() {
+            return Err("This run hasn't ended".to_string());
+        }
+        if let Some(run_id) = &source.run_id {
+            let registry = &self.computer.places.registry;
+            let removed = registry::remove_entry(registry, run_id);
+            removed.map_err(|error| format!("Can't dismiss the run: {error}"))?;
+        }
+        state.own.retain(|own| own.folder.name() != id);
+        state.look_now();
         drop(state);
         self.shared.wake.notify_all();
         Ok(())
@@ -386,22 +478,86 @@ impl Runs {
         Ok(id)
     }
 
+    /// The document that the open run is of, if its text is still there.
+    pub fn document(&self, run: &str) -> Result<Option<RanDocument>, String> {
+        let state = self.shared.state();
+        let open = state.open.as_ref();
+        let open = open.filter(|open| open.run.source.id == run);
+        let reader = &open.ok_or("This run isn't open")?.run.reader;
+        let (text, files) = (reader.document_text(), reader.files.clone());
+        // The rest takes a moment, and the run goes on meanwhile.
+        drop(state);
+        let path = files.document.as_ref().or(files.document_copy.as_ref());
+        let Some((text, path)) = text.zip(path) else {
+            return Ok(None);
+        };
+        let (folder, name) = folder_and_name(path);
+        Ok(Some(RanDocument {
+            outline: document::check(folder, &name, &text, None).outline,
+            path: files.document,
+        }))
+    }
+
+    /// The latest run of *document* that there is something of, whoever started it.
+    pub fn last_run(&self, document: &Path) -> Option<LastRun> {
+        let document = whole_path(document).ok()?;
+        let places = &self.computer.places;
+        let own: Vec<RunFolder> = {
+            let state = self.shared.state();
+            state.own.iter().map(|own| own.folder.clone()).collect()
+        };
+        let mut listing = Listing::default();
+        listing.look(&self.computer, &own.iter().collect::<Vec<_>>());
+        let runs = listing.of_document(&document, places).into_iter();
+        let mut runs = runs.filter(|source| run_list::has_files(&source.files));
+        runs.find_map(|source| {
+            let now = now_rfc3339();
+            let mut run = Watched::new(source, &self.computer);
+            run.read(None);
+            let known = run.known(None);
+            let steps = run.moment(&known, &LocalZone, &now).last_steps(&now);
+            (!steps.is_empty()).then(|| LastRun {
+                id: run.source.id.clone(),
+                is_going: run.status.is_going(),
+                steps,
+            })
+        })
+    }
+
+    /// The runs that the Studio started and that go.
+    pub fn going(&self) -> Vec<String> {
+        let mut state = self.shared.state();
+        let own = state.own.iter_mut();
+        let own = own.filter_map(|own| {
+            let is_going = !own.is_over && own.process.is_there();
+            is_going.then(|| own.folder.name())
+        });
+        own.collect()
+    }
+
     /// All of one step of the open run.
     pub fn step(&self, run: &str, id: &str) -> Result<Option<StepDetail>, String> {
         self.shared.state().at(run, |moment, _| moment.detail(id))
     }
 
-    /// Everything the open run has written.
-    pub fn values(&self, run: &str) -> Result<Values, String> {
+    /// Everything the open run has written, or only what has the text *search* in it.
+    pub fn values(&self, run: &str, search: Option<&str>) -> Result<Values, String> {
         self.shared
             .state()
-            .at(run, |moment, now| moment.values(now))
+            .at(run, |moment, now| moment.values(search, now))
     }
 
     pub fn value(&self, run: &str, id: &str) -> Result<Option<ValueDetail>, String> {
         self.shared
             .state()
             .at(run, |moment, now| moment.value(id, now))
+    }
+
+    /// A picture that one of them names, by its place among them, as a `data:` address.
+    pub fn image(&self, run: &str, id: &str, which: u32) -> Result<Option<String>, String> {
+        let images = self.shared.state().at(run, |moment, _| moment.images(id))?;
+        let image = images.into_iter().nth(which as usize);
+        image.map(|image| image.read()).transpose()
     }
 }
 
@@ -487,7 +643,7 @@ impl State {
             .into_iter()
             .find(|own| own.folder.name() == id)
             .map(|own| (&mut own.process, &own.folder.note));
-        let is_new = open.run.read(own);
+        let is_new = open.run.read(own) | std::mem::take(&mut open.is_other);
         if !is_new && open.sent.is_some() {
             return None;
         }
@@ -534,9 +690,15 @@ impl State {
             self.records.extend(own.end(computer));
             // From now on the open view has the note from here: when it ended, and whether it was
             // asked to stop since the last look.
-            let open = self.open.as_mut().map(|open| &mut open.run.source);
-            if let Some(source) = open.filter(|source| source.id == own.folder.name()) {
-                source.note = Some(own.folder.note.clone());
+            let name = own.folder.name();
+            let open = self.open.as_mut();
+            if let Some(open) = open.filter(|open| open.run.source.id == name) {
+                open.run.source.note = Some(own.folder.note.clone());
+                // It can have been read as over since the last look, without the time of its end.
+                open.is_other = true;
+            }
+            if let Some(listing) = &mut self.listing {
+                listing.read_again(&name);
             }
             has_ended = true;
         }
@@ -638,19 +800,39 @@ fn whole_path(path: &Path) -> std::io::Result<PathBuf> {
     }
 }
 
-/// Says why electricity can't run the document, before anything is started.
-fn can_run(text: &str, path: &Path) -> Result<(), String> {
+/// Where a run of *document* starts: in the open *folder*, as in a terminal there, for the project's
+/// own config is looked for there; or beside the document, if that is somewhere else.
+fn starts_in(document: &Path, folder: Option<&Path>) -> PathBuf {
+    let folder = folder.and_then(|folder| whole_path(folder).ok());
+    let folder = folder.filter(|folder| document.starts_with(folder));
+    folder.unwrap_or_else(|| document.parent().unwrap_or(document).to_path_buf())
+}
+
+/// Where the document is, and its text.
+fn read_whole(document: &Path) -> Result<(PathBuf, String), String> {
+    let shown = document.file_name().unwrap_or(document.as_os_str());
+    let shown = shown.to_string_lossy();
+    let failed = |error: std::io::Error| format!("Can't read {shown}: {error}");
+    let document = whole_path(document).map_err(failed)?;
+    let text = std::fs::read_to_string(&document).map_err(failed)?;
+    Ok((document, text))
+}
+
+fn folder_and_name(document: &Path) -> (&Path, String) {
+    let name = document.file_name().unwrap_or(document.as_os_str());
+    let folder = document.parent().unwrap_or(document);
+    (folder, name.to_string_lossy().into_owned())
+}
+
+/// Why electricity can't run the document, before anything is started.
+fn unsupported(text: &str, path: &Path) -> Vec<String> {
     let options = InspectOptions {
         format: Format::of(path).unwrap_or_default(),
         path: Some(path.to_path_buf()),
         ..InspectOptions::default()
     };
     let reasons = inspect(text, &options).unsupported.into_iter();
-    let reasons: Vec<String> = reasons.map(|reason| reason.message).collect();
-    match reasons.is_empty() {
-        true => Ok(()),
-        false => Err(reasons.join("\n")),
-    }
+    reasons.map(|reason| reason.message).collect()
 }
 
 #[cfg(test)]
@@ -689,6 +871,7 @@ mod tests {
                     started_at: now_rfc3339(),
                     label: None,
                     stop_asked: false,
+                    stop_failed: false,
                     ended_at: None,
                 },
             };
@@ -770,6 +953,66 @@ mod tests {
     }
 
     #[test]
+    fn a_run_that_ends_between_two_looks_has_its_end() {
+        let desk = Desk::new(NOBODY);
+        let mut state = desk.runs.shared.state();
+        let source = Source::of_folder(&state.own[0].folder);
+        state.open = Some(Open {
+            run: Watched::new(source, &desk.runs.computer),
+            sent: None,
+            is_other: false,
+        });
+        state.listing = Some(Listing::default());
+        state.look_after_own();
+        // It ends here, in the middle of a look: the open view and the list see it before its end
+        // is noted.
+        desk.has_ended.store(true, Ordering::Release);
+        let Some(News::Run(mut view)) = state.read_open() else {
+            panic!("no view");
+        };
+        let Some(News::Runs(mut list)) = state.read_list() else {
+            panic!("no list");
+        };
+        assert_eq!(view.run.status, RunStatus::Failed);
+        state.look_after_own();
+        let noted = state.own[0].folder.note.ended_at.clone();
+        let Some(News::RunChange(change)) = state.read_open() else {
+            panic!("no change");
+        };
+        view.run = change.run.unwrap();
+        assert_eq!(view.run.ended, noted);
+        assert!(noted.is_some() && view.run.time.is_some());
+        let Some(News::RunsChange(change)) = state.read_list() else {
+            panic!("no change in the list");
+        };
+        list.apply(&change);
+        let line = &list.lines[0];
+        assert!(line.ended.is_some() && line.time.is_some(), "{line:?}");
+        // Nothing more to tell.
+        assert_eq!(state.read_open(), None);
+    }
+
+    #[test]
+    fn a_finished_run_can_be_dismissed_and_a_going_one_cannot() {
+        let desk = Desk::new(NOBODY);
+        assert!(desk.runs.dismiss(ID).is_err());
+        desk.at_once(|_| desk.has_ended.store(true, Ordering::Release));
+        while !desk.runs.shared.state().own[0].is_over {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let lines = || {
+            desk.runs.show_list(true);
+            desk.news(|news| match news {
+                News::Runs(list) => Some(list.lines.len()),
+                _ => None,
+            })
+        };
+        assert_eq!(lines(), 1);
+        desk.runs.dismiss(ID).unwrap();
+        assert_eq!(lines(), 0);
+    }
+
+    #[test]
     fn a_run_that_never_began_can_be_opened_from_the_list() {
         for (stop_asked, status) in [(false, RunStatus::Failed), (true, RunStatus::Stopped)] {
             let desk = Desk::new(NOBODY);
@@ -798,14 +1041,16 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_cannot_be_asked_to_stop_counts_as_asked() {
+    fn a_run_that_cannot_be_asked_to_stop_is_ended_the_next_time() {
         let desk = Desk::new(NOBODY);
         let error = desk.runs.stop(ID).unwrap_err();
         assert!(error.contains("once more"), "{error}");
         let note = RunFolder::named(&desk.runs.computer.places, ID)
             .unwrap()
             .note;
-        assert!(note.stop_asked);
+        assert!(note.stop_failed && !note.stop_asked);
+        // It goes on, and nothing says that it is stopping.
+        desk.open();
         assert!(desk.runs.stop(ID).is_err());
         assert!(desk.runs.shared.state().own[0].told_twice.is_some());
     }

@@ -148,11 +148,17 @@ fn a_step_and_a_value_can_be_opened() {
         review.reads[0].row.as_deref(),
         Some("prime.triage.fix.iter_1.patch")
     );
-    let values = end.values("2026-12-25T00:00:00Z");
+    let values = end.values(None, "2026-12-25T00:00:00Z");
     assert_eq!(values.count, 13);
     let ids = values.rows.iter().filter_map(|row| row.id.as_deref());
     let ids: Vec<_> = ids.collect();
     assert!(ids.contains(&"prime.triage.fix.iter_1.review"), "{ids:?}");
+    let found = end
+        .values(Some("arabic-indic"), "2026-12-25T00:00:00Z")
+        .rows;
+    let found = found.into_iter().filter(|row| !row.is_group);
+    let found: Vec<_> = found.filter_map(|row| row.id).collect();
+    assert_eq!(found, ["prime.triage.fix.iter_1.review"]);
     let value = end
         .value("prime.triage.fix.iter_1.review", "2026-12-25T00:00:00Z")
         .unwrap();

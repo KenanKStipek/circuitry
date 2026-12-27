@@ -239,6 +239,11 @@ impl Listing {
         self.looked = None;
     }
 
+    /// The run has ended, and more is known of its end now than when it was read.
+    pub fn read_again(&mut self, id: &str) {
+        self.over.remove(id);
+    }
+
     /// Looks for the runs and reads them when it is time, and gives the whole list if it did.
     /// *own* are the runs that the Studio started and that osi's registry doesn't have.
     pub fn tick(
@@ -359,6 +364,31 @@ impl Listing {
             self.records_of = changed;
             self.records = history::read_all_records(&places.history);
         }
+    }
+
+    /// The runs of this document, the latest first.
+    pub fn of_document(&self, document: &Path, places: &Places) -> Vec<Source> {
+        let is_it = |path: &Path| {
+            path == document || path.canonicalize().is_ok_and(|path| path == document)
+        };
+        let records = self.records.iter();
+        let records = records.filter(|record| is_it(Path::new(&record.document)));
+        let found = self.found.iter().filter(|source| {
+            let path = source.files.document.as_deref();
+            path.is_some_and(is_it)
+        });
+        let mut all: Vec<Source> = found.cloned().collect();
+        for record in records {
+            if !all
+                .iter()
+                .any(|run| run.run_id.as_ref() == Some(&record.run_id))
+            {
+                all.extend(self.find(&record.run_id, places));
+            }
+        }
+        let started = |run: &Source| run.started_at.as_deref().and_then(parse_instant);
+        all.sort_by_key(|run| std::cmp::Reverse(started(run)));
+        all
     }
 
     /// The run with this id, wherever it was found.

@@ -212,6 +212,38 @@ pub fn open_recent_folder(studio: State<'_, Studio>, path: String) -> Result<Ope
     studio.open(&folder.ok_or_else(|| format!("The folder {path} is gone"))?)
 }
 
+/// A document that was opened lately.
+#[derive(Serialize, Type)]
+pub struct RecentDocument {
+    /// Its path in its folder.
+    path: String,
+    /// One of `recent_folders`.
+    folder: String,
+    folder_name: String,
+}
+
+/// The documents opened lately, the last one first.
+#[tauri::command(async)]
+pub fn recent_documents(studio: State<'_, Studio>) -> Vec<RecentDocument> {
+    let documents = studio.file.documents().into_iter();
+    let documents = documents.map(|document| RecentDocument {
+        folder: short_path(&document.folder, &studio.home),
+        folder_name: match document.folder.file_name() {
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => document.folder.to_string_lossy().into_owned(),
+        },
+        path: document.path,
+    });
+    documents.collect()
+}
+
+/// Somebody opened a document of the open folder, so it is one of `recent_documents`.
+#[tauri::command(async)]
+pub fn remember_document(studio: State<'_, Studio>, path: String) -> Result<(), String> {
+    let folder = studio.file.folder().ok_or("No folder is open")?;
+    studio.file.save_document(&folder, &path)
+}
+
 /// What changed on the disk: in the folder, and in the files that are open.
 #[tauri::command(async)]
 pub fn look(studio: State<'_, Studio>, open: Vec<OpenFile>) -> Result<Look, String> {
@@ -296,6 +328,28 @@ pub fn set_unsaved(studio: State<'_, Studio>, unsaved: bool) {
 pub fn leave(app: AppHandle, studio: State<'_, Studio>) {
     studio.unsaved.store(false, Ordering::Relaxed);
     app.exit(0);
+}
+
+/// Opens a link of a text that a model wrote, by a click on it, in the system's browser.
+#[tauri::command]
+pub async fn open_link(url: String) -> Result<(), String> {
+    if !is_web_address(&url) {
+        return Err(format!("Only a web address can be opened, not {url}"));
+    }
+    open::that_detached(&url).map_err(|error| format!("The browser can't be opened: {error}"))
+}
+
+/// Anything else, such as `file:` or the address of another app, could start a program.
+pub fn is_web_address(url: &str) -> bool {
+    let rest = ["https://", "http://"].iter().find_map(|scheme| {
+        let start = url.get(..scheme.len())?;
+        start
+            .eq_ignore_ascii_case(scheme)
+            .then(|| &url[scheme.len()..])
+    });
+    let is_plain = !url
+        .contains(|sign: char| sign.is_control() || sign.is_whitespace() || "\"<>`".contains(sign));
+    is_plain && rest.is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
 }
 
 /// The page is drawn and can be used.

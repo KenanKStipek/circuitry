@@ -1,0 +1,208 @@
+import { flush } from "solid-js";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Core } from "../core/core";
+import { recordedRuns } from "../core/stand-in-runs";
+import { standInCore } from "../core/stand-in-core";
+import { createWatching } from "./watching";
+
+const BEGUN = Date.parse("2026-12-24T21:09:43.508Z");
+beforeEach(() => void vi.useFakeTimers({ now: BEGUN }));
+afterEach(() => void vi.useRealTimers());
+
+async function watch(address = "", core: Partial<Core> = {}) {
+  await recordedRuns();
+  const failed = vi.fn<(error: unknown) => void>();
+  const all = { ...standInCore(new URLSearchParams(address)), ...core };
+  const watching = createWatching({ core: all, failed });
+  await watching.begin();
+  const pass = async (milliseconds: number) => {
+    await vi.advanceTimersByTimeAsync(milliseconds);
+    // The recording is read as a module, and what is asked for may ask for more.
+    for (let turn = 0; turn < 5; turn++) {
+      await vi.dynamicImportSettled();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    flush();
+  };
+  const start = async () => {
+    await watching.start("issue.yml", [], { label: null, engine: null, allow: [] });
+    await pass(0);
+  };
+  return { watching, failed, pass, start };
+}
+
+it("follows the work of a run, and stops when somebody selects a step", async () => {
+  const { watching, pass, start } = await watch();
+  await start();
+  await pass(37_500);
+  expect(watching.selected()).toEqual({ step: "effects[1].then[0].body[1]", row: "prime.triage.fix.iter_1.review" });
+  expect(watching.detail()?.names).toEqual(["triage", "fix", "pass 2", "review"]);
+  expect(watching.detail()?.is_part).toBe(true);
+
+  watching.select("effects[0]");
+  await pass(10_000);
+  expect(watching.following()).toBe(false);
+  expect(watching.selected()?.row).toBe("prime.goal");
+  expect(watching.detail()?.names).toEqual(["goal"]);
+
+  watching.toggleFollowing();
+  await pass(0);
+  expect(watching.selected()?.row).toBe("prime.triage.fix.iter_2.patch");
+});
+
+it("keeps what didn't change, so that its part of the page stays as it is", async () => {
+  const { watching, pass, start } = await watch();
+  await start();
+  await pass(33_000);
+  const before = watching.run()!;
+  await pass(5_000);
+  const after = watching.run()!;
+  expect(after).not.toBe(before);
+  expect(after.decisions).toBe(before.decisions);
+  const changed = after.steps.filter((row, at) => row !== before.steps[at]);
+  expect(changed.map(({ id }) => id)).toEqual(["prime.triage.fix.iter_1.review"]);
+});
+
+it("has a clock that goes with a run, and rests when it is over", async () => {
+  const { watching, pass, start } = await watch();
+  await start();
+  await pass(12_300);
+  expect(watching.since(watching.run()!.run.started)).toBe(12_300);
+  await pass(80_000);
+  expect(watching.run()?.run.status).toBe("ended");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("tells a decision, and not every token", async () => {
+  const { watching, pass, start } = await watch();
+  await start();
+  await pass(5_000);
+  expect(watching.told()).toBe("");
+  await pass(500);
+  expect(watching.told()).toBe("triage → then · “yes”");
+  await pass(10_000);
+  expect(watching.told()).toBe("triage → then · “yes”");
+});
+
+it("asks before a run that needs something or takes an input, and else starts it", async () => {
+  const none = {
+    needs: [],
+    settings: [],
+    library: [],
+    allowed: [],
+    not_found: [],
+    not_read: [],
+    not_fetched: [],
+    must_fetch: false,
+    asks: [],
+    unsupported: [],
+    inputs: [],
+    last: {},
+  };
+  const { watching, pass } = await watch("", { beforeRun: async () => none });
+  expect(await watching.beginRun("issue.yml")).toBe(true);
+
+  const other = await watch("needs=yes");
+  expect(await other.watching.beginRun("issue.yml")).toBe(false);
+  await pass(0);
+  expect(other.watching.asked()?.before.needs.map(({ word }) => word)).toEqual(["shell", "network"]);
+  expect(other.watching.run()).toBeNull();
+});
+
+it("can only stop a run that the Studio started", async () => {
+  const { watching, pass, start } = await watch();
+  await watching.open("failed");
+  await pass(0);
+  expect(watching.canStop()).toBe(false);
+  await start();
+  expect(watching.canStop()).toBe(true);
+  await watching.stop();
+  await pass(0);
+  expect(watching.run()?.run.status).toBe("stopped");
+  expect(watching.canStop()).toBe(false);
+});
+
+it("drops the answer about a step that isn't selected any more", async () => {
+  let answer: (nothing: null) => void = () => {};
+  const runStep = vi.fn<Core["runStep"]>(async () => null).mockImplementationOnce(() => new Promise((done) => (answer = done)));
+  const { watching, pass } = await watch("", { runStep });
+  await watching.open("issue");
+  watching.select("effects[0]");
+  watching.select("effects[1]");
+  answer(null);
+  await pass(0);
+  // The one in between was never asked for.
+  expect(runStep.mock.calls.map(([, row]) => row)).toEqual(["prime.triage.follow_up.inner.propose_steps", "prime.triage"]);
+});
+
+it("shows an answer about the selected step while newer news come", async () => {
+  const { runs } = await recordedRuns();
+  const step = runs["issue"]!.steps["prime.goal"]!;
+  const runStep: Core["runStep"] = (_run, id) =>
+    new Promise((done) => setTimeout(() => done(id === "prime.goal" ? step : null), 300));
+  let hear: Parameters<Core["onRunNews"]>[0] = () => {};
+  const { watching, pass } = await watch("", { runStep, onRunNews: async (it) => void (hear = it), openRun: async () => {} });
+  const view = structuredClone(runs["issue"]!.last);
+  const row = view.steps.find(({ id }) => id === "prime.goal")!;
+  hear({ run: { ...view, run: { ...view.run, status: "running" } } });
+  watching.select("effects[0]");
+  for (let at = 0; at < 10; at++) {
+    const nothing = { passes: null, decisions: null, written: null, story: null, timeline: null };
+    const item = { ...row, status: "running" as const, tokens: `${at}` };
+    hear({ run_change: { id: view.run.id, run: null, steps: { gone: [], put: [{ after: null, item }] }, ...nothing } });
+    await pass(100);
+  }
+  expect(watching.detail()?.names).toEqual(["goal"]);
+});
+
+it("leaves the selection where it is when the same run is opened again", async () => {
+  const { watching, pass, start } = await watch();
+  await start();
+  await pass(20_000);
+  watching.select("effects[0]");
+  await watching.open("issue");
+  await pass(0);
+  expect(watching.following()).toBe(false);
+  expect(watching.selected()?.row).toBe("prime.goal");
+});
+
+it("shows the value written last in the Store, until somebody selects one", async () => {
+  const { watching, pass, start } = await watch();
+  await start();
+  watching.showStore(true);
+  await pass(12_000);
+  expect(watching.selectedValue()).toBe("prime.triage.fix.iter_0.patch");
+  const before = watching.values()!.rows;
+  await pass(7_000);
+  expect(watching.selectedValue()).toBe("prime.triage.fix.iter_0.review");
+  expect(watching.value()?.names.at(-1)).toBe("review");
+  // The line of a value that didn't change stays the same object.
+  expect(watching.values()!.rows.find(({ id }) => id === "prime.goal")).toBe(before.find(({ id }) => id === "prime.goal"));
+
+  watching.selectValue("prime.goal");
+  await pass(22_000);
+  expect(watching.following()).toBe(false);
+  expect(watching.value()?.names).toEqual(["goal"]);
+  watching.toggleFollowing();
+  await pass(0);
+  expect(watching.selectedValue()).toBe("prime.triage.fix.iter_1.review");
+});
+
+it("shows the value of the step that was selected in the Flow, and searches whole values", async () => {
+  const { watching, pass } = await watch();
+  await watching.open("issue");
+  await pass(0);
+  watching.select("effects[1].then[0].body[1]", "prime.triage.fix.iter_1.review");
+  watching.showStore(true);
+  await pass(0);
+  expect(watching.value()?.names).toEqual(["triage", "fix", "pass 2", "review"]);
+  watching.searchFor("arabic-indic");
+  await pass(0);
+  const found = watching.values()!.rows.filter(({ is_group }) => !is_group);
+  expect(found.map(({ id }) => id)).toEqual(["prime.triage.fix.iter_1.review"]);
+  // Another run is searched for something else.
+  await watching.open("lanes");
+  await pass(0);
+  expect(watching.search()).toBe("");
+  expect(watching.values()!.count).toBe(23);
+});

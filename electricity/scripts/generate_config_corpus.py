@@ -43,6 +43,7 @@ from circuitry.cli.complexity_config import (
     resolve_complexity_settings,
 )
 from circuitry.cli.config import CircuitryConfig, ConfigError, resolve_config
+from circuitry.cli.config_trust import _LIMITS, host_sensitive_reason
 from circuitry.cli.effective_settings import resolve_effective_settings
 from circuitry.core.store.persistence import build_persistence_backend
 from circuitry.core.yaml_load import load_yaml
@@ -423,6 +424,25 @@ def capabilities_cases() -> list[dict[str, Any]]:
     return cases
 
 
+def host_sensitive_case() -> dict[str, Any]:
+    """`host_sensitive_reason` of every shape of setting that it tells apart,
+    a line each: the key, and the reason if there is one."""
+    leaves = [*sorted(_LIMITS), "binary", "env", "extra_args", "base_url", "command", "adapter", "other"]
+    names = ["ollama", "mcp", "web_search", "max_output_mb"]
+    keys = ["plugins", "plugins.0", "trust_orchestration_runtime", "default_model", "runtime", "timeout_seconds"]
+    for section in ["persistence", "runtime_plugins", "library", "complexity", "tools"]:
+        keys += [f"runtime.{section}", f"runtime.{section}.x.timeout_seconds", f"runtime.{section}.x.binary"]
+    for section in ["adapters", "plugins", "secrets"]:
+        keys.append(f"runtime.{section}")
+        for name in names:
+            setting = f"runtime.{section}.{name}"
+            keys.append(setting)
+            for leaf in leaves:
+                keys += [f"{setting}.{leaf}", f"{setting}.{leaf}.binary", f"{setting}.env.{leaf}"]
+    reasons = [f"{key}: {host_sensitive_reason(key) or ''}" for key in keys]
+    return {"name": "host_sensitive_reasons", "kind": "host_sensitive", "expect": reasons}
+
+
 def complexity_case(name: str, *, runtime: dict[str, Any]) -> dict[str, Any]:
     try:
         resolve_complexity_settings(runtime)
@@ -733,6 +753,7 @@ def build_cases(root: Path) -> list[dict[str, Any]]:
         )
 
     cases.extend(capabilities_cases())
+    cases.append(host_sensitive_case())
 
     # --- resolve_complexity_settings: every validation message exercised ---
     cases.append(complexity_case("complexity_absent_resolves_to_defaults", runtime={}))

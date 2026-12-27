@@ -98,20 +98,86 @@ fn key_label(key: &Value) -> String {
     }
 }
 
-/// `_key_paths`.
-fn key_paths(prefix: &str, value: &Value, depth: usize) -> Vec<String> {
-    if depth == 0 {
-        return vec![prefix.to_string()];
+/// A setting that a document of the user's own applies to the run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HostSetting {
+    /// Where it is: `runtime`, `adapters`, `claude_code`, `binary`.
+    keys: Vec<Value>,
+    /// What the document says there. Of its `plugins:`, the ones that the
+    /// config doesn't list.
+    pub value: Value,
+}
+
+impl HostSetting {
+    fn path_to(&self, depth: usize) -> String {
+        let keys = self.keys.iter().take(depth);
+        keys.map(key_label).collect::<Vec<_>>().join(".")
     }
-    match value.as_dict() {
-        Some(dict) if !dict.is_empty() => dict
-            .iter()
-            .flat_map(|(key, sub)| {
-                key_paths(&format!("{prefix}.{}", key_label(key)), sub, depth - 1)
-            })
-            .collect(),
-        _ => vec![prefix.to_string()],
+
+    /// `runtime.adapters.claude_code.binary`, as
+    /// [`crate::config_trust::host_sensitive_reason`] takes it.
+    pub fn path(&self) -> String {
+        self.path_to(self.keys.len())
     }
+}
+
+/// Adds each setting in *value*, which is under *keys*. An empty object is one.
+fn settings_in(keys: &mut Vec<Value>, value: &Value, found: &mut Vec<HostSetting>) {
+    match value.as_dict().filter(|dict| !dict.is_empty()) {
+        Some(dict) => {
+            for (key, value) in dict {
+                keys.push(key.clone());
+                settings_in(keys, value, found);
+                keys.pop();
+            }
+        }
+        None => found.push(HostSetting {
+            keys: keys.clone(),
+            value: value.clone(),
+        }),
+    }
+}
+
+/// The settings that a *document* which is run by its path applies beyond what
+/// any document may set: all of its `runtime:` that isn't dropped
+/// ([`split_orchestration_runtime`]) and the `plugins:` that *cfg* doesn't
+/// list. The "Applied host settings" line names the same.
+pub fn applied_host_settings(
+    document: &Value,
+    cfg: &CircuitryConfig,
+) -> Result<Vec<HostSetting>, ConfigError> {
+    let empty = Dict::new();
+    let document = document.as_dict().unwrap_or(&empty);
+    let plugins = orchestration_plugins(document)?;
+    let runtime = orchestration_runtime(document)?;
+    let allowed = cfg.enabled_adapters.as_deref();
+    let (runtime, _) = split_orchestration_runtime(&runtime, true, allowed, None);
+    Ok(host_settings(&runtime, &plugins, cfg))
+}
+
+fn host_settings(
+    orch_runtime: &Dict,
+    orch_plugins: &[Value],
+    cfg: &CircuitryConfig,
+) -> Vec<HostSetting> {
+    let mut found = Vec::new();
+    for (key, value) in orch_runtime {
+        let is_authors = |key: &str| ORCHESTRATION_RUNTIME_KEYS.contains(&key);
+        if !key.as_str().is_some_and(is_authors) {
+            let mut keys = vec![Value::from("runtime"), key.clone()];
+            settings_in(&mut keys, value, &mut found);
+        }
+    }
+    let host_listed = host_listed_plugins(cfg);
+    let is_unlisted = |plugin: &&Value| plugin.as_str().is_some_and(|p| !host_listed.contains(p));
+    let plugins: Vec<Value> = orch_plugins.iter().filter(is_unlisted).cloned().collect();
+    if !plugins.is_empty() {
+        found.push(HostSetting {
+            keys: vec![Value::from("plugins")],
+            value: Value::List(plugins),
+        });
+    }
+    found
 }
 
 /// `_ceiling_intersected_paths`.
@@ -319,43 +385,32 @@ fn applied_host_settings_notice(
     document_name: Option<&str>,
 ) -> Vec<String> {
     let ceiling_paths = ceiling_intersected_paths(cfg);
-    let mut runtime_paths = Vec::new();
-    for (key, value) in orch_runtime {
-        let key_str = key.as_str();
-        if key_str.is_some_and(|k| ORCHESTRATION_RUNTIME_KEYS.contains(&k)) {
+    let settings = host_settings(orch_runtime, orch_plugins, cfg);
+    // `_key_paths`: what is in one of them goes by its name.
+    let shown = |setting: &HostSetting| match setting.keys.get(1) {
+        Some(Value::Str(key)) if key == "secrets" => 2 + SECRETS_NOTICE_KEY_DEPTH,
+        _ => 2 + NOTICE_KEY_DEPTH,
+    };
+    let mut parts = Vec::new();
+    let mut last: Option<&[Value]> = None;
+    for setting in &settings {
+        let depth = shown(setting).min(setting.keys.len());
+        let keys = &setting.keys[..depth];
+        if last.replace(keys) == Some(keys) {
             continue;
         }
-        for path in key_paths(
-            &format!("runtime.{}", key_label(key)),
-            value,
-            if key_str == Some("secrets") {
-                SECRETS_NOTICE_KEY_DEPTH
-            } else {
-                NOTICE_KEY_DEPTH
-            },
-        ) {
-            if ceiling_paths.contains(&path) {
-                runtime_paths.push(format!("{path} (intersected with host pin)"));
-            } else {
-                runtime_paths.push(path);
+        let path = setting.path_to(depth);
+        parts.push(match &setting.value {
+            Value::List(plugins) if path == "plugins" => {
+                let plugins = plugins.iter().filter_map(Value::as_str);
+                format!("plugins: {}", plugins.collect::<Vec<_>>().join(", "))
             }
-        }
+            _ if ceiling_paths.contains(&path) => format!("{path} (intersected with host pin)"),
+            _ => path,
+        });
     }
-
-    let host_listed = host_listed_plugins(cfg);
-    let plugin_ids: Vec<String> = orch_plugins
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|p| !host_listed.contains(p))
-        .map(str::to_string)
-        .collect();
-
-    if runtime_paths.is_empty() && plugin_ids.is_empty() {
+    if parts.is_empty() {
         return Vec::new();
-    }
-    let mut parts = runtime_paths;
-    if !plugin_ids.is_empty() {
-        parts.push(format!("plugins: {}", plugin_ids.join(", ")));
     }
     let source = document_name.unwrap_or("the orchestration");
     vec![format!(
@@ -850,6 +905,57 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.0, "Plugins must be strings.");
+    }
+
+    /// The notice names less of each, and the same ones.
+    #[test]
+    fn applied_host_settings_are_all_that_a_document_applies_with_its_values() {
+        let document = r#"{
+            "plugins": ["mine", "listed"],
+            "runtime": {
+                "state": {"dir": "x"}, "complexity": {}, "max_concurrency": 2,
+                "adapters": {
+                    "openai": {"api_key_env": "TOKEN", "base_url": "http://x"},
+                    "claude_code": {"env": {"A": "1", "B": "2"}},
+                    "mine": {"adapter": "openai"}
+                },
+                "plugins": {"mcp": {"servers": {"fs": {"command": "x"}}}, "git": {}},
+                "secrets": {"token": {"command": ["a", "b"]}}
+            }
+        }"#;
+        let document = electricity_json::loads(document).unwrap();
+        let mut config = CircuitryConfig {
+            plugins: vec![Value::from("listed")],
+            ..CircuitryConfig::default()
+        };
+        let paths = |config: &CircuitryConfig| -> Vec<String> {
+            let settings = applied_host_settings(&document, config).unwrap();
+            let text = |it: HostSetting| format!("{} = {}", it.path(), it.value.py_repr());
+            settings.into_iter().map(text).collect()
+        };
+        let all = [
+            "runtime.max_concurrency = 2",
+            "runtime.adapters.openai.base_url = 'http://x'",
+            "runtime.adapters.claude_code.env.A = '1'",
+            "runtime.adapters.claude_code.env.B = '2'",
+            "runtime.adapters.mine.adapter = 'openai'",
+            "runtime.plugins.mcp.servers.fs.command = 'x'",
+            "runtime.plugins.git = {}",
+            "runtime.secrets.token.command = ['a', 'b']",
+            "plugins = ['mine']",
+        ];
+        assert_eq!(paths(&config), all);
+        let settings = effective_settings(&config, &document, Some("doc.yml")).unwrap();
+        assert_eq!(
+            settings.warnings[0],
+            "Applied host settings from doc.yml: runtime.max_concurrency, \
+             runtime.adapters.openai.base_url, runtime.adapters.claude_code.env, \
+             runtime.adapters.mine.adapter, runtime.plugins.mcp.servers, runtime.plugins.git, \
+             runtime.secrets.token, plugins: mine"
+        );
+        // With a list of adapters only the config names another one's target.
+        config.enabled_adapters = Some(vec!["openai".to_string()]);
+        assert!(!paths(&config).iter().any(|path| path.contains("mine.")));
     }
 
     #[test]
