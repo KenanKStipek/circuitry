@@ -354,7 +354,7 @@ fn load_config_file(path: &Path, env_var: Option<&str>) -> Result<Dict, ConfigEr
                 "Config file {display_path} is not valid JSON: {message} (line {lineno}, column {colno})"
             ),
         ),
-        ReadError::DuplicateKey { message } => ConfigError(message),
+        ReadError::DuplicateKey { message, .. } => ConfigError(message),
         ReadError::Depth { pos } => {
             let (lineno, colno) = line_col(&text, pos);
             config_error_message(

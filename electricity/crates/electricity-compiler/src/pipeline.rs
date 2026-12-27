@@ -22,10 +22,10 @@
 //! `"Orchestration validation failed:"`-prefixed shape structural and
 //! concurrency-*group* errors share.
 
-use crate::finding::{Finding, messages};
+use crate::finding::{Code, Finding, messages};
 use crate::{
-    CheckOptions, CheckReport, DocumentOrigin, RunCheckError, compile_document, compose, cycles,
-    digest, groups, lint, load, load_document, structural, structural_errors,
+    CheckOptions, CheckReport, CompileError, DocumentOrigin, RunCheckError, compile_document,
+    compose, cycles, digest, groups, lint, load, load_document, structural, structural_errors,
 };
 use electricity_bytecode::{DocumentInfo, Program};
 use electricity_value::{Dict, Value};
@@ -866,7 +866,7 @@ pub fn check_report(path: &Path, options: &CheckOptions) -> CheckReport {
     };
     let (origin, _document_dir, _confinement_root) = document_origin(path);
     let checked = check_document(&document, Some(path), &origin, options, |document| {
-        compile_document(document, &origin).map_err(|err| (err, None))
+        compile_document(document, &origin)
     });
     CheckReport {
         ok: checked.errors.is_empty(),
@@ -898,16 +898,18 @@ pub(crate) fn check_document(
     path: Option<&Path>,
     origin: &DocumentOrigin,
     options: &CheckOptions,
-    compile: impl FnOnce(&Value) -> Result<Program, (crate::CompileError, Option<String>)>,
+    compile: impl FnOnce(&Value) -> Result<Program, CompileError>,
 ) -> Checked {
-    let at_top = |message| Finding::at("", message);
+    let at_top = |code| move |message| Finding::at("", code, message);
     let mut checked = Checked::default();
     let (unknown_errors, unknown_warnings) = structural::unknown_keys(document);
     checked.warnings = lint::lint_findings(document);
     checked.warnings.extend(unknown_warnings);
     if let Some(name) = path.and_then(Path::file_name) {
         let settings = host_setting_warnings(document, &name.to_string_lossy());
-        checked.warnings.extend(settings.into_iter().map(at_top));
+        checked
+            .warnings
+            .extend(settings.into_iter().map(at_top(Code::HostSetting)));
     }
 
     checked.errors = structural::structural_findings(document, unknown_errors);
@@ -917,13 +919,13 @@ pub(crate) fn check_document(
 
     let program = match compile(document) {
         Ok(program) => &*checked.program.insert(program),
-        Err((err, at)) => {
-            checked.errors = vec![Finding::at(at.unwrap_or_default(), err.0)];
+        Err(err) => {
+            checked.errors = vec![err.into_finding()];
             return checked;
         }
     };
     let siblings = compose::tree_sibling_warnings(document, origin, &program.prompts);
-    checked.warnings.extend(siblings.into_iter().map(at_top));
+    checked.warnings.extend(siblings);
 
     // The first of these that finds something is what is reported.
     let merged_runtime = merged_runtime_block(options, document);
@@ -933,14 +935,20 @@ pub(crate) fn check_document(
         errors = electricity_config::prompt_sent_errors(runtime);
         errors.extend(electricity_config::parsed_stdout_errors(runtime));
     }
-    if errors.is_empty() {
-        errors = groups::unknown_group_errors(program, &concurrency_group_names(runtime));
+    checked.errors = errors
+        .into_iter()
+        .map(at_top(Code::InvalidConfig))
+        .collect();
+    if checked.errors.is_empty() {
+        let known = concurrency_group_names(runtime);
+        checked.errors = groups::unknown_group_findings(document, program, &known);
     }
-    if errors.is_empty() && !matches!(origin, DocumentOrigin::Text) {
+    if checked.errors.is_empty() && !matches!(origin, DocumentOrigin::Text) {
         let cycle = cycles::detect_cycles(document, path, None, options.config_runtime.as_ref());
-        errors.extend(cycle.err().map(|err| err.0));
+        checked
+            .errors
+            .extend(cycle.err().map(CompileError::into_finding));
     }
-    checked.errors = errors.into_iter().map(at_top).collect();
     checked
 }
 

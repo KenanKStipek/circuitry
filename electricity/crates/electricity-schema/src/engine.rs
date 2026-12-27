@@ -83,6 +83,22 @@ pub(crate) struct Violation<'a> {
     pub(crate) local_instance: &'a Value,
 }
 
+impl Violation<'_> {
+    /// Whether each of the schema's `oneOf` only names a key that has to be
+    /// there.
+    pub(crate) fn chooses_between_keys(&self) -> bool {
+        let ways = self
+            .local_schema
+            .as_dict()
+            .and_then(|schema| get(schema, "oneOf"));
+        let only_required = |way: &Value| {
+            way.as_dict()
+                .is_some_and(|way| way.len() == 1 && get(way, "required").is_some())
+        };
+        matches!(ways, Some(Value::List(ways)) if ways.iter().all(only_required))
+    }
+}
+
 /// One `error.path`/`error.relative_path` segment -- a `properties`/
 /// `patternProperties` descent appends a [`PathSegment::Key`], an `items`
 /// descent a [`PathSegment::Index`]; `required`/`type`/`enum`/... and every

@@ -45,8 +45,13 @@ pub enum ReadError {
         colno: usize,
     },
     /// A JSON object defines the same key twice — `message` matches
-    /// `core/json_load.py`'s `DuplicateKeyError` word for word.
-    DuplicateKey { message: String },
+    /// `core/json_load.py`'s `DuplicateKeyError` word for word. `path` is
+    /// where the object is (`effects[0]`, empty for the text itself).
+    DuplicateKey {
+        message: String,
+        path: String,
+        key: String,
+    },
     /// Nesting beyond [`crate::MAX_DEPTH`] `{`/`[` levels deep. `pos` is
     /// the index of the opening bracket that would have exceeded the
     /// limit. Distinct from [`ReadError::Syntax`] on purpose — see the
@@ -64,7 +69,7 @@ impl fmt::Display for ReadError {
                 lineno,
                 colno,
             } => write!(f, "{message}: line {lineno} column {colno} (char {pos})"),
-            ReadError::DuplicateKey { message } => write!(f, "{message}"),
+            ReadError::DuplicateKey { message, .. } => write!(f, "{message}"),
             ReadError::Depth { pos } => write!(
                 f,
                 "exceeded the maximum nesting depth of {} at char {pos}",
@@ -191,9 +196,13 @@ fn materialize_duplicate_checked(raw: Raw, path: &str) -> Result<Value, ReadErro
                     let location = if path.is_empty() { "top level" } else { path };
                     let message = format!(
                         "duplicate key {} in {location}; JSON would silently keep only the last one",
-                        Value::Str(key).py_repr(),
+                        Value::Str(key.clone()).py_repr(),
                     );
-                    return Err(ReadError::DuplicateKey { message });
+                    return Err(ReadError::DuplicateKey {
+                        message,
+                        path: path.to_string(),
+                        key,
+                    });
                 }
                 let child_path = if path.is_empty() {
                     key.clone()

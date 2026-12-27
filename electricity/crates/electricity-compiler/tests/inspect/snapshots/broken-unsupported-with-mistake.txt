@@ -45,8 +45,8 @@ use child 21:11-21:16 [effects[2]] 20:5-22:28
     uses Ref "utilities/critique" 22:10-22:28
 undeclared input q - 12:24-12:31
 undeclared input items - 15:16-15:27
-Error Other [effects[0].provder] 10:5-10:12 effects[0]: unknown key 'provder' on a 'tool' effect — did you mean 'provider'? As written it is ignored.
-Warning Other [] - Applied host settings from unsupported-with-mistake.yml: runtime.adapters.mine.adapter, runtime.persistence.backend, runtime.persistence.enabled, plugins: my_plugin
+Error UnknownKey [effects[0].provder] 10:5-10:12 effects[0]: unknown key 'provder' on a 'tool' effect — did you mean 'provider'? As written it is ignored.
+Warning HostSetting [] - Applied host settings from unsupported-with-mistake.yml: runtime.adapters.mine.adapter, runtime.persistence.backend, runtime.persistence.enabled, plugins: my_plugin
 unsupported Adapter "litellm" [adapter] 1:10-1:17 electricity <version> is a preview and can't run this orchestration: adapter 'litellm' has no electricity builder and is refused permanently; use `cof run` instead
 unsupported Field "plugins" [plugins] 2:1-2:8 electricity <version> is a preview and can't run this orchestration: runtime plugins (my_plugin) is not supported until a later milestone; use `cof run` instead
 unsupported Field "runtime.persistence" [runtime.persistence] 6:3-6:14 electricity <version> is a preview and can't run this orchestration: runtime.persistence is not supported until a later milestone; use `cof run` instead

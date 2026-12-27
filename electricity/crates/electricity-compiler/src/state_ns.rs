@@ -14,8 +14,13 @@
 //! `validate_cel_expr` immediately beside it in `core/compiler.py`).
 
 use crate::CompileError;
+use crate::compose::{effects_or_steps, finally_list};
+use crate::finding::{Code, Correction, StateName};
 use electricity_value::{Dict, Value};
+use regex::Regex;
 use std::collections::BTreeSet;
+use std::ops::Range;
+use std::sync::LazyLock;
 
 /// `core/state_ns.py`'s `NAMESPACES` -- the only legal root namespaces.
 pub(crate) const NAMESPACES: [&str; 3] = ["input", "prime", "runtime"];
@@ -92,6 +97,16 @@ pub fn migrate_legacy_state(
     state
 }
 
+/// The part of *path* that decides what it is rooted at: `items`, or
+/// `state.items`.
+fn first_name(path: &str) -> String {
+    let (root, rest) = split_first_segment(path);
+    match split_first_segment(rest).0 {
+        name if root == "state" && !name.is_empty() => format!("{root}.{name}"),
+        _ => root.to_string(),
+    }
+}
+
 /// Hard-errors unless a by-reference `{from: <path>}` leaf has a legal
 /// root: rooted at `input.`/`prime.`/`runtime.`, or a binding of an
 /// enclosing loop (`each.as`, `iter`). Ports
@@ -104,9 +119,11 @@ pub(crate) fn validate_reference_path(
 ) -> Result<(), CompileError> {
     let where_ = format!("{label} at '{effect_path}'");
     if path.is_empty() {
-        return Err(CompileError(format!(
-            "{where_}: '{{from: ...}}' needs a non-empty path."
-        )));
+        return Err(CompileError::new(
+            Code::UnknownStatePath,
+            "",
+            format!("{where_}: '{{from: ...}}' needs a non-empty path."),
+        ));
     }
     let (root, rest) = split_first_segment(path);
     if is_namespace(root) || loop_names.contains(root) {
@@ -115,19 +132,33 @@ pub(crate) fn validate_reference_path(
     if root == "state" {
         let rest_root = split_first_segment(rest).0;
         if is_namespace(rest_root) {
-            return Err(CompileError(format!(
-                "{where_}: 'state.' is a CEL-only binding; outside CEL, paths are \
+            return Err(CompileError::new(
+                Code::UnknownStatePath,
+                "",
+                format!(
+                    "{where_}: 'state.' is a CEL-only binding; outside CEL, paths are \
                  root-relative. Write '{rest}' instead of '{path}'."
-            )));
+                ),
+            )
+            .with_fix(Correction::Replace(rest.to_string())));
         }
     }
     let bindings = loop_bindings_desc(loop_names);
-    Err(CompileError(format!(
-        "{where_}: '{path}' is not rooted at a state namespace or an enclosing \
+    Err(CompileError::new(
+        Code::UnknownStatePath,
+        "",
+        format!(
+            "{where_}: '{path}' is not rooted at a state namespace or an enclosing \
          loop binding (loop bindings in scope: {bindings}). Write \
          'input.{path}' for caller-supplied values or 'prime.<effect>.value' \
          for effect outputs."
-    )))
+        ),
+    )
+    .with_fix(Correction::StateName(StateName {
+        written: first_name(path),
+        roots: BTreeSet::new(),
+        loop_names: loop_names.clone(),
+    })))
 }
 
 /// Hard-errors unless a loop `each.in` path is rooted at a namespace.
@@ -144,33 +175,60 @@ pub(crate) fn validate_each_in_path(
     if root == "state" {
         let rest_root = split_first_segment(rest).0;
         if is_namespace(rest_root) {
-            return Err(CompileError(format!(
-                "Loop each.in at '{effect_path}': 'state.' is a CEL-only \
+            return Err(CompileError::new(
+                Code::UnknownStatePath,
+                "",
+                format!(
+                    "Loop each.in at '{effect_path}': 'state.' is a CEL-only \
                  binding; outside CEL, paths are root-relative. \
                  Write '{rest}' instead of '{path}'."
-            )));
+                ),
+            )
+            .with_fix(Correction::Replace(rest.to_string())));
         }
         let suffix = if rest.is_empty() { "<key>" } else { rest };
-        return Err(CompileError(format!(
-            "Loop each.in at '{effect_path}': '{path}' is not rooted at a \
+        return Err(CompileError::new(
+            Code::UnknownStatePath,
+            "",
+            format!(
+                "Loop each.in at '{effect_path}': '{path}' is not rooted at a \
              state namespace. Write 'input.{suffix}' for caller-supplied \
              values or 'prime.{suffix}' for effect outputs."
-        )));
+            ),
+        )
+        .with_fix(Correction::StateName(StateName {
+            written: first_name(path),
+            roots: BTreeSet::new(),
+            loop_names: loop_names.clone(),
+        })));
     }
     let bindings = loop_bindings_desc(loop_names);
     if path.is_empty() {
-        return Err(CompileError(format!(
-            "Loop each.in at '{effect_path}' must be a dot path rooted at \
+        return Err(CompileError::new(
+            Code::UnknownStatePath,
+            "",
+            format!(
+                "Loop each.in at '{effect_path}' must be a dot path rooted at \
              'input.', 'prime.', or 'runtime.' (e.g. 'input.items'), or an \
              enclosing loop binding (loop bindings in scope: {bindings})."
-        )));
+            ),
+        ));
     }
-    Err(CompileError(format!(
-        "Loop each.in at '{effect_path}': bare key '{path}' is not rooted \
+    Err(CompileError::new(
+        Code::UnknownStatePath,
+        "",
+        format!(
+            "Loop each.in at '{effect_path}': bare key '{path}' is not rooted \
          at a state namespace or an enclosing loop binding (loop bindings \
          in scope: {bindings}). Write 'input.{path}' for caller-supplied \
          values or 'prime.{path}' for effect outputs."
-    )))
+        ),
+    )
+    .with_fix(Correction::StateName(StateName {
+        written: first_name(path),
+        roots: BTreeSet::new(),
+        loop_names: loop_names.clone(),
+    })))
 }
 
 /// `path.partition(".")` -- the first dot-separated segment, and
@@ -253,12 +311,21 @@ pub(crate) fn validate_cel_expr(
         let key = path.split('.').nth(1).unwrap_or("");
         if !is_namespace(key) && !extra_names.contains(key) {
             let extra_desc = loop_bindings_suffix(extra_names);
-            return Err(CompileError(format!(
-                "CEL expression at '{effect_path}': 'state.{key}' does not \
+            return Err(CompileError::new(
+                Code::UnknownStatePath,
+                "",
+                format!(
+                    "CEL expression at '{effect_path}': 'state.{key}' does not \
                  name a state namespace ('state' binds to the state root). \
                  Write 'state.input.{key}' for caller-supplied values or \
                  'state.prime.{key}' for effect outputs.{extra_desc}"
-            )));
+                ),
+            )
+            .with_fix(Correction::StateName(StateName {
+                written: format!("state.{key}"),
+                roots: roots.clone(),
+                loop_names: extra_names.clone(),
+            })));
         }
     }
 
@@ -275,24 +342,51 @@ pub(crate) fn validate_cel_expr(
             continue;
         }
         if extra_names.contains(&name) {
-            return Err(CompileError(format!(
-                "CEL expression at '{effect_path}': '{name}' is a loop binding: \
+            return Err(CompileError::new(
+                Code::UnknownStatePath,
+                "",
+                format!(
+                    "CEL expression at '{effect_path}': '{name}' is a loop binding: \
                  in CEL, write 'state.{name}'."
-            )));
+                ),
+            )
+            .with_fix(Correction::StateName(StateName {
+                written: name.clone(),
+                roots: roots.clone(),
+                loop_names: extra_names.clone(),
+            })));
         }
         if is_namespace(&name) {
-            return Err(CompileError(format!(
-                "CEL expression at '{effect_path}': '{name}' is a state namespace: \
+            return Err(CompileError::new(
+                Code::UnknownStatePath,
+                "",
+                format!(
+                    "CEL expression at '{effect_path}': '{name}' is a state namespace: \
                  in CEL, write 'state.{name}'."
-            )));
+                ),
+            )
+            .with_fix(Correction::StateName(StateName {
+                written: name.clone(),
+                roots: roots.clone(),
+                loop_names: extra_names.clone(),
+            })));
         }
         let extra_desc = loop_bindings_suffix(extra_names);
-        return Err(CompileError(format!(
-            "CEL expression at '{effect_path}': '{name}' is not defined ({}). \
+        return Err(CompileError::new(
+            Code::UnknownStatePath,
+            "",
+            format!(
+                "CEL expression at '{effect_path}': '{name}' is not defined ({}). \
              Write 'state.input.{name}' for caller-supplied values or \
              'state.prime.{name}' for effect outputs.{extra_desc}",
-            format_roots(roots)
-        )));
+                format_roots(roots)
+            ),
+        )
+        .with_fix(Correction::StateName(StateName {
+            written: name.clone(),
+            roots: roots.clone(),
+            loop_names: extra_names.clone(),
+        })));
     }
     Ok(())
 }
@@ -328,17 +422,25 @@ pub(crate) fn validate_cel_syntax(
     }
     match electricity_cel::validate_syntax(expr) {
         Ok(()) => Ok(()),
-        Err(err) if err.is_parse_error() => Err(CompileError(format!(
-            "{where_}: {err} Expression: {}",
-            Value::Str(expr.to_string()).py_repr()
-        ))),
-        Err(err) => Err(CompileError(format!("{where_}: {err}"))),
+        Err(err) if err.is_parse_error() => Err(CompileError::new(
+            Code::CelSyntax,
+            "",
+            format!(
+                "{where_}: {err} Expression: {}",
+                Value::Str(expr.to_string()).py_repr()
+            ),
+        )),
+        Err(err) => Err(CompileError::new(
+            Code::CelSyntax,
+            "",
+            format!("{where_}: {err}"),
+        )),
     }
 }
 
 /// The input names a document declares in its `interface.inputs`.
 /// Ports `core/state_ns.py::declared_input_names`.
-fn declared_input_names(document: &Value) -> BTreeSet<String> {
+pub(crate) fn declared_input_names(document: &Value) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     let Some(interface) = document
         .as_dict()
@@ -382,29 +484,17 @@ pub(crate) fn validate_bare_input_refs(document: &Value) -> Result<(), CompileEr
     if declared.is_empty() {
         return Ok(());
     }
-    let Some(dict) = document.as_dict() else {
-        return Ok(());
-    };
-    let effects = dict_get_truthy_or(dict, "effects", "steps");
-    let effects_list = match effects {
-        Some(Value::List(items)) => items.as_slice(),
-        _ => &[],
-    };
-    let finally_list = match dict.get(&Value::Str("finally".to_string())) {
-        Some(Value::List(items)) => items.as_slice(),
-        _ => &[],
-    };
-    let root_scope: BTreeSet<String> = effect_names(effects_list)
-        .into_iter()
-        .chain(effect_names(finally_list))
-        .collect();
-    if !effects_list.is_empty() {
-        walk_bare_refs(effects_list, &declared, "effects", &root_scope)?;
-    }
-    if !finally_list.is_empty() {
-        walk_bare_refs(finally_list, &declared, "finally", &root_scope)?;
-    }
-    Ok(())
+    let root_scope = root_effect_names(document);
+    let (effects, finally) = (effects_or_steps(document), finally_list(document));
+    walk_bare_refs(effects, &declared, "effects", &root_scope)?;
+    walk_bare_refs(finally, &declared, "finally", &root_scope)
+}
+
+/// The names right under `prime` in the document's state.
+pub(crate) fn root_effect_names(document: &Value) -> BTreeSet<String> {
+    let mut names = effect_names(effects_or_steps(document));
+    names.extend(effect_names(finally_list(document)));
+    names
 }
 
 /// The names a bare reference's own runtime fallback would shadow a
@@ -444,18 +534,6 @@ fn effect_names(effects: &[Value]) -> BTreeSet<String> {
         }
     }
     names
-}
-
-fn dict_get_truthy_or<'a>(
-    dict: &'a electricity_value::Dict,
-    primary: &str,
-    fallback: &str,
-) -> Option<&'a Value> {
-    let primary_val = dict.get(&Value::Str(primary.to_string()));
-    if primary_val.is_some_and(is_truthy) {
-        return primary_val;
-    }
-    dict.get(&Value::Str(fallback.to_string()))
 }
 
 pub(crate) fn is_truthy(value: &Value) -> bool {
@@ -590,6 +668,28 @@ fn nested_strings(value: &Value, prefix: &str) -> Vec<(String, String)> {
     }
 }
 
+/// Puts `input.` before the name of *tag*, if that is all there is to do: no
+/// section's name (its end has it too), nothing inside of a section (whose
+/// items may have it), and no other tag with the same mistake.
+fn bare_input_fix(
+    text: &str,
+    tag: Range<usize>,
+    declared: &BTreeSet<String>,
+    names_in_scope: &BTreeSet<String>,
+) -> Option<Correction> {
+    static SECTION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{\{\{?\s*[#^/=]").expect("static regex"));
+    let is_bare = |other: &regex::Captures<'_>| {
+        let root = split_first_segment(&other[1]).0.to_string();
+        declared.contains(&root) && !names_in_scope.contains(&root) && !is_namespace(&root)
+    };
+    let mut tags = mustache_tag_regex().captures_iter(text);
+    if SECTION.is_match(text) || tags.by_ref().filter(is_bare).count() != 1 {
+        return None;
+    }
+    Some(Correction::BareInput(tag))
+}
+
 fn check_bare_refs(
     text: &str,
     declared: &BTreeSet<String>,
@@ -606,12 +706,21 @@ fn check_bare_refs(
             continue;
         }
         if declared.contains(root) {
-            return Err(CompileError(format!(
-                "Template at '{location}': bare '{{{{{key}}}}}' refers to \
+            let name = capture.get(1).map_or(0..0, |name| name.range());
+            let mistake = CompileError::new(
+                Code::BareInput,
+                location,
+                format!(
+                    "Template at '{location}': bare '{{{{{key}}}}}' refers to \
                  declared interface input '{root}'. Caller inputs live \
                  under the 'input' namespace; write \
                  '{{{{input.{key}}}}}'."
-            )));
+                ),
+            );
+            return Err(match bare_input_fix(text, name, declared, names_in_scope) {
+                Some(fix) => mistake.with_fix(fix),
+                None => mistake,
+            });
         }
     }
     Ok(())

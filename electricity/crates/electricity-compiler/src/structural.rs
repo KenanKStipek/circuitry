@@ -10,8 +10,9 @@
 //! that function's own doc comment.
 
 use crate::difflib;
-use crate::finding::{Finding, messages};
+use crate::finding::{Code, Correction, Finding, messages};
 use crate::schema_instance::to_schema_instance;
+use electricity_schema::SchemaRule;
 use electricity_value::Value;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -80,7 +81,7 @@ static TOP_LEVEL_KNOWN_KEYS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
 
 /// `core/document_check.py::near_miss`: the known key *key* was
 /// probably meant to be, or `None`.
-fn near_miss(key: &str, known: &BTreeSet<String>) -> Option<String> {
+pub(crate) fn near_miss(key: &str, known: &BTreeSet<String>) -> Option<String> {
     let normalized = key.trim().to_lowercase().replace('-', "_");
     if known.contains(&normalized) {
         return Some(normalized);
@@ -137,6 +138,7 @@ fn report_unknown_key(
 ) {
     let path = if where_ == TOP_LEVEL { "" } else { where_ };
     let place = Finding {
+        code: Code::UnknownKey,
         path: path.to_string(),
         key: key.as_str().map(str::to_string),
         ..Finding::default()
@@ -152,6 +154,7 @@ fn report_unknown_key(
                 "{where_}: unknown key {label} on {owner} — did you mean '{matched}'? \
                  As written it is ignored."
             ),
+            fix: Some(Correction::Rename(matched)),
             ..place
         }),
         None => {
@@ -256,7 +259,11 @@ pub(crate) fn unknown_keys(document: &Value) -> (Vec<Finding>, Vec<Finding>) {
         // Compared the way a near miss is, so `Label:` or `LABEL:` is refused too.
         if key_str.is_some_and(|s| s.trim().to_lowercase().replace('-', "_") == "label") {
             let key = key_str.unwrap_or_default();
-            errors.push(Finding::at("", TOP_LEVEL_LABEL_ERROR.to_string()).with_key(key));
+            errors.push(
+                Finding::at("", Code::RenamedKey, TOP_LEVEL_LABEL_ERROR.to_string())
+                    .with_key(key)
+                    .with_fix(Correction::Rename("name".to_string())),
+            );
             continue;
         }
         let is_known = key_str.is_some_and(|s| TOP_LEVEL_KNOWN_KEYS.contains(s));
@@ -307,7 +314,26 @@ fn schema_findings(document: &Value) -> Vec<Finding> {
         .into_iter()
         .map(|err| {
             let message = err.describe();
-            Finding::at(err.location, message)
+            let path = if err.location == TOP_LEVEL {
+                ""
+            } else {
+                &err.location
+            };
+            let code = match &err.rule {
+                SchemaRule::AdditionalProperties(_) => Code::UnknownKey,
+                SchemaRule::Required => Code::MissingKey,
+                SchemaRule::Type => Code::WrongType,
+                SchemaRule::ExclusiveKeys => Code::ConflictingKeys,
+                SchemaRule::Enum if path.ends_with("].type") => Code::UnknownType,
+                SchemaRule::Enum | SchemaRule::Other => Code::InvalidValue,
+            };
+            Finding {
+                key: match err.rule {
+                    SchemaRule::AdditionalProperties(key) => key,
+                    _ => None,
+                },
+                ..Finding::at(path, code, message)
+            }
         })
         .collect()
 }
@@ -351,7 +377,7 @@ fn walk_group_fields(effects: Option<&Value>, path: &str, errors: &mut Vec<Findi
                  concurrency-group slot a leaf effect holds at dispatch) — found on a \
                  '{effect_type}' effect."
             );
-            errors.push(Finding::at(&here, message).with_key("group"));
+            errors.push(Finding::at(&here, Code::MisplacedKey, message).with_key("group"));
         }
         for child_key in CHILD_KEYS {
             walk_group_fields(
@@ -414,7 +440,7 @@ fn interface_unknown_type_findings(document: &Value) -> Vec<Finding> {
             declared_type.py_repr(),
         );
         let path = format!("interface.inputs.{}", key.py_str());
-        errors.push(Finding::at(path, message).with_key("type"));
+        errors.push(Finding::at(path, Code::InvalidValue, message).with_key("type"));
     }
     errors
 }
@@ -467,7 +493,7 @@ fn interface_default_type_findings(document: &Value) -> Vec<Finding> {
             py_class_name(default_value),
         );
         let path = format!("interface.inputs.{}", key.py_str());
-        errors.push(Finding::at(path, message).with_key("default"));
+        errors.push(Finding::at(path, Code::WrongType, message).with_key("default"));
     }
     errors
 }

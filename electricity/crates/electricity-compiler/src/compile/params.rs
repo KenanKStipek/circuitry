@@ -24,6 +24,7 @@
 
 use crate::CompileError;
 use crate::compile::templates::check_templates;
+use crate::finding::Code;
 use crate::state_ns::{validate_cel_expr, validate_cel_syntax, validate_reference_path};
 use electricity_bytecode::{Escape, ParamNode, TemplateText};
 use electricity_value::pycompat::py_strip;
@@ -125,11 +126,15 @@ fn validate_reference_as(
     match as_value {
         None => Ok(false),
         Some(Value::Str(format)) if format == "json" => Ok(true),
-        Some(other) => Err(CompileError(format!(
-            "{label} at '{effect_path}': unknown 'as: {}' on a '{{from: ...}}' \
+        Some(other) => Err(CompileError::new(
+            Code::InvalidValue,
+            "",
+            format!(
+                "{label} at '{effect_path}': unknown 'as: {}' on a '{{from: ...}}' \
              reference (supported: json).",
-            other.py_str()
-        ))),
+                other.py_str()
+            ),
+        )),
     }
 }
 
@@ -138,11 +143,15 @@ fn validate_reference_as(
 /// security-sensitive param, recursively.
 fn check_no_reference(value: &Value, name: &str, field: &str) -> Result<(), CompileError> {
     if param_reference(value).is_some() {
-        return Err(CompileError(format!(
-            "Tool effect '{name}' param '{field}': a by-reference '{{from: ...}}' \
+        return Err(CompileError::new(
+            Code::InvalidParams,
+            field,
+            format!(
+                "Tool effect '{name}' param '{field}': a by-reference '{{from: ...}}' \
              value is not honoured for this security-sensitive setting; it must \
              be a literal list of strings."
-        )));
+            ),
+        ));
     }
     match value {
         Value::Dict(dict) => {
@@ -196,8 +205,10 @@ fn build_param_node(
             &label,
             leaves.effect_path,
             leaves.loop_names,
-        )?;
-        let as_json = validate_reference_as(&reference.as_value, &label, leaves.effect_path)?;
+        )
+        .map_err(|err| err.in_field(&format!("{field}.from")))?;
+        let as_json = validate_reference_as(&reference.as_value, &label, leaves.effect_path)
+            .map_err(|err| err.in_field(&format!("{field}.as")))?;
         return Ok(ParamNode::From {
             path: reference.path,
             default: reference.default,
@@ -369,10 +380,14 @@ pub(crate) fn build_cel_params(
         }
     }
     if !problems.is_empty() {
-        return Err(CompileError(format!(
-            "Tool effect '{name}' (cel) at '{effect_path}': {}",
-            problems.join("; ")
-        )));
+        return Err(CompileError::new(
+            Code::InvalidParams,
+            "params",
+            format!(
+                "Tool effect '{name}' (cel) at '{effect_path}': {}",
+                problems.join("; ")
+            ),
+        ));
     }
     let expr = expr_text.expect("checked above: a problem was recorded otherwise");
     validate_cel_expr(
@@ -380,8 +395,9 @@ pub(crate) fn build_cel_params(
         effect_path,
         loop_names,
         &BTreeSet::from(["state".to_string()]),
-    )?;
-    validate_cel_syntax(&expr, effect_path, Some(name), "CEL expression")?;
+    )
+    .and_then(|()| validate_cel_syntax(&expr, effect_path, Some(name), "CEL expression"))
+    .map_err(|err| err.in_field("params.expr"))?;
     Ok(ParamNode::Literal(Value::Dict(params.clone())))
 }
 
@@ -418,16 +434,23 @@ pub(crate) fn build_use_inputs(
     for (key, value) in inputs {
         let label = format!("Use effect '{name}' input '{}'", key_str(key));
         if reference_with_default_mistake(value) {
-            return Err(CompileError(format!(
-                "{label} at '{effect_path}': a use input's reference is \
+            return Err(CompileError::new(
+                Code::MisplacedKey,
+                format!("inputs.{}", key_str(key)),
+                format!(
+                    "{label} at '{effect_path}': a use input's reference is \
                  {{from: <path>}}, optionally with 'as'; it takes no 'default' -- \
                  a path that resolves to nothing passes null, and fails the use \
                  when the child's interface marks the input 'required'."
-            )));
+                ),
+            )
+            .with_key("default"));
         }
         if let Some((path, as_value)) = reference_path_only(value) {
-            validate_reference_path(&path, &label, effect_path, loop_names)?;
-            validate_reference_as(&as_value, &label, effect_path)?;
+            validate_reference_path(&path, &label, effect_path, loop_names)
+                .map_err(|err| err.in_field(&format!("inputs.{}.from", key_str(key))))?;
+            validate_reference_as(&as_value, &label, effect_path)
+                .map_err(|err| err.in_field(&format!("inputs.{}.as", key_str(key))))?;
         }
     }
 
@@ -495,7 +518,8 @@ pub(crate) fn build_report_data(
             &format!("{label} data '{field}'"),
             effect_path,
             loop_names,
-        )?;
+        )
+        .map_err(|err| err.in_field(&format!("{field}.from")))?;
         return Ok(ParamNode::From {
             path,
             default: None,
@@ -512,10 +536,14 @@ pub(crate) fn build_report_data(
         let from_key = Value::Str("from".to_string());
         if let Some(from_value) = dict.get(&from_key) {
             if !matches!(from_value, Value::Str(_)) {
-                return Err(CompileError(format!(
-                    "{effect_path}.{field}: a report's 'data' leaf's 'from' key \
+                return Err(CompileError::new(
+                    Code::WrongType,
+                    format!("{field}.from"),
+                    format!(
+                        "{effect_path}.{field}: a report's 'data' leaf's 'from' key \
                      must be a string path."
-                )));
+                    ),
+                ));
             }
             if dict.len() != 1 {
                 let mut extra: Vec<String> = dict
@@ -527,13 +555,17 @@ pub(crate) fn build_report_data(
                     })
                     .collect();
                 extra.sort();
-                return Err(CompileError(format!(
-                    "{effect_path}.{field}: a report's 'data' leaf with a 'from' key \
+                return Err(CompileError::new(
+                    Code::MisplacedKey,
+                    field,
+                    format!(
+                        "{effect_path}.{field}: a report's 'data' leaf with a 'from' key \
                      takes no other key ({}) -- {{from: <path>}} is the whole form; a \
                      report never fails on an unresolved path, so there is nothing for \
                      'default'/'as' to do.",
-                    extra.join(", ")
-                )));
+                        extra.join(", ")
+                    ),
+                ));
             }
         }
     }

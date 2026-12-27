@@ -12,6 +12,7 @@ use crate::compile::params::{
     build_cel_params, build_tool_params, build_use_inputs, param_reference,
 };
 use crate::compile::templates::{check_templates, compile_effect_label, template_text};
+use crate::finding::Code;
 use crate::prompt_files::compile_dispatch_file as compile_dispatch_file_dict;
 use crate::state_ns::validate_reference_path;
 use crate::{CompileError, DocumentOrigin, prompt_files};
@@ -48,25 +49,37 @@ fn compile_allow_tools(
         return Ok(BTreeSet::new());
     }
     let Value::List(items) = raw else {
-        return Err(CompileError(format!(
-            "{label} effect at '{effect_path}': 'allow_tools' must be a literal list of \
+        return Err(CompileError::new(
+            Code::WrongType,
+            "allow_tools",
+            format!(
+                "{label} effect at '{effect_path}': 'allow_tools' must be a literal list of \
              plain strings."
-        )));
+            ),
+        ));
     };
     let mut names = BTreeSet::new();
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
         let Value::Str(item) = item else {
-            return Err(CompileError(format!(
-                "{label} effect at '{effect_path}': 'allow_tools' must be a literal list \
+            return Err(CompileError::new(
+                Code::WrongType,
+                "allow_tools",
+                format!(
+                    "{label} effect at '{effect_path}': 'allow_tools' must be a literal list \
                  of plain strings."
-            )));
+                ),
+            ));
         };
         if item.contains("{{") {
-            return Err(CompileError(format!(
-                "{label} effect at '{effect_path}': 'allow_tools' must be a literal list \
+            return Err(CompileError::new(
+                Code::InvalidValue,
+                format!("allow_tools[{index}]"),
+                format!(
+                    "{label} effect at '{effect_path}': 'allow_tools' must be a literal list \
                  of plain strings; {} is a Mustache template, never honoured here.",
-                Value::Str(item.clone()).py_repr()
-            )));
+                    Value::Str(item.clone()).py_repr()
+                ),
+            ));
         }
         // Provider names are matched case-insensitively everywhere else
         // (#772 rule 1: a tool effect's own 'provider:' dispatches the
@@ -155,17 +168,23 @@ fn compile_timeout_ms(
             .iter()
             .map(|key| Value::Str(key.clone()).py_repr())
             .collect();
-        return Err(CompileError(format!(
-            "{where_}: 'timeout_ms' must be an integer, or {{from: <path>, default: \
+        return Err(CompileError::new(
+            Code::InvalidValue,
+            "timeout_ms",
+            format!(
+                "{where_}: 'timeout_ms' must be an integer, or {{from: <path>, default: \
              <positive integer>}}; got keys [{}].",
-            listed.join(", ")
-        )));
+                listed.join(", ")
+            ),
+        ));
     }
     let Some(Value::Str(path)) = raw.get(&from_key) else {
         let got = raw.get(&from_key).map(Value::py_repr).unwrap_or_default();
-        return Err(CompileError(format!(
-            "{where_}: 'timeout_ms' 'from' must be a path string, got {got}."
-        )));
+        return Err(CompileError::new(
+            Code::WrongType,
+            "timeout_ms.from",
+            format!("{where_}: 'timeout_ms' 'from' must be a path string, got {got}."),
+        ));
     };
     let path = electricity_value::pycompat::py_strip(path).to_string();
     validate_reference_path(
@@ -173,15 +192,20 @@ fn compile_timeout_ms(
         &format!("{capitalized} effect '{name}' timeout_ms"),
         effect_path,
         loop_names,
-    )?;
+    )
+    .map_err(|err| err.in_field("timeout_ms.from"))?;
     let default = match raw.get(&default_key) {
         None => None,
         Some(value) if is_positive_integer(value) => Some(py_int(value)),
         Some(value) => {
-            return Err(CompileError(format!(
-                "{where_}: 'timeout_ms' 'default' must be a positive integer, got {}.",
-                value.py_repr()
-            )));
+            return Err(CompileError::new(
+                Code::InvalidValue,
+                "timeout_ms.default",
+                format!(
+                    "{where_}: 'timeout_ms' 'default' must be a positive integer, got {}.",
+                    value.py_repr()
+                ),
+            ));
         }
     };
     Ok(Some(TimeoutMs::From(TimeoutFrom { path, default })))
@@ -251,11 +275,15 @@ pub(crate) fn compile_prompt(
         .to_lowercase();
 
     if prompt_type_raw == "image" {
-        return Err(CompileError(format!(
-            "Prompt '{name}': prompt_type 'image' is no longer supported. \
+        return Err(CompileError::new(
+            Code::InvalidValue,
+            "prompt_type",
+            format!(
+                "Prompt '{name}': prompt_type 'image' is no longer supported. \
              Use a tool effect with provider: comfyui instead. \
              See the orchestration reference for migration instructions."
-        )));
+            ),
+        ));
     }
 
     let template_raw = effect.get(&Value::Str("template".to_string()));
@@ -333,9 +361,11 @@ pub(crate) fn compile_prompt(
     let template_truthy = template.as_deref().is_some_and(|t| !t.is_empty());
     let messages_truthy = !messages.is_empty();
     if !template_truthy && template_file.is_none() && !messages_truthy {
-        return Err(CompileError(format!(
-            "Prompt '{name}' must have 'template' or 'messages'."
-        )));
+        return Err(CompileError::new(
+            Code::MissingKey,
+            "",
+            format!("Prompt '{name}' must have 'template' or 'messages'."),
+        ));
     }
 
     if let Some(template) = &template {
@@ -381,9 +411,11 @@ pub(crate) fn compile_prompt(
         PromptType::Json | PromptType::Object | PromptType::Array
     ) && schema.is_none()
     {
-        return Err(CompileError(format!(
-            "Prompt '{name}': prompt_type '{prompt_type_raw}' requires a 'schema' field."
-        )));
+        return Err(CompileError::new(
+            Code::MissingKey,
+            "",
+            format!("Prompt '{name}': prompt_type '{prompt_type_raw}' requires a 'schema' field."),
+        ));
     }
 
     // `core/compiler.py::_compile_prompt`'s own well-formedness check
@@ -395,9 +427,11 @@ pub(crate) fn compile_prompt(
     // to be malformed.
     if let Some(schema_value) = &schema {
         if let Some(message) = electricity_schema::schema_well_formedness_error(schema_value) {
-            return Err(CompileError(format!(
-                "Prompt '{name}': schema is not a valid JSON Schema: {message}"
-            )));
+            return Err(CompileError::new(
+                Code::InvalidSchema,
+                "schema",
+                format!("Prompt '{name}': schema is not a valid JSON Schema: {message}"),
+            ));
         }
     }
 
@@ -588,9 +622,13 @@ pub(crate) fn compile_tool(
         .map(str::trim)
         .filter(|s| !s.is_empty());
     let Some(provider) = provider else {
-        return Err(CompileError(format!(
-            "Tool effect '{name}' at '{effect_path}' is missing required field 'provider'."
-        )));
+        return Err(CompileError::new(
+            Code::MissingKey,
+            "",
+            format!(
+                "Tool effect '{name}' at '{effect_path}' is missing required field 'provider'."
+            ),
+        ));
     };
 
     let empty_params = Dict::new();
@@ -604,10 +642,14 @@ pub(crate) fn compile_tool(
         None | Some(Value::None) => None,
         Some(Value::Str(s)) => Some(s.clone()),
         Some(_) => {
-            return Err(CompileError(format!(
-                "Tool effect '{name}' at '{effect_path}' has invalid 'params_json': \
+            return Err(CompileError::new(
+                Code::WrongType,
+                "params_json",
+                format!(
+                    "Tool effect '{name}' at '{effect_path}' has invalid 'params_json': \
                  expected a string (a Mustache template that renders to JSON)."
-            )));
+                ),
+            ));
         }
     };
 
@@ -637,10 +679,14 @@ pub(crate) fn compile_tool(
         }
         let problems = agent_result_schema_errors(params);
         if !problems.is_empty() {
-            return Err(CompileError(format!(
-                "Tool effect '{name}' (agent) at '{effect_path}': {}",
-                problems.join("; ")
-            )));
+            return Err(CompileError::new(
+                Code::InvalidParams,
+                "params",
+                format!(
+                    "Tool effect '{name}' (agent) at '{effect_path}': {}",
+                    problems.join("; ")
+                ),
+            ));
         }
     }
 
@@ -660,10 +706,14 @@ pub(crate) fn compile_tool(
             trusted,
         );
         if !problems.is_empty() {
-            return Err(CompileError(format!(
-                "Tool effect '{name}' (http) at '{effect_path}': {}",
-                problems.join("; ")
-            )));
+            return Err(CompileError::new(
+                Code::InvalidParams,
+                "params",
+                format!(
+                    "Tool effect '{name}' (http) at '{effect_path}': {}",
+                    problems.join("; ")
+                ),
+            ));
         }
     }
 
@@ -855,10 +905,14 @@ fn check_systemone_confinement(
     if errors.is_empty() {
         Ok(())
     } else {
-        Err(CompileError(format!(
-            "Tool effect '{name}' (systemone) at '{effect_path}': {}",
-            errors.join("; ")
-        )))
+        Err(CompileError::new(
+            Code::InvalidParams,
+            "params",
+            format!(
+                "Tool effect '{name}' (systemone) at '{effect_path}': {}",
+                errors.join("; ")
+            ),
+        ))
     }
 }
 
@@ -889,18 +943,26 @@ fn compile_agent_prompt_file(
     if let Some(Value::Dict(overlay)) = &overlay {
         if let Some(prompt) = overlay.get(&prompt_key) {
             if prompt_files::is_dispatch_file(prompt) {
-                return Err(CompileError(format!(
-                    "{effect_path}: params_json must not set params.prompt to {{file: {{from: \
+                return Err(CompileError::new(
+                    Code::InvalidParams,
+                    "params_json",
+                    format!(
+                        "{effect_path}: params_json must not set params.prompt to {{file: {{from: \
                      <state path>}}, within: <dir>}}: a prompt file is only honoured from a \
                      document's literal params block."
-                )));
+                    ),
+                ));
             }
             if prompt_file.is_some() {
-                return Err(CompileError(format!(
-                    "{effect_path}: params_json must not set params.prompt: this effect reads \
+                return Err(CompileError::new(
+                    Code::InvalidParams,
+                    "params_json",
+                    format!(
+                        "{effect_path}: params_json must not set params.prompt: this effect reads \
                      params.prompt from a file ({{file: {{from: <state path>}}, within: <dir>}}), \
                      which params_json cannot replace."
-                )));
+                    ),
+                ));
             }
         }
     }
@@ -915,10 +977,14 @@ fn normalize_outputs(
         return Ok(None);
     };
     let Value::Dict(dict) = raw else {
-        return Err(CompileError(format!(
-            "{context}: outputs must be a mapping of name -> {{path: <state path>}}, not {}.",
-            raw.type_name()
-        )));
+        return Err(CompileError::new(
+            Code::WrongType,
+            "outputs",
+            format!(
+                "{context}: outputs must be a mapping of name -> {{path: <state path>}}, not {}.",
+                raw.type_name()
+            ),
+        ));
     };
     let mut normalized = IndexMap::new();
     for (key, spec) in dict {
@@ -939,10 +1005,14 @@ fn normalize_one_output(spec: &Value, context: &str, key: &str) -> Result<String
         Value::Str(s) => {
             let path = s.trim();
             if path.is_empty() {
-                return Err(CompileError(format!(
-                    "{context}: output '{key}' is an empty string. \
+                return Err(CompileError::new(
+                    Code::InvalidValue,
+                    format!("outputs.{key}"),
+                    format!(
+                        "{context}: output '{key}' is an empty string. \
                      Give it a state path — {key}: {{path: prime.<effect>.value}}."
-                )));
+                    ),
+                ));
             }
             Ok(path.to_string())
         }
@@ -953,20 +1023,28 @@ fn normalize_one_output(spec: &Value, context: &str, key: &str) -> Result<String
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
             let Some(declared) = declared else {
-                return Err(CompileError(format!(
-                    "{context}: output '{key}' has no 'path'. \
+                return Err(CompileError::new(
+                    Code::MissingKey,
+                    format!("outputs.{key}"),
+                    format!(
+                        "{context}: output '{key}' has no 'path'. \
                      Canonical form is {key}: {{path: prime.<effect>.value}} \
                      (the bare string {key}: prime.<effect>.value is also accepted)."
-                )));
+                    ),
+                ));
             };
             Ok(declared.to_string())
         }
-        other => Err(CompileError(format!(
-            "{context}: output '{key}' must be an object with a 'path' key \
+        other => Err(CompileError::new(
+            Code::WrongType,
+            format!("outputs.{key}"),
+            format!(
+                "{context}: output '{key}' must be an object with a 'path' key \
              (canonical) or a bare state-path string (shorthand); \
              got {}.",
-            other.type_name()
-        ))),
+                other.type_name()
+            ),
+        )),
     }
 }
 
@@ -1016,18 +1094,26 @@ pub(crate) fn compile_use(
     }
 
     if set_fields.is_empty() {
-        return Err(CompileError(format!(
-            "Use effect '{name}' at '{effect_path}' requires exactly one of \
+        return Err(CompileError::new(
+            Code::MissingKey,
+            "",
+            format!(
+                "Use effect '{name}' at '{effect_path}' requires exactly one of \
              'ref' (curation library lookup), 'path' (filesystem), \
              'orchestration' (deprecated), or 'inline' (Mustache template yielding YAML)."
-        )));
+            ),
+        ));
     }
     if set_fields.len() > 1 {
-        return Err(CompileError(format!(
-            "Use effect '{name}' at '{effect_path}' has multiple reference fields set \
+        return Err(CompileError::new(
+            Code::ConflictingKeys,
+            "",
+            format!(
+                "Use effect '{name}' at '{effect_path}' has multiple reference fields set \
              ({}). Specify exactly one of ref/path/orchestration/inline.",
-            set_fields.join(", ")
-        )));
+                set_fields.join(", ")
+            ),
+        ));
     }
 
     // Documented divergence (DESIGN.md §4): electricity has no library-
@@ -1037,7 +1123,7 @@ pub(crate) fn compile_use(
     // with electricity's own message instead of silently compiling into
     // an `Op` nothing can ever dispatch.
     if ref_field.is_some() && refuse_refs {
-        return Err(CompileError(ref_refusal(name, effect_path)));
+        return Err(CompileError::other(ref_refusal(name, effect_path)));
     }
 
     let inputs_dict = match effect.get(&Value::Str("inputs".to_string())) {
@@ -1138,11 +1224,16 @@ pub(crate) fn compile_yield(
         .collect();
     if !forbidden.is_empty() {
         let quoted: Vec<String> = forbidden.iter().map(|k| format!("'{k}'")).collect();
-        return Err(CompileError(format!(
-            "Yield effect '{name}' does not accept {} — a yield effect never \
+        return Err(CompileError::new(
+            Code::MisplacedKey,
+            "",
+            format!(
+                "Yield effect '{name}' does not accept {} — a yield effect never \
              calls a model.",
-            quoted.join(", ")
-        )));
+                quoted.join(", ")
+            ),
+        )
+        .with_key(forbidden[0]));
     }
 
     // `effect.get("template")` is `None` for both an absent key and an
@@ -1153,9 +1244,11 @@ pub(crate) fn compile_yield(
         .get(&Value::Str("template".to_string()))
         .filter(|v| !v.is_none());
     let Some(template_raw) = template_raw else {
-        return Err(CompileError(format!(
-            "Yield effect '{name}' must have 'template'."
-        )));
+        return Err(CompileError::new(
+            Code::MissingKey,
+            "",
+            format!("Yield effect '{name}' must have 'template'."),
+        ));
     };
     let template = prompt_files::resolve_text_or_file(
         template_raw,
@@ -1163,9 +1256,11 @@ pub(crate) fn compile_yield(
         origin,
     )?;
     if template.trim().is_empty() {
-        return Err(CompileError(format!(
-            "Yield effect '{name}': 'template' must not be empty."
-        )));
+        return Err(CompileError::new(
+            Code::InvalidValue,
+            "template",
+            format!("Yield effect '{name}': 'template' must not be empty."),
+        ));
     }
     let text = template_text(&template, effect_path, "template", true, Escape::None)?;
 
@@ -1225,14 +1320,18 @@ pub(crate) fn compile_report(
         .get(&Value::Str("message".to_string()))
         .filter(|v| !v.is_none());
     let Some(Value::Str(message_raw)) = message_raw else {
-        return Err(CompileError(format!(
-            "Report effect at '{effect_path}' must have a non-empty 'message'."
-        )));
+        return Err(CompileError::new(
+            Code::MissingKey,
+            "message",
+            format!("Report effect at '{effect_path}' must have a non-empty 'message'."),
+        ));
     };
     if message_raw.trim().is_empty() {
-        return Err(CompileError(format!(
-            "Report effect at '{effect_path}' must have a non-empty 'message'."
-        )));
+        return Err(CompileError::new(
+            Code::MissingKey,
+            "message",
+            format!("Report effect at '{effect_path}' must have a non-empty 'message'."),
+        ));
     }
     let message = template_text(message_raw, effect_path, "message", true, Escape::None)?;
 
@@ -1246,11 +1345,15 @@ pub(crate) fn compile_report(
             ReportLevel::Warning
         }
         Some(other) => {
-            return Err(CompileError(format!(
-                "Report effect at '{effect_path}' has invalid 'level' {} \
+            return Err(CompileError::new(
+                Code::InvalidValue,
+                "level",
+                format!(
+                    "Report effect at '{effect_path}' has invalid 'level' {} \
                  -- expected 'info' or 'warning'.",
-                other.py_repr()
-            )));
+                    other.py_repr()
+                ),
+            ));
         }
     };
 
@@ -1267,9 +1370,11 @@ pub(crate) fn compile_report(
             loop_names,
         )?),
         Some(_) => {
-            return Err(CompileError(format!(
-                "Report effect at '{effect_path}': 'data' must be an object."
-            )));
+            return Err(CompileError::new(
+                Code::WrongType,
+                "data",
+                format!("Report effect at '{effect_path}': 'data' must be an object."),
+            ));
         }
     };
 
@@ -1397,13 +1502,17 @@ pub(crate) fn compile_reflector(
             PromptContent::Template(_) => None,
         };
         if let Some(field) = file_field {
-            return Err(CompileError(format!(
-                "Reflector effect '{name}' at '{effect_path}': its plan prompt \
+            return Err(CompileError::new(
+                Code::PromptFile,
+                "",
+                format!(
+                    "Reflector effect '{name}' at '{effect_path}': its plan prompt \
                  '{plan_from_step}' reads {field} from a file named in state \
                  ('file: {{from: ...}}'), but a reflector builds its planning prompt from \
                  the prompt's own text and would drop the file. Write the text in the \
                  prompt, or name the file with 'file: <path>'."
-            )));
+                ),
+            ));
         }
     }
     let inner_region = match flow {
@@ -1436,10 +1545,14 @@ pub(crate) fn compile_reflector(
         Some(raw) => {
             let text = template_text(&raw, effect_path, "prime_template", false, Escape::None)?;
             if let Some(name) = prime_template_str_format_placeholder(&raw) {
-                return Err(CompileError(format!(
-                    "{effect_path}.prime_template: {}",
-                    prime_template_str_format_message(name)
-                )));
+                return Err(CompileError::new(
+                    Code::TemplateSyntax,
+                    "prime_template",
+                    format!(
+                        "{effect_path}.prime_template: {}",
+                        prime_template_str_format_message(name)
+                    ),
+                ));
             }
             text
         }

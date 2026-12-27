@@ -1,0 +1,6824 @@
+[
+  {
+    "codes": {
+      "yaml-syntax": "the text isn't YAML",
+      "json-syntax": "the text isn't JSON",
+      "duplicate-key": "a mapping has the same key twice",
+      "empty-document": "there is nothing in the file",
+      "unsupported-format": "the file isn't YAML, JSON or TOON",
+      "unknown-key": "nothing reads this key",
+      "renamed-key": "the key has another name now",
+      "misplaced-key": "the key is known, but not here",
+      "missing-key": "something the step or the document needs isn't there",
+      "conflicting-keys": "two keys that exclude each other, or neither of them",
+      "wrong-type": "the value is of the wrong kind, such as a list for a text",
+      "invalid-value": "the value isn't one of those allowed",
+      "invalid-name": "a step can't have this name",
+      "duplicate-name": "two steps of the same scope have this name",
+      "unknown-type": "there is no such kind of step",
+      "invalid-schema": "a prompt's `schema` is no JSON Schema",
+      "invalid-params": "a tool's `params` are wrong",
+      "unknown-tool": "there is no such tool",
+      "template-syntax": "a template is malformed",
+      "cel-syntax": "an expression is malformed",
+      "unknown-state-path": "a path or a name that is nowhere in the state",
+      "bare-input": "a template reads an input without `input.`",
+      "prompt-reference": "`{{> name}}` or a declared prompt is wrong",
+      "prompt-file": "the file of a prompt can't be used",
+      "secret-reference": "a `{secret: ...}` is wrong, or in the wrong place",
+      "secret-not-allowed": "this document may not name a secret",
+      "unknown-group": "a concurrency group that isn't configured",
+      "invalid-config": "a setting is wrong, or the file it is in isn't used",
+      "use-cycle": "documents use each other in a circle",
+      "child-document": "a document that a `use` step runs has a problem",
+      "not-allowed": "the configuration doesn't allow a tool or an adapter",
+      "not-ready": "something a run needs isn't there on this machine",
+      "deprecated": "an old spelling that still works",
+      "generic-name": "a step is named after a kind of step",
+      "loop-reference": "a path into a loop that doesn't mean what it looks like",
+      "sibling-reference": "a step reads another that runs at the same time",
+      "no-effect": "the setting does nothing here",
+      "not-a-string": "YAML reads an argument as something other than text",
+      "missing-merge-template": "a prompt that may be split can't be merged",
+      "image-not-sent": "the adapter can't send the picture",
+      "host-setting": "the document changes, or tries to change, a host setting",
+      "other": "every other problem"
+    }
+  },
+  {
+    "file": "src/circuitry/curation/agents/agent_loop.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/agents/decompose.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/agents/wizard.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/learn/cel_showcase.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/learn/conditional.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/learn/cyberdiner_hello.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/learn/dynamic.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/learn/hello.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/learn/http.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/learn/loop.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/learn/prompt.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/learn/reflector.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/learn/service.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/learn/surrealdb_roundtrip.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/patterns/classify_then_route.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/patterns/critique_refine_loop.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/patterns/parallel_then_judge.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/recipes/code_review.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/recipes/comic_strip.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/recipes/meeting_notes.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/recipes/research_brief.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/utilities/classify.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/utilities/critique.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/utilities/decompose.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/utilities/extract.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/utilities/judge.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/utilities/refine.yml",
+    "problems": []
+  },
+  {
+    "file": "src/circuitry/curation/utilities/summarize.yml",
+    "problems": []
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/a-list.yml",
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "Orchestration YAML must be a mapping/object at the root.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/broken-flow.yml",
+    "problems": [
+      {
+        "code": "yaml-syntax",
+        "severity": "error",
+        "message": "while parsing a flow mapping\n  in \"<unicode string>\", line 9, column 13:\n        params: {temperature: 0.2\n                ^\nexpected ',' or '}', but got ':'\n  in \"<unicode string>\", line 10, column 13:\n        template: \"{{prime.fetch.value}}\"\n                ^",
+        "document_path": "",
+        "span": "9:12@190-9:12@190",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/broken-indentation.yml",
+    "problems": [
+      {
+        "code": "yaml-syntax",
+        "severity": "error",
+        "message": "while parsing a block collection\n  in \"<unicode string>\", line 2, column 3:\n      - type: prompt\n      ^\nexpected <block end>, but found '<block mapping start>'\n  in \"<unicode string>\", line 5, column 4:\n       name: b\n       ^",
+        "document_path": "",
+        "span": "4:3@58-4:3@58",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/duplicate-key.yml",
+    "problems": [
+      {
+        "code": "duplicate-key",
+        "severity": "error",
+        "message": "<root>/electricity/crates/electricity-compiler/tests/inspect/documents/duplicate-key.yml: duplicate key 'name' at line 5, column 5 (first defined at line 3, column 5); YAML would silently keep only the last one",
+        "document_path": "",
+        "span": "4:4@59-4:4@59",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/duplicate-name.yml",
+    "problems": [
+      {
+        "code": "duplicate-name",
+        "severity": "error",
+        "message": "Duplicate effect name 'twice' in scope 'prime'. Seen at 'prime.effects[0]' and 'prime.effects[1]'.",
+        "document_path": "effects[1].name",
+        "span": "5:10@83-5:15@88",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/empty.yml",
+    "problems": [
+      {
+        "code": "empty-document",
+        "severity": "error",
+        "message": "Orchestration file is empty.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/keys-and-types.yml",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'whlie' on a 'loop' effect — did you mean 'while'? As written it is ignored.",
+        "document_path": "effects[0].whlie",
+        "span": "4:4@60-4:9@65",
+        "fix": [
+          "4:4@60-4:9@65",
+          "while"
+        ]
+      },
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'max_iteratoins' on a 'loop' effect — did you mean 'max_iterations'? As written it is ignored.",
+        "document_path": "effects[0].max_iteratoins",
+        "span": "5:4@97-5:18@111",
+        "fix": [
+          "5:4@97-5:18@111",
+          "max_iterations"
+        ]
+      },
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: value is not valid under any of the given schemas ('each' is a required property)",
+        "document_path": "effects[0]",
+        "span": "2:4@30-7:62@187",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[1].effects: value should be non-empty",
+        "document_path": "effects[1].effects",
+        "span": "11:13@249-11:15@251",
+        "fix": null
+      },
+      {
+        "code": "misplaced-key",
+        "severity": "error",
+        "message": "effects[1]: 'group' is only allowed on tool/prompt effects (it names a concurrency-group slot a leaf effect holds at dispatch) — found on a 'dynamic' effect.",
+        "document_path": "effects[1].group",
+        "span": "10:4@225-10:9@230",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "interface.inputs.topic.type: 'text' is not a recognized type — expected one of string, number, integer, boolean, array, object.",
+        "document_path": "interface.inputs.topic.type",
+        "span": "15:12@326-15:16@330",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "interface.inputs.count.default: declared type 'integer' but '3' is str — quoting it makes it a string; remove the quotes to declare it as integer.",
+        "document_path": "interface.inputs.count.default",
+        "span": "14:27@300-14:34@307",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "effects[0].body[0]: unknown key 'colour' on a 'prompt' effect is ignored. Known keys: assets, description, deterministic, group, inputs, label, messages, model, name, on_error, params, prompt_type, provider, provider_fallbacks, retries, schema, split, template, timeout_ms, type.",
+        "document_path": "effects[0].body[0].colour",
+        "span": "7:50@175-7:56@181",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "effects[1]: unknown key 'group' on a 'dynamic' effect is ignored. Known keys: description, effects, finally, flow, label, labels, max_concurrency, name, on_error, resume, steps, stop_on_error, strategy, type.",
+        "document_path": "effects[1].group",
+        "span": "10:4@225-10:9@230",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/malformed-template.yml",
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].template: malformed Mustache template: Unexpected EOF the tag \"input.b\" was never closed was opened at line 2",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-6:17@128",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/old-names.yml",
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "top level: 'effects' is a required property",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/unknown-state.yml",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0].effects[1]': 'state.first' does not name a state namespace ('state' binds to the state root). Write 'state.input.first' for caller-supplied values or 'state.prime.first' for effect outputs.",
+        "document_path": "effects[0].effects[1].if.expr",
+        "span": "8:30@180-8:54@204",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/unsupported-with-mistake.yml",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'provder' on a 'tool' effect — did you mean 'provider'? As written it is ignored.",
+        "document_path": "effects[0].provder",
+        "span": "9:4@185-9:11@192",
+        "fix": null
+      },
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from unsupported-with-mistake.yml: runtime.adapters.mine.adapter, runtime.persistence.backend, runtime.persistence.enabled, plugins: my_plugin",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/unsupported.yml",
+    "problems": [
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from unsupported.yml: runtime.adapters.mine.adapter, runtime.persistence.backend, runtime.persistence.enabled, plugins: my_plugin",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/warnings.yml",
+    "problems": [
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "top level: flow 'cot' is a deprecated alias — write 'flow: chain'. Both parse; only 'chain' is documented.",
+        "document_path": "flow",
+        "span": "0:0@0-0:4@4",
+        "fix": [
+          "0:6@6-0:9@9",
+          "chain"
+        ]
+      },
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: type 'conditional' is a deprecated alias — write 'type: if'. Both parse; only 'if' is documented.",
+        "document_path": "effects[0].type",
+        "span": "5:4@72-5:8@76",
+        "fix": [
+          "5:10@78-5:21@89",
+          "if"
+        ]
+      },
+      {
+        "code": "no-effect",
+        "severity": "warning",
+        "message": "effects[0]: 'threshold' has no effect — the built-in evaluator reads a categorical yes/no with no calibrated confidence to cut, so it is recorded on meta.threshold and never consulted. Deprecated: kept schema-valid only so existing documents that set it keep passing; new documents should not set it. A decision model's answer can be cut: 'mode: decision' takes a 'threshold' inside the condition.",
+        "document_path": "effects[0].threshold",
+        "span": "7:4@140-7:13@149",
+        "fix": null
+      },
+      {
+        "code": "generic-name",
+        "severity": "warning",
+        "message": "effects[0].then[0]: effect is named 'prompt', which is an effect-type keyword. Name effects after the job they do (e.g. 'summarize_article'), not after their type — generic names collide when two of them end up siblings in the same scope.",
+        "document_path": "effects[0].then[0].name",
+        "span": "9:22@187-9:26@191",
+        "fix": null
+      },
+      {
+        "code": "no-effect",
+        "severity": "warning",
+        "message": "effects[1]: 'min_iterations' has no effect on an 'each' loop; it only forces extra passes before a 'while' loop's condition is checked. An 'each' loop always runs once per collection element.",
+        "document_path": "effects[1].min_iterations",
+        "span": "13:4@293-13:18@307",
+        "fix": null
+      },
+      {
+        "code": "not-a-string",
+        "severity": "warning",
+        "message": "effects[1].body[0]: params.args[0] is not a string — YAML read it as the int 1, so the tool receives the text '1'. Quote it to pass exactly what you wrote (unquoted, YAML turns 0x1 into 1, off into false and -0 into 0).",
+        "document_path": "effects[1].body[0].params.args[0]",
+        "span": "15:77@398-15:78@399",
+        "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[1].body[1]: 'prime.each_one.said' never resolves — 'prime.each_one' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{prime.said.value}}' for the current pass, or 'prime.each_one.collected.value' after the loop.",
+        "document_path": "effects[1].body[1]",
+        "span": "16:8@416-16:86@494",
+        "fix": null
+      },
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from warnings.yml: runtime.adapters.ollama.timeout_ms",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "doc"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_with_messages"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_json_with_schema"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "tool_happy_path"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "tool_from_reference_param"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "tool_params_bool_key"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "tool_params_int_key"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "use_path_happy_path"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "use_inline_happy_path"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "yield_happy_path"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "reflector_happy_path"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "dynamic_nested_happy_path"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "conditional_cel_happy_path"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "conditional_model_happy_path"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0].if: 'mode' is a required property",
+        "document_path": "effects[0].if",
+        "span": "3:6@36-3:31@61",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "loop_each_chain_happy_path"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "loop_while_happy_path"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "loop_each_tree_happy_path"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "unnamed_loop_is_transparent"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "crlf_document"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "name_must_be_string"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].name: 123 is not of type 'string'",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:13@37",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: 123 should not be valid under {'pattern': '^(value|meta|input|prime|runtime)$'}",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:13@37",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: 123 should not be valid under {'pattern': '^iter_\\\\d+$'}",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:13@37",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "name_empty_whitespace"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: '  ' does not match '^[A-Za-z_][A-Za-z0-9_]*$'",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:14@38",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "name_leading_whitespace"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: ' fetch' does not match '^[A-Za-z_][A-Za-z0-9_]*$'",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:18@42",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "name_contains_dot"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: 'a.b' does not match '^[A-Za-z_][A-Za-z0-9_]*$'",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:15@39",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "name_contains_whitespace"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: 'a b' does not match '^[A-Za-z_][A-Za-z0-9_]*$'",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:15@39",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "name_reserved_iter_pattern"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: 'iter_3' should not be valid under {'pattern': '^iter_\\\\d+$'}",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:18@42",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "name_reserved_structural_slot"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: 'value' should not be valid under {'pattern': '^(value|meta|input|prime|runtime)$'}",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:17@41",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "name_bad_pattern"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: '1abc' does not match '^[A-Za-z_][A-Za-z0-9_]*$'",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:16@40",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "duplicate_effect_name_in_scope"
+    ],
+    "problems": [
+      {
+        "code": "duplicate-name",
+        "severity": "error",
+        "message": "Duplicate effect name 'dup' in scope 'prime'. Seen at 'prime.effects[0]' and 'prime.effects[1]'.",
+        "document_path": "effects[1].name",
+        "span": "5:10@83-5:13@86",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "effect_missing_type"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'type' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:11@20",
+        "fix": null
+      },
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'type' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:11@20",
+        "fix": null
+      },
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: value is not valid under any of the given schemas ('template' is a required property)",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:11@20",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "unsupported_effect_type"
+    ],
+    "problems": [
+      {
+        "code": "unknown-type",
+        "severity": "error",
+        "message": "effects[0].type: 'bogus' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report']",
+        "document_path": "effects[0].type",
+        "span": "1:10@19-1:15@24",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_missing_name"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'name' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-2:19@43",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "dynamic_missing_name"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'name' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-2:15@42",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].effects: value should be non-empty",
+        "document_path": "effects[0].effects",
+        "span": "2:13@40-2:15@42",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_missing_name"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'name' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-2:19@42",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "yield_missing_name"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'name' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-2:15@40",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "reflector_missing_name"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'name' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-2:15@44",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].effects: value should be non-empty",
+        "document_path": "effects[0].effects",
+        "span": "2:13@42-2:15@44",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "finally_not_allowed_on_tool"
+    ],
+    "problems": [
+      {
+        "code": "misplaced-key",
+        "severity": "error",
+        "message": "tool effect at 'prime.effects[0]': 'finally' is only allowed on a 'dynamic' effect or the document root.",
+        "document_path": "effects[0].finally",
+        "span": "4:4@60-4:11@67",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "effects[0]: unknown key 'finally' on a 'tool' effect is ignored. Known keys: description, expect, group, label, model, name, on_error, params, params_json, prompt, provider, retries, timeout_ms, type.",
+        "document_path": "effects[0].finally",
+        "span": "4:4@60-4:11@67",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "resume_on_dynamic_and_use"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "resume_not_allowed_on_tool"
+    ],
+    "problems": [
+      {
+        "code": "misplaced-key",
+        "severity": "error",
+        "message": "tool effect at 'prime.effects[0]': 'resume' is only allowed on a 'dynamic' or 'use' effect.",
+        "document_path": "effects[0].resume",
+        "span": "4:4@60-4:10@66",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "effects[0]: unknown key 'resume' on a 'tool' effect is ignored. Known keys: description, expect, group, label, model, name, on_error, params, params_json, prompt, provider, retries, timeout_ms, type.",
+        "document_path": "effects[0].resume",
+        "span": "4:4@60-4:10@66",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "resume_not_allowed_on_loop"
+    ],
+    "problems": [
+      {
+        "code": "misplaced-key",
+        "severity": "error",
+        "message": "loop effect at 'prime.effects[0]': 'resume' is only allowed on a 'dynamic' or 'use' effect.",
+        "document_path": "effects[0].resume",
+        "span": "4:4@78-4:10@84",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "effects[0]: unknown key 'resume' on a 'loop' effect is ignored. Known keys: body, collect, description, each, flow, label, labels, max_concurrency, max_iterations, min_iterations, name, on_error, type, while.",
+        "document_path": "effects[0].resume",
+        "span": "4:4@78-4:10@84",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "resume_invalid_value_on_dynamic"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].resume: 'again' is not one of ['continue', 'restart']",
+        "document_path": "effects[0].resume",
+        "span": "3:12@51-3:17@56",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "resume_list_value_on_dynamic"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].resume: value is not one of ['continue', 'restart']",
+        "document_path": "effects[0].resume",
+        "span": "3:12@51-3:21@60",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "resume_invalid_value_on_use"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].resume: True is not one of ['continue', 'restart']",
+        "document_path": "effects[0].resume",
+        "span": "4:12@69-4:16@73",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "resume_null_value_on_use"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].resume: None is not one of ['continue', 'restart']",
+        "document_path": "effects[0].resume",
+        "span": "4:11@68-4:11@68",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "conditional_missing_if"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'if' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-2:12@34",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "conditional_cel_missing_expr"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0].if: 'expr' is a required property",
+        "document_path": "effects[0].if",
+        "span": "2:8@30-2:19@41",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "conditional_model_missing_template"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0].if: 'template' is a required property",
+        "document_path": "effects[0].if",
+        "span": "2:8@30-2:21@43",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "loop_both_while_and_each"
+    ],
+    "problems": [
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: value is valid under each of {'required': ['while']}, {'required': ['each']}",
+        "document_path": "effects[0]",
+        "span": "1:4@13-5:12@115",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].body: value should be non-empty",
+        "document_path": "effects[0].body",
+        "span": "5:10@113-5:12@115",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "loop_neither_while_nor_each"
+    ],
+    "problems": [
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: value is not valid under any of the given schemas ('each' is a required property)",
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:12@50",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].body: value should be non-empty",
+        "document_path": "effects[0].body",
+        "span": "3:10@48-3:12@50",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "loop_collect_needs_a_name"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "Loop at 'prime.effects[0]' sets 'collect: handle' but has no 'name': collected values are written under the loop's own node, which an unnamed loop has none of. Give the loop a 'name' to fix this.",
+        "document_path": "effects[0].collect",
+        "span": "3:4@56-3:11@63",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tree_loop_rejects_prev_reference"
+    ],
+    "problems": [
+      {
+        "code": "loop-reference",
+        "severity": "error",
+        "message": "Loop 'shots' at 'prime.effects[0]': 'prime.shots.prev' is not defined in flow: tree — tree passes run in parallel, so there is no previous pass to read. Use flow: chain (the default) if the body needs the previous pass, or remove the reference.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-8:55@190",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_missing_provider"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'provider' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-2:11@35",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_params_json_wrong_type"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].params_json: value is not of type 'string'",
+        "document_path": "effects[0].params_json",
+        "span": "4:17@73-4:32@88",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_security_sensitive_param_rejects_reference"
+    ],
+    "problems": [
+      {
+        "code": "invalid-params",
+        "severity": "error",
+        "message": "Tool effect 'x' param 'params.allowed_commands': a by-reference '{from: ...}' value is not honoured for this security-sensitive setting; it must be a literal list of strings.",
+        "document_path": "effects[0].params.allowed_commands",
+        "span": "5:24@92-5:44@112",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_requires_one_reference_field"
+    ],
+    "problems": [
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: value is not valid under any of the given schemas ('ref' is a required property)",
+        "document_path": "effects[0]",
+        "span": "1:4@13-2:11@34",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_multiple_reference_fields"
+    ],
+    "problems": [
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: value is valid under each of {'required': ['inline']}, {'required': ['path']}",
+        "document_path": "effects[0]",
+        "span": "1:4@13-4:25@76",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_ref_rejected_as_electricity_divergence"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "yield_forbidden_key"
+    ],
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: Additional properties are not allowed ('schema' was unexpected)",
+        "document_path": "effects[0].schema",
+        "span": "4:4@60-4:10@66",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "effects[0]: unknown key 'schema' on a 'yield' effect is ignored. Known keys: description, inputs, label, name, on_error, template, type.",
+        "document_path": "effects[0].schema",
+        "span": "4:4@60-4:10@66",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "yield_missing_template"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'template' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-2:11@36",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_image_type_rejected"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].prompt_type: 'image' is not one of ['text', 'json', 'boolean', 'tool', 'number', 'array', 'object']",
+        "document_path": "effects[0].prompt_type",
+        "span": "4:17@74-4:22@79",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_json_requires_schema"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'schema' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-4:21@78",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_missing_template_or_messages"
+    ],
+    "problems": [
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: value is not valid under any of the given schemas ('template' is a required property)",
+        "document_path": "effects[0]",
+        "span": "1:4@13-2:11@37",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "malformed_template_is_rejected"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].template: malformed Mustache template: Unexpected EOF the tag \"unclosed\" was never closed was opened at line 1",
+        "document_path": "effects[0].template",
+        "span": "3:14@52-3:29@67",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "cel_expr_rejects_unknown_namespace"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': 'state.bogus' does not name a state namespace ('state' binds to the state root). Write 'state.input.bogus' for caller-supplied values or 'state.prime.bogus' for effect outputs.",
+        "document_path": "effects[0].if.expr",
+        "span": "2:26@48-2:46@68",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "cel_expr_does_not_parse"
+    ],
+    "problems": [
+      {
+        "code": "cel-syntax",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': expression does not parse (state.a ==\n        ^). Expression: 'state.a =='",
+        "document_path": "effects[0].if.expr",
+        "span": "2:26@48-2:38@60",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "each_in_path_rejects_bare_key"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].body: value should be non-empty",
+        "document_path": "effects[0].body",
+        "span": "4:10@71-4:12@73",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "from_reference_rejects_bare_key"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Tool effect 'x' param 'params.n' at 'prime.effects[0]': 'bogus' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.bogus' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].params.n.from",
+        "span": "5:16@84-5:23@91",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "bare_input_ref_collides_with_declared_input"
+    ],
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'effects[0].template': bare '{{topic}}' refers to declared interface input 'topic'. Caller inputs live under the 'input' namespace; write '{{input.topic}}'.",
+        "document_path": "effects[0].template",
+        "span": "6:14@99-6:31@116",
+        "fix": [
+          "6:23@108-6:28@113",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "from_reference_rejects_state_prefixed"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Tool effect 'x' param 'params.n' at 'prime.effects[0]': 'state.topic' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.state.topic' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].params.n.from",
+        "span": "5:16@84-5:29@97",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "from_reference_rejects_empty"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Tool effect 'x' param 'params.n' at 'prime.effects[0]': '{from: ...}' needs a non-empty path.",
+        "document_path": "effects[0].params.n.from",
+        "span": "5:16@84-5:18@86",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_input_from_reference_rejects_bare_key"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Use effect 'sub' input 'n' at 'prime.effects[0]': 'bogus' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.bogus' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].inputs.n.from",
+        "span": "5:16@85-5:23@92",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "each_in_path_rejects_state_prefixed"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Loop each.in at 'prime.effects[0]': 'state.' is a CEL-only binding; outside CEL, paths are root-relative. Write 'input.items' instead of 'state.input.items'.",
+        "document_path": "effects[0].each.in",
+        "span": "3:15@52-3:34@71",
+        "fix": [
+          "3:16@53-3:33@70",
+          "input.items"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "each_in_path_rejects_empty"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Loop each.in at 'prime.effects[0]' must be a dot path rooted at 'input.', 'prime.', or 'runtime.' (e.g. 'input.items'), or an enclosing loop binding (loop bindings in scope: none here).",
+        "document_path": "effects[0].each.in",
+        "span": "3:15@52-3:17@54",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "cel_expr_unknown_namespace_lists_loop_bindings"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0].body[0]': 'state.bogus' does not name a state namespace ('state' binds to the state root). Write 'state.input.bogus' for caller-supplied values or 'state.prime.bogus' for effect outputs. Names bound by an enclosing loop here: item, iter.",
+        "document_path": "effects[0].body[0].if.expr",
+        "span": "6:30@135-6:48@153",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "conditional_cel_whitespace_only_expression_is_empty"
+    ],
+    "problems": [
+      {
+        "code": "cel-syntax",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': expression is empty.",
+        "document_path": "effects[0].if.expr",
+        "span": "2:26@48-2:31@53",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "cel_expression_too_long"
+    ],
+    "problems": [
+      {
+        "code": "cel-syntax",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': expression is too long (5000 chars, max 4096).",
+        "document_path": "effects[0].if.expr",
+        "span": "2:26@48-2:5028@5050",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "effects_must_be_a_list"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects: 'not-a-list' is not of type 'array'",
+        "document_path": "effects",
+        "span": "0:9@9-0:19@19",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "effect_must_be_a_mapping"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0]: value is not of type 'object'",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:19@28",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0]: value is not of type 'object'",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:19@28",
+        "fix": null
+      },
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: value is valid under each of {'required': ['messages']}, {'required': ['template']}",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:19@28",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "loop_each_must_be_a_mapping"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].body: value should be non-empty",
+        "document_path": "effects[0].body",
+        "span": "4:10@71-4:12@73",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].each: 'not-a-mapping' is not of type 'object'",
+        "document_path": "effects[0].each",
+        "span": "3:10@47-3:23@60",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "loop_while_model_missing_template"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].body: value should be non-empty",
+        "document_path": "effects[0].body",
+        "span": "4:10@72-4:12@74",
+        "fix": null
+      },
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0].while: 'template' is a required property",
+        "document_path": "effects[0].while",
+        "span": "3:11@48-3:24@61",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "loop_while_cel_missing_expr"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].body: value should be non-empty",
+        "document_path": "effects[0].body",
+        "span": "4:10@72-4:12@74",
+        "fix": null
+      },
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0].while: 'expr' is a required property",
+        "document_path": "effects[0].while",
+        "span": "3:11@50-3:22@61",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "loop_while_cel_empty_expression_has_its_own_label"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].body: value should be non-empty",
+        "document_path": "effects[0].body",
+        "span": "4:10@85-4:12@87",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "loop_while_cel_parse_error_has_its_own_label"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].body: value should be non-empty",
+        "document_path": "effects[0].body",
+        "span": "4:10@92-4:12@94",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "expect_bare_string_empty"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "tool effect at 'prime.effects[0]': 'expect' must not be an empty string.",
+        "document_path": "effects[0].expect",
+        "span": "4:12@68-4:17@73",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "expect_cel_missing_expr"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].expect: value is not valid under any of the given schemas ({'mode': 'cel'} is not of type 'string')",
+        "document_path": "effects[0].expect",
+        "span": "4:12@68-4:23@79",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "expect_model_missing_template"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].expect: value is not valid under any of the given schemas ({'mode': 'model'} is not of type 'string')",
+        "document_path": "effects[0].expect",
+        "span": "4:12@68-4:25@81",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "expect_invalid_shape"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].expect: 1 is not valid under any of the given schemas (1 is not of type 'string')",
+        "document_path": "effects[0].expect",
+        "span": "4:12@68-4:13@69",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "expect_model_template_keeps_trailing_newline"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_missing_name"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'name' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-2:15@41",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_wrong_type"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].template: 123 is not valid under any of the given schemas (123 is not of type 'string')",
+        "document_path": "effects[0].template",
+        "span": "3:14@52-3:17@55",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "yield_template_must_not_be_empty"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "Yield effect 'x': 'template' must not be empty.",
+        "document_path": "effects[0].template",
+        "span": "3:14@51-3:19@56",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "malformed_params_json_template"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].params_json: malformed Mustache template: unclosed tag at line 1",
+        "document_path": "effects[0].params_json",
+        "span": "4:17@73-4:25@81",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "malformed_tool_prompt_template"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].prompt: malformed Mustache template: unclosed tag at line 1",
+        "document_path": "effects[0].prompt",
+        "span": "4:12@68-4:20@76",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "malformed_inline_template"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].inline: malformed Mustache template: unclosed tag at line 1",
+        "document_path": "effects[0].inline",
+        "span": "3:12@47-3:20@55",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "malformed_message_content_template"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].messages[0].content: malformed Mustache template: unclosed tag at line 1",
+        "document_path": "effects[0].messages[0].content",
+        "span": "5:17@88-5:25@96",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "malformed_asset_ref_template"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].assets[0].ref: malformed Mustache template: unclosed tag at line 1",
+        "document_path": "effects[0].assets[0].ref",
+        "span": "6:13@100-6:21@108",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "malformed_if_template"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0].if: 'mode' is a required property",
+        "document_path": "effects[0].if",
+        "span": "2:8@30-2:28@50",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "malformed_while_template"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].body: value should be non-empty",
+        "document_path": "effects[0].body",
+        "span": "4:10@79-4:12@81",
+        "fix": null
+      },
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0].while: 'mode' is a required property",
+        "document_path": "effects[0].while",
+        "span": "3:11@48-3:31@68",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "malformed_expect_template"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].expect.template: malformed Mustache template: unclosed tag at line 1",
+        "document_path": "effects[0].expect.template",
+        "span": "4:36@92-4:44@100",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "outputs_must_be_a_mapping"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].outputs: 'not-a-mapping' is not of type 'object'",
+        "document_path": "effects[0].outputs",
+        "span": "4:13@70-4:26@83",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "outputs_entry_empty_string"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "Use effect 'sub': output 'result' is an empty string. Give it a state path — result: {path: prime.<effect>.value}.",
+        "document_path": "effects[0].outputs.result",
+        "span": "5:14@84-5:16@86",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "outputs_entry_missing_path"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].outputs.result: value is not valid under any of the given schemas ({} is not of type 'string')",
+        "document_path": "effects[0].outputs.result",
+        "span": "5:14@84-5:16@86",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "outputs_entry_invalid_type"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].outputs.result: 5 is not valid under any of the given schemas (5 is not of type 'object')",
+        "document_path": "effects[0].outputs.result",
+        "span": "5:14@84-5:15@85",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "duplicate_name_between_body_and_finally"
+    ],
+    "problems": [
+      {
+        "code": "duplicate-name",
+        "severity": "error",
+        "message": "Duplicate effect name 'dup' in scope 'prime'. Seen at 'prime.effects[0]' and 'prime.finally[0]'.",
+        "document_path": "finally[0].name",
+        "span": "6:10@92-6:13@95",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "bare_input_ref_in_finally"
+    ],
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'finally[0].template': bare '{{topic}}' refers to declared interface input 'topic'. Caller inputs live under the 'input' namespace; write '{{input.topic}}'.",
+        "document_path": "finally[0].template",
+        "span": "7:14@111-7:31@128",
+        "fix": [
+          "7:23@120-7:28@125",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "bare_input_ref_in_nested_params"
+    ],
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'effects[0].params.nested.deep': bare '{{topic}}' refers to declared interface input 'topic'. Caller inputs live under the 'input' namespace; write '{{input.topic}}'.",
+        "document_path": "effects[0].params.nested.deep",
+        "span": "9:14@143-9:31@160",
+        "fix": [
+          "9:23@152-9:28@157",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "bare_input_ref_shadowed_by_effect_in_scope"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "bare_input_ref_shadowed_by_effect_in_unnamed_if"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "unknown_flow_value"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "flow: 'bogus' is not one of ['chain', 'chain_of_thought', 'cot', 'tree', 'tree_of_thought', 'tot']",
+        "document_path": "flow",
+        "span": "1:6@18-1:11@23",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "explicit_null_name_on_a_required_name_type"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].name: None is not of type 'string'",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:14@38",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: None should not be valid under {'pattern': '^(value|meta|input|prime|runtime)$'}",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:14@38",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: None should not be valid under {'pattern': '^iter_\\\\d+$'}",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:14@38",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "explicit_null_name_on_a_conditional_is_unnamed"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].name: None is not of type 'string'",
+        "document_path": "effects[0].name",
+        "span": "2:10@32-2:14@36",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: None should not be valid under {'pattern': '^(value|meta|input|prime|runtime)$'}",
+        "document_path": "effects[0].name",
+        "span": "2:10@32-2:14@36",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: None should not be valid under {'pattern': '^iter_\\\\d+$'}",
+        "document_path": "effects[0].name",
+        "span": "2:10@32-2:14@36",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "explicit_null_name_on_a_loop_is_unnamed"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].name: None is not of type 'string'",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:14@38",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: None should not be valid under {'pattern': '^(value|meta|input|prime|runtime)$'}",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:14@38",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].name: None should not be valid under {'pattern': '^iter_\\\\d+$'}",
+        "document_path": "effects[0].name",
+        "span": "2:10@34-2:14@38",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "explicit_null_yield_template_must_have_template"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].template: None is not valid under any of the given schemas (None is not of type 'string')",
+        "document_path": "effects[0].template",
+        "span": "3:14@51-3:18@55",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "inline_checked_against_the_untrimmed_text"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].inline: malformed Mustache template: Unexpected EOF the tag \"a\" was never closed was opened at line 3",
+        "document_path": "effects[0].inline",
+        "span": "3:12@47-3:24@59",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_zero_is_kept_not_absent"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_zero_is_kept_not_absent"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "dynamic_max_concurrency_zero_is_kept_not_absent"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].effects: value should be non-empty",
+        "document_path": "effects[0].effects",
+        "span": "5:13@90-5:15@92",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].max_concurrency: 0 is less than the minimum of 1",
+        "document_path": "effects[0].max_concurrency",
+        "span": "4:21@75-4:22@76",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_from_state"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_from_state_trims_the_path_and_keeps_the_default"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_from_a_loop_binding"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_a_path_without_a_root"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Tool effect 'x' timeout_ms at 'prime.effects[0]': 'ms' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.ms' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "4:23@79-4:25@81",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_a_state_prefixed_path"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Tool effect 'x' timeout_ms at 'prime.effects[0]': 'state.' is a CEL-only binding; outside CEL, paths are root-relative. Write 'input.ms' instead of 'state.input.ms'.",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "4:23@79-4:37@93",
+        "fix": [
+          "4:23@79-4:37@93",
+          "input.ms"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_an_empty_path"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.from: '' should be non-empty",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "4:23@79-4:25@81",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_a_non_string_path"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.from: 5 is not of type 'string'",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "4:23@79-4:24@80",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_no_from"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0].timeout_ms: 'from' is a required property",
+        "document_path": "effects[0].timeout_ms",
+        "span": "4:16@72-4:28@84",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_an_extra_key"
+    ],
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0].timeout_ms: Additional properties are not allowed ('other' was unexpected)",
+        "document_path": "effects[0].timeout_ms.other",
+        "span": "4:33@89-4:38@94",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_a_string_default"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: '5000' is not of type 'integer'",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "4:42@98-4:48@104",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_a_float_default"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: 1.5 is not of type 'integer'",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "4:42@98-4:45@101",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_a_zero_default"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: 0 is less than the minimum of 1",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "4:42@98-4:43@99",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_a_negative_default"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: -3 is less than the minimum of 1",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "4:42@98-4:44@100",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_a_bool_default"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: True is not of type 'integer'",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "4:42@98-4:46@102",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_a_null_default"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: None is not of type 'integer'",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "4:42@98-4:46@102",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_timeout_ms_binding_outside_its_loop"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Tool effect 'x' timeout_ms at 'prime.effects[0]': 'job.ms' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.job.ms' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "4:23@79-4:29@85",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_from_state"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_from_state_trims_the_path_and_keeps_the_default"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_from_a_loop_binding"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_a_path_without_a_root"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Prompt effect 'x' timeout_ms at 'prime.effects[0]': 'ms' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.ms' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "4:23@78-4:25@80",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_a_state_prefixed_path"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Prompt effect 'x' timeout_ms at 'prime.effects[0]': 'state.' is a CEL-only binding; outside CEL, paths are root-relative. Write 'input.ms' instead of 'state.input.ms'.",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "4:23@78-4:37@92",
+        "fix": [
+          "4:23@78-4:37@92",
+          "input.ms"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_an_empty_path"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.from: '' should be non-empty",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "4:23@78-4:25@80",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_a_non_string_path"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.from: 5 is not of type 'string'",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "4:23@78-4:24@79",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_no_from"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0].timeout_ms: 'from' is a required property",
+        "document_path": "effects[0].timeout_ms",
+        "span": "4:16@71-4:28@83",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_an_extra_key"
+    ],
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0].timeout_ms: Additional properties are not allowed ('other' was unexpected)",
+        "document_path": "effects[0].timeout_ms.other",
+        "span": "4:33@88-4:38@93",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_a_string_default"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: '5000' is not of type 'integer'",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "4:42@97-4:48@103",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_a_float_default"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: 1.5 is not of type 'integer'",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "4:42@97-4:45@100",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_a_zero_default"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: 0 is less than the minimum of 1",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "4:42@97-4:43@98",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_a_negative_default"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: -3 is less than the minimum of 1",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "4:42@97-4:44@99",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_a_bool_default"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: True is not of type 'integer'",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "4:42@97-4:46@101",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_a_null_default"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: None is not of type 'integer'",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "4:42@97-4:46@101",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_timeout_ms_binding_outside_its_loop"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Prompt effect 'x' timeout_ms at 'prime.effects[0]': 'job.ms' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.job.ms' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "4:23@78-4:29@84",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_with_a_literal_within_and_a_trimmed_path"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_message_content_file_from_state"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_a_loop_binding"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_no_within_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'within' is required with 'file: {from: <path>}' — the directory the file must stay inside.",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-3:37@78",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_a_relative_within_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'within' must be an absolute path, or {from: input.<name>}; got 'relative/dir'.",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-3:59@100",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_a_within_with_a_template_tag_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'within' must be a literal path — it cannot contain a template tag: '/srv/{{x}}'.",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-3:59@100",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_a_within_from_an_effect_output_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'within' must be an absolute path, or {from: input.<name>} — never an effect's output; got {'from': 'prime.prep.value'}.",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-3:71@112",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_a_within_from_a_nested_input_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'within' must be an absolute path, or {from: input.<name>} — never an effect's output; got {'from': 'input.a.b'}.",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-3:64@105",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_a_within_from_with_an_extra_key_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'within' must be an absolute path, or {from: input.<name>} — never an effect's output; got {'from': 'input.d', 'x': 1}.",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-3:68@109",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_a_non_string_within_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'within' must be an absolute path, or {from: input.<name>} — never an effect's output; got 5.",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-3:48@89",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_an_empty_from_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'file' must be a path, or {from: <state path>}; got {'from': ''}.",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-3:57@98",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_a_non_string_from_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'file' must be a path, or {from: <state path>}; got {'from': 5}.",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-3:56@97",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_an_empty_file_mapping_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'file' must be a path, or {from: <state path>}; got {}.",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-3:49@90",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_an_extra_key_in_file_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'file' must be a path, or {from: <state path>}; got {'from': 'input.f', 'x': 1}.",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-3:68@109",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_a_from_without_a_root_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Prompt prime.effects[0].template file at 'prime.effects[0]': 'bare' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.bare' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].template.file.from",
+        "span": "3:28@69-3:32@73",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_a_state_prefixed_from_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Prompt prime.effects[0].template file at 'prime.effects[0]': 'state.' is a CEL-only binding; outside CEL, paths are root-relative. Write 'input.f' instead of 'state.input.f'.",
+        "document_path": "effects[0].template.file.from",
+        "span": "3:28@69-3:41@82",
+        "fix": [
+          "3:28@69-3:41@82",
+          "input.f"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_from_state_an_extra_top_level_key_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].template: value is not valid under any of the given schemas ({'file': {'from': 'input.f'}, 'within': {'from': 'input.d'}, 'x': 1} is not of type 'string')",
+        "document_path": "effects[0].template",
+        "span": "3:14@55-3:68@109",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_message_file_from_state_no_within_names_the_message"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].messages[1].content: 'within' is required with 'file: {from: <path>}' — the directory the file must stay inside.",
+        "document_path": "effects[0].messages[1].content",
+        "span": "6:17@125-6:40@148",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "yield_template_file_from_state_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].template: value is not valid under any of the given schemas ({'file': {'from': 'input.f'}, 'within': {'from': 'input.d'}} is not of type 'string')",
+        "document_path": "effects[0].template",
+        "span": "4:6@57-5:29@108",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "declared_prompt_file_from_state_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "prompts.p: value is not valid under any of the given schemas ({'file': {'from': 'input.f'}, 'within': {'from': 'input.d'}} is not of type 'string')",
+        "document_path": "prompts.p",
+        "span": "2:4@18-3:27@67",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "reflector_plan_prompt_template_file_from_state_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "Reflector effect 'r' at 'prime.effects[0]': its plan prompt 'propose_steps' reads template from a file named in state ('file: {from: ...}'), but a reflector builds its planning prompt from the prompt's own text and would drop the file. Write the text in the prompt, or name the file with 'file: <path>'.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-8:33@186",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "reflector_plan_prompt_message_file_from_state_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "Reflector effect 'r' at 'prime.effects[0]': its plan prompt 'propose_steps' reads messages[1].content from a file named in state ('file: {from: ...}'), but a reflector builds its planning prompt from the prompt's own text and would drop the file. Write the text in the prompt, or name the file with 'file: <path>'.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-11:37@280",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "reflector_other_prompt_file_from_state_is_allowed"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "agent_prompt_file_from_state"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "agent_prompt_file_with_a_literal_within_and_a_spelled_out_provider"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "agent_prompt_file_no_within_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].params.prompt: 'within' is required with 'file: {from: <path>}' — the directory the file must stay inside.",
+        "document_path": "effects[0].params.prompt",
+        "span": "5:14@90-5:37@113",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "agent_prompt_file_a_relative_within_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].params.prompt: 'within' must be an absolute path, or {from: input.<name>}; got 'relative/dir'.",
+        "document_path": "effects[0].params.prompt",
+        "span": "5:14@90-5:59@135",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "agent_prompt_file_a_within_with_a_template_tag_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].params.prompt: 'within' must be a literal path — it cannot contain a template tag: '/srv/{{x}}'.",
+        "document_path": "effects[0].params.prompt",
+        "span": "5:14@90-5:59@135",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "agent_prompt_file_a_within_from_an_effect_output_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].params.prompt: 'within' must be an absolute path, or {from: input.<name>} — never an effect's output; got {'from': 'prime.prep.value'}.",
+        "document_path": "effects[0].params.prompt",
+        "span": "5:14@90-5:71@147",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "agent_prompt_file_an_extra_key_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].params.prompt: 'file: {from: <path>}' takes only 'file' and 'within'; got ['x'].",
+        "document_path": "effects[0].params.prompt",
+        "span": "5:14@90-5:68@144",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "agent_prompt_file_a_from_without_a_root_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Prompt prime.effects[0].params.prompt file at 'prime.effects[0]': 'bare' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.bare' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].params.prompt.file.from",
+        "span": "5:28@104-5:32@108",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "agent_params_json_that_sets_the_prompt_file_form_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "invalid-params",
+        "severity": "error",
+        "message": "prime.effects[0]: params_json must not set params.prompt to {file: {from: <state path>}, within: <dir>}: a prompt file is only honoured from a document's literal params block.",
+        "document_path": "effects[0].params_json",
+        "span": "4:17@81-4:78@142",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "agent_params_json_that_replaces_a_prompt_file_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "invalid-params",
+        "severity": "error",
+        "message": "prime.effects[0]: params_json must not set params.prompt: this effect reads params.prompt from a file ({file: {from: <state path>}, within: <dir>}), which params_json cannot replace.",
+        "document_path": "effects[0].params_json",
+        "span": "6:17@156-6:61@200",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "agent_params_json_may_set_the_other_params_next_to_a_prompt_file"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "agent_params_json_that_is_not_json_before_rendering_is_not_checked"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "agent_params_json_string_prompt_without_a_prompt_file"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "another_provider_keeps_a_prompt_file_form_as_a_plain_param"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_from_file"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_message_content_from_file"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "yield_template_from_file"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_template_file_missing"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'file' 'does-not-exist.txt' does not exist.",
+        "document_path": "effects[0].template",
+        "span": "3:14@56-3:40@82",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_param_leaves_checked_before_security_sensitive_reference"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Tool effect 'x' param 'params.allowed_commands' at 'prime.effects[0]': 'bogus' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.bogus' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].params.allowed_commands.from",
+        "span": "5:31@99-5:38@106",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "tool_param_leaves_checked_before_security_sensitive_literal"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].params.a: malformed Mustache template: unclosed tag at line 1",
+        "document_path": "effects[0].params.a",
+        "span": "5:9@77-5:17@85",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_inputs_templates_checked_before_references"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].inputs.b: malformed Mustache template: unclosed tag at line 1",
+        "document_path": "effects[0].inputs.b",
+        "span": "6:9@101-6:17@109",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "bare_input_ref_checked_before_declared_prompts"
+    ],
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'effects[0].template': bare '{{topic}}' refers to declared interface input 'topic'. Caller inputs live under the 'input' namespace; write '{{input.topic}}'.",
+        "document_path": "effects[0].template",
+        "span": "8:14@122-8:31@139",
+        "fix": [
+          "8:23@131-8:28@136",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "bare_input_ref_checked_before_composition"
+    ],
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'effects[0].template': bare '{{topic}}' refers to declared interface input 'topic'. Caller inputs live under the 'input' namespace; write '{{input.topic}}'.",
+        "document_path": "effects[0].template",
+        "span": "6:14@99-6:42@127",
+        "fix": [
+          "6:23@108-6:28@113",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "collect_empty_string_on_unnamed_loop_is_fine"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "collect_whitespace_only_on_unnamed_loop_is_fine"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_params_and_inputs_are_raw_values"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "yield_inputs_are_raw_values"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "prompt_inputs_in_a_loop_body_are_not_reference_checked"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "reflector_prime_template_malformed_mustache_is_refused"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].prime_template: malformed Mustache template: unclosed tag at line 1",
+        "document_path": "effects[0].prime_template",
+        "span": "3:20@65-3:39@84",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "reflector_prime_template_str_format_placeholder_is_refused"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].prime_template: uses the str.format placeholder '{goal}'; write '{{goal}}' instead.",
+        "document_path": "effects[0].prime_template",
+        "span": "3:20@65-3:33@78",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "reflector_inner_duplicate_name_reports_the_inner_scope"
+    ],
+    "problems": [
+      {
+        "code": "duplicate-name",
+        "severity": "error",
+        "message": "Duplicate effect name 'a' in scope 'prime.think'. Seen at 'prime.effects[0].effects[0]' and 'prime.effects[0].effects[1]'.",
+        "document_path": "effects[0].effects[1].name",
+        "span": "8:14@150-8:15@151",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "concurrency_group_references_everywhere_an_effect_can_set_one"
+    ],
+    "problems": [
+      {
+        "code": "unknown-group",
+        "severity": "error",
+        "message": "group \"it's\" is not defined in runtime.concurrency_groups — known groups: io.",
+        "document_path": "effects[2].then[0].group",
+        "span": "22:8@384-22:13@389",
+        "fix": null
+      },
+      {
+        "code": "unknown-group",
+        "severity": "error",
+        "message": "group 'llm' is not defined in runtime.concurrency_groups — known groups: io.",
+        "document_path": "effects[1].body[0].group",
+        "span": "15:8@248-15:13@253",
+        "fix": null
+      },
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from doc.yml: runtime.concurrency_groups.io",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_cycle_two_hop"
+    ],
+    "problems": [
+      {
+        "code": "use-cycle",
+        "severity": "error",
+        "message": "Cycle: <root>/a.yml → <root>/b.yml → <root>/a.yml",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_acyclic_chain"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "use_cycle_through_entry_document_entered_from_a"
+    ],
+    "problems": [
+      {
+        "code": "use-cycle",
+        "severity": "error",
+        "message": "Cycle: <root>/a.yml → <root>/b.yml → <root>/c.yml → <root>/a.yml",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_cycle_through_entry_document_entered_from_b"
+    ],
+    "problems": [
+      {
+        "code": "use-cycle",
+        "severity": "error",
+        "message": "Cycle: <root>/b.yml → <root>/c.yml → <root>/a.yml → <root>/b.yml",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_cycle_document_uses_itself"
+    ],
+    "problems": [
+      {
+        "code": "use-cycle",
+        "severity": "error",
+        "message": "Cycle: <root>/a.yml → <root>/a.yml",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_cycle_through_a_childs_duplicate_path_key_last_value_rejoins_the_cycle"
+    ],
+    "problems": [
+      {
+        "code": "use-cycle",
+        "severity": "error",
+        "message": "Cycle: <root>/entry.yml → <root>/a.yml → <root>/entry.yml",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_cycle_through_a_childs_duplicate_path_key_last_value_leaves_the_cycle"
+    ],
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "a.yml: <root>/a.yml: duplicate key 'path' at line 5, column 5 (first defined at line 4, column 5); YAML would silently keep only the last one",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "use_cycle_through_a_child_with_a_duplicate_key"
+    ],
+    "problems": [
+      {
+        "code": "use-cycle",
+        "severity": "error",
+        "message": "Cycle: <root>/a.yml → <root>/b.yml → <root>/a.yml",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_with_defaults"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].while.criteria: None is not of type 'object'",
+        "document_path": "effects[0].while.criteria",
+        "span": "3:88@126-3:92@130",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].while.mode: 'Decision' is not one of ['model', 'cel', 'decision']",
+        "document_path": "effects[0].while.mode",
+        "span": "3:18@56-3:26@64",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].while.threshold: None is not of type 'number'",
+        "document_path": "effects[0].while.threshold",
+        "span": "3:105@143-3:109@147",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision_empty_criteria"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_empty_list_criteria"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].while.criteria: value is not of type 'object'",
+        "document_path": "effects[0].while.criteria",
+        "span": "3:71@109-3:73@111",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_threshold_at_its_ends"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_threshold_nan"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "Loop while at 'prime.effects[0]': 'threshold' is a number from 0 to 1.",
+        "document_path": "effects[0].while.threshold",
+        "span": "3:72@110-3:76@114",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_threshold_inf"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].while.threshold: inf is greater than the maximum of 1",
+        "document_path": "effects[0].while.threshold",
+        "span": "3:72@110-3:76@114",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_threshold_over_one"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].while.threshold: 1.01 is greater than the maximum of 1",
+        "document_path": "effects[0].while.threshold",
+        "span": "3:72@110-3:76@114",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_threshold_below_zero"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].while.threshold: -1 is less than the minimum of 0",
+        "document_path": "effects[0].while.threshold",
+        "span": "3:72@110-3:74@112",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_threshold_text"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].while.threshold: '0.7' is not of type 'number'",
+        "document_path": "effects[0].while.threshold",
+        "span": "3:72@110-3:77@115",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_threshold_boolean"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].while.threshold: True is not of type 'number'",
+        "document_path": "effects[0].while.threshold",
+        "span": "3:72@110-3:76@114",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_threshold_list"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].while.threshold: value is not of type 'number'",
+        "document_path": "effects[0].while.threshold",
+        "span": "3:72@110-3:77@115",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision_blank_model"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "Conditional at 'prime.effects[0]': mode 'decision' requires a 'model' field.",
+        "document_path": "effects[0].if",
+        "span": "3:8@45-3:59@96",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision_null_state"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "Conditional at 'prime.effects[0]': mode 'decision' requires a 'state' field.",
+        "document_path": "effects[0].if",
+        "span": "3:8@45-3:60@97",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_with_a_key_of_cel"
+    ],
+    "problems": [
+      {
+        "code": "misplaced-key",
+        "severity": "error",
+        "message": "Loop while at 'prime.effects[0]': 'strict' belongs to mode 'cel', not 'decision'.",
+        "document_path": "effects[0].while.strict",
+        "span": "3:61@99-3:67@105",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "while_cel_with_a_key_of_decision"
+    ],
+    "problems": [
+      {
+        "code": "misplaced-key",
+        "severity": "error",
+        "message": "Loop while at 'prime.effects[0]': 'state' belongs to mode 'decision', not 'cel'.",
+        "document_path": "effects[0].while.state",
+        "span": "3:37@75-3:42@80",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision_partial_in_question"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].if.question: malformed Mustache template: partials are not supported: {{> x}}",
+        "document_path": "effects[0].if.question",
+        "span": "3:45@82-3:54@91",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision_partial_in_state"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].if.state[0].a: malformed Mustache template: partials are not supported: {{> x}}",
+        "document_path": "effects[0].if.state[0].a",
+        "span": "3:60@97-3:69@106",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision_malformed_criteria"
+    ],
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].if.criteria.true: malformed Mustache template: unclosed tag at line 1",
+        "document_path": "effects[0].if.criteria.true",
+        "span": "3:75@112-3:82@119",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision_criteria_repeats_a_key"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "Conditional at 'prime.effects[0]': 'criteria' says what a yes and a no mean: 'true' and 'false', each a string.",
+        "document_path": "effects[0].if.criteria",
+        "span": "3:68@105-3:88@125",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision_criteria_reference"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "Conditional at 'prime.effects[0]': 'criteria' says what a yes and a no mean: 'true' and 'false', each a string.",
+        "document_path": "effects[0].if.criteria",
+        "span": "3:68@105-3:83@120",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_reference_root"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Loop 'while.state' at 'prime.effects[0]': 'nowhere.x' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: iter). Write 'input.nowhere.x' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].while.state.from",
+        "span": "3:65@103-3:74@112",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision_reference_as"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "Conditional 'if.state' at 'prime.effects[0]': unknown 'as: yaml' on a '{from: ...}' reference (supported: json).",
+        "document_path": "effects[0].if.state.as",
+        "span": "3:75@112-3:79@116",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision_bare_input_name_in_question"
+    ],
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'effects[0].if.question': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'.",
+        "document_path": "effects[0].if.question",
+        "span": "4:45@123-4:56@134",
+        "fix": [
+          "4:51@129-4:52@130",
+          "input.a"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision_bare_input_name_in_state"
+    ],
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'effects[0].if.state.k[0]': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'.",
+        "document_path": "effects[0].if.state.k[0]",
+        "span": "4:60@138-4:67@145",
+        "fix": [
+          "4:63@141-4:64@142",
+          "input.a"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "if_decision_bare_input_name_in_criteria"
+    ],
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'effects[0].if.criteria.True': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'.",
+        "document_path": "effects[0].if.criteria",
+        "span": "4:68@146-4:83@161",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compile",
+      "while_decision_bare_input_name_in_state"
+    ],
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'effects[0].while.state': bare '{{a}}' refers to declared interface input 'a'. Caller inputs live under the 'input' namespace; write '{{input.a}}'.",
+        "document_path": "effects[0].while.state",
+        "span": "4:58@137-4:65@144",
+        "fix": [
+          "4:61@140-4:62@141",
+          "input.a"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_not_a_mapping"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "prompts: 'nope' is not of type 'object'",
+        "document_path": "prompts",
+        "span": "0:9@9-0:13@13",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_key_dotted"
+    ],
+    "problems": [
+      {
+        "code": "invalid-name",
+        "severity": "error",
+        "message": "'prompts' key 'a.b' must be a valid name ([A-Za-z_][A-Za-z0-9_]*, no '.').",
+        "document_path": "prompts['a.b']",
+        "span": "1:2@11-1:5@14",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_key_non_string"
+    ],
+    "problems": [
+      {
+        "code": "invalid-name",
+        "severity": "error",
+        "message": "'prompts' key 5 must be a valid name ([A-Za-z_][A-Za-z0-9_]*, no '.').",
+        "document_path": "prompts",
+        "span": "1:2@11-1:7@16",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_value_wrong_shape"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "prompts.voice: 5 is not valid under any of the given schemas (5 is not of type 'string')",
+        "document_path": "prompts.voice",
+        "span": "1:9@18-1:10@19",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_file_non_string"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "prompts.voice: value is not valid under any of the given schemas ({'file': 5} is not of type 'string')",
+        "document_path": "prompts.voice",
+        "span": "1:9@18-1:18@27",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_file_absolute_path"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prompts.voice: 'file' must be a relative path, got absolute path '/etc/passwd'.",
+        "document_path": "prompts.voice",
+        "span": "1:9@18-1:28@37",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_file_template_tag"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prompts.voice: 'file' must be a literal path — it cannot contain a template tag: '{{input.name}}.md'.",
+        "document_path": "prompts.voice",
+        "span": "1:9@18-1:36@45",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_file_missing"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prompts.voice: 'file' 'nope.md' does not exist.",
+        "document_path": "prompts.voice",
+        "span": "1:9@18-1:24@33",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_file_not_a_regular_file"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prompts.voice: 'file' 'sub' is not a regular file.",
+        "document_path": "prompts.voice",
+        "span": "1:9@18-1:20@29",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_file_over_size_limit"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prompts.voice: 'file' 'big.md' is 1048577 bytes, over the 1048576-byte limit for a prompt file.",
+        "document_path": "prompts.voice",
+        "span": "1:9@18-1:23@32",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_file_not_utf8"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prompts.voice: 'file' 'bad.md' is not valid UTF-8: 'utf-8' codec can't decode byte 0xff in position 3: invalid start byte",
+        "document_path": "prompts.voice",
+        "span": "1:9@18-1:23@32",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_file_unreadable"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prompts.voice: 'file' 'secret.md' could not be read: [Errno 13] Permission denied: '<root>/secret.md'",
+        "document_path": "prompts.voice",
+        "span": "1:9@18-1:26@35",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_file_crlf_translated"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_file_symlink_escapes_the_project"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prompts.voice: 'file' 'escape.md' resolves outside the project (<root>) — 'file:' paths must stay inside it.",
+        "document_path": "prompts.voice",
+        "span": "1:9@18-1:26@35",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_file_dotdot_escapes_the_project"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prompts.voice: 'file' '../outside.md' resolves outside the project (<root>/proj) — 'file:' paths must stay inside it.",
+        "document_path": "prompts.voice",
+        "span": "1:9@18-1:30@39",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "prompts_file_symlink_loop_could_not_resolve"
+    ],
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prompts.voice: could not resolve 'file' 'loopA.md': Too many levels of symbolic links",
+        "document_path": "prompts.voice",
+        "span": "1:9@18-1:25@34",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "effect_template_file_source"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - effects[0]: '{{> nope}}' does not name a declared prompt or effect.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:29@66",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "effect_messages_content_file_source"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - effects[0]: '{{> nope}}' does not name a declared prompt or effect.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-5:31@103",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "unknown_partial_name"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - effects[0]: '{{> nope}}' does not name a declared prompt or effect.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:29@66",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "declared_prompt_and_effect_name_collide"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - 'x' is both a declared prompt and an effect name — '{{> x}}' would be ambiguous.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "reference_to_a_non_text_effect"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - effects[1]: '{{> t1}}' names effect 't1' (type 'tool'), which is neither a 'yield' nor a text 'prompt'.",
+        "document_path": "effects[1]",
+        "span": "5:4@96-7:27@147",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "reference_to_a_json_prompt_is_not_text_producing"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - effects[1]: '{{> p1}}' names effect 'p1' (type 'prompt'), which is neither a 'yield' nor a text 'prompt'.",
+        "document_path": "effects[1]",
+        "span": "6:4@118-8:27@169",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "cycle_among_declared_prompts"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - cycle among declared prompts: a -> b -> a",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "invalid_partial_name_shape"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - effects[0]: '{{> 1bad}}' is not a valid name.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:29@66",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "set_delimiter_inside_a_declared_prompt"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - prompts.a: '{{=...=}}' (set-delimiter) is not allowed inside a declared prompt — it would change the delimiters of the template that includes it.",
+        "document_path": "prompts.a",
+        "span": "1:5@14-1:18@27",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "malformed_declared_prompt"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - prompts.a: malformed Mustache template: Unexpected EOF the tag \"open\" was never closed was opened at line 1",
+        "document_path": "prompts.a",
+        "span": "1:5@14-1:16@25",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "bare_reference_does_not_cross_a_named_if_boundary"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - effects[1]: '{{> inner}}' does not name a declared prompt or effect.",
+        "document_path": "effects[1]",
+        "span": "8:4@150-10:27@205",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "dotted_reference_reaches_into_a_named_if_from_anywhere"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compose",
+      "dotted_self_reference_from_inside_the_same_named_if"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compose",
+      "dotted_self_reference_from_inside_a_named_dynamic"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compose",
+      "dotted_reference_inside_a_named_if_to_a_non_root_name"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - effects[0].then[1]: '{{> inner.x}}' does not name a declared prompt or effect.",
+        "document_path": "effects[0].then[1]",
+        "span": "8:8@154-10:33@220",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "tool_params_partial_reference_is_checked"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - effects[0]: '{{> nope}}' does not name a declared prompt or effect.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-4:40@99",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "dotted_reference_to_a_declared_prompt"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - effects[0]: '{{> greeting.x}}' names declared prompt 'greeting', which has no nested state — a declared prompt is plain text, never dotted.",
+        "document_path": "effects[0]",
+        "span": "3:4@37-5:32@95",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "dotted_reference_to_a_missing_segment_under_a_named_if"
+    ],
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - effects[1]: '{{> branch.missing}}' does not name a declared prompt or effect.",
+        "document_path": "effects[1]",
+        "span": "8:4@150-10:36@214",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "compose",
+      "digest_with_no_prompt_files"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compose",
+      "digest_includes_a_referenced_prompt_file"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "compose",
+      "digest_includes_a_parent_directory_prompt_file"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "unsupported_suffix_md"
+    ],
+    "problems": [
+      {
+        "code": "unsupported-format",
+        "severity": "error",
+        "message": "Unsupported orchestration format: .md. Supported: .json, .toon, .yaml, .yml",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "toon_refused"
+    ],
+    "problems": [
+      {
+        "code": "other",
+        "severity": "error",
+        "message": "The 'toon-format' package is required to load .toon files. Install it with: pip install 'circuitry-cof[toon]'",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "empty_yaml_file"
+    ],
+    "problems": [
+      {
+        "code": "empty-document",
+        "severity": "error",
+        "message": "Orchestration file is empty.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "empty_json_file"
+    ],
+    "problems": [
+      {
+        "code": "empty-document",
+        "severity": "error",
+        "message": "Orchestration file is empty.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "whitespace_only_file"
+    ],
+    "problems": [
+      {
+        "code": "empty-document",
+        "severity": "error",
+        "message": "Orchestration file is empty.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "non_mapping_root_yaml_truthy"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "Orchestration YAML must be a mapping/object at the root.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "non_mapping_root_yaml_falsy_becomes_empty_dict"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "top level: 'effects' is a required property",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "non_mapping_root_json"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "Orchestration JSON must be a mapping/object at the root.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "duplicate_key_yaml"
+    ],
+    "problems": [
+      {
+        "code": "duplicate-key",
+        "severity": "error",
+        "message": "<root>/doc.yml: duplicate key 'name' at line 3, column 1 (first defined at line 1, column 1); YAML would silently keep only the last one",
+        "document_path": "",
+        "span": "2:0@20-2:0@20",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "duplicate_key_yaml_crlf"
+    ],
+    "problems": [
+      {
+        "code": "duplicate-key",
+        "severity": "error",
+        "message": "<root>/doc.yml: duplicate key 'name' at line 3, column 1 (first defined at line 1, column 1); YAML would silently keep only the last one",
+        "document_path": "",
+        "span": "2:0@22-2:0@22",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "duplicate_key_json"
+    ],
+    "problems": [
+      {
+        "code": "duplicate-key",
+        "severity": "error",
+        "message": "<root>/doc.json: duplicate key 'name' in top level; JSON would silently keep only the last one",
+        "document_path": "name",
+        "span": "0:29@29-0:35@35",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lone_cr_near_miss_key"
+    ],
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'whlie' on a 'loop' effect — did you mean 'while'? As written it is ignored.",
+        "document_path": "effects[0].whlie",
+        "span": "4:4@70-4:9@75",
+        "fix": [
+          "4:4@70-4:9@75",
+          "while"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "near_miss_key_error_and_unrelated_key_warning"
+    ],
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'prams' on a 'tool' effect — did you mean 'params'? As written it is ignored.",
+        "document_path": "effects[0].prams",
+        "span": "4:4@59-4:9@64",
+        "fix": [
+          "4:4@59-4:9@64",
+          "params"
+        ]
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "effects[1]: unknown key 'owner' on a 'tool' effect is ignored. Known keys: description, expect, group, label, model, name, on_error, params, params_json, prompt, provider, retries, timeout_ms, type.",
+        "document_path": "effects[1].owner",
+        "span": "9:4@184-9:9@189",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "non_string_root_key_warns_with_its_yaml_read_type"
+    ],
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "top level: unknown key 1 (YAML read the unquoted key as a int) on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, runtime, steps, strategy, version.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "schema_violation_loop_needs_exactly_one_of_while_or_each"
+    ],
+    "problems": [
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: value is not valid under any of the given schemas ('each' is a required property)",
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:86@125",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "group_field_on_a_container_effect"
+    ],
+    "problems": [
+      {
+        "code": "misplaced-key",
+        "severity": "error",
+        "message": "effects[0]: 'group' is only allowed on tool/prompt effects (it names a concurrency-group slot a leaf effect holds at dispatch) — found on a 'dynamic' effect.",
+        "document_path": "effects[0].group",
+        "span": "3:4@43-3:9@48",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "effects[0]: unknown key 'group' on a 'dynamic' effect is ignored. Known keys: description, effects, finally, flow, label, labels, max_concurrency, name, on_error, resume, steps, stop_on_error, strategy, type.",
+        "document_path": "effects[0].group",
+        "span": "3:4@43-3:9@48",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "interface_inputs_unknown_type"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "interface.inputs.x.type: 'stringg' is not a recognized type — expected one of string, number, integer, boolean, array, object.",
+        "document_path": "interface.inputs.x.type",
+        "span": "2:8@29-2:12@33",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "interface_inputs_default_type_mismatch_with_unquote_hint"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "interface.inputs.x.default: declared type 'integer' but '3' is str — quoting it makes it a string; remove the quotes to declare it as integer.",
+        "document_path": "interface.inputs.x.default",
+        "span": "2:23@44-2:30@51",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "runtime_not_an_object_is_a_run_only_error"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "plugins_not_a_list_is_a_run_only_error"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "plugins_entry_not_a_string_is_a_run_only_error"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "missing_required_interface_input_is_a_run_only_error"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_inputs_non_string_key_required_is_a_run_only_error"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_inputs_non_string_key_default_type_mismatch_is_a_run_only_error"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "interface.inputs.1.default: declared type 'integer' but 'not an int' is str.",
+        "document_path": "interface.inputs['1'].default",
+        "span": "2:23@44-2:30@51",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_string_value_int_shaped_text_is_recovered"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_string_value_boolean_shaped_text_is_recovered"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_string_value_exponent_shaped_text_is_recovered"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_string_value_null_text_stays_present_via_restore"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_string_value_array_shaped_text_passes_only_via_restore"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_required_non_string_input_given_null_is_still_missing"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_boolean_word_that_json_sniffs_to_an_int"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_number_word_that_json_sniffs_to_a_bool"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_array_value_that_json_sniffs_to_an_object"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_underscore_prefixed_key_is_never_lifted"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_input_namespace_key_satisfies_required_input"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_non_dict_input_key_value_becomes_an_empty_namespace"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_input_key_present_other_e_keys_are_not_lifted"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_declared_input_named_prime_cannot_be_satisfied"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_number_valid"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_number_invalid"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_integer_with_underscores"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_integer_invalid"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_boolean_word_valid"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_boolean_invalid"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_array_valid"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_array_invalid"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_object_valid"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "interface_input_e_object_invalid"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "required_interface_input_supplied_via_e_run_succeeds"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "default_overridden_by_provided_e_value"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "undeclared_extra_e_input_is_allowed"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "negative_max_concurrency_config_error"
+    ],
+    "problems": [
+      {
+        "code": "invalid-config",
+        "severity": "error",
+        "message": "runtime.max_concurrency must be a positive integer, got -1.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      },
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from doc.yml: runtime.max_concurrency",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "invalid_concurrency_groups_config_error"
+    ],
+    "problems": [
+      {
+        "code": "invalid-config",
+        "severity": "error",
+        "message": "runtime.concurrency_groups.io must be a positive integer, got -1.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      },
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from doc.yml: runtime.concurrency_groups.io",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "concurrency_groups_non_string_key_config_error"
+    ],
+    "problems": [
+      {
+        "code": "invalid-config",
+        "severity": "error",
+        "message": "runtime.concurrency_groups has a non-string or empty group name: 1.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      },
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from doc.yml: runtime.concurrency_groups.1",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "if_threshold_huge_int_is_a_maximum_error"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].threshold: 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 is greater than the maximum of 1",
+        "document_path": "effects[0].threshold",
+        "span": "5:15@170-5:416@571",
+        "fix": null
+      },
+      {
+        "code": "no-effect",
+        "severity": "warning",
+        "message": "effects[0]: 'threshold' has no effect — the built-in evaluator reads a categorical yes/no with no calibrated confidence to cut, so it is recorded on meta.threshold and never consulted. Deprecated: kept schema-valid only so existing documents that set it keep passing; new documents should not set it. A decision model's answer can be cut: 'mode: decision' takes a 'threshold' inside the condition.",
+        "document_path": "effects[0].threshold",
+        "span": "5:4@159-5:13@168",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "tree_loop_max_concurrency_huge_negative_int_is_a_minimum_error"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].max_concurrency: -10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 is less than the minimum of 1",
+        "document_path": "effects[0].max_concurrency",
+        "span": "5:21@102-5:423@504",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "prompt_timeout_ms_huge_int_is_valid"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "if_cel_bare_namespace_is_a_check_error"
+    ],
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': 'input' is a state namespace: in CEL, write 'state.input'.",
+        "document_path": "effects[0].if.expr",
+        "span": "3:26@60-3:40@74",
+        "fix": [
+          "3:27@61-3:32@66",
+          "state.input"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_deprecated_effect_type_alias"
+    ],
+    "problems": [
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: type 'conditional' is a deprecated alias — write 'type: if'. Both parse; only 'if' is documented.",
+        "document_path": "effects[0].type",
+        "span": "1:4@13-1:8@17",
+        "fix": [
+          "1:10@19-1:21@30",
+          "if"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_deprecated_flow_alias_at_top_level"
+    ],
+    "problems": [
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "top level: flow 'cot' is a deprecated alias — write 'flow: chain'. Both parse; only 'chain' is documented.",
+        "document_path": "flow",
+        "span": "0:0@0-0:4@4",
+        "fix": [
+          "0:6@6-0:9@9",
+          "chain"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_deprecated_flow_alias_on_an_effect"
+    ],
+    "problems": [
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: flow 'tot' is a deprecated alias — write 'flow: tree'. Both parse; only 'tree' is documented.",
+        "document_path": "effects[0].flow",
+        "span": "3:4@43-3:8@47",
+        "fix": [
+          "3:10@49-3:13@52",
+          "tree"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_effect_named_after_its_own_type"
+    ],
+    "problems": [
+      {
+        "code": "generic-name",
+        "severity": "warning",
+        "message": "effects[0]: effect is named 'tool', which is an effect-type keyword. Name effects after the job they do (e.g. 'summarize_article'), not after their type — generic names collide when two of them end up siblings in the same scope.",
+        "document_path": "effects[0].name",
+        "span": "2:4@28-2:8@32",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_tool_args_yaml_scalar_gotchas"
+    ],
+    "problems": [
+      {
+        "code": "not-a-string",
+        "severity": "warning",
+        "message": "effects[0]: params.args[0] is not a string — YAML read it as the int 1, so the tool receives the text '1'. Quote it to pass exactly what you wrote (unquoted, YAML turns 0x1 into 1, off into false and -0 into 0).",
+        "document_path": "effects[0].params.args[0]",
+        "span": "4:35@96-4:38@99",
+        "fix": null
+      },
+      {
+        "code": "not-a-string",
+        "severity": "warning",
+        "message": "effects[0]: params.args[1] is not a string — YAML read it as the bool False, so the tool receives the text 'False'. Quote it to pass exactly what you wrote (unquoted, YAML turns 0x1 into 1, off into false and -0 into 0).",
+        "document_path": "effects[0].params.args[1]",
+        "span": "4:40@101-4:43@104",
+        "fix": null
+      },
+      {
+        "code": "not-a-string",
+        "severity": "warning",
+        "message": "effects[0]: params.args[2] is not a string — YAML read it as the int 0, so the tool receives the text '0'. Quote it to pass exactly what you wrote (unquoted, YAML turns 0x1 into 1, off into false and -0 into 0).",
+        "document_path": "effects[0].params.args[2]",
+        "span": "4:45@106-4:47@108",
+        "fix": null
+      },
+      {
+        "code": "not-a-string",
+        "severity": "warning",
+        "message": "effects[0]: params.args[3] is not a string — YAML read it as the null None, so the tool receives the text 'None'. Quote it to pass exactly what you wrote (unquoted, YAML turns 0x1 into 1, off into false and -0 into 0).",
+        "document_path": "effects[0].params.args[3]",
+        "span": "4:49@110-4:50@111",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_loop_fixed_iteration_reference"
+    ],
+    "problems": [
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].body[1]: 'prime.outer.iter_0' names a fixed pass of the loop it sits inside. It does not fail — it resolves to pass 0's output in every iteration, so every later pass reads stale data. Use '{{prime.<step>.value}}' for the current pass; iter_<N> is only meaningful outside the loop.",
+        "document_path": "effects[0].body[1]",
+        "span": "8:8@176-10:62@272",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_loop_last_reference_inside_body"
+    ],
+    "problems": [
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].body[0]: 'prime.review.last' inside the loop it names resolves to the previous pass at best — 'last' is written when the loop completes. Use '{{prime.<step>.value}}' for the current pass; 'prime.review.last.<step>.value' is only meaningful after the loop.",
+        "document_path": "effects[0].body[0]",
+        "span": "5:8@101-7:65@200",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_loop_sibling_path_never_resolves"
+    ],
+    "problems": [
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].body[1]: 'prime.outer.first' never resolves — 'prime.outer' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{prime.first.value}}' for the current pass, or 'prime.outer.collected.value' after the loop.",
+        "document_path": "effects[0].body[1]",
+        "span": "8:8@176-10:58@268",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_min_iterations_on_each_loop_has_no_effect"
+    ],
+    "problems": [
+      {
+        "code": "no-effect",
+        "severity": "warning",
+        "message": "effects[0]: 'min_iterations' has no effect on an 'each' loop; it only forces extra passes before a 'while' loop's condition is checked. An 'each' loop always runs once per collection element.",
+        "document_path": "effects[0].min_iterations",
+        "span": "4:4@70-4:18@84",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_if_threshold_has_no_effect"
+    ],
+    "problems": [
+      {
+        "code": "no-effect",
+        "severity": "warning",
+        "message": "effects[0]: 'threshold' has no effect — the built-in evaluator reads a categorical yes/no with no calibrated confidence to cut, so it is recorded on meta.threshold and never consulted. Deprecated: kept schema-valid only so existing documents that set it keep passing; new documents should not set it. A decision model's answer can be cut: 'mode: decision' takes a 'threshold' inside the condition.",
+        "document_path": "effects[0].threshold",
+        "span": "5:4@123-5:13@132",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_several_rules_together"
+    ],
+    "problems": [
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: type 'conditional' is a deprecated alias — write 'type: if'. Both parse; only 'if' is documented.",
+        "document_path": "effects[0].type",
+        "span": "1:4@13-1:8@17",
+        "fix": [
+          "1:10@19-1:21@30",
+          "if"
+        ]
+      },
+      {
+        "code": "generic-name",
+        "severity": "warning",
+        "message": "effects[0]: effect is named 'use', which is an effect-type keyword. Name effects after the job they do (e.g. 'summarize_article'), not after their type — generic names collide when two of them end up siblings in the same scope.",
+        "document_path": "effects[0].name",
+        "span": "2:4@35-2:8@39",
+        "fix": null
+      },
+      {
+        "code": "not-a-string",
+        "severity": "warning",
+        "message": "effects[0].then[0]: params.args[0] is not a string — YAML read it as the bool False, so the tool receives the text 'False'. Quote it to pass exactly what you wrote (unquoted, YAML turns 0x1 into 1, off into false and -0 into 0).",
+        "document_path": "effects[0].then[0].params.args[0]",
+        "span": "8:39@187-8:42@190",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_warning_next_to_unknown_key_warning"
+    ],
+    "problems": [
+      {
+        "code": "generic-name",
+        "severity": "warning",
+        "message": "effects[0]: effect is named 'tool', which is an effect-type keyword. Name effects after the job they do (e.g. 'summarize_article'), not after their type — generic names collide when two of them end up siblings in the same scope.",
+        "document_path": "effects[0].name",
+        "span": "2:4@28-2:8@32",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "effects[0]: unknown key 'owner' on a 'tool' effect is ignored. Known keys: description, expect, group, label, model, name, on_error, params, params_json, prompt, provider, retries, timeout_ms, type.",
+        "document_path": "effects[0].owner",
+        "span": "5:4@102-5:9@107",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_warning_next_to_host_settings_notice"
+    ],
+    "problems": [
+      {
+        "code": "no-effect",
+        "severity": "warning",
+        "message": "effects[0]: 'min_iterations' has no effect on an 'each' loop; it only forces extra passes before a 'while' loop's condition is checked. An 'each' loop always runs once per collection element.",
+        "document_path": "effects[0].min_iterations",
+        "span": "5:4@100-5:18@114",
+        "fix": null
+      },
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from doc.yml: runtime.max_concurrency",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_legacy_steps_nested_loops_finally_and_seen_dedup"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "top level: 'effects' is a required property",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].body[0]: 'prime.inner.last' inside the loop it names resolves to the previous pass at best — 'last' is written when the loop completes. Use '{{prime.<step>.value}}' for the current pass; 'prime.inner.last.<step>.value' is only meaningful after the loop.",
+        "document_path": "steps[0].body[0]",
+        "span": "5:8@98-11:99@370",
+        "fix": null
+      },
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].body[0].body[0]: 'prime.outer.last' inside the loop it names resolves to the previous pass at best — 'last' is written when the loop completes. Use '{{prime.<step>.value}}' for the current pass; 'prime.outer.last.<step>.value' is only meaningful after the loop.",
+        "document_path": "steps[0].body[0].body[0]",
+        "span": "9:12@233-11:99@370",
+        "fix": null
+      },
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "finally[0]: type 'conditional' is a deprecated alias — write 'type: if'. Both parse; only 'if' is documented.",
+        "document_path": "finally[0].type",
+        "span": "13:4@384-13:8@388",
+        "fix": [
+          "13:10@390-13:21@401",
+          "if"
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_mixed_case_aliases_float_arg_and_conditional_threshold"
+    ],
+    "problems": [
+      {
+        "code": "unknown-type",
+        "severity": "error",
+        "message": "effects[0].type: 'Conditional' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report']",
+        "document_path": "effects[0].type",
+        "span": "1:10@19-1:21@30",
+        "fix": null
+      },
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: type 'conditional' is a deprecated alias — write 'type: if'. Both parse; only 'if' is documented.",
+        "document_path": "effects[0].type",
+        "span": "1:4@13-1:8@17",
+        "fix": [
+          "1:10@19-1:21@30",
+          "if"
+        ]
+      },
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: flow ' COT ' is a deprecated alias — write 'flow: chain'. Both parse; only 'chain' is documented.",
+        "document_path": "effects[0].flow",
+        "span": "3:4@51-3:8@55",
+        "fix": [
+          "3:11@58-3:16@63",
+          "chain"
+        ]
+      },
+      {
+        "code": "not-a-string",
+        "severity": "warning",
+        "message": "effects[0].then[0]: params.args[0] is not a string — YAML read it as the float 1000.0, so the tool receives the text '1000.0'. Quote it to pass exactly what you wrote (unquoted, YAML turns 0x1 into 1, off into false and -0 into 0).",
+        "document_path": "effects[0].then[0].params.args[0]",
+        "span": "9:39@207-9:45@213",
+        "fix": null
+      },
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[1]: type 'conditional' is a deprecated alias — write 'type: if'. Both parse; only 'if' is documented.",
+        "document_path": "effects[1].type",
+        "span": "10:4@220-10:8@224",
+        "fix": [
+          "10:10@226-10:21@237",
+          "if"
+        ]
+      },
+      {
+        "code": "no-effect",
+        "severity": "warning",
+        "message": "effects[1]: 'threshold' has no effect — the built-in evaluator reads a categorical yes/no with no calibrated confidence to cut, so it is recorded on meta.threshold and never consulted. Deprecated: kept schema-valid only so existing documents that set it keep passing; new documents should not set it. A decision model's answer can be cut: 'mode: decision' takes a 'threshold' inside the condition.",
+        "document_path": "effects[1].threshold",
+        "span": "14:4@379-14:13@388",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "effects[0]: unknown key 'flow' on a 'conditional' effect is ignored. Known keys: description, else, if, label, labels, name, on_error, then, threshold, type.",
+        "document_path": "effects[0].flow",
+        "span": "3:4@51-3:8@55",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_loop_fixed_iteration_reference_unicode_digit"
+    ],
+    "problems": [
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].body[1]: 'prime.outer.iter_١' names a fixed pass of the loop it sits inside. It does not fail — it resolves to pass ١'s output in every iteration, so every later pass reads stale data. Use '{{prime.<step>.value}}' for the current pass; iter_<N> is only meaningful outside the loop.",
+        "document_path": "effects[0].body[1]",
+        "span": "8:8@176-10:62@273",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_deprecated_type_alias_with_control_character_whitespace"
+    ],
+    "problems": [
+      {
+        "code": "unknown-type",
+        "severity": "error",
+        "message": "effects[0].type: '\\x1cconditional' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report']",
+        "document_path": "effects[0].type",
+        "span": "1:10@19-1:27@36",
+        "fix": null
+      },
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: type 'conditional' is a deprecated alias — write 'type: if'. Both parse; only 'if' is documented.",
+        "document_path": "effects[0].type",
+        "span": "1:4@13-1:8@17",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "tree_sibling_partial_reference_under_flow_tree_warns"
+    ],
+    "problems": [
+      {
+        "code": "sibling-reference",
+        "severity": "warning",
+        "message": "effects[1]: '{{> a}}' names 'a', and both it and this reference sit inside the document's own top-level 'flow: tree' — tree children dispatch in no fixed order, so this can render '' whenever 'a' has not completed yet.",
+        "document_path": "effects[1]",
+        "span": "3:4@70-3:47@113",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "tree_sibling_partial_reference_under_flow_chain_is_silent"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "tree_sibling_partial_reference_named_dynamic_warns"
+    ],
+    "problems": [
+      {
+        "code": "sibling-reference",
+        "severity": "warning",
+        "message": "effects[0].effects[1]: '{{> w.a}}' names 'w.a', and both it and this reference sit inside the 'flow: tree' dynamic 'w' ('effects[0]') — tree children dispatch in no fixed order, so this can render '' whenever 'w.a' has not completed yet.",
+        "document_path": "effects[0].effects[1]",
+        "span": "6:8@125-6:53@170",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "tree_sibling_partial_reference_dotted_same_dynamic_sibling_warns"
+    ],
+    "problems": [
+      {
+        "code": "sibling-reference",
+        "severity": "warning",
+        "message": "effects[0].effects[1]: '{{> fan.first}}' names 'fan.first', and both it and this reference sit inside the 'flow: tree' dynamic 'fan' ('effects[0]') — tree children dispatch in no fixed order, so this can render '' whenever 'fan.first' has not completed yet.",
+        "document_path": "effects[0].effects[1]",
+        "span": "6:8@131-6:64@187",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "tree_sibling_partial_reference_loop_body_warns"
+    ],
+    "problems": [
+      {
+        "code": "sibling-reference",
+        "severity": "warning",
+        "message": "effects[1].body[0]: '{{> a}}' names 'a', and both it and this reference sit inside the document's own top-level 'flow: tree' — tree children dispatch in no fixed order, so this can render '' whenever 'a' has not completed yet.",
+        "document_path": "effects[1].body[0]",
+        "span": "7:8@154-7:55@201",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "tree_sibling_partial_reference_finally_warns"
+    ],
+    "problems": [
+      {
+        "code": "sibling-reference",
+        "severity": "warning",
+        "message": "effects[1].finally[0]: '{{> a}}' names 'a', and both it and this reference sit inside the document's own top-level 'flow: tree' — tree children dispatch in no fixed order, so this can render '' whenever 'a' has not completed yet.",
+        "document_path": "effects[1].finally[0]",
+        "span": "8:8@185-8:57@234",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "lint_partial_reference_to_loop_step_never_resolves"
+    ],
+    "problems": [
+      {
+        "code": "loop-reference",
+        "severity": "warning",
+        "message": "effects[0].body[1]: '{{> outer.first}}' never resolves — 'prime.outer' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{> first}}' for the current pass, or '{{> outer.collected}}' after the loop.",
+        "document_path": "effects[0].body[1]",
+        "span": "6:8@162-6:67@221",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "timeout_ms_from_state_is_valid"
+    ],
+    "problems": []
+  },
+  {
+    "case": [
+      "load",
+      "timeout_ms_from_state_a_string_is_a_schema_error"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms: '5000' is not of type 'integer', 'object'",
+        "document_path": "effects[0].timeout_ms",
+        "span": "5:16@111-5:22@117",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "timeout_ms_from_state_an_empty_mapping_is_a_schema_error"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0].timeout_ms: 'from' is a required property",
+        "document_path": "effects[0].timeout_ms",
+        "span": "5:16@111-5:18@113",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "timeout_ms_from_state_a_mapping_without_from_is_a_schema_error"
+    ],
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0].timeout_ms: 'from' is a required property",
+        "document_path": "effects[0].timeout_ms",
+        "span": "5:16@111-5:28@123",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "timeout_ms_from_state_an_empty_from_is_a_schema_error"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.from: '' should be non-empty",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "5:23@118-5:25@120",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "timeout_ms_from_state_a_non_string_from_is_a_schema_error"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.from: 7 is not of type 'string'",
+        "document_path": "effects[0].timeout_ms.from",
+        "span": "5:23@118-5:24@119",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "timeout_ms_from_state_a_zero_default_is_a_schema_error"
+    ],
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: 0 is less than the minimum of 1",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "5:42@137-5:43@138",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "timeout_ms_from_state_a_string_default_is_a_schema_error"
+    ],
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0].timeout_ms.default: '5' is not of type 'integer'",
+        "document_path": "effects[0].timeout_ms.default",
+        "span": "5:42@137-5:45@140",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "load",
+      "timeout_ms_from_state_an_extra_key_is_a_schema_error"
+    ],
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0].timeout_ms: Additional properties are not allowed ('other' was unexpected)",
+        "document_path": "effects[0].timeout_ms.other",
+        "span": "5:33@128-5:38@133",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "near miss of a key",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: a, 'templte': x}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'templte' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
+        "document_path": "effects[0].templte",
+        "span": "1:27@36-1:36@45",
+        "fix": [
+          "1:28@37-1:35@44",
+          "template"
+        ]
+      },
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'template' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:40@49",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: Additional properties are not allowed ('templte' was unexpected)",
+        "document_path": "effects[0].templte",
+        "span": "1:27@36-1:36@45",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "near miss of a key that is there",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: json, providr: x}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'providr' on a 'tool' effect — did you mean 'provider'? As written it is ignored.",
+        "document_path": "effects[0].providr",
+        "span": "1:42@51-1:49@58",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "old name",
+    "entry": "doc.yml",
+    "text": "label: x\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "renamed-key",
+        "severity": "error",
+        "message": "top level: key 'label' is now 'name' — use name: instead.",
+        "document_path": "label",
+        "span": "0:0@0-0:5@5",
+        "fix": [
+          "0:0@0-0:5@5",
+          "name"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "old type",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: \"conditional\", if: {mode: cel, expr: \"true\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: type 'conditional' is a deprecated alias — write 'type: if'. Both parse; only 'if' is documented.",
+        "document_path": "effects[0].type",
+        "span": "1:5@14-1:9@18",
+        "fix": [
+          "1:12@21-1:23@32",
+          "if"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "old flow",
+    "entry": "doc.yml",
+    "text": "flow: cot\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "top level: flow 'cot' is a deprecated alias — write 'flow: chain'. Both parse; only 'chain' is documented.",
+        "document_path": "flow",
+        "span": "0:0@0-0:4@4",
+        "fix": [
+          "0:6@6-0:9@9",
+          "chain"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "input without its namespace",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: if, if: {mode: cel, expr: \"topic == 'topic'\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': 'topic' is not defined ('state' is the only root). Write 'state.input.topic' for caller-supplied values or 'state.prime.topic' for effect outputs.",
+        "document_path": "effects[0].if.expr",
+        "span": "2:37@91-2:55@109",
+        "fix": [
+          "2:38@92-2:43@97",
+          "state.input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "missing state",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: if, if: {mode: cel, expr: \"size(input.list) > 0\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': 'input' is a state namespace: in CEL, write 'state.input'.",
+        "document_path": "effects[0].if.expr",
+        "span": "1:37@46-1:59@68",
+        "fix": [
+          "1:43@52-1:48@57",
+          "state.input"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a namespace",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: if, if: {mode: cel, expr: \"state.prme.look.value\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': 'state.prme' does not name a state namespace ('state' binds to the state root). Write 'state.input.prme' for caller-supplied values or 'state.prime.prme' for effect outputs.",
+        "document_path": "effects[0].if.expr",
+        "span": "1:37@46-1:60@69",
+        "fix": [
+          "1:38@47-1:48@57",
+          "state.prime"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a step's name",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: look, template: x}\n  - {type: if, if: {mode: cel, expr: \"look.value == 'x'\"}, then: [{type: yield, name: b, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[1]': 'look' is not defined ('state' is the only root). Write 'state.input.look' for caller-supplied values or 'state.prime.look' for effect outputs.",
+        "document_path": "effects[1].if.expr",
+        "span": "2:37@89-2:56@108",
+        "fix": [
+          "2:38@90-2:42@94",
+          "state.prime.look"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a step, not its value",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: look, template: x}\n  - {type: if, if: {mode: cel, expr: \"look == 'x'\"}, then: [{type: yield, name: b, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[1]': 'look' is not defined ('state' is the only root). Write 'state.input.look' for caller-supplied values or 'state.prime.look' for effect outputs.",
+        "document_path": "effects[1].if.expr",
+        "span": "2:37@89-2:50@102",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a name in two places",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: if, if: {mode: cel, expr: \"topic == 'a' || topic == 'b'\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': 'topic' is not defined ('state' is the only root). Write 'state.input.topic' for caller-supplied values or 'state.prime.topic' for effect outputs.",
+        "document_path": "effects[0].if.expr",
+        "span": "2:37@91-2:67@121",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a name nobody knows",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: if, if: {mode: cel, expr: \"colour == 'a'\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': 'colour' is not defined ('state' is the only root). Write 'state.input.colour' for caller-supplied values or 'state.prime.colour' for effect outputs.",
+        "document_path": "effects[0].if.expr",
+        "span": "1:37@46-1:52@61",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "state outside CEL",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: loop, each: {in: state.input.rows}, body: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Loop each.in at 'prime.effects[0]': 'state.' is a CEL-only binding; outside CEL, paths are root-relative. Write 'input.rows' instead of 'state.input.rows'.",
+        "document_path": "effects[0].each.in",
+        "span": "1:28@37-1:44@53",
+        "fix": [
+          "1:28@37-1:44@53",
+          "input.rows"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a bare reference",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: tool, name: a, provider: json, params: {text: {from: topic}}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Tool effect 'a' param 'params.text' at 'prime.effects[0]': 'topic' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.topic' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].params.text.from",
+        "span": "2:64@118-2:69@123",
+        "fix": [
+          "2:64@118-2:69@123",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "bare input",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - type: yield\n    name: a\n    template: |\n      Über\n      {{topic}}\n",
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'effects[0].template': bare '{{topic}}' refers to declared interface input 'topic'. Caller inputs live under the 'input' namespace; write '{{input.topic}}'.",
+        "document_path": "effects[0].template",
+        "span": "4:14@96-6:15@125",
+        "fix": [
+          "6:8@118-6:13@123",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "bare input in a section",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: yield, name: a, template: '{{#topic}}x{{/topic}}'}\n",
+    "problems": [
+      {
+        "code": "bare-input",
+        "severity": "error",
+        "message": "Template at 'effects[0].template': bare '{{topic}}' refers to declared interface input 'topic'. Caller inputs live under the 'input' namespace; write '{{input.topic}}'.",
+        "document_path": "effects[0].template",
+        "span": "2:37@91-2:60@114",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "duplicate name",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: look, template: x}\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "duplicate-name",
+        "severity": "error",
+        "message": "Duplicate effect name 'look' in scope 'prime'. Seen at 'prime.effects[0]' and 'prime.effects[1]'.",
+        "document_path": "effects[1].name",
+        "span": "2:24@76-2:28@80",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "no type",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {name: a}\n",
+    "problems": [
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'type' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:13@22",
+        "fix": null
+      },
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'type' is a required property",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:13@22",
+        "fix": null
+      },
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: value is not valid under any of the given schemas ('template' is a required property)",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:13@22",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a type there isn't",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yeild, name: a, template: x}\n",
+    "problems": [
+      {
+        "code": "unknown-type",
+        "severity": "error",
+        "message": "effects[0].type: 'yeild' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report']",
+        "document_path": "effects[0].type",
+        "span": "1:11@20-1:16@25",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "malformed template",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: json, params: {b: ['{{x']}}\n",
+    "problems": [
+      {
+        "code": "template-syntax",
+        "severity": "error",
+        "message": "prime.effects[0].params.b[0]: malformed Mustache template: unclosed tag at line 1",
+        "document_path": "effects[0].params.b[0]",
+        "span": "1:55@64-1:60@69",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "malformed expression",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: if, if: {mode: cel, expr: \"1 +\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "cel-syntax",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': expression does not parse (1 +\n  ^). Expression: '1 +'",
+        "document_path": "effects[0].if.expr",
+        "span": "1:37@46-1:42@51",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "duplicate key",
+    "entry": "doc.yml",
+    "text": "name: a\nname: b\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "duplicate-key",
+        "severity": "error",
+        "message": "<root>/doc.yml: duplicate key 'name' at line 2, column 1 (first defined at line 1, column 1); YAML would silently keep only the last one",
+        "document_path": "",
+        "span": "1:0@8-1:0@8",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "no YAML",
+    "entry": "doc.yml",
+    "text": "effects: [1\n",
+    "problems": [
+      {
+        "code": "yaml-syntax",
+        "severity": "error",
+        "message": "while parsing a flow sequence\n  in \"<unicode string>\", line 1, column 10:\n    effects: [1\n             ^\nexpected ',' or ']', but got '<stream end>'\n  in \"<unicode string>\", line 2, column 1:\n    \n    ^",
+        "document_path": "",
+        "span": "1:0@12-1:0@12",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "empty",
+    "entry": "doc.yml",
+    "text": "\n",
+    "problems": [
+      {
+        "code": "empty-document",
+        "severity": "error",
+        "message": "Orchestration file is empty.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a group nobody set",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: json, group: g, params: {}}\n",
+    "problems": [
+      {
+        "code": "unknown-group",
+        "severity": "error",
+        "message": "group 'g' is not defined in runtime.concurrency_groups — known groups: (none configured).",
+        "document_path": "effects[0].group",
+        "span": "1:42@51-1:47@56",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a prompt nobody declared",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: a, template: '{{> b}}'}\n",
+    "problems": [
+      {
+        "code": "prompt-reference",
+        "severity": "error",
+        "message": "Prompt composition errors:\n  - effects[0]: '{{> b}}' does not name a declared prompt or effect.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:47@56",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a file that isn't there",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: a, template: {file: no.md}}\n",
+    "problems": [
+      {
+        "code": "prompt-file",
+        "severity": "error",
+        "message": "prime.effects[0].template: 'file' 'no.md' does not exist.",
+        "document_path": "effects[0].template",
+        "span": "1:37@46-1:50@59",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a key of an alias",
+    "entry": "doc.yml",
+    "text": "shared: &s {on_eror: skip}\neffects:\n  - {type: dynamic, name: a, <<: *s, effects: []}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'on_eror' on a 'dynamic' effect — did you mean 'on_error'? As written it is ignored.",
+        "document_path": "effects[0].on_eror",
+        "span": "2:29@65-2:35@71",
+        "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].effects: value should be non-empty",
+        "document_path": "effects[0].effects",
+        "span": "2:46@82-2:48@84",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "top level: unknown key 'shared' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, runtime, steps, strategy, version.",
+        "document_path": "shared",
+        "span": "0:0@0-0:6@6",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a key the schema has no place for",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: loop, name: a, while: {mode: cel, expr: 'true', exprr: x}, body: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0].while: Additional properties are not allowed ('exprr' was unexpected)",
+        "document_path": "effects[0].while.exprr",
+        "span": "1:59@68-1:64@73",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a key in capitals, under `steps`",
+    "entry": "doc.yml",
+    "text": "steps:\n  - {type: yield, name: a, Template: x}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'Template' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
+        "document_path": "steps[0].Template",
+        "span": "1:27@34-1:35@42",
+        "fix": [
+          "1:27@34-1:35@42",
+          "template"
+        ]
+      },
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "top level: 'effects' is a required property",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "two documents to use",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: use, name: a, path: a.yml, inline: x}\n",
+    "problems": [
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: value is valid under each of {'required': ['inline']}, {'required': ['path']}",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:48@57",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a schema that is none",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: prompt, name: a, template: x, prompt_type: json, schema: {type: 5}}\n",
+    "problems": [
+      {
+        "code": "invalid-schema",
+        "severity": "error",
+        "message": "Prompt 'a': schema is not a valid JSON Schema: 5 is not valid under any of the given schemas",
+        "document_path": "effects[0].schema",
+        "span": "1:68@77-1:77@86",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a secret in the wrong place",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: shell, params: {env: {secret: k}}}\n",
+    "problems": [
+      {
+        "code": "secret-reference",
+        "severity": "error",
+        "message": "Tool effect 'a' at 'prime.effects[0]': params.env is a {secret: ...} value, which is allowed only as a value in an http effect's params.headers (or a subprocess tool's runtime.plugins.<name>.env).",
+        "document_path": "effects[0].params.env",
+        "span": "1:57@66-1:68@77",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a key that belongs to a dynamic",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: yield, name: a, template: x, finally: []}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: Additional properties are not allowed ('finally' was unexpected)",
+        "document_path": "effects[0].finally",
+        "span": "1:40@49-1:47@56",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "effects[0]: unknown key 'finally' on a 'yield' effect is ignored. Known keys: description, inputs, label, name, on_error, template, type.",
+        "document_path": "effects[0].finally",
+        "span": "1:40@49-1:47@56",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a loop's own value",
+    "entry": "doc.yml",
+    "text": "effects:\n  - type: loop\n    each: {in: input.rows, as: row}\n    body:\n      - {type: if, if: {mode: cel, expr: 'row.size > 1'}, then: []}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0].body[0]': 'row' is a loop binding: in CEL, write 'state.row'.",
+        "document_path": "effects[0].body[0].if.expr",
+        "span": "4:41@111-4:55@125",
+        "fix": [
+          "4:42@112-4:45@115",
+          "state.row"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a near miss of a loop's own value",
+    "entry": "doc.yml",
+    "text": "effects:\n  - type: loop\n    each: {in: input.rows, as: customer}\n    body:\n      - {type: tool, name: a, provider: json, params: {x: {from: custmer.name}}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "Tool effect 'a' param 'params.x' at 'prime.effects[0].body[0]': 'custmer.name' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: customer, iter). Write 'input.custmer.name' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
+        "document_path": "effects[0].body[0].params.x.from",
+        "span": "4:65@140-4:77@152",
+        "fix": [
+          "4:65@140-4:72@147",
+          "customer"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a near miss of a root",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: if, if: {mode: cel, expr: \"stat.prime.look.value == 1\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': 'stat' is not defined ('state' is the only root). Write 'state.input.stat' for caller-supplied values or 'state.prime.stat' for effect outputs.",
+        "document_path": "effects[0].if.expr",
+        "span": "1:37@46-1:65@74",
+        "fix": [
+          "1:38@47-1:42@51",
+          "state"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an expression with an escape",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: if, if: {mode: cel, expr: \"topic == \\\"a\\\"\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[0]': 'topic' is not defined ('state' is the only root). Write 'state.input.topic' for caller-supplied values or 'state.prime.topic' for effect outputs.",
+        "document_path": "effects[0].if.expr",
+        "span": "2:37@91-2:53@107",
+        "fix": [
+          "2:38@92-2:43@97",
+          "state.input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a step in a step",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: dynamic, name: outer, effects: [{type: yield, name: look, template: x}]}\n  - {type: if, if: {mode: cel, expr: \"look.value == 'x'\"}, then: [{type: yield, name: b, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'prime.effects[1]': 'look' is not defined ('state' is the only root). Write 'state.input.look' for caller-supplied values or 'state.prime.look' for effect outputs.",
+        "document_path": "effects[1].if.expr",
+        "span": "2:37@130-2:56@149",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "Windows line endings and text beyond ASCII",
+    "entry": "doc.yml",
+    "text": "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'labl' on a 'yield' effect — did you mean 'label'? As written it is ignored.",
+        "document_path": "effects[0].labl",
+        "span": "2:40@71-2:44@75",
+        "fix": [
+          "2:40@71-2:44@75",
+          "label"
+        ]
+      },
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: Additional properties are not allowed ('labl' was unexpected)",
+        "document_path": "effects[0].labl",
+        "span": "2:40@71-2:44@75",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a tag nobody knows",
+    "entry": "doc.yml",
+    "text": "effects: !nobody []\n",
+    "problems": [
+      {
+        "code": "other",
+        "severity": "error",
+        "message": "could not determine a constructor for the tag '!nobody'\n  in \"<unicode string>\", line 1, column 10:\n    effects: !nobody []\n             ^",
+        "document_path": "",
+        "span": "0:9@9-0:9@9",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "two documents",
+    "entry": "doc.yml",
+    "text": "a: 1\n---\nb: 2\n",
+    "problems": [
+      {
+        "code": "yaml-syntax",
+        "severity": "error",
+        "message": "expected a single document in the stream\n  in \"<unicode string>\", line 1, column 1:\n    a: 1\n    ^\nbut found another document\n  in \"<unicode string>\", line 2, column 1:\n    ---\n    ^",
+        "document_path": "",
+        "span": "1:0@5-1:0@5",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a character no text has",
+    "entry": "doc.yml",
+    "text": "name: a\nlabel: \u0007\n",
+    "problems": [
+      {
+        "code": "yaml-syntax",
+        "severity": "error",
+        "message": "unacceptable character #x0007: special characters are not allowed\n  in \"<unicode string>\", position 15",
+        "document_path": "",
+        "span": "1:7@15-1:7@15",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a list",
+    "entry": "doc.yml",
+    "text": "- a\n",
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "Orchestration YAML must be a mapping/object at the root.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "near miss in a JSON text",
+    "entry": "doc.json",
+    "text": "{\"effects\":\t[{\"type\":\t\"yield\", \"name\": \"a\", \"label\": \"\\ud83d\\ude00\", \"templte\": \"x\"}]}",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'templte' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
+        "document_path": "effects[0].templte",
+        "span": "0:69@69-0:78@78",
+        "fix": [
+          "0:70@70-0:77@77",
+          "template"
+        ]
+      },
+      {
+        "code": "missing-key",
+        "severity": "error",
+        "message": "effects[0]: 'template' is a required property",
+        "document_path": "effects[0]",
+        "span": "0:13@13-0:84@84",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: Additional properties are not allowed ('templte' was unexpected)",
+        "document_path": "effects[0].templte",
+        "span": "0:69@69-0:78@78",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "duplicate key in a JSON text",
+    "entry": "doc.json",
+    "text": "{\"effects\": [{\"type\": \"yield\", \"name\": \"a\", \"name\": \"b\"}]}",
+    "problems": [
+      {
+        "code": "duplicate-key",
+        "severity": "error",
+        "message": "<root>/doc.json: duplicate key 'name' in effects[0]; JSON would silently keep only the last one",
+        "document_path": "effects[0].name",
+        "span": "0:44@44-0:50@50",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "no JSON",
+    "entry": "doc.json",
+    "text": "{\"effects\": [}",
+    "problems": [
+      {
+        "code": "json-syntax",
+        "severity": "error",
+        "message": "Expecting value: line 1 column 14 (char 13)",
+        "document_path": "",
+        "span": "0:13@13-0:13@13",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a byte-order mark before a JSON text",
+    "entry": "doc.json",
+    "text": "﻿{\"effects\": []}",
+    "problems": [
+      {
+        "code": "json-syntax",
+        "severity": "error",
+        "message": "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)",
+        "document_path": "",
+        "span": "0:0@3-0:0@3",
+        "fix": null
+      }
+    ]
+  }
+]

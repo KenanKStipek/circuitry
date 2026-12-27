@@ -44,7 +44,7 @@ use child 20:11-20:16 [effects[2]] 19:5-21:28
     uses Ref "utilities/critique" 21:10-21:28
 undeclared input q - 11:24-11:31
 undeclared input items - 14:16-14:27
-Warning Other [] - Applied host settings from unsupported.yml: runtime.adapters.mine.adapter, runtime.persistence.backend, runtime.persistence.enabled, plugins: my_plugin
+Warning HostSetting [] - Applied host settings from unsupported.yml: runtime.adapters.mine.adapter, runtime.persistence.backend, runtime.persistence.enabled, plugins: my_plugin
 unsupported Adapter "litellm" [adapter] 1:10-1:17 electricity <version> is a preview and can't run this orchestration: adapter 'litellm' has no electricity builder and is refused permanently; use `cof run` instead
 unsupported Field "plugins" [plugins] 2:1-2:8 electricity <version> is a preview and can't run this orchestration: runtime plugins (my_plugin) is not supported until a later milestone; use `cof run` instead
 unsupported Field "runtime.persistence" [runtime.persistence] 6:3-6:14 electricity <version> is a preview and can't run this orchestration: runtime.persistence is not supported until a later milestone; use `cof run` instead

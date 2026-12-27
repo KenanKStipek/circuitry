@@ -7,6 +7,7 @@
 //! prefixed with the path as given.
 
 use crate::CompileError;
+use crate::finding::{Code, Finding};
 use electricity_value::Value;
 use std::path::Path;
 
@@ -37,19 +38,27 @@ pub fn load_document(path: &Path) -> Result<Value, CompileError> {
         // unconditionally before even checking `toon_format` is
         // installed. Not read here either way, since the fallback
         // message never depends on the file's contents.
-        ".toon" => return Err(CompileError(TOON_REFUSAL.to_string())),
+        ".toon" => {
+            return Err(CompileError::new(
+                Code::UnsupportedFormat,
+                "",
+                TOON_REFUSAL.to_string(),
+            ));
+        }
         // The suffix is checked *before* any read, matching
         // `orchestration_loader.py::load_orchestration_file`'s own
         // order -- an unsupported suffix never reaches an OS error (a
         // missing file) or a UTF-8 decode error (non-text bytes) first.
         _ => {
             let supported = SUPPORTED_SUFFIXES.join(", ");
-            return Err(CompileError(format!(
-                "Unsupported orchestration format: {suffix}. Supported: {supported}"
-            )));
+            return Err(CompileError::new(
+                Code::UnsupportedFormat,
+                "",
+                format!("Unsupported orchestration format: {suffix}. Supported: {supported}"),
+            ));
         }
     }
-    .map_err(|err| CompileError(err.message))
+    .map_err(|err| CompileError::other(err.found.message))
 }
 
 pub(crate) const TOON_REFUSAL: &str = "TOON documents are not supported; convert to YAML or JSON";
@@ -57,12 +66,9 @@ pub(crate) const TOON_REFUSAL: &str = "TOON documents are not supported; convert
 /// Why a text is no document.
 #[derive(Debug)]
 pub(crate) struct ParseError {
-    pub message: String,
-    /// Where, if the parser says.
+    pub found: Box<Finding>,
+    /// Where the parser stopped, if it did.
     pub mark: Option<electricity_yaml::Mark>,
-    /// Whether the text itself is no YAML, rather than one that says
-    /// something a document can't: a key twice, a tag nobody knows.
-    pub is_syntax: bool,
 }
 
 /// *text*, its line breaks already `\n`, as [`load_document`] reads it;
@@ -70,14 +76,20 @@ pub(crate) struct ParseError {
 pub(crate) fn parse_yaml(text: &str, path: Option<&Path>) -> Result<Value, ParseError> {
     let value = electricity_yaml::load_yaml(text).map_err(|err| {
         use electricity_yaml::YamlError;
-        let duplicate_key = matches!(err, YamlError::DuplicateKey { .. });
+        // A key twice or a tag nobody knows is YAML, but nothing a document
+        // can say.
+        let code = match err {
+            YamlError::Scan { .. } | YamlError::MultipleDocuments { .. } => Code::YamlSyntax,
+            YamlError::DuplicateKey { .. } => Code::DuplicateKey,
+            _ => Code::Other,
+        };
+        let message = match path {
+            Some(path) if code == Code::DuplicateKey => format!("{}: {err}", pathlib_str(path)),
+            _ => err.cof_message(),
+        };
         ParseError {
-            message: match path {
-                Some(path) if duplicate_key => format!("{}: {err}", pathlib_str(path)),
-                _ => err.cof_message(),
-            },
+            found: Box::new(Finding::at("", code, message)),
             mark: Some(err.place()),
-            is_syntax: matches!(err, YamlError::Scan { .. }),
         }
     })?;
     let value = if is_truthy(&value) {
@@ -90,23 +102,31 @@ pub(crate) fn parse_yaml(text: &str, path: Option<&Path>) -> Result<Value, Parse
 
 /// [`parse_yaml`], for a JSON text.
 pub(crate) fn parse_json(text: &str, path: Option<&Path>) -> Result<Value, ParseError> {
-    let value = electricity_json::load_json(text).map_err(|err| ParseError {
-        message: match (&err, path) {
-            (electricity_json::ReadError::DuplicateKey { message }, Some(path)) => {
+    use electricity_json::ReadError;
+    let value = electricity_json::load_json(text).map_err(|err| {
+        let message = match (&err, path) {
+            (ReadError::DuplicateKey { message, .. }, Some(path)) => {
                 format!("{}: {message}", pathlib_str(path))
             }
             _ => err.to_string(),
-        },
-        mark: match err {
-            electricity_json::ReadError::Syntax { lineno, colno, .. } => {
-                Some(electricity_yaml::Mark {
+        };
+        match err {
+            ReadError::Syntax { lineno, colno, .. } => ParseError {
+                found: Box::new(Finding::at("", Code::JsonSyntax, message)),
+                mark: Some(electricity_yaml::Mark {
                     line: lineno - 1,
                     column: colno - 1,
-                })
-            }
-            _ => None,
-        },
-        is_syntax: false,
+                }),
+            },
+            ReadError::DuplicateKey { path, key, .. } => ParseError {
+                found: Box::new(Finding::at(path, Code::DuplicateKey, message).with_key(key)),
+                mark: None,
+            },
+            ReadError::Depth { .. } => ParseError {
+                found: Box::new(Finding::at("", Code::Other, message)),
+                mark: None,
+            },
+        }
     })?;
     require_mapping_root(value, "JSON")
 }
@@ -153,11 +173,13 @@ fn suffix_lowercase(path: &Path) -> String {
 fn require_mapping_root(value: Value, label: &str) -> Result<Value, ParseError> {
     match value {
         Value::Dict(_) => Ok(value),
-        _ => Err(ParseError {
-            message: format!("Orchestration {label} must be a mapping/object at the root."),
-            mark: None,
-            is_syntax: false,
-        }),
+        _ => {
+            let message = format!("Orchestration {label} must be a mapping/object at the root.");
+            Err(ParseError {
+                found: Box::new(Finding::at("", Code::WrongType, message)),
+                mark: None,
+            })
+        }
     }
 }
 
@@ -191,9 +213,9 @@ pub(crate) fn read_universal_newlines(path: &Path) -> Result<String, CompileErro
     // parsed here and hashed there, while a cache is active on this
     // thread -- `crate::file_cache::read_cached`'s own doc comment.
     let bytes = crate::file_cache::read_cached(path)
-        .map_err(|err| CompileError(format!("{}: {err}", path.display())))?;
+        .map_err(|err| CompileError::other(format!("{}: {err}", path.display())))?;
     let text = String::from_utf8(bytes)
-        .map_err(|err| CompileError(format!("{}: invalid UTF-8 ({err})", path.display())))?;
+        .map_err(|err| CompileError::other(format!("{}: invalid UTF-8 ({err})", path.display())))?;
     Ok(translate_universal_newlines(&text))
 }
 

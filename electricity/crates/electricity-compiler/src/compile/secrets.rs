@@ -19,6 +19,7 @@
 //! make.
 
 use crate::CompileError;
+use crate::finding::Code;
 use electricity_bytecode::secrets::{
     SecretRef, has_secret_key, is_secret_ref, secret_ref, secret_ref_error,
 };
@@ -38,12 +39,16 @@ fn key_label(key: &Value) -> String {
 /// *allowed* is the exact set of field paths a secret reference may
 /// occupy -- `params.headers.<name>` for each of `http`'s own header
 /// names, empty for every other provider.
-pub(crate) fn untrusted_secret_error(where_: &str, name: &str) -> CompileError {
-    CompileError(format!(
-        "{where_} names secret {}: only a document run by path may name a secret (a \
+pub(crate) fn untrusted_secret_error(where_: &str, at: &str, name: &str) -> CompileError {
+    CompileError::new(
+        Code::SecretNotAllowed,
+        at,
+        format!(
+            "{where_} names secret {}: only a document run by path may name a secret (a \
          limited document, a library entry or a generated plan cannot).",
-        Value::Str(name.to_string()).py_repr()
-    ))
+            Value::Str(name.to_string()).py_repr()
+        ),
+    )
 }
 
 fn walk(
@@ -61,13 +66,15 @@ fn walk(
 ) -> Result<(), CompileError> {
     if allowed.contains_key(&field) && has_secret_key(value) {
         if let Some(problem) = secret_ref_error(value) {
-            return Err(CompileError(format!(
-                "{label}: {field}: a secret reference {problem}."
-            )));
+            return Err(CompileError::new(
+                Code::SecretReference,
+                &field,
+                format!("{label}: {field}: a secret reference {problem}."),
+            ));
         }
         let reference = secret_ref(value).expect("secret_ref_error returned None above");
         if !trusted {
-            return Err(untrusted_secret_error(label, &reference.name));
+            return Err(untrusted_secret_error(label, &field, &reference.name));
         }
         let header_name = last_key
             .expect("allowed only ever names a field reached through a dict key")
@@ -76,11 +83,15 @@ fn walk(
         return Ok(());
     }
     if is_secret_ref(value) {
-        return Err(CompileError(format!(
-            "{label}: {field} is a {{secret: ...}} value, which is allowed only as a \
+        return Err(CompileError::new(
+            Code::SecretReference,
+            &field,
+            format!(
+                "{label}: {field} is a {{secret: ...}} value, which is allowed only as a \
              value in an http effect's params.headers (or a subprocess tool's \
              runtime.plugins.<name>.env)."
-        )));
+            ),
+        ));
     }
     match value {
         Value::Dict(dict) => {
@@ -203,13 +214,15 @@ pub(crate) fn check_runtime_env_secrets(
                 key_label(var)
             );
             if let Some(problem) = secret_ref_error(value) {
-                return Err(CompileError(format!(
-                    "{path}: a secret reference {problem}."
-                )));
+                return Err(CompileError::new(
+                    Code::SecretReference,
+                    &path,
+                    format!("{path}: a secret reference {problem}."),
+                ));
             }
             if !trusted {
                 let reference = secret_ref(value).expect("secret_ref_error returned None above");
-                return Err(untrusted_secret_error(&path, &reference.name));
+                return Err(untrusted_secret_error(&path, &path, &reference.name));
             }
         }
     }

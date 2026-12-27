@@ -20,8 +20,10 @@
 //! to the pipeline surface, which knows the merged runtime config, not
 //! to compilation, which doesn't.
 
+use crate::finding::{Code, Finding};
 use electricity_bytecode::{LeafKind, NodeKind, Op, Program, Region};
 use electricity_value::Value;
+use electricity_value::pycompat::py_strip;
 use std::collections::BTreeSet;
 
 /// Every `group:` name set on a tool/prompt effect anywhere under *op*,
@@ -80,6 +82,50 @@ fn collect_region_groups(region: &Region, groups: &mut BTreeSet<String>) {
 /// porting `core/compiler.py`'s `unknown_concurrency_group_errors`
 /// (and the `collect_effect_groups` walk it calls) field for field.
 pub fn unknown_group_errors(program: &Program, known_groups: &BTreeSet<String>) -> Vec<String> {
+    let unknown = unknown_groups(program, known_groups);
+    unknown.into_iter().map(|(_, message)| message).collect()
+}
+
+/// [`unknown_group_errors`], each at the first step of *document* that names
+/// the group.
+pub(crate) fn unknown_group_findings(
+    document: &Value,
+    program: &Program,
+    known_groups: &BTreeSet<String>,
+) -> Vec<Finding> {
+    let unknown = unknown_groups(program, known_groups).into_iter();
+    unknown
+        .map(|(group, message)| {
+            let path = first_step_of_group(document, &group, "").unwrap_or_default();
+            Finding::at(path, Code::UnknownGroup, message).with_key("group")
+        })
+        .collect()
+}
+
+/// `core/compiler.py::_first_step_of_group`.
+fn first_step_of_group(container: &Value, group: &str, path: &str) -> Option<String> {
+    fn get<'v>(of: &'v Value, key: &str) -> Option<&'v Value> {
+        of.as_dict()?.get(&Value::Str(key.to_string()))
+    }
+    let dot = if path.is_empty() { "" } else { "." };
+    ["effects", "steps", "then", "else", "body", "finally"]
+        .iter()
+        .find_map(|field| {
+            let Some(Value::List(children)) = get(container, field) else {
+                return None;
+            };
+            children.iter().enumerate().find_map(|(index, child)| {
+                let here = format!("{path}{dot}{field}[{index}]");
+                match get(child, "group") {
+                    Some(Value::Str(name)) if py_strip(name) == group => Some(here),
+                    _ => first_step_of_group(child, group, &here),
+                }
+            })
+        })
+}
+
+/// Each group and what is wrong with it.
+fn unknown_groups(program: &Program, known_groups: &BTreeSet<String>) -> Vec<(String, String)> {
     let mut used = BTreeSet::new();
     collect_effect_groups(&program.root, &mut used);
 
@@ -95,10 +141,11 @@ pub fn unknown_group_errors(program: &Program, known_groups: &BTreeSet<String>) 
     unknown
         .into_iter()
         .map(|name| {
-            format!(
+            let message = format!(
                 "group {} is not defined in runtime.concurrency_groups — known groups: {known_desc}.",
                 Value::Str(name.clone()).py_repr()
-            )
+            );
+            (name.clone(), message)
         })
         .collect()
 }

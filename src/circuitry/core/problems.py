@@ -47,7 +47,8 @@ def finding_of(exc: BaseException) -> Finding:
     if isinstance(exc, json.JSONDecodeError):
         return Finding(message, "json-syntax", mark=(exc.lineno - 1, exc.colno - 1))
     if isinstance(exc, yaml.reader.ReaderError):
-        return Finding(message, "yaml-syntax")
+        # A character of the whole text, not of a line.
+        return Finding(message, "yaml-syntax", mark=(0, exc.position))
     if isinstance(exc, yaml.MarkedYAMLError):
         # A tag that nobody knows is YAML, but nothing a document can say.
         syntax = not isinstance(exc, yaml.constructor.ConstructorError)

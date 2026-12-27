@@ -28,6 +28,7 @@
 //!   OS-specific suffix is compared by location only (DESIGN.md §1,
 //!   §12).
 
+use crate::finding::Code;
 use crate::{CompileError, DocumentOrigin};
 use electricity_bytecode::DispatchFile;
 use electricity_config::strerror;
@@ -55,7 +56,9 @@ pub(crate) fn compile_declared_prompts(
         Some(value) => value,
     };
     let Value::Dict(raw_dict) = raw else {
-        return Err(CompileError(
+        return Err(CompileError::new(
+            Code::WrongType,
+            "prompts",
             "'prompts' must be a mapping of name to template.".to_string(),
         ));
     };
@@ -65,10 +68,15 @@ pub(crate) fn compile_declared_prompts(
         let name = match key {
             Value::Str(s) if is_declared_prompt_name_shape(s) => s.clone(),
             _ => {
-                return Err(CompileError(format!(
+                let message = format!(
                     "'prompts' key {} must be a valid name ([A-Za-z_][A-Za-z0-9_]*, no '.').",
                     key.py_repr()
-                )));
+                );
+                let mistake = CompileError::new(Code::InvalidName, "prompts", message);
+                return Err(match key {
+                    Value::Str(key) => mistake.with_key(key),
+                    _ => mistake,
+                });
             }
         };
         let field = format!("prompts.{name}");
@@ -120,11 +128,14 @@ pub(crate) fn resolve_text_or_file(
         return Ok(s.clone());
     }
     if is_dispatch_file(value) {
-        return Err(CompileError(format!(
-            "{field}: 'file: {{from: <state path>}}' reads a file when the effect \
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file: {{from: <state path>}}' reads a file when the effect \
              dispatches, and is only for a prompt effect's 'template' and \
              messages[].content."
-        )));
+            ),
+        ));
     }
     if let Some(file_value) = file_shaped(value) {
         if matches!(origin, DocumentOrigin::Text) {
@@ -135,21 +146,30 @@ pub(crate) fn resolve_text_or_file(
         };
         return resolve_prompt_file(file_value, field, document_dir, confinement_root);
     }
-    Err(CompileError(format!(
-        "{field} must be a string or {{file: <path>}}."
-    )))
+    Err(unusable(
+        field,
+        format!("{field} must be a string or {{file: <path>}}."),
+    ))
 }
 
 /// What stands for a prompt file's text in a document whose files aren't
 /// read ([`DocumentOrigin::Text`]).
 const NOT_READ: &str = "(the text of a file)";
 
+/// The error for a prompt file named at *field*.
+fn unusable(field: &str, message: String) -> CompileError {
+    CompileError::new(Code::PromptFile, "", message).in_step(field)
+}
+
 fn no_file_of_its_own(field: &str) -> CompileError {
-    CompileError(format!(
-        "{field}: 'file:' cannot be used here — this document has no \
+    unusable(
+        field,
+        format!(
+            "{field}: 'file:' cannot be used here — this document has no \
          file of its own (it was generated at run time, or has no \
          path: stdin, an SDK string, a 'use: inline' child)."
-    ))
+        ),
+    )
 }
 
 /// The path a `{file: <path_str>}` names, once it is a literal relative one.
@@ -157,24 +177,31 @@ fn literal_path(file_value: &Value, field: &str) -> Result<String, CompileError>
     let path_str = match file_value {
         Value::Str(s) if !electricity_value::pycompat::py_strip(s).is_empty() => s.clone(),
         _ => {
-            return Err(CompileError(format!(
-                "{field}: 'file' must be a non-empty string path."
-            )));
+            return Err(unusable(
+                field,
+                format!("{field}: 'file' must be a non-empty string path."),
+            ));
         }
     };
     if path_str.contains("{{") || path_str.contains("}}") {
-        return Err(CompileError(format!(
-            "{field}: 'file' must be a literal path — it cannot contain a \
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file' must be a literal path — it cannot contain a \
              template tag: {}.",
-            repr_str(&path_str)
-        )));
+                repr_str(&path_str)
+            ),
+        ));
     }
     let raw = Path::new(&path_str);
     if raw.is_absolute() {
-        return Err(CompileError(format!(
-            "{field}: 'file' must be a relative path, got absolute path {}.",
-            repr_str(&path_str)
-        )));
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file' must be a relative path, got absolute path {}.",
+                repr_str(&path_str)
+            ),
+        ));
     }
     Ok(path_str)
 }
@@ -193,21 +220,27 @@ pub(crate) fn resolve_prompt_file_path(
     let path_str = literal_path(file_value, field)?;
     let candidate = document_dir.join(&path_str);
     let unresolved = |err: NotFollowed| {
-        CompileError(format!(
-            "{field}: could not resolve 'file' {}: {err}",
-            repr_str(&path_str)
-        ))
+        unusable(
+            field,
+            format!(
+                "{field}: could not resolve 'file' {}: {err}",
+                repr_str(&path_str)
+            ),
+        )
     };
     let root = confinement_root.map(real_path).transpose();
     let root = root.map_err(unresolved)?;
     let resolved = followed_in(root.as_deref(), &candidate).map_err(unresolved)?;
     if let Some(root) = root.filter(|root| !path_is_inside(&resolved, root)) {
-        return Err(CompileError(format!(
-            "{field}: 'file' {} resolves outside the project ({}) — 'file:' \
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file' {} resolves outside the project ({}) — 'file:' \
              paths must stay inside it.",
-            repr_str(&path_str),
-            root.display()
-        )));
+                repr_str(&path_str),
+                root.display()
+            ),
+        ));
     }
     Ok((path_str, resolved))
 }
@@ -224,41 +257,53 @@ fn resolve_prompt_file(
         resolve_prompt_file_path(file_value, field, document_dir, Some(confinement_root))?;
 
     if !resolved.exists() {
-        return Err(CompileError(format!(
-            "{field}: 'file' {} does not exist.",
-            repr_str(&path_str)
-        )));
+        return Err(unusable(
+            field,
+            format!("{field}: 'file' {} does not exist.", repr_str(&path_str)),
+        ));
     }
     if !resolved.is_file() {
-        return Err(CompileError(format!(
-            "{field}: 'file' {} is not a regular file.",
-            repr_str(&path_str)
-        )));
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file' {} is not a regular file.",
+                repr_str(&path_str)
+            ),
+        ));
     }
 
     let metadata = std::fs::metadata(&resolved).map_err(|err| {
-        CompileError(format!(
-            "{field}: 'file' {} could not be read: {err}",
-            repr_str(&path_str)
-        ))
+        unusable(
+            field,
+            format!(
+                "{field}: 'file' {} could not be read: {err}",
+                repr_str(&path_str)
+            ),
+        )
     })?;
     let size = metadata.len();
     if size > MAX_PROMPT_FILE_BYTES {
-        return Err(CompileError(format!(
-            "{field}: 'file' {} is {size} bytes, over the {MAX_PROMPT_FILE_BYTES}-byte \
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file' {} is {size} bytes, over the {MAX_PROMPT_FILE_BYTES}-byte \
              limit for a prompt file.",
-            repr_str(&path_str)
-        )));
+                repr_str(&path_str)
+            ),
+        ));
     }
 
     // Shared with the consent/resume digest (#405): this is the only
     // on-disk read this file gets in the whole load/consent/compile cycle
     // it belongs to -- `crate::file_cache::read_cached`'s own doc comment.
     let bytes = crate::file_cache::read_cached(&resolved).map_err(|err| {
-        CompileError(format!(
-            "{field}: 'file' {} could not be read: {err}",
-            repr_str(&path_str)
-        ))
+        unusable(
+            field,
+            format!(
+                "{field}: 'file' {} could not be read: {err}",
+                repr_str(&path_str)
+            ),
+        )
     })?;
 
     // The bytes actually used, not just the metadata check above: a cache
@@ -267,21 +312,27 @@ fn resolve_prompt_file(
     // resolve_prompt_file`'s own second check.
     let len = bytes.len() as u64;
     if len > MAX_PROMPT_FILE_BYTES {
-        return Err(CompileError(format!(
-            "{field}: 'file' {} is {len} bytes, over the {MAX_PROMPT_FILE_BYTES}-byte \
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file' {} is {len} bytes, over the {MAX_PROMPT_FILE_BYTES}-byte \
              limit for a prompt file.",
-            repr_str(&path_str)
-        )));
+                repr_str(&path_str)
+            ),
+        ));
     }
 
     let text = match std::str::from_utf8(&bytes) {
         Ok(text) => text.to_string(),
         Err(_) => {
-            return Err(CompileError(format!(
-                "{field}: 'file' {} is not valid UTF-8: {}",
-                repr_str(&path_str),
-                describe_utf8_error(&bytes)
-            )));
+            return Err(unusable(
+                field,
+                format!(
+                    "{field}: 'file' {} is not valid UTF-8: {}",
+                    repr_str(&path_str),
+                    describe_utf8_error(&bytes)
+                ),
+            ));
         }
     };
     Ok(universal_newlines(&text))
@@ -327,10 +378,13 @@ pub(crate) fn compile_dispatch_file(
     }
     let key = |name: &str| Value::Str(name.to_string());
     let Some(within_raw) = dict.get(&key("within")) else {
-        return Err(CompileError(format!(
-            "{field}: 'within' is required with 'file: {{from: <path>}}' — the \
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'within' is required with 'file: {{from: <path>}}' — the \
              directory the file must stay inside."
-        )));
+            ),
+        ));
     };
     let mut extra: Vec<String> = dict
         .keys()
@@ -340,10 +394,13 @@ pub(crate) fn compile_dispatch_file(
     if !extra.is_empty() {
         extra.sort();
         let listed: Vec<String> = extra.iter().map(|k| repr_str(k)).collect();
-        return Err(CompileError(format!(
-            "{field}: 'file: {{from: <path>}}' takes only 'file' and 'within'; got [{}].",
-            listed.join(", ")
-        )));
+        return Err(unusable(
+            field,
+            format!(
+                "{field}: 'file: {{from: <path>}}' takes only 'file' and 'within'; got [{}].",
+                listed.join(", ")
+            ),
+        ));
     }
 
     let Some(Value::Dict(file_ref)) = dict.get(&key("file")) else {
@@ -357,10 +414,13 @@ pub(crate) fn compile_dispatch_file(
             electricity_value::pycompat::py_strip(from).to_string()
         }
         _ => {
-            return Err(CompileError(format!(
-                "{field}: 'file' must be a path, or {{from: <state path>}}; got {}.",
-                Value::Dict(file_ref.clone()).py_repr()
-            )));
+            return Err(unusable(
+                field,
+                format!(
+                    "{field}: 'file' must be a path, or {{from: <state path>}}; got {}.",
+                    Value::Dict(file_ref.clone()).py_repr()
+                ),
+            ));
         }
     };
     crate::state_ns::validate_reference_path(
@@ -368,27 +428,34 @@ pub(crate) fn compile_dispatch_file(
         &format!("Prompt {field} file"),
         effect_path,
         loop_names,
-    )?;
+    )
+    .map_err(|err| err.in_field("file.from").in_step(field))?;
 
     let mut within: Option<String> = None;
     let mut within_from: Option<String> = None;
     match within_raw {
         Value::Str(text) => {
             if text.contains("{{") || text.contains("}}") {
-                return Err(CompileError(format!(
-                    "{field}: 'within' must be a literal path — it cannot contain a \
+                return Err(unusable(
+                    field,
+                    format!(
+                        "{field}: 'within' must be a literal path — it cannot contain a \
                      template tag: {}.",
-                    repr_str(text)
-                )));
+                        repr_str(text)
+                    ),
+                ));
             }
             if electricity_value::pycompat::py_strip(text).is_empty()
                 || !Path::new(text).is_absolute()
             {
-                return Err(CompileError(format!(
-                    "{field}: 'within' must be an absolute path, or {{from: input.<name>}}; \
+                return Err(unusable(
+                    field,
+                    format!(
+                        "{field}: 'within' must be an absolute path, or {{from: input.<name>}}; \
                      got {}.",
-                    repr_str(text)
-                )));
+                        repr_str(text)
+                    ),
+                ));
             }
             within = Some(text.clone());
         }
@@ -404,11 +471,14 @@ pub(crate) fn compile_dispatch_file(
             }
         }
         other => {
-            return Err(CompileError(format!(
-                "{field}: 'within' must be an absolute path, or {{from: input.<name>}} — \
+            return Err(unusable(
+                field,
+                format!(
+                    "{field}: 'within' must be an absolute path, or {{from: input.<name>}} — \
                  never an effect's output; got {}.",
-                other.py_repr()
-            )));
+                    other.py_repr()
+                ),
+            ));
         }
     }
 
@@ -420,21 +490,27 @@ pub(crate) fn compile_dispatch_file(
     };
     if let (Some(within), Some(root)) = (&within, &confine_to) {
         let unresolved = |err: NotFollowed| {
-            CompileError(format!(
-                "{field}: could not resolve 'within' {}: {err}",
-                repr_str(within)
-            ))
+            unusable(
+                field,
+                format!(
+                    "{field}: could not resolve 'within' {}: {err}",
+                    repr_str(within)
+                ),
+            )
         };
         let resolved_root = real_path(Path::new(root)).map_err(unresolved)?;
         let resolved_within =
             followed_in(Some(&resolved_root), Path::new(within)).map_err(unresolved)?;
         if !path_is_inside(&resolved_within, &resolved_root) {
-            return Err(CompileError(format!(
-                "{field}: 'within' {} resolves outside the project ({}) — a limited \
+            return Err(unusable(
+                field,
+                format!(
+                    "{field}: 'within' {} resolves outside the project ({}) — a limited \
                  document's 'within' must stay inside it.",
-                repr_str(within),
-                resolved_root.display()
-            )));
+                    repr_str(within),
+                    resolved_root.display()
+                ),
+            ));
         }
     }
     Ok(DispatchFile {

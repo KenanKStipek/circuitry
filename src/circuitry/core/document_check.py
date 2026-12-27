@@ -167,6 +167,10 @@ def _describe_schema_error(err: Any) -> Finding:
 def _schema_code(err: Any, path: str) -> str:
     if err.validator == "enum" and path.endswith("].type"):
         return "unknown-type"
+    if err.validator == "oneOf" and all(
+        set(way) == {"required"} for way in err.validator_value
+    ):
+        return "conflicting-keys"
     codes = {
         "additionalProperties": "unknown-key",
         "required": "missing-key",

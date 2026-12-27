@@ -1,0 +1,182 @@
+"""A document for each kind of problem and what ``cof`` says about it: for
+``test_problems.py`` and for ``electricity/scripts/generate_problem_corpus.py``,
+which compares both engines over them (#1024)."""
+
+from __future__ import annotations
+
+import json
+
+STEP = "  - {type: yield, name: look, template: x}\n"
+INPUT = "interface: {inputs: {topic: {type: string}}}\n"
+
+
+def file_name(text: str) -> str:
+    return "doc.json" if text.lstrip("\ufeff").startswith("{") else "doc.yml"
+
+
+def cel(expr: str) -> str:
+    return f"  - {{type: if, if: {{mode: cel, expr: {json.dumps(expr)}}}, then: [{STEP.strip()[2:]}]}}\n"
+
+
+#: The document, then the code, the document path and the text of the place of
+#: its one problem, and the text its fix puts there (``None``: it has no fix).
+CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
+    "near miss of a key": (
+        "effects:\n  - {type: yield, name: a, 'templte': x, template: y}\n".replace(", template: y", ""),
+        "unknown-key", "effects[0].templte", "'templte'", "template",
+    ),
+    "near miss of a key that is there": (
+        "effects:\n  - {type: tool, name: a, provider: json, providr: x}\n",
+        "unknown-key", "effects[0].providr", "providr", None,
+    ),
+    "old name": ("label: x\neffects:\n" + STEP, "renamed-key", "label", "label", "name"),
+    "old type": (
+        "effects:\n" + cel("true").replace("type: if", 'type: "conditional"'),
+        "deprecated", "effects[0].type", "type", "if",
+    ),
+    "old flow": ("flow: cot\neffects:\n" + STEP, "deprecated", "flow", "flow", "chain"),
+    "input without its namespace": (
+        INPUT + "effects:\n" + cel("topic == 'topic'"),
+        "unknown-state-path", "effects[0].if.expr", "\"topic == 'topic'\"", "state.input.topic",
+    ),
+    "missing state": (
+        "effects:\n" + cel("size(input.list) > 0"),
+        "unknown-state-path", "effects[0].if.expr", '"size(input.list) > 0"', "state.input",
+    ),
+    "near miss of a namespace": (
+        "effects:\n" + cel("state.prme.look.value"),
+        "unknown-state-path", "effects[0].if.expr", '"state.prme.look.value"', "state.prime",
+    ),
+    "a step's name": (
+        "effects:\n" + STEP + cel("look.value == 'x'").replace("name: look", "name: b"),
+        "unknown-state-path", "effects[1].if.expr", "\"look.value == 'x'\"", "state.prime.look",
+    ),
+    "a step, not its value": (
+        "effects:\n" + STEP + cel("look == 'x'").replace("name: look", "name: b"),
+        "unknown-state-path", "effects[1].if.expr", "\"look == 'x'\"", None,
+    ),
+    "a name in two places": (
+        INPUT + "effects:\n" + cel("topic == 'a' || topic == 'b'"),
+        "unknown-state-path", "effects[0].if.expr", "\"topic == 'a' || topic == 'b'\"", None,
+    ),
+    "a name nobody knows": (
+        "effects:\n" + cel("colour == 'a'"),
+        "unknown-state-path", "effects[0].if.expr", "\"colour == 'a'\"", None,
+    ),
+    "state outside CEL": (
+        "effects:\n  - {type: loop, each: {in: state.input.rows}, body: [" + STEP.strip()[2:] + "]}\n",
+        "unknown-state-path", "effects[0].each.in", "state.input.rows", "input.rows",
+    ),
+    "a bare reference": (
+        INPUT + "effects:\n  - {type: tool, name: a, provider: json, params: {text: {from: topic}}}\n",
+        "unknown-state-path", "effects[0].params.text.from", "topic", "input.topic",
+    ),
+    "bare input": (
+        INPUT + "effects:\n  - type: yield\n    name: a\n    template: |\n      Über\n      {{topic}}\n",
+        "bare-input", "effects[0].template", "|\n      Über\n      {{topic}}", "input.topic",
+    ),
+    "bare input in a section": (
+        INPUT + "effects:\n  - {type: yield, name: a, template: '{{#topic}}x{{/topic}}'}\n",
+        "bare-input", "effects[0].template", "'{{#topic}}x{{/topic}}'", None,
+    ),
+    "duplicate name": (
+        "effects:\n" + STEP + STEP,
+        "duplicate-name", "effects[1].name", "look", None,
+    ),
+    "no type": ("effects:\n  - {name: a}\n", "missing-key", "effects[0]", "{name: a}", None),
+    "a type there isn't": (
+        "effects:\n  - {type: yeild, name: a, template: x}\n",
+        "unknown-type", "effects[0].type", "yeild", None,
+    ),
+    "malformed template": (
+        "effects:\n  - {type: tool, name: a, provider: json, params: {b: ['{{x']}}\n",
+        "template-syntax", "effects[0].params.b[0]", "'{{x'", None,
+    ),
+    "malformed expression": (
+        "effects:\n" + cel("1 +"), "cel-syntax", "effects[0].if.expr", '"1 +"', None,
+    ),
+    "duplicate key": ("name: a\nname: b\neffects:\n" + STEP, "duplicate-key", "", "", None),
+    "no YAML": ("effects: [1\n", "yaml-syntax", "", "", None),
+    "empty": ("\n", "empty-document", "", None, None),
+    "a group nobody set": (
+        "effects:\n  - {type: tool, name: a, provider: json, group: g, params: {}}\n",
+        "unknown-group", "effects[0].group", "group", None,
+    ),
+    "a prompt nobody declared": (
+        "effects:\n  - {type: yield, name: a, template: '{{> b}}'}\n",
+        "prompt-reference", "effects[0]", "{type: yield, name: a, template: '{{> b}}'}", None,
+    ),
+    "a file that isn't there": (
+        "effects:\n  - {type: yield, name: a, template: {file: no.md}}\n",
+        "prompt-file", "effects[0].template", "{file: no.md}", None,
+    ),
+    "a key of an alias": (
+        "shared: &s {on_eror: skip}\neffects:\n  - {type: dynamic, name: a, <<: *s, effects: []}\n",
+        "unknown-key", "effects[0].on_eror", "<<: *s", None,
+    ),
+    "a key the schema has no place for": (
+        "effects:\n  - {type: loop, name: a, while: {mode: cel, expr: 'true', exprr: x}, body: [" + STEP.strip()[2:] + "]}\n",
+        "unknown-key", "effects[0].while.exprr", "exprr", None,
+    ),
+    "a key in capitals, under `steps`": (
+        "steps:\n  - {type: yield, name: a, Template: x}\n",
+        "unknown-key", "steps[0].Template", "Template", "template",
+    ),
+    "two documents to use": (
+        "effects:\n  - {type: use, name: a, path: a.yml, inline: x}\n",
+        "conflicting-keys", "effects[0]", "{type: use, name: a, path: a.yml, inline: x}", None,
+    ),
+    "a schema that is none": (
+        "effects:\n  - {type: prompt, name: a, template: x, prompt_type: json, schema: {type: 5}}\n",
+        "invalid-schema", "effects[0].schema", "{type: 5}", None,
+    ),
+    "a secret in the wrong place": (
+        "effects:\n  - {type: tool, name: a, provider: shell, params: {env: {secret: k}}}\n",
+        "secret-reference", "effects[0].params.env", "{secret: k}", None,
+    ),
+    "a key that belongs to a dynamic": (
+        "effects:\n  - {type: yield, name: a, template: x, finally: []}\n",
+        "unknown-key", "effects[0].finally", "finally", None,
+    ),
+    "a loop's own value": (
+        ("effects:\n  - type: loop\n    each: {in: input.rows, as: row}\n    body:\n"
+         "      - {type: if, if: {mode: cel, expr: 'row.size > 1'}, then: []}\n"),
+        "unknown-state-path", "effects[0].body[0].if.expr", "'row.size > 1'", "state.row",
+    ),
+    "a near miss of a loop's own value": (
+        ("effects:\n  - type: loop\n    each: {in: input.rows, as: customer}\n    body:\n"
+         "      - {type: tool, name: a, provider: json, params: {x: {from: custmer.name}}}\n"),
+        "unknown-state-path", "effects[0].body[0].params.x.from", "custmer.name", "customer",
+    ),
+    "a near miss of a root": (
+        "effects:\n" + cel("stat.prime.look.value == 1"),
+        "unknown-state-path", "effects[0].if.expr", '"stat.prime.look.value == 1"', "state",
+    ),
+    "an expression with an escape": (
+        INPUT + "effects:\n" + cel('topic == "a"'),
+        "unknown-state-path", "effects[0].if.expr", '"topic == \\"a\\""', "state.input.topic",
+    ),
+    "a step in a step": (
+        "effects:\n  - {type: dynamic, name: outer, effects: [" + STEP.strip()[2:] + "]}\n"
+        + cel("look.value == 'x'").replace("name: look", "name: b"),
+        "unknown-state-path", "effects[1].if.expr", "\"look.value == 'x'\"", None,
+    ),
+    "Windows line endings and text beyond ASCII": (
+        "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",
+        "unknown-key", "effects[0].labl", "labl", "label",
+    ),
+    "a tag nobody knows": ("effects: !nobody []\n", "other", "", "", None),
+    "two documents": ("a: 1\n---\nb: 2\n", "yaml-syntax", "", "", None),
+    "a character no text has": ("name: a\nlabel: \x07\n", "yaml-syntax", "", "", None),
+    "a list": ("- a\n", "wrong-type", "", None, None),
+    "near miss in a JSON text": (
+        '{"effects":\t[{"type":\t"yield", "name": "a", "label": "\\ud83d\\ude00", "templte": "x"}]}',
+        "unknown-key", "effects[0].templte", '"templte"', "template",
+    ),
+    "duplicate key in a JSON text": (
+        '{"effects": [{"type": "yield", "name": "a", "name": "b"}]}',
+        "duplicate-key", "effects[0].name", '"name"', None,
+    ),
+    "no JSON": ('{"effects": [}', "json-syntax", "", "", None),
+    "a byte-order mark before a JSON text": ('\ufeff{"effects": []}', "json-syntax", "", "", None),
+}  # fmt: skip

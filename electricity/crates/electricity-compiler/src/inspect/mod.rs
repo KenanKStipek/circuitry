@@ -9,11 +9,14 @@
 //! ([`Outline::read_to`]). `electricity/docs/inspect.md` describes the JSON all of this
 //! serializes to.
 
+mod fix;
 mod outline;
 mod place;
 mod reads;
 
 pub use outline::{Branch, Condition, Field, Limit, Outline, Read, Step, Text, Used, UsedBy};
+
+pub use crate::finding::Code;
 
 use crate::finding::Finding;
 use crate::pipeline::{self, Checked};
@@ -106,15 +109,6 @@ pub struct Problem {
     pub fix: Option<Fix>,
 }
 
-/// What kind of problem it is. A program treats a code it doesn't know like
-/// `other`: later versions have more.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Code {
-    YamlSyntax,
-    Other,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Severity {
@@ -177,6 +171,8 @@ pub fn inspect(text: &str, options: &InspectOptions) -> Inspection {
 
     let path = options.path.as_deref();
     let parsed = match options.format {
+        // A byte-order mark, which the document leaves out, is no JSON.
+        Format::Json if text.starts_with('\u{feff}') => load::parse_json(text, path),
         Format::Json => load::parse_json(document.text(), path),
         _ => load::parse_yaml(document.text(), path),
     };
@@ -186,25 +182,24 @@ pub fn inspect(text: &str, options: &InspectOptions) -> Inspection {
     };
     let mut program = None;
     let mut runtime = None;
+    let nothing = Value::None;
+    let problem =
+        |severity, found| problem(severity, found, &root, parsed.as_ref().unwrap_or(&nothing));
     let problems = if let Some(message) = pipeline::empty_text_error(document.text()) {
-        vec![problem(Severity::Error, Finding::at("", message), &root)]
+        let found = Finding::at("", Code::EmptyDocument, message);
+        vec![problem(Severity::Error, found)]
     } else {
         match &parsed {
             Err(err) => {
-                let found = Finding::at("", err.message.clone());
-                let place = err.mark.map(|mark| document.position_of_mark(mark));
-                vec![Problem {
-                    code: if err.is_syntax {
-                        Code::YamlSyntax
-                    } else {
-                        Code::Other
-                    },
-                    span: place.map(|place| Span {
+                let mut refused = problem(Severity::Error, Finding::clone(&err.found));
+                if let Some(mark) = err.mark {
+                    let place = document.position_of_mark(mark);
+                    refused.span = Some(Span {
                         start: place,
                         end: place,
-                    }),
-                    ..problem(Severity::Error, found, &root)
-                }]
+                    });
+                }
+                vec![refused]
             }
             Ok(value) => {
                 let origin = match path {
@@ -221,10 +216,10 @@ pub fn inspect(text: &str, options: &InspectOptions) -> Inspection {
                 runtime = pipeline::merged_runtime_block(&check_options, value);
                 let errors = errors
                     .into_iter()
-                    .map(|e| problem(Severity::Error, e, &root));
+                    .map(|found| problem(Severity::Error, found));
                 let warnings = warnings
                     .into_iter()
-                    .map(|w| problem(Severity::Warning, w, &root));
+                    .map(|found| problem(Severity::Warning, found));
                 errors.chain(warnings).collect()
             }
         }
@@ -242,15 +237,15 @@ pub fn inspect(text: &str, options: &InspectOptions) -> Inspection {
     }
 }
 
-fn problem(severity: Severity, found: Finding, root: &At<'_>) -> Problem {
-    let (document_path, span) = problem_place(root, &found.path, found.key.as_deref());
+fn problem(severity: Severity, found: Finding, root: &At<'_>, document: &Value) -> Problem {
+    let (document_path, span, fix) = problem_place(root, &found, document);
     Problem {
-        code: Code::Other,
+        code: found.code,
         severity,
         message: found.message,
         document_path,
         span,
-        fix: None,
+        fix,
     }
 }
 

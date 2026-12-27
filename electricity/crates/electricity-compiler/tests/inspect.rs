@@ -155,6 +155,9 @@ fn render(found: &Inspection) -> String {
         let (code, severity) = (problem.code, problem.severity);
         let (path, message) = (&problem.document_path, &problem.message);
         writeln!(out, "{severity:?} {code:?} [{path}] {at} {message}").unwrap();
+        if let Some(fix) = &problem.fix {
+            writeln!(out, "  fix {} {:?}", show(&fix.span), fix.text).unwrap();
+        }
     }
     for item in &found.unsupported {
         let at = item.span.as_ref().map_or("-".to_string(), show);
@@ -482,7 +485,7 @@ effects:
     let absolute = text.replace("missing.md", "/missing.md");
     let problems = inspect(&absolute, &options).problems;
     assert!(problems[0].message.contains("must be a relative path"));
-    assert_eq!(problems[0].document_path, "effects[0]");
+    assert_eq!(problems[0].document_path, "effects[0].template");
 
     options.read_files = true;
     let problems = inspect(text, &options).problems;
@@ -505,6 +508,20 @@ fn json_and_toon_texts() {
 
     let found = inspect("effects[1]:", &options(Format::Toon));
     assert_eq!(found.unsupported[0].kind, UnsupportedKind::Format);
+}
+
+/// YAML has no tab after a colon.
+#[test]
+fn a_json_text_with_tabs_has_all_its_steps() {
+    let text = "{\t\"name\":\t\"a\",\n\t\"effects\":\t[\n\t\t{\"type\":\t\"yield\", \"name\":\t\"b\", \"template\":\t\"x\"}]}";
+    let options = InspectOptions {
+        format: Format::Json,
+        ..InspectOptions::default()
+    };
+    let found = inspect(text, &options);
+    assert_eq!(found.problems, []);
+    assert_eq!(found.outline.read_to, None);
+    assert_eq!(found.outline.steps[0].fields.len(), 3);
 }
 
 /// `json.dumps` writes an emoji as two escapes that YAML refuses.
@@ -546,8 +563,8 @@ fn only_a_text_that_is_no_yaml_has_a_syntax_error() {
         ("a: [1", Code::YamlSyntax),
         ("a: b: c", Code::YamlSyntax),
         ("a: !nobody x", Code::Other),
-        ("a: 1\na: 2", Code::Other),
-        ("--- {a: 1}\n--- {b: 2}\n", Code::Other),
+        ("a: 1\na: 2", Code::DuplicateKey),
+        ("--- {a: 1}\n--- {b: 2}\n", Code::YamlSyntax),
         (&deep, Code::Other),
     ] {
         let problems = inspect(text, &InspectOptions::default()).problems;

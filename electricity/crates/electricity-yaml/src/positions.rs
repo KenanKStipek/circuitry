@@ -350,6 +350,9 @@ fn json_as_yaml(json: &str) -> String {
             } else if let Some((_, escaped)) = chars.next() {
                 yaml.push(escaped);
             }
+        } else if ch == '\t' {
+            // YAML has none after a colon.
+            yaml.push(' ');
         } else if ch < ' ' || is_printable(ch) {
             yaml.push(ch);
         } else {

@@ -23,11 +23,12 @@
 //! one of these four control characters padding a tag name or a
 //! `type:` value.
 
+use crate::finding::{Code, Finding};
 use crate::prompt_files::resolve_text_or_file;
 use crate::{CompileError, DocumentOrigin};
 use electricity_value::Value;
 use indexmap::IndexMap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A `{{> name}}` name: a declared prompt or effect name, optionally
 /// dotted (`pipeline.outline`) to reach a nested/composed effect's
@@ -313,9 +314,13 @@ pub(crate) fn check_prompt_composition(
         .collect();
     overlap.sort();
     for name in overlap {
-        errors.push(format!(
-            "'{name}' is both a declared prompt and an effect name — \
+        errors.push(Finding::at(
+            "",
+            Code::PromptReference,
+            format!(
+                "'{name}' is both a declared prompt and an effect name — \
              '{{{{> {name}}}}}' would be ambiguous."
+            ),
         ));
     }
 
@@ -348,7 +353,11 @@ pub(crate) fn check_prompt_composition(
         for name in partial_references(text) {
             let where_ = format!("prompts.{prompt_name}");
             if !name_shape_matches(&name) {
-                errors.push(format!("{where_}: '{{{{> {name}}}}}' is not a valid name."));
+                errors.push(Finding::at(
+                    &where_,
+                    Code::PromptReference,
+                    format!("{where_}: '{{{{> {name}}}}}' is not a valid name."),
+                ));
                 continue;
             }
             check_name(
@@ -365,12 +374,16 @@ pub(crate) fn check_prompt_composition(
 
     errors.extend(declared_prompt_cycles(declared_prompts));
 
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        let body: String = errors.iter().map(|e| format!("\n  - {e}")).collect();
-        Err(CompileError(format!("Prompt composition errors:{body}")))
-    }
+    let Some(first) = errors.first() else {
+        return Ok(());
+    };
+    let body: String = errors
+        .iter()
+        .map(|e| format!("\n  - {}", e.message))
+        .collect();
+    let message = format!("Prompt composition errors:{body}");
+    // One error for all of them, at the place of the first.
+    Err(CompileError::new(Code::PromptReference, "", message).in_step(&first.path))
 }
 
 /// `core/prompt_compose.py::_is_tree_flow` -- canonicalized the same way
@@ -723,7 +736,7 @@ pub(crate) fn tree_sibling_warnings(
     document: &Value,
     origin: &DocumentOrigin,
     declared: &IndexMap<String, String>,
-) -> Vec<String> {
+) -> Vec<Finding> {
     let mut list_flow: Vec<bool> = Vec::new();
     let mut list_label: Vec<String> = Vec::new();
     let (mut scopes, root_scope) = BareScopes::new();
@@ -765,7 +778,7 @@ pub(crate) fn tree_sibling_warnings(
         &ctx,
     );
 
-    let mut warnings: BTreeSet<String> = BTreeSet::new();
+    let mut warnings: BTreeMap<String, &str> = BTreeMap::new();
     for (source_path, where_, name, bare_chain) in &pending {
         let target_path = if name.contains('.') {
             dotted_positions.get(name)
@@ -787,14 +800,18 @@ pub(crate) fn tree_sibling_warnings(
         if !list_flow[list_id] {
             continue;
         }
-        warnings.insert(format!(
-            "{where_}: '{{{{> {name}}}}}' names '{name}', and both it and this reference sit \
+        warnings.insert(
+            format!(
+                "{where_}: '{{{{> {name}}}}}' names '{name}', and both it and this reference sit \
              inside {} — tree children dispatch in no fixed order, so this can render '' \
              whenever '{name}' has not completed yet.",
-            list_label[list_id]
-        ));
+                list_label[list_id]
+            ),
+            where_,
+        );
     }
-    warnings.into_iter().collect()
+    let sibling = |(message, at)| Finding::at(at, Code::SiblingReference, message);
+    warnings.into_iter().map(sibling).collect()
 }
 
 /// Each declared prompt validated on its own, before it is ever spliced
@@ -811,14 +828,16 @@ pub(crate) fn tree_sibling_warnings(
 /// for its own `Depth` case. The set-delimiter scan below simply has no
 /// tokens to look at for such a prompt (tokenizing stopped at the
 /// depth limit before producing any).
-fn declared_prompt_syntax_errors(declared: &IndexMap<String, String>) -> Vec<String> {
+fn declared_prompt_syntax_errors(declared: &IndexMap<String, String>) -> Vec<Finding> {
     let mut errors = Vec::new();
     for (name, text) in declared {
         match electricity_template::tokens(text) {
             Err(electricity_template::TokensError::TooDeeplyNested(_)) => {}
             Err(reason) => {
-                errors.push(format!(
-                    "prompts.{name}: malformed Mustache template: {reason}"
+                errors.push(Finding::at(
+                    format!("prompts.{name}"),
+                    Code::TemplateSyntax,
+                    format!("prompts.{name}: malformed Mustache template: {reason}"),
                 ));
             }
             Ok(tokens) => {
@@ -826,10 +845,14 @@ fn declared_prompt_syntax_errors(declared: &IndexMap<String, String>) -> Vec<Str
                     .iter()
                     .any(|tag| matches!(tag, electricity_template::TokenKind::SetDelimiter(_)))
                 {
-                    errors.push(format!(
-                        "prompts.{name}: '{{{{=...=}}}}' (set-delimiter) is not \
+                    errors.push(Finding::at(
+                        format!("prompts.{name}"),
+                        Code::PromptReference,
+                        format!(
+                            "prompts.{name}: '{{{{=...=}}}}' (set-delimiter) is not \
                          allowed inside a declared prompt — it would change the \
                          delimiters of the template that includes it."
+                        ),
                     ));
                 }
             }
@@ -921,15 +944,19 @@ fn check_name(
     root: usize,
     bare_chain: &[usize],
     declared: &IndexMap<String, String>,
-    errors: &mut Vec<String>,
+    errors: &mut Vec<Finding>,
 ) {
     let head = name.split('.').next().unwrap_or(name);
     if declared.contains_key(head) {
         if name.contains('.') {
-            errors.push(format!(
-                "{where_}: '{{{{> {name}}}}}' names declared prompt '{head}', \
+            errors.push(Finding::at(
+                where_,
+                Code::PromptReference,
+                format!(
+                    "{where_}: '{{{{> {name}}}}}' names declared prompt '{head}', \
                  which has no nested state — a declared prompt is plain text, \
                  never dotted."
+                ),
             ));
         }
         return;
@@ -939,23 +966,31 @@ fn check_name(
             if let Some(idx) = tree.child(*scope, head) {
                 let node = &tree.arena[idx];
                 if !node.text_producing {
-                    errors.push(format!(
-                        "{where_}: '{{{{> {name}}}}}' names effect '{head}' (type \
+                    errors.push(Finding::at(
+                        where_,
+                        Code::PromptReference,
+                        format!(
+                            "{where_}: '{{{{> {name}}}}}' names effect '{head}' (type \
                          '{}'), which is neither a 'yield' nor a text 'prompt'.",
-                        node.effect_type
+                            node.effect_type
+                        ),
                     ));
                 }
                 return;
             }
         }
-        errors.push(format!(
-            "{where_}: '{{{{> {name}}}}}' does not name a declared prompt or effect."
+        errors.push(Finding::at(
+            where_,
+            Code::PromptReference,
+            format!("{where_}: '{{{{> {name}}}}}' does not name a declared prompt or effect."),
         ));
         return;
     }
     let Some(mut idx) = tree.child(root, head) else {
-        errors.push(format!(
-            "{where_}: '{{{{> {name}}}}}' does not name a declared prompt or effect."
+        errors.push(Finding::at(
+            where_,
+            Code::PromptReference,
+            format!("{where_}: '{{{{> {name}}}}}' does not name a declared prompt or effect."),
         ));
         return;
     };
@@ -965,9 +1000,13 @@ fn check_name(
             Some(next) => idx = next,
             None => {
                 if is_scope_introducing(&tree.arena[idx].effect_type) {
-                    errors.push(format!(
-                        "{where_}: '{{{{> {name}}}}}' does not name a declared \
+                    errors.push(Finding::at(
+                        where_,
+                        Code::PromptReference,
+                        format!(
+                            "{where_}: '{{{{> {name}}}}}' does not name a declared \
                          prompt or effect."
+                        ),
                     ));
                 }
                 return;
@@ -976,11 +1015,15 @@ fn check_name(
     }
     let node = &tree.arena[idx];
     if !node.text_producing {
-        errors.push(format!(
-            "{where_}: '{{{{> {name}}}}}' names effect '{}' (type '{}'), which is \
+        errors.push(Finding::at(
+            where_,
+            Code::PromptReference,
+            format!(
+                "{where_}: '{{{{> {name}}}}}' names effect '{}' (type '{}'), which is \
              neither a 'yield' nor a text 'prompt'.",
-            segments[segments.len() - 1],
-            node.effect_type
+                segments[segments.len() - 1],
+                node.effect_type
+            ),
         ));
     }
 }
@@ -1008,7 +1051,7 @@ fn walk_effects(
     out: usize,
     bare_chain: &[usize],
     ctx: &WalkCtx<'_>,
-    errors: &mut Vec<String>,
+    errors: &mut Vec<Finding>,
 ) {
     // First pass: every sibling's own name is registered before any
     // reference at this level is checked, so a forward reference to a
@@ -1026,8 +1069,10 @@ fn walk_effects(
         for text in composable_strings(effect, ctx.origin) {
             for name in partial_references(&text) {
                 if !name_shape_matches(&name) {
-                    errors.push(format!(
-                        "{effect_path}: '{{{{> {name}}}}}' is not a valid name."
+                    errors.push(Finding::at(
+                        &effect_path,
+                        Code::PromptReference,
+                        format!("{effect_path}: '{{{{> {name}}}}}' is not a valid name."),
                     ));
                     continue;
                 }
@@ -1074,7 +1119,7 @@ fn walk_effects(
 
 /// One error per cycle found among declared prompts' own `{{> name}}`
 /// refs -- `core/prompt_compose.py::_declared_prompt_cycles`.
-fn declared_prompt_cycles(declared: &IndexMap<String, String>) -> Vec<String> {
+fn declared_prompt_cycles(declared: &IndexMap<String, String>) -> Vec<Finding> {
     let graph: IndexMap<&str, BTreeSet<String>> = declared
         .iter()
         .map(|(name, text)| {
@@ -1103,9 +1148,10 @@ fn declared_prompt_cycles(declared: &IndexMap<String, String>) -> Vec<String> {
             let idx = path.iter().position(|n| *n == cycle_start).unwrap_or(0);
             let mut cycle: Vec<&str> = path[idx..].to_vec();
             cycle.push(cycle_start);
-            errors.push(format!(
-                "cycle among declared prompts: {}",
-                cycle.join(" -> ")
+            errors.push(Finding::at(
+                "",
+                Code::PromptReference,
+                format!("cycle among declared prompts: {}", cycle.join(" -> ")),
             ));
         }
     }
@@ -1152,6 +1198,7 @@ fn dfs_find_cycle<'a>(
 mod tests {
     use super::{all_effect_names, check_prompt_composition};
     use crate::DocumentOrigin;
+    use crate::finding::messages;
     use electricity_value::{Dict, Value};
     use indexmap::IndexMap;
     use std::collections::BTreeSet;
@@ -1162,6 +1209,10 @@ mod tests {
             document_dir: PathBuf::from("/doc"),
             confinement_root: PathBuf::from("/doc"),
         }
+    }
+
+    fn sibling_warnings(doc: &Value, declared: &IndexMap<String, String>) -> Vec<String> {
+        messages(super::tree_sibling_warnings(doc, &origin(), declared))
     }
 
     fn names(items: &[&str]) -> BTreeSet<String> {
@@ -1791,7 +1842,7 @@ mod tests {
                 template_effect("b", "yield", "{{> a}}"),
             ],
         );
-        let warnings = super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new());
+        let warnings = sibling_warnings(&doc, &IndexMap::new());
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("effects[1]"));
         assert!(warnings[0].contains("'{{> a}}'"));
@@ -1808,7 +1859,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new()),
+            sibling_warnings(&doc, &IndexMap::new()),
             Vec::<String>::new()
         );
     }
@@ -1820,7 +1871,7 @@ mod tests {
             template_effect("b", "yield", "{{> a}}"),
         ]);
         assert_eq!(
-            super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new()),
+            sibling_warnings(&doc, &IndexMap::new()),
             Vec::<String>::new()
         );
     }
@@ -1836,7 +1887,7 @@ mod tests {
             "tree",
             vec![template_effect("a", "yield", "hello"), wrapper],
         );
-        let warnings = super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new());
+        let warnings = sibling_warnings(&doc, &IndexMap::new());
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("effects[1].effects[0]"));
     }
@@ -1860,7 +1911,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new()),
+            sibling_warnings(&doc, &IndexMap::new()),
             Vec::<String>::new()
         );
     }
@@ -1882,7 +1933,7 @@ mod tests {
             .insert(Value::Str("body".to_string()), Value::List(body));
         let doc = document(vec![loop_effect]);
         assert_eq!(
-            super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new()),
+            sibling_warnings(&doc, &IndexMap::new()),
             Vec::<String>::new()
         );
     }
@@ -1898,7 +1949,7 @@ mod tests {
             "tree",
             vec![template_effect("a", "yield", "hello"), loop_effect],
         );
-        let warnings = super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new());
+        let warnings = sibling_warnings(&doc, &IndexMap::new());
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("effects[1].body[0]"));
     }
@@ -1914,7 +1965,7 @@ mod tests {
             "tree",
             vec![template_effect("a", "yield", "hello"), wrapper],
         );
-        let warnings = super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new());
+        let warnings = sibling_warnings(&doc, &IndexMap::new());
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("effects[1].finally[0]"));
     }
@@ -1923,7 +1974,7 @@ mod tests {
     fn tree_sibling_warnings_unresolved_names_are_silently_skipped() {
         let doc = document_with_flow("tree", vec![template_effect("a", "yield", "{{> nope}}")]);
         assert_eq!(
-            super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new()),
+            sibling_warnings(&doc, &IndexMap::new()),
             Vec::<String>::new()
         );
     }
@@ -1946,7 +1997,7 @@ mod tests {
             "chain",
             vec![template_effect("a", "yield", "hello"), wrapper],
         );
-        let warnings = super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new());
+        let warnings = sibling_warnings(&doc, &IndexMap::new());
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("effects[1].effects[1]"));
         assert!(warnings[0].contains("'wrapper.b'"));
@@ -1970,7 +2021,7 @@ mod tests {
         );
         let doc = document(vec![template_effect("a", "yield", "hi"), w]);
         assert_eq!(
-            super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new()),
+            sibling_warnings(&doc, &IndexMap::new()),
             Vec::<String>::new()
         );
     }
@@ -1990,7 +2041,7 @@ mod tests {
             ]),
         );
         let doc = document_with_flow("tree", vec![template_effect("a", "yield", "hi"), w]);
-        let warnings = super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new());
+        let warnings = sibling_warnings(&doc, &IndexMap::new());
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("effects[1].effects[1]"));
     }
@@ -2012,7 +2063,7 @@ mod tests {
             ],
         );
         let doc = document(vec![plan]);
-        let warnings = super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new());
+        let warnings = sibling_warnings(&doc, &IndexMap::new());
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("effects[0].effects[1]"));
         assert!(warnings[0].contains("reflector"));
@@ -2032,7 +2083,7 @@ mod tests {
             "tree",
             vec![plan, template_effect("after", "yield", "{{> a}}")],
         );
-        let warnings = super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new());
+        let warnings = sibling_warnings(&doc, &IndexMap::new());
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("effects[1]"));
     }
@@ -2047,7 +2098,7 @@ mod tests {
             Value::Str("strategy".to_string()),
             Value::Str("tree".to_string()),
         );
-        let warnings = super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new());
+        let warnings = sibling_warnings(&doc, &IndexMap::new());
         assert_eq!(warnings.len(), 1);
     }
 
@@ -2061,7 +2112,7 @@ mod tests {
                 template_effect("b", "yield", "{{> a}}"),
             ]),
         );
-        let warnings = super::tree_sibling_warnings(&doc, &origin(), &IndexMap::new());
+        let warnings = sibling_warnings(&doc, &IndexMap::new());
         assert_eq!(warnings.len(), 1);
     }
 
@@ -2075,7 +2126,7 @@ mod tests {
             ],
         );
         let prompts = declared(&[("intro", "before: {{> a}}")]);
-        let warnings = super::tree_sibling_warnings(&doc, &origin(), &prompts);
+        let warnings = sibling_warnings(&doc, &prompts);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("effects[1]"));
         assert!(warnings[0].contains("'a'"));

@@ -10,6 +10,7 @@ use crate::compile::names::validate_name;
 use crate::compile::params::build_decision_state;
 use crate::compile::secrets::check_no_secrets;
 use crate::compile::templates::{compile_effect_label, template_text};
+use crate::finding::Code;
 use crate::state_ns::{validate_cel_expr, validate_cel_syntax, validate_each_in_path};
 use electricity_bytecode::decision::DEFAULT_THRESHOLD;
 use electricity_bytecode::path::EffectPath;
@@ -98,11 +99,15 @@ pub(crate) fn normalize_flow(raw: Option<&str>) -> Result<LoopFlow, CompileError
     }
     let mut valid: Vec<&str> = VALID_FLOWS.iter().map(|(a, _)| *a).collect();
     valid.sort_unstable();
-    Err(CompileError(format!(
-        "Unknown flow value {}. Valid values are: {}.",
-        Value::Str(flow.to_string()).py_repr(),
-        valid.join(", ")
-    )))
+    Err(CompileError::new(
+        Code::InvalidValue,
+        "flow",
+        format!(
+            "Unknown flow value {}. Valid values are: {}.",
+            Value::Str(flow.to_string()).py_repr(),
+            valid.join(", ")
+        ),
+    ))
 }
 
 fn labels_of(dict: &Dict) -> Option<Value> {
@@ -156,10 +161,15 @@ pub(crate) fn compile_effects_in_scope(
     ctx.depth += 1;
     if ctx.depth > MAX_COMPILE_DEPTH {
         ctx.depth -= 1;
-        return Err(CompileError(format!(
-            "{container_path}: effect nesting is too deep to compile \
+        return Err(CompileError::new(
+            Code::Other,
+            "",
+            format!(
+                "{container_path}: effect nesting is too deep to compile \
              (over {MAX_COMPILE_DEPTH} levels)."
-        )));
+            ),
+        )
+        .in_step(container_path));
     }
     let around = ctx.at.clone();
     let result = compile_effects_in_scope_inner(
@@ -188,9 +198,12 @@ fn compile_effects_in_scope_inner(
     seen_names: &mut BTreeMap<String, String>,
 ) -> Result<Vec<Op>, CompileError> {
     let Value::List(items) = effects else {
-        return Err(CompileError(format!(
-            "{container_path} must be a list of effects."
-        )));
+        return Err(CompileError::new(
+            Code::WrongType,
+            "",
+            format!("{container_path} must be a list of effects."),
+        )
+        .in_step(container_path));
     };
 
     let mut compiled = Vec::with_capacity(items.len());
@@ -198,10 +211,14 @@ fn compile_effects_in_scope_inner(
         let effect_path = format!("{container_path}[{idx}]");
         ctx.at = Some(effect_path.clone());
         let Value::Dict(dict) = effect else {
-            return Err(CompileError(format!(
-                "Effect at '{effect_path}' must be an object/mapping, got {}.",
-                effect.type_name()
-            )));
+            return Err(CompileError::new(
+                Code::WrongType,
+                "",
+                format!(
+                    "Effect at '{effect_path}' must be an object/mapping, got {}.",
+                    effect.type_name()
+                ),
+            ));
         };
 
         let effect_type = dict
@@ -211,9 +228,11 @@ fn compile_effects_in_scope_inner(
             .trim()
             .to_lowercase();
         if effect_type.is_empty() {
-            return Err(CompileError(format!(
-                "Effect at '{effect_path}' is missing required field 'type'."
-            )));
+            return Err(CompileError::new(
+                Code::MissingKey,
+                "",
+                format!("Effect at '{effect_path}' is missing required field 'type'."),
+            ));
         }
 
         if let Some(raw_name) = dict
@@ -222,10 +241,14 @@ fn compile_effects_in_scope_inner(
         {
             let valid_name = validate_name(raw_name, &effect_type, scope_path, &effect_path)?;
             if let Some(first_seen) = seen_names.get(&valid_name) {
-                return Err(CompileError(format!(
-                    "Duplicate effect name '{valid_name}' in scope '{scope_path}'. \
+                return Err(CompileError::new(
+                    Code::DuplicateName,
+                    "name",
+                    format!(
+                        "Duplicate effect name '{valid_name}' in scope '{scope_path}'. \
                      Seen at '{first_seen}' and '{effect_path}'."
-                )));
+                    ),
+                ));
             }
             seen_names.insert(valid_name, effect_path.clone());
         }
@@ -265,10 +288,15 @@ fn compile_effect(
         } else {
             effect_type
         };
-        return Err(CompileError(format!(
-            "{label} effect at '{effect_path}': 'finally' is \
+        return Err(CompileError::new(
+            Code::MisplacedKey,
+            "",
+            format!(
+                "{label} effect at '{effect_path}': 'finally' is \
              only allowed on a 'dynamic' effect or the document root."
-        )));
+            ),
+        )
+        .with_key("finally"));
     }
 
     if effect_type != "dynamic"
@@ -280,18 +308,25 @@ fn compile_effect(
         } else {
             effect_type
         };
-        return Err(CompileError(format!(
-            "{label} effect at '{effect_path}': 'resume' is \
+        return Err(CompileError::new(
+            Code::MisplacedKey,
+            "",
+            format!(
+                "{label} effect at '{effect_path}': 'resume' is \
              only allowed on a 'dynamic' or 'use' effect."
-        )));
+            ),
+        )
+        .with_key("resume"));
     }
 
     match effect_type {
         "prompt" => {
             let Some(name) = name else {
-                return Err(CompileError(format!(
-                    "Prompt effect at '{effect_path}' is missing required field 'name'."
-                )));
+                return Err(CompileError::new(
+                    Code::MissingKey,
+                    "",
+                    format!("Prompt effect at '{effect_path}' is missing required field 'name'."),
+                ));
             };
             let valid_name = validate_name(name, "prompt", scope_path, effect_path)?;
             crate::compile::leaves::compile_prompt(
@@ -305,9 +340,11 @@ fn compile_effect(
         }
         "dynamic" => {
             let Some(name) = name else {
-                return Err(CompileError(format!(
-                    "Dynamic effect at '{effect_path}' is missing required field 'name'."
-                )));
+                return Err(CompileError::new(
+                    Code::MissingKey,
+                    "",
+                    format!("Dynamic effect at '{effect_path}' is missing required field 'name'."),
+                ));
             };
             let valid_name = validate_name(name, "dynamic", scope_path, effect_path)?;
             compile_dynamic(
@@ -326,9 +363,11 @@ fn compile_effect(
         "loop" => compile_loop(ctx, effect, path, scope_path, effect_path, loop_names),
         "tool" => {
             let Some(name) = name else {
-                return Err(CompileError(format!(
-                    "Tool effect at '{effect_path}' is missing required field 'name'."
-                )));
+                return Err(CompileError::new(
+                    Code::MissingKey,
+                    "",
+                    format!("Tool effect at '{effect_path}' is missing required field 'name'."),
+                ));
             };
             let valid_name = validate_name(name, "tool", scope_path, effect_path)?;
             crate::compile::leaves::compile_tool(
@@ -342,9 +381,11 @@ fn compile_effect(
         }
         "use" => {
             let Some(name) = name else {
-                return Err(CompileError(format!(
-                    "Use effect at '{effect_path}' is missing required field 'name'."
-                )));
+                return Err(CompileError::new(
+                    Code::MissingKey,
+                    "",
+                    format!("Use effect at '{effect_path}' is missing required field 'name'."),
+                ));
             };
             let valid_name = validate_name(name, "use", scope_path, effect_path)?;
             crate::compile::leaves::compile_use(
@@ -359,9 +400,11 @@ fn compile_effect(
         }
         "yield" => {
             let Some(name) = name else {
-                return Err(CompileError(format!(
-                    "Yield effect at '{effect_path}' is missing required field 'name'."
-                )));
+                return Err(CompileError::new(
+                    Code::MissingKey,
+                    "",
+                    format!("Yield effect at '{effect_path}' is missing required field 'name'."),
+                ));
             };
             let valid_name = validate_name(name, "yield", scope_path, effect_path)?;
             crate::compile::leaves::compile_yield(
@@ -374,9 +417,13 @@ fn compile_effect(
         }
         "reflector" => {
             let Some(name) = name else {
-                return Err(CompileError(format!(
-                    "Reflector effect at '{effect_path}' is missing required field 'name'."
-                )));
+                return Err(CompileError::new(
+                    Code::MissingKey,
+                    "",
+                    format!(
+                        "Reflector effect at '{effect_path}' is missing required field 'name'."
+                    ),
+                ));
             };
             let valid_name = validate_name(name, "reflector", scope_path, effect_path)?;
             crate::compile::leaves::compile_reflector(
@@ -396,10 +443,14 @@ fn compile_effect(
             effect_path,
             loop_names,
         ),
-        other => Err(CompileError(format!(
-            "Unsupported effect type at '{effect_path}': {}",
-            Value::Str(other.to_string()).py_repr()
-        ))),
+        other => Err(CompileError::new(
+            Code::UnknownType,
+            "type",
+            format!(
+                "Unsupported effect type at '{effect_path}': {}",
+                Value::Str(other.to_string()).py_repr()
+            ),
+        )),
     }
 }
 
@@ -423,11 +474,15 @@ pub(crate) fn check_resume_mode(
         Some(Value::Str(mode)) if mode == "restart" => {
             Ok(electricity_bytecode::ResumeMode::Restart)
         }
-        Some(other) => Err(CompileError(format!(
-            "{label} effect at '{effect_path}': 'resume' must be 'continue' or \
+        Some(other) => Err(CompileError::new(
+            Code::InvalidValue,
+            "resume",
+            format!(
+                "{label} effect at '{effect_path}': 'resume' must be 'continue' or \
              'restart', got {}.",
-            other.py_repr()
-        ))),
+                other.py_repr()
+            ),
+        )),
     }
 }
 
@@ -543,19 +598,28 @@ fn compile_conditional(
     };
 
     let Some(Value::Dict(if_def)) = effect.get(&Value::Str("if".to_string())) else {
-        return Err(CompileError(format!(
-            "Conditional at '{effect_path}' must have an 'if' field with \
+        return Err(CompileError::new(
+            Code::MissingKey,
+            "if",
+            format!(
+                "Conditional at '{effect_path}' must have an 'if' field with \
              condition definition."
-        )));
+            ),
+        ));
     };
-    check_condition_keys(if_def, "Conditional", effect_path)?;
+    check_condition_keys(if_def, "Conditional", effect_path, "if")?;
     if condition_mode(if_def) == ConditionMode::Decision
         && effect.contains_key(&Value::Str("threshold".to_string()))
     {
-        return Err(CompileError(format!(
-            "Conditional at '{effect_path}': with mode 'decision', 'threshold' goes \
+        return Err(CompileError::new(
+            Code::MisplacedKey,
+            "",
+            format!(
+                "Conditional at '{effect_path}': with mode 'decision', 'threshold' goes \
              inside 'if', next to 'mode'."
-        )));
+            ),
+        )
+        .with_key("threshold"));
     }
     // The field label for the mode-check error messages is "Conditional",
     // the "if." prefix is applied inside `compile_condition` via `field`.
@@ -657,6 +721,7 @@ fn check_condition_keys(
     condition: &Dict,
     message_prefix: &str,
     effect_path: &str,
+    field: &str,
 ) -> Result<(), CompileError> {
     const DECISION_KEYS: &[&str] = &["model", "question", "state", "threshold", "criteria"];
     let mode = condition_mode(condition);
@@ -671,12 +736,17 @@ fn check_condition_keys(
     for (owner, keys) in foreign {
         for key in *keys {
             if condition.contains_key(&Value::Str((*key).to_string())) {
-                return Err(CompileError(format!(
-                    "{message_prefix} at '{effect_path}': '{key}' belongs to mode '{}', \
+                return Err(CompileError::new(
+                    Code::MisplacedKey,
+                    field,
+                    format!(
+                        "{message_prefix} at '{effect_path}': '{key}' belongs to mode '{}', \
                      not '{}'.",
-                    owner.as_str(),
-                    mode.as_str()
-                )));
+                        owner.as_str(),
+                        mode.as_str()
+                    ),
+                )
+                .with_key(*key));
             }
         }
     }
@@ -696,9 +766,11 @@ fn compile_decision(
     let where_ = format!("{message_prefix} at '{effect_path}'");
     let get = |key: &str| def.get(&Value::Str(key.to_string()));
     let missing = |key: &str| {
-        CompileError(format!(
-            "{where_}: mode 'decision' requires a '{key}' field."
-        ))
+        CompileError::new(
+            Code::MissingKey,
+            field,
+            format!("{where_}: mode 'decision' requires a '{key}' field."),
+        )
     };
     let required_text = |key: &str| {
         get(key)
@@ -731,7 +803,11 @@ fn compile_decision(
     let threshold = match get("threshold").filter(|threshold| !threshold.is_none()) {
         None => DEFAULT_THRESHOLD,
         Some(threshold) => from_zero_to_one(threshold).ok_or_else(|| {
-            CompileError(format!("{where_}: 'threshold' is a number from 0 to 1."))
+            CompileError::new(
+                Code::InvalidValue,
+                format!("{field}.threshold"),
+                format!("{where_}: 'threshold' is a number from 0 to 1."),
+            )
         })?,
     };
     Ok(DecisionDef {
@@ -764,10 +840,14 @@ fn compile_criteria(
     field: &str,
 ) -> Result<IndexMap<String, TemplateText>, CompileError> {
     let malformed = || {
-        CompileError(format!(
-            "{where_}: 'criteria' says what a yes and a no mean: 'true' and 'false', each \
+        CompileError::new(
+            Code::InvalidValue,
+            format!("{field}.criteria"),
+            format!(
+                "{where_}: 'criteria' says what a yes and a no mean: 'true' and 'false', each \
              a string."
-        ))
+            ),
+        )
     };
     let mut texts: IndexMap<String, &str> = IndexMap::new();
     for (key, text) in criteria.as_dict().ok_or_else(malformed)? {
@@ -816,9 +896,13 @@ fn compile_condition_labeled(
             .get(&Value::Str("expr".to_string()))
             .filter(|v| crate::state_ns::is_truthy(v));
         let Some(expr) = expr else {
-            return Err(CompileError(format!(
-                "{message_prefix} at '{effect_path}': mode 'cel' requires an 'expr' field."
-            )));
+            return Err(CompileError::new(
+                Code::MissingKey,
+                field,
+                format!(
+                    "{message_prefix} at '{effect_path}': mode 'cel' requires an 'expr' field."
+                ),
+            ));
         };
         let expr = expr.py_str();
         validate_cel_expr(
@@ -826,8 +910,9 @@ fn compile_condition_labeled(
             effect_path,
             loop_names,
             &BTreeSet::from(["state".to_string()]),
-        )?;
-        validate_cel_syntax(&expr, effect_path, effect_name, cel_label)?;
+        )
+        .and_then(|()| validate_cel_syntax(&expr, effect_path, effect_name, cel_label))
+        .map_err(|err| err.in_field(&format!("{field}.expr")))?;
         let strict = get_bool_default(def, "strict", false);
         Ok(Condition::Cel { expr, strict })
     } else {
@@ -835,9 +920,13 @@ fn compile_condition_labeled(
             .get(&Value::Str("template".to_string()))
             .filter(|v| crate::state_ns::is_truthy(v));
         let Some(template) = template else {
-            return Err(CompileError(format!(
-                "{message_prefix} at '{effect_path}': mode 'model' requires a 'template' field."
-            )));
+            return Err(CompileError::new(
+                Code::MissingKey,
+                field,
+                format!(
+                    "{message_prefix} at '{effect_path}': mode 'model' requires a 'template' field."
+                ),
+            ));
         };
         let template = template.py_str();
         // The rendered text is the model's question -- prompt text, so
@@ -918,16 +1007,22 @@ fn compile_loop(
     let mode_count = usize::from(has_while) + usize::from(has_each);
     if mode_count != 1 {
         let found = if mode_count == 0 { "neither" } else { "both" };
-        return Err(CompileError(format!(
-            "Loop at '{effect_path}' must set exactly one of 'while' or 'each' \
+        return Err(CompileError::new(
+            Code::ConflictingKeys,
+            "",
+            format!(
+                "Loop at '{effect_path}' must set exactly one of 'while' or 'each' \
              (found {found})."
-        )));
+            ),
+        ));
     }
     let mode_key = if has_while { "while" } else { "each" };
     let Some(Value::Dict(_)) = effect.get(&Value::Str(mode_key.to_string())) else {
-        return Err(CompileError(format!(
-            "Loop at '{effect_path}': '{mode_key}' must be a mapping."
-        )));
+        return Err(CompileError::new(
+            Code::WrongType,
+            mode_key,
+            format!("Loop at '{effect_path}': '{mode_key}' must be a mapping."),
+        ));
     };
 
     let mut body_loop_names = loop_names.clone();
@@ -985,7 +1080,7 @@ fn compile_loop(
 
     if has_while {
         if let Some(Value::Dict(while_config)) = effect.get(&Value::Str("while".to_string())) {
-            check_condition_keys(while_config, "Loop while", effect_path)?;
+            check_condition_keys(while_config, "Loop while", effect_path, "while")?;
             let condition = compile_condition_labeled(
                 while_config,
                 effect_path,
@@ -1004,7 +1099,8 @@ fn compile_loop(
             let in_path = get_truthy(each_config, "in")
                 .map(Value::py_str)
                 .unwrap_or_default();
-            validate_each_in_path(&in_path, effect_path, loop_names)?;
+            validate_each_in_path(&in_path, effect_path, loop_names)
+                .map_err(|err| err.in_field("each.in"))?;
             let truncate = get_bool_default(each_config, "truncate", false);
             each_def = Some(LoopSpec::Each {
                 in_path,
@@ -1037,12 +1133,17 @@ fn compile_loop(
     };
     if let Some(collect_name) = &collect {
         if !collect_name.is_empty() && validated_name.is_none() {
-            return Err(CompileError(format!(
-                "Loop at '{effect_path}' sets 'collect: {collect_name}' but has no \
+            return Err(CompileError::new(
+                Code::MissingKey,
+                "",
+                format!(
+                    "Loop at '{effect_path}' sets 'collect: {collect_name}' but has no \
                  'name': collected values are written under the loop's own node, \
                  which an unnamed loop has none of. Give the loop a 'name' to fix \
                  this."
-            )));
+                ),
+            )
+            .with_key("collect"));
         }
     }
 
@@ -1050,13 +1151,17 @@ fn compile_loop(
 
     if let (Some(name), LoopFlow::Tree, LoopSpec::Each { .. }) = (&validated_name, flow, &spec) {
         if tree_loop_prev_references(body_list, name) {
-            return Err(CompileError(format!(
-                "Loop '{name}' at '{effect_path}': \
+            return Err(CompileError::new(
+                Code::LoopReference,
+                "",
+                format!(
+                    "Loop '{name}' at '{effect_path}': \
                  'prime.{name}.prev' is not defined in flow: tree — \
                  tree passes run in parallel, so there is no previous pass to \
                  read. Use flow: chain (the default) if the body needs the \
                  previous pass, or remove the reference."
-            )));
+                ),
+            ));
         }
     }
 

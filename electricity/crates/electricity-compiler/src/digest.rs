@@ -49,8 +49,9 @@ pub fn document_content_digest(
     // document's bytes get in the whole load/consent/compile cycle they
     // belong to, while a cache is active on this thread -- see its own doc
     // comment.
-    let unreadable =
-        |err: io::Error| CompileError(format!("could not read {}: {err}", resolved_path.display()));
+    let unreadable = |err: io::Error| {
+        CompileError::other(format!("could not read {}: {err}", resolved_path.display()))
+    };
     let document_bytes = crate::file_cache::read_cached(resolved_path).map_err(unreadable)?;
     let mut hasher = Sha256::new();
     hasher.update(&document_bytes);

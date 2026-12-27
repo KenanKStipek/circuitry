@@ -203,7 +203,7 @@ effects:
   ],
   "problems": [
     {
-      "code": "other",
+      "code": "unknown-key",
       "severity": "warning",
       "message": "effects[0].body[0]: unknown key 'colour' on a 'tool' effect is ignored. Known keys: description, expect, group, label, model, name, on_error, params, params_json, prompt, provider, retries, timeout_ms, type.",
       "document_path": "effects[0].body[0].colour",
@@ -286,16 +286,63 @@ document with a syntax error has that one problem.
 | Code | |
 |---|---|
 | `yaml-syntax` | the text isn't YAML |
+| `json-syntax` | the text isn't JSON |
+| `duplicate-key` | a mapping has the same key twice |
+| `empty-document` | there is nothing in the file |
+| `unsupported-format` | the file isn't YAML, JSON or TOON |
+| `unknown-key` | nothing reads this key |
+| `renamed-key` | the key has another name now |
+| `misplaced-key` | the key is known, but not here |
+| `missing-key` | something the step or the document needs isn't there |
+| `conflicting-keys` | two keys that exclude each other, or neither of them |
+| `wrong-type` | the value is of the wrong kind, such as a list for a text |
+| `invalid-value` | the value isn't one of those allowed |
+| `invalid-name` | a step can't have this name |
+| `duplicate-name` | two steps of the same scope have this name |
+| `unknown-type` | there is no such kind of step |
+| `invalid-schema` | a prompt's `schema` is no JSON Schema |
+| `invalid-params` | a tool's `params` are wrong |
+| `unknown-tool` | there is no such tool |
+| `template-syntax` | a template is malformed |
+| `cel-syntax` | an expression is malformed |
+| `unknown-state-path` | a path or a name that is nowhere in the state |
+| `bare-input` | a template reads an input without `input.` |
+| `prompt-reference` | `{{> name}}` or a declared prompt is wrong |
+| `prompt-file` | the file of a prompt can't be used |
+| `secret-reference` | a `{secret: ...}` is wrong, or in the wrong place |
+| `secret-not-allowed` | this document may not name a secret |
+| `unknown-group` | a concurrency group that isn't configured |
+| `invalid-config` | a setting is wrong, or the file it is in isn't used |
+| `use-cycle` | documents use each other in a circle |
+| `child-document` | a document that a `use` step runs has a problem |
+| `not-allowed` | the configuration doesn't allow a tool or an adapter |
+| `not-ready` | something a run needs isn't there on this machine |
+| `deprecated` | an old spelling that still works |
+| `generic-name` | a step is named after a kind of step |
+| `loop-reference` | a path into a loop that doesn't mean what it looks like |
+| `sibling-reference` | a step reads another that runs at the same time |
+| `no-effect` | the setting does nothing here |
+| `not-a-string` | YAML reads an argument as something other than text |
+| `missing-merge-template` | a prompt that may be split can't be merged |
+| `image-not-sent` | the adapter can't send the picture |
+| `host-setting` | the document changes, or tries to change, a host setting |
 | `other` | every other problem |
 
-This is a first version of the list. The fields stay as they are. More
-problems get a code of their own, a place and a fix in later versions: treat a
-code you don't know like `other`. Today `fix` is always `null`.
+The codes are those of `cof check --json`
+([Problems as data](../../docs/orchestration-reference.md#problems-as-data)),
+which gives the same code, place and fix for the same mistake. Later versions
+may have more: treat a code you don't know like `other`.
+
+A `fix` is there only if one edit clearly puts the problem right: the known key
+for a misspelled one, the new name for an old one, or a missing `state.` or
+`input.`. A name that could mean two things, or that is in the text twice, has
+none, and neither has a mistake in something that is used through an alias.
 
 The list is what `electricity check` says of the file. `cof check` knows a few
 things more: a mistake in a document that a `use: path:` runs, a `name:` with a
-malformed template, a split prompt without a template that merges its parts, and
-a picture for an adapter that takes none.
+malformed template, a split prompt without a template that merges its parts, a
+picture for an adapter that takes none, an `allow_tools` with a tool that isn't
+there, what your configuration allows, and what a run needs on this machine.
 
 ## `unsupported`
 

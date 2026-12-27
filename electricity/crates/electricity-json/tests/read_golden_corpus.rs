@@ -123,7 +123,10 @@ fn check(
         (Ok(got), Expect::Syntax { .. }) => failures.push(format!(
             "{context}: {name} expected a syntax error, got {got:?}"
         )),
-        (Err(ReadError::DuplicateKey { message }), Expect::DuplicateKey { message: expected }) => {
+        (
+            Err(ReadError::DuplicateKey { message, .. }),
+            Expect::DuplicateKey { message: expected },
+        ) => {
             if message != *expected {
                 failures.push(format!(
                     "{context}: {name} duplicate-key message mismatch: expected {expected:?}, got {message:?}"

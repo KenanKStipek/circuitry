@@ -23,4 +23,4 @@ dynamic outer 3:11-3:16 [effects[0]] 2:5-13:27
                 field name 12:13-12:17 = 12:19-12:23
                 field template 13:13-13:21 = 13:23-13:27
 undeclared input topic - 7:22-7:33
-Error Other [effects[0].effects[1]] 8:9-13:27 CEL expression at 'prime.effects[0].effects[1]': 'state.first' does not name a state namespace ('state' binds to the state root). Write 'state.input.first' for caller-supplied values or 'state.prime.first' for effect outputs.
+Error UnknownStatePath [effects[0].effects[1].if.expr] 9:31-9:55 CEL expression at 'prime.effects[0].effects[1]': 'state.first' does not name a state namespace ('state' binds to the state root). Write 'state.input.first' for caller-supplied values or 'state.prime.first' for effect outputs.
