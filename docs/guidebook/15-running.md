@@ -100,9 +100,9 @@ jq -r .prime.summary.value "runs/$number.json"
 
 `gh` writes two files, `jq` makes one of them with the names that the agent's interface has, and `cof` reads that one. The issue itself is on the list of open issues, too. `select` takes it out, or the agent would find that it has been reported before. `set -eu` ends the script when one of its lines fails, so the last one is only reached after a run that succeeded.
 
-The text of the issue goes from file to file. No shell ever reads it, so whatever is in it stays text.
+The text of the issue goes from file to file, and no shell ever reads it. What a model makes of it is another matter, as chapter 12 says, so read the issue before you hand it over.
 
-For this you need `jq`, and a repository on GitHub. Write its folder in the place of `durations`, and read the issue before you hand it over, as chapter 12 says:
+For this you need `jq`, and a repository on GitHub. Write its folder in the place of `durations`:
 
 ```bash
 gh issue view 7
@@ -164,7 +164,7 @@ cof tui
 Each screen has a number, and that number is its key:
 
 | Key | Screen | What you do there |
-| --- | --- | --- |
+| --- | ------ | ------------------ |
 | `1` | Library | look for a document, read its interface, start it |
 | `2` | Run | fill in the inputs, choose a model, watch the run |
 | `4` | Runs | look through the state of a run that is over |
@@ -250,7 +250,7 @@ Run this agent on one issue after the other. When a document has to run beside i
 
 **A script prints `null`.** The run failed, and the script went on. The state of a failed run is a file like any other, and `jq` prints `null` for what isn't in it. Ask for the exit code before you read on, or use `set -e` as above.
 
-**The secret comes back.** The options of every run are kept in the file `~/.config/circuitry/last-run.json`, for `--last`. Circuitry leaves out what it recognizes as a key or a password by its name, and `--last` then refuses to run. Don't count on that. A secret doesn't belong after `-e` at all (chapter 12).
+**The secret comes back.** The options of every run are kept for `--last`, in the file `last-run.json` beside your configuration. Circuitry leaves out what it recognizes as a key or a password by its name, and `--last` then refuses to run. Don't count on that. A secret doesn't belong after `-e` at all (chapter 12).
 
 **The list of issues is too short.** `gh issue list` gives 30 issues if you say nothing. That is why the script has `--limit 200`. Every program that fetches a list has such a limit somewhere, and it is seldom mentioned in the output.
 
