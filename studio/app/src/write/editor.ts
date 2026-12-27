@@ -12,7 +12,7 @@ import {
 } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { EditorState, type Extension } from "@codemirror/state";
-import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
+import { drawSelection, EditorView, keymap, lineNumbers, type KeyBinding } from "@codemirror/view";
 import type { FileKind, Inspection, LastRun, Vocabulary } from "../core/core";
 import type { StepId } from "../drawing/overlay";
 import { completions } from "./completion";
@@ -76,7 +76,8 @@ const goToReads = (onGoTo: (id: StepId) => void) =>
   });
 
 // The screen's commands have these keys (commands.ts), or have no use for them.
-const NOT_HERE = ["Mod-f", "Mod-d", "Mod-Alt-g", "F3"];
+const NOT_HERE = ["Mod-Enter", "Mod-f", "Mod-d", "Mod-Alt-g", "F3"];
+const isHere = ({ key }: KeyBinding) => !NOT_HERE.includes(key ?? "");
 export const nonce = () => document.querySelector<HTMLMetaElement>('meta[property="csp-nonce"]')?.nonce ?? "";
 let language: LanguageSupport | undefined;
 
@@ -98,8 +99,8 @@ function common(): Extension {
       ...completionKeymap,
       { key: "Tab", run: acceptCompletion },
       ...closeBracketsKeymap,
-      ...defaultKeymap,
-      ...searchKeymap.filter(({ key }) => !NOT_HERE.includes(key ?? "")),
+      ...defaultKeymap.filter(isHere),
+      ...searchKeymap.filter(isHere),
       ...historyKeymap,
       ...foldKeymap,
       { key: "Tab", run: indentMore, shift: indentLess },

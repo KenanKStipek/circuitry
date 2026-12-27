@@ -2,12 +2,13 @@ import { expect } from "@playwright/test";
 import { pane, run, test } from "./run-page";
 
 test("a document that needs more than a model is asked about before its first run, with the keys alone", async ({ page }) => {
-  await page.goto("/?platform=linux&needs=yes");
+  // The editor goes by the real system for its own keys, so the page has to be on the same one.
+  await page.goto(`/?platform=${process.platform === "darwin" ? "macos" : "linux"}&needs=yes`);
   await page.waitForSelector("html[data-ready]");
-  await page.keyboard.press("Control+o");
+  await page.keyboard.press("ControlOrMeta+o");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
   await page.locator(".cm-line").first().click();
-  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("ControlOrMeta+Enter");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("It uses: shell, network");
   await expect(dialog.getByRole("button", { name: "Allow and Run" })).toBeInViewport({ ratio: 1 });
@@ -16,10 +17,10 @@ test("a document that needs more than a model is asked about before its first ru
   await expect(page.getByRole("textbox", { name: "issue.yml" })).toBeFocused();
   await expect(page.getByRole("tab", { name: "Write" })).toHaveAttribute("aria-selected", "true");
 
-  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("ControlOrMeta+Enter");
   await expect(dialog.getByRole("textbox", { name: "issue" })).toBeFocused();
   await page.keyboard.type("90m is read as 90 seconds");
-  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.getByRole("banner")).toContainText("Running");
 });
 
