@@ -1,0 +1,5 @@
+name: c1017-unchosen-model-routed-mock
+effects:
+  - {type: prompt, name: routed, template: "one"}
+  - {type: prompt, name: routed_elsewhere, provider: xai, template: "two"}
+  - {type: prompt, name: opted_out, provider: xai, template: "three"}

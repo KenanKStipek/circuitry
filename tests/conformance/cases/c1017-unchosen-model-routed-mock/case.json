@@ -1,0 +1,16 @@
+{
+  "spec_case": "issue #1017",
+  "description": "With the router on, a band's model goes to whichever adapter is called, as before; only an effect the router leaves alone gets its adapter's default.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success",
+  "fake_credentials": {
+    "GROQ_API_KEY": "circuitry-test-fake-groq-key",
+    "XAI_API_KEY": "circuitry-test-fake-xai-key"
+  },
+  "profile": "profiles/plain.yml",
+  "mock_http_fixture": "mock-http.yaml"
+}

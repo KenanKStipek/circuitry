@@ -2407,16 +2407,20 @@ def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
 
 def _detect_backends(cfg: CircuitryConfig) -> set[str]:
     """Best-effort detection of which backends are actually reachable."""
-    from .detect import detect_all
+    from .detect import LLM_BACKENDS, detect_all
 
     ollama_url = cfg.runtime.get("adapters", {}).get("ollama", {}).get("base_url", "http://localhost:11434")
     comfyui_url = cfg.runtime.get("plugins", {}).get("comfyui", {}).get("base_url", "http://localhost:8188")
 
-    result = detect_all(ollama_url=ollama_url, comfyui_url=comfyui_url)
+    llamacpp_url = cfg.runtime.get("adapters", {}).get("llamacpp", {}).get("base_url") or ""
+
+    result = detect_all(
+        ollama_url=ollama_url, comfyui_url=comfyui_url, llamacpp_url=llamacpp_url
+    )
     available = result.available_names
 
     # Map specific LLM backends to the generic 'llm' tag used in index.yml
-    if available & {"ollama", "openai", "anthropic"}:
+    if available & LLM_BACKENDS:
         available.add("llm")
 
     return available

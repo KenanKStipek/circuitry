@@ -1,0 +1,29 @@
+{
+  "default_adapter": "groq",
+  "runtime": {
+    "adapters": {
+      "groq": {
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/groq/v1",
+        "stream": false
+      },
+      "xai": {
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/xai/v1",
+        "stream": false
+      }
+    },
+    "complexity": {
+      "scoring": {
+        "enabled": true
+      },
+      "routing": {
+        "enabled": true,
+        "bands": [
+          {
+            "name": "all",
+            "model": "routed"
+          }
+        ]
+      }
+    }
+  }
+}

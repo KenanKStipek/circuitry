@@ -1,0 +1,16 @@
+{
+  "spec_case": "issue #1017",
+  "description": "A provider that doesn't have the built-in default: the error says that nobody chose the model and how to set one, for a 404 and for a 400 with a code that says so. No such sentence for a model the document or the config names, for another 400, or for another status.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success",
+  "fake_credentials": {
+    "GROQ_API_KEY": "circuitry-test-fake-groq-key",
+    "XAI_API_KEY": "circuitry-test-fake-xai-key",
+    "ANTHROPIC_API_KEY": "circuitry-test-fake-anthropic-key"
+  },
+  "mock_http_fixture": "mock-http.yaml"
+}

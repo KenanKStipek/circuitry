@@ -14,9 +14,10 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
+from ..default_models import DEFAULT_MODELS
 from ..output import ResilientConsole
 from .config import GLOBAL_CONFIG_DIR, GLOBAL_CONFIG_PATH
-from .detect import DetectionResult, detect_all
+from .detect import LLM_BACKENDS, DetectionResult, detect_all
 from .registry import load_index
 
 console = ResilientConsole()
@@ -30,19 +31,21 @@ def examples_dir() -> Path:
     return Path(str(pkg))
 
 
-def _detect_urls_from_existing_config() -> tuple[str, str]:
+def _detect_urls_from_existing_config() -> tuple[str, str, str]:
     """Read existing config (if any) to get non-default URLs for probing."""
     ollama_url = "http://localhost:11434"
     comfyui_url = "http://localhost:8188"
+    llamacpp_url = ""
     if GLOBAL_CONFIG_PATH.exists():
         try:
             raw = json.loads(GLOBAL_CONFIG_PATH.read_text(encoding="utf-8"))
             rt = raw.get("runtime", {})
             ollama_url = rt.get("adapters", {}).get("ollama", {}).get("base_url", ollama_url)
             comfyui_url = rt.get("plugins", {}).get("comfyui", {}).get("base_url", comfyui_url)
+            llamacpp_url = rt.get("adapters", {}).get("llamacpp", {}).get("base_url") or ""
         except Exception:
             pass
-    return ollama_url, comfyui_url
+    return ollama_url, comfyui_url, llamacpp_url
 
 
 def _print_detection(result: DetectionResult) -> None:
@@ -83,7 +86,7 @@ def _print_capability_match(result: DetectionResult) -> None:
 
     available = result.available_names
     # Map 'llm' to any LLM backend being available
-    if available & {"ollama", "openai", "anthropic"}:
+    if available & LLM_BACKENDS:
         available.add("llm")
 
     console.print()
@@ -109,21 +112,27 @@ def _print_capability_match(result: DetectionResult) -> None:
     console.print(table)
 
 
+def _suggested_model(adapter: str, models: list[str]) -> str:
+    """What to suggest for *adapter*: its built-in default, or for a local
+    server, which has none, the first of the *models* it holds."""
+    built_in = DEFAULT_MODELS.get(adapter.strip().lower())
+    return built_in or (models[0] if models else "llama3:latest")
+
+
 def _pick_adapter_and_model(result: DetectionResult) -> tuple[str, str]:
     """Interactive selection of adapter and model based on what was detected."""
-    llm_backends = [b for b in result.backends if b.name in ("ollama", "openai", "anthropic") and b.available]
+    llm_backends = [b for b in result.backends if b.name in LLM_BACKENDS and b.available]
 
     if not llm_backends:
         console.print("[yellow]No LLM backend detected.[/yellow]")
         console.print("Install Ollama (https://ollama.com) or set OPENAI_API_KEY / ANTHROPIC_API_KEY.")
-        adapter = typer.prompt("Adapter (ollama/openai/anthropic)", default="ollama")
-        model = typer.prompt("Model", default="llama3:latest")
+        adapter = typer.prompt("Adapter (ollama/llamacpp/openai/anthropic)", default="ollama")
+        model = typer.prompt("Model", default=_suggested_model(adapter, []))
         return adapter, model
 
     if len(llm_backends) == 1:
         backend = llm_backends[0]
         console.print(f"\n[bold]Detected LLM backend:[/bold] {escape(str(backend.name))}")
-        default_model = backend.models[0] if backend.models else "llama3:latest"
     else:
         console.print(f"\n[bold]Detected LLM backends:[/bold] {escape(', '.join(b.name for b in llm_backends))}")
         choices = [b.name for b in llm_backends]
@@ -132,12 +141,11 @@ def _pick_adapter_and_model(result: DetectionResult) -> tuple[str, str]:
             default=choices[0],
         )
         backend = next((b for b in llm_backends if b.name == backend_name), llm_backends[0])
-        default_model = backend.models[0] if backend.models else "llama3:latest"
 
     if backend.models:
         console.print(f"[dim]Models: {escape(str(', '.join(backend.models[:8])))}[/dim]")
 
-    model = typer.prompt("Model", default=default_model)
+    model = typer.prompt("Model", default=_suggested_model(backend.name, backend.models))
     return backend.name, model
 
 
@@ -171,6 +179,10 @@ def _build_config(
             "base_url": url,
             "timeout_seconds": 6000,
         }
+
+    llamacpp = result.get("llamacpp")
+    if adapter == "llamacpp" and llamacpp and llamacpp.url:
+        config["runtime"]["adapters"]["llamacpp"] = {"base_url": llamacpp.url}
 
     # ComfyUI
     comfyui = result.get("comfyui")
@@ -263,13 +275,15 @@ def register_setup(app: typer.Typer) -> None:
             console.print()
 
         # Detect
-        ollama_url, comfyui_url = _detect_urls_from_existing_config()
+        ollama_url, comfyui_url, llamacpp_url = _detect_urls_from_existing_config()
         with (
             nullcontext()
             if json_out
             else console.status("[cyan]Detecting backends…[/cyan]")
         ):
-            result = detect_all(ollama_url=ollama_url, comfyui_url=comfyui_url)
+            result = detect_all(
+                ollama_url=ollama_url, comfyui_url=comfyui_url, llamacpp_url=llamacpp_url
+            )
 
         if json_out:
             data = [

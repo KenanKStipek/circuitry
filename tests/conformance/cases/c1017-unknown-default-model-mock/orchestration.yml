@@ -1,0 +1,9 @@
+name: c1017-unknown-default-model-mock
+effects:
+  - {type: prompt, name: not_found, template: "one", on_error: continue}
+  - {type: prompt, name: decommissioned, template: "two", on_error: continue}
+  - {type: prompt, name: another_400, template: "three", on_error: continue}
+  - {type: prompt, name: unauthorized, template: "four", on_error: continue}
+  - {type: prompt, name: named, model: openai/gpt-oss-120b, template: "five", on_error: continue}
+  - {type: prompt, name: from_config, provider: xai, template: "six", on_error: continue}
+  - {type: prompt, name: anthropic, provider: anthropic, template: "seven", on_error: continue}

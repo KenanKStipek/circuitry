@@ -8,7 +8,7 @@ workspace ``https://adb-NNNN.NN.azuredatabricks.net/serving-endpoints``
 or ``https://dbc-NNNN.cloud.databricks.com/serving-endpoints``.
 
 Models are served by named *serving endpoints*, which Databricks treats
-as the OpenAI ``model`` parameter (e.g. ``databricks-meta-llama-3-3-70b-instruct``).
+as the OpenAI ``model`` parameter (e.g. ``databricks-gpt-oss-120b``).
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import os
 from dataclasses import dataclass
 from typing import ClassVar
 
+from ..default_models import DEFAULT_MODELS, built_in_default
 from ..preflight import CheckResult
 from ._openai_compat import (
     OpenAICompatibleConfig,
@@ -46,7 +47,7 @@ class DatabricksAdapter:
     distinguishes_thinking: ClassVar[bool] = True
     name: str = "databricks"
     base_url: str = ""
-    default_model: str = "databricks-meta-llama-3-3-70b-instruct"
+    default_model: str = DEFAULT_MODELS["databricks"]
     api_key_env: str = "DATABRICKS_TOKEN"
 
     streams: bool = True
@@ -56,6 +57,8 @@ class DatabricksAdapter:
             base_url=_resolve_base_url(self.base_url),
             api_key_env=self.api_key_env,
             default_model=self.default_model,
+            name=self.name,
+            built_in_default=built_in_default(self),
             streams=self.streams,
         )
 
