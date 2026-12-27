@@ -17,6 +17,7 @@ fn page_interface() -> Builder<tauri::Wry> {
             commands::save_settings,
             commands::app_info,
             commands::choose_folder,
+            commands::inspect,
             commands::set_menu,
             commands::page_ready,
         ])

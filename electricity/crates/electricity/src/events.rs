@@ -1374,9 +1374,13 @@ mod tests {
 
     #[test]
     fn a_write_failure_disables_further_writes_without_panicking() {
-        let log = EventLog::open(Path::new("/this/path/does/not/exist/events.jsonl"));
+        // (A folder can't be created below a file.)
+        let file = temp_path("no-folder");
+        fs::write(&file, "x").unwrap();
+        let log = EventLog::open(&file.join("events.jsonl"));
         log.run_start("run-1", "doc.yml", None, None);
         assert!(log.close());
+        fs::remove_file(&file).unwrap();
     }
 
     /// Pins the wire format against `cof`'s own `_write_line`

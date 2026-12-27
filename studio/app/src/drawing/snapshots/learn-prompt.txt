@@ -1,0 +1,8 @@
+930x86
+step effects[0] at 10,14 188.5x62 "greeting" "prompt"
+step effects[1] at 250.5,14 188.5x62 "entities" "prompt"
+step effects[2] at 491,14 188.5x62 "word_count" "prompt"
+step effects[3] at 731.5,14 188.5x62 "is_short" "prompt"
+wire effects[0] next effects[1]: 198.5,45 247.5,45
+wire effects[1] next effects[2]: 439,45 488,45
+wire effects[2] next effects[3]: 679.5,45 728.5,45

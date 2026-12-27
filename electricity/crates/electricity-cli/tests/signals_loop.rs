@@ -16,8 +16,8 @@
 
 #![cfg(feature = "test-tools")]
 
+use electricity_platform::test_support::{end_group, only_home, own_group, signal_group};
 use std::fs;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -58,14 +58,8 @@ struct TestChild {
 }
 
 impl TestChild {
-    fn pgid(&self) -> i32 {
-        self.child.id() as i32
-    }
-
     fn send(&self, signum: i32) {
-        unsafe {
-            libc::kill(-self.pgid(), signum);
-        }
+        signal_group(self.child.id(), signum);
     }
 
     fn wait_timeout(&mut self, timeout: Duration) -> Option<std::process::ExitStatus> {
@@ -84,9 +78,7 @@ impl TestChild {
 
 impl Drop for TestChild {
     fn drop(&mut self) {
-        unsafe {
-            libc::kill(-self.pgid(), libc::SIGKILL);
-        }
+        end_group(self.child.id());
         let _ = self.child.wait();
     }
 }
@@ -97,15 +89,14 @@ fn live_state_path(home: &TempHome) -> PathBuf {
 
 fn spawn(home: &TempHome, config: &Path, doc: &Path, extra_args: &[&str]) -> TestChild {
     let mut cmd = Command::new(bin());
-    cmd.env_clear();
-    cmd.env("HOME", &home.path);
+    only_home(&mut cmd, &home.path);
     cmd.env("PATH", std::env::var("PATH").unwrap_or_default());
     cmd.args([config.to_str().unwrap(), doc.to_str().unwrap()]);
     cmd.args(["--live-state", live_state_path(home).to_str().unwrap()]);
     cmd.args(extra_args);
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
-    cmd.process_group(0);
+    own_group(&mut cmd);
     let child = cmd.spawn().expect("spawn electricity");
     TestChild { child }
 }

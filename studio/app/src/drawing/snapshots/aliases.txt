@@ -1,0 +1,31 @@
+930x778
+frame effects[0] at 10,14 910x194 "both" "side by side"
+step effects[0].effects[0] in effects[0] at 38,85 194x62 "left" "prompt"
+step effects[0].effects[1] in effects[0] at 254,85 194x62 "right" "prompt"
+bar effects[0].start in effects[0] at 38,46 410x5 "" ""
+bar effects[0].end in effects[0] at 38,175 410x5 "" ""
+frame effects[1] at 10,264 910x254 "again" ""
+frame effects[1].effects[0] in effects[1] at 38,296 378x194 "both" "side by side"
+step effects[1].effects[0].effects[0] in effects[1].effects[0] at 66,367 150x62 "left" "prompt"
+step effects[1].effects[0].effects[1] in effects[1].effects[0] at 238,367 150x62 "right" "prompt"
+bar effects[1].effects[0].start in effects[1].effects[0] at 66,328 322x5 "" ""
+bar effects[1].effects[0].end in effects[1].effects[0] at 66,457 322x5 "" ""
+frame effects[2] at 10,574 910x194 "once_more" "side by side"
+step effects[2].effects[0] in effects[2] at 38,645 194x62 "left" "prompt"
+step effects[2].effects[1] in effects[2] at 254,645 194x62 "right" "prompt"
+bar effects[2].start in effects[2] at 38,606 410x5 "" ""
+bar effects[2].end in effects[2] at 38,735 410x5 "" ""
+wire effects[0].start next effects[0].effects[0]: 135,51 135,82
+wire effects[0].effects[0] next effects[0].end: 135,147 135,175
+wire effects[0].start next effects[0].effects[1]: 351,51 351,82
+wire effects[0].effects[1] next effects[0].end: 351,147 351,175
+wire effects[1].effects[0].start next effects[1].effects[0].effects[0]: 141,333 141,364
+wire effects[1].effects[0].effects[0] next effects[1].effects[0].end: 141,429 141,457
+wire effects[1].effects[0].start next effects[1].effects[0].effects[1]: 313,333 313,364
+wire effects[1].effects[0].effects[1] next effects[1].effects[0].end: 313,429 313,457
+wire effects[0] next effects[1]: 519,208 519,261
+wire effects[2].start next effects[2].effects[0]: 135,611 135,642
+wire effects[2].effects[0] next effects[2].end: 135,707 135,735
+wire effects[2].start next effects[2].effects[1]: 351,611 351,642
+wire effects[2].effects[1] next effects[2].end: 351,707 351,735
+wire effects[1] next effects[2]: 583,518 583,571

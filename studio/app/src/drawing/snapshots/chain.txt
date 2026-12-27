@@ -1,0 +1,16 @@
+930x204
+step effects[0] at 10,14 150x62 "goal" "yield"
+step effects[1] at 212,14 158x62 "page" "tool · web_fetch"
+step effects[2] at 422,14 150x62 "facts" "prompt"
+step effects[3] at 624,14 150x62 "one" "prompt"
+step effects[4] at 10,132 150x62 "report" ""
+step effects[5] at 212,132 150x62 "critique" "use · critique"
+step effects[6] at 414,132 150x62 "brief" "use · brief.yml"
+step effects[7] at 616,132 150x62 "answer" "prompt"
+wire effects[0] next effects[1]: 160,45 209,45
+wire effects[1] next effects[2]: 370,45 419,45
+wire effects[2] next effects[3]: 572,45 621,45
+wire effects[3] next effects[4]: 699,76 699,104 85,104 85,129
+wire effects[4] next effects[5]: 160,163 209,163
+wire effects[5] next effects[6]: 362,163 411,163
+wire effects[6] next effects[7]: 564,163 613,163
