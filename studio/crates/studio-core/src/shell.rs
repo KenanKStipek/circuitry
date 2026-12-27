@@ -15,8 +15,16 @@ impl Environment {
         Environment(std::env::vars_os().collect())
     }
 
+    /// The value of *name*. On Windows a name is the same in any case, and `PATH` is mostly `Path`.
     pub fn get(&self, name: &str) -> Option<OsString> {
-        self.0.get(&OsString::from(name)).cloned()
+        if let Some(value) = self.0.get(&OsString::from(name)) {
+            return Some(value.clone());
+        }
+        let is_it = |other: &OsString| cfg!(windows) && other.eq_ignore_ascii_case(name);
+        let mut variables = self.0.iter();
+        variables
+            .find(|(other, _)| is_it(other))
+            .map(|(_, value)| value.clone())
     }
 }
 
@@ -35,6 +43,19 @@ pub fn environment(time_limit: Duration) -> Environment {
     #[cfg(windows)]
     let _ = time_limit;
     own
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_the_same_in_any_case_only_on_windows() {
+        let environment = Environment([("Path".into(), "folder".into())].into());
+        assert_eq!(environment.get("Path").unwrap(), "folder");
+        assert_eq!(environment.get("PATH").is_some(), cfg!(windows));
+        assert!(environment.get("PATHS").is_none());
+    }
 }
 
 #[cfg(unix)]

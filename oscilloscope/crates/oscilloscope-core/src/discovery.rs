@@ -217,7 +217,13 @@ pub fn match_scanned_process(
                 config_flag = tokens.get(i + 1).copied();
                 i += 2;
             }
-            "-e" | "--adapter" | "--allow-capabilities" | "--profile" | "--state" | "--resume" => {
+            "-e"
+            | "--adapter"
+            | "--allow-capabilities"
+            | "--profile"
+            | "--state"
+            | "-s"
+            | "--resume" => {
                 i += 2;
             }
             // `--label TEXT` (issue #752): never read here (osi
@@ -753,6 +759,12 @@ mod tests {
         let run = match_scanned_process(9, line, None).unwrap();
         assert_eq!(run.orchestration.as_deref(), Some("doc.yml"));
         assert_eq!(run.config, None);
+
+        for state in ["-s", "--state"] {
+            let line = format!("electricity run {state} saved.json doc.yml --events events.jsonl");
+            let run = match_scanned_process(9, &line, None).unwrap();
+            assert_eq!(run.orchestration.as_deref(), Some("doc.yml"));
+        }
     }
 
     #[test]

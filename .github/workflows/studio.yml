@@ -10,6 +10,7 @@ on:
       - "oscilloscope/crates/oscilloscope-core/**"
       - "electricity/crates/**"
       - "electricity/Cargo.toml"
+      - "electricity/vendor/**"
       - ".github/workflows/studio.yml"
   push:
     branches:

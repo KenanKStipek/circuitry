@@ -458,9 +458,15 @@ impl<'a> Moment<'a> {
         self.reader.state.as_ref().unwrap_or(&NOTHING)
     }
 
+    /// When the engine says that the run began, or else when it was started.
+    fn start(&self) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        let said = self.header.run_start_ts.as_ref();
+        parse_instant(said.or(self.known.started.as_ref())?)
+    }
+
     /// Milliseconds since the run started.
     pub fn after_start(&self, at: &str) -> Option<u32> {
-        let start = parse_instant(self.header.run_start_ts.as_deref()?)?;
+        let start = self.start()?;
         let since = parse_instant(at)?.signed_duration_since(start);
         u32::try_from(since.num_milliseconds().max(0)).ok()
     }
@@ -1255,7 +1261,7 @@ impl<'a> Moment<'a> {
 
     /// The clock at so many milliseconds after the start.
     pub fn clock(&self, after_start: u32) -> Option<String> {
-        let start = parse_instant(self.header.run_start_ts.as_deref()?)?;
+        let start = self.start()?;
         let at = start + chrono::Duration::milliseconds(after_start.into());
         format::format_clock_time(&at.to_rfc3339(), self.zone)
     }

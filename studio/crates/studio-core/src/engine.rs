@@ -288,6 +288,21 @@ mod tests {
         assert!(numbers("0.10.0") > numbers("0.2.2"));
     }
 
+    /// The files hold no program, so neither says its version: only where it is counts here.
+    #[cfg(windows)]
+    #[test]
+    fn both_engines_are_found_in_the_path_as_windows_names_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let environment = Environment([("Path".into(), folder.path().into())].into());
+        for name in [EngineName::Electricity, EngineName::Cof] {
+            let program = folder.path().join(format!("{}.exe", name.as_str()));
+            std::fs::write(&program, "").unwrap();
+            let home = folder.path().join("home");
+            let found = find(name, None, &environment, &home).unwrap();
+            assert_eq!(found.path, program);
+        }
+    }
+
     /// A program is a shell script here, which Windows can't start.
     #[cfg(unix)]
     mod with_programs {

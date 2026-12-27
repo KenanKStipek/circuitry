@@ -312,18 +312,26 @@ impl Runs {
         if !own.process.is_there() {
             return Ok(());
         }
-        let failed = |error: std::io::Error| format!("Can't stop the run: {error}");
-        system::ask_to_stop(own.folder.note.pid).map_err(failed)?;
+        let pid = own.folder.note.pid;
+        let mut told = system::ask_to_stop(pid);
         if own.folder.note.stop_asked {
             own.told_twice.get_or_insert_with(Instant::now);
+            // `cof` can't be asked on Windows, and neither can an engine that has just started.
+            told = told.or_else(|_| system::end_now(pid));
         }
+        let again = match own.folder.note.stop_asked {
+            true => "",
+            false => ". Stop it once more to end it at once",
+        };
+        let told = told.map_err(|error| format!("Can't stop the run: {error}{again}"));
+        // Also when it can't be asked: the next time counts as the second.
         own.folder.note.stop_asked = true;
-        // The run is told, and only the reason of its end would be missing.
+        // Without the note only the reason of its end would be missing.
         let _ = own.folder.save();
         state.look_now();
         drop(state);
         self.shared.wake.notify_all();
-        Ok(())
+        told
     }
 
     /// While the list is shown, it is told, and then what changes in it.
@@ -524,6 +532,12 @@ impl State {
                 continue;
             }
             self.records.extend(own.end(computer));
+            // From now on the open view has the note from here: when it ended, and whether it was
+            // asked to stop since the last look.
+            let open = self.open.as_mut().map(|open| &mut open.run.source);
+            if let Some(source) = open.filter(|source| source.id == own.folder.name()) {
+                source.note = Some(own.folder.note.clone());
+            }
             has_ended = true;
         }
         if has_ended {
@@ -636,5 +650,180 @@ fn can_run(text: &str, path: &Path) -> Result<(), String> {
     match reasons.is_empty() {
         true => Ok(()),
         false => Err(reasons.join("\n")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::{Receiver, channel};
+
+    use super::*;
+    use crate::places::Places;
+    use crate::run_folder::Note;
+    use crate::run_view::RunStatus;
+    use crate::shell::Environment;
+
+    const ID: &str = "20260102T030405-run";
+    /// No system gives a process such a number.
+    const NOBODY: u32 = 2_000_000_000;
+
+    /// The Studio with one run that it started, whose engine has written nothing.
+    struct Desk {
+        runs: Runs,
+        news: Receiver<News>,
+        has_ended: Arc<AtomicBool>,
+        _home: tempfile::TempDir,
+    }
+
+    impl Desk {
+        fn new(pid: u32) -> Self {
+            let home = tempfile::tempdir().unwrap();
+            let places = Places::new(home.path(), |_| None);
+            let folder = RunFolder {
+                path: places.studio_state.join("runs").join(ID),
+                note: Note {
+                    document: home.path().join("document.yml"),
+                    engine: EngineName::Cof,
+                    pid,
+                    started_in: home.path().to_path_buf(),
+                    started_at: now_rfc3339(),
+                    label: None,
+                    stop_asked: false,
+                    ended_at: None,
+                },
+            };
+            let scan = ("OSI_PROCESS_SCAN".into(), "0".into());
+            let computer = Computer {
+                places,
+                environment: Environment([scan].into()),
+            };
+            let (tell, news) = channel();
+            let utc = chrono::FixedOffset::east_opt(0).unwrap();
+            let runs = Runs::new(
+                computer,
+                SettingsFile::in_home(home.path()),
+                utc,
+                move |it| {
+                    let _ = tell.send(it);
+                },
+            );
+            folder.save().unwrap();
+            let has_ended = Arc::new(AtomicBool::new(false));
+            runs.shared.state().own.push(Own {
+                folder,
+                process: Process::Child(Arc::clone(&has_ended)),
+                entry: None,
+                told_twice: None,
+                is_over: false,
+            });
+            Desk {
+                runs,
+                news,
+                has_ended,
+                _home: home,
+            }
+        }
+
+        /// Does *what* before the runs are looked at again.
+        fn at_once(&self, what: impl FnOnce(&mut Own)) {
+            what(&mut self.runs.shared.state().own[0]);
+            self.runs.shared.wake.notify_all();
+        }
+
+        /// The first news that *which* takes.
+        fn news<T>(&self, mut which: impl FnMut(News) -> Option<T>) -> T {
+            loop {
+                let news = self.news.recv_timeout(Duration::from_secs(20));
+                if let Some(it) = which(news.expect("nothing more is told")) {
+                    return it;
+                }
+            }
+        }
+
+        /// The open run with its first view told.
+        fn open(&self) {
+            self.runs.open(ID).unwrap();
+            let status = self.news(|news| match news {
+                News::Run(view) => Some(view.run.status),
+                _ => None,
+            });
+            assert_eq!(status, RunStatus::Starting);
+        }
+    }
+
+    #[test]
+    fn the_open_view_has_what_was_noted_at_the_runs_end() {
+        for (stop_asked, status) in [(false, RunStatus::Failed), (true, RunStatus::Stopped)] {
+            let desk = Desk::new(NOBODY);
+            desk.open();
+            desk.at_once(|own| {
+                own.folder.note.stop_asked = stop_asked;
+                desk.has_ended.store(true, Ordering::Release);
+            });
+            let run = desk.news(|news| match news {
+                News::RunChange(change) => change.run,
+                _ => None,
+            });
+            assert_eq!(run.status, status);
+            assert!(run.ended.is_some() && run.time.is_some(), "{run:?}");
+        }
+    }
+
+    #[test]
+    fn a_run_that_never_began_can_be_opened_from_the_list() {
+        for (stop_asked, status) in [(false, RunStatus::Failed), (true, RunStatus::Stopped)] {
+            let desk = Desk::new(NOBODY);
+            desk.at_once(|own| {
+                own.folder.note.stop_asked = stop_asked;
+                desk.has_ended.store(true, Ordering::Release);
+            });
+            while !desk.runs.shared.state().own[0].is_over {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            desk.runs.show_list(true);
+            let mut list = RunList::default();
+            let line = desk.news(|news| {
+                match news {
+                    News::Runs(whole) => list = whole,
+                    News::RunsChange(change) => list.apply(&change),
+                    _ => {}
+                }
+                list.lines.first().cloned()
+            });
+            assert_eq!((line.id.as_str(), line.status), (ID, status));
+            assert!(line.can_open && !line.can_stop);
+            assert!(line.ended.is_some() && line.time.is_some(), "{line:?}");
+            assert!(desk.runs.open(&line.id).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_run_that_cannot_be_asked_to_stop_counts_as_asked() {
+        let desk = Desk::new(NOBODY);
+        let error = desk.runs.stop(ID).unwrap_err();
+        assert!(error.contains("once more"), "{error}");
+        let note = RunFolder::named(&desk.runs.computer.places, ID)
+            .unwrap()
+            .note;
+        assert!(note.stop_asked);
+        assert!(desk.runs.stop(ID).is_err());
+        assert!(desk.runs.shared.state().own[0].told_twice.is_some());
+    }
+
+    /// `ping` doesn't wait for the event, as `cof` doesn't.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_that_cannot_be_asked_to_stop_is_ended_the_second_time() {
+        let mut command = std::process::Command::new("ping");
+        command.args(["-n", "60", "127.0.0.1"]);
+        command.stdout(std::process::Stdio::null());
+        let started = Instant::now();
+        let mut child = command.spawn().unwrap();
+        let desk = Desk::new(child.id());
+        assert!(desk.runs.stop(ID).is_err());
+        assert!(child.try_wait().unwrap().is_none());
+        desk.runs.stop(ID).unwrap();
+        child.wait().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(30));
     }
 }

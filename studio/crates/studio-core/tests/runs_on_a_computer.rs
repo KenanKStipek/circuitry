@@ -436,9 +436,10 @@ fn a_run_that_never_began_says_what_the_engine_printed() {
     page.wait("failure", |page| page.status() == Some(RunStatus::Failed));
     let run = &page.view.as_ref().unwrap().run;
     assert!(run.error.as_ref().unwrap().contains("open"), "{run:?}");
+    assert!(run.ended.is_some(), "{run:?}");
     page.wait("line", |page| {
         let line = page.line(&id);
-        line.is_some_and(|line| line.status == RunStatus::Failed)
+        line.is_some_and(|line| line.status == RunStatus::Failed && line.can_open)
     });
 }
 

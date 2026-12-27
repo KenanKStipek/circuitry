@@ -520,8 +520,10 @@ fn without_files(
         entry.line.group = RunGroup::Finished;
         return entry;
     }
-    let end = source.end.as_ref();
+    // The Studio's own note is still there for a run that the engine refused.
+    let (end, note) = (source.end.as_ref(), source.note.as_ref());
     let ended_at = end.map(|end| end.ended_at.clone());
+    let ended_at = ended_at.or_else(|| note?.ended_at.clone());
     let started = source.started_at.as_deref();
     let took = started.zip(ended_at.as_deref());
     let took = took.and_then(|(from, to)| observe::duration_seconds(from, to));
@@ -535,6 +537,7 @@ fn without_files(
             engine: source.files.engine.unwrap_or_default(),
             status: match end.is_some_and(|end| end.ok) {
                 true => RunStatus::Ended,
+                false if note.is_some_and(|note| note.stop_asked) => RunStatus::Stopped,
                 false => RunStatus::Failed,
             },
             started: source.started_at.clone(),
@@ -546,7 +549,7 @@ fn without_files(
             eta: None,
             failed_in: None,
             phases: Vec::new(),
-            can_open: false,
+            can_open: note.is_some(),
             can_stop: false,
         },
         label: source.files.label,
