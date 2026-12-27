@@ -200,20 +200,16 @@ pub struct Input {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct Problem {
-    pub code: Code,
+    /// What kind of problem it is, in the word that `cof check --json` has for it:
+    /// `unknown-key`. Later versions have more of them, so one that isn't known
+    /// is like `other`.
+    pub code: String,
     pub severity: Severity,
     pub message: String,
     pub document_path: String,
     pub span: Option<Span>,
     /// The one edit that puts it right.
     pub fix: Option<Fix>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
-#[serde(rename_all = "kebab-case")]
-pub enum Code {
-    YamlSyntax,
-    Other,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -492,10 +488,7 @@ impl From<found::Input> for Input {
 impl From<found::Problem> for Problem {
     fn from(found: found::Problem) -> Self {
         Problem {
-            code: match found.code {
-                found::Code::YamlSyntax => Code::YamlSyntax,
-                found::Code::Other => Code::Other,
-            },
+            code: word_for(found.code),
             severity: match found.severity {
                 found::Severity::Error => Severity::Error,
                 found::Severity::Warning => Severity::Warning,
@@ -508,6 +501,13 @@ impl From<found::Problem> for Problem {
                 text: fix.text,
             }),
         }
+    }
+}
+
+fn word_for(code: found::Code) -> String {
+    match serde_json::to_value(code) {
+        Ok(serde_json::Value::String(word)) => word,
+        _ => "other".to_string(),
     }
 }
 
