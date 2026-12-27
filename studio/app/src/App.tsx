@@ -66,6 +66,7 @@ export function App(props: AppProps) {
     width.addEventListener("change", onWidth);
     props.core
       .setMenu(menuCommands(), (id) => run(id, "menu"))
+      .then(() => studio.openLastFolder())
       .then(() => props.core.pageReady())
       .catch((error: unknown) => toast.error(String(error)));
     return () => {

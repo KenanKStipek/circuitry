@@ -13,7 +13,7 @@ export function TopBar() {
     <header class={["top", { "with-window-buttons": studio.info.platform === "macos" }]} data-tauri-drag-region="deep">
       <span class="name">studio</span>
       <h1>{SCREEN_NAMES[studio.screen()]}</h1>
-      <Show when={studio.screen() === "settings" ? "Theme" : studio.folder()}>
+      <Show when={studio.screen() === "settings" ? "Theme" : studio.folder()?.path}>
         {(about) => (
           <>
             <span class="faint">·</span>

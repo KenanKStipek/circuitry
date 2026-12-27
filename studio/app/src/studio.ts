@@ -1,5 +1,5 @@
 import { createContext, createSignal, useContext, type Accessor } from "solid-js";
-import type { AppInfo, Core, Settings, Theme } from "./core/core";
+import type { AppInfo, Core, OpenedFolder, Settings, Theme } from "./core/core";
 import type { DrawingControls } from "./drawing/Drawing";
 import { toast } from "./kit/toast";
 import { nextTheme, themeInUse, themeNamed, withFollowSystem, withTheme } from "./themes/choose-theme";
@@ -25,7 +25,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const [screen, setScreen] = createSignal<Screen>("runs");
   const [lastTab, setLastTab] = createSignal<Tab>("runs");
   const [settings, setSettings] = createSignal(saved);
-  const [folder, setFolder] = createSignal(info.folder);
+  const [folder, setFolder] = createSignal<OpenedFolder | null>(null);
   const [previewed, setPreviewed] = createSignal<string | null>(null);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [helpOpen, setHelpOpen] = createSignal(false);
@@ -49,6 +49,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     themes,
     screen,
     settings,
+    /** The folder that is open. */
     folder,
     paletteOpen,
     setPaletteOpen,
@@ -81,6 +82,15 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       setPreviewed(null);
       setDrawerOpen(false);
       setScreen(lastTab());
+    },
+    /** Opens the folder of the last time, once the page is there. */
+    async openLastFolder() {
+      try {
+        const last = await core.openLastFolder();
+        if (last) setFolder(last);
+      } catch (error) {
+        failed(error);
+      }
     },
     async openFolder() {
       try {

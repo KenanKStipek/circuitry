@@ -1,4 +1,5 @@
 import type { Core, Inspection, Platform, Settings, Theme } from "./core";
+import { standInFolder } from "./stand-in-folder";
 import recordedThemes from "./recorded-themes.json";
 
 /** What a first start has (`Settings::default` in `studio-core`). */
@@ -33,7 +34,11 @@ const NOTHING: Inspection = {
  */
 export function standInCore(address = new URLSearchParams(location.search)): Core {
   const platform = (address.get("platform") ?? "macos") as Platform;
+  const folder = standInFolder(recordedDocuments);
+  const inspect = async (text: string) =>
+    (await recordedDocuments()).find((document) => document.text === text)?.inspection ?? NOTHING;
   return {
+    ...folder,
     themes: async () => recordedThemes as Theme[],
     async settings() {
       const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Settings>;
@@ -43,10 +48,10 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
     async saveSettings(settings) {
       localStorage.setItem(KEY, JSON.stringify(settings));
     },
-    appInfo: async () => ({ version: "0.0.0", platform, folder: null }),
-    chooseFolder: async () => "~/code/parse-duration",
+    appInfo: async () => ({ version: "0.0.0", platform }),
     /** Only knows the recorded texts. Any other one is empty here. */
-    inspect: async (text) => (await recordedDocuments()).find((document) => document.text === text)?.inspection ?? NOTHING,
+    inspect,
+    checkDocument: (_path, text) => inspect(text),
     setMenu: async () => {},
     async pageReady() {
       document.documentElement.dataset.ready = "true";

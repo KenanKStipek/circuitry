@@ -1,12 +1,19 @@
-//! What the page can ask for. A command takes no path from the page.
+//! What the page can ask for. It names a file by its path in the open folder, and a folder only if it
+//! was opened before.
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
 use specta::Type;
 use studio_core::document::{self, Inspection};
+use studio_core::examples::{self, Example};
+use studio_core::files::{self, FileText, Version, Written};
+use studio_core::project::{Folder, Look, OpenFile, Project, config_runtime};
 use studio_core::settings::{Settings, SettingsFile, short_path};
 use studio_core::themes::{self, Theme};
+use studio_core::vocabulary::{self, Key};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::menu::{self, MenuCommand};
@@ -16,6 +23,8 @@ use crate::window;
 pub struct Studio {
     home: PathBuf,
     pub file: SettingsFile,
+    /// The folder that is open.
+    project: Mutex<Option<Project>>,
     /// Started with `--smoke`: leave as soon as the page is ready.
     smoke: bool,
 }
@@ -26,9 +35,41 @@ impl Studio {
         Ok(Studio {
             file: SettingsFile::in_home(&home),
             home,
+            project: Mutex::new(None),
             smoke,
         })
     }
+
+    fn project(&self) -> MutexGuard<'_, Option<Project>> {
+        // A panic while a folder was looked at leaves nothing half done in it.
+        self.project.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Does something with the open folder.
+    fn in_project<T>(
+        &self,
+        act: impl FnOnce(&mut Project) -> Result<T, String>,
+    ) -> Result<T, String> {
+        act(self.project().as_mut().ok_or("No folder is open")?)
+    }
+
+    fn open(&self, path: &Path) -> Result<OpenedFolder, String> {
+        let project = Project::open(path)?;
+        let opened = OpenedFolder {
+            path: short_path(path, &self.home),
+            folder: project.folder().clone(),
+        };
+        self.file.save_folder(path)?;
+        *self.project() = Some(project);
+        Ok(opened)
+    }
+}
+
+#[derive(Serialize, Type)]
+pub struct OpenedFolder {
+    /// With `~` for the home folder.
+    path: String,
+    folder: Folder,
 }
 
 /// Which system it is, for its keys and its window buttons.
@@ -44,8 +85,6 @@ pub enum Platform {
 pub struct AppInfo {
     version: String,
     platform: Platform,
-    /// The folder that is open, with `~` for the home folder.
-    folder: Option<String>,
 }
 
 #[tauri::command]
@@ -69,7 +108,7 @@ pub fn save_settings(
 }
 
 #[tauri::command]
-pub fn app_info(studio: State<'_, Studio>) -> AppInfo {
+pub fn app_info() -> AppInfo {
     AppInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: if cfg!(target_os = "macos") {
@@ -79,20 +118,16 @@ pub fn app_info(studio: State<'_, Studio>) -> AppInfo {
         } else {
             Platform::Linux
         },
-        folder: studio
-            .file
-            .folder()
-            .map(|folder| short_path(&folder, &studio.home)),
     }
 }
 
-/// Asks for a folder with the system's own dialog, and remembers it. Nothing in it is read or
-/// run. Answers with its short path, or with nothing when the person changed their mind.
+/// Asks for a folder with the system's own dialog, opens it and remembers it. Nothing in it is run.
+/// Answers with nothing when the person changed their mind.
 #[tauri::command]
 pub async fn choose_folder(
     window: WebviewWindow,
     studio: State<'_, Studio>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<OpenedFolder>, String> {
     let mut dialog = rfd::AsyncFileDialog::new()
         .set_title("Open a Folder")
         .set_parent(&window);
@@ -102,8 +137,94 @@ pub async fn choose_folder(
     let Some(chosen) = dialog.pick_folder().await else {
         return Ok(None);
     };
-    studio.file.save_folder(chosen.path())?;
-    Ok(Some(short_path(chosen.path(), &studio.home)))
+    studio.open(chosen.path()).map(Some)
+}
+
+/// Opens the folder again that was open at the last end, if it is still there.
+#[tauri::command(async)]
+pub fn open_last_folder(studio: State<'_, Studio>) -> Result<Option<OpenedFolder>, String> {
+    studio
+        .file
+        .folder()
+        .map(|folder| studio.open(&folder))
+        .transpose()
+}
+
+/// The folders opened lately, the last one first.
+#[tauri::command]
+pub fn recent_folders(studio: State<'_, Studio>) -> Vec<String> {
+    let folders = studio.file.folders();
+    folders
+        .iter()
+        .map(|folder| short_path(folder, &studio.home))
+        .collect()
+}
+
+/// Opens one of `recent_folders`, by the path that it has there.
+#[tauri::command(async)]
+pub fn open_recent_folder(studio: State<'_, Studio>, path: String) -> Result<OpenedFolder, String> {
+    let mut folders = studio.file.folders().into_iter();
+    let folder = folders.find(|folder| short_path(folder, &studio.home) == path);
+    studio.open(&folder.ok_or_else(|| format!("The folder {path} is gone"))?)
+}
+
+/// What changed on the disk: in the folder, and in the files that are open.
+#[tauri::command(async)]
+pub fn look(studio: State<'_, Studio>, open: Vec<OpenFile>) -> Result<Look, String> {
+    studio.in_project(|project| Ok(project.look(&open)))
+}
+
+#[tauri::command(async)]
+pub fn read_file(studio: State<'_, Studio>, path: String) -> Result<FileText, String> {
+    studio.in_project(|project| project.read(&path))
+}
+
+/// Writes a file if it still is what the page has seen; without `seen`, if there is none.
+#[tauri::command(async)]
+pub fn write_file(
+    studio: State<'_, Studio>,
+    path: String,
+    text: String,
+    seen: Option<Version>,
+) -> Result<Written, String> {
+    studio.in_project(|project| project.write(&path, &text, seen.as_ref()))
+}
+
+/// Makes a new document, empty or from an example. Answers with its path in the folder.
+#[tauri::command(async)]
+pub fn create_document(
+    studio: State<'_, Studio>,
+    path: String,
+    example: Option<String>,
+) -> Result<String, String> {
+    studio.in_project(|project| project.create(&path, example.as_deref()))
+}
+
+/// What a new document can start from.
+#[tauri::command]
+pub fn document_examples() -> Vec<Example> {
+    examples::all()
+}
+
+/// The keys that a document can have.
+#[tauri::command]
+pub fn vocabulary() -> BTreeMap<String, Vec<Key>> {
+    vocabulary::vocabulary()
+}
+
+/// The full check of a document's text, with what needs the disk: the files it names, and the config.
+/// It runs nothing.
+#[tauri::command(async)]
+pub fn check_document(
+    studio: State<'_, Studio>,
+    path: String,
+    text: String,
+) -> Result<Inspection, String> {
+    // Not while the folder is held: a check can take longer than a look.
+    let root = studio.in_project(|project| Ok(project.root().to_path_buf()))?;
+    files::locate(&root, &path)?;
+    let runtime = config_runtime(&root, &studio.home);
+    Ok(document::check(&root, &path, &text, runtime))
 }
 
 /// What is in a document's text: its steps, inputs and problems. It runs nothing and reads no file.

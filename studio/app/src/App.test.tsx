@@ -28,7 +28,7 @@ async function open({ settings = firstSettings, core = {} }: { settings?: Settin
     core: all,
     themes: recordedThemes as Theme[],
     settings,
-    info: { version: "1.2.3", platform: "linux", folder: null },
+    info: { version: "1.2.3", platform: "linux" },
     systemDark,
   });
   render(() => (
@@ -67,7 +67,7 @@ describe("the screens", () => {
   });
 
   it("show the folder once one is open, and keep the old one when the person changes their mind", async () => {
-    const chooseFolder = vi.fn(async () => "~/code/parse-duration" as string | null);
+    const chooseFolder = vi.fn(() => standInCore(new URLSearchParams()).chooseFolder());
     const { press } = await open({ core: { chooseFolder } });
     fireEvent.click(screen.getByRole("button", { name: "Open a Folder to Begin…" }));
     await settle();
@@ -76,6 +76,12 @@ describe("the screens", () => {
     await press("o", { ctrlKey: true });
     expect(chooseFolder).toHaveBeenCalledTimes(2);
     expect(screen.getByText("~/code/parse-duration")).toBeTruthy();
+  });
+
+  it("open the folder of the last time at the start", async () => {
+    const openLastFolder = () => standInCore(new URLSearchParams()).chooseFolder();
+    const { studio } = await open({ core: { openLastFolder } });
+    expect(studio.folder()?.folder.files.map(({ path }) => path)).toContain("issue.yml");
   });
 
   it("tell the person when something fails", async () => {

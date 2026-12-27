@@ -70,6 +70,29 @@ fn the_pages_recorded_documents_are_these() {
     );
 }
 
+/// The keys and the examples, as the page's stand-in for the app answers with them.
+#[test]
+fn the_pages_recorded_vocabulary_is_this() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../app/src/core/recorded-vocabulary.json"
+    );
+    let now = serde_json::json!({
+        "vocabulary": studio_core::vocabulary::vocabulary(),
+        "examples": studio_core::examples::all(),
+        "empty": studio_core::examples::EMPTY,
+    });
+    let now = format!("{now}\n");
+    if std::env::var_os("UPDATE_RECORDED").is_some() {
+        std::fs::write(path, &now).unwrap();
+    }
+    let recorded = std::fs::read_to_string(path).unwrap_or_default();
+    assert!(
+        recorded.replace("\r\n", "\n") == now,
+        "recorded-vocabulary.json isn't what the core says now: UPDATE_RECORDED=1 writes it again"
+    );
+}
+
 /// Only `mistakes` is meant to have some.
 #[test]
 fn the_drawings_documents_are_right() {

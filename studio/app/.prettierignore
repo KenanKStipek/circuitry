@@ -7,4 +7,5 @@ src-tauri
 src/core/bindings.ts
 src/core/recorded-themes.json
 src/core/recorded-documents.json
+src/core/recorded-vocabulary.json
 src/test/font-widths.json

@@ -1,0 +1,90 @@
+import type { Core, FileText, ProjectFile, Version, Vocabulary, Example } from "./core";
+import recorded from "./recorded-vocabulary.json";
+
+type FolderCore = Pick<
+  Core,
+  | "chooseFolder"
+  | "openLastFolder"
+  | "recentFolders"
+  | "openRecentFolder"
+  | "look"
+  | "readFile"
+  | "writeFile"
+  | "createDocument"
+  | "documentExamples"
+  | "vocabulary"
+>;
+
+/** The files of the folder that the stand-in opens, and the recorded documents that are in them. */
+const DOCUMENTS = { "issue.yml": "issue", "triage.yml": "patterns/classify_then_route", "release.yml": "chain" };
+const PROMPTS = { "prompts/tone.md": "Write as you would to a colleague.\n", "tests/issue.yml": "replies: []\n" };
+
+const PATH = "~/code/parse-duration";
+
+/**
+ * A folder in the browser's memory, with the rules of `studio-core`'s `project`. Tests change its
+ * files as another program would, with `studioDisk` on the page's window.
+ */
+export function standInFolder(documents: () => Promise<{ name: string; text: string }[]>): FolderCore {
+  let disk: Map<string, string> | undefined;
+  let shown = "";
+  const files = async () => {
+    if (disk) return disk;
+    const all = await documents();
+    const text = (name: string) => all.find((document) => document.name === name)?.text ?? "";
+    disk = new Map([...Object.entries(DOCUMENTS).map(([path, name]) => [path, text(name)] as const), ...Object.entries(PROMPTS)]);
+    if (typeof window !== "undefined") Object.assign(window, { studioDisk: disk });
+    return disk;
+  };
+  // The text itself tells contents apart as well as a digest of it.
+  const asFile = (text: string | undefined): FileText | null => (text === undefined ? null : { text, version: text as Version });
+  const list = async () => {
+    const kindOf = (path: string, text: string): ProjectFile["kind"] =>
+      /^effects:/m.test(text) ? "document" : path.startsWith("tests/") ? "test" : "prompt";
+    const found = Array.from(await files(), ([path, text]): ProjectFile => ({ path, kind: kindOf(path, text) }));
+    const inFolder = ({ path }: ProjectFile) => (path.includes("/") ? 1 : 0);
+    found.sort((a, b) => inFolder(a) - inFolder(b) || (a.path < b.path ? -1 : 1));
+    return { name: "parse-duration", branch: "main", files: found, cut: false };
+  };
+  const open = async () => {
+    const folder = await list();
+    shown = JSON.stringify(folder);
+    return { path: PATH, folder };
+  };
+  return {
+    chooseFolder: open,
+    openLastFolder: async () => null,
+    recentFolders: async () => [PATH],
+    openRecentFolder: open,
+    async look(openFiles) {
+      const now = await files();
+      const folder = await list();
+      const isNew = JSON.stringify(folder) !== shown;
+      shown = JSON.stringify(folder);
+      const changed = openFiles.filter(({ path, version }) => now.get(path) !== version);
+      return { folder: isNew ? folder : null, changed: changed.map(({ path }) => ({ path, now: asFile(now.get(path)) })) };
+    },
+    async readFile(path) {
+      const file = asFile((await files()).get(path));
+      if (!file) throw new Error(`${path} is gone`);
+      return file;
+    },
+    async writeFile(path, text, seen) {
+      const now = (await files()).get(path);
+      if ((now ?? null) !== seen) return { result: "changed", now: asFile(now) };
+      (await files()).set(path, text);
+      return { result: "saved", version: text as Version };
+    },
+    async createDocument(path, example) {
+      const name = /\.ya?ml$/i.test(path) ? path : `${path}.yml`;
+      const now = await files();
+      if (now.has(name)) throw new Error(`There is a file ${name} already`);
+      const text = example === null ? recorded.empty : (await documents()).find((document) => document.name === example)?.text;
+      if (text === undefined) throw new Error(`There is no example “${example}”`);
+      now.set(name, text);
+      return name;
+    },
+    documentExamples: async () => recorded.examples as Example[],
+    vocabulary: async () => recorded.vocabulary as Vocabulary,
+  };
+}
