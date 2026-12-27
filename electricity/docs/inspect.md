@@ -301,6 +301,6 @@ a picture for an adapter that takes none.
 
 Everything in the document that `cof` runs and electricity can't, not only the
 first, in the order of the text. `kind` is `tool`, `adapter`, `field` (a key
-of the document, such as `ref` or `plugins`) or `format`. `message` is the
+of the document, such as `plugins`) or `format`. `message` is the
 sentence a run is refused with. A value that is only known when a step runs,
 such as an adapter that a template names, can't be in this list.

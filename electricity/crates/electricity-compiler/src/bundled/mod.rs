@@ -233,6 +233,35 @@ mod tests {
         }
     }
 
+    /// As a file on the disk is, and none that is on the disk.
+    #[test]
+    fn a_document_of_it_reads_files_of_it() {
+        let origin = crate::DocumentOrigin::LimitedFile {
+            document_dir: root().join("learn"),
+            confinement_root: root(),
+        };
+        let compile = |file: &str| {
+            let text = format!("effects: [{{type: yield, name: y, template: {{file: '{file}'}}}}]");
+            let document = electricity_yaml::load_yaml(&text).unwrap();
+            crate::compile_document(&document, &origin).map(|program| format!("{program:?}"))
+        };
+        let program = compile("../utilities/refine.yml").unwrap();
+        assert!(program.contains("Revises content to address feedback"));
+        assert!(
+            compile("nowhere.yml")
+                .unwrap_err()
+                .0
+                .contains("nowhere.yml")
+        );
+        for (out, why) in [
+            ("../../../etc/hosts", "resolves outside the project"),
+            ("/etc/hosts", "must be a relative path"),
+        ] {
+            let refused = compile(out).unwrap_err().0;
+            assert!(refused.contains(why), "{refused}");
+        }
+    }
+
     #[test]
     fn stems_are_pythons() {
         for (file, stem) in [

@@ -322,10 +322,7 @@ pub fn allowlists(config: &CircuitryConfig) -> Allowlists {
 /// shell,shell`) must not survive into a second engine's own output as
 /// a duplicate. Also read by a `use: ref:` child's own capability-
 /// consent re-check (`core/use.py::UseRuntime._capability_allow_
-/// override`), which electricity does not build yet (DESIGN.md's own
-/// `use: {ref: ...}` refusal) -- that half of the port has no
-/// observable effect on any document electricity runs today, kept so a
-/// later `use: ref:` port finds the plumbing already in place.
+/// override`).
 pub fn capability_allow(allow_capabilities: &[String]) -> Vec<String> {
     let mut sorted = allow_capabilities.to_vec();
     sorted.sort();

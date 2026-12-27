@@ -1,6 +1,6 @@
 //! `use` effect execution (`core/use.py::UseRuntime.execute`) --
-//! issue #469. A child orchestration, loaded from a `path:`
-//! or rendered from `inline:`, runs isolated ([`run_isolated`], shared
+//! issue #469. A child orchestration, loaded from a `path:`, looked up in a
+//! library by a `ref:` or rendered from `inline:`, runs isolated ([`run_isolated`], shared
 //! with decomposition) and its outputs are mapped back
 //! under the parent node in one of three modes (explicit `outputs:`,
 //! auto-generated from the child's own `interface.outputs`, or full

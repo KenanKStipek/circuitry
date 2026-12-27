@@ -480,3 +480,175 @@ fn refresh_message(reference: &str, unfetched: &[(&str, String)]) -> String {
         commands.collect::<Vec<_>>().join(" "),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder with *files*, gone at the end.
+    struct Folders(PathBuf);
+
+    impl Folders {
+        fn with(test: &str, files: &[(&str, &str)]) -> Self {
+            let name = format!("electricity-library-sources-{test}-{}", std::process::id());
+            let root = document_path(&std::env::temp_dir()).join(name);
+            let _ = std::fs::remove_dir_all(&root);
+            for (file, text) in files {
+                let file = root.join(file);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, text).unwrap();
+            }
+            Folders(root)
+        }
+
+        /// The `runtime:` block whose sources are *specs*, with `ROOT` for this
+        /// folder.
+        fn runtime(&self, specs: &str) -> Value {
+            let specs = specs.replace("ROOT", &self.0.display().to_string());
+            electricity_yaml::load_yaml(&format!("library: {{sources: [{specs}]}}")).unwrap()
+        }
+
+        /// What *reference* leads to: its source, the file from this folder and
+        /// the other sources that have one.
+        fn found(&self, runtime: &Value, reference: &str) -> Option<(String, String, Vec<String>)> {
+            let registry = Registry::from_runtime(Some(runtime)).unwrap();
+            let entry = registry.resolve(reference).unwrap()?;
+            let file = entry.path.strip_prefix(&self.0).unwrap_or(&entry.path);
+            Some((entry.source, file.display().to_string(), entry.also_in))
+        }
+    }
+
+    impl Drop for Folders {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn at(source: &str, file: &str, also_in: &[&str]) -> Option<(String, String, Vec<String>)> {
+        let also_in = also_in.iter().map(|name| name.to_string()).collect();
+        Some((source.to_string(), file.to_string(), also_in))
+    }
+
+    #[test]
+    fn the_first_source_with_a_name_has_it() {
+        let folders = Folders::with(
+            "order",
+            &[
+                ("one/both.yml", ""),
+                ("two/both.yaml", ""),
+                ("two/deep/my_part.yml", ""),
+                ("two/critique.yml", ""),
+                ("two/notes.md", ""),
+            ],
+        );
+        let runtime = folders.runtime(
+            "{type: folder, path: ROOT/one}, {type: Folder, path: ROOT/two, name: other}, \
+             {type: curation}",
+        );
+        let found = |reference| folders.found(&runtime, reference);
+        assert_eq!(found("both"), at("one", "one/both.yml", &["other"]));
+        assert_eq!(found("other:both"), at("other", "two/both.yaml", &[]));
+        for name in ["deep/my_part", "my_part", "my-part", "other:my-part"] {
+            assert_eq!(
+                found(name),
+                at("other", "two/deep/my_part.yml", &[]),
+                "{name}"
+            );
+        }
+        let critique = at("other", "two/critique.yml", &["curation"]);
+        assert_eq!(found("critique"), critique);
+        let bundled = "/(circuitry)/curation/utilities/critique.yml";
+        assert_eq!(found("curation:critique"), at("curation", bundled, &[]));
+        for name in [
+            "one:my_part",
+            "nobody:both",
+            "notes",
+            "notes.md",
+            "Both",
+            "",
+        ] {
+            assert_eq!(found(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_manifest_names_its_folders_files() {
+        let manifest = r#"{"entries": [
+            {"file": "a.yml", "name": "fancy/name"}, {"name": "b"}, {"file": "gone.yml", "name": "gone"}
+        ]}"#;
+        let folders = Folders::with(
+            "manifest",
+            &[
+                ("s/a.yml", ""),
+                ("s/b.yml", ""),
+                ("s/manifest.json", manifest),
+            ],
+        );
+        let runtime = folders.runtime("{type: folder, path: ROOT/s}");
+        for (name, file) in [
+            ("fancy/name", "s/a.yml"),
+            ("name", "s/a.yml"),
+            ("a", "s/a.yml"),
+        ] {
+            assert_eq!(folders.found(&runtime, name), at("s", file, &[]), "{name}");
+        }
+        assert_eq!(folders.found(&runtime, "b"), at("s", "s/b.yml", &[]));
+        assert_eq!(folders.found(&runtime, "gone"), None);
+    }
+
+    /// An entry says which commit it is from by the name of its source, and a
+    /// name that two have means the first.
+    #[test]
+    fn a_repository_is_what_was_fetched_of_it() {
+        let folders = Folders::with(
+            "fetched",
+            &[
+                ("cache/hub/index.json", r#"{"sha": "abc"}"#),
+                ("cache/hub/abc/part.yml", ""),
+                ("cache/hub/old/before.yml", ""),
+            ],
+        );
+        let hub = "{type: github, repo: owner/hub, cache_dir: ROOT/cache}";
+        let never = "{type: github, repo: owner/never, ref: v2, cache_dir: ROOT/cache}";
+        let runtime = folders.runtime(&format!("{hub}, {never}"));
+        let registry = Registry::from_runtime(Some(&runtime)).unwrap();
+        let entry = registry.resolve("part").unwrap().unwrap();
+        assert_eq!(entry.path, folders.0.join("cache/hub/abc/part.yml"));
+        assert_eq!(entry.fetched.unwrap().commit, "abc");
+        let refused = "use ref 'before' cannot be resolved: Library source 'never' (owner/never@v2) \
+                       has not been fetched yet — run `cof library refresh never`. Run `cof library \
+                       refresh never` before this orchestration runs.";
+        assert_eq!(registry.resolve("before").unwrap_err(), refused);
+        assert_eq!(registry.resolve("hub:before"), Ok(None));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_library_is_known_and_can_be_hidden() {
+        let folders = Folders::with(
+            "links",
+            &[("mine.yml", ""), ("s/real.yml", ""), ("t/a.yml", "")],
+        );
+        for (link, to) in [
+            ("a", "../mine.yml"),
+            ("gone", "../gone.yml"),
+            ("own", "real.yml"),
+        ] {
+            std::os::unix::fs::symlink(to, folders.0.join(format!("s/{link}.yml"))).unwrap();
+        }
+        let runtime = folders.runtime("{type: folder, path: ROOT/s}, {type: folder, path: ROOT/t}");
+        let registry = || Registry::from_runtime(Some(&runtime)).unwrap();
+        let entry = |registry: &Registry, name: &str| registry.resolve(name).unwrap();
+        let out = entry(&registry(), "a").unwrap();
+        assert!(out.leads_out && out.source == "s");
+        assert!(out.is_outside(Some(&folders.0.join("t"))));
+        assert!(!out.is_outside(None), "the user's own document may");
+        assert!(!entry(&registry(), "own").unwrap().leads_out);
+        // To a document that may not read the user's files, it isn't there.
+        let limited = registry().without_links_out(&folders.0.join("t"));
+        assert_eq!(entry(&limited, "a").unwrap().source, "t");
+        assert_eq!(entry(&limited, "s:a"), None);
+        assert_eq!(entry(&limited, "s:gone"), None);
+        assert!(entry(&limited, "own").is_some());
+    }
+}

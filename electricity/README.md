@@ -26,6 +26,14 @@ subset of the language:
   [What electricity can't run yet](#what-electricity-cant-run-yet), below,
   refuses anything else with a preview message pointing at `cof run`, before
   any state is written.
+- **Library documents.** `use: {ref: ...}` finds what is on your computer
+  already, in the order of `runtime.library.sources`: the library that comes
+  with Circuitry (it is inside the binary), a folder of yours, and a GitHub
+  repository that `cof library refresh` has fetched. electricity never
+  downloads: a repository that was never fetched is refused, with the command
+  to type. A document that can do more than answer needs your yes, as with
+  `cof`, and a yes from `cof trust` holds for both.
+  `electricity run` itself still takes a path, not a library name.
 - **Secrets and `save_to`.** `runtime.secrets.<name>` (the Keychain, a
   command or an environment variable) and a document's own
   `{secret: <name>}` resolve at dispatch, in an `http` effect's
@@ -105,7 +113,7 @@ subset of the language:
 ## What electricity can't run yet
 
 - **Tool providers.** electricity builds <!-- doc-counts:start electricity-tool-count -->36<!-- doc-counts:end electricity-tool-count --> of Circuitry's <!-- doc-counts:start tool-plugin-count -->77<!-- doc-counts:end tool-plugin-count --> tool plugins
-  (the list above). A document, or a `use: {path:}` child, naming any of the
+  (the list above). A document, or one that it uses, naming any of the
   other <!-- doc-counts:start electricity-unsupported-count -->41<!-- doc-counts:end electricity-unsupported-count --> is
   refused before the run starts; a plan compiled
   mid-run that names one (an inline `use`, a reflector plan or a
@@ -137,8 +145,14 @@ subset of the language:
   `--validate-only`, `--json`, `--verbose`/`-v`, `--tail`,
   `--skip-preflight`; `--model`, `--explain-routing`, `--decompose-out`,
   and the four complexity switches `--scoring`/`--routing`/`--decompose`/
-  `--split` (each with its own `--no-...` form). `.toon` documents and
-  `use: {ref: ...}` are refused. Windows isn't supported.
+  `--split` (each with its own `--no-...` form). `.toon` documents are
+  refused. Windows isn't supported.
+- **The bundled orchestrations.** 26 of the 28 that come with Circuitry use
+  only what electricity has. `recipes/comic_strip` needs `comfyui`, and
+  `learn/surrealdb_roundtrip` needs `surrealdb`.
+- **Library sources.** Fetching a repository (`cof library refresh`), listing
+  what the sources have (`cof list`) and giving consent (`cof trust`) stay
+  with `cof`.
 - **Known gaps, tracked:** schema error wording and order (#528); rare
   JSON Schema shapes (#507); a reflector plan containing a date (#512).
 

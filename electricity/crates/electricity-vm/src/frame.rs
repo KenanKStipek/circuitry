@@ -662,6 +662,38 @@ mod tests {
     }
 
     #[test]
+    fn a_library_entry_is_on_the_runs_list_once_and_a_childs_as_in_cof() {
+        let pin = |name: &str, at: &str| {
+            let keys = [
+                ("ref", name),
+                ("source", "s"),
+                ("path", name),
+                ("resolved_at", at),
+            ];
+            Value::Dict(
+                keys.map(|(key, text)| (Value::from(key), Value::from(text)))
+                    .into(),
+            )
+        };
+        let refs = |pins: &LibraryPins| -> Vec<String> {
+            let name = |pin: &Value| pin.as_dict().unwrap()[&Value::from("ref")].py_str();
+            pins.list().iter().map(name).collect()
+        };
+        let run = LibraryPins::default();
+        // The run has used none yet: what this child uses stays its own.
+        let early = run.of_a_child();
+        early.record(pin("early", "1"));
+        assert_eq!(refs(&run), [""; 0]);
+        run.record(pin("a", "1"));
+        run.record(pin("a", "2"));
+        let late = run.of_a_child();
+        late.record(pin("late", "3"));
+        late.record(pin("a", "4"));
+        assert_eq!(refs(&run), ["a", "late"]);
+        assert_eq!(refs(&early), ["early"]);
+    }
+
+    #[test]
     fn root_frame_leaves_an_ordinary_named_path_unchanged() {
         // Named container (`Store.child(name)`): a `dynamic`/`if` child's
         // own compiled path is already globally absolute, so the root

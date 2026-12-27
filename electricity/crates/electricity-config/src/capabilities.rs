@@ -11,8 +11,8 @@
 //! default_cache_root`) is naming the exact same fetched content a
 //! library-name run would, so it is gated exactly as if it were one.
 //!
-//! electricity runs nothing from a library source by name, but its config
-//! file is `cof`'s, so [`is_cache_path`] looks where `LibraryRegistry.
+//! electricity fetches nothing into that cache, but its config file is
+//! `cof`'s, so [`is_cache_path`] looks where `LibraryRegistry.
 //! is_cache_path` does: the shared cache root, and the cache directory of
 //! every source in `runtime.library.sources` that sets its own.
 //!
