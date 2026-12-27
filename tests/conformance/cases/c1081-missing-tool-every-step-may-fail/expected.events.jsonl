@@ -1,0 +1,36 @@
+{"v":1,"seq":0,"ts":"2026-12-27T09:48:09.388Z","ev":"run_start","run_id":"03529d95-cce3-45ee-b3a0-9a42e11dac08","orchestration":"orchestration.yml","label":"c1081-missing-tool-every-step-may-fail","config":"config.json","engine":"cof 0.3.0","pid":76574}
+{"v":1,"seq":1,"ts":"2026-12-27T09:48:09.390Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-27T09:48:09.391Z","ev":"start","id":1,"path":"prime.own"}
+{"v":1,"seq":3,"ts":"2026-12-27T09:48:09.391Z","ev":"end","id":1,"path":"prime.own","ok":false,"ms":0,"error":"awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk)."}
+{"v":1,"seq":4,"ts":"2026-12-27T09:48:09.391Z","ev":"start","id":2,"path":"prime.group"}
+{"v":1,"seq":5,"ts":"2026-12-27T09:48:09.391Z","ev":"start","id":3,"path":"prime.group.inside"}
+{"v":1,"seq":6,"ts":"2026-12-27T09:48:09.391Z","ev":"end","id":3,"path":"prime.group.inside","ok":false,"ms":0,"error":"awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk)."}
+{"v":1,"seq":7,"ts":"2026-12-27T09:48:09.391Z","ev":"start","id":4,"path":"prime.group.cleanup"}
+{"v":1,"seq":8,"ts":"2026-12-27T09:48:09.391Z","ev":"end","id":4,"path":"prime.group.cleanup","ok":false,"ms":0,"error":"awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk)."}
+{"v":1,"seq":9,"ts":"2026-12-27T09:48:09.391Z","ev":"end","id":2,"path":"prime.group","ok":false,"ms":0,"error":"group.inside: awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk)."}
+{"v":1,"seq":10,"ts":"2026-12-27T09:48:09.391Z","ev":"start","id":5,"path":"prime.outer"}
+{"v":1,"seq":11,"ts":"2026-12-27T09:48:09.392Z","ev":"start","id":6,"path":"prime.outer.maybe"}
+{"v":1,"seq":12,"ts":"2026-12-27T09:48:09.392Z","ev":"decision","path":"prime.outer.maybe","kind":"if","mode":"cel","branch":"then","values":{}}
+{"v":1,"seq":13,"ts":"2026-12-27T09:48:09.392Z","ev":"start","id":7,"path":"prime.outer.maybe.deep"}
+{"v":1,"seq":14,"ts":"2026-12-27T09:48:09.392Z","ev":"end","id":7,"path":"prime.outer.maybe.deep","ok":false,"ms":0,"error":"awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk)."}
+{"v":1,"seq":15,"ts":"2026-12-27T09:48:09.392Z","ev":"end","id":6,"path":"prime.outer.maybe","ok":false,"ms":0,"error":"deep: awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk)."}
+{"v":1,"seq":16,"ts":"2026-12-27T09:48:09.392Z","ev":"end","id":5,"path":"prime.outer","ok":false,"ms":0,"error":"outer.maybe: deep: awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk)."}
+{"v":1,"seq":17,"ts":"2026-12-27T09:48:09.392Z","ev":"start","id":8,"path":"prime.twice"}
+{"v":1,"seq":18,"ts":"2026-12-27T09:48:09.392Z","ev":"decision","path":"prime.twice","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{}}
+{"v":1,"seq":19,"ts":"2026-12-27T09:48:09.392Z","ev":"start","id":9,"path":"prime.twice.iter_0.pass"}
+{"v":1,"seq":20,"ts":"2026-12-27T09:48:09.392Z","ev":"end","id":9,"path":"prime.twice.iter_0.pass","ok":false,"ms":0,"error":"awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk)."}
+{"v":1,"seq":21,"ts":"2026-12-27T09:48:09.392Z","ev":"decision","path":"prime.twice","kind":"while","mode":"cel","continue":true,"iteration":1,"values":{}}
+{"v":1,"seq":22,"ts":"2026-12-27T09:48:09.392Z","ev":"start","id":10,"path":"prime.twice.iter_1.pass"}
+{"v":1,"seq":23,"ts":"2026-12-27T09:48:09.393Z","ev":"end","id":10,"path":"prime.twice.iter_1.pass","ok":false,"ms":0,"error":"awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk)."}
+{"v":1,"seq":24,"ts":"2026-12-27T09:48:09.393Z","ev":"end","id":8,"path":"prime.twice","ok":true,"ms":1}
+{"v":1,"seq":25,"ts":"2026-12-27T09:48:09.393Z","ev":"start","id":11,"path":"prime.once"}
+{"v":1,"seq":26,"ts":"2026-12-27T09:48:09.393Z","ev":"decision","path":"prime.once","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{}}
+{"v":1,"seq":27,"ts":"2026-12-27T09:48:09.393Z","ev":"start","id":12,"path":"prime.once.iter_0.pass"}
+{"v":1,"seq":28,"ts":"2026-12-27T09:48:09.393Z","ev":"end","id":12,"path":"prime.once.iter_0.pass","ok":false,"ms":0,"error":"awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk)."}
+{"v":1,"seq":29,"ts":"2026-12-27T09:48:09.393Z","ev":"end","id":11,"path":"prime.once","ok":true,"ms":0}
+{"v":1,"seq":30,"ts":"2026-12-27T09:48:09.393Z","ev":"start","id":13,"path":"prime.done"}
+{"v":1,"seq":31,"ts":"2026-12-27T09:48:09.393Z","ev":"end","id":13,"path":"prime.done","ok":true,"ms":0}
+{"v":1,"seq":32,"ts":"2026-12-27T09:48:09.393Z","ev":"start","id":14,"path":"prime.last"}
+{"v":1,"seq":33,"ts":"2026-12-27T09:48:09.393Z","ev":"end","id":14,"path":"prime.last","ok":false,"ms":0,"error":"awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk)."}
+{"v":1,"seq":34,"ts":"2026-12-27T09:48:09.393Z","ev":"end","id":0,"path":"prime","ok":true,"ms":3}
+{"v":1,"seq":35,"ts":"2026-12-27T09:48:09.393Z","ev":"run_end","ok":true}

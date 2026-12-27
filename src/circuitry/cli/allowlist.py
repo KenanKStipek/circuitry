@@ -371,6 +371,59 @@ def _walk_effects_usages(
         # `use` effects expand at compile time; not walked here either.
 
 
+@dataclass(frozen=True)
+class ToolUsage:
+    """One step's use of a tool: its own, or its ``mode: decision`` condition's."""
+
+    effect_name: str | None
+    #: Whether the run goes on when the step fails: its own ``on_error`` says
+    #: so, or that of a group around it.
+    may_fail: bool
+    params: dict[str, Any]
+    #: Whether a ``params_json`` can still set any of the params.
+    overlaid: bool
+
+
+def collect_tool_usages(orch: Any) -> dict[str, list[ToolUsage]]:
+    """For each tool that *orch* uses, every step that needs it. Walks as
+    :func:`walk_orchestration_refs` does, under the same names."""
+    usages: dict[str, list[ToolUsage]] = {}
+
+    def walk(effects: Any, group_may_fail: bool) -> None:
+        for effect in effects if isinstance(effects, list) else ():
+            if not isinstance(effect, dict):
+                continue
+            etype = _type_of(effect)
+            goes_on = ("break", "continue") if etype == "loop" else ("skip", "continue")
+            may_fail = group_may_fail or effect.get("on_error") in goes_on
+            if etype == "tool":
+                tool = str(effect.get("provider") or "").strip()
+            else:
+                tool = condition_tool(effect) or ""
+            if tool:
+                name, params = effect.get("name"), effect.get("params")
+                usages.setdefault(tool, []).append(
+                    ToolUsage(
+                        name if isinstance(name, str) else None,
+                        may_fail,
+                        params if isinstance(params, dict) else {},
+                        effect.get("params_json") is not None,
+                    )
+                )
+            # An ``if``'s own ``on_error`` is about its condition alone: a step
+            # in a branch that fails goes past it.
+            inside = group_may_fail if etype in ("if", "conditional") else may_fail
+            for children in _CHILD_EFFECTS.get(etype, ()):
+                walk(effect.get(children), inside)
+            if etype in ("dynamic", "reflector") and not effect.get("effects"):
+                walk(effect.get("steps"), inside)
+
+    if isinstance(orch, dict):
+        walk(orch.get("effects") or orch.get("steps"), False)
+        walk(orch.get("finally"), False)
+    return usages
+
+
 def is_hard_adapter_dependency(
     adapter_name: str, usages: dict[str, list[AdapterUsage]]
 ) -> bool:

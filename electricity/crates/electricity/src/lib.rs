@@ -2606,12 +2606,21 @@ pub async fn run_orchestration_with_config(
     let known_adapters =
         preflight::known_adapter_names(&preflight_results, preflight_runtime.as_ref(), &adapters);
     let known_adapters: Vec<&str> = known_adapters.iter().map(String::as_str).collect();
-    let (hard_results, soft_results) = electricity_config::preflight::classify_preflight_results(
+    let known_tools = preflight::known_tool_names(&preflight_results, preflight_runtime.as_ref());
+    let known_tools: Vec<&str> = known_tools.iter().map(String::as_str).collect();
+    let (hard_results, mut soft_results) =
+        electricity_config::preflight::classify_preflight_results(
+            &loaded.document,
+            preflight_results,
+            &known_adapters,
+            Some(resolved_adapter_name.as_str()),
+        );
+    let (hard_results, missing_tools) = electricity_config::preflight::classify_missing_tools(
         &loaded.document,
-        preflight_results,
-        &known_adapters,
-        Some(resolved_adapter_name.as_str()),
+        hard_results,
+        &known_tools,
     );
+    soft_results.extend(missing_tools);
     let preflight_errors = electricity_config::preflight::format_preflight_errors(&hard_results);
     if !preflight_errors.is_empty() {
         fail!(format!(

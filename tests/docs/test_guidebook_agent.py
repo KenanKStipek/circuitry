@@ -225,6 +225,16 @@ def test_the_agent_reads_the_code_and_the_tests(repo: Path) -> None:
     assert "Other issues with this error" not in asked
 
 
+def test_the_agent_runs_without_gh_on_the_computer(repo: Path) -> None:
+    """Chapter 6: `related` may fail, so the run begins without its program."""
+    config = CircuitryConfig(runtime={"plugins": {"gh": {"binary": "/no-gh-here"}}})
+    prime = _run(EXAMPLES / "06-errors.yml", repo, config=config)["prime"]
+    related = prime["context"]["related"]
+    assert related["value"] is None
+    assert "no-gh-here" in related["meta"]["error"]
+    assert "2 failed, 2 passed" in prime["bench"]["tests"]["value"]
+
+
 def test_the_agent_leaves_no_copy_behind(repo: Path) -> None:
     _run(EXAMPLES / "06-errors.yml", repo)
     assert not (repo.parent / "agent-bench").exists()

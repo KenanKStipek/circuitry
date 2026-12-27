@@ -71,8 +71,10 @@ from ..plugins.web_search import WebSearchPlugin
 from ..preflight import CheckResult, call_check
 from ..secrets import runtime_env_secret_paths
 from .allowlist import (
+    ToolUsage,
     check_allowlist,
     collect_adapter_usages,
+    collect_tool_usages,
     dependent_usages,
     hard_effect_names,
     is_hard_adapter_dependency,
@@ -2479,6 +2481,38 @@ def format_preflight_errors(
     return errors
 
 
+def _classify_missing_tool(
+    tool_name: str,
+    result: CheckResult,
+    usages: list[ToolUsage],
+    runtime: dict[str, Any] | None,
+) -> tuple[bool, CheckResult]:
+    """Whether the run can do without a tool that isn't ready, and *result*
+    with the steps that decide it. A tool that does not even build (no such
+    name, wrong settings) is a mistake, and never optional."""
+    try:
+        tool = build_plugin(plugin_name=tool_name, runtime=runtime or {})
+    except (RuntimeError, ValueError):
+        return False, result
+    if isinstance(tool, WebSearchPlugin):
+        # One result for each engine: only the steps that ask that one.
+        usages = [u for u in usages if tool.check(u.params, overlaid=u.overlaid) == result]
+    names = {
+        may_fail: [u.effect_name or "<unnamed>" for u in usages if u.may_fail is may_fail]
+        for may_fail in (True, False)
+    }
+    if not names[True]:
+        return False, result
+    message = f"tool '{tool_name}' unavailable; "
+    if names[False]:
+        message += f"required by effects {names[False]}"
+    else:
+        message += f"effects {names[True]} will fail and the run goes on"
+    if result.message:
+        message += f" ({result.message})"
+    return not names[False], CheckResult(ok=False, missing=result.missing, message=message)
+
+
 def classify_preflight_results(
     orchestration_path: Path,
     results: list[tuple[str, CheckResult]],
@@ -2492,11 +2526,13 @@ def classify_preflight_results(
     A failing ``adapter:<name>`` result is soft — downgraded to a warning —
     when every effect referencing that adapter tolerates failure
     (``on_error: skip``/``continue``): the run degrades gracefully without
-    it, so it shouldn't hard-fail the whole orchestration. Everything else
-    (already-ok results, tool/runtime_plugin/library_ref results, an unknown
-    adapter name, and adapters with at least one non-tolerant usage) stays
-    hard: an adapter that doesn't exist is a configuration mistake, not a
-    missing credential the run can degrade past. An alias
+    it, so it shouldn't hard-fail the whole orchestration. A failing
+    ``tool:<name>`` result is soft in the same way (#1081), and there the
+    ``on_error`` of a group around the effect counts too. Everything else
+    (already-ok results, runtime_plugin/library_ref results, an unknown
+    adapter or tool name, and those with at least one non-tolerant usage)
+    stays hard: an adapter that doesn't exist is a configuration mistake, not
+    a missing credential the run can degrade past. An alias
     (``runtime.adapters.<alias>.adapter``) in *runtime* is known when it builds.
 
     *file_cache*, when given, is the calling cycle's own cache (#405): the
@@ -2520,9 +2556,17 @@ def classify_preflight_results(
         if not result.ok and label.startswith("adapter:")
     }
     dependent = dependent_usages(usages, unavailable)
+    tool_usages = collect_tool_usages(orch)
     hard: list[tuple[str, CheckResult]] = []
     soft: list[tuple[str, CheckResult]] = []
     for label, result in results:
+        if not result.ok and label.startswith("tool:"):
+            tool_name = label.split(":", 1)[1]
+            may_fail, said = _classify_missing_tool(
+                tool_name, result, tool_usages.get(tool_name, []), runtime
+            )
+            (soft if may_fail else hard).append((label, said))
+            continue
         if result.ok or not label.startswith("adapter:"):
             hard.append((label, result))
             continue
