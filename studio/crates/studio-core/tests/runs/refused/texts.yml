@@ -1,0 +1,20 @@
+# The first plan of the model can't run. It learns why, and writes another one.
+adapter: scripted
+model: scripted-model
+effects:
+  - type: loop
+    each: {in: input.tries, as: try}
+    on_error: continue
+    body:
+      - type: reflector
+        name: texts
+        max_iterations: 3
+        max_effects: 4
+        prime_template: "Plan the texts of the release."
+        effects:
+          - type: prompt
+            name: propose_steps
+            template: "Which texts are missing?{{#meta.iterations}}{{#error}} Refused: {{error}}{{/error}}{{/meta.iterations}}"
+interface:
+  inputs:
+    tries: {type: array, default: [1, 2]}

@@ -24,6 +24,8 @@ pub struct Settings {
     pub press_on_mouse_down: bool,
     /// The sizes of each group of panes, in percent.
     pub panes: BTreeMap<String, Vec<u32>>,
+    /// How many of the runs that the Studio started are kept, at least one.
+    pub keep_runs: u32,
 }
 
 impl Default for Settings {
@@ -35,12 +37,13 @@ impl Default for Settings {
             dark_theme: themes::DEFAULT_DARK.to_string(),
             press_on_mouse_down: true,
             panes: BTreeMap::new(),
+            keep_runs: 200,
         }
     }
 }
 
-/// The whole file. The folder isn't one of the page's settings: only the system's own folder
-/// dialog can change it, so the page can't name a path.
+/// The whole file. The folder and the engine aren't among the page's settings: only the system's own
+/// dialogs can change them, so the page can't name a path.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Stored {
@@ -49,6 +52,8 @@ struct Stored {
     folder: Option<PathBuf>,
     /// The folders that were opened, the last one first.
     folders: Vec<PathBuf>,
+    /// The electricity to use instead of the one that is found.
+    electricity: Option<PathBuf>,
 }
 
 /// So many of the folders that were opened are remembered.
@@ -96,6 +101,17 @@ impl SettingsFile {
         stored.folders.truncate(LATELY);
         stored.folder = Some(folder.to_path_buf());
         self.write(&stored)
+    }
+
+    pub fn electricity(&self) -> Option<PathBuf> {
+        self.read().electricity
+    }
+
+    pub fn save_electricity(&self, program: &Path) -> Result<(), String> {
+        self.write(&Stored {
+            electricity: Some(program.to_path_buf()),
+            ..self.read()
+        })
     }
 
     /// The defaults stand in for a file that is missing or can't be read.
@@ -172,10 +188,13 @@ mod tests {
     }
 
     #[test]
-    fn saving_settings_keeps_the_folder() {
+    fn saving_settings_keeps_the_folder_and_the_engine() {
         let (home, file) = file();
+        let program = home.path().join("electricity");
         file.save_folder(home.path()).unwrap();
+        file.save_electricity(&program).unwrap();
         file.save_settings(Settings::default()).unwrap();
+        assert_eq!(file.electricity(), Some(program));
         assert_eq!(file.folder().as_deref(), Some(home.path()));
     }
 

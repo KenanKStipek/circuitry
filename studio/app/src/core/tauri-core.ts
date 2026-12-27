@@ -37,4 +37,26 @@ export const tauriCore: Core = {
   async pageReady() {
     await commands.pageReady();
   },
+  engines: () => commands.engines(),
+  chooseElectricity: () => commands.chooseElectricity(),
+  startRun: (document, inputs, options) => commands.startRun(document, inputs, options),
+  async stopRun(id) {
+    await commands.stopRun(id);
+  },
+  async showRuns(shown) {
+    await commands.showRuns(shown);
+  },
+  async openRun(id) {
+    await commands.openRun(id);
+  },
+  async closeRun() {
+    await commands.closeRun();
+  },
+  chooseRun: () => commands.chooseRun(),
+  runStep: (run, id) => commands.runStep(run, id),
+  runValues: (run) => commands.runValues(run),
+  runValue: (run, id) => commands.runValue(run, id),
+  async onRunNews(hear) {
+    await events.runNews.listen((event) => hear(event.payload));
+  },
 };

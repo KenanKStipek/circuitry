@@ -1,0 +1,961 @@
+{
+ "input": {
+  "files": [
+   "app.py",
+   "cli.py",
+   "config.py",
+   "errors.py",
+   "files.py",
+   "format.py",
+   "model.py",
+   "parse.py",
+   "state.py",
+   "words.py"
+  ]
+ },
+ "runtime": {
+  "last_run": {
+   "run_id": "35d0e1f8-1dea-4574-a20a-0579256c5f53",
+   "orchestration_path": "reviews.yml",
+   "document_hash": "9339dfb21438ebd6f1a29b79cde09979b2d62c1683ed86307d2a5f68ec4362b7",
+   "dry_run": false,
+   "validate_only": false,
+   "verbose": false,
+   "started_at": "2026-12-27T01:21:24.687476+00:00",
+   "completed_at": "2026-12-27T01:21:25.086590+00:00",
+   "label": "Ten reviews",
+   "totals": {
+    "wall_time_s": 0.403584333,
+    "effects_run": 25,
+    "tokens_sent": 6085,
+    "tokens_received": 68,
+    "cost_usd": null
+   }
+  },
+  "plugins": {
+   "contract_version": "1",
+   "configured": [],
+   "loaded": [],
+   "events": []
+  }
+ },
+ "_run_id": "35d0e1f8-1dea-4574-a20a-0579256c5f53",
+ "_timestamp": "20261227_012124",
+ "prime": {
+  "value": true,
+  "meta": {
+   "created_at": "2026-12-27T01:21:24.711914+00:00",
+   "completed_at": "2026-12-27T01:21:25.086516+00:00",
+   "adapter": "scripted",
+   "model": "scripted-model",
+   "tokens_sent": null,
+   "tokens_received": null,
+   "error": null,
+   "flow": "chain",
+   "dry_run": false,
+   "labels": null
+  },
+  "reviews": {
+   "value": {
+    "iterations": 10,
+    "termination": {
+     "reason": "collection_exhausted"
+    },
+    "effects_by_iteration": [
+     {
+      "executed_effects": [
+       {
+        "type": "ToolDefinition",
+        "name": "read"
+       },
+       {
+        "type": "PromptDefinition",
+        "name": "review"
+       }
+      ],
+      "count": 2
+     },
+     {
+      "executed_effects": [
+       {
+        "type": "ToolDefinition",
+        "name": "read"
+       },
+       {
+        "type": "PromptDefinition",
+        "name": "review"
+       }
+      ],
+      "count": 2
+     },
+     {
+      "executed_effects": [
+       {
+        "type": "ToolDefinition",
+        "name": "read"
+       },
+       {
+        "type": "PromptDefinition",
+        "name": "review"
+       }
+      ],
+      "count": 2
+     },
+     {
+      "executed_effects": [
+       {
+        "type": "ToolDefinition",
+        "name": "read"
+       },
+       {
+        "type": "PromptDefinition",
+        "name": "review"
+       }
+      ],
+      "count": 2
+     },
+     {
+      "executed_effects": [
+       {
+        "type": "ToolDefinition",
+        "name": "read"
+       },
+       {
+        "type": "PromptDefinition",
+        "name": "review"
+       }
+      ],
+      "count": 2
+     },
+     {
+      "executed_effects": [
+       {
+        "type": "ToolDefinition",
+        "name": "read"
+       },
+       {
+        "type": "PromptDefinition",
+        "name": "review"
+       }
+      ],
+      "count": 2
+     },
+     {
+      "executed_effects": [
+       {
+        "type": "ToolDefinition",
+        "name": "read"
+       },
+       {
+        "type": "PromptDefinition",
+        "name": "review"
+       }
+      ],
+      "count": 2
+     },
+     {
+      "executed_effects": [
+       {
+        "type": "ToolDefinition",
+        "name": "read"
+       },
+       {
+        "type": "PromptDefinition",
+        "name": "review"
+       }
+      ],
+      "count": 2
+     },
+     {
+      "executed_effects": [
+       {
+        "type": "ToolDefinition",
+        "name": "read"
+       },
+       {
+        "type": "PromptDefinition",
+        "name": "review"
+       }
+      ],
+      "count": 2
+     },
+     {
+      "executed_effects": [
+       {
+        "type": "ToolDefinition",
+        "name": "read"
+       },
+       {
+        "type": "PromptDefinition",
+        "name": "review"
+       }
+      ],
+      "count": 2
+     }
+    ]
+   },
+   "meta": {
+    "created_at": "2026-12-27T01:21:24.712014+00:00",
+    "completed_at": "2026-12-27T01:21:25.084491+00:00",
+    "error": null,
+    "min_iterations": 0,
+    "labels": null,
+    "mode": "each",
+    "each_in_path": "input.files",
+    "each_as": "file",
+    "progress": {
+     "done": 10,
+     "total": 10,
+     "elapsed_s": 0.372297833,
+     "eta_s": 0.0
+    },
+    "pass_labels": [
+     "app.py",
+     "cli.py",
+     "config.py",
+     "errors.py",
+     "files.py",
+     "format.py",
+     "model.py",
+     "parse.py",
+     "state.py",
+     "words.py"
+    ],
+    "completed_passes": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9
+    ]
+   },
+   "iter_0": {
+    "read": {
+     "value": "",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.712403+00:00",
+      "completed_at": "2026-12-27T01:21:24.825512+00:00",
+      "provider": "shell",
+      "error": null,
+      "stdout": "",
+      "stderr": "",
+      "exit_code": 0,
+      "waiting_for": null,
+      "params_rendered": {
+       "command": "sleep",
+       "args": [
+        "0.1"
+       ],
+       "allowed_commands": [
+        "sleep"
+       ]
+      },
+      "binary": "/bin/sleep",
+      "raw": {
+       "args": [
+        "0.1"
+       ],
+       "cwd": null,
+       "binary": "/bin/sleep"
+      }
+     }
+    },
+    "review": {
+     "value": "File 1 reads well.",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.828852+00:00",
+      "completed_at": "2026-12-27T01:21:24.829491+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "Review app.py.",
+      "prompt_sent_sha256": "16e4e22801b46a3935f48c0a3c50ad31ae58a384694412812b2a37b80651373a",
+      "prompt_chars": 14,
+      "tokens_sent": 400,
+      "tokens_received": 6,
+      "tokens_sent_total": 400,
+      "tokens_received_total": 6,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 400,
+        "tokens_received": 6
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    }
+   },
+   "iter_1": {
+    "read": {
+     "value": "",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.718615+00:00",
+      "completed_at": "2026-12-27T01:21:24.833327+00:00",
+      "provider": "shell",
+      "error": null,
+      "stdout": "",
+      "stderr": "",
+      "exit_code": 0,
+      "waiting_for": null,
+      "params_rendered": {
+       "command": "sleep",
+       "args": [
+        "0.1"
+       ],
+       "allowed_commands": [
+        "sleep"
+       ]
+      },
+      "binary": "/bin/sleep",
+      "raw": {
+       "args": [
+        "0.1"
+       ],
+       "cwd": null,
+       "binary": "/bin/sleep"
+      }
+     }
+    },
+    "review": {
+     "value": "File 2 reads well.",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.837068+00:00",
+      "completed_at": "2026-12-27T01:21:24.837289+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "Review cli.py.",
+      "prompt_sent_sha256": "d88e16407401df014392188c5fbdd2d286ce6637995b55e5f866d7f0dcadc2a3",
+      "prompt_chars": 14,
+      "tokens_sent": 437,
+      "tokens_received": 6,
+      "tokens_sent_total": 437,
+      "tokens_received_total": 6,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 437,
+        "tokens_received": 6
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    }
+   },
+   "iter_2": {
+    "read": {
+     "value": "",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.726264+00:00",
+      "completed_at": "2026-12-27T01:21:24.847865+00:00",
+      "provider": "shell",
+      "error": null,
+      "stdout": "",
+      "stderr": "",
+      "exit_code": 0,
+      "waiting_for": null,
+      "params_rendered": {
+       "command": "sleep",
+       "args": [
+        "0.1"
+       ],
+       "allowed_commands": [
+        "sleep"
+       ]
+      },
+      "binary": "/bin/sleep",
+      "raw": {
+       "args": [
+        "0.1"
+       ],
+       "cwd": null,
+       "binary": "/bin/sleep"
+      }
+     }
+    },
+    "review": {
+     "value": "File 3 reads well.",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.848043+00:00",
+      "completed_at": "2026-12-27T01:21:24.848266+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "Review config.py.",
+      "prompt_sent_sha256": "cea9ebe1818fae685cab521a132c74eacd263524617216bef9c13bff23b4eeb8",
+      "prompt_chars": 17,
+      "tokens_sent": 474,
+      "tokens_received": 6,
+      "tokens_sent_total": 474,
+      "tokens_received_total": 6,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 474,
+        "tokens_received": 6
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    }
+   },
+   "iter_3": {
+    "read": {
+     "value": "",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.734100+00:00",
+      "completed_at": "2026-12-27T01:21:24.854947+00:00",
+      "provider": "shell",
+      "error": null,
+      "stdout": "",
+      "stderr": "",
+      "exit_code": 0,
+      "waiting_for": null,
+      "params_rendered": {
+       "command": "sleep",
+       "args": [
+        "0.1"
+       ],
+       "allowed_commands": [
+        "sleep"
+       ]
+      },
+      "binary": "/bin/sleep",
+      "raw": {
+       "args": [
+        "0.1"
+       ],
+       "cwd": null,
+       "binary": "/bin/sleep"
+      }
+     }
+    },
+    "review": {
+     "value": "File 4 reads well.",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.855093+00:00",
+      "completed_at": "2026-12-27T01:21:24.855279+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "Review errors.py.",
+      "prompt_sent_sha256": "017204c7283e8dd0f2dab9c90e6263b93cebf4f910a92b22bb1b81704b41d9da",
+      "prompt_chars": 17,
+      "tokens_sent": 511,
+      "tokens_received": 6,
+      "tokens_sent_total": 511,
+      "tokens_received_total": 6,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 511,
+        "tokens_received": 6
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    }
+   },
+   "iter_4": {
+    "read": {
+     "value": "",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.829950+00:00",
+      "completed_at": "2026-12-27T01:21:24.950972+00:00",
+      "provider": "shell",
+      "error": null,
+      "stdout": "",
+      "stderr": "",
+      "exit_code": 0,
+      "waiting_for": null,
+      "params_rendered": {
+       "command": "sleep",
+       "args": [
+        "0.1"
+       ],
+       "allowed_commands": [
+        "sleep"
+       ]
+      },
+      "binary": "/bin/sleep",
+      "raw": {
+       "args": [
+        "0.1"
+       ],
+       "cwd": null,
+       "binary": "/bin/sleep"
+      }
+     }
+    },
+    "review": {
+     "value": "File 5 reads well.",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.951559+00:00",
+      "completed_at": "2026-12-27T01:21:24.952062+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "Review files.py.",
+      "prompt_sent_sha256": "dd33966b3005dea6b16f33521a5d89fbb06c480eb04d1b2782335375c0574b68",
+      "prompt_chars": 16,
+      "tokens_sent": 548,
+      "tokens_received": 6,
+      "tokens_sent_total": 548,
+      "tokens_received_total": 6,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 548,
+        "tokens_received": 6
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    }
+   },
+   "iter_5": {
+    "read": {
+     "value": "",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.837805+00:00",
+      "completed_at": "2026-12-27T01:21:24.966961+00:00",
+      "provider": "shell",
+      "error": null,
+      "stdout": "",
+      "stderr": "",
+      "exit_code": 0,
+      "waiting_for": null,
+      "params_rendered": {
+       "command": "sleep",
+       "args": [
+        "0.1"
+       ],
+       "allowed_commands": [
+        "sleep"
+       ]
+      },
+      "binary": "/bin/sleep",
+      "raw": {
+       "args": [
+        "0.1"
+       ],
+       "cwd": null,
+       "binary": "/bin/sleep"
+      }
+     }
+    },
+    "review": {
+     "value": "File 6 reads well.",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.967110+00:00",
+      "completed_at": "2026-12-27T01:21:24.967295+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "Review format.py.",
+      "prompt_sent_sha256": "731218d2a82489379bf401c1ff505dc66f851459750412a131d7716a668b608e",
+      "prompt_chars": 17,
+      "tokens_sent": 585,
+      "tokens_received": 6,
+      "tokens_sent_total": 585,
+      "tokens_received_total": 6,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 585,
+        "tokens_received": 6
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    }
+   },
+   "iter_6": {
+    "read": {
+     "value": "",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.848700+00:00",
+      "completed_at": "2026-12-27T01:21:24.973189+00:00",
+      "provider": "shell",
+      "error": null,
+      "stdout": "",
+      "stderr": "",
+      "exit_code": 0,
+      "waiting_for": null,
+      "params_rendered": {
+       "command": "sleep",
+       "args": [
+        "0.1"
+       ],
+       "allowed_commands": [
+        "sleep"
+       ]
+      },
+      "binary": "/bin/sleep",
+      "raw": {
+       "args": [
+        "0.1"
+       ],
+       "cwd": null,
+       "binary": "/bin/sleep"
+      }
+     }
+    },
+    "review": {
+     "value": "File 7 reads well.",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.973245+00:00",
+      "completed_at": "2026-12-27T01:21:24.973365+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "Review model.py.",
+      "prompt_sent_sha256": "29eee5ebdb61a9ae98321037ba89decfc7c2dd9fd9567a5beeb90292bc21539f",
+      "prompt_chars": 16,
+      "tokens_sent": 622,
+      "tokens_received": 6,
+      "tokens_sent_total": 622,
+      "tokens_received_total": 6,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 622,
+        "tokens_received": 6
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    }
+   },
+   "iter_7": {
+    "read": {
+     "value": "",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.855716+00:00",
+      "completed_at": "2026-12-27T01:21:24.972719+00:00",
+      "provider": "shell",
+      "error": null,
+      "stdout": "",
+      "stderr": "",
+      "exit_code": 0,
+      "waiting_for": null,
+      "params_rendered": {
+       "command": "sleep",
+       "args": [
+        "0.1"
+       ],
+       "allowed_commands": [
+        "sleep"
+       ]
+      },
+      "binary": "/bin/sleep",
+      "raw": {
+       "args": [
+        "0.1"
+       ],
+       "cwd": null,
+       "binary": "/bin/sleep"
+      }
+     }
+    },
+    "review": {
+     "value": "File 8 reads well.",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.972830+00:00",
+      "completed_at": "2026-12-27T01:21:24.972994+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "Review parse.py.",
+      "prompt_sent_sha256": "c56de7316ab17397bdad088bfd1437eae27ee2478493e2c93554072aad3ef3ed",
+      "prompt_chars": 16,
+      "tokens_sent": 659,
+      "tokens_received": 6,
+      "tokens_sent_total": 659,
+      "tokens_received_total": 6,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 659,
+        "tokens_received": 6
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    }
+   },
+   "iter_8": {
+    "read": {
+     "value": "",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.952717+00:00",
+      "completed_at": "2026-12-27T01:21:25.071397+00:00",
+      "provider": "shell",
+      "error": null,
+      "stdout": "",
+      "stderr": "",
+      "exit_code": 0,
+      "waiting_for": null,
+      "params_rendered": {
+       "command": "sleep",
+       "args": [
+        "0.1"
+       ],
+       "allowed_commands": [
+        "sleep"
+       ]
+      },
+      "binary": "/bin/sleep",
+      "raw": {
+       "args": [
+        "0.1"
+       ],
+       "cwd": null,
+       "binary": "/bin/sleep"
+      }
+     }
+    },
+    "review": {
+     "value": "File 9 reads well.",
+     "meta": {
+      "created_at": "2026-12-27T01:21:25.071553+00:00",
+      "completed_at": "2026-12-27T01:21:25.072006+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "Review state.py.",
+      "prompt_sent_sha256": "06a8677f4a2e9b8099a88193eedc64d770336ac1d9631b3e4731b4aae0a5ef85",
+      "prompt_chars": 16,
+      "tokens_sent": 696,
+      "tokens_received": 6,
+      "tokens_sent_total": 696,
+      "tokens_received_total": 6,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 696,
+        "tokens_received": 6
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    }
+   },
+   "iter_9": {
+    "read": {
+     "value": "",
+     "meta": {
+      "created_at": "2026-12-27T01:21:24.967684+00:00",
+      "completed_at": "2026-12-27T01:21:25.083925+00:00",
+      "provider": "shell",
+      "error": null,
+      "stdout": "",
+      "stderr": "",
+      "exit_code": 0,
+      "waiting_for": null,
+      "params_rendered": {
+       "command": "sleep",
+       "args": [
+        "0.1"
+       ],
+       "allowed_commands": [
+        "sleep"
+       ]
+      },
+      "binary": "/bin/sleep",
+      "raw": {
+       "args": [
+        "0.1"
+       ],
+       "cwd": null,
+       "binary": "/bin/sleep"
+      }
+     }
+    },
+    "review": {
+     "value": "File 10 reads well.",
+     "meta": {
+      "created_at": "2026-12-27T01:21:25.084056+00:00",
+      "completed_at": "2026-12-27T01:21:25.084238+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "Review words.py.",
+      "prompt_sent_sha256": "0aefcf23227e51365caef58f1c5b033d4100f033b36641cba741d54fee0ffb2e",
+      "prompt_chars": 16,
+      "tokens_sent": 733,
+      "tokens_received": 6,
+      "tokens_sent_total": 733,
+      "tokens_received_total": 6,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 733,
+        "tokens_received": 6
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    }
+   },
+   "last": {
+    "$ref": "iter_9"
+   }
+  },
+  "summary": {
+   "value": true,
+   "meta": {
+    "created_at": "2026-12-27T01:21:25.084628+00:00",
+    "completed_at": "2026-12-27T01:21:25.086463+00:00",
+    "adapter": "scripted",
+    "model": "scripted-model",
+    "tokens_sent": null,
+    "tokens_received": null,
+    "error": null,
+    "flow": "tree",
+    "dry_run": false,
+    "labels": null
+   },
+   "strong": {
+    "value": "Short functions.",
+    "meta": {
+     "created_at": "2026-12-27T01:21:25.085205+00:00",
+     "completed_at": "2026-12-27T01:21:25.085330+00:00",
+     "adapter": "scripted",
+     "model": "scripted-model",
+     "model_reason": "default",
+     "prompt_type": "text",
+     "prompt_sent": "What is good?",
+     "prompt_sent_sha256": "fdaa447dabf70f6ddee5dc6d9e3d084e22f060e649e0c436474d97f6bb57665f",
+     "prompt_chars": 13,
+     "tokens_sent": 210,
+     "tokens_received": 3,
+     "tokens_sent_total": 210,
+     "tokens_received_total": 3,
+     "error": null,
+     "dry_run": false,
+     "fallback_attempts": [
+      {
+       "adapter": "scripted",
+       "model": "scripted-model",
+       "status": "succeeded",
+       "error": null,
+       "tokens_sent": 210,
+       "tokens_received": 3
+      }
+     ],
+     "fallback_recovered": false,
+     "waiting_for": null
+    }
+   },
+   "weak": {
+    "value": "Tests for the errors.",
+    "meta": {
+     "created_at": "2026-12-27T01:21:25.085796+00:00",
+     "completed_at": "2026-12-27T01:21:25.085910+00:00",
+     "adapter": "scripted",
+     "model": "scripted-model",
+     "model_reason": "default",
+     "prompt_type": "text",
+     "prompt_sent": "What is missing?",
+     "prompt_sent_sha256": "2d20f0920daff38d14900dae52f353ab5d810f751ccf59b6aeb4c2a766d4b486",
+     "prompt_chars": 16,
+     "tokens_sent": 210,
+     "tokens_received": 5,
+     "tokens_sent_total": 210,
+     "tokens_received_total": 5,
+     "error": null,
+     "dry_run": false,
+     "fallback_attempts": [
+      {
+       "adapter": "scripted",
+       "model": "scripted-model",
+       "status": "succeeded",
+       "error": null,
+       "tokens_sent": 210,
+       "tokens_received": 5
+      }
+     ],
+     "fallback_recovered": false,
+     "waiting_for": null
+    }
+   }
+  }
+ }
+}

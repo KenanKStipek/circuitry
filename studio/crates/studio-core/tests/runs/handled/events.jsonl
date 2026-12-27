@@ -1,0 +1,14 @@
+{"v": 1, "seq": 0, "ts": "2026-12-27T01:21:24.602Z", "ev": "run_start", "run_id": "870beac3-81d0-459c-b9ea-ee5be33985a2", "orchestration": "release.yml", "label": "Release 1.4", "config": "config.json", "engine": "electricity 0.2.2", "pid": 2000000000}
+{"v": 1, "seq": 1, "ts": "2026-12-27T01:21:24.602Z", "ev": "start", "id": 0, "path": "prime"}
+{"v": 1, "seq": 2, "ts": "2026-12-27T01:21:24.603Z", "ev": "start", "id": 1, "path": "prime.version"}
+{"v": 1, "seq": 3, "ts": "2026-12-27T01:21:24.604Z", "ev": "end", "id": 1, "path": "prime.version", "ok": true, "ms": 0}
+{"v": 1, "seq": 4, "ts": "2026-12-27T01:21:24.604Z", "ev": "start", "id": 2, "path": "prime.spelling"}
+{"v": 1, "seq": 5, "ts": "2026-12-27T01:21:24.618Z", "ev": "end", "id": 2, "path": "prime.spelling", "ok": false, "ms": 14, "error": "/usr/bin/false failed (exit 1): "}
+{"v": 1, "seq": 6, "ts": "2026-12-27T01:21:24.619Z", "ev": "start", "id": 3, "path": "prime.looks_fine"}
+{"v": 1, "seq": 7, "ts": "2026-12-27T01:21:24.619Z", "ev": "decision", "path": "prime.looks_fine", "kind": "if", "mode": "cel", "branch": "else", "values": {"state.prime.spelling.meta.error": "/usr/bin/false failed (exit 1): "}}
+{"v": 1, "seq": 8, "ts": "2026-12-27T01:21:24.619Z", "ev": "start", "id": 4, "path": "prime.looks_fine.verdict"}
+{"v": 1, "seq": 9, "ts": "2026-12-27T01:21:24.619Z", "ev": "end", "id": 4, "path": "prime.looks_fine.verdict", "ok": true, "ms": 0, "tokens_sent": 96, "tokens_received": 17}
+{"v": 1, "seq": 10, "ts": "2026-12-27T01:21:24.620Z", "ev": "end", "id": 3, "path": "prime.looks_fine", "ok": true, "ms": 1}
+{"v": 1, "seq": 11, "ts": "2026-12-27T01:21:24.620Z", "ev": "report", "path": "prime", "level": "info", "message": "Release 1.4.0 is ready"}
+{"v": 1, "seq": 12, "ts": "2026-12-27T01:21:24.620Z", "ev": "end", "id": 0, "path": "prime", "ok": true, "ms": 17}
+{"v": 1, "seq": 13, "ts": "2026-12-27T01:21:24.620Z", "ev": "run_end", "ok": true}
