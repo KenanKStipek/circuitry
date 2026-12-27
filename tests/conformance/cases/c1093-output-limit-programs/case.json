@@ -1,5 +1,5 @@
 {
-  "spec_case": "electricity/docs/spec/tools-adapters-plugins.md §3 (issue #1093)",
+  "spec_case": "electricity/docs/spec/tools-adapters-plugins.md §1.3a (issue #1093)",
   "description": "`max_output_mb` for a program (0.0009765625 MB is 1024 bytes): one that prints without end is stopped and not tried again, one that prints exactly the limit is fine and one byte more is not; `stderr` has a limit of its own; the limit wins over `allow_nonzero`, a non-zero exit and `parse: json`; a loop goes on after it; a limit may come from a template, and one that is no number over 0 fails the step.",
   "engines": ["python", "electricity"],
   "expect": "success"

@@ -254,7 +254,7 @@ What lands in `meta` beyond the usual keys, each only when it has something to s
 - `meta.assets` — one `{kind, ref, media_type, size, sha256}` per local image (`{kind, ref}` for a URL). The image bytes never enter state.
 - `meta.finish_reason` — the provider's stop reason (`stop`, `length`, `end_turn`, `max_tokens`, ...) when it reports one.
 - `meta.citations` — the sources of the answer, one `{id, title, url, date, last_updated}` per source, from an adapter that searches the web (`perplexity`); an empty list when the reply names none. See [Perplexity](#perplexity-an-answer-with-its-sources).
-- `meta.warnings` — a reply cut off at the length limit (`finish_reason` `length`/`max_tokens`/`max_output_tokens`), options an adapter ignored, an asset kind no adapter sends.
+- `meta.warnings` — a reply cut off at the length limit (`finish_reason` `length`/`max_tokens`/`max_output_tokens`), options an adapter ignored, an asset kind no adapter sends, or a prompt with more than 1 MB of text, which few models read whole: it is sent all the same, and the warning says how large it is and which value in it is the largest, by its path (`the prompt has 65.2 MB of text, more than most models read; the largest value in it is prime.search.value, with 65.1 MB`).
 - `meta.cost_usd` — the winning attempt's cost in US dollars, when its adapter reports one (`pi`, `claude_code`, `perplexity`). The run's `runtime.last_run.totals.cost_usd` sums it.
 - `meta.prompt_sent` / `meta.prompt_sent_sha256` / `meta.prompt_chars` — the text sent (as `runtime.state.prompt_sent` leaves it), and its SHA-256 and length in characters; always present. See [Recording the prompt text](#recording-the-prompt-text-runtimestateprompt_sent).
 - `meta.template_files` — one `{field, path, sha256, chars}` per `file: {from: ...}` source read at dispatch. See [Reading a prompt file at dispatch](#reading-a-prompt-file-at-dispatch-file-from-state-path).
@@ -1244,6 +1244,34 @@ Not every plugin can actually be bounded by it:
 | Process-group timeout: the whole group is killed on overrun, the CLI and everything it started | `agent` (one budget for the whole session, its repair turn included) |
 | Ignored — pure in-memory, nothing to bound | `cel`, `json`, `xml`, `csv`, `regex`, `hash`, `hex`, `uuid`, `base64`, `gzip`, `zip`, `tar`, `fs`, `env_vars`, `validate_yaml`, `html_extract`, `pdf_extract`, `math`, `clock`, `system_info`, `process_list` |
 | Ignored — has its own, separate bound instead | `service` (its readiness wait, `params.ready_timeout_ms`, default 60s, is capped by the effect's budget; the process it starts is not bounded by it — it is meant to outlive the call), `port_check` (`params.timeout_ms`, socket-level, default 2s), `surrealdb` (the SDK's own socket timeout), `embed`/`rerank`/`vector_search` (local inference; the first call per model can also trigger an unbounded download) |
+
+<a id="tool-output-limit"></a>
+**Output limit:** one step brings back at most 10 MB (a MB is 1,048,576 bytes), so that a search over the wrong folder can't fill the memory, the state and the next prompt. `max_output_mb` changes it: a number over 0, a fraction too. There is no "unlimited"; a large number does it. The first of these that is set counts:
+
+1. `params.max_output_mb` on the step,
+2. `runtime.plugins.<tool>.max_output_mb` in config,
+3. `runtime.plugins.max_output_mb` in config, for every tool.
+
+```yaml
+- type: tool
+  name: log
+  provider: git
+  params:
+    args: [log, --patch]
+    max_output_mb: 50
+```
+
+Over the limit the step fails at once, and isn't tried again, whatever `retries` says: it would be the same. `value` is `null`, `on_error` applies, and `meta.error` names the limit and the setting that raises it. Up to the limit, nothing changes.
+
+| What is counted | Where |
+|---|---|
+| Each of the two streams of a program, `stdout` and `stderr`, while it prints. Over the limit the program is stopped with everything it started, as on a timeout, also under `allow_nonzero`. `meta.stdout` and `meta.stderr` have what it had printed, and the one that went over ends with `[cut here: more than 10 MB came]`; `meta.exit_code` is `null` | Every tool that runs a program: `shell`, `git`, `gh`, `ripgrep`, `pytest`, `ffmpeg`, `docker`, `gpg`, `diff_patch`, `pdf_render` and the rest of that family |
+| The body of an answer, an error's too, as it is once unpacked. One whose `Content-Length` is over the limit is refused before it is read | `http`, `web_fetch`, `webhook`, `linear`, `rss`, `web_search`, `weather`, `comfyui` (an image only with `image_output: base64`), `s3` `mode: get` without `path`. `http` never asks for a packed body and doesn't unpack one, so it counts such a body as it came |
+| A file that becomes the value, or a text that a library read | `fs` `mode: read`, `csv` with `from_path`, `gzip` unpacking a value, `pdf_extract` `mode: text`, `wikipedia` `summary` and `text`, `playwright` `text` and `html`, the text of an `mcp` result |
+
+What goes to a file isn't counted: `http` with `save_to` has its own `max_bytes`. The `agent` tool, the databases and the other tools that aren't in the table have no such limit yet, and `systemone` refuses an answer of more than 32 MB by itself.
+
+A document that isn't trusted (a library entry, a generated plan) may lower the limit for its own steps. It can't raise it over what the config says, or over 10 MB when the config says nothing: a larger number counts as that.
 
 **Capability consent (#275):** a document that did not come from the user's
 own disk — a `cof run-library`/`run_shared_orchestration` asset, a remote

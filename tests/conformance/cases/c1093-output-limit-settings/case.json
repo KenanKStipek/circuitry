@@ -1,5 +1,5 @@
 {
-  "spec_case": "electricity/docs/spec/tools-adapters-plugins.md §3 (issue #1093)",
+  "spec_case": "electricity/docs/spec/tools-adapters-plugins.md §1.3a (issue #1093)",
   "description": "Where a tool step's limit comes from (0.0001 MB is 104 bytes, 0.001 MB is 1048): `runtime.plugins.<tool>.max_output_mb` before `runtime.plugins.max_output_mb`, and the step's own before both. A plan written inside another document may lower what the config says, never raise it. `fs` `read` counts bytes: a file of exactly the limit is read, one of a byte more is not.",
   "engines": [
     "python",
