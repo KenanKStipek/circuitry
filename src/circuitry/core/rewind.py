@@ -995,8 +995,8 @@ def _in_use(
     return [{"child": recorded if child.sha256 is not None else None}, *inner]
 
 
-def _plans(node: dict[str, Any]) -> list[Any]:
-    plans = _meta(node).get("iterations")
+def _plans(node: Mapping[str, Any]) -> list[Any]:
+    plans = _part(node, "meta").get("iterations")
     return plans if isinstance(plans, list) else []
 
 
@@ -1035,6 +1035,31 @@ def _planning(effect: ReflectorDefinition, node: dict[str, Any]) -> _Planning:
     return _Planning(first=first, iteration=iteration, records=len(plans))
 
 
+def _has_its_planning(
+    walk: _Walk,
+    begun: _Planning,
+    plan: int | None,
+    own: str,
+    inner: str,
+    left: Mapping[str, Any],
+) -> None:
+    """Raises if the state has lost what the reflector at *own* had in its *inner* steps when
+    the run got to the step in *plan*, or in the last planning if that is None. Each planning
+    runs in the same nodes, begins on what is there, and its planner may read that."""
+    if plan is not None:
+        if begun.iteration > plan:
+            raise walk.error(
+                f"After plan {plan}, {own} planned again and wrote over what was in "
+                f"{own}.{inner}. Start at {own}."
+            )
+    # The plans of before that aren't in what was left are of a run that --resume took up.
+    elif begun.iteration > 0 or begun.first > len(_plans(left)):
+        raise walk.error(
+            f"The last planning of {own} began on what the one before had left in "
+            f"{own}.{inner}, and wrote over it. Start at {own}."
+        )
+
+
 def _in_reflector(
     walk: _Walk,
     effect: ReflectorDefinition,
@@ -1052,9 +1077,9 @@ def _in_reflector(
     ]
     inner_node = node.get(effect.inner.name)
     left_plans = _part(left, effect.generated_key)
+    begun = _planning(effect, node)
 
     if steps[0] == effect.inner.name and isinstance(inner_node, dict):
-        begun = _planning(effect, node)
         k, kept_plans = begun.iteration, begun.records
         if len(steps) == 1:
             if walk.mode != "from":
@@ -1080,7 +1105,7 @@ def _in_reflector(
         match = PASS_KEY.match(steps[1])
         k = int(match.group(1)) if match else -1
         plan_node = generated.get(steps[1])
-        kept_plans = _planning(effect, node).first + k + 1
+        kept_plans = begun.first + k + 1
         record = plans[kept_plans - 1] if k >= 0 and kept_plans <= len(plans) else None
         plan = record.get("parsed") if isinstance(record, dict) else None
         where = f"{own}.{effect.generated_key}"
@@ -1124,6 +1149,7 @@ def _in_reflector(
         raise walk.error(f"There is no step {steps[0]!r} in {own}." + _there_are(there, own))
 
     if walk.mode != "edit":
+        _has_its_planning(walk, begun, None if planning else k, own, effect.inner.name, left)
         del plans[kept_plans:]
         for n in iterations:
             if n > k or (planning and n == k):

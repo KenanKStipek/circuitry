@@ -161,6 +161,20 @@ effects:
       - {type: prompt, name: propose, template: "PLAN"}
   - {type: prompt, name: z, template: "z"}
 """
+#: Each planning runs in the same steps, and reads what the one before left there.
+REFLECTOR_READS_ITS_LAST_PLAN = """
+effects:
+  - {type: prompt, name: a, template: "a"}
+  - type: reflector
+    name: plan
+    prime_template: "Make it."
+    max_iterations: 2
+    plan_from_step: propose
+    effects:
+      - {type: prompt, name: look, template: "look after {{inner.look.value}}"}
+      - {type: prompt, name: propose, template: "PLAN after {{{inner.propose.value}}}"}
+  - {type: prompt, name: z, template: "{{input.end}} z"}
+"""
 #: Each pass plans in the same node, whose planner reads what became of the last
 #: plan. The first one is refused.
 REFLECTOR_IN_AN_UNNAMED_LOOP = """
@@ -196,6 +210,16 @@ DOCUMENTS = {
     "use": USE,
     "reflector": REFLECTOR,
     "reflector in a loop without a name": REFLECTOR_IN_AN_UNNAMED_LOOP,
+}
+#: The steps in the state of a document where no run can start: the reflector has
+#: planned once more since, and the state doesn't have what its planner read.
+REFUSED = {
+    "reflector": [
+        "prime.plan.inner.look",
+        "prime.plan.inner.propose",
+        "prime.plan.generated.iter_0.p1",
+        "prime.plan.generated.iter_0.p2",
+    ],
 }
 
 #: A document, the step that a run ends after, and what it asks (``?`` is a

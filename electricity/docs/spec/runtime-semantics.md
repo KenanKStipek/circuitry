@@ -2190,7 +2190,11 @@ its form), and what is reused. A corpus that Python writes compares the two
   value and `completed_at` null, no error.
 - A reflector is entered in its last planning or in a plan of it. A record is put into
   `meta.iterations` as soon as the plan is there, before it runs. If the run ends in the
-  plan, the record stays; a reflector that plans anew takes it off first.
+  plan, the record stays; a reflector that plans anew takes it off first. Every planning
+  runs in the same `inner` node, and its planner can read what the one before left there. No
+  copy of that is kept. So a start is refused in a plan if the reflector has planned again
+  since, and in a planning that had one before it: iteration 1 or later, or iteration 0
+  after a `--resume`, when `meta.iterations` still has the plans of the failed run.
 - In a `use`, the child's document has to have the recorded
   `orchestration_sha256`, both when the start is looked for and when the run gets there.
 - `--until` is no cancellation. When the step has ended, the list of effects around it

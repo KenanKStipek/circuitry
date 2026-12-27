@@ -37,6 +37,7 @@ from run_from_cases import (
     BAD_WRITES,
     DOCUMENTS,
     LOOP_IN_A_LOOP,
+    REFLECTOR_READS_ITS_LAST_PLAN,
     REPAIR,
     SHARED_NAMES,
     Replies,
@@ -137,6 +138,7 @@ effects:
   - {type: prompt, name: z, template: "z"}
 """,
     "a loop with a name in one without": LOOP_IN_A_LOOP,
+    "a reflector that reads its last plan": REFLECTOR_READS_ITS_LAST_PLAN,
     "a planning that fails": """
 effects:
   - type: reflector
@@ -308,6 +310,17 @@ def told_from(name: str, document: str, state: Any, **how: Any) -> dict[str, Any
     }
 
 
+def resumed_reflector(folder: Path) -> dict[str, Any]:
+    """A reflector that failed at its end, and planned anew after ``--resume``. Its first
+    planning began on what the failed run left."""
+    document = REFLECTOR_READS_ITS_LAST_PLAN.replace("max_iterations: 2", "max_iterations: 1")
+    failed, _ = start(folder, document, adapter=FailsAtP2())
+    result, _ = start(folder, document, saved(failed), resume=True)
+    if failed.ok or not result.ok:
+        raise ValueError(f"resumed reflector: {failed.error}, {result.error}")
+    return told_from("a reflector that was resumed", document, saved(result))
+
+
 def about_writes(folder: Path) -> Iterator[dict[str, Any]]:
     """States whose ``meta.writes`` isn't there, or can't be right, and those of
     random documents (``RANDOM``), whose steps write over each other."""
@@ -322,6 +335,13 @@ def about_writes(folder: Path) -> Iterator[dict[str, Any]]:
         text = random_document(random.Random(seed))
         result, _ = start(folder, text, {"input": INPUT}, adapter=Short())
         yield told_from(f"random document {seed}", text, saved(result))
+
+
+class FailsAtP2(Replies):
+    def generate(self, *, prompt: str, **how: Any) -> GenerateResult:
+        if prompt == "p2":
+            raise RuntimeError("no reply")
+        return super().generate(prompt=prompt, **how)
 
 
 class Short(Replies):
@@ -339,6 +359,7 @@ def main() -> int:
         for name, document in {**DOCUMENTS, **SHARED_NAMES, **MORE}.items():
             cases.append(case(name, document, Path(tmp)))
             cases.append(stopped(name, document, Path(tmp)))
+        cases.append(resumed_reflector(Path(tmp)))
         cases += about_writes(Path(tmp))
     lines = [f" {json.dumps(case, ensure_ascii=False)}" for case in cases]
     text = f'{{"now": "{NOW}", "cases": [\n' + ",\n".join(lines) + "\n]}\n"

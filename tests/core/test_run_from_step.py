@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from run_from_cases import (
     DOCUMENTS,
+    REFUSED,
     SHARED_NAMES,
     STALE,
     marked,
@@ -73,6 +74,10 @@ def test_a_run_from_any_step_ends_like_the_run_that_it_starts_from(
         if path.endswith(".clean"):
             continue
         again, asked = start(tmp_path, document, state, from_path=path)
+        if path in REFUSED.get(name, ()):
+            if again.ok or asked.asked:
+                problems.append((path, "wasn't refused"))
+            continue
         if not again.ok:
             problems.append((path, again.error))
             continue

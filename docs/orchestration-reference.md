@@ -3547,7 +3547,8 @@ there was no `check`.
 the last time that it began, and not a history of every pass. An entry without `node`
 says that nothing was there. A pass of a named loop has no `meta`, so its names are in
 that of the loop, as `iter_2.check`. A resumed run reads there which of the steps have
-finished.
+finished. A prompt that has a whole group in it, as `{{prime.fix}}` does, also has these
+records and the earlier answers in them. Name the values that it needs, if that is too much.
 
 Inside a resumed pass or branch, the first effect that didn't finish
 resumes the same way it would at the top level: a nested loop at its own
@@ -3877,7 +3878,10 @@ as a copy of a repository or a server. The earlier run has removed it, and
 reused step has written: nobody checks whether they are still there.
 
 **A reflector** goes on in the plan that is recorded. After `--until` a step of a plan,
-use `--from` to go on in that plan; `--resume` lets it plan anew.
+use `--from` to go on in that plan; `--resume` lets it plan anew. Each planning writes over
+what the one before left under `inner`, which the planner may read, so a run can't start in a
+planning that has one before it in `meta.iterations`, or in a plan after which the reflector
+planned again: the error says to start at the reflector.
 
 **Tools.** Only the tools that a step still needs have to be there. A step that is
 reused doesn't need its own any more.

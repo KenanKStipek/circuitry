@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
 from random_run_from_documents import INPUT, NO_ANSWER, document, prompts
 from run_from_cases import (
     DOCUMENTS,
+    REFLECTOR_READS_ITS_LAST_PLAN,
     SHARED_NAMES,
     STALE,
     STOPS,
@@ -47,6 +48,7 @@ from run_from_cases import (
 RUNS = {
     **DOCUMENTS,
     **SHARED_NAMES,
+    "reflector that reads its last plan": REFLECTOR_READS_ITS_LAST_PLAN,
     **{name: document for name, (document, _, _) in STOPS.items()},
 }
 
@@ -307,6 +309,37 @@ def test_two_steps_with_one_name_after_a_run_that_got_to_the_first(
         for end in ends:
             assert end["error"] is None
             assert end["state"]["prime"]["z"]["value"] == "<z <outer>>"
+
+
+def test_a_reflector_that_reads_its_last_plan(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    engines = Engines(tmp_path, electricity_binary, ollama, REFLECTOR_READS_ITS_LAST_PLAN)
+    inputs = {"input": {}}
+    whole = engines.both(inputs)["state"]
+    planned_once = engines.both(inputs, until_path="prime.plan.generated.iter_0.p1")["state"]
+    _Ollama.fails_at = "p2"
+    try:
+        broken = engines.both(inputs)["state"]
+    finally:
+        _Ollama.fails_at = None
+    resumed = engines.both(broken, "--resume", "x", resume=True)["state"]
+    planning = engines.both(inputs, until_path="prime.plan.inner.propose")["state"]
+    assert engines.both(planning, "--resume", "x", resume=True)["error"] is None
+    lost = "Start at prime.plan."
+    for name, state, path, refused in (
+        ("whole", whole, "inner.propose", True),
+        ("whole", whole, "generated.iter_0.p1", True),
+        ("whole", whole, "generated.iter_1.p1", False),
+        ("in the first planning", planning, "inner.propose", False),
+        ("planned once", planned_once, "inner.propose", False),
+        ("planned once", planned_once, "generated.iter_0.p1", False),
+        ("resumed", resumed, "inner.propose", True),
+        ("resumed", resumed, "generated.iter_1.p1", False),
+    ):
+        told = engines.both(state, from_path=f"prime.plan.{path}")
+        assert (lost in str(told["error"])) == refused, (name, path, told["error"])
+        assert refused or told["error"] is None, (name, path, told["error"])
 
 
 def _random_runs(folder: Path, binary: Path, url: str, seed: int, starts: int = 1) -> None:

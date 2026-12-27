@@ -1471,6 +1471,34 @@ impl Planning {
     }
 }
 
+/// `core/rewind.py::_has_its_planning`: an error if the state has lost what the
+/// reflector had in its `inner` steps when the run got to the step in `plan`, or in
+/// the last planning. Each planning runs in the same nodes, begins on what is there,
+/// and its planner may read that.
+fn has_its_planning(
+    walk: &Walk<'_>,
+    begun: &Planning,
+    plan: Option<u32>,
+    own: &str,
+    left: &Dict,
+) -> Result<(), String> {
+    match plan {
+        Some(plan) if begun.iteration > plan as usize => Err(walk.error(format!(
+            "After plan {plan}, {own} planned again and wrote over what was in \
+             {own}.{INNER}. Start at {own}."
+        ))),
+        // The plans of before that aren't in what was left are of a run that --resume
+        // took up.
+        None if begun.iteration > 0 || begun.first > plans_of(left).len() => {
+            Err(walk.error(format!(
+                "The last planning of {own} began on what the one before had left in \
+                 {own}.{INNER}, and wrote over it. Start at {own}."
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn in_reflector(
     walk: &mut Walk<'_>,
     reflector: &ReflectorOp,
@@ -1581,6 +1609,7 @@ fn in_reflector(
     };
 
     if walk.mode != Mode::Edit {
+        has_its_planning(walk, &begun, (!planning).then_some(k), own, left)?;
         if let Some(Value::List(plans)) = meta_mut(node).get_mut(&key("iterations")) {
             plans.truncate(kept_plans);
         }
