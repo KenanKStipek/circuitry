@@ -120,7 +120,7 @@ Sections do that. When the path is empty or missing, the whole piece is left out
     {{/prime.facts.value.error}}
 ```
 
-There is a way to make misspelled inputs an error after all. A document can declare the inputs it takes, and chapter 10 shows how.
+One kind of gap can be made an error. A document can declare the inputs that it needs, and then a run without one of them stops before the first step. Chapter 10 shows how.
 
 ## Asking questions about the state
 

@@ -1,185 +1,229 @@
 # Composition
 
-> "Observers are men, animals, or machines able to learn about their environment and impelled to reduce their uncertainty about the events which occur in it, by dint of learning." — Gordon Pask, *An Approach to Cybernetics* (1961), p. 18
+A document can run another document as one of its steps. At the end of this chapter you can take a long document apart, say what each part needs and what it gives back, use the library that comes with Circuitry, and keep a library of your own. The agent becomes five short documents instead of one long one.
 
-Part II closed the loop inside one document. Part III is the machine meeting the world, and the first thing it meets is *other documents*. An orchestration that does one thing well — critique a draft, extract fields, pick one of several candidates — is worth calling from other orchestrations, and calling it should be as safe as calling a function: it gets the inputs you hand it, nothing else; it hands back the outputs it declared, nothing else. That is the `use` effect, and the contract it calls through is the `interface`.
+## A document with a contract
 
-Orchestrations as organs. The curation library is the organ bank. And — the reason this chapter sits where it does — composition is the prerequisite for [decomposition](14-decomposition.md), where the runtime uses the same mechanism to run plans it wrote itself.
-
-## `use` — the composition effect
-
-```
-Use ::= { type: 'use', name: NAME,
-          ref: LIBRARY_REF ⊕ path: FILE_PATH ⊕ inline: TEMPLATE,
-          validate?: BOOL,                               — default true: check the child
-          inputs?: { NAME: value | TEMPLATE | {from: PATH} … },   — become the child's input.*
-          outputs?: { NAME: OutputDecl … },              — omitted ⇒ full child namespace exposed
-          allow_tools?: PLUGIN_NAME*,                    — for a generated inline child
-          retries?: Retry, expect?: Expect,              — see chapters 6 and 18
-          resume?: 'continue' | 'restart',               — default continue (chapter 17)
-          on_error?: 'fail'|'skip'|'continue',
-          label?: TEMPLATE, description?: STRING }
-
-LIBRARY_REF ::= '<category>/<name>' | '<source>:<category>/<name>'
-```
-
-A `use` runs another orchestration as an isolated sub-step. The child runs in its own store: only the mapped `inputs` pass in, only the mapped outputs come back. Exactly one of `ref`, `path`, or `inline` says which document.
+The agent runs the tests in two places: once to see what fails, and again after each attempt at a repair. Each time there is more to it than starting `pytest`. Did they pass? Which ones failed? That is a job of its own, so give it a document of its own. Make a folder `agent` beside `triage.yml`, and put this into `agent/tests.yml`:
 
 ```yaml
-- type: use
-  name: tests
-  path: ./run_tests.yml             # running the tests is a job of its own: its own document
-  inputs:
-    repo: "{{input.repo}}"
-    command: [-q, tests/]
-  outputs:
-    passed: {path: prime.verdict.value.result, type: boolean}
-    failures: {path: prime.failures.value, type: array}
-```
-
-**`inputs`** is a map of child input name to value; string values are Mustache-rendered in the parent before they cross. Inside the child they are `input.repo` and `input.command`, indistinguishable from values a caller would have passed on the command line.
-
-A rendered string always arrives as text, so a list interpolated with `{{{…}}}` crosses as JSON text (`["a", "b"]`), not a real array — `{{…}}` HTML-escapes it (`[&quot;a&quot;, &quot;b&quot;]`) the same as any other `use` input. To pass a value as it is — an array, an object, a number — write a reference instead of a template: `command: {from: prime.tests.value.failures}` reruns just the tests that failed. The path is rooted at `input.`, `prime.`, or `runtime.`, or at an enclosing loop's binding (`{from: test}` inside a loop over failing tests), and `cof check` rejects any other root. A reference that resolves to nothing passes `null`, and if the child's interface marks that input required, the `use` fails and names the path. A reference takes no `default` of its own — `{from: PATH, default: …}` is refused when the document loads, not silently passed through as a literal mapping. The child cannot see the parent's `prime` — there is no path from inside `run_tests.yml` to the parent's `patch`, which is the point: a child that could read its caller's state could not be reasoned about on its own.
-
-**`outputs`** is a map of parent-side name to a path *in the child*: `{path: prime.verdict.value.result, type: boolean, description: …}`. When present, `prime.tests.value` is a flat dict of those names — `{{prime.tests.value.passed}}` downstream. (A bare string, `passed: prime.verdict.value.result`, is accepted shorthand for `{path: …}`; write the object form — it is the one the library uses and the one with somewhere to put a `type`.)
-
-### Three ways to name the child
-
-**`ref:`** — a library lookup, slash-delimited. `ref: utilities/critique` resolves through every configured [library source](#the-library) in precedence order and takes the first match; `ref: hub:utilities/critique` resolves in exactly the source named `hub` and never falls through. This is the form for anything in the library. Every resolved ref is recorded in `runtime.library_refs` (and on the effect as `meta.library_ref`) with its source, path, and — for a GitHub source — the commit SHA it was served from, so a later run can reproduce the identical tree with no network at all.
-
-**`path:`** — a filesystem path: absolute, working-directory-relative, or relative to the parent orchestration's own directory. For project-local helpers that are not library entries.
-
-**`inline:`** — a Mustache template that renders to orchestration YAML at run time. This is how an LLM-generated plan runs: a prompt writes the document, and a `use` executes it, after validating it against the full schema (`validate: true`, the default — keep it):
-
-```yaml
-- type: prompt
-  name: plan_checks
-  template: "Write a Circuitry orchestration YAML that reviews this patch before a maintainer does. Output YAML only.\n\n{{{prime.patch.value}}}"
-
-- type: use
-  name: run_checks
-  inline: "{{{prime.plan_checks.value}}}"
-  validate: true
-```
-
-Triple-stache matters here: the plan is YAML, and `{{…}}` would HTML-escape its quotes. An `inline` child is the mechanism under the [reflector](09-reflector.md) and under [decomposition](14-decomposition.md); they add the planning directive and the bookkeeping, and delegate the execution to exactly this.
-
-A child whose `inline:` is rendered this way — its structure only exists because a prompt wrote it, not because the author did — is held to a narrower set of limits than an author-written `inline:` with only values templated in: it may use only the tool providers this document already uses itself, plus whatever this `use` effect's own literal `allow_tools:` adds, and it can never widen the shell allowlist past what the host config and this document's own `shell` effects already allow. `run_checks` above needs `allow_tools: [<provider>]` for any tool its generated plan calls that `plan_checks`'s own document doesn't otherwise use. Those same limits reach every document nested inside it too — including a further `use: path:`/`ref:` child, which no longer gets a fresh ceiling of its own just because it names a separate file. See [the orchestration reference](../orchestration-reference.md#generated-documents-and-tools) and the [threat model](../threat-model.md#11-generated-documents) for the full rule.
-
-(A fourth field, `orchestration:`, is a deprecated hybrid of `ref` and `path`. It still parses and warns. Write `ref` or `path`.)
-
-### Output modes
-
-| Mode | When | What lands |
-| --- | --- | --- |
-| Declared outputs | the `use` has `outputs:`, **or** the child declares `interface.outputs` | `prime.<use>.value` is a flat dict of the declared names |
-| Full namespace | neither | the child's entire `prime` subtree at `prime.<use>.<child_effect>.value` |
-
-An explicit `outputs:` on the `use` wins over the child's `interface.outputs`. Full-namespace mode is convenient for a quick project-local child and wrong for a library entry: a caller that reaches into `prime.critique_step.critique.value` is coupled to the child's internal effect names, which is precisely what the interface exists to hide.
-
-## `interface` — the contract
-
-```
-Interface ::= { inputs?:  { NAME: InputDecl … },
-                outputs?: { NAME: OutputDecl … } }
-InputDecl  ::= { type?: 'string'|'number'|'integer'|'boolean'|'array'|'object',
-                 required?: BOOL, default?: JSON, description?: STRING }
-OutputDecl ::= { path: STATE_PATH, type?: STRING, description?: STRING }
-```
-
-An orchestration declares its contract with a top-level `interface:` block — everything the child needs, named and typed, and everything it hands back, before it runs a single effect:
-
-```yaml
-# run_tests.yml
 interface:
   inputs:
-    repo:
+    folder:
       type: string
       required: true
-      description: The checkout to test.
-    command:
+      description: Where the tests are run.
+    options:
       type: array
-      required: true
-      description: The pytest arguments, such as [-q, tests/].
+      default: [-q, --tb=short]
+      description: What pytest gets on its command line.
   outputs:
     passed:
       type: boolean
-      path: prime.verdict.value.result
+      path: prime.passed.value
     failures:
       type: array
       path: prime.failures.value
+      description: The names of the tests that failed.
+    report:
+      type: string
+      path: prime.pytest.value
 
 effects:
   - type: tool
-    name: test_run
+    name: pytest
     provider: pytest
-    params: {cwd: "{{input.repo}}", allow_nonzero: true}
-    params_json: '{"args": {{{input.command}}}}'
+    timeout_ms: 120000
+    params:
+      args: {from: input.options}
+      cwd: {from: input.folder}
+      allow_nonzero: true
+
+  - type: tool
+    name: passed
+    provider: cel
+    params:
+      expr: "state.prime.pytest.meta.exit_code == 0"
+
   - type: tool
     name: failures
     provider: regex
-    params: {pattern: "^FAILED (\\S+)", input: "{{{prime.test_run.value}}}", flags: [MULTILINE]}
-  - type: if                 # a named if records its decision: verdict.value.result
-    name: verdict
-    if: {mode: cel, expr: "state.prime.test_run.meta.exit_code == 0"}
-    then: []
+    params:
+      pattern: "^FAILED (\\S+)"
+      flags: [MULTILINE]
+      input: {from: prime.pytest.value}
 ```
 
-Three effects and no model call. `test_run` runs pytest with the caller's arguments (`params_json` passes the array as an array; [the reference](../orchestration-reference.md#params_json) explains it). `failures` pulls the failing test ids out of pytest's summary. `verdict` exists for its decision alone: a named `if` records `result`, and the interface hands it back as `passed`.
+You know the steps. New is the *interface* at the top. It says what the document takes and what it gives back, with a name and a type for each. An input can be `required`, or have a `default`. An output has a `path`: where in the document's own state the value is.
 
-Two things happen when a `use` calls a document with an interface. **Required inputs are validated** — a caller that omits `repo` fails with *missing required input 'repo' declared in orchestration interface* before the child runs a single effect. And **outputs are auto-generated**: the caller's mapping is the child's `interface.outputs`, so callers do not repeat dot-paths, and the child can rename its internal effects without breaking anyone. The `use` in the first example could drop its `outputs:` block entirely.
+It is a document like any other, and runs alone:
 
-The same check runs when the document is the one you ran, not someone else's `use` child: `cof run`, the SDK's `run_orchestration`, the REST trigger, MCP's `run_orchestration`, and the scheduler all enforce `interface.inputs` through the same function, with the same messages. A declared `type` is checked too — `string`, `number`, `integer`, `boolean`, `array`, `object` — and a CLI `-e` value or a `use` input rendered through Mustache (both cross as plain text) is coerced to it; an undeclared input always passes through untouched. `default:` fills in a value the caller omitted, at either level, and `cof check` checks the default against its own `type` too — a YAML/JSON default is already a typed value, so a quoted numeral (`default: "3"` for an `integer` input) is an error with a hint to unquote it, not a value to coerce the way caller-supplied text is:
-
-```yaml
-interface:
-  inputs:
-    repo: {type: string, required: true}
-    verbose: {type: boolean, default: false}
+```bash
+cof run agent/tests.yml -e folder=durations
 ```
 
-The interface is also what `cof info` prints, what `cof list` shows as inputs, and what the [wizard](15-running.md#cof-gen-and-cof-wizard) reads when it composes library entries into a draft. Declare one on anything reusable-shaped.
+```
+Run succeeded
 
-A declared input has one spelling inside the document — `{{input.repo}}` in templates, `state.input.repo` in CEL — and the compiler holds you to it, unless an effect somewhere in scope is also named `repo`: then the effect wins (the same nearest-wins rule bare sibling references follow everywhere else), and `repo` the declared input is unreachable bare at all from there:
+passed
+false
+
+failures
+- test_durations.py::test_hours_and_minutes
+- test_durations.py::test_minutes_and_seconds
+
+report
+.FF.                                                     [100%]
+...
+2 failed, 2 passed in 0.04s
+```
+
+With an interface, `cof run` prints the outputs, each under its name, and not the value of the last step.
+
+## Calling it
+
+A `use` step runs another document:
 
 ```yaml
-# ✗ a declared input read bare is a compile error
-interface:
-  inputs:
-    repo: {type: string, required: true}
 effects:
-  - type: prompt
-    name: summary
-    template: "Summarise the test layout of the checkout at {{repo}}."
+  - type: use
+    name: tests
+    path: agent/tests.yml
+    inputs:
+      folder: {from: input.repo}
+
+  - type: yield
+    name: note
+    template: |
+      {{#prime.tests.value.failures}}
+      Please look at {{.}}
+      {{/prime.tests.value.failures}}
+      {{^prime.tests.value.failures}}
+      Nothing to do.
+      {{/prime.tests.value.failures}}
 ```
 
-## Isolation and observation
+`path` says where the other document is, seen from this one. `inputs` is what it gets. As in the `params` of a tool, `{from: ...}` hands over a value as it is, and a text can have templates in it. The outputs come back as the fields of the step's value:
 
-Isolated *state*, shared *observation*. The child's effects are reported to the parent run's observers — the TUI, every runtime plugin's `on_effect_start` / `on_effect_complete`, and `cof run --events <file>` — at paths namespaced under the `use` node: a child effect `test_run` inside `use: tests` announces as `prime.tests.test_run`, and a `use` inside a `use` composes the same way. A `flow: tree` loop inside the child namespaces the same way: its `--events` `dispatch` carries the loop's own absolute path under the `use` node (`prime.tests.fan` for a loop `fan` inside `use: tests`), the same path its `start`/`end` events use, never the child's own unnamespaced `prime.fan`. `--events` shows the whole tree unfolding live; `--live-state` shows a still-running child effect too, the same way it shows a running chain leaf — within the mirror's usual coalescing interval, even though the child runs in its own isolated store until it merges back. What actually lands in parent *state* is still exactly what the output mode says.
+```yaml
+prime:
+  tests:
+    value:
+      passed: false
+      failures:
+        - test_durations.py::test_hours_and_minutes
+        - test_durations.py::test_minutes_and_seconds
+      report: ".FF. ..."
+```
 
-**Cycles are rejected.** The compiler walks the static `use` graph across sources — A in a folder, B in the hub cache, A again — and refuses at validation. The runtime keeps a per-execution stack of resolved paths and hashes rendered inline YAML, so a cycle that closes only at run time is caught too. Two utilities that legitimately need each other are a sign of a third utility they both need.
+**Nothing else goes in or out.** The document that is called has a state of its own. It doesn't see your steps, your inputs or your shared `prompts`, only what stands under `inputs`. And you don't see its steps, only its outputs. That is the point of it. You can understand `tests.yml` without knowing who calls it, and you can rewrite its inside, as long as the interface stays the same.
 
-**Unfetched sources fail early.** A `ref` into a GitHub source whose cache was never populated fails at validation, naming the command that fixes it (`cof library refresh hub`) — never mid-run. A genuinely unknown ref (a typo) surfaces as the `use` effect's own error when it runs.
+What it was given is noted at `meta.inputs`. If a step in it failed and was skipped, `meta.child_errors` says which one and why, so a skipped error doesn't get lost on the way. When you want to see everything that happened inside, put this at the top of the document that you run:
 
-Errors inside the child are the child's, under its own effects' `on_error`; a child that fails as a whole fails the `use`, under the `use`'s `on_error`. Nothing partial ever lands in the `use` node's `value` — a failed child's scratch state is discarded.
+```yaml
+runtime:
+  state:
+    record_children: true
+```
 
-The `use` node keeps a record of the call either way. `meta.inputs` is what the child actually received, `meta.orchestration_sha256` is the SHA-256 of the child's YAML plus every prompt file it references, and `meta.child_errors` lists, as `{path, error}`, every effect inside the child that failed and was skipped under its own `on_error` — so a composed call that went green still says what it lost (`null` when nothing did). To keep the child's own effects in the final state as well, set `runtime.state.record_children: true` in config. Each `use` node then holds its child's effects beside the mapped `value`, at every depth, a failed child's partial record included. That is for the audit trail: downstream effects still read the declared outputs, never the recorded child effects. It also lets `cof run --resume` continue inside an unfinished child — at its first unfinished effect, at any depth of `use`, and inside a loop pass or `if` branch that resumes — instead of running the whole child again, as long as the child's document and inputs haven't changed since (see [Resuming a Run](../orchestration-reference.md#resuming-a-run-cof-run---resume)). A retried `use` keeps each attempt's own record in `meta.attempts[].children`, not only the deciding attempt's.
+Then the steps of each document that was called are kept beside its value. They are for you to read, not for later steps.
+
+**Without an interface,** you get the whole inside: every step of the other document appears under the name of the `use`. That is how `prime.look.research.answer.value` came about in chapter 9. It is fine for a quick try. But now the caller depends on the names of steps in another file, and renaming one breaks it. If you can't change that file, list the `outputs` that you need in the `use` itself, in the same form as in an interface.
+
+A `use` can have an `on_error` and `retries`, like a tool. `retries` runs the whole document again, from its first step.
+
+## What a document takes
+
+The interface is checked before the first step of the document runs, whether you start it with `cof run` or another document calls it:
+
+```bash
+cof run agent/tests.yml -e foldr=durations
+```
+
+```
+Run failed
+Error: missing required input 'folder' declared in orchestration
+interface.
+```
+
+So a misspelled input is an error, if the input is `required`. If it isn't, nobody notices: with `-e optoins=...`, the document takes its default for `options`, and the run succeeds. Inputs that aren't declared are let through without a word. And the interface says nothing about the document itself. `{{input.foldr}}` in one of its own templates is still a gap (chapter 4). Mark as `required` whatever the document can't do without.
+
+The types are `string`, `number`, `integer`, `boolean`, `array` and `object`. What comes from the command line or out of a template is text, and is turned into the type that you have declared:
+
+```yaml
+interface:
+  inputs:
+    error: {type: string, required: true}
+    attempts: {type: integer, default: 3}
+    urgent: {type: boolean, default: false}
+```
+
+`-e error=404` arrives as the text "404", because `error` is a `string`. `-e attempts=three` stops the run: `input 'attempts' declared type 'integer' but 'three' could not be converted`.
+
+The descriptions are for people. Somebody who wants to use your document reads its interface and needn't read the rest.
+
+## A text for several documents
+
+Shared texts stay in their document, as we saw. The agent has a voice (chapter 2), and so far only the title and the reply use it. The answer of `research.yml` goes to the same person, and should sound the same. So put the voice in a file, `agent/voice.md`, and let both documents name it:
+
+```yaml
+prompts:
+  voice:
+    file: agent/voice.md
+```
+
+That is for `triage.yml`. In `agent/research.yml`, it is `file: voice.md`, since a path to a text is seen from the document that names it. After that, `{{> voice}}` works in both.
 
 ## The library
 
-`ref:` resolves through `runtime.library.sources`, an ordered list where **order is precedence**. With no configuration the list is `[{type: curation}]`: the bundled library, organised by category.
+Some jobs are the same everywhere. Circuitry comes with a library of documents for them, and you have run one already, `learn/hello`.
 
-| Category | What lives there |
+| Folder | What is in it |
 | --- | --- |
-| `learn/` | single-primitive demonstrations, one concept per file — the first read |
-| `utilities/` | composable, single-output orchestrations with interfaces: `summarize`, `critique`, `refine`, `judge`, `classify`, `decompose`, `extract` |
-| `patterns/` | multi-primitive templates: `critique_refine_loop`, `parallel_then_judge`, `classify_then_route` |
-| `recipes/` | full workflows: `research_brief`, `code_review`, `meeting_notes`, `comic_strip` |
-| `agents/` | orchestrations that build or improve orchestrations: `wizard` (which `cof gen` also runs, one turn that always drafts), `decompose`; and `agent_loop`, a tool-using agent made of a loop, a prompt and tool effects |
+| `learn` | one kind of step each, for a first look |
+| `utilities` | small jobs to call from your own documents |
+| `patterns` | several steps that work well together |
+| `recipes` | whole pieces of work, such as `code_review` |
+| `agents` | documents that write or run other documents |
 
-`cof list` browses it; `cof info recipes/research_brief` shows an entry's interface; `cof eject recipes/research_brief` copies it into the working directory for editing; `cof run utilities/critique -e content=… -e criteria=…` runs one directly.
+`cof list` shows them all, and `cof info utilities/classify` one of them, with a table of its inputs. In a `use`, write `ref` and the name instead of a `path`. This one sorts an issue into kinds, and we take the chance to add a fourth kind:
 
-Two more source types extend the list. A **`folder`** source scans a directory of your own `*.yml` files — entry names are paths relative to the folder root, categories are its subdirectories, and an optional `manifest.json` adds descriptions and inputs. A **`github`** source serves a subtree of a repository from a SHA-pinned local cache; `cof library refresh <name>` is the only command that ever touches the network, so a run can never stall on a fetch or silently pick up a different version than the one you listed. This is the consumption half of a publish-by-PR shared library. A refresh also fetches every prompt file one of those orchestrations names with a `{file: <path>}` — including one whose own extension isn't `.yml`/`.yaml`, such as a `voice.md` a `template` reads — confined to the source's own `path` the same way a local document's `{file: ...}` is; only the orchestration files themselves become library entries.
+```yaml
+effects:
+  - type: use
+    name: kind
+    ref: utilities/classify
+    inputs:
+      content: {from: input.issue}
+      labels:
+        - label: bug
+          description: something does not work as it should
+        - label: feature
+          description: somebody wants something new
+        - label: question
+          description: somebody wants to know something
+        - label: spam
+          description: it has nothing to do with the program
+
+  - type: yield
+    name: note
+    template: "{{prime.kind.value.label}}"
+```
+
+For "Buy cheap watches at example.com", the small model says `spam`. The other output, `confidence`, is a number from 0 to 1. The model makes it up along with the answer, so don't read much into it.
+
+Look into `utilities` before you write a small job yourself. There are `summarize`, `extract`, `critique`, `refine`, `judge`, `classify` and `decompose`. Their prompts have been tried, and their interfaces stay. If one is nearly what you want, `cof eject utilities/classify` puts a copy of it into the folder where you are, as `utilities/classify.yml`, and you change that.
+
+## A library of your own
+
+`tests.yml` would be useful for other documents, too. Copying it into each project means that you repair it in each project. Put it into a folder of its own instead:
+
+```bash
+mkdir -p ~/orchestrations/dev
+cp agent/tests.yml ~/orchestrations/dev/
+```
+
+Then tell Circuitry about the folder, in `~/.config/circuitry/config.json`. Add the `runtime` part to what is there:
 
 ```json
 {
@@ -187,100 +231,170 @@ Two more source types extend the list. A **`folder`** source scans a directory o
     "library": {
       "sources": [
         {"type": "curation"},
-        {"type": "folder", "name": "local", "path": "./orchestrations"},
-        {"type": "github", "name": "hub", "repo": "owner/name", "ref": "main", "path": "library/", "token_env": "GITHUB_TOKEN"}
+        {
+          "type": "folder",
+          "name": "mine",
+          "path": "~/orchestrations"
+        }
       ]
     }
   }
 }
 ```
 
-[Library Sources](../library-sources.md) has the full field table; [Shared Library](../shared-library.md) and its companions cover the contribution workflow and the older `cof fetch` / `cof run-library` retrieval commands.
+`curation` is the library that comes with Circuitry. If you leave it out, it is gone. A bare name is looked for in the sources from the first to the last. The name of an entry is its path in the folder, so from now on this works everywhere:
 
-## Composing the reply
+```bash
+cof info dev/tests
+cof run dev/tests -e folder=durations
+```
 
-The utilities are written to chain. A draft reply to the reporter, critiqued against named criteria, refined on the critique:
+In a document, you can say which source you mean:
 
 ```yaml
-- type: prompt
-  name: reply
-  template: "Reply as the maintainer to whoever filed this issue. Thank them and say what happens next. Issue: {{input.issue}}"
-
 - type: use
-  name: critique_step
-  ref: utilities/critique
+  name: tests
+  ref: mine:dev/tests
   inputs:
-    content: "{{{prime.reply.value}}}"
-    criteria: "accurate, polite, brief"
+    folder: {from: input.repo}
+```
 
+The first time, `cof run` asks you something:
+
+```
+.../orchestrations/dev/tests.yml needs: shell
+Allow it? (recorded for this document until it changes) [y/N]:
+```
+
+A document that is called by `ref` could have been written by anybody, even if this time it was you. So Circuitry says what it can do, here to start a program, and wants a yes. It asks again only when the file has changed. Chapter 12 explains the question, and what your yes means.
+
+A library can also be a folder in a repository on GitHub, for a team. Its `type` is `github`. `cof library refresh` fetches it, and nothing else ever does, so a run can't get another version of a document than the one you fetched. The [page about library sources](../library-sources.md) shows how to set it up.
+
+## The agent so far
+
+The agent's document had grown to more than 300 lines. Now each of its big jobs is a document with an interface:
+
+![The agent as five documents. Arrows show what each one is given, and dashed arrows what it gives back.](../assets/guidebook/agent-documents.svg)
+
+- `agent/bug.yml` has everything that was in `look` for a bug: `context`, `bench`, `reasons`, `plan`, `file`.
+- `agent/repair.yml` is what was in `repair`. Its `finally` is now at the top of the document, beside `effects`.
+- `agent/research.yml` has been a document since chapter 9. It got an interface, and the voice.
+- `agent/tests.yml` you know. The other two call it.
+- `triage.yml` keeps the facts, the drafts, the decision and the summary.
+
+This is the decision, as it is now:
+
+```yaml
+- type: if
+  name: look
+  if:
+    mode: cel
+    expr: >-
+      state.prime.facts.value.kind == 'bug'
+      && state.prime.facts.value.error != ''
+  then:
+    - type: use
+      name: bug
+      path: agent/bug.yml
+      inputs:
+        issue: {from: input.issue}
+        error: {from: prime.facts.value.error}
+        repo: {from: input.repo}
+
+    - type: yield
+      name: plan
+      template: "{{prime.look.bug.value.plan}}"
+  else:
+    - type: if
+      if:
+        mode: cel
+        expr: "state.prime.facts.value.kind == 'question'"
+      then:
+        - type: use
+          name: research
+          path: agent/research.yml
+          inputs:
+            question: {from: input.issue}
+            repo: {from: input.repo}
+
+        - type: yield
+          name: plan
+          template: "{{prime.look.research.value.answer}}"
+      else:
+        - type: prompt
+          name: plan
+          template: |
+            This issue is a {{prime.facts.value.kind}}. Nobody has
+            looked at the code. Say in two sentences what the
+            maintainer has to decide or to ask for.
+
+            Issue: {{input.issue}}
+```
+
+What a bug needs is one word here, and the details are in the file with that name.
+
+The paths got shorter, too. The error that `bug.yml` searches for is `input.error`, wherever it came from. In the loop of `repair.yml`, the condition no longer knows about exit codes:
+
+```yaml
+while:
+  mode: cel
+  expr: "state.prime.tests.value.passed == false"
+```
+
+The agent does what it did before. The models get the same prompts, word for word, except the one that now has a voice. That is the test for such a change: if the answers are different afterwards, you did more than take the document apart.
+
+The documents are [`examples/10-composition.yml`](examples/10-composition.yml), which is `triage.yml`, and the folder [`examples/agent`](examples/agent/). Run the agent as before. You can now also run a part alone, which is quicker when you work on it:
+
+```bash
+cof run agent/research.yml -e repo=durations \
+  -e question="How do I get minutes instead of seconds?"
+```
+
+## When is it worth a document?
+
+Not every group of steps should become a file. Three reasons are good ones:
+
+- It is needed in more than one place, like the tests.
+- You can say in one sentence what it takes and what it gives back.
+- It should be allowed less than the rest. In chapter 9, the reflector got its own document because a plan may use the tools of the document that it is in.
+
+"It is long" is not enough. A document of twenty steps that all read each other's values has no place to cut. You notice it when you write the interface, and it needs ten inputs.
+
+There is a third way to name a document, beside `path` and `ref`: `inline` takes the text of one. With it, a run can carry out a document that a model has just written. A reflector does the same, and checks more on the way. What such a document may do is in chapter 12.
+
+## What goes wrong
+
+**Reading the inside of a document with an interface.** Only the outputs come back, so this is a gap:
+
+```yaml
+# ✗ at run time: pytest is a step inside tests.yml
 - type: use
-  name: refine_step
-  ref: utilities/refine
+  name: tests
+  path: agent/tests.yml
   inputs:
-    content: "{{{prime.reply.value}}}"
-    feedback: {from: prime.critique_step.value.critique.issues, as: json}
+    folder: {from: input.repo}
 
-- type: prompt
-  name: comment
-  template: "Format this reply as a GitHub comment in plain markdown: {{{prime.refine_step.value.refined}}}"
+- type: yield
+  name: note
+  template: "{{prime.tests.pytest.value}}"
 ```
 
-`critique` declares one output, `critique` (an object with `score`, `issues`, `strengths`), so `prime.critique_step.value.critique.issues` is the list of things to fix, and `as: json` hands it to `refine`'s string `feedback` input as JSON text; `refine` declares `refined`. Neither caller repeats a path into the child, and either utility can be reworked internally without touching this document. `patterns/critique_refine_loop` wraps the same two utilities in a `while` loop with the model judging when to stop.
+Write `prime.tests.value.report`. If what you need isn't among the outputs, add it to the interface.
 
-## Composing the prompt text itself
+**An output that is always empty.** The `path` of an output goes to the document's own state, and a misspelled one is a gap like any other. Nothing warns you. Run the document alone once, and look at what it prints.
 
-The section above pipes a model's *reply* from one step to the next through `inputs:`. A separate mechanism composes *prompt text before any model runs*: a top-level `prompts:` map names reusable passages, and `{{> name}}` splices one — or a `yield`/text-`prompt` effect's own output, inserted verbatim and never re-rendered — into any prompt template, messages entry, tool param, or `use` input, any number of times in one string:
+**A list goes through a template.** `options: "{{input.options}}"` makes a text of the list, with its quotation marks rewritten as in chapter 5, and the run stops with "could not be converted". Write `{from: input.options}`.
 
-```yaml
-prompts:
-  voice: "Plain, direct sentences. No marketing language."
+**The document counts on its caller.** A prompt in `research.yml` that reads `{{prime.facts.value.kind}}` gets nothing: there is no `facts` in its state. Whatever it needs has to come in as an input.
 
-effects:
-  - type: yield
-    name: rules
-    template: "Cite every claim. Flag anything you are not sure of."
+**Two documents call each other.** That would never end, and `cof check` refuses it. It says `Cycle:` and shows the way round.
 
-  - type: prompt
-    name: reply
-    template: |
-      {{> voice}}
-      {{> rules}}
-      Reply to the reporter about: {{input.issue}}
-```
+**The wrong file.** A `path` is looked for in the folder in which you run `cof` first, and only then beside the document that names it. If there happens to be a `tests.yml` where you are, `agent/bug.yml` gets that one. `meta.resolved_path` says which file it was.
 
-`yield` is the same idea as `prompt` with no model call — a template rendered once and stored, for building a value you want to reuse rather than ask a model for. Unlike `inputs:`, this never crosses a `use` boundary: a child document sees only its own declared prompts. See [Prompt composition](../orchestration-reference.md#prompt-composition) in the reference for the full rule, including prompt files (`{file: <path>}`) for a passage worth keeping in its own file.
+## In short
 
-**A `{{> name}}` naming a `flow: tree` sibling has no guaranteed order.** Tree children dispatch concurrently, so a reference from one to another renders empty whenever the named one has not finished yet — `cof check` warns, naming the reference and the dynamic they share:
-
-```yaml
-# ⚠ validates with a warning — draft and summary are flow: tree siblings
-flow: tree
-effects:
-  - type: yield
-    name: draft
-    template: "A plain draft of the announcement."
-  - type: yield
-    name: summary
-    template: "One line: {{> draft}}"
-```
-
-The fix is the same as any other ordering problem: move `summary` after `draft` in a `flow: chain` dynamic (the default), or reference something that already finished in an *enclosing* chain — never a sibling (or anything nested under one) inside the same tree. If that chain dynamic has a name, the reference has to become dotted too (`{{> that_dynamic.draft}}`) — a named dynamic's own children are never bare-visible, even to a sibling inside the very same dynamic; only an unnamed one leaves them reachable bare, the way they are at the document's own top level above.
-
-## Anti-patterns
-
-**Passing state by reaching.** A `ref` pointing at a state path, or a child template that expects `{{prime.<parent_effect>.value}}`. The only door is `inputs:`.
-
-**Full-namespace coupling to a library entry.** Declare outputs, or rely on the child's interface.
-
-**A `use` with prompt fields.** `template`, `schema`, `prompt_type` do not belong on a `use`. If the step is a model call, it is a `prompt`.
-
-**Naming the effect `use`.** Name it for what the composed step does — `critique_step`, `tests`.
-
-**Re-deriving a utility inline.** If a library entry's interface fits, call it; the entry has been tuned and its output shape is stable.
-
-## See also
-
-- [Orchestration Reference → `use`](../orchestration-reference.md#use) and [Outputs](../orchestration-reference.md#outputs).
-- [Library Sources](../library-sources.md) · [Shared Library](../shared-library.md).
-- [`patterns/parallel_then_judge`](../../src/circuitry/curation/patterns/parallel_then_judge.yml) — a tree of candidates and a `judge` utility choosing one.
-- [Orchestration Reference → Prompt composition](../orchestration-reference.md#prompt-composition) (declared `prompts:`, `{{> name}}`, and `{file: <path>}`).
+- `use` runs another document as one step. It sees only its inputs, and you see only its outputs.
+- The `interface` says what a document takes and gives back. A missing `required` input is an error before anything runs.
+- `path` names a file, `ref` an entry of a library.
+- Your own library is a folder and a few lines in your configuration.
+- Take a document apart where the interface is small.

@@ -35,9 +35,11 @@ from circuitry import validate_orchestration
 GUIDEBOOK = Path("docs/guidebook")
 # The running example as it stands after a chapter, NN-name.yml, and the documents
 # that it uses.
-EXAMPLES = sorted((GUIDEBOOK / "examples").glob("*.yml"))
+EXAMPLES = sorted((GUIDEBOOK / "examples").rglob("*.yml"))
 # Chapters whose code fits a printed page.
-FITTING_CHAPTERS = [path.name for path in sorted(GUIDEBOOK.glob("0[1-9]-*.md"))]
+FITTING_CHAPTERS = [
+    path.name for path in sorted(GUIDEBOOK.glob("[01][0-9]-*.md")) if path.name < "11"
+]
 PAGE_WIDTH = 68
 CODE_BLOCK = re.compile(r"^```[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 FENCE = re.compile(r"^```yaml[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
@@ -183,7 +185,7 @@ def test_code_fits_a_printed_page() -> None:
         name: "\n".join(CODE_BLOCK.findall((GUIDEBOOK / name).read_text("utf-8")))
         for name in FITTING_CHAPTERS
     }
-    blocks |= {path.name: path.read_text("utf-8") for path in EXAMPLES}
+    blocks |= {str(path): path.read_text("utf-8") for path in EXAMPLES}
     long = [
         f"{name}: {line}"
         for name, text in blocks.items()

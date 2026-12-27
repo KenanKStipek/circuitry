@@ -42,6 +42,7 @@ SHOWN = {
     "06-errors": ["bench"],
     "07-if": ["check"],
     "08-loop": ["failing", "reasons", "attempts"],
+    "10-composition": ["look"],
 }
 REPLIES = {
     "prime.kind": "Bug",
@@ -54,6 +55,12 @@ REPLIES = {
     "prime.look.check": "yes",
     "prime.look.reasons.iter_0.reason": "It reads one unit only.",
     "prime.look.reasons.iter_1.reason": "It stops after the minutes.",
+}
+# The same steps, where they are since the agent is several documents.
+REPLIES |= {
+    path.replace("prime.look.", "prime.look.bug."): text
+    for path, text in REPLIES.items()
+    if path.startswith("prime.look.")
 }
 
 
@@ -150,7 +157,10 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _run(
-    agent: Path, repo: Path, replies: dict[str, str | list[str]] | None = None
+    agent: Path,
+    repo: Path,
+    replies: dict[str, str | list[str]] | None = None,
+    config: CircuitryConfig | None = None,
 ) -> dict[str, Any]:
     """The state after *agent* ran, with *replies* over `REPLIES`."""
     code = (EXAMPLES / "durations" / "durations.py").read_text(encoding="utf-8")
@@ -172,7 +182,7 @@ def _run(
     result = run_orchestration(
         orchestration_path=agent.resolve(),
         state={"issue": ISSUE, "labels": ["parser"], "repo": str(repo)},
-        config=CircuitryConfig(),
+        config=config or CircuitryConfig(),
         adapter=ScriptedAdapter(replies_file=str(replies_file)),
     )
     assert result.ok, result.error
@@ -363,3 +373,48 @@ def test_when_nothing_was_found_nobody_is_asked_for_an_answer(
     assert research["research"]["value"] is (plan != "refused")
     assert "Made up." not in prime["summary"]["value"]
     assert "Nothing was found out." in prime["summary"]["value"]
+
+
+def _asked(prime: dict[str, Any]) -> dict[str, str]:
+    """What was asked, by the last name in the path and the answer."""
+    asked: dict[str, str] = {}
+    for name, node in prime.items():
+        if name in ("value", "meta") or not isinstance(node, dict):
+            continue
+        sent = (node.get("meta") or {}).get("prompt_sent")
+        asked |= _asked(node) if sent is None else {f"{name}: {node['value']}": sent}
+    return asked
+
+
+@pytest.mark.parametrize("kind", ["bug", "question"])
+def test_the_agent_in_several_documents_does_what_it_did_in_one(
+    kind: str, repo: Path
+) -> None:
+    replies: dict[str, str | list[str]] = {
+        "prime.look.research.research.inner.propose_steps": _plan(repo, "ripgrep"),
+        "prime.look.research.answer": "Divide it by 60.",
+    }
+    if kind == "question":
+        replies |= QUESTION
+    whole = CircuitryConfig(runtime={"state": {"record_children": True}})
+    one = _run(EXAMPLES / "09-reflector.yml", repo, replies, whole)["prime"]
+    several = _run(EXAMPLES / "10-composition.yml", repo, replies, whole)["prime"]
+
+    voice = (EXAMPLES / "agent" / "voice.md").read_text("utf-8")
+    before, after = _asked(one), _asked(several)
+    assert len(before) > 4
+    if kind == "question":
+        answer = "answer: Divide it by 60."
+        before[answer] = f"{voice}\n{before[answer]}"
+    times = re.compile(r"\b\d+\.\d+s\b|\b[0-9a-f]{7}\b")
+    assert {k: times.sub("", v) for k, v in after.items()} == {
+        k: times.sub("", v) for k, v in before.items()
+    }
+    assert times.sub("", several["summary"]["value"]) == times.sub(
+        "", one["summary"]["value"]
+    )
+
+
+def test_the_composition_chapter_shows_the_document_it_takes_out() -> None:
+    first = _blocks("10-composition", "yaml")[0]
+    assert (EXAMPLES / "agent" / "tests.yml").read_text("utf-8") == first

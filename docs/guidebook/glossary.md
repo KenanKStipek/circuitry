@@ -24,11 +24,17 @@
 
 **Input.** A value that the run gets from outside, for instance with `-e name=World`. A document reads it as `{{input.name}}`.
 
+**Interface.** The part at the top of a document that says which inputs it takes and which outputs it gives back, each with a name and a type.
+
+**Library.** Documents that can be called by name: the one that comes with Circuitry, a folder of your own, or a folder in a repository on GitHub.
+
 **Loop.** A step that runs the steps in its body more than once: for each entry of a list, or as long as a condition is a yes.
 
 **MCP.** The Model Context Protocol, a common way for services to offer tools to programs that work with models.
 
 **Model.** What answers a prompt: a language model on your computer or at a provider.
+
+**Output.** A value that a document gives back to whoever ran it, under a name that its interface declares.
 
 **Pass.** One time through the body of a loop. Each has its own place in the state, `iter_0`, `iter_1` and so on.
 
