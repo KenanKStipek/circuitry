@@ -234,21 +234,23 @@ def test_a_step_that_only_an_earlier_pass_got_to_is_refused(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize(
-    ("body", "why"),
+    ("body", "step", "why"),
     [
         (
-            "[{type: loop, EACH, body: [C]}, D]",
-            "The run didn't get to prime.d again in the last pass of the loop without a name",
+            "[{type: loop, EACH, body: [C]}, {type: dynamic, name: g, effects: [D]}]",
+            "prime.g.d",
+            "The run didn't get to prime.g again in the last pass of the loop without a name",
         ),
         (
             "[{type: if, if: YES, then: [C, D]}]",
+            "prime.d",
             "The run never got to prime.d. The run got to: prime.c.",
         ),
     ],
     ids=["after its loop", "in the same if"],
 )
 def test_a_run_that_ended_in_a_later_pass_knows_what_is_from_the_one_before(
-    tmp_path: Path, body: str, why: str
+    tmp_path: Path, body: str, step: str, why: str
 ) -> None:
     text = f"""
 effects:
@@ -267,7 +269,7 @@ effects:
     stopped, now = start(tmp_path, text, whole, from_path="prime.c", until_path="prime.c")
     assert stopped.ok, stopped.error
     assert now.asked == [asked[2]]
-    refused, now = start(tmp_path, text, saved(stopped), from_path="prime.d")
+    refused, now = start(tmp_path, text, saved(stopped), from_path=step)
     assert why in str(refused.error)
     assert now.asked == []
 
