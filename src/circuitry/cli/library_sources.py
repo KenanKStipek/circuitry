@@ -834,7 +834,8 @@ def library_root(path: Path, *, runtime: dict[str, Any] | None) -> Path:
     own directory where that isn't known (a ``cof run-library`` asset). An
     entry of a source on the user's disk came in that source's folder, or in
     the whole project around it when that is wider, which is as far as the
-    entry's own ``{file: ...}`` may reach.
+    entry's own ``{file: ...}`` may reach. What it is asked about goes by this,
+    so a config file that is a link counts wherever it leads.
     """
     from ..core.prompt_files import default_project_root
 
@@ -848,7 +849,7 @@ def library_root(path: Path, *, runtime: dict[str, Any] | None) -> Path:
     if not around:
         return document.parent
     innermost = max(around, key=lambda root: len(root.parts))
-    project = default_project_root(document.parent)
+    project = default_project_root(document.parent, links_count=True)
     return project if path_is_inside(innermost, project) else innermost
 
 

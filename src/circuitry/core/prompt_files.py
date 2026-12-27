@@ -239,17 +239,19 @@ def path_is_inside(path: Path, root: Path) -> bool:
     return path == root or path.is_relative_to(root)
 
 
-def default_project_root(document_dir: Path) -> Path:
+def default_project_root(document_dir: Path, *, links_count: bool = False) -> Path:
     """The confinement ceiling for *document_dir*'s own ``file:`` references.
 
     Walks upward from *document_dir* for the nearest directory holding a
     ``circuitry.config.json``/``config.json``; falls back to *document_dir*
-    itself when none is found anywhere above it.
+    itself when none is found anywhere above it. *links_count*: a link of that
+    name is one wherever it leads, so that nothing depends on what is there.
     """
     current = document_dir
     while True:
         for name in _CONFIG_FILENAMES:
-            if (current / name).is_file():
+            config = current / name
+            if config.is_file() or (links_count and config.is_symlink()):
                 return current
         if current.parent == current:
             return document_dir

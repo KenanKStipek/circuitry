@@ -12,7 +12,7 @@ use crate::CompileError;
 use crate::bundled;
 use crate::digest::{prompt_file_bytes, referenced_files, relative_label};
 use crate::library_sources::{Registry, wrong_source};
-use crate::project_root::default_project_root;
+use crate::project_root::project_root_by_any_link;
 use crate::prompt_files::{document_path, path_is_inside, resolve_prompt_file_path};
 use crate::use_children::{iter_use_children, load_child, names_the_users_file, uses};
 use electricity_config::required_capabilities;
@@ -63,7 +63,8 @@ pub(crate) fn cached_tree_root(path: &Path, runtime: Option<&Value>) -> Option<P
 /// user's. That is the tree it was fetched in, or its own directory where that
 /// isn't known. An entry of a source on the user's disk came in that source's
 /// folder, or in the whole project around it when that is wider, which is as
-/// far as the entry's own `{file: ...}` may reach.
+/// far as the entry's own `{file: ...}` may reach. What it is asked about goes by
+/// this, so a config file that is a link counts wherever it leads.
 pub fn library_root(path: &Path, runtime: Option<&Value>) -> PathBuf {
     let document = document_path(path);
     let folder = document.parent().unwrap_or(&document).to_path_buf();
@@ -78,7 +79,7 @@ pub fn library_root(path: &Path, runtime: Option<&Value>) -> PathBuf {
     let Some(innermost) = around.max_by_key(|root| root.components().count()) else {
         return folder;
     };
-    let project = default_project_root(&folder);
+    let project = project_root_by_any_link(&folder);
     match path_is_inside(&innermost, &project) {
         true => project,
         false => innermost,

@@ -571,7 +571,8 @@ with a plain name (no `..` in it, no whole path, and not the ending of a
 document's file) is no path to a file of the user's: in such a document it is a
 file of its own or a library entry, so it is asked about only as an entry is. A
 name with a template in it isn't known before the run, and is looked at when its
-step runs. Before the first run of a
+step runs. A `config.json` in a library that is a link marks a project
+(`library_root`) wherever it leads. Before the first run of a
 document that did not come from the user's own disk — a
 `cof run-library`/`run_shared_orchestration` asset, a remote (refreshable, e.g.
 `github`) library source run by bare name (`cof run hub:entry`), or any
@@ -636,7 +637,9 @@ none, by the same rule untagged stdlib-only plugins do) and a user-authored
 one should be read before it is trusted the way any new dependency would be.
 Consent is about *capability class*, not about what a specific call does
 with it — approving `network` for a document approves every networked tool
-it uses, not just the one the user had in mind. A tool that logs in somewhere
+it uses, not just the one the user had in mind. Whether `embed` and `rerank` ask
+for `python_eval` depends on whether the model's name is a folder where the run
+starts. A tool that logs in somewhere
 does there what that login may: with `postgres`, a database superuser's can read
 files and run programs on the database's own machine, and `comfyui` runs the
 document's own workflow with every node that server has. What a document asks the

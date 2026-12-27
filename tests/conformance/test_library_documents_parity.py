@@ -510,6 +510,20 @@ def test_a_name_from_a_manifest_that_is_a_link_out_of_the_library_is_asked_about
     assert world.run(uses(ref="shelf:fancy")).ok
 
 
+def test_a_config_file_that_is_a_link_is_the_librarys_wherever_it_leads(world: World) -> None:
+    """The library is a project of its own then, and what is around it is the
+    user's."""
+    root = world.case.parent
+    (root / "config.json").write_text("{}", encoding="utf-8")
+    world.write(root / "beside.yml", says("in the project"))
+    world.write(world.shelf / "doc.yml", uses("k", path="../beside.yml", on_error="skip"))
+    document = world.write(world.case / "mine.yml", uses(ref="shelf:doc"))
+    assert world.both(document).ok
+    (world.shelf / "config.json").symlink_to("../secret/config.json")
+    said = _whatever_is_there(world, root / "secret" / "config.json", document)
+    assert ASKED in said.error and "prime" not in said.state
+
+
 @pytest.mark.parametrize("field", ["path", "orchestration", "ref"])
 def test_a_name_with_a_template_in_it_is_asked_about_at_its_turn(world: World, field: str) -> None:
     """Not before the run, whatever there is by the name of the template's text."""
