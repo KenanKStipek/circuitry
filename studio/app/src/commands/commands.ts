@@ -18,6 +18,8 @@ export type Command = {
   menu?: MenuPlace;
   /** Whether it's in the key line: on every screen, or only on those with a tab. */
   keyLine?: "always" | "tabs" | "end";
+  /** It leaves the key line to the screen's own commands while a file is open there. */
+  givesWay?: true;
   /** It runs, stops or deletes something, or can't be undone: the mouse acts when its button comes up. */
   waitsForRelease?: true;
   /** Whether it can be done now. Without it, always. */
@@ -35,6 +37,7 @@ export const COMMANDS: Command[] = [
     keys: "mod+o",
     menu: "file",
     keyLine: "tabs",
+    givesWay: true,
     run: (studio) => studio.openFolder(),
   },
   {
@@ -115,6 +118,7 @@ export const COMMANDS: Command[] = [
     keys: "shift+t",
     menu: "view",
     keyLine: "always",
+    givesWay: true,
     run: (studio) => studio.nextTheme(),
   },
   {
@@ -140,6 +144,7 @@ export const COMMANDS: Command[] = [
     keys: "mod+,",
     menu: "app",
     keyLine: "tabs",
+    givesWay: true,
     when: (studio) => studio.screen() !== "settings",
     run: (studio) => studio.openSettings(),
   },
@@ -196,9 +201,13 @@ export function runCommand(id: string, studio: Studio) {
 
 /** The commands in the key line now. */
 export function keyLineCommands(studio: Studio): Command[] {
+  const [isSettings, isWriting] = [studio.screen() === "settings", studio.screen() === "write" && studio.writing.active()];
   return COMMANDS.filter(
     (command) =>
-      command.keyLine && isAvailable(command, studio) && !(command.keyLine === "tabs" && studio.screen() === "settings"),
+      command.keyLine &&
+      isAvailable(command, studio) &&
+      !(command.keyLine === "tabs" && isSettings) &&
+      !(command.givesWay && isWriting),
   );
 }
 

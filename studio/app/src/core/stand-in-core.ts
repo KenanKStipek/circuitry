@@ -1,7 +1,9 @@
 import type { Core, Inspection, Platform, Settings, Theme } from "./core";
 import { standInFolder } from "./stand-in-folder";
 import recordedThemes from "./recorded-themes.json";
-import { changeBetween } from "../write/places";
+import { Text } from "@codemirror/state";
+import { changeBetween, placeOf } from "../write/places";
+import type { Position } from "./bindings";
 
 /** What a first start has (`Settings::default` in `studio-core`). */
 export const firstSettings: Settings = {
@@ -39,11 +41,14 @@ export async function inspectLikeRecorded(text: string): Promise<Inspection> {
   const like = all.reduce((nearest, other) => (other.different < nearest.different ? other : nearest));
   if (like.different === 0) return like.inspection;
   if (like.different > text.length / 2) return NOTHING;
-  const linesBefore = (place: number) => like.text.slice(0, place).split("\n").length - 1;
-  const [end, more] = [linesBefore(like.to), like.insert.split("\n").length - 1 - linesBefore(like.to) + linesBefore(like.from)];
-  return JSON.parse(JSON.stringify(like.inspection), (_key, value) => {
-    const isPlaceAfter = value !== null && typeof value === "object" && "column" in value && value.line > end;
-    return isPlaceAfter ? { ...value, line: value.line + more } : value;
+  const [before, now] = [Text.of(like.text.split("\n")), Text.of(text.split("\n"))];
+  const { from, to, insert } = like;
+  return JSON.parse(JSON.stringify(like.inspection), (_key, value: unknown) => {
+    if (value === null || typeof value !== "object" || !("column" in value)) return value;
+    const place = placeOf(before, value as Position);
+    const at = place >= to ? place + insert.length - (to - from) : Math.min(place, from + insert.length);
+    const line = now.lineAt(at);
+    return { line: line.number - 1, column: Array.from(line.text.slice(0, at - line.from)).length, offset: 0 };
   }) as Inspection;
 }
 

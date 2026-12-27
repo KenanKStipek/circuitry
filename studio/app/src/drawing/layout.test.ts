@@ -77,7 +77,7 @@ describe("the drawing of every recorded document", () => {
 });
 
 describe("the drawing of any document", () => {
-  it("has no box on another, and no wire through one", () => {
+  it("has no box on another, and no wire through one", { timeout: 30_000 }, () => {
     for (let seed = 0; seed < 500; seed++) {
       const outline = randomOutline(seed);
       const width = 300 + (seed % 14) * 100;

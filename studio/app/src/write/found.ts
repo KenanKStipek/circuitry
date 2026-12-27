@@ -154,7 +154,10 @@ class Sentences extends WidgetType {
     return JSON.stringify(said(this)) === JSON.stringify(said(other));
   }
   override toDOM(view: EditorView) {
-    const box = document.createElement("div");
+    // The editor measures it without a margin, so the room around it is in an element of its own.
+    const around = document.createElement("div");
+    around.className = "problem-room";
+    const box = around.appendChild(document.createElement("div"));
     box.className = `problem-box ${this.problems[0]!.kind}`;
     for (const { words, kind, fix } of this.problems) {
       const line = box.appendChild(document.createElement("p"));
@@ -168,7 +171,7 @@ class Sentences extends WidgetType {
       button.textContent = "Fix";
       button.addEventListener("click", () => applyFix(view, fix));
     }
-    return box;
+    return around;
   }
 }
 

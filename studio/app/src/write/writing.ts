@@ -182,11 +182,14 @@ export function createWriting({ core, failed }: WritingStart) {
     wanted = id;
     const place = foundIn(document.state).steps.find((it) => it.id === here);
     if (place && step) {
+      const { doc } = document.state;
+      const lineStart = (at: number) => doc.lineAt(at).from;
       change(document, {
         selection: { anchor: place.from },
         effects: [
           selectStep.of(here),
-          EditorView.scrollIntoView(EditorSelection.range(place.headTo, place.from), { y: "nearest" }),
+          // The starts of its first and last line: sideways the text goes back to its left edge.
+          EditorView.scrollIntoView(EditorSelection.range(lineStart(place.headTo), lineStart(place.from))),
         ],
       });
     } else setSelected(id);
@@ -402,6 +405,7 @@ export function createWriting({ core, failed }: WritingStart) {
       await look();
       await openFile(made);
     },
+    textElement: () => view?.contentDOM ?? null,
     /** The editor on the page. It shows one file after the other. */
     attach(parent: HTMLElement): () => void {
       const editor = new EditorView({

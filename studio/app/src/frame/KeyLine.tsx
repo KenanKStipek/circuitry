@@ -27,8 +27,9 @@ export function KeyLine() {
   );
   return (
     <footer class="keys" aria-label="Keys">
-      <For each={at(false)}>{entry}</For>
-      <span class="grow" />
+      <div class="keys-here">
+        <For each={at(false)}>{entry}</For>
+      </div>
       <For each={at(true)}>{entry}</For>
     </footer>
   );

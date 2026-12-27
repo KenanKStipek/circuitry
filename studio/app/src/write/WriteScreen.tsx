@@ -26,7 +26,13 @@ export function WriteScreen() {
           { ...flow, size: 50 },
         ]}
       />
-      <Drawer open={studio.drawerOpen()} onClose={() => studio.setDrawerOpen(false)} title="Files" class="files-drawer">
+      <Drawer
+        open={studio.drawerOpen()}
+        onClose={() => studio.setDrawerOpen(false)}
+        title="Files"
+        class="files-drawer"
+        focusAfter={studio.writing.textElement}
+      >
         <LeftPanes />
       </Drawer>
     </Show>
