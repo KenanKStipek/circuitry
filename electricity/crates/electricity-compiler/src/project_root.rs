@@ -24,13 +24,26 @@ const CONFIG_FILENAMES: [&str; 2] = ["circuitry.config.json", "config.json"];
 /// a component that doesn't exist. *document_dir* itself is never
 /// required to exist.
 pub fn default_project_root(document_dir: &Path) -> PathBuf {
+    project_root(document_dir, |config| config.is_file())
+}
+
+/// `default_project_root(document_dir, links_count=True)`: a link of a config
+/// file's name is one wherever it leads, so that nothing depends on what is
+/// there.
+pub(crate) fn project_root_by_any_link(document_dir: &Path) -> PathBuf {
+    project_root(document_dir, |config| {
+        config.is_file() || config.is_symlink()
+    })
+}
+
+fn project_root(document_dir: &Path, is_config: impl Fn(&Path) -> bool) -> PathBuf {
     if crate::bundled::is_bundled(document_dir) {
         return document_dir.to_path_buf(); // No folder of the user's is around it.
     }
     let mut current = document_dir;
     loop {
         for name in CONFIG_FILENAMES {
-            if current.join(name).is_file() {
+            if is_config(&current.join(name)) {
                 return current.to_path_buf();
             }
         }

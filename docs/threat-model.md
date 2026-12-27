@@ -564,10 +564,15 @@ credentials there; the adapter refuses a name with anything but a region in that
 place, whoever wrote it (`adapters/litellm.py`). A `use: path:`
 to a file outside the folder the document came in
 (`library_sources.library_root`) needs `fs-read`, and so does a library entry
-that is a link to a file in no library. One to a file that isn't there needs it
-as well: a document that ran without asking only then would know that. (That
-leaves an `orchestration:` with a plain name that is neither a file nor a library
-entry here: it could be an entry's, so it isn't asked about.) Before the first run of a
+that is a link to a file in no library, or one whose name can come from a
+`manifest.json` that is such a link. It is the same where nothing is there: a
+document that ran without asking only then would know that. An `orchestration:`
+with a plain name (no `..` in it, no whole path, and not the ending of a
+document's file) is no path to a file of the user's: in such a document it is a
+file of its own or a library entry, so it is asked about only as an entry is. A
+name with a template in it isn't known before the run, and is looked at when its
+step runs. A `config.json` in a library that is a link marks a project
+(`library_root`) wherever it leads. Before the first run of a
 document that did not come from the user's own disk — a
 `cof run-library`/`run_shared_orchestration` asset, a remote (refreshable, e.g.
 `github`) library source run by bare name (`cof run hub:entry`), or any
@@ -609,9 +614,13 @@ from the working directory, goes before any of the user's, wherever that one is.
 So a file of the user's is never taken for it, and what runs doesn't tell the
 document whether they have one at the path that it names. A path to a file that
 isn't its own gets one answer, whether the user has such a file or not. A path
-that comes back to that folder by way of another one
-(`../notes/../<its folder>/x.yml`) doesn't lead to a file of its own: the system
-follows it only where `notes` is there. An error that the document can read (`meta.error`) names none of the
+that goes through a folder or link that is neither in the library's folder nor
+above it is outside, wherever it comes back
+(`../notes/../<its folder>/x.yml`, or `../notes/x.yml` where `notes` is a link to
+that folder): the system follows it only where `notes` is there. It is asked
+about also where the document names the same file by a path of its own. A link
+with an absolute path that the library itself holds is the library's own if it
+ends there, also through a link by which the user gets to that folder. An error that the document can read (`meta.error`) names none of the
 user's libraries or MCP servers, and leaves out where their model provider or
 another server from their settings is, and what a server's answer repeats of
 that: the address can hold a key (`capability_gate.as_the_document_reads_it`;
@@ -631,7 +640,12 @@ none, by the same rule untagged stdlib-only plugins do) and a user-authored
 one should be read before it is trusted the way any new dependency would be.
 Consent is about *capability class*, not about what a specific call does
 with it — approving `network` for a document approves every networked tool
-it uses, not just the one the user had in mind. A tool that logs in somewhere
+it uses, not just the one the user had in mind. Whether `embed` and `rerank` ask
+for `python_eval` depends on whether the model's name is a folder where the run
+starts. On Windows, cof asks about a path only where it ends outside the
+library's folder. electricity asks there also where it goes through another
+folder and comes back by `..`, but not where a link outside leads back. A tool
+that logs in somewhere
 does there what that login may: with `postgres`, a database superuser's can read
 files and run programs on the database's own machine, and `comfyui` runs the
 document's own workflow with every node that server has. What a document asks the

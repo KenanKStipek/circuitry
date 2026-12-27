@@ -23,8 +23,11 @@ from circuitry.cli.library_sources import (
     LibrarySourceError,
 )
 from circuitry.cli.registry import load_index
+from circuitry.core.cycle_check import load_orch
 
 runner = CliRunner()
+
+NOT_READABLE = "(can't be read as a document)"
 
 
 # ── fixtures ─────────────────────────────────────────────────────────────────
@@ -221,6 +224,51 @@ def test_folder_source_resolves_by_bare_and_nested_name(tmp_path: Path) -> None:
     # Last-segment match for a nested entry.
     assert source.resolve("deep") == folder / "nested" / "deep.yml"
     assert source.resolve("does_not_exist") is None
+
+
+#: A file that a folder can have beside its documents, and what a listing says of it.
+ODD_FILES = {
+    "effects: 5": "",
+    "effects: true": "",
+    'effects: [{template: "\\ud800"}]': "?",
+    "interface: {inputs: {day: {default: 2024-01-01}}}": "",
+    "interface: {inputs: {? 2024-01-01 : {default: 1}}}": "",
+    "interface: {inputs: {a: &a {b: *a}}}": "",
+    'a: !!int ""': NOT_READABLE,
+    "day: 2024-02-30": NOT_READABLE,
+    "a: [": NOT_READABLE,
+    "[" * 10_000: NOT_READABLE,
+    "just a text": NOT_READABLE,
+    b"\xff\xfe": NOT_READABLE,
+}
+
+
+@pytest.mark.parametrize("text", ODD_FILES, ids=lambda text: str(text[:40]))
+def test_an_odd_file_takes_no_library_away(folder_config: Path, text: str | bytes) -> None:
+    odd = folder_config.parent / "orchestrations" / "odd.yml"
+    odd.write_bytes(text if isinstance(text, bytes) else text.encode())
+    source = FolderSource("local", odd.parent)
+    assert source.resolve("my_pipeline") == odd.with_name("my_pipeline.yml")
+    assert {e.name: e.metadata["description"] for e in source.list_entries()}["odd"] == ODD_FILES[text]
+    config = ("-c", str(folder_config))
+    listed = runner.invoke(app, ["list", "--json", *config])
+    assert listed.exit_code == 0, listed.output
+    assert {"odd", "my_pipeline"} <= {entry["name"] for entry in json.loads(listed.output)}
+    for command in (["list"], ["info", "my_pipeline"], ["doctor"]):
+        result = runner.invoke(app, [*command, *config])
+        assert result.exception is None or isinstance(result.exception, SystemExit), command
+    # Named by a document, it is one that a check has nothing to say about.
+    assert isinstance(load_orch(odd), dict)
+
+
+@pytest.mark.parametrize("backends", [None, 5])
+def test_a_manifest_with_odd_backends_can_be_listed(folder_config: Path, backends: object) -> None:
+    manifest = {"entries": [{"file": "my_pipeline.yml", "backends": backends}]}
+    file = folder_config.parent / "orchestrations" / "manifest.json"
+    file.write_text(json.dumps(manifest), encoding="utf-8")
+    assert runner.invoke(app, ["list", "-c", str(folder_config)]).exit_code == 0
+    file.write_text("[" * 100_000, encoding="utf-8")
+    assert runner.invoke(app, ["list", "-c", str(folder_config)]).exit_code == 0
 
 
 def test_folder_source_missing_directory_is_empty(tmp_path: Path) -> None:

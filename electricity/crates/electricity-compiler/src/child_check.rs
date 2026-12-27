@@ -7,8 +7,8 @@ use crate::finding::{Code, Finding, messages};
 use crate::library_sources::{Entry, Registry};
 use crate::prompt_files::document_path;
 use crate::use_children::{
-    NamedChild, find_file, follow_use, load_child, named_children, not_found_message, start,
-    two_files_warning,
+    NamedChild, find_file, find_orchestration_file, follow_use, load_child, named_children,
+    not_found_message, start, two_files_warning,
 };
 use crate::{DocumentOrigin, compile_document, groups, library, project_root, provider_names};
 use electricity_value::Value;
@@ -142,8 +142,7 @@ impl ChildCheck<'_> {
                 let folder = using.folder.as_deref();
                 self.check_entry(child, folder, using.came_in.as_deref());
             } else {
-                self.look_for_two_files(child, using, is_root);
-                self.check_file(child, using);
+                self.check_file(child, using, is_root);
             }
         }
     }
@@ -168,13 +167,20 @@ impl ChildCheck<'_> {
         }
     }
 
-    fn check_file(&mut self, child: &NamedChild, using: &Using) {
+    fn check_file(&mut self, child: &NamedChild, using: &Using, is_root: bool) {
         let NamedChild {
             value, tolerant, ..
         } = child;
         let came_in = using.came_in.as_deref();
         let mut entry: Option<Entry> = None;
-        let on_disk = find_file(value, using.folder.as_deref(), came_in);
+        let find = match child.field {
+            "orchestration" => find_orchestration_file,
+            _ => find_file,
+        };
+        let on_disk = find(value, using.folder.as_deref(), came_in);
+        if on_disk.is_some() {
+            self.look_for_two_files(child, using, is_root);
+        }
         if on_disk.is_none() && child.field == "orchestration" {
             let registry = Registry::from_runtime(self.runtime);
             match registry.and_then(|registry| registry.resolve(value)) {

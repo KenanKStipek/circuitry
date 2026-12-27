@@ -72,12 +72,13 @@ def _normalise_entry(entry: dict[str, Any]) -> dict[str, Any]:
     elif isinstance(inputs_raw, list):
         inputs = [i for i in inputs_raw if isinstance(i, dict)]
 
+    backends = entry.get("backends")
     return {
         "name": name,
         "file": entry.get("file", ""),
         "description": entry.get("description") or entry.get("intent", ""),
         "category": entry.get("category", ""),
-        "backends": entry.get("backends", []),
+        "backends": backends if isinstance(backends, list) else [],
         "inputs": inputs,
         "intent": entry.get("intent"),
         "when_to_use": entry.get("when_to_use"),

@@ -1,6 +1,7 @@
 //! What the Studio remembers between starts: one file, `studio.json`, in the folder of
 //! Circuitry's own config. It holds no keys.
 
+use electricity_platform::paths::canonical;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -175,12 +176,14 @@ impl SettingsFile {
     }
 }
 
-/// A path as a person writes it: with `~` for the home folder.
+/// A path as a person writes it: with `~` for the home folder, also in a path
+/// whose links were followed, where that folder is behind one.
 pub fn short_path(path: &Path, home: &Path) -> String {
-    match path.strip_prefix(home) {
-        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Ok(rest) => Path::new("~").join(rest).display().to_string(),
-        Err(_) => path.display().to_string(),
+    let within = |home: &Path| path.strip_prefix(home).map(Path::to_path_buf).ok();
+    match within(home).or_else(|| within(&canonical(home).ok()?)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => Path::new("~").join(rest).display().to_string(),
+        None => path.display().to_string(),
     }
 }
 
@@ -302,5 +305,18 @@ mod tests {
             Path::new("~").join("code").display().to_string()
         );
         assert_eq!(short_path(Path::new("elsewhere"), home), "elsewhere");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_home_folder_behind_a_link_is_a_tilde_too() {
+        let computer = tempfile::tempdir().unwrap();
+        let real = computer.path().canonicalize().unwrap().join("disk");
+        std::fs::create_dir(&real).unwrap();
+        let home = computer.path().join("home");
+        std::os::unix::fs::symlink(&real, &home).unwrap();
+        assert_eq!(short_path(&home.join("code"), &home), "~/code");
+        assert_eq!(short_path(&real.join("code"), &home), "~/code");
+        assert_eq!(short_path(&real, &home), "~");
     }
 }

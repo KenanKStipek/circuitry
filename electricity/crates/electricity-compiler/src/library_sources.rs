@@ -48,7 +48,8 @@ struct Source {
 #[derive(Debug)]
 struct Folder {
     path: PathBuf,
-    /// Name and file of each, once somebody asks.
+    /// Name and place of each, once somebody asks. One can be a link that leads
+    /// nowhere, or a folder.
     entries: OnceCell<Vec<(String, PathBuf)>>,
 }
 
@@ -60,22 +61,35 @@ impl Folder {
         }
     }
 
-    /// The file for *name*: the first in the order of their paths, but for
-    /// those that *hides* says aren't there.
-    fn resolve(&self, name: &str, hides: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-        let entries = self.entries.get_or_init(|| self.scan());
+    fn manifest(&self) -> PathBuf {
+        self.path.join("manifest.json")
+    }
+
+    /// The place for *name*: the first in the order of their paths that
+    /// *is_there*. *hides*: which files aren't there for whoever asks, the
+    /// manifest too.
+    fn resolve(
+        &self,
+        name: &str,
+        is_there: impl Fn(&Path) -> bool,
+        hides: impl Fn(&Path) -> bool,
+    ) -> Option<PathBuf> {
+        let entries = self.entries.get_or_init(|| self.scan(&hides));
         let is_it = |(entry, file): &&(String, PathBuf)| {
             let stem = bundled::python_stem(file);
-            bundled::name_matches(name, entry, &stem) && !hides(file)
+            bundled::name_matches(name, entry, &stem) && is_there(file) && !hides(file)
         };
         entries.iter().find(is_it).map(|(_, file)| file.clone())
     }
 
-    fn scan(&self) -> Vec<(String, PathBuf)> {
+    fn scan(&self, hides: impl Fn(&Path) -> bool) -> Vec<(String, PathBuf)> {
         let mut files = Vec::new();
         files_in(&self.path, "", &mut files);
         files.sort();
-        let names = names_in_manifest(&self.path);
+        let names = match hides(&self.manifest()) {
+            true => HashMap::new(),
+            false => names_in(&self.manifest()),
+        };
         let entry = |file: String| {
             let name = file
                 .rsplit_once('.')
@@ -106,9 +120,9 @@ fn is_orchestration(name: &str) -> bool {
     })
 }
 
-/// Every orchestration in *folder*, by its path from there (*so_far* is that
-/// of *folder* itself). A link to a folder, a junction too, isn't followed, one
-/// to a file is.
+/// Every name of an orchestration in *folder*, by its path from there (*so_far*
+/// is that of *folder* itself). A link to a folder, a junction too, isn't
+/// followed. Any link of such a name is one of them, wherever it leads.
 fn files_in(folder: &Path, so_far: &str, found: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
@@ -121,17 +135,20 @@ fn files_in(folder: &Path, so_far: &str, found: &mut Vec<String>) {
         let path = format!("{so_far}{name}");
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             files_in(&entry.path(), &format!("{path}/"), found);
-        } else if is_orchestration(&name) && entry.path().is_file() {
+        } else if is_orchestration(&name) {
             found.push(path);
         }
     }
 }
 
-/// `FolderSource._load_manifest`: what the `manifest.json` in *folder* calls
-/// its files, by file and by name; `None` for one that it has no name for.
-fn names_in_manifest(folder: &Path) -> HashMap<String, Option<String>> {
+/// `FolderSource._load_manifest`: what the *manifest* of a folder calls its
+/// files, by file and by name; `None` for one that it has no name for.
+fn names_in(manifest: &Path) -> HashMap<String, Option<String>> {
     let read = || {
-        let text = std::fs::read_to_string(folder.join("manifest.json")).ok()?;
+        if !manifest.is_file() {
+            return None; // Reading a pipe would wait for ever.
+        }
+        let text = std::fs::read_to_string(manifest).ok()?;
         let manifest = electricity_json::loads(&text).ok()?;
         let manifest = manifest.as_dict()?;
         let list = given(manifest, "entries").or_else(|| given(manifest, "orchestrations"));
@@ -389,7 +406,7 @@ impl<'a> Registry<'a> {
     /// that came in the folder *came_in* and may not read the user's files. A
     /// link to one of those isn't there, whether it leads anywhere or not: or
     /// the document could tell which files the user has, by the entry that it
-    /// gets.
+    /// gets. Nor is a manifest that is such a link, by the names that it gives.
     pub fn without_links_out(mut self, came_in: &Path) -> Self {
         self.no_links_out_of = Some(came_in.to_path_buf());
         self
@@ -469,13 +486,50 @@ impl<'a> Registry<'a> {
     fn find(&self, source: &Source, name: &str) -> Option<PathBuf> {
         match &source.kind {
             Kind::Bundled => bundled::resolve(name),
-            Kind::Folder(folder) => folder.resolve(name, |file| {
-                self.no_links_out_of.as_deref().is_some_and(|came_in| {
-                    self.leads_out(file) && !leads_into(&in_its_folder(file), came_in)
-                })
+            Kind::Folder(folder) => folder.resolve(name, Path::is_file, |file| {
+                let came_in = self.no_links_out_of.as_deref();
+                came_in.is_some_and(|came_in| self.is_the_users(file, came_in))
             }),
-            Kind::Github { fetched, .. } => fetched.as_ref()?.1.resolve(name, |_| false),
+            Kind::Github { fetched, .. } => {
+                fetched.as_ref()?.1.resolve(name, Path::is_file, |_| false)
+            }
         }
+    }
+
+    /// `LibraryRegistry._is_the_users`: whether what a source has at *path* is a
+    /// link to one of the user's files, for a document that came in the folder
+    /// *came_in*. It says nothing of whether there is one.
+    fn is_the_users(&self, path: &Path, came_in: &Path) -> bool {
+        self.leads_out(path) && !leads_into(&in_its_folder(path), came_in)
+    }
+
+    /// `LibraryRegistry.leads_to_the_users`: whether the place that *reference*
+    /// has in these libraries, for a document that came in the folder *came_in*,
+    /// is a link to one of the user's files, or its name can come from such a one
+    /// (a folder's `manifest.json`). What is at the end of the link, if anything,
+    /// makes no difference.
+    pub(crate) fn leads_to_the_users(&self, reference: &str, came_in: &Path) -> bool {
+        let (only, name) = self.split(reference);
+        let is_the_users = |path: &Path| self.is_the_users(path, came_in);
+        for source in &self.sources {
+            if only.is_some_and(|only| source.name != only) {
+                continue;
+            }
+            let Kind::Folder(folder) = &source.kind else {
+                match self.find(source, name) {
+                    Some(_) => return false,
+                    None => continue,
+                }
+            };
+            if is_the_users(&folder.manifest()) {
+                return true;
+            }
+            let is_there = |place: &Path| place.is_file() || is_the_users(place);
+            if let Some(place) = folder.resolve(name, is_there, |_| false) {
+                return is_the_users(&place);
+            }
+        }
+        false
     }
 
     /// `LibraryRegistry.leads_out`: whether what a source has at *path* is a
@@ -623,6 +677,18 @@ mod tests {
         }
     }
 
+    /// Nobody waits for what it says.
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_that_is_a_pipe_gives_no_names() {
+        let folders = Folders::with("pipe", &[("s/a.yml", "")]);
+        let mut made = std::process::Command::new("mkfifo");
+        let pipe = folders.0.join("s/manifest.json");
+        assert!(made.arg(pipe).status().unwrap().success());
+        let runtime = folders.runtime("{type: folder, path: ROOT/s}");
+        assert_eq!(folders.found(&runtime, "a"), at("s", "s/a.yml", &[]));
+    }
+
     #[test]
     fn a_manifest_names_its_folders_files() {
         let manifest = r#"{"entries": [
@@ -724,5 +790,43 @@ mod tests {
         assert_eq!(entry(&limited, "s:a"), None);
         assert_eq!(entry(&limited, "s:gone"), None);
         assert!(entry(&limited, "own").is_some());
+        // It is asked about, wherever it leads; what goes before it isn't.
+        let came_in = folders.0.join("t");
+        let asks = |name: &str| registry().leads_to_the_users(name, &came_in);
+        for name in ["a", "s:a", "s:gone", "gone"] {
+            assert!(asks(name), "{name}");
+        }
+        for name in ["t:a", "own", "real", "nothing", "s:nothing"] {
+            assert!(!asks(name), "{name}");
+        }
+        assert!(!registry().leads_to_the_users("s:a", &folders.0));
+    }
+
+    #[test]
+    fn a_manifest_that_is_a_link_out_of_the_library_is_the_users() {
+        let folders = Folders::with("linked-manifest", &[("s/part.yml", ""), ("t/a.yml", "")]);
+        symlink(
+            Path::new("../names.json"),
+            &folders.0.join("s/manifest.json"),
+        );
+        let runtime = folders.runtime("{type: folder, path: ROOT/s}, {type: folder, path: ROOT/t}");
+        let registry = || Registry::from_runtime(Some(&runtime)).unwrap();
+        let came_in = folders.0.join("t");
+        for is_there in [false, true] {
+            if is_there {
+                let names = r#"{"entries": [{"file": "part.yml", "name": "fancy"}]}"#;
+                std::fs::write(folders.0.join("names.json"), names).unwrap();
+            }
+            assert_eq!(registry().resolve("fancy").unwrap().is_some(), is_there);
+            let limited = registry().without_links_out(&came_in);
+            assert_eq!(limited.resolve("fancy"), Ok(None));
+            for (name, asks) in [("fancy", true), ("part", true), ("a", true), ("t:a", false)] {
+                assert_eq!(
+                    registry().leads_to_the_users(name, &came_in),
+                    asks,
+                    "{name}"
+                );
+            }
+        }
     }
 }

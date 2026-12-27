@@ -4,6 +4,7 @@
 //! else ([`RunPlace::enter`]). electricity itself never does.
 
 use crate::environment::variable_name;
+use crate::paths::canonical;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::marker::PhantomData;
@@ -30,8 +31,12 @@ fn elsewhere() -> Option<Rc<RunPlace>> {
 
 impl RunPlace {
     /// What this thread looks up is looked up for a run there, until the guard
-    /// is dropped.
-    pub fn enter(self) -> Guard {
+    /// is dropped. Its working directory gets the name that the run has for it,
+    /// with every link followed.
+    pub fn enter(mut self) -> Guard {
+        if let Ok(real) = canonical(&self.working_dir) {
+            self.working_dir = real;
+        }
         let before = ELSEWHERE.with(|cell| cell.replace(Some(Rc::new(self))));
         Guard {
             before,
@@ -96,7 +101,8 @@ mod tests {
             variables: [("A".to_string(), "b".to_string())].into(),
         };
         let guard = place(Some("home".into())).enter();
-        assert_eq!(from_working_dir(file), working_dir.join(file));
+        let real = canonical(&working_dir).unwrap();
+        assert_eq!(from_working_dir(file), real.join(file));
         assert_eq!(home_dir(), Some("home".into()));
         assert_eq!(variables().len(), 1);
         drop(place(None).enter());

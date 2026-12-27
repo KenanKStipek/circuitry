@@ -708,6 +708,28 @@ def resolve_filesystem_use_path(
     return next((candidate for candidate in candidates if os.path.isfile(candidate)), None)
 
 
+def resolve_use_file(
+    field: str, value: str, *, document_dir: Path | None, came_in: Path | None = None
+) -> Path | None:
+    """:func:`resolve_filesystem_use_path` for the *field* that names the file:
+    ``path``, or the deprecated ``orchestration``. In a library's document, a
+    plain name in that one (:func:`is_surely_a_path`) is a file that it brought
+    along or else a library entry, never one of the user's files."""
+    if field == "orchestration" and came_in is not None and not is_surely_a_path(value):
+        return _own_file(value, document_dir, came_in)
+    return resolve_filesystem_use_path(value, document_dir=document_dir, came_in=came_in)
+
+
+def is_surely_a_path(value: str) -> bool:
+    """Whether an ``orchestration:`` can't be the name of a library entry: it
+    ends like a document's file, is a whole path or has a ``..`` in it."""
+    from ..cli.orchestration_loader import ORCHESTRATION_SUFFIXES
+
+    path = Path(value)
+    is_a_file = path.suffix.lower() in ORCHESTRATION_SUFFIXES
+    return is_a_file or path.is_absolute() or ".." in path.parts
+
+
 def _own_file(value: str, document_dir: Path | None, came_in: Path | None) -> Path | None:
     """The file that a library's document names and that it brought along: beside
     it, or else from the working directory. Both go before any file of the
@@ -956,7 +978,8 @@ class UseRuntime:
             their commit pin so the run is reproducible from cache.
           - path: filesystem path (absolute, parent-orchestration-relative, or cwd-relative)
           - orchestration (deprecated): try filesystem first, then the library — same
-            chain as the legacy field semantics.
+            chain as the legacy field semantics. A plain name in a library's
+            document is never one of the user's files (:func:`resolve_use_file`).
         """
         if self.defn.ref:
             entry = self._find_library_entry(self.defn.ref)
@@ -971,7 +994,7 @@ class UseRuntime:
             )
 
         if self.defn.path:
-            resolved_path = self._find_file(self.defn.path)
+            resolved_path = self._find_file("path", self.defn.path)
             self._check_file_reach(self.defn.path, resolved_path)
             if resolved_path is not None:
                 return resolved_path
@@ -981,7 +1004,7 @@ class UseRuntime:
         # Deprecated `orchestration` field: legacy fallback chain.
         legacy = self.defn.orchestration
         if legacy:
-            resolved_path = self._find_file(legacy)
+            resolved_path = self._find_file("orchestration", legacy)
             # (A file that the document may not open is as good as none, or
             # what runs would tell it that there is one.)
             if resolved_path is None or not self._may_open(resolved_path):
@@ -989,7 +1012,8 @@ class UseRuntime:
                 if bundled is not None:
                     return bundled
 
-            self._check_file_reach(legacy, resolved_path)
+            if is_surely_a_path(legacy):
+                self._check_file_reach(legacy, resolved_path)
             if resolved_path is not None:
                 return resolved_path
 
@@ -1006,9 +1030,10 @@ class UseRuntime:
         came_in = self.runtime_config.get(LIBRARY_ROOT_KEY)
         return Path(came_in) if came_in is not None else None
 
-    def _find_file(self, value: str) -> Path | None:
+    def _find_file(self, field: str, value: str) -> Path | None:
         parent_dir = self.runtime_config.get("_orchestration_dir")
-        return resolve_filesystem_use_path(
+        return resolve_use_file(
+            field,
             value,
             document_dir=Path(parent_dir) if parent_dir else None,
             came_in=self._came_in(),
