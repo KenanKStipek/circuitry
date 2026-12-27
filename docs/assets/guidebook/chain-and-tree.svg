@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="246" viewBox="0 0 480 246" role="img" aria-labelledby="t d">
+<title id="t">A chain and a tree on the same clock</title>
+<desc id="d">Three prompts. In a chain each bar begins where the one before it ends, and the last one ends after 9.9 seconds. In a tree all three bars begin at zero, and the longest one ends after 7.5 seconds.</desc>
+<rect width="480" height="246" fill="#ffffff"/>
+<g font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1a1a1a" stroke="none">
+  <text x="8" y="18" font-weight="bold" font-size="12">chain</text>
+  <rect x="92.0" y="26" width="18.5" height="18" fill="#6b6b6b"/>
+  <text x="84" y="39" text-anchor="end">title</text>
+  <rect x="110.5" y="50" width="159.1" height="18" fill="#6b6b6b"/>
+  <text x="84" y="63" text-anchor="end">reply</text>
+  <rect x="269.6" y="74" width="188.7" height="18" fill="#6b6b6b"/>
+  <text x="84" y="87" text-anchor="end">questions</text>
+  <line x1="458.3" y1="22" x2="458.3" y2="100" stroke="#1a1a1a" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="453.3" y="31" text-anchor="end">done after 9.9 s</text>
+  <text x="8" y="120" font-weight="bold" font-size="12">tree</text>
+  <rect x="92.0" y="128" width="37.0" height="18" fill="#6b6b6b"/>
+  <text x="84" y="141" text-anchor="end">title</text>
+  <rect x="92.0" y="152" width="262.7" height="18" fill="#6b6b6b"/>
+  <text x="84" y="165" text-anchor="end">reply</text>
+  <rect x="92.0" y="176" width="277.5" height="18" fill="#6b6b6b"/>
+  <text x="84" y="189" text-anchor="end">questions</text>
+  <line x1="369.5" y1="124" x2="369.5" y2="202" stroke="#1a1a1a" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="375.5" y="142" text-anchor="start">done after 7.5 s</text>
+  <line x1="92" y1="214" x2="462.0" y2="214" stroke="#1a1a1a" stroke-width="1"/>
+  <line x1="92.0" y1="214" x2="92.0" y2="219" stroke="#1a1a1a" stroke-width="1"/>
+  <text x="92.0" y="232" text-anchor="middle">0</text>
+  <line x1="166.0" y1="214" x2="166.0" y2="219" stroke="#1a1a1a" stroke-width="1"/>
+  <text x="166.0" y="232" text-anchor="middle">2</text>
+  <line x1="240.0" y1="214" x2="240.0" y2="219" stroke="#1a1a1a" stroke-width="1"/>
+  <text x="240.0" y="232" text-anchor="middle">4</text>
+  <line x1="314.0" y1="214" x2="314.0" y2="219" stroke="#1a1a1a" stroke-width="1"/>
+  <text x="314.0" y="232" text-anchor="middle">6</text>
+  <line x1="388.0" y1="214" x2="388.0" y2="219" stroke="#1a1a1a" stroke-width="1"/>
+  <text x="388.0" y="232" text-anchor="middle">8</text>
+  <line x1="462.0" y1="214" x2="462.0" y2="219" stroke="#1a1a1a" stroke-width="1"/>
+  <text x="462.0" y="232" text-anchor="middle">10 s</text>
+  <line x1="92" y1="22" x2="92" y2="214" stroke="#b0b0b0" stroke-width="1"/>
+</g>
+</svg>
