@@ -33,7 +33,8 @@ persistence without installing anything.
 Appends one JSON line per lifecycle event (`run_start`, `effect_complete`,
 `report`, `run_success`, `run_failure`) to a local file — an event stream,
 not a latest-state snapshot, which makes it well suited to `grep`/`jq` and
-CI logs. Stdlib only. A `report` line is written regardless of
+CI logs. Stdlib only. Every line has the run's `run_id`, and its `label` when it
+has one. A `report` line is written regardless of
 `include_effects`, since a report is never counted as an effect.
 
 | setting | env var | config key (`runtime.runtime_plugins.jsonl-file.*`) | default |

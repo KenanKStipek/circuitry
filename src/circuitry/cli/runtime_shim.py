@@ -86,7 +86,7 @@ from .allowlist import (
     tool_params_in,
     walk_orchestration_refs,
 )
-from .config import CircuitryConfig, trust_store_path
+from .config import CircuitryConfig, trust_store_path, where_a_plugin_is_configured
 from .document_consent import ConsentPrompt, enforce_consent
 from .effective_settings import (
     ORCHESTRATION_RUNTIME_KEYS,
@@ -544,6 +544,10 @@ def run(req: RunRequest) -> RunResult:
     state: dict[str, Any] = {}
     warnings: list[str] = []
     plugins: list[RuntimePlugin] = []
+    # Loaded, and told that the run started: a failure before either still
+    # reaches them (see the except branch below).
+    plugins_loaded = plugins_started = False
+    run_label = _clean_label(req.label_override) or None if req.label_override else None
     run_id: str | None = None
     runtime_config: dict[str, Any] = {}
     # Bound inside the try once the orchestration's runtime.persistence is
@@ -860,8 +864,9 @@ def run(req: RunRequest) -> RunResult:
             )
         persistence = build_persistence_backend(effective.runtime)
         plugins, plugin_events = _initialize_plugins(
-            effective.plugins, allowed=cfg.enabled_plugins
+            effective.plugins, cfg=cfg, document=req.orchestration_path, warnings=warnings
         )
+        plugins_loaded = True
 
         loaded_from_persistence = False
         if (
@@ -1049,6 +1054,7 @@ def run(req: RunRequest) -> RunResult:
             }
 
         if not req.validate_only:
+            plugins_started = True
             start_events = invoke_plugins(
                 plugins=plugins,
                 hook_name="on_run_start",
@@ -1060,6 +1066,7 @@ def run(req: RunRequest) -> RunResult:
                     validate_only=req.validate_only,
                     runtime_config=effective.runtime,
                     environment=cfg.environment,
+                    label=run_label,
                 ),
             )
             state["runtime"]["plugins"]["events"].extend(start_events)
@@ -1373,6 +1380,7 @@ def run(req: RunRequest) -> RunResult:
                 validate_only=req.validate_only,
                 runtime_config=effective.runtime,
                 environment=cfg.environment,
+                label=run_label,
             )
 
             def _notify_plugins_start(
@@ -1478,6 +1486,7 @@ def run(req: RunRequest) -> RunResult:
                 validate_only=req.validate_only,
                 runtime_config=effective.runtime,
                 environment=cfg.environment,
+                label=run_label,
             ),
         )
         state["runtime"]["plugins"]["events"].extend(success_events)
@@ -1573,20 +1582,46 @@ def run(req: RunRequest) -> RunResult:
                 events = plugins_meta.get("events")
                 if not isinstance(events, list):
                     plugins_meta["events"] = []
+                failure_cfg = req.config or CircuitryConfig()
+                if not (plugins_loaded or interrupted or req.validate_only):
+                    # The run failed before it knew all its settings: the
+                    # plugins of the config, not those of the document.
+                    plugins, load_events = _initialize_plugins(
+                        failure_cfg.plugins,
+                        cfg=failure_cfg,
+                        document=req.orchestration_path,
+                        warnings=warnings,
+                    )
+                    plugins_meta["configured"] = list(failure_cfg.plugins)
+                    plugins_meta["loaded"] = [
+                        getattr(p, "name", type(p).__name__) for p in plugins
+                    ]
+                    plugins_meta["events"].extend(load_events)
+                failure_context = PluginContext(
+                    run_id=run_id,
+                    orchestration_path=req.orchestration_path,
+                    dry_run=req.dry_run,
+                    validate_only=req.validate_only,
+                    runtime_config=runtime_config or failure_cfg.runtime or {},
+                    environment=failure_cfg.environment,
+                    label=run_label,
+                )
+                if not (plugins_started or req.validate_only):
+                    # A plugin reads its settings when the run starts, so a
+                    # failure alone would find it without any.
+                    plugins_meta["events"].extend(
+                        invoke_plugins(
+                            plugins=plugins,
+                            hook_name="on_run_start",
+                            state=state,
+                            context=failure_context,
+                        )
+                    )
                 failure_events = invoke_plugins(
                     plugins=plugins,
                     hook_name="on_run_failure",
                     state=state,
-                    context=PluginContext(
-                        run_id=run_id,
-                        orchestration_path=req.orchestration_path,
-                        dry_run=req.dry_run,
-                        validate_only=req.validate_only,
-                        runtime_config=runtime_config,
-                        environment=(
-                            req.config.environment if req.config is not None else "dev"
-                        ),
-                    ),
+                    context=failure_context,
                     error=error_message,
                 )
                 plugins_meta["events"].extend(failure_events)
@@ -2734,12 +2769,19 @@ def _require_resolved_settings(
 def _initialize_plugins(
     plugin_ids: list[str],
     *,
-    allowed: list[str] | None = None,
+    cfg: CircuitryConfig,
+    document: Path,
+    warnings: list[str],
 ) -> tuple[list[RuntimePlugin], list[dict[str, Any]]]:
     loaded_plugins: list[RuntimePlugin] = []
     events: list[dict[str, Any]] = []
 
-    for result in load_plugins(plugin_ids, allowed=allowed):
+    for result in load_plugins(plugin_ids, allowed=cfg.enabled_plugins):
+        if result.wrong_name:
+            place = where_a_plugin_is_configured(result.plugin_id, cfg, document)
+            warnings.append(
+                f"{result.error} It is in 'plugins' in {place}. The run goes on without it."
+            )
         if result.plugin is not None:
             loaded_plugins.append(result.plugin)
             events.append(
