@@ -322,6 +322,13 @@ def test_no_path_that_has_a_value_is_named(seed: int) -> None:
         ("effects: [{type: loop, name: l, each: {in: input.items, as: state}, body: ["
         "{type: yield, name: a, template: '{{state.x}}'}]}]"),
         "effects: [{type: prompt, name: a, inputs: {state: {x: 1}}, template: '{{state.x}}'}]",
+        # The run has its own `meta` before its first step.
+        "effects: [{type: yield, name: a, template: '{{prime.meta.model}} {{prime.meta.created_at}}'}]",
+        # What the run before wrote is still there.
+        ("runtime: {persistence: {enabled: true, backend: sqlite}}\n"
+        "effects: [{type: yield, name: a, template: '{{prime.b.value}}'}, {type: yield, name: b, template: x}]"),
+        # The compiler refuses this one.
+        "effects: [{type: tool, name: a, provider: json, params: {input: {from: state.input.x}}}]",
         # The expression of `cel` isn't rendered.
         "effects: [{type: tool, name: a, provider: cel, params: {expr: \"'{{state.input.x}}'\"}}]",
     ],

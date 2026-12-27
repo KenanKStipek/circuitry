@@ -2840,7 +2840,8 @@ Some paths look right and have no value. A template renders them empty, without 
 - a step of a loop without the pass, `prime.<loop>.<step>`, in the loop and after it
 - `iter_<N>` and `last` of a loop in its own body, `prev` outside the loop or in one with `flow: tree`
 - a step in another branch of a `flow: tree` around: the branches run at the same time and don't see each other
-- a step that runs only after the one that reads it, and a name that no step has: `prime.nope`
+- a step that runs only after the one that reads it, unless the document turns `runtime.persistence` on: then the value of the run before is there
+- a name that no step has: `prime.nope`
 - an input that the document doesn't declare, if it declares any: `input.isue` for `input.issue`
 - `state.` in a template: only expressions have that name
 

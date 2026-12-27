@@ -251,6 +251,14 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         INPUT + "effects:\n  - {type: tool, name: a, provider: json, params: {mode: stringify, input: {from: input.topc}}}\n",
         "unknown-state-path", "effects[0].params.input.from", "input.topc", "input.topic",
     ),
+    "an input that isn't declared, in a timeout": (
+        INPUT + "effects:\n  - {type: tool, name: a, provider: json, params: {}, timeout_ms: {from: input.topc, default: 9}}\n",
+        "unknown-state-path", "effects[0].timeout_ms.from", "input.topc", "input.topic",
+    ),
+    "an input that isn't declared, in a prompt's file": (
+        INPUT + "effects:\n  - {type: prompt, name: a, template: {file: {from: input.topc}, within: /tmp}}\n",
+        "unknown-state-path", "effects[0].template.file.from", "input.topc", "input.topic",
+    ),
     "an input that isn't declared, in a prompt": (
         INPUT + "prompts: {intro: 'On {{input.topc}}'}\neffects:\n  - {type: yield, name: a, template: '{{> intro}}'}\n",
         "unknown-state-path", "prompts.intro", "'On {{input.topc}}'", "input.topic",
@@ -267,6 +275,10 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
     "a step that runs later": (
         "effects:\n  - {type: yield, name: a, template: '{{prime.look.value}}'}\n" + STEP,
         "unknown-state-path", "effects[0].template", "'{{prime.look.value}}'", None,
+    ),
+    "a step that runs later, with the state of the run before": (
+        "runtime: {persistence: {enabled: true}}\neffects:\n  - {type: yield, name: a, template: '{{prime.look.value}} {{prime.lok.value}}'}\n" + STEP,
+        "unknown-state-path", "effects[0].template", "'{{prime.look.value}} {{prime.lok.value}}'", None,
     ),
     "state in a template": (
         INPUT + "effects:\n  - {type: yield, name: a, template: 'On {{state.input.topic}}'}\n",

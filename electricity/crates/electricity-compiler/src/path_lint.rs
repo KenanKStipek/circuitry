@@ -131,6 +131,8 @@ pub(crate) struct StatePaths {
     bound: BTreeSet<String>,
     /// A step without a name writes its own steps where nothing tells.
     writes_unknown_names: bool,
+    /// Whether a run starts with what the one before it wrote.
+    keeps_state: bool,
 }
 
 fn get<'a>(dict: &'a Dict, key: &str) -> Option<&'a Value> {
@@ -152,6 +154,7 @@ impl StatePaths {
             bound: step_names.clone(),
             step_names,
             writes_unknown_names: false,
+            keeps_state: keeps_state(document),
         };
         let at_the_top = Place {
             scopes: vec![0],
@@ -411,6 +414,9 @@ impl StatePaths {
         if place.in_reflector || self.bound.contains("prime") {
             return None;
         }
+        if names[0] == "meta" {
+            return None; // The run's own, there before its first step.
+        }
         let mut scopes = place.scopes.iter().rev().map(|scope| &self.scopes[*scope]);
         let Some(mut scope) = scopes.find(|scope| scope.contains_key(names[0])) else {
             if self.writes_unknown_names || self.step_names.contains(names[0]) {
@@ -429,10 +435,11 @@ impl StatePaths {
         };
         for (at, name) in names.iter().enumerate() {
             let step = &self.steps[self.the_one(scope.get(*name)?, place)?];
-            if self.runs_later(place, step) {
+            if self.runs_later(place, step) && !self.keeps_state {
                 let path = names[..=at].join(".");
-                let message =
-                    format!("'prime.{path}' has no value yet — '{name}' runs after this step.");
+                let message = format!(
+                    "'prime.{path}' has no value yet in this run — '{name}' runs after this step."
+                );
                 return Some((message, None));
             }
             if step.is_loop {
@@ -640,6 +647,16 @@ fn own_names(effect: &Dict) -> OwnNames {
     }
 }
 
+/// `core/path_lint.py::_keeps_state`.
+fn keeps_state(document: &Value) -> bool {
+    document
+        .as_dict()
+        .and_then(|document| get(document, "runtime")?.as_dict())
+        .and_then(|runtime| get(runtime, "persistence")?.as_dict())
+        .and_then(|persistence| get(persistence, "enabled"))
+        .is_some_and(is_truthy)
+}
+
 /// `core/path_lint.py::_scalar_inputs`.
 fn scalar_inputs(document: &Value, declared: &BTreeSet<String>) -> BTreeSet<String> {
     let inputs = document
@@ -674,9 +691,19 @@ fn reads(effect: &Dict, scalars: &BTreeSet<String>) -> Vec<Read> {
         "expect.template",
     );
     add(get(effect, "label"), "label");
+    add(get(effect, "timeout_ms"), "timeout_ms");
     if kind == "report" {
         add(get(effect, "message"), "message");
         add(get(effect, "data"), "data");
+    }
+    // `{file: {from: <path>}}`
+    for key in ["template", "messages"] {
+        let nested = get(effect, key).map_or_else(Vec::new, |value| nested_strings(value, key));
+        texts.extend(
+            nested
+                .into_iter()
+                .filter(|(at, _)| at.ends_with(".file.from")),
+        );
     }
     let provider = get(effect, "provider").and_then(Value::as_str);
     if kind == "tool" && provider.is_some_and(|name| py_strip(name).to_lowercase() == "cel") {
@@ -686,6 +713,9 @@ fn reads(effect: &Dict, scalars: &BTreeSet<String>) -> Vec<Read> {
     let mut found = Vec::new();
     for (at, text) in texts {
         if at.ends_with(".from") && PATH.is_match(&text) {
+            if text.starts_with("state.") {
+                continue; // The compiler refuses it there.
+            }
             found.push(Read {
                 range: 0..text.len(),
                 path: text,

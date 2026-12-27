@@ -139,6 +139,7 @@ class StatePaths:
         self._bound = set(self._step_names)
         #: A step without a name writes its own steps where nothing tells.
         self._writes_unknown_names = False
+        self._keeps_state = _keeps_state(orch)
         self._add(effects, "effects", at_the_top, (root,))
         self._add(orch.get("finally"), "finally", at_the_top, (root,))
 
@@ -284,6 +285,8 @@ class StatePaths:
         """For a step that nothing can have written yet, or that isn't there."""
         if place.in_reflector or "prime" in self._bound:
             return None
+        if names[0] == "meta":
+            return None  # The run's own, there before its first step.
         scope = next((s for s in reversed(place.scopes) if names[0] in s), None)
         if scope is None:
             if self._writes_unknown_names or names[0] in self._step_names:
@@ -298,9 +301,13 @@ class StatePaths:
             step = _the_one(scope.get(name, []), place)
             if step is None:
                 return None
-            if self._runs_later(place, step):
+            if self._runs_later(place, step) and not self._keeps_state:
                 path = ".".join(names[: at + 1])
-                return f"'prime.{path}' has no value yet — '{name}' runs after this step.", None
+                message = (
+                    f"'prime.{path}' has no value yet in this run — '{name}' runs after "
+                    "this step."
+                )
+                return message, None
             if step.is_loop:
                 return None
             scope = step.steps
@@ -445,6 +452,13 @@ def _own_names(effect: Mapping[str, Any]) -> _OwnNames:
     )
 
 
+def _keeps_state(orch: Mapping[str, Any]) -> bool:
+    """Whether a run starts with what the one before it wrote."""
+    runtime = orch.get("runtime")
+    persistence = runtime.get("persistence") if isinstance(runtime, Mapping) else None
+    return isinstance(persistence, Mapping) and bool(persistence.get("enabled"))
+
+
 def _scalar_inputs(orch: Mapping[str, Any], declared: frozenset[str]) -> frozenset[str]:
     """The paths of the inputs that are a text, a number, or a yes or no."""
     if not declared:
@@ -470,6 +484,10 @@ def _reads(effect: Mapping[str, Any], scalars: frozenset[str]) -> Iterator[_Read
     if isinstance(expect, Mapping):
         texts += _nested_strings(expect.get("template"), prefix="expect.template")
     texts += _nested_strings(effect.get("label"), prefix="label")
+    texts += _nested_strings(effect.get("timeout_ms"), prefix="timeout_ms")
+    for key in ("template", "messages"):  # `{file: {from: <path>}}`
+        nested = _nested_strings(effect.get(key), prefix=key)
+        texts += [(at, text) for at, text in nested if at.endswith(".file.from")]
     if kind == "tool" and str(effect.get("provider") or "").strip().lower() == "cel":
         # The expression, which is never rendered.
         texts = [(at, text) for at, text in texts if at != "params.expr"]
@@ -478,7 +496,9 @@ def _reads(effect: Mapping[str, Any], scalars: frozenset[str]) -> Iterator[_Read
         texts += _nested_strings(effect.get("data"), prefix="data")
     for at, text in texts:
         if at.endswith(".from") and _PATH.fullmatch(text):
-            yield _Read(text, at, 0, len(text), can_fix=True)
+            # The compiler refuses `state.` there.
+            if not text.startswith("state."):
+                yield _Read(text, at, 0, len(text), can_fix=True)
         else:
             yield from _reads_in(text, at, scalars)
 
