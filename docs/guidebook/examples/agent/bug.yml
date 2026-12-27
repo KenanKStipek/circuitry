@@ -1,0 +1,152 @@
+interface:
+  inputs:
+    issue:
+      type: string
+      required: true
+    error:
+      type: string
+      required: true
+      description: The error message, to search the code for.
+    repo:
+      type: string
+      required: true
+      description: The folder of the repository.
+  outputs:
+    plan:
+      type: string
+      path: prime.plan.value
+    failures:
+      type: array
+      path: prime.bench.tests.value.failures
+    report:
+      type: string
+      path: prime.bench.tests.value.report
+      description: What the tests say before the repair.
+    file:
+      type: string
+      path: prime.file.value
+      description: The file with the error, if one was found.
+
+effects:
+  - type: dynamic
+    name: context
+    flow: tree
+    effects:
+      - type: tool
+        name: search
+        provider: ripgrep
+        params:
+          args:
+            - --line-number
+            - --context=8
+            - --fixed-strings
+            - --
+            - {from: input.error}
+            - "."
+          cwd: {from: input.repo}
+          allow_nonzero: true
+
+      - type: tool
+        name: history
+        provider: git
+        params:
+          args: [log, --oneline, "-5"]
+          cwd: {from: input.repo}
+
+      - type: tool
+        name: related
+        provider: gh
+        on_error: skip
+        timeout_ms: 20000
+        params:
+          args:
+            - issue
+            - list
+            - --state=all
+            - --search
+            - {from: input.error}
+          cwd: {from: input.repo}
+
+  - type: dynamic
+    name: bench
+    effects:
+      - type: tool
+        name: checkout
+        provider: git
+        params:
+          args: [worktree, add, --detach, ../agent-bench]
+          cwd: {from: input.repo}
+
+      - type: use
+        name: tests
+        path: tests.yml
+        inputs:
+          folder: "{{{input.repo}}}/../agent-bench"
+    finally:
+      - type: tool
+        name: clean_up
+        provider: git
+        params:
+          args: [worktree, remove, --force, ../agent-bench]
+          cwd: {from: input.repo}
+
+  - type: loop
+    name: reasons
+    each:
+      in: prime.bench.tests.value.failures
+      as: test
+    flow: tree
+    max_concurrency: 4
+    collect: reason
+    body:
+      - type: prompt
+        name: reason
+        template: |
+          Why does the test {{test}} fail?
+          One sentence: what does the code do wrong?
+
+          The code:
+          {{prime.context.search.value}}
+
+          What the tests say:
+          {{prime.bench.tests.value.report}}
+
+  - type: prompt
+    name: plan
+    template: |
+      Plan the repair of a bug, for the engineer who will do it.
+      At most three steps, one line each. Name the function and
+      the line to change. Write no code.
+
+      Issue: {{input.issue}}
+
+      Where the error comes from:
+      {{prime.context.search.value}}
+
+      The last commits:
+      {{prime.context.history.value}}
+      {{#prime.context.related.value}}
+
+      Other issues with this error:
+      {{prime.context.related.value}}
+      {{/prime.context.related.value}}
+
+      Why the tests fail:
+      {{#prime.reasons.collected.value}}
+      - {{.}}
+      {{/prime.reasons.collected.value}}
+
+  - type: tool
+    name: hit
+    provider: regex
+    params:
+      mode: search
+      pattern: "^(?![^:\\s]*test)([^:\\s]+):\\d+:"
+      flags: [MULTILINE]
+      input: {from: prime.context.search.value}
+
+  - type: tool
+    name: file
+    provider: cel
+    params:
+      expr: "state.prime.hit.value[0]"

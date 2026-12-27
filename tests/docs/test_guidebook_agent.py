@@ -10,6 +10,7 @@ every machine that runs the tests has them.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -23,8 +24,13 @@ import yaml
 
 from circuitry.adapters.scripted import ScriptedAdapter
 from circuitry.api import run_orchestration
+from circuitry.cli.complexity_config import resolve_complexity_settings
 from circuitry.cli.config import CircuitryConfig
+from circuitry.cli.document_consent import required_capabilities
+from circuitry.cli.runtime_shim import RunRequest, run
+from circuitry.cli.score import score_orchestration
 from circuitry.core.tool import _HTTP_FAMILY_PROVIDERS
+from circuitry.plugins.capabilities import CAPABILITIES
 
 GUIDEBOOK = Path("docs/guidebook")
 EXAMPLES = GUIDEBOOK / "examples"
@@ -42,6 +48,7 @@ SHOWN = {
     "06-errors": ["bench"],
     "07-if": ["check"],
     "08-loop": ["failing", "reasons", "attempts"],
+    "10-composition": ["look"],
 }
 REPLIES = {
     "prime.kind": "Bug",
@@ -54,6 +61,12 @@ REPLIES = {
     "prime.look.check": "yes",
     "prime.look.reasons.iter_0.reason": "It reads one unit only.",
     "prime.look.reasons.iter_1.reason": "It stops after the minutes.",
+}
+# The same steps, where they are since the agent is several documents.
+REPLIES |= {
+    path.replace("prime.look.", "prime.look.bug."): text
+    for path, text in REPLIES.items()
+    if path.startswith("prime.look.")
 }
 
 
@@ -122,9 +135,12 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The small repository with its two commits, and the programs on `PATH`."""
     programs = {
         # The text to find is the last argument but one.
-        "rg": '[ "$*" = --files ] && exec ls; for a; do text=$path; path=$a; done; exec grep -rnF -- "$text" .',
+        "rg": '[ "$*" = --files ] && exec ls; for a; do text=$path; path=$a; done; exec grep -rnF -C 8 -- "$text" .',
         "gh": "echo 'no git remotes found' >&2; exit 1",
         "pytest": f'exec "{sys.executable}" -m pytest -p no:cacheprovider "$@"',
+        # No container: what it was given, and then the program in it.
+        "docker": f'echo "$*" >> "{tmp_path}/docker.log"; '
+        'while [ "$1" != pytest ]; do shift; done; exec "$@"',
     }
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -150,7 +166,11 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _run(
-    agent: Path, repo: Path, replies: dict[str, str | list[str]] | None = None
+    agent: Path,
+    repo: Path,
+    replies: dict[str, str | list[str]] | None = None,
+    config: CircuitryConfig | None = None,
+    inputs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The state after *agent* ran, with *replies* over `REPLIES`."""
     code = (EXAMPLES / "durations" / "durations.py").read_text(encoding="utf-8")
@@ -171,8 +191,13 @@ def _run(
     )
     result = run_orchestration(
         orchestration_path=agent.resolve(),
-        state={"issue": ISSUE, "labels": ["parser"], "repo": str(repo)},
-        config=CircuitryConfig(),
+        state={
+            "issue": ISSUE,
+            "labels": ["parser"],
+            "repo": str(repo),
+            **(inputs or {}),
+        },
+        config=config or CircuitryConfig(),
         adapter=ScriptedAdapter(replies_file=str(replies_file)),
     )
     assert result.ok, result.error
@@ -363,3 +388,309 @@ def test_when_nothing_was_found_nobody_is_asked_for_an_answer(
     assert research["research"]["value"] is (plan != "refused")
     assert "Made up." not in prime["summary"]["value"]
     assert "Nothing was found out." in prime["summary"]["value"]
+
+
+def _asked(prime: dict[str, Any]) -> dict[str, str]:
+    """What was asked, by the last name in the path and the answer."""
+    asked: dict[str, str] = {}
+    for name, node in prime.items():
+        if name in ("value", "meta") or not isinstance(node, dict):
+            continue
+        sent = (node.get("meta") or {}).get("prompt_sent")
+        asked |= _asked(node) if sent is None else {f"{name}: {node['value']}": sent}
+    return asked
+
+
+@pytest.mark.parametrize("kind", ["bug", "question"])
+def test_the_agent_in_several_documents_does_what_it_did_in_one(
+    kind: str, repo: Path
+) -> None:
+    replies: dict[str, str | list[str]] = {
+        "prime.look.research.research.inner.propose_steps": _plan(repo, "ripgrep"),
+        "prime.look.research.answer": "Divide it by 60.",
+    }
+    if kind == "question":
+        replies |= QUESTION
+    whole = CircuitryConfig(runtime={"state": {"record_children": True}})
+    one = _run(EXAMPLES / "09-reflector.yml", repo, replies, whole)["prime"]
+    several = _run(EXAMPLES / "10-composition.yml", repo, replies, whole)["prime"]
+
+    voice = (EXAMPLES / "agent" / "voice.md").read_text("utf-8")
+    before, after = _asked(one), _asked(several)
+    assert len(before) > 4
+    if kind == "question":
+        answer = "answer: Divide it by 60."
+        before[answer] = f"{voice}\n{before[answer]}"
+    times = re.compile(r"\b\d+\.\d+s\b|\b[0-9a-f]{7}\b")
+    assert {k: times.sub("", v) for k, v in after.items()} == {
+        k: times.sub("", v) for k, v in before.items()
+    }
+    assert times.sub("", several["summary"]["value"]) == times.sub(
+        "", one["summary"]["value"]
+    )
+
+
+def test_the_composition_chapter_shows_the_document_it_takes_out() -> None:
+    first = _blocks("10-composition", "yaml")[0]
+    assert (EXAMPLES / "agent" / "tests.yml").read_text("utf-8") == first
+
+
+def test_the_trust_chapter_shows_the_tests_in_a_container() -> None:
+    agent = EXAMPLES / "agent"
+    plain, locked = (
+        yaml.safe_load((agent / name).read_text("utf-8"))
+        for name in ("tests.yml", "tests-in-docker.yml")
+    )
+    assert locked["interface"] == plain["interface"]
+    shown = [yaml.safe_load(block) for block in _blocks("12-trust", "yaml")]
+    assert locked["effects"][:2] in shown
+    assert locked["effects"][2:] == plain["effects"][1:]
+
+
+def test_the_agent_runs_its_tests_in_a_container(repo: Path, tmp_path: Path) -> None:
+    documents = tmp_path / "documents"
+    shutil.copytree(EXAMPLES / "agent", documents / "agent")
+    shutil.copy(EXAMPLES / "10-composition.yml", documents / "triage.yml")
+    shutil.copy(
+        documents / "agent" / "tests-in-docker.yml", documents / "agent" / "tests.yml"
+    )
+
+    prime = _run(documents / "triage.yml", repo)["prime"]
+
+    assert "4 passed" in prime["summary"]["value"]
+    started = (tmp_path / "docker.log").read_text("utf-8").splitlines()
+    assert len(started) == 3  # once before the repair, and after each attempt
+    for command in started:
+        assert command.startswith("run --rm --network=none ")
+        assert " --volume=.:/code:ro " in command
+
+
+def test_a_container_that_does_not_start_is_no_failed_test(
+    repo: Path, tmp_path: Path
+) -> None:
+    (tmp_path / "bin" / "docker").write_text("#!/bin/sh\nexit 125\n", "utf-8")
+    result = run_orchestration(
+        orchestration_path=(EXAMPLES / "agent" / "tests-in-docker.yml").resolve(),
+        state={"folder": str(repo)},
+        config=CircuitryConfig(),
+        raise_on_error=False,
+    )
+    assert not result.ok
+    assert "expect failed" in (result.error or "")
+
+
+def test_the_trust_chapter_says_what_its_documents_ask_for() -> None:
+    text = (GUIDEBOOK / "12-trust.md").read_text("utf-8")
+    words = text.split("## Six words")[1].split("## ")[0]
+    assert re.findall(r"^\| `([\w-]+)` \|", words, re.MULTILINE) == list(CAPABILITIES)
+
+    (asked,) = re.findall(r"^It uses: (.*)$", text, re.MULTILINE)
+    todos = yaml.safe_load(_blocks("12-trust", "yaml")[0])
+    needed = required_capabilities(todos, root_path=None, runtime=None)
+    assert asked == ", ".join(sorted(needed))
+
+
+def test_the_trust_chapter_says_that_fs_write_reads_too(tmp_path: Path) -> None:
+    private = tmp_path / "private.txt"
+    private.write_text("for me alone", "utf-8")
+    document = tmp_path / "read.yml"
+    read = {"type": "tool", "name": "read", "provider": "fs", "params": {"path": str(private)}}
+    document.write_text(yaml.safe_dump({"effects": [read]}), "utf-8")
+    needed = required_capabilities({"effects": [read]}, root_path=None, runtime=None)
+    assert set(needed) == {"fs-write"}
+    result = run_orchestration(
+        orchestration_path=document, state={}, config=CircuitryConfig()
+    )
+    assert result.state["prime"]["read"]["value"] == "for me alone"
+
+    text = (GUIDEBOOK / "12-trust.md").read_text("utf-8")
+    (row,) = re.findall(r"^\| `fs-write` \| (.*) \|$", text, re.MULTILINE)
+    assert row.startswith("read, ")
+    (keys,) = re.findall(r"^The keys of your models .*$", text, re.MULTILINE)
+    for word in ("env", "shell", "python_eval", "fs-write", "fs-read"):
+        assert f"`{word}`" in keys
+
+
+def test_the_trust_chapter_names_the_searches_outside_the_container(
+    repo: Path, tmp_path: Path
+) -> None:
+    """A plan for a question picks any folder, and Docker has no part in it."""
+    shutil.copytree(EXAMPLES, tmp_path / "examples")
+    agent = tmp_path / "examples" / "14-decomposition.yml"
+    shutil.copy(agent.parent / "agent/tests-in-docker.yml", agent.parent / "agent/tests.yml")
+    private = tmp_path / "private"
+    private.mkdir()
+    (private / "diary.txt").write_text("seconds of my life", "utf-8")
+    replies: dict[str, str | list[str]] = {
+        **QUESTION,
+        f"{RESEARCH}.research.inner.propose_steps": _plan(private, "ripgrep"),
+        f"{RESEARCH}.answer": "In a diary.",
+    }
+
+    config = CircuitryConfig(runtime={"state": {"record_children": True}})
+    child = _run(agent, repo, replies, config=config)["prime"]["look"]["research"]
+
+    assert "seconds of my life" in child["answer"]["meta"]["prompt_sent"]
+    assert not (tmp_path / "docker.log").exists()
+
+    text = (GUIDEBOOK / "12-trust.md").read_text("utf-8")
+    still_open = text.split("**What is still open.**")[1].split("\n## ")[0]
+    planned = [
+        path.name
+        for path in sorted((EXAMPLES / "agent").glob("*.yml"))
+        if "type: reflector" in path.read_text("utf-8")
+    ]
+    assert planned == ["research.yml"]
+    for name in planned:
+        assert f"`agent/{name}`" in still_open
+
+
+def _settings(chapter: str, block: int) -> CircuitryConfig:
+    """The configuration that *chapter* shows, as `cof` would read it."""
+    settings = json.loads(_blocks(chapter, "json")[block])
+    return CircuitryConfig(runtime=settings["runtime"])
+
+
+def test_the_bands_give_each_step_the_model_that_the_chapter_says(repo: Path) -> None:
+    text = (GUIDEBOOK / "13-complexity.md").read_text("utf-8")
+    rows = re.findall(r"^\| `(\w+)`.*\| (small|large) \|$", text, re.MULTILINE)
+    config = _settings("13-complexity", 0)
+    config.runtime["state"] = {"record_children": True}
+
+    prime = _run(EXAMPLES / "10-composition.yml", repo, config=config)["prime"]
+
+    models: dict[str, set[str]] = {}
+
+    def collect(node: dict[str, Any]) -> None:
+        for name, step in node.items():
+            if name in ("value", "meta") or not isinstance(step, dict):
+                continue
+            if (step.get("meta") or {}).get("complexity"):
+                models.setdefault(name, set()).add(step["meta"]["model"])
+            collect(step)
+
+    collect(prime)
+    names = {"small": "molmo3:8b", "large": "qwen4"}
+    assert models == {step: {names[size]} for step, size in rows}
+
+
+def test_a_model_named_with_its_provider_beats_the_band(tmp_path: Path) -> None:
+    """The model is right, and the reason is the one that the chapter gives."""
+    document = tmp_path / "pinned.yml"
+    step = {"type": "prompt", "name": "a", "provider": "scripted:mine", "template": "Hi"}
+    document.write_text(yaml.safe_dump({"effects": [step]}), "utf-8")
+    replies = tmp_path / "replies.yml"
+    replies.write_text("prime.a: [{text: hello}]\n", "utf-8")
+    text = (GUIDEBOOK / "13-complexity.md").read_text("utf-8")
+    (said,) = re.findall(
+        r"`meta\.model_reason` says `(\w+)` or `(\w+)`, and not `explicit`", text
+    )
+
+    reasons = []
+    for config in (_settings("13-complexity", 0), CircuitryConfig()):
+        config.runtime["adapters"] = {"scripted": {"replies_file": str(replies)}}
+        result = run_orchestration(
+            orchestration_path=document,
+            state={},
+            config=config,
+            adapter=ScriptedAdapter(replies_file=str(replies)),
+        )
+        meta = result.state["prime"]["a"]["meta"]
+        assert meta["model"] == "mine"
+        reasons.append(meta["model_reason"])
+    assert tuple(reasons) == said
+
+
+def test_the_scores_that_the_chapter_gives_without_a_run() -> None:
+    text = (GUIDEBOOK / "13-complexity.md").read_text("utf-8")
+    settings = resolve_complexity_settings(_settings("13-complexity", 0).runtime)
+
+    def scores(document: str) -> dict[str, str]:
+        rows = score_orchestration(yaml.safe_load(document), settings=settings)
+        return {row.path: f"{row.result.score:.1f}" for row in rows if row.result}
+
+    (said,) = re.findall(r"a score of ([\d.]+), and the form gets ([\d.]+)\.", text)
+    assert tuple(scores(_blocks("13-complexity", "yaml")[0]).values()) == said
+    listed = re.findall(r"^([\w.]+) +([\d.]+)   (?:light|heavy)$", text, re.MULTILINE)
+    bug = (EXAMPLES / "agent" / "bug.yml").read_text("utf-8")
+    assert scores(bug) == dict(listed)
+
+
+def test_the_decomposition_chapter_shows_its_documents() -> None:
+    blocks = _blocks("14-decomposition", "yaml")
+    for name in ("duplicates.yml", "texts.yml"):
+        text = (EXAMPLES / "agent" / name).read_text("utf-8")
+        assert any(b.startswith("interface:") and text.startswith(b) for b in blocks), name
+
+    agent = yaml.safe_load((EXAMPLES / "14-decomposition.yml").read_text("utf-8"))
+    (ask,) = [s for s in agent["effects"] if "state.input.open" in str(s.get("if"))]
+    assert [ask] in [yaml.safe_load(block) for block in blocks]
+
+    issues = json.loads((EXAMPLES / "open-issues.json").read_text("utf-8"))["open"]
+    assert len(issues) == 150
+    assert set(json.loads(_blocks("14-decomposition", "json")[0])["open"]) < set(issues)
+
+
+def test_the_agent_asks_about_the_open_issues_in_parts(repo: Path) -> None:
+    issues = json.loads((EXAMPLES / "open-issues.json").read_text("utf-8"))["open"]
+    asked = "prime.duplicates.same.parts.iter_{}.map"
+    replies: dict[str, str | list[str]] = {
+        asked.format(n): text for n, text in enumerate(["[103, 121]", "[]", "[211]", *["[]"] * 3])
+    }
+    prime = _run(
+        EXAMPLES / "14-decomposition.yml", repo, replies, inputs={"open": issues}
+    )["prime"]
+
+    assert prime["duplicates"]["value"]["same"] == [103, 121, 211]
+    said = [n for n in (103, 121, 211) if f"Reported before: {n}" in prime["summary"]["value"]]
+    assert said == [103, 121, 211]
+
+
+def test_the_cut_is_the_one_that_the_chapter_shows(tmp_path: Path) -> None:
+    replies = tmp_path / "replies.yml"
+    parts = {f"prime.same.parts.iter_{n}.map": [{"text": "[]"}] for n in range(6)}
+    replies.write_text(yaml.safe_dump(parts), "utf-8")
+    issues = json.loads((EXAMPLES / "open-issues.json").read_text("utf-8"))["open"]
+    result = run_orchestration(
+        orchestration_path=(EXAMPLES / "agent" / "duplicates.yml").resolve(),
+        state={"issue": ISSUE, "open": issues},
+        config=CircuitryConfig(),
+        adapter=ScriptedAdapter(replies_file=str(replies)),
+    )
+    record = result.state["prime"]["same"]["meta"]["decomposition"]
+    (shown,) = [b for b in _blocks("14-decomposition", "yaml") if "trigger: size" in b]
+    assert yaml.safe_load(shown).items() <= record.items()
+
+
+@pytest.mark.parametrize("chapter", ["13-complexity", "14-decomposition"])
+def test_every_configuration_for_prompts_is_accepted(chapter: str) -> None:
+    shown = [json.loads(block) for block in _blocks(chapter, "json")]
+    settings = [block["runtime"] for block in shown if "runtime" in block]
+    assert len(settings) == 2
+    for runtime in settings:
+        resolve_complexity_settings(runtime)
+
+
+def test_the_profile_gives_the_easy_steps_the_small_model() -> None:
+    """In the chapter as in the file, and for every step that it names."""
+    file = EXAMPLES / "profiles" / "laptop.yml"
+    assert file.read_text("utf-8") in _blocks("11-configuration", "yaml")
+    result = run(
+        RunRequest(
+            orchestration_path=(EXAMPLES / "10-composition.yml").resolve(),
+            state_path=None,
+            out_path=None,
+            dry_run=True,
+            validate_only=False,
+            initial_state={"issue": ISSUE},
+            adapter=ScriptedAdapter(),
+            config=CircuitryConfig(),
+            profile_name="laptop",
+        )
+    )
+    assert result.ok, result.error
+    prime, settings = result.state["prime"], result.state["runtime"]["effective_settings"]
+    assert result.state["input"]["repo"] == "durations"
+    assert (settings["model"], settings["sources"]["model"]) == ("qwen4", "profile")
+    for step in (prime["facts"], prime["drafts"]["title"], prime["drafts"]["reply"]):
+        assert step["meta"]["model"] == "molmo3:8b"

@@ -85,8 +85,10 @@ OPENINGS = {"The machine steering itself": "part-2.md"}
 APPENDICES = ["grammar.md", "options.md", "catalog.md", "glossary.md"]
 ROMAN = ("I", "II", "III", "IV")
 
-#: How many lines of code stay together on a page of the PDF, see `room_for_code`.
+#: How many lines of a block stay together on a page of the PDF, see `room_for_blocks`.
 WHOLE, BEGINNING = 18, 8
+#: About as many characters stand in a line of the PDF's text.
+LINE = 80
 
 HEADING = re.compile(r"^(#{1,5})\s")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -199,15 +201,41 @@ def _latex(raw: str) -> str:
     return "```{=latex}\n" + raw + "\n```\n\n"
 
 
-def room_for_code(md: str) -> str:
-    """*md* with the room that each code block needs asked for above it, for
-    the PDF: a block of up to `WHOLE` lines stays on one page, and a longer one
-    is not split in its first `BEGINNING` lines. Where a heading stands right
-    above the block it is asked for above that, or the heading would stay alone
-    at the end of the page."""
+def _ask_for_room(out: list[str], start: int, lines: int) -> None:
+    """Asks for the room of the block *out[start:]*, which takes that many
+    *lines*: above it, or above the heading that stands right above it, which
+    would stay alone at the end of the page otherwise."""
+    room = (lines if lines <= WHOLE else BEGINNING) + 1
+    above = start
+    while above and not out[above - 1].strip():
+        above -= 1
+    if above and HEADING.match(out[above - 1]):
+        start, room = above - 1, room + 4
+    out.insert(start, "\n" + _latex(f"\\roomfor{{{room}}}"))
+
+
+def _table_lines(rows: list[str]) -> int:
+    """About as many lines as the table *rows* takes in the PDF. If one of them
+    is longer than pandoc's 72 columns, all columns have the same width, and
+    what doesn't fit into them wraps."""
+    cells = [re.split(r"(?<!\\)\|", row.strip()[1:-1]) for row in rows]
+    width = LINE // len(cells[0]) if max(map(len, rows)) > 72 else LINE
+    return 2 + sum(max(-(-len(cell.strip()) // width) for cell in row) for row in cells)
+
+
+def room_for_blocks(md: str) -> str:
+    """*md* with the room that each code block and each table needs asked for
+    above it, for the PDF: one of up to `WHOLE` lines stays on one page, and a
+    longer one is not split in its first `BEGINNING` lines."""
     out: list[str] = []
     fence, start, raw = "", 0, False
-    for line in md.splitlines(keepends=True):
+    rows: list[str] = []
+    for line in [*md.splitlines(keepends=True), ""]:
+        if not fence and line.startswith("|"):
+            rows.append(line)
+        elif rows:
+            _ask_for_room(out, len(out) - len(rows), _table_lines(rows))
+            rows = []
         marker = FENCE.match(line.rstrip("\r\n"))
         if not fence and marker:
             fence, start = marker.group(1), len(out)
@@ -215,15 +243,9 @@ def room_for_code(md: str) -> str:
         elif (
             marker and marker.group(1).startswith(fence) and not marker.group(2).strip()
         ):
-            fence, inside = "", len(out) - start - 1
-            room = (inside if inside <= WHOLE else BEGINNING) + 1
-            above = start
-            while above and not out[above - 1].strip():
-                above -= 1
-            if above and HEADING.match(out[above - 1]):
-                start, room = above - 1, room + 4
+            fence = ""
             if not raw:
-                out.insert(start, "\n" + _latex(f"\\roomfor{{{room}}}"))
+                _ask_for_room(out, start, len(out) - start - 1)
         out.append(line)
     return "".join(out)
 
@@ -436,12 +458,25 @@ def _rasterise(svg: Path, png: Path) -> bool:
     return png.exists()
 
 
+def _cover_font() -> str:
+    """DejaVu Sans as a file, where fontconfig knows one: an ImageMagick that was
+    built without fontconfig, as on a Mac, doesn't find it by its name."""
+    match = shutil.which("fc-match")
+    if match is not None:
+        asked = [match, "-f", "%{file}", "DejaVu Sans"]
+        found = subprocess.run(asked, capture_output=True, text=True, check=False).stdout
+        if Path(found).is_file():
+            return found
+    return "DejaVu-Sans"
+
+
 def _render_cover(workdir: Path, figure_png: Path | None) -> Path | None:
     """Compose a portrait cover from the figure; None when ImageMagick is missing."""
     convert = shutil.which("magick") or shutil.which("convert")
     if convert is None:
         return None
     cover = workdir / "cover.png"
+    font = _cover_font()
     cmd = [
         convert,
         "-size",
@@ -452,7 +487,7 @@ def _render_cover(workdir: Path, figure_png: Path | None) -> Path | None:
         "-gravity",
         "north",
         "-font",
-        "DejaVu-Sans",
+        font,
         "-pointsize",
         "110",
         "-annotate",
@@ -490,7 +525,7 @@ def _render_cover(workdir: Path, figure_png: Path | None) -> Path | None:
         "-gravity",
         "south",
         "-font",
-        "DejaVu-Sans",
+        font,
         "-pointsize",
         "40",
         "-annotate",
@@ -501,7 +536,8 @@ def _render_cover(workdir: Path, figure_png: Path | None) -> Path | None:
     try:
         subprocess.run(cmd, check=True, capture_output=True)
     except (subprocess.CalledProcessError, OSError) as exc:
-        print(f"cover: skipped ({exc})", file=sys.stderr)
+        said = exc.stderr.decode() if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+        print(f"cover: skipped: {said.strip()}", file=sys.stderr)
         return None
     return cover
 
@@ -559,7 +595,7 @@ def build(out_dir: Path, *, pdf: bool, epub: bool) -> None:
         if pdf:
             if shutil.which("xelatex") is None:
                 sys.exit("xelatex is required for the PDF (TeX Live with fontspec)")
-            text = room_for_code(assemble(figure_png))
+            text = room_for_blocks(assemble(figure_png))
             book.write_text(text, encoding="utf-8")
             front = work / "front.tex"
             front.write_text(_latex_front(), encoding="utf-8")
