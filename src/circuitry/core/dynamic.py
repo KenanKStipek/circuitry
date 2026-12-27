@@ -40,12 +40,14 @@ from .resume import (
     RegionResume,
     Resume,
     ResumeMode,
+    begin_step,
     effect_completed_ok,
     forget_effects,
     forget_unnamed_records,
-    is_from_earlier_step,
+    note_writer,
     own_node,
     saved_unnamed_record,
+    start_writes,
 )
 from .scope import enter_container
 from .stop_after import RegionStop, RunStopped, stop_after
@@ -221,8 +223,7 @@ def saved_effect_node(effect: Any, *, store: Store, record_key: str | None) -> A
 
     name = getattr(effect, "name", None)
     if isinstance(name, str) and name:
-        node = store.state.get(name)
-        return None if is_from_earlier_step(node) else node
+        return own_node(store.record_node, store.state, record_key, name)
     if isinstance(effect, (ConditionalDefinition, LoopDefinition)):
         record = saved_unnamed_record(
             store.record_node,
@@ -463,6 +464,9 @@ class DynamicRuntime:
             else {**ctx_override, self.defn.name: dyn}
         )
         child_store = store.child(self.defn.name)
+        child_store.noted = start_writes(
+            dyn, self.defn.effects, self.defn.finally_effects, goes_on=bool(self.resume)
+        )
         if ctx_override is None:
             # A document of its own: its paths begin with this name.
             child_store.scope_names = (self.defn.name,)
@@ -1134,6 +1138,8 @@ class DynamicRuntime:
         ``.finally`` segment, which wouldn't match the real state tree).
         """
         container_name = label or self.defn.name
+        for name in sorted(region_effect_names(effects)):
+            note_writer(child_store, name, "finally")
         for idx, effect in enumerate(effects):
             effect_path = self._effect_path(
                 effect=effect, index=idx, container_name=container_name
@@ -1292,7 +1298,8 @@ class DynamicRuntime:
             def _cb_running(t, e, _k=_n):
                 return tracker.on_running(_k, t, e)
 
-        if not is_enabled(effect):
+        if not is_enabled(effect) and not region.reuses(index, None):
+            note_writer(store, getattr(effect, "name", None), record_key)
             _skip_disabled_effect(
                 effect,
                 store=store,
@@ -1338,7 +1345,7 @@ class DynamicRuntime:
                 else:
                     _console.print(line)
             return "resumed"
-        own_node(store.state, getattr(effect, "name", None))
+        effective_resume = begin_step(store, effect, record_key, effective_resume)
 
         if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:
             if cb_start is not None:

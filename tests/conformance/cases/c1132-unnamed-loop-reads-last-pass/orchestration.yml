@@ -1,0 +1,53 @@
+name: unnamed-loop-reads-last-pass
+interface:
+  inputs:
+    tries: {type: array, default: ["first", "second"]}
+    files: {type: array, default: ["a"]}
+effects:
+  - type: loop
+    each: {in: "input.tries", as: n}
+    body:
+      - {type: tool, name: patch1, provider: json, params: {mode: stringify, input: "{{n}} after [{{review1.value}}] [{{prime.review1.value}}]"}}
+      - {type: tool, name: review1, provider: cel, params: {expr: "'review of ' + state.n"}}
+  - type: dynamic
+    name: group
+    effects:
+      - type: loop
+        each: {in: "input.tries", as: n}
+        body:
+          - {type: tool, name: patch2, provider: json, params: {mode: stringify, input: "{{n}} after [{{review2.value}}] [{{prime.group.review2.value}}]"}}
+          - {type: tool, name: review2, provider: cel, params: {expr: "'review of ' + state.n"}}
+  - type: if
+    name: check
+    if: {mode: cel, expr: "true"}
+    then:
+      - type: loop
+        each: {in: "input.tries", as: n}
+        body:
+          - {type: tool, name: patch3, provider: json, params: {mode: stringify, input: "{{n}} after [{{review3.value}}] [{{prime.check.review3.value}}]"}}
+          - {type: tool, name: review3, provider: cel, params: {expr: "'review of ' + state.n"}}
+  - type: if
+    if: {mode: cel, expr: "true"}
+    then:
+      - type: loop
+        each: {in: "input.tries", as: n}
+        body:
+          - {type: tool, name: patch4, provider: json, params: {mode: stringify, input: "{{n}} after [{{review4.value}}] [{{prime.review4.value}}]"}}
+          - {type: tool, name: review4, provider: cel, params: {expr: "'review of ' + state.n"}}
+  - type: loop
+    name: files
+    each: {in: "input.files", as: file}
+    body:
+      - type: loop
+        each: {in: "input.tries", as: n}
+        body:
+          - {type: tool, name: patch5, provider: json, params: {mode: stringify, input: "{{n}} after [{{review5.value}}] [{{prime.files.iter_0.review5.value}}]"}}
+          - {type: tool, name: review5, provider: cel, params: {expr: "'review of ' + state.n"}}
+      - type: if
+        if: {mode: cel, expr: "true"}
+        then:
+          - type: loop
+            each: {in: "input.tries", as: n}
+            body:
+              - {type: tool, name: patch6, provider: json, params: {mode: stringify, input: "{{n}} after [{{review6.value}}] [{{prime.files.iter_0.review6.value}}]"}}
+              - {type: tool, name: review6, provider: cel, params: {expr: "'review of ' + state.n"}}

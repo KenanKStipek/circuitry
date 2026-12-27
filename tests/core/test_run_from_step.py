@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from run_from_cases import (
     DOCUMENTS,
+    REFUSED,
     SHARED_NAMES,
     STALE,
     marked,
@@ -33,8 +34,9 @@ def settled(node: Any) -> Any:
             if not k.endswith("_at")
             and not k.startswith("tokens_")
             # `passes` of a loop without a name counts a last pass that failed
-            # as one that didn't, when a run starts in it.
-            and k not in ("progress", "attempts", "cost_usd", "passes")
+            # as one that didn't, when a run starts in it. `child_errors` has the order
+            # of the nodes.
+            and k not in ("progress", "attempts", "cost_usd", "passes", "writes", "n", "child_errors")
         }
     return [settled(v) for v in node] if isinstance(node, list) else node
 
@@ -72,6 +74,10 @@ def test_a_run_from_any_step_ends_like_the_run_that_it_starts_from(
         if path.endswith(".clean"):
             continue
         again, asked = start(tmp_path, document, state, from_path=path)
+        if path in REFUSED.get(name, ()):
+            if again.ok or asked.asked:
+                problems.append((path, "wasn't refused"))
+            continue
         if not again.ok:
             problems.append((path, again.error))
             continue

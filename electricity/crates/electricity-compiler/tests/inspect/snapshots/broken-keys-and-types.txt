@@ -25,7 +25,6 @@ Error UnknownKey [effects[0].whlie] 5:5-5:10 effects[0]: unknown key 'whlie' on 
   fix 5:5-5:10 "while"
 Error UnknownKey [effects[0].max_iteratoins] 6:5-6:19 effects[0]: unknown key 'max_iteratoins' on a 'loop' effect — did you mean 'max_iterations'? As written it is ignored.
   fix 6:5-6:19 "max_iterations"
-Error ConflictingKeys [effects[0]] 3:5-8:63 effects[0]: value is not valid under any of the given schemas ('each' is a required property)
 Error InvalidValue [effects[1].effects] 12:14-12:16 effects[1].effects: value should be non-empty
 Error MisplacedKey [effects[1].group] 11:5-11:10 effects[1]: 'group' is only allowed on tool/prompt effects (it names a concurrency-group slot a leaf effect holds at dispatch) — found on a 'dynamic' effect.
 Error InvalidValue [interface.inputs.topic.type] 16:13-16:17 interface.inputs.topic.type: 'text' is not a recognized type — expected one of string, number, integer, boolean, array, object.

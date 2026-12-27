@@ -13,7 +13,8 @@ use electricity_bytecode::{
 };
 use electricity_compiler::library_sources::Registry;
 use electricity_compiler::project_root::child_confinement_root;
-use electricity_compiler::prompt_files::{document_path, leads_into};
+use electricity_compiler::prompt_files::document_path;
+use electricity_compiler::use_children::{find_file_of_run, find_orchestration_file_of_run};
 use electricity_compiler::{
     CheckOptions, DocumentOrigin, RunCheckError, check_for_run, file_cache, library,
     merged_runtime_block, post_state_checks, pre_state_checks, prepare_document,
@@ -849,7 +850,7 @@ impl PlanTree {
     /// `concurrency_groups` its parent does grafts the same way a real
     /// run of it would check out. Its inputs get stand-ins
     /// ([`compile_use_child`]). `working_dir` is the run's, where a
-    /// child's `path:` is looked for first; `None` when osi only
+    /// child's `path:` is looked for last; `None` when osi only
     /// watches the run, and so doesn't know it. A `ref:` is looked up in
     /// the libraries that the config, or the document itself, names.
     pub fn from_program_with_config(
@@ -1940,14 +1941,18 @@ fn with_own_library(
 /// `ref:` in the libraries, an `orchestration:` in one and then the other.
 /// `None` for an `inline:` child, and for one that isn't found.
 fn find_use_child(source: &UseSource, ctx: &WalkCtx) -> Option<UseChild> {
-    let (path, reference) = match source {
-        UseSource::Path(path) => (Some(path), None),
+    let (folder, came_in, working_dir) = (ctx.base_dir, ctx.came_in, ctx.working_dir);
+    let (file, reference) = match source {
+        UseSource::Path(path) => (find_file_of_run(path, folder, came_in, working_dir), None),
         UseSource::Ref(reference) => (None, Some(reference)),
-        UseSource::Orchestration(either) => (Some(either), Some(either)),
+        UseSource::Orchestration(either) => (
+            find_orchestration_file_of_run(either, folder, came_in, working_dir),
+            Some(either),
+        ),
         UseSource::Inline(_) | UseSource::InlineDocument(_) => return None,
     };
     let runtime = ctx.libraries.runtime;
-    if let Some(file) = path.and_then(|path| find_use_file(path, ctx)) {
+    if let Some(file) = file {
         let is_entry = ctx.came_in.is_none() && library::is_cached(&file, runtime);
         let came_in = match is_entry {
             true => Some(library::library_root(&file, runtime)),
@@ -1969,23 +1974,6 @@ fn find_use_child(source: &UseSource, ctx: &WalkCtx) -> Option<UseChild> {
         came_in: Some(library::library_root(&entry.path, runtime)),
         file: entry.path,
         is_entry: true,
-    })
-}
-
-/// The file that a `path:` names: for a library's document, one that came with
-/// it; an absolute path as it is; then relative to the run's working directory,
-/// and to the parent document's.
-fn find_use_file(path: &str, ctx: &WalkCtx) -> Option<PathBuf> {
-    // `join` gives an absolute `path` back as it is.
-    let beside = ctx.base_dir.map(|dir| dir.join(path));
-    let own = beside.as_ref().filter(|file| {
-        let came_with_it = |root| file.is_file() && leads_into(file, root);
-        ctx.came_in.is_some_and(came_with_it)
-    });
-    own.cloned().or_else(|| {
-        let near_the_run = ctx.working_dir.map(|dir| dir.join(path));
-        let mut files = near_the_run.into_iter().chain(beside.clone());
-        files.find(|file| file.is_file())
     })
 }
 
@@ -3615,13 +3603,14 @@ effects:
         );
         assert_eq!(leaves(None), ["prime.build"]);
 
-        // In both places: the working directory's comes first.
+        // In both places: the document's own comes first.
         std::fs::write(docs.join("parts/build.yml"), one_tool("near_document")).unwrap();
-        assert_eq!(
-            leaves(Some(dir.path())),
-            ["prime.build", "prime.build.near_run"]
-        );
-        assert_eq!(leaves(None), ["prime.build", "prime.build.near_document"]);
+        for working_dir in [Some(dir.path()), None] {
+            assert_eq!(
+                leaves(working_dir),
+                ["prime.build", "prime.build.near_document"]
+            );
+        }
     }
 
     #[test]

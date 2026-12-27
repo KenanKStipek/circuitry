@@ -443,7 +443,9 @@ const OPTION_TABLE: &[OptionRow] = &[
         metavar: Some("path"),
         scope: Scope::Run,
         help: "End the run after this step, and after the question that comes right after it. \
-               That is a success, and --resume can go on from there.",
+               That is a success. --resume goes on from there by its own rules, and can run \
+               some finished steps again: see 'From a step, and up to a step' in the \
+               orchestration reference.",
     },
     OptionRow {
         flags: "--force",
@@ -1069,7 +1071,7 @@ fn opt_text(value: Option<&String>) -> electricity_value::Value {
 /// in another folder than *cwd*.
 fn insert_steps(args: &mut electricity_value::Dict, steps: &StepRange, cwd: &Path) {
     use electricity_value::Value;
-    let set = electricity_config::redacted_env_pairs(&remembered_set(&steps.set, cwd));
+    let set = electricity_config::redacted_set_pairs(&remembered_set(&steps.set, cwd));
     let set = match set.is_empty() {
         true => Value::None,
         false => Value::List(set.into_iter().map(Value::Str).collect()),
@@ -2081,10 +2083,10 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                 write_stdout(&format!(
                     "Error: previous run included redacted secrets in {flag} values.\n"
                 ));
-                write_stdout(
+                write_stdout(&format!(
                     "Re-run explicitly with the secret supplied via env var or config file \
-                     (recommended), or via -e for this invocation.\n",
-                );
+                     (recommended), or via {flag} for this invocation.\n"
+                ));
                 return ExitCode::from(1);
             }
         }

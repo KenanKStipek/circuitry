@@ -166,6 +166,9 @@ pub(crate) fn legacy_sha256_of(
             }
         }
         for prompt_file in paths {
+            if !crate::bundled::is_file(&prompt_file) {
+                continue; // Reading a pipe would wait for ever.
+            }
             // A file that fails to read is skipped, not fatal --
             // `_legacy_document_sha256`'s own per-file `except
             // OSError: continue`.
@@ -305,6 +308,27 @@ mod tests {
         let mut expected = Sha256::new();
         expected.update(b"effects: []\n");
         assert_eq!(digest, format!("{:x}", expected.finalize()));
+    }
+
+    /// Nobody waits for what it says.
+    #[cfg(unix)]
+    #[test]
+    fn a_prompt_file_that_is_a_pipe_is_left_out() {
+        let dir = temp_dir("pipe");
+        let doc_path = dir.join("doc.yml");
+        fs::write(&doc_path, "x").unwrap();
+        let mut made = std::process::Command::new("mkfifo");
+        assert!(made.arg(dir.join("voice.md")).status().unwrap().success());
+        let mut prompts = Dict::new();
+        prompts.insert(Value::from("voice"), file_value_dict("voice.md"));
+        let mut document = Dict::new();
+        document.insert(Value::from("prompts"), Value::Dict(prompts));
+        let document = Value::Dict(document);
+        let of_the_document = format!("{:x}", Sha256::digest(b"x"));
+        let digest = legacy_document_sha256(&doc_path, &document, &dir).unwrap();
+        assert_eq!(digest, of_the_document);
+        let digest = document_content_digest(&doc_path, &document, &dir).unwrap();
+        assert_eq!(digest, of_the_document);
     }
 
     #[test]

@@ -26,6 +26,7 @@ use electricity_bytecode::{
     all_unsupported, format_config_refusal, format_permanent_adapter_refusal, format_refusal,
     runtime_plugins_reason,
 };
+use electricity_platform::run_place::{self, RunPlace};
 use electricity_value::{Value, pycompat::py_strip};
 use electricity_yaml::{Span, compose_json_with_positions, compose_with_positions};
 use outline::Tree;
@@ -65,6 +66,10 @@ pub struct InspectOptions {
     pub read_files: bool,
     /// The `runtime:` of the config file the document would run with.
     pub config_runtime: Option<Value>,
+    /// The folder that a run would start in, a whole path: a `path:` is looked
+    /// up from the document's own folder first, then from there. This
+    /// process's own working directory without it.
+    pub working_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -162,6 +167,15 @@ pub fn inspect(text: &str, options: &InspectOptions) -> Inspection {
             }],
         };
     }
+    let _elsewhere = options.working_dir.clone().map(|working_dir| {
+        let (home, variables) = (run_place::home_dir(), run_place::variables());
+        let place = RunPlace {
+            working_dir,
+            home,
+            variables,
+        };
+        place.enter()
+    });
     let document = match options.format {
         Format::Json => compose_json_with_positions(text),
         _ => compose_with_positions(text),
@@ -203,7 +217,9 @@ pub fn inspect(text: &str, options: &InspectOptions) -> Inspection {
             }
             Ok(value) => {
                 let origin = match path {
-                    Some(path) if options.read_files => pipeline::document_origin(path).0,
+                    Some(path) if options.read_files => {
+                        pipeline::origin_for_check(path, options.config_runtime.as_ref())
+                    }
                     _ => DocumentOrigin::Text,
                 };
                 let compile = |value: &Value| compile::compile_for_inspect(value, &origin);

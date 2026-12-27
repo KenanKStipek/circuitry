@@ -18,6 +18,7 @@ __all__ = [
     "Finding",
     "Rename",
     "Replace",
+    "Rewrite",
     "StateName",
     "in_field",
     "in_step",
@@ -58,6 +59,7 @@ PROBLEM_CODES: dict[str, str] = {
     "invalid-config": "a setting is wrong, or the file it is in isn't used",
     "use-cycle": "documents use each other in a circle",
     "child-document": "a document that a `use` step runs has a problem",
+    "ambiguous-path": "a `use` step's path leads to two files: beside the document, and where the run starts",
     "not-allowed": "the configuration doesn't allow a tool or an adapter",
     "not-ready": "something a run needs isn't there on this machine",
     "deprecated": "an old spelling that still works",
@@ -108,7 +110,16 @@ class BareInput:
     end: int
 
 
-Fix = Replace | Rename | StateName | BareInput
+@dataclass(frozen=True)
+class Rewrite:
+    """The characters ``start:end`` of the value, written as ``text`` instead."""
+
+    start: int
+    end: int
+    text: str
+
+
+Fix = Replace | Rename | StateName | BareInput | Rewrite
 
 
 class Finding(str):

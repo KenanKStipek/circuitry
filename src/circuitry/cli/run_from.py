@@ -9,6 +9,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .redaction import REDACTED, names_a_secret
+
 __all__ = ["parse_set", "remembered_set", "source_file_error", "step_value"]
 
 _VALUE = ".value"
@@ -44,11 +46,16 @@ def parse_set(pairs: Sequence[str] | None, state: Mapping[str, Any]) -> dict[str
     for pair in pairs or ():
         path, text = _split(pair)
         if text.startswith("@"):
+            file = text[1:]
+            if not file:
+                raise ValueError(f"--set {path}{_VALUE}: No file is named after the '@'.")
             try:
-                text = Path(text[1:]).read_text(encoding="utf-8")
+                text = Path(file).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as exc:
                 why = exc.strerror if isinstance(exc, OSError) else "It isn't UTF-8 text."
-                raise ValueError(f"--set {path}{_VALUE}: Could not read {text[1:]}: {why}") from exc
+                if names_a_secret(path):
+                    file = REDACTED  # It can be a secret that begins with an '@'.
+                raise ValueError(f"--set {path}{_VALUE}: Could not read {file}: {why}") from exc
             text = text.removesuffix("\n")
         value: Any = text
         if not isinstance(step_value(state, path), str):

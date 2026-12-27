@@ -11,7 +11,7 @@
 
 use crate::config::global_config_path;
 use electricity_platform::private_files;
-use electricity_redaction::redact_env_pairs;
+use electricity_redaction::{redact_env_pairs, redact_set_pairs};
 use electricity_value::{Dict, Value};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -453,6 +453,11 @@ fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
 /// `electricity_redaction` import just for this one call.
 pub fn redacted_env_pairs(pairs: &[String]) -> Vec<String> {
     redact_env_pairs(pairs)
+}
+
+/// The same for the `PATH.value=VALUE` entries of `--set`.
+pub fn redacted_set_pairs(pairs: &[String]) -> Vec<String> {
+    redact_set_pairs(pairs)
 }
 
 #[cfg(test)]

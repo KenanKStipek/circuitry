@@ -67,6 +67,11 @@ pub fn is_whole(path: &Path) -> bool {
     path.is_absolute()
 }
 
+/// `Path(folder) / path`: *path* as it is seen from *folder*.
+pub fn seen_from_folder(folder: &Path, path: &Path) -> PathBuf {
+    folder.join(path)
+}
+
 /// Whether to look at *path* would mean to ask another computer or a device,
 /// one that *root* isn't on. Here every path is one of the file system's.
 pub fn is_elsewhere(_path: &Path, _root: &Path) -> bool {
@@ -105,7 +110,9 @@ pub fn written_by_python(text: &str) -> String {
 /// *only_in*: the folders that a path somebody else wrote may lead into; none
 /// for any. It stops at a `..` out of any other, unless that is above one:
 /// `../there/../lib/x.yml` is a file only where `there` is a folder, so what is
-/// found by it would tell.
+/// found by it would tell. For the same reason it stops at a link that is in none
+/// of them. Only a link in one of them that has a whole path goes through any link
+/// on its way: how the user gets to their folder is in it.
 pub fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -122,8 +129,14 @@ pub fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
 
     let mut resolved = PathBuf::from("/");
     let mut links = 0;
+    // Whether the path goes along a link in one of the folders that has a whole
+    // path, and how many parts come after that.
+    let (mut by_whole_path, mut after_it) = (false, 0);
 
     while let Some(part) = queue.pop_front() {
+        if queue.len() < after_it {
+            by_whole_path = false;
+        }
         if part == ".." {
             if !only_in.is_empty() && !is_around(&resolved, only_in) {
                 resolved.push(part);
@@ -148,6 +161,13 @@ pub fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
         } else {
             std::fs::read_link(&here)
         };
+        let is_in_one = is_around(&here, only_in);
+        let target = match target {
+            Ok(_) if !only_in.is_empty() && !is_in_one && !by_whole_path => {
+                Err(through_another_folder())
+            }
+            target => target,
+        };
         let target = match target {
             Ok(target) => target,
             Err(why) => {
@@ -157,6 +177,9 @@ pub fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
                 return Err(NotFollowed { so_far, why });
             }
         };
+        if is_in_one {
+            (by_whole_path, after_it) = (target.is_absolute(), queue.len());
+        }
         if target.is_absolute() {
             resolved = PathBuf::from("/");
         }

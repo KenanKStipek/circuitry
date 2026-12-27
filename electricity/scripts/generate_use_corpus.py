@@ -20,6 +20,7 @@ Usage: python3 generate_use_corpus.py [--check]
 
 from __future__ import annotations
 
+import copy
 import json
 import struct
 import sys
@@ -252,15 +253,16 @@ def normalize_outputs_cases() -> list[dict]:
 
 
 def graft_child_record_cases() -> list[dict]:
-    node_before = {"value": {"result": "mapped"}, "meta": {}}
+    stale = {"unnamed": {"9": {}}, "writes": {}}
+    node_before = {"value": {"result": "mapped"}, "meta": {"error": None, **stale}}
     child_state = {
         "prime": {
             "value": None,
-            "meta": {},
+            "meta": {"error": None, "unnamed": {"0": {"type": "if"}}, "flow": "chain"},
             "step": {"value": "hi", "meta": {}},
         }
     }
-    node = dict(node_before)
+    node = copy.deepcopy(node_before)
     _graft_child_record(node, child_state)
     return [
         {

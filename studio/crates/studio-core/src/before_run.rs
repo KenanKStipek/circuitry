@@ -557,10 +557,11 @@ effects:
         };
         let shell = [("shell".to_string(), vec!["ls · shell in child.yml".into()])];
         assert_eq!(words(&of(folder.path())), shell);
-        // The one beside the document is another one, and only the second choice.
+        // The one beside the document is another one, and the first choice.
         std::fs::write(at("flows/lib/child.yml"), CHILD).unwrap();
-        assert_eq!(words(&of(folder.path())), shell);
-        assert_eq!(words(&of(&at("flows")))[0].0, "fs-write");
+        for started_in in [folder.path().to_path_buf(), at("flows")] {
+            assert_eq!(words(&of(&started_in))[0].0, "fs-write");
+        }
     }
 
     #[test]

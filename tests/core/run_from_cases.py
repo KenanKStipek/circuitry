@@ -161,6 +161,20 @@ effects:
       - {type: prompt, name: propose, template: "PLAN"}
   - {type: prompt, name: z, template: "z"}
 """
+#: Each planning runs in the same steps, and reads what the one before left there.
+REFLECTOR_READS_ITS_LAST_PLAN = """
+effects:
+  - {type: prompt, name: a, template: "a"}
+  - type: reflector
+    name: plan
+    prime_template: "Make it."
+    max_iterations: 2
+    plan_from_step: propose
+    effects:
+      - {type: prompt, name: look, template: "look after {{inner.look.value}}"}
+      - {type: prompt, name: propose, template: "PLAN after {{{inner.propose.value}}}"}
+  - {type: prompt, name: z, template: "{{input.end}} z"}
+"""
 #: Each pass plans in the same node, whose planner reads what became of the last
 #: plan. The first one is refused.
 REFLECTOR_IN_AN_UNNAMED_LOOP = """
@@ -183,6 +197,85 @@ effects:
       - {type: prompt, name: check, template: "check {{prime.plan.generated.iter_0.p2.value}}"}
   - {type: prompt, name: z, template: "z"}
 """
+#: The second pass plans what ``PLANS`` has for WHAT, which never runs. In its place in the
+#: state is what the plan of the first pass left.
+SECOND_PLAN = """
+effects:
+  - type: loop
+    max_iterations: 2
+    each: {in: input.files, as: file, truncate: true}
+    on_error: continue
+    body:
+      - type: reflector
+        name: plan
+        prime_template: "Make it."
+        plan_from_step: propose
+        max_effects: 2
+        effects:
+          - {type: prompt, name: propose, template: "PLAN{{#meta.iterations}} WHAT{{/meta.iterations}}"}
+  - {type: prompt, name: z, template: "z"}
+"""
+#: What the planner answers, and why no run can start in that plan.
+PLANS = {
+    "of three": (
+        """effects:
+  - {type: prompt, name: p1, template: 'p1'}
+  - {type: prompt, name: p2, template: 'p2'}
+  - {type: prompt, name: p3, template: 'p3'}
+""",
+        (
+            "was refused and never ran: invalid_plan: generated plan has 3 top-level effects, "
+            "exceeds max_effects (2)"
+        ),
+    ),
+    "that says done": (
+        "done: true\neffects: [{type: prompt, name: p9, template: p9}]",
+        "said that it was done, and never ran",
+    ),
+    "with no steps": ("effects: []", "has no steps, and never ran"),
+    "in prose": ("effects: [", "was refused and never ran: parse_failed: "),
+    "with a tool": (
+        "effects: [{type: prompt, name: p1, template: p1}, {type: tool, name: p2, provider: uuid}]",
+        (
+            "was refused and never ran: generated_exec_failed: use 'iter_0' -> inline: generated "
+            "effect 'p2' uses tool provider 'uuid'"
+        ),
+    ),
+}
+#: The input of the next two documents: something in the pass for q fails.
+ONE_FAILS = [{"name": "p", "mood": ""}, {"name": "q", "mood": "FAIL"}, {"name": "r", "mood": ""}]
+#: The loop goes on after the pass for q has failed. A run that ends in the first pass
+#: runs the others to their end.
+FAILED_PASS = """
+effects:
+  - type: loop
+    name: l
+    flow: tree
+    max_concurrency: 1
+    on_error: continue
+    each: {in: input.files, as: file}
+    body:
+      - {type: prompt, name: mail, template: "mail {{file.name}}"}
+      - {type: prompt, name: x, template: "x {{file.name}} {{file.mood}}"}
+  - {type: prompt, name: z, template: "z {{prime.l.last.x.value}}"}
+"""
+#: The child fails at its second step in the pass for q, which is the last one here.
+FAILED_CHILD = """
+effects:
+  - type: loop
+    max_iterations: 2
+    each: {in: input.files, as: file, truncate: true}
+    on_error: continue
+    body:
+      - {type: use, name: child, path: child.yml, inputs: {file: "{{file.name}}", mood: "{{file.mood}}"}}
+  - {type: prompt, name: z, template: "z"}
+"""
+CHILD_THAT_FAILS = """
+interface: {inputs: {file: {type: string}, mood: {type: string}}, outputs: {}}
+effects:
+  - {type: prompt, name: a, template: "a {{input.file}}"}
+  - {type: prompt, name: b, template: "b {{a.value}} {{input.mood}}"}
+"""
 DOCUMENTS = {
     "chain": CHAIN,
     "group and tree": GROUP_AND_TREE,
@@ -196,6 +289,16 @@ DOCUMENTS = {
     "use": USE,
     "reflector": REFLECTOR,
     "reflector in a loop without a name": REFLECTOR_IN_AN_UNNAMED_LOOP,
+}
+#: The steps in the state of a document where no run can start: the reflector has
+#: planned once more since, and the state doesn't have what its planner read.
+REFUSED = {
+    "reflector": [
+        "prime.plan.inner.look",
+        "prime.plan.inner.propose",
+        "prime.plan.generated.iter_0.p1",
+        "prime.plan.generated.iter_0.p2",
+    ],
 }
 
 #: A document, the step that a run ends after, and what it asks (``?`` is a
@@ -554,6 +657,67 @@ effects:
   - {type: prompt, name: s, template: "outer"}
   - {type: prompt, name: z, template: "z {{s.value}}"}
 """
+#: A named loop begins again on the passes that it had in the pass before.
+LOOP_IN_A_LOOP = """
+effects:
+  - type: loop
+    max_iterations: 2
+    each: {in: input.files, as: file, truncate: true}
+    body:
+      - type: loop
+        name: l
+        max_iterations: 2
+        while: {mode: cel, expr: "true"}
+        collect: x
+        body:
+          - {type: prompt, name: x, template: "x {{file}} {{iter.index}} {{x.value}}"}
+          - {type: prompt, name: y, template: "y {{file}} {{iter.index}}"}
+  - {type: prompt, name: z, template: "z {{prime.l.last.y.value}}"}
+"""
+#: Each pass writes over what the one before left, and reads it before.
+REPAIR = """
+effects:
+  - type: loop
+    max_iterations: 3
+    each: {in: input.files, as: file}
+    body:
+      - {type: prompt, name: patch, template: "patch {{file}} after {{review.value}}"}
+      - {type: prompt, name: review, template: "review {{file}}"}
+  - {type: prompt, name: z, template: "z {{review.value}}"}
+"""
+
+
+def _entry(**change: Any) -> dict[str, Any]:
+    return {"by": "0.body.0", "n": 5, **change}
+
+
+#: ``meta.writes`` for ``REPAIR`` that no run has left.
+BAD_WRITES: list[Any] = [
+    [],
+    "patch",
+    {"patch": 5},
+    {"patch": _entry(by=0)},
+    {"patch": _entry(by="there")},
+    {"patch": _entry(by="0.body.²")},
+    {"patch": _entry(by=None)},
+    {"patch": _entry(n="5")},
+    {"patch": _entry(n=True)},
+    {"patch": _entry(n=0)},
+    {"patch": _entry(n=2**60)},
+    {"patch": _entry(before={})},
+    {"patch": _entry(before=[[]])},
+    {"patch": _entry(before=[_entry(n=3)])},
+    {"patch": _entry(before=[_entry(n=3, to=6)])},
+    {"patch": _entry(before=[_entry(n=3, to=3)])},
+    {"patch": _entry(before=[_entry(n=3, to=4, node="p")])},
+    {"patch": _entry(before=[_entry(n=5, to=5, node={})])},
+    {"patch": _entry(before=[{"by": None, "n": 0, "to": 2}, _entry(n=1, to=2, node={})])},
+    # Of another document: `patch` isn't there, and there is no such step.
+    {"patch": _entry(by="0.body.1")},
+    {"patch": _entry(by="7")},
+    {"nope": _entry()},
+    {"iter_0.patch": _entry(by="iter_0.0")},
+]
 
 
 class Replies:
@@ -575,25 +739,27 @@ class Replies:
             for n in (0, 1, 2):
                 if f" {n} <3?" in prompt:
                     text = "yes"
+        elif plan := next((PLANS[what][0] for what in PLANS if f"PLAN {what}" in prompt), None):
+            text = plan
         elif "PLAN" in prompt:
             text = (
                 "effects:\n"
                 "  - {type: prompt, name: p1, template: 'p1'}\n"
                 "  - {type: prompt, name: p2, template: 'p2'}\n"
             )
-            if "of three" in prompt:
-                text += "  - {type: prompt, name: p3, template: 'p3'}\n"
         return GenerateResult(text=text, raw={}, tokens_sent=10, tokens_received=1)
 
 
-def start(tmp_path: Path, document: str, state: Any = None, **how: Any) -> tuple[RunResult, Replies]:
+def start(
+    tmp_path: Path, document: str, state: Any = None, adapter: Any = None, **how: Any
+) -> tuple[RunResult, Replies]:
     path = tmp_path / "doc.yml"
     path.write_text(document, encoding="utf-8")
-    adapter = Replies()
+    adapter = adapter or Replies()
     result = run(
         RunRequest(
             orchestration_path=path,
-            adapter=adapter,  # type: ignore[arg-type]
+            adapter=adapter,
             model_override="m",
             initial_state=json.loads(json.dumps(state or {"input": {"files": ["p", "q", "r"]}})),
             state_path=None,

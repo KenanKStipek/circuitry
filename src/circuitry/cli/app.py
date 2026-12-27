@@ -72,7 +72,7 @@ from .logging_setup import configure_cli_logging
 from .man_pages import register_man
 from .orchestration_loader import load_orchestration_file, serialize_orchestration
 from .profiles import ProfileError, ProfileSettings, load_profile
-from .redaction import REDACTED, redact_env_pairs
+from .redaction import REDACTED, redact_env_pairs, redact_set_pairs
 from .registry import eject_destination, load_index, resolve_bundled, write_ejected
 from .run_as import read_text_as
 from .run_from import parse_set, remembered_set, source_file_error
@@ -1212,8 +1212,8 @@ needs no scoring. --no-routing also overrides any --profile per-effect
 routing pin, since routing is off for the whole run either way.
 Run [bold]cof list[/bold] to see available bundled orchestrations.
 
-[yellow]Note:[/yellow] do not pass secrets via -e KEY=VALUE; use environment
-variables or a config file instead. Values for keys matching common secret
+[yellow]Note:[/yellow] do not pass secrets via -e KEY=VALUE or --set; use environment
+variables or a config file instead. Values for keys and steps matching common secret
 patterns (api_key, token, password, secret, etc.) are redacted before being
 written to ~/.config/circuitry/last-run.json, and `--last` will refuse to
 replay redacted runs.
@@ -1356,7 +1356,9 @@ def run_cmd(
         metavar="PATH",
         help=(
             "End the run after this step, and after the question that comes right "
-            "after it. That is a success, and --resume can go on from there."
+            "after it. That is a success. --resume goes on from there by its own rules, "
+            "and can run some finished steps again: see 'From a step, and up to a step' in "
+            "the orchestration reference."
         ),
     ),
     force: bool = typer.Option(
@@ -1585,7 +1587,7 @@ def run_cmd(
             )
             console.print(
                 "[dim]Re-run explicitly with the secret supplied via env var or"
-                " config file (recommended), or via -e for this invocation.[/dim]"
+                f" config file (recommended), or via {flag} for this invocation.[/dim]"
             )
             raise typer.Exit(code=1)
 
@@ -1945,7 +1947,7 @@ def run_cmd(
             "config": str(config) if config else None,
             "state": str(starts_at) if starts_at else None,
             "from": from_path,
-            "set": redact_env_pairs(remembered_set(set_pairs)),
+            "set": redact_set_pairs(remembered_set(set_pairs)),
             "until": until_path,
             "from_run": resume if starts_from_step and source_path is None else None,
             # The raw --out flag, not the resolved path — a profile's own

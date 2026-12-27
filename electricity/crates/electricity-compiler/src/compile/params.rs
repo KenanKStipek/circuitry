@@ -75,7 +75,7 @@ pub(crate) fn param_reference(value: &Value) -> Option<ParamReference> {
 /// `inputs` -- ports `core/use.py::reference_path` and `reference_as`:
 /// only a mapping with the key `from` (a string value), optionally plus
 /// `as`, is a reference. Returns the path and the `as:` value.
-fn reference_path_only(value: &Value) -> Option<(String, Option<Value>)> {
+pub(crate) fn reference_path_only(value: &Value) -> Option<(String, Option<Value>)> {
     let Value::Dict(dict) = value else {
         return None;
     };

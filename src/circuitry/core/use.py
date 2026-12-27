@@ -27,7 +27,6 @@ from ..default_models import (
     model_argument,
     unchosen_model,
 )
-from ..generated_doc import unknown_tool_errors
 from ..output import console as _console
 from .cancellation import (
     RunCancelledBySignal,
@@ -50,8 +49,16 @@ from .prompt_compose import (
     known_effect_names,
     render_with_composition,
 )
-from .prompt_files import document_folder, document_path, leads_into
-from .resume import Cursor, Resume, ResumeMode
+from .prompt_files import (
+    document_folder,
+    document_path,
+    followed,
+    in_its_folder,
+    leads_into,
+    path_is_inside,
+)
+from .provider_names import unknown_tool_errors
+from .resume import WRITTEN_OVER, Cursor, Resume, ResumeMode
 from .saved_state import canonical_key_order
 from .stop_after import RunStopped, stop_after
 from .store import Store
@@ -66,6 +73,10 @@ logger = logging.getLogger(__name__)
 
 #: The key every compiled orchestration — parent or child — is rooted under.
 _CHILD_ROOT = "prime"
+
+#: Where ``runtime_config`` has the path of the document whose steps run, links
+#: followed: that of the enclosing one for an ``inline:`` child.
+DOCUMENT_PATH_KEY = "_orchestration_path"
 
 #: ``Store.effect_start`` / ``Store.effect_complete``.
 _EffectCallback = Callable[[str, dict[str, Any]], None]
@@ -286,7 +297,24 @@ def _grafted_snapshot(
     }
     if not mirrored:
         return root_state
-    return replace_node(root_state, node_path.split("."), {**node, **mirrored})
+    meta = dict(node.get("meta") or {})
+    _put_records(meta, _records_of(child_effects))
+    return replace_node(root_state, node_path.split("."), {**node, "meta": meta, **mirrored})
+
+
+def _records_of(node: Mapping[str, Any]) -> dict[str, Any]:
+    """What a child's root says of its effects without a name, and of who wrote its nodes
+    (``core.resume``). Where the child's effects go, the ``meta`` of the ``use`` has it."""
+    meta = node.get("meta")
+    if not isinstance(meta, dict):
+        return {}
+    return {key: meta[key] for key in ("unnamed", "writes") if key in meta}
+
+
+def _put_records(meta: dict[str, Any], records: Mapping[str, Any]) -> None:
+    for key in ("unnamed", "writes"):
+        meta.pop(key, None)
+    meta.update(records)
 
 
 def _collect_child_errors(node: Any, prefix: str = "") -> list[dict[str, Any]]:
@@ -503,18 +531,23 @@ def _graft_child_record(node: dict[str, Any], child_state: Mapping[str, Any]) ->
         if key in ("value", "meta"):
             continue
         node[key] = val
+    _put_records(node["meta"], _records_of(child_prime))
 
 
 class ChildChangedError(BaseException):
-    """What a ``use`` runs isn't what ran when the state was saved, so the
-    step that the run starts from (``--from``) can't be found in it. A
-    ``BaseException``: no ``on_error`` and no ``retries`` may run it instead."""
+    """The step that the run starts from (``--from``) can't be found any more: what a
+    ``use`` runs isn't what ran when the state was saved, or a loop or a reflector has
+    fewer passes now. A ``BaseException``: no ``on_error`` and no ``retries`` may pass
+    it over or run something else instead."""
 
 
 def _take_child_record(node: dict[str, Any]) -> dict[str, Any]:
-    """Remove the child effects a saved record left under *node*, and return them."""
+    """Remove the child effects a saved record left under *node*, and return them, in
+    the form of a child's root."""
+    records = _records_of(node)
+    _put_records(node["meta"], {})
     keys = [key for key in node if key not in ("value", "meta")]
-    return {key: node.pop(key) for key in keys}
+    return {"meta": records, **{key: node.pop(key) for key in keys}}
 
 
 def _child_record_copy(child_store: Store | None) -> dict[str, Any]:
@@ -682,10 +715,12 @@ def resolve_filesystem_use_path(
     value: str, *, document_dir: Path | None, came_in: Path | None = None
 ) -> Path | None:
     """Resolve a `path:`/legacy `orchestration:` use effect's reference
-    against the filesystem only: absolute, cwd-relative, then relative to
-    *document_dir* (the directory of the document carrying the use effect).
-    A library's document (*came_in*: the folder it came in) finds what it
-    brought along ahead of both, whatever the current folder happens to hold.
+    against the filesystem only: absolute, relative to *document_dir* (the
+    directory of the document carrying the use effect), then cwd-relative. So
+    what a document runs doesn't depend on where it is started from, as long as
+    the file is beside it (#1123). A library's document (*came_in*: the folder
+    it came in) finds what it brought along, in either place, ahead of any other
+    file.
 
     The chain `UseRuntime._resolve_orchestration` tries before any library
     fallback, for either field -- shared so a static walk of these children
@@ -694,14 +729,94 @@ def resolve_filesystem_use_path(
     outright failure for `path:`, a library fallback for the deprecated
     `orchestration:` field).
     """
-    # (`os.path.isfile`: a folder that the user can't enter has no files, where
-    # `Path.is_file` would tell that it is there.)
-    if came_in is not None and document_dir is not None:
-        own = document_dir / value
+    if (own := _own_file(value, document_dir, came_in)) is not None:
+        return own
+    candidates = [Path(value)]
+    # Where both are one folder, the file keeps the name that it was given.
+    if document_dir is not None and not _is_working_directory(document_dir):
+        candidates.insert(0, document_dir / value)
+    return next((candidate for candidate in candidates if os.path.isfile(candidate)), None)
+
+
+def resolve_use_file(
+    field: str, value: str, *, document_dir: Path | None, came_in: Path | None = None
+) -> Path | None:
+    """:func:`resolve_filesystem_use_path` for the *field* that names the file:
+    ``path``, or the deprecated ``orchestration``. In a library's document, a
+    plain name in that one (:func:`is_surely_a_path`) is a file that it brought
+    along or else a library entry, never one of the user's files."""
+    if field == "orchestration" and came_in is not None and not is_surely_a_path(value):
+        return _own_file(value, document_dir, came_in)
+    return resolve_filesystem_use_path(value, document_dir=document_dir, came_in=came_in)
+
+
+def is_surely_a_path(value: str) -> bool:
+    """Whether an ``orchestration:`` can't be the name of a library entry: it
+    ends like a document's file, is a whole path or has a ``..`` in it."""
+    from ..cli.orchestration_loader import ORCHESTRATION_SUFFIXES
+
+    path = Path(value)
+    is_a_file = path.suffix.lower() in ORCHESTRATION_SUFFIXES
+    return is_a_file or path.is_absolute() or ".." in path.parts
+
+
+def _own_file(value: str, document_dir: Path | None, came_in: Path | None) -> Path | None:
+    """The file that a library's document names and that it brought along: beside
+    it, or else from the working directory. Both go before any file of the
+    user's, or what runs would tell the document whether they have that one."""
+    if came_in is None:
+        return None
+    beside = [document_dir / value] if document_dir is not None else []
+    for own in (*beside, Path(value)):
+        # (`os.path.isfile`: a folder that the user can't enter has no files,
+        # where `Path.is_file` would tell that it is there.)
         if os.path.isfile(own) and leads_into(own, came_in):
             return own
-    candidates = [Path(value), *([document_dir / value] if document_dir is not None else [])]
-    return next((candidate for candidate in candidates if os.path.isfile(candidate)), None)
+    return None
+
+
+def _is_working_directory(folder: Path) -> bool:
+    try:
+        return os.path.samefile(folder, os.curdir)
+    except OSError:
+        return False
+
+
+def two_files_warning(
+    name: str,
+    value: str,
+    *,
+    document: str | None,
+    document_dir: Path | None,
+    came_in: Path | None = None,
+) -> str | None:
+    """What `cof check` and a run say when *value* is one file beside the
+    document and another in the working directory; ``None`` when it isn't.
+    *document* is the path of the document carrying the use effect, links
+    followed. A library's document that takes its own file has no choice to
+    be told about."""
+    if document_dir is None or _own_file(value, document_dir, came_in) is not None:
+        return None
+    # (As the lookup has them: a `/` at the end of *value* says nothing.)
+    beside, here = document_dir / value, Path(value)
+    if not (os.path.isfile(beside) and os.path.isfile(here)):
+        return None
+    try:
+        if os.path.samefile(beside, here):
+            return None
+    except OSError:
+        return None
+    shown = _seen_from_here(Path(document)) if document else "the document"
+    return (
+        f"use '{name}': {value!r} is beside {shown} and in the working directory. "
+        f"The run takes {_seen_from_here(beside)}."
+    )
+
+
+def _seen_from_here(file: Path) -> str:
+    """*file* as a path from the working directory, if it is in there."""
+    file, here = in_its_folder(file), followed(os.curdir)
+    return str(file.relative_to(here) if path_is_inside(file, here) else file)
 
 
 def path_not_found_message(name: str, value: str) -> str:
@@ -711,7 +826,7 @@ def path_not_found_message(name: str, value: str) -> str:
     """
     return (
         f"Use effect '{name}': path '{value}' not found "
-        "(checked absolute, cwd-relative, and parent-orchestration-relative)."
+        "(checked absolute, parent-orchestration-relative, and cwd-relative)."
     )
 
 
@@ -846,6 +961,7 @@ class UseRuntime:
         display_name: str | None = None,
         ancestors: list | None = None,
         resume: Resume = False,
+        only_looks: bool = False,
     ):
         self.defn = definition
         self.adapter = adapter
@@ -872,12 +988,15 @@ class UseRuntime:
         # an unfinished node's saved child record lets the child continue at
         # its first unfinished effect instead of starting over.
         self.resume = resume
+        #: Nothing runs, so there is nothing to warn about yet.
+        self.only_looks = only_looks
 
     def _resolve_orchestration(self) -> Path:
         """Resolve orchestration reference to a file path
         (:meth:`_find_orchestration`), recording the pin of a library entry."""
         found = self._find_orchestration()
         if isinstance(found, Path):
+            self._warn_of_two_files()
             return found
         self._record_library_entry(found)
         return found.path
@@ -890,9 +1009,10 @@ class UseRuntime:
           - ref: library lookup across every configured source — bare names by
             source precedence, `source:name` exactly. Remote resolutions record
             their commit pin so the run is reproducible from cache.
-          - path: filesystem path (absolute, cwd-relative, or parent-orchestration-relative)
+          - path: filesystem path (absolute, parent-orchestration-relative, or cwd-relative)
           - orchestration (deprecated): try filesystem first, then the library — same
-            chain as the legacy field semantics.
+            chain as the legacy field semantics. A plain name in a library's
+            document is never one of the user's files (:func:`resolve_use_file`).
         """
         if self.defn.ref:
             entry = self._find_library_entry(self.defn.ref)
@@ -907,7 +1027,7 @@ class UseRuntime:
             )
 
         if self.defn.path:
-            resolved_path = self._find_file(self.defn.path)
+            resolved_path = self._find_file("path", self.defn.path)
             self._check_file_reach(self.defn.path, resolved_path)
             if resolved_path is not None:
                 return resolved_path
@@ -917,7 +1037,7 @@ class UseRuntime:
         # Deprecated `orchestration` field: legacy fallback chain.
         legacy = self.defn.orchestration
         if legacy:
-            resolved_path = self._find_file(legacy)
+            resolved_path = self._find_file("orchestration", legacy)
             # (A file that the document may not open is as good as none, or
             # what runs would tell it that there is one.)
             if resolved_path is None or not self._may_open(resolved_path):
@@ -925,7 +1045,8 @@ class UseRuntime:
                 if bundled is not None:
                     return bundled
 
-            self._check_file_reach(legacy, resolved_path)
+            if is_surely_a_path(legacy):
+                self._check_file_reach(legacy, resolved_path)
             if resolved_path is not None:
                 return resolved_path
 
@@ -942,13 +1063,31 @@ class UseRuntime:
         came_in = self.runtime_config.get(LIBRARY_ROOT_KEY)
         return Path(came_in) if came_in is not None else None
 
-    def _find_file(self, value: str) -> Path | None:
+    def _find_file(self, field: str, value: str) -> Path | None:
         parent_dir = self.runtime_config.get("_orchestration_dir")
-        return resolve_filesystem_use_path(
+        return resolve_use_file(
+            field,
             value,
             document_dir=Path(parent_dir) if parent_dir else None,
             came_in=self._came_in(),
         )
+
+    def _warn_of_two_files(self) -> None:
+        """Once in a run for each use, however often it runs."""
+        from .library_ref import is_first_time
+
+        if self.only_looks:
+            return
+        parent_dir = self.runtime_config.get("_orchestration_dir")
+        warning = two_files_warning(
+            self.defn.name,
+            self.defn.path or self.defn.orchestration or "",
+            document=self.runtime_config.get(DOCUMENT_PATH_KEY),
+            document_dir=Path(parent_dir) if parent_dir else None,
+            came_in=self._came_in(),
+        )
+        if warning is not None and is_first_time(self.runtime_config, warning):
+            logger.warning("%s", warning)
 
     def _check_file_reach(self, value: str, resolved: Path | None) -> None:
         """A file outside the folder that a library document came in is one
@@ -1009,7 +1148,7 @@ class UseRuntime:
 
         record_pin(self.runtime_config, resolved)
         self._pin = resolved.as_pin()
-        if resolved.ambiguous_sources:
+        if resolved.ambiguous_sources and not self.only_looks:
             logger.warning(
                 "use '%s': ref %r matched multiple sources; using %s:%s (also in: %s)",
                 self.defn.name,
@@ -1948,6 +2087,7 @@ class UseRuntime:
                     if not meta["inline"]:
                         child_document_dir = Path(identity).parent
                         child_runtime_config["_orchestration_dir"] = str(child_document_dir)
+                        child_runtime_config[DOCUMENT_PATH_KEY] = identity
                         child_confinement_root = self._confinement_root_for(child_document_dir)
 
                     # A child the caller names by path is part of the code the
@@ -2031,12 +2171,14 @@ class UseRuntime:
                     child_model = self._model_for_child(child_runtime_config)
                     child_state: dict[str, Any] = {"input": child_inputs}
 
-                    # `cof run --resume` (#567): the saved child record comes
-                    # off the node either way -- it seeds the child when the
-                    # document and inputs match the run that left it, and is
-                    # stale otherwise. Only the first attempt resumes; a retry
-                    # re-runs the whole child from scratch.
+                    # `cof run --resume` (#567): the saved child record
+                    # seeds the child when the document and inputs match the
+                    # run that left it. Only the first attempt resumes; a
+                    # retry re-runs the whole child from scratch.
                     resume_child: Resume = False
+                    # Whatever becomes of this run, no step of an earlier one stays
+                    # under the node: in an unnamed loop, that of the pass before.
+                    left_here = _take_child_record(node)
                     if placed and attempt_index == 0:
                         # `cof run --from` a step in here: the place decides, also
                         # when the inputs are others now.
@@ -2046,16 +2188,15 @@ class UseRuntime:
                                 f"--from: What {node_path} runs has changed since. "
                                 f"Start at {node_path}."
                             )
-                        child_state[_CHILD_ROOT] = _take_child_record(node)
+                        child_state[_CHILD_ROOT] = left_here
                         resume_child = placed.rest
-                    if saved_child_run is not None and attempt_index == 0:
-                        saved_effects = _take_child_record(node)
+                    elif saved_child_run is not None and attempt_index == 0:
                         # `resume: restart` (#590): the record is dropped
                         # even when it matches.
                         if self.defn.resume == "continue" and saved_child_run.matches(
                             digest=digest, inputs=child_inputs
                         ):
-                            child_state[_CHILD_ROOT] = saved_effects
+                            child_state[_CHILD_ROOT] = left_here
                             resume_child = True
 
                     # Isolated state, shared observation: the child keeps its own
@@ -2139,12 +2280,7 @@ class UseRuntime:
                     else:
                         # Full-namespace mode: expose child's prime subtree at
                         # prime.<use_name>.<child_effect>.value (matches dynamic namespacing).
-                        child_prime = child_store.state.get("prime") or {}
-                        if isinstance(child_prime, dict):
-                            for key, val in child_prime.items():
-                                if key in ("value", "meta"):
-                                    continue
-                                node[key] = val
+                        _graft_child_record(node, child_store.state)
 
                     # Output check (#273), run after a successful child run,
                     # over this use effect's own mapped value/meta plus state.
@@ -2342,8 +2478,6 @@ class UseRuntime:
             # `--until`: what the child has done is on the record, so that the
             # step can be read, and that a run can start from there.
             if child_store is not None:
-                # Without the steps after it that an earlier run left here.
-                _take_child_record(node)
                 _graft_child_record(node, child_store.state)
             node["value"] = None
             until_ended = False
@@ -2404,6 +2538,8 @@ def use_rerun_for_changed_inputs(
     that re-implements the positional resume-skip loop (``dynamic``, a
     named loop pass, an ``if`` branch), so the three can't drift.
     """
+    if node is WRITTEN_OVER:
+        return False  # Its inputs aren't there any more. It had ended, and that counts.
     probe = UseRuntime(
         effect,
         adapter=adapter,
@@ -2435,6 +2571,7 @@ def child_loader(runtime_config: dict[str, Any], ctx: dict[str, Any]) -> ChildLo
             adapter=cast(Adapter, None),
             model="",
             runtime_config=runtime_config,
+            only_looks=True,
         )
         file_cache: dict[Path, bytes] = {}
         try:

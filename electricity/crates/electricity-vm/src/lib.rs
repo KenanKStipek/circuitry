@@ -22,7 +22,7 @@
 //! Circuitry's own VM.
 
 pub mod adapter;
-pub mod adapter_names;
+pub use electricity_bytecode::adapter_names;
 pub mod complexity;
 pub mod compose;
 pub mod decompose;
@@ -40,6 +40,7 @@ pub mod rewind;
 pub mod split;
 pub mod store;
 pub mod totals;
+pub mod writes;
 
 /// Moved to `electricity-value` (issue #449): a `ToolCall`
 /// (`electricity-tools`) and the VM both need the same concrete token
@@ -218,8 +219,9 @@ pub enum VmError {
     /// `on_error` and no `retries` takes it for a failure, and recorded nowhere
     /// as one. `core/stop_after.py::RunStopped`.
     Stopped,
-    /// What a `use` runs isn't what ran when the state was saved, so the step of
-    /// `--from` can't be found in it: fatal, so that nothing runs instead.
+    /// The step of `--from` can't be found any more: what a `use` runs isn't what ran
+    /// when the state was saved, or a loop or a reflector has fewer passes now. Fatal, so
+    /// that nothing passes it over or runs instead.
     /// `core/use.py::ChildChangedError`.
     ChildChanged(String),
     /// A `use` child, compiled at run time (so the static refusal
@@ -474,8 +476,12 @@ pub async fn execute_root_until(
         );
     let get = |from: &Value, key: &str| from.as_dict()?.get(&Value::from(key)).cloned();
     let saved_pins = get(ctx, "runtime").and_then(|runtime| get(&runtime, "library_refs"));
+    let document = program.document.as_ref();
     let frame = frame.with_library_pins(frame::LibraryPins::going_on_from(
         saved_pins.as_ref().filter(|_| resume != Resume::No),
+        document.map(|document| {
+            electricity_compiler::prompt_files::document_path(Path::new(&document.path_as_given))
+        }),
     ));
     let result = exec::dynamic::execute_dynamic(
         &program.root,

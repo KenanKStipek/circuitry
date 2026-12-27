@@ -1180,7 +1180,7 @@ def test_child_effects_reach_the_live_state_file_mid_run(tmp_path: Path) -> None
 
 
 def test_use_runtime_resolves_path_relative_to_orchestration_dir(tmp_path: Path) -> None:
-    """A relative `path:` falls back to resolving against `_orchestration_dir`.
+    """A relative `path:` resolves against `_orchestration_dir`.
 
     Regression for #201: `_resolve_orchestration`'s parent-orchestration-relative
     fallback read `runtime_config["_orchestration_dir"]`, but nothing in the

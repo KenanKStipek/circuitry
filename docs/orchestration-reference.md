@@ -70,10 +70,13 @@ effects:
 
 ## What `cof check` and `cof run` reject
 
-`cof check` and `cof run` apply one structural check to a document before anything in it runs — `cof run` does not start a document `cof check` rejects, so it cannot fail halfway with earlier effects already done. A `use` child loaded by `path:` or `ref:` gets the same check when it loads, as an `inline:` child always has (`validate: false` on the `use` turns it off). `cof check` on a root applies this recursively to every `use: path:` (and the deprecated `use: orchestration:`) child reachable from it, compiling each one the way a run of the root would reach it — same resolution, same project boundary, same trust — so a child that fails to resolve, parse, validate or compile fails the root's own check too (#832), named by its own path relative to the root, with the same error message a run would raise reaching it; `--json` carries the same errors. A failure absorbed by any effect on the path from the root's own effect list down to it — the failing `use` itself, or an enclosing `use`/`dynamic`/`loop` (in the same document, or in one above it reached through a `use`) whose own `on_error` absorbs a failure anywhere in its own subtree: `skip`/`continue` for `use`/`dynamic`, `break`/`continue` for `loop` — is a warning instead, naming the child, the same soft-dependency treatment preflight already gives an adapter every referencing effect tolerates losing (below) — the run swallows that same failure rather than stopping on it. An `if`'s own `on_error` never absorbs it: it covers only a failed condition, never the branch it takes, so a broken child in a taken branch still fails the check even under `on_error: continue`. This recursive walk is `cof check`'s own: `cof run` never repeats it before starting, so the opening sentence's guarantee is about the root document itself, not its children — a root rejected only because of a child that fails this walk still starts under `cof run` and runs every effect before the failing `use`, rather than refusing to start at all. A `ref:`/`inline:` child is its own, independently checked document (or generated at run time) and is not walked this way; the deprecated `use: orchestration:` field is still followed when it falls back to the library, but checked limited rather than inheriting the root's trust, the same as the run itself treats it once it falls back. Beyond the schema:
+`cof check` and `cof run` apply one structural check to a document before anything in it runs — `cof run` does not start a document `cof check` rejects, so it cannot fail halfway with earlier effects already done. A `use` child loaded by `path:` or `ref:` gets the same check when it loads, as an `inline:` child always has (`validate: false` on the `use` turns it off). `cof check` on a root applies this recursively to every `use: path:` (and the deprecated `use: orchestration:`) child reachable from it, compiling each one the way a run of the root would reach it — same resolution, same project boundary, same trust — so a child that fails to resolve, parse, validate or compile fails the root's own check too (#832), named by its own path relative to the root, with the same error message a run would raise reaching it; `--json` carries the same errors, each at the step of the root that leads there. A failure absorbed by any effect on the path from the root's own effect list down to it — the failing `use` itself, or an enclosing `use`/`dynamic`/`loop` (in the same document, or in one above it reached through a `use`) whose own `on_error` absorbs a failure anywhere in its own subtree: `skip`/`continue` for `use`/`dynamic`, `break`/`continue` for `loop` — is a warning instead, naming the child, the same soft-dependency treatment preflight already gives an adapter every referencing effect tolerates losing (below) — the run swallows that same failure rather than stopping on it. An `if`'s own `on_error` never absorbs it: it covers only a failed condition, never the branch it takes, so a broken child in a taken branch still fails the check even under `on_error: continue`. This recursive walk is `cof check`'s own: `cof run` never repeats it before starting, so the opening sentence's guarantee is about the root document itself, not its children — a root rejected only because of a child that fails this walk still starts under `cof run` and runs every effect before the failing `use`, rather than refusing to start at all. A `ref:`/`inline:` child is its own, independently checked document (or generated at run time) and is not walked this way, apart from the tools it names (below); the deprecated `use: orchestration:` field is still followed when it falls back to the library, but checked limited rather than inheriting the root's trust, the same as the run itself treats it once it falls back. Beyond the schema:
 
 - **A repeated key** in one mapping — two `template:` lines, two `effects:` blocks — is an error naming the key and where it is, in every document the runtime loads, YAML or JSON (a file, a library ref, a `use` child, `inline:` included). YAML and JSON on their own would each keep only the last one. A YAML document names both lines; a JSON document names the key's path, since `json.loads` carries no line numbers of its own.
 - **An unknown key** on an effect or at the top level is ignored, so it is reported. One that is a near miss of a key that effect knows — `whlie:`, `max_iteration:`, `temlpate:`, or `adapter:` on a `prompt` where `provider:` belongs — is an **error** naming the key it meant. Any other unknown key is a **warning**. Inside `each:`, `if:`/`while:` conditions, `retries:`, `messages:` and `assets:` entries, every key is known, so any other key is a schema error.
+- **A misspelled value** says what it was meant to be, by the same rule: `type: promt` can only be `prompt`. So do `flow`, `prompt_type`, `mode`, `on_error`, `resume`, the type of an input and a tool's `provider`. For the name of an adapter it is a **warning**: a name that is close to none can be an alias in another configuration, and preflight reports it.
+- **A tool that doesn't exist** is an error naming the step, with `--skip-preflight` too: no machine has it. `cof check` looks for one in the documents that a document uses as well, those of a library and the text of an `inline:` included. A run starts all the same, and only that step fails, under its `on_error`.
+- **`runtime.complexity` settings that can't work** (bands without a last one for every score, `routing` without `scoring`, a misspelled weight), in the config or in the document, are an error that names the file.
 - **An `interface.inputs` default that doesn't match its declared `type`** is an error naming the input, the type and the value — the same rule a caller-supplied value is checked against once it's filled in, but without that check's string coercion: a YAML/JSON default is already a typed value, not a CLI `-e`/`use:` value crossing as text, so a quoted numeral (`default: "3"` for an `integer` input) is flagged with a hint to remove the quotes rather than silently accepted.
 - **A loop needs exactly one of `each` or `while`.** One with neither would run zero passes and report a clean termination.
 - **A malformed Mustache template** — an unclosed tag (`{{input.topic}`), a section closed under the wrong name — is an error naming the field, wherever a template is rendered: a prompt's `template` or `messages`, a `yield`'s `template`, a declared prompt, a tool's `prompt`, `params` and `params_json`, a model-mode `if`/`while` template, a decision-mode one's `question`, `state` and `criteria`, a `use` effect's `inline` and string `inputs`. Were one to reach a run anyway, rendering it fails the effect under its `on_error`; the raw text is never sent on. A partial tag (`{{> name}}`) is well-formed in the fields [Prompt composition](#prompt-composition) lists — subject to its own checks there — and still unconditionally an error everywhere else (see [Mustache Template Interpolation](#mustache-template-interpolation)).
@@ -104,7 +107,7 @@ effects:
 
 `message` is the sentence that `errors` or `warnings` has. `span` is where it is in the file: a key, a value or a whole step, from `start` up to, not including, `end`; `null` for the document as a whole and for a problem outside of it. `line` and `column` count from 0, `column` in characters, and `offset` is in bytes of the file. A problem in something used through an alias (`*name`, `<<`) has the place where it is used. A TOON document has no places.
 
-`fix` is the one edit that puts the problem right: `text` in place of what its own `span` covers. It is there only if there is a single clear one, such as the known key for a misspelled one, the new name for an old one, or a missing `state.` or `input.`, and `null` for everything else.
+`fix` is the one edit that puts the problem right: `text` in place of what its own `span` covers. It is there only if there is a single clear one, such as the known key or value for a misspelled one, the new name for an old one, or a missing `state.` or `input.`, and `null` for everything else.
 
 A program should treat a code it doesn't know like `other`: later versions may have more.
 
@@ -140,6 +143,7 @@ A program should treat a code it doesn't know like `other`: later versions may h
 | `invalid-config` | a setting is wrong, or the file it is in isn't used |
 | `use-cycle` | documents use each other in a circle |
 | `child-document` | a document that a `use` step runs has a problem |
+| `ambiguous-path` | a `use` step's path leads to two files: beside the document, and where the run starts |
 | `not-allowed` | the configuration doesn't allow a tool or an adapter |
 | `not-ready` | something a run needs isn't there on this machine |
 | `deprecated` | an old spelling that still works |
@@ -944,6 +948,10 @@ Rules of the form:
   — so a template renders it empty and CEL's `has()` reads false; `.meta` is
   there the same as `.value`. A nested loop's own `prev` is independent of
   any enclosing loop's.
+- **A loop without a name has no `prev`, and needs none.** Its passes write the same
+  nodes, so until a step runs again, its name still means what the pass before
+  left: `{{review.value}}` in the first step of a pass is the last review,
+  wherever the loop stands. In the first pass there is nothing yet.
 - **In a group, both spellings of the loop work in its body**: `prime.<loop>.prev`,
   and the full path `prime.<group>.<loop>.prev`, which also has the passes that
   are done. After the loop there is only the full path.
@@ -1371,14 +1379,18 @@ Some things need consent that are no tool effect:
   `oobabooga/https://…`) needs `network` and `env`: that server is sent the
   prompt, and your API key for the service too by some versions of litellm.
 - **A `use: path:` to a file outside the folder the document came in**, or back
-  into it by way of another one, needs `fs-read`. So does one to a file that isn't
+  into it through another folder or a link outside, needs `fs-read`. So does one to a file that isn't
   there, as the run looks for it where you are, too. That folder is the tree a remote source fetched, or a
   `cof run-library` asset's own directory. An entry of a `folder` source is on
   your disk already: it may name any file in that source's folder, or in the
-  project around it. A library document's own folder is also where it is looked
-  for first, ahead of the folder you run it from. A library entry that is a link
-  to a file in none of your libraries is such a file, too: without `fs-read` it
-  isn't there.
+  project around it. A file of the document's own, beside it or else from the
+  folder you run it from, is taken before any of yours. A library entry that is
+  a link to a file in none of your libraries is such a file, too, wherever the link
+  leads: it needs `fs-read`, and without that it isn't there. So is a library's
+  `manifest.json` that is such a link: a `ref:` that is looked for in that library
+  needs `fs-read` then. The older `orchestration:` with a plain name
+  (`summary`, not `summary.yml` or `../summary`) never leads to a file of yours in such a
+  document, only to one of its own or to a library entry.
 - **What steps written at run time may use**, the `allow_tools` of a
   `reflector` or a `use: inline:`, is asked about up front with the rest.
 
@@ -2010,7 +2022,7 @@ Config inheritance: the child executes with the exact same resolved `runtime.*` 
 | `type` | `"use"` | yes | — | |
 | `name` | string | yes | — | Pattern `^[A-Za-z_][A-Za-z0-9_]*$` |
 | `ref` | string | * | — | Library lookup across configured sources. Bare (`utilities/critique`) or source-qualified (`hub:utilities/critique`) |
-| `path` | string | * | — | Filesystem path (absolute, cwd-relative, or parent-orchestration-relative) |
+| `path` | string | * | — | Filesystem path: absolute, or relative to the folder of the document that names it, or else to the working directory |
 | `inline` | string | * | — | Mustache template that renders to orchestration YAML at runtime |
 | `orchestration` | string | * | — | **DEPRECATED** — use `ref` or `path` instead. Still accepted; emits `DeprecationWarning` |
 | `validate` | bool | no | `true` | Check the child — `inline`, `path` or `ref` — the way `cof check` checks a file (schema, near-miss keys) before it runs. `false` skips that; a repeated key is still an error |
@@ -2031,7 +2043,7 @@ Config inheritance: the child executes with the exact same resolved `runtime.*` 
 - **`ref`** — library lookup across every source configured in [`runtime.library.sources`](./library-sources.md). With the default configuration (curation only) a slash-delimited name resolves under `src/circuitry/curation/`: `ref: utilities/critique` → `src/circuitry/curation/utilities/critique.yml`. With more sources configured, refs come in two forms:
   - **Bare** — `ref: utilities/critique` searches sources in precedence order and takes the first match. If more than one source matches, the run logs a warning naming the others.
   - **Source-qualified** — `ref: hub:utilities/critique` resolves in exactly the source named `hub` and never falls through to another source. A colon only qualifies when the prefix names a configured source, so a value like `C:/tmp/orch.yml` is never mistaken for one.
-- **`path`** — filesystem path. Absolute, cwd-relative, or relative to the parent orchestration's directory. Use this for orchestrations that aren't in the curation library (e.g. project-local helpers).
+- **`path`** — filesystem path. Use this for orchestrations that aren't in the curation library (e.g. project-local helpers). An absolute path is taken as it is. A relative one is looked for in the folder of the document that names it, and only if there is no such file, in the working directory. (A library document takes a file of its own from either place before any of yours.) So a document runs the same files wherever you start it, as long as they are beside it. A child's own `path` leads from the child's folder. If there are two different files, `cof check` and the run warn about it: ``use 'tests': 'tests.yml' is beside agent/bug.yml and in the working directory. The run takes agent/tests.yml.`` (About a `path` in the text of an `inline:` child, only the run does.) To get the other one, write a path that leads to it from the document (`../tests.yml`). `meta.resolved_path` says which file it was. The older `orchestration` looks for a file in the same order, and then in the library.
 - **`inline`** — Mustache template that renders to YAML at runtime. The template typically references a prior prompt's structured output (`{{prime.plan.value}}`) and is fully validated against the schema before execution unless `validate: false`. Its tags that name a step of the child are filled in while the child runs, see [The tags of an `inline:` child](#the-tags-of-an-inline-child).
 - **`orchestration`** — **deprecated**. Functionally a hybrid of `path` and `ref` with a fallback chain. Existing files still work but emit a deprecation warning at compile time. Migrate to `ref` (for library entries) or `path` (for filesystem references).
 
@@ -2214,7 +2226,8 @@ Then each effect type's own extra keys, in this order:
   attempt's child effects are removed from under the node — kept in its own `attempts` entry
   when `record_children` is on — so the final node never mixes an earlier attempt's step (an
   `if` branch it alone took) with the deciding one's, in either `record_children` or
-  full-namespace mode. A `tool` or `prompt` effect is a leaf and has no child effects to clean
+  full-namespace mode. What an earlier pass of a loop without a name left there goes, too,
+  right before the child runs. A `tool` or `prompt` effect is a leaf and has no child effects to clean
   up this way.
 - **Written as soon as an attempt ends**, before the backoff wait — so `--live-state`, and (for
   a `use`) the effect's own `expect` and `inputs`, can read the attempts before the current
@@ -2845,8 +2858,12 @@ Some paths look right and have no value. A template renders them empty, without 
 - a step of a loop without the pass, `prime.<loop>.<step>`, in the loop and after it
 - `iter_<N>` and `last` of a loop in its own body, `prev` outside the loop or in one with `flow: tree`
 - a step in another branch of a `flow: tree` around: the branches run at the same time and don't see each other
+- a step that runs only after the one that reads it, unless the document turns `runtime.persistence` on: then the value of the run before is there
+- a name that no step has: `prime.nope`
+- an input that the document doesn't declare, if it declares any: `input.isue` for `input.issue`
+- `state.` in a template: only expressions have that name
 
-It doesn't warn about a step that comes later in the document, about a name that two steps have, or about the documents that a run writes itself. The steps of a `reflector` read its own node and not the state, see [`reflector`](#reflector).
+It doesn't warn about a name that two steps have, or about the documents that a run writes itself. The steps of a `reflector` read its own node and not the state, see [`reflector`](#reflector).
 
 ### Mustache Template Interpolation
 
@@ -3501,14 +3518,42 @@ it keeps its record instead, in `meta.unnamed`, under the place of the effect:
 in the place of `branch`, and `pass`, the pass that began last. If
 [`--until`](#run-from-a-step) ended the run in an `if`, its record has `next`, the
 place in the branch of the first step that the run didn't get to. `steps` are the
-names of the steps in it. A step in an unnamed `if` or loop can have the same name as a
-later one in the group, and then both have one node. If `--until` ended the run between
-the two, the node has `meta.from_earlier_step: true`, and a resumed run still runs the
-later one. A resumed run uses a record only if the type and these names are still the same: with
+names of the steps in it. A resumed run uses a record only if the type and these names are still the same: with
 `--force`, another effect may stand at that place. The effects of a `finally:`
 leave no record, because they always run. A state from a version before these
 records has none, and what comes after an unnamed `if` or loop runs again, as
-it did in that version.
+it did in that version. A `use` whose own steps are in the state has the records of
+its document in its own `meta`.
+
+<a id="writes"></a>
+**Several steps can write one node.** Each pass of a loop without a name writes the
+nodes of the pass before, and a step in an unnamed `if` can have the name of another
+one in the group. The node is then that of the step that ran last. Such a group, and no
+other, says in `meta.writes` who that was, and keeps what it wrote over:
+
+```json
+"writes": {
+  "plan": {"by": "0", "n": 1},
+  "check": {
+    "by": "2.body.0", "n": 3,
+    "before": [
+      {"by": "1", "n": 2, "to": 3, "node": {"value": "...", "meta": {}}},
+      {"by": null, "n": 0, "to": 2}
+    ]
+  }
+}
+```
+
+`by` is the place of the step, as in `meta.unnamed`, or `finally`. `n` is the order in
+which the steps of this group began. Here the first step of the loop at place 2 was the third
+to begin, and wrote over the `check` of the step at place 1, the second one. Before that,
+there was no `check`.
+`before` keeps only what a run needs that [starts from a step](#run-from-a-step), each at
+the last time that it began, and not a history of every pass. An entry without `node`
+says that nothing was there. A pass of a named loop has no `meta`, so its names are in
+that of the loop, as `iter_2.check`. A resumed run reads there which of the steps have
+finished. A prompt that has a whole group in it, as `{{prime.fix}}` does, also has these
+records and the earlier answers in them. Name the values that it needs, if that is too much.
 
 Inside a resumed pass or branch, the first effect that didn't finish
 resumes the same way it would at the top level: a nested loop at its own
@@ -3751,12 +3796,15 @@ a pass is `iter_0`, `iter_1`, and so on, a reflector's own steps are under
 `inner`, and those of its plans under `generated.iter_0`. `--from` also takes a
 group, a loop, a pass (`prime.fix.iter_1`) or a `use`, which then runs from its
 start. `--until` takes them too, but for a pass, and ends the run after the whole of it. A path that isn't there, or that the run never got to, is an error that
-names the ones that are there.
+names the ones that are there. If the run ended at a step before it, the error names that
+one: start there.
 
 **The value** of `--set` is text if the step's own value was text. For any other
 step it is read as JSON if it is JSON, like the value of an `-e`. `=@reply.txt`
 takes what is in the file, without the newline at its end. So a text that begins
-with `@` has to come from a file.
+with `@` has to come from a file. `--last` keeps what was typed, and leaves the value out if
+the step, or a group around it, has the name of a secret (`token`, `password`), as for an `-e`.
+In the state, it is a value like any other.
 
 **The earlier run** comes from `--state <file>`, `--resume last`, `--resume
 <run-id>` or `--last`, and its file is never written to: `--out` says where the
@@ -3782,10 +3830,17 @@ only has the sum of what its `while` questions took, not each one. So if the run
 in one of its passes, the questions before that pass are in neither. The
 line `Reused:` at the end of `cof run` has it too, and so does the `reused` line of
 [`--events`](#watching-a-run-cof-run---events). A run that `--until` ended is a success, with
-exit code 0. `runtime.last_run.stopped_after` names the step, and `--resume` goes
-on from there. Everything after the step then runs, also what an earlier run had
-finished, if this one began with a saved state. If the run never got to the step, it went to its end, and a
-warning says so.
+exit code 0. `runtime.last_run.stopped_after` names the step. If the run never got to the
+step, it went to its end, and a warning says so.
+
+**To go on after `--until`**, use `--resume`. Everything after the step then runs, also what
+an earlier run had finished, if this one began with a saved state. `--resume` [follows its own
+rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name or with
+`flow: tree`, an unfinished branch of a `flow: tree` group, and a `use` without
+[`record_children`](#complete-record-opt-in) begin again, and so does a step that failed, with
+all that comes after it. So a step that has sent a mail can send it a second time. To go on right after the
+step, give it its own value with `--set`: that is refused only in a group that [starts again as
+a whole](#starts-again-as-a-whole).
 
 **Another model for one prompt**, without a change of the document, is a
 [profile](profiles.md):
@@ -3801,28 +3856,59 @@ cof run bug.yml --state run.json --profile try --out try.json \
   --from prime.fix.iter_1.review --until prime.fix.iter_1.review
 ```
 
+<a id="starts-again-as-a-whole"></a>
 **What starts again as a whole.** Some groups can't be entered in the middle. The
 run then starts at the first step of the group, and a warning says so:
 
 - a `dynamic` or `use` with [`resume: restart`](#resume-restart);
-- a loop without a name whose passes run at the same time (`flow: tree`).
+- a loop without a name whose passes run at the same time (`flow: tree`);
+- a `flow: tree` group or loop that began on what was left there before, for example in the
+  second pass of a loop without a name around it. A branch begins with nothing in it, so
+  the state doesn't say what each of them had found;
+- a `flow: tree` group in which more than one branch has a step of the same name. The state
+  has only one of the two.
+
+The step that you name has to be in the group all the same. `--set` in such a group is an
+error, since its value would be lost.
 
 In any other loop without a name, the passes write over each other, so a step in
-it is always the one of the last pass. A step in a `use` can only be named if the
+it is always the one of the last pass. It finds what it found then, also what a later
+step has written over since: the state [keeps that](#writes). The state of an older
+version doesn't, so a run can't start in a group where steps write over each
+other. The error names them, and says where a run can start. The same goes for the few
+cases in which a second `--from` needs what the first one didn't keep.
+
+A step in a `use` can only be named if the
 state has the steps of its document
 ([`runtime.state.record_children: true`](#complete-record-opt-in)), and if
 that document hasn't changed. In a `flow: tree` group or loop, the other branches
-that finished are kept, and the ones after the group run.
+that finished are kept, also with a failure that `on_error` passed over: a step that reads
+one of them by its full path finds its value now, where it found nothing in the whole run.
+The ones that didn't finish run again from their start, and then what comes after the group.
+
+If the step is in a `use` with `retries` and fails, the next attempt runs the whole document
+again, also what comes before the step.
+
+**What has changed since.** A profile can disable a step that is reused: it stays as it was
+recorded. If a loop has fewer passes now than the one that the run starts in, because of an
+`-e` or a lower `max_iterations`, the run ends with an error before anything of the loop has
+run. No `on_error` passes that over.
 
 **`finally:` runs as always**, also after `--until`, and can't be named in any of the three
 options. That matters for a step that uses what the group's own `finally:` removes, such
 as a copy of a repository or a server. The earlier run has removed it, and
 `--from` that step finds nothing. Start at the step that makes it, or give the group
 `resume: restart`: then every `--from` into it starts there. The same goes for files that a
-reused step has written: nobody checks whether they are still there.
+reused step has written: nobody checks whether they are still there, and `{{_timestamp}}` is
+new in each run, so a path with it in it is another one now.
 
 **A reflector** goes on in the plan that is recorded. After `--until` a step of a plan,
-use `--from` to go on in that plan; `--resume` lets it plan anew.
+use `--from` to go on in that plan; `--resume` lets it plan anew. Each planning writes over
+what the one before left under `inner`, which the planner may read, so a run can't start in a
+planning that has one before it in `meta.iterations`, or in a plan after which the reflector
+planned again: the error says to start at the reflector. It says so, too, for a plan that
+never ran, because it was refused or said that it was done, and for one with more steps than
+`max_effects`.
 
 **Tools.** Only the tools that a step still needs have to be there. A step that is
 reused doesn't need its own any more.

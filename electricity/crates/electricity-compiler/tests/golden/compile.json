@@ -4960,7 +4960,9 @@
     "validate": {
       "ok": true,
       "errors": [],
-      "warnings": []
+      "warnings": [
+        "effects[0]: 'prime.spec' has no value — no step has this name."
+      ]
     },
     "run_error": null,
     "definition": {
@@ -5550,7 +5552,9 @@
     "validate": {
       "ok": true,
       "errors": [],
-      "warnings": []
+      "warnings": [
+        "effects[0]: 'prime.spec' has no value — no step has this name."
+      ]
     },
     "run_error": null,
     "definition": {
@@ -6158,7 +6162,9 @@
     "validate": {
       "ok": true,
       "errors": [],
-      "warnings": []
+      "warnings": [
+        "effects[0]: 'prime.prep' has no value — no step has this name."
+      ]
     },
     "run_error": null,
     "definition": {
@@ -7156,7 +7162,9 @@
     "validate": {
       "ok": true,
       "errors": [],
-      "warnings": []
+      "warnings": [
+        "effects[0]: 'prime.prep' has no value — no step has this name."
+      ]
     },
     "run_error": null,
     "definition": {
@@ -7381,7 +7389,9 @@
       "errors": [
         "prime.effects[0].params.prompt: 'within' must be an absolute path, or {from: input.<name>} — never an effect's output; got {'from': 'prime.prep.value'}."
       ],
-      "warnings": []
+      "warnings": [
+        "effects[0]: 'prime.prep' has no value — no step has this name."
+      ]
     },
     "run_error": "prime.effects[0].params.prompt: 'within' must be an absolute path, or {from: input.<name>} — never an effect's output; got {'from': 'prime.prep.value'}.",
     "definition": null,
@@ -7590,7 +7600,9 @@
     "validate": {
       "ok": true,
       "errors": [],
-      "warnings": []
+      "warnings": [
+        "effects[0]: 'prime.plan' has no value — no step has this name."
+      ]
     },
     "run_error": null,
     "definition": {
@@ -9531,12 +9543,12 @@
       "ok": false,
       "errors": [
         "effects[0].while.criteria: None is not of type 'object'",
-        "effects[0].while.mode: 'Decision' is not one of ['model', 'cel', 'decision']",
+        "effects[0].while.mode: 'Decision' is not one of ['model', 'cel', 'decision'] — did you mean 'decision'?",
         "effects[0].while.threshold: None is not of type 'number'"
       ],
       "warnings": []
     },
-    "run_error": "Orchestration validation failed:\n  - effects[0].while.criteria: None is not of type 'object'\n  - effects[0].while.mode: 'Decision' is not one of ['model', 'cel', 'decision']\n  - effects[0].while.threshold: None is not of type 'number'",
+    "run_error": "Orchestration validation failed:\n  - effects[0].while.criteria: None is not of type 'object'\n  - effects[0].while.mode: 'Decision' is not one of ['model', 'cel', 'decision'] — did you mean 'decision'?\n  - effects[0].while.threshold: None is not of type 'number'",
     "definition": {
       "name": "prime",
       "effects": [

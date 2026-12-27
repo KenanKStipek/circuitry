@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1123",
+  "description": "A `use`'s relative `path` that is no file beside the document, but one in the working directory: that runs, without a warning, and its own `path` leads from its folder.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "orchestration": "flows/orchestration.yml"
+}

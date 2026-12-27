@@ -37,22 +37,26 @@ from .decision import (
     probability_inputs,
 )
 from .disabled import is_disabled_node, is_enabled
-from .effect_identity import model_call, nested_container
+from .effect_identity import call_path, model_call, nested_container
 from .label import render_effect_label
 from .resume import (
     Cursor,
     RegionResume,
     Resume,
+    begin_step,
     effect_completed_ok,
     forget_effects,
     forget_unnamed_record,
     forget_unnamed_records,
+    is_parallel,
     nested_record_key,
-    own_node,
+    next_number,
+    note_writer,
     saved_unnamed_record,
     start_unnamed_record,
+    start_writes,
 )
-from .scope import enter_container, place_node, with_own_writes
+from .scope import enter_container, place_node
 from .scope import local_writes as _local_writes_state
 from .scope import step_ctx as _step_ctx
 from .stop_after import RegionStop, RunStopped, stop_after
@@ -310,6 +314,8 @@ class LoopRuntime:
         # granularly; both just rerun whole, same as today.
         self.resume = resume
         self.record_key = None if definition.name else record_key
+        # `cof run --from` a step in a loop without a name: the `n` of the pass it is in.
+        self._pass_n: int | None = None
         # Raw reply from the last `mode: model` while-condition evaluation,
         # success or failure — set inside _evaluate_model and read back in
         # execute() to record meta["answer"] alongside the parsed result.
@@ -398,6 +404,8 @@ class LoopRuntime:
         # Walking those keys collected stale passes alongside this run's
         # own; this list can't, since it only ever grows during this call.
         completed_indices: list[int] = []
+        #: Those that the record of a loop without a name has from before this call.
+        passes_before = 0
 
         # ``cof run --resume``: the count of leading passes already sitting
         # on *node* (a named loop in chain flow) that finished without
@@ -508,6 +516,7 @@ class LoopRuntime:
             # previous run's own list for the moment between the two.
             if not self.resume:
                 forget_unnamed_records(node)
+            self._noted = start_writes(node, self.defn.body, goes_on=bool(self.resume))
             pass_labels = meta.get("pass_labels")
             if isinstance(pass_labels, list) and not (
                 placed and "keep" in placed.level
@@ -533,14 +542,18 @@ class LoopRuntime:
                         store.record_node, self.record_key, kind="loop", steps=steps
                     )
                     resume_from = resume_pass = placed.level["pass"]
-                    completed_indices.extend(range((saved or {}).get("passes") or 0))
+                    passes_before = (saved or {}).get("passes") or 0
+                    began = (saved or {}).get("n")
+                    self._pass_n = began if type(began) is int and began > 0 else None
                 record = start_unnamed_record(
                     store.record_node,
                     self.record_key,
                     kind="loop",
                     steps=steps,
-                    outcome={"passes": len(completed_indices), "pass": None},
+                    outcome={"passes": passes_before, "pass": None},
                 )
+                if is_parallel(self.defn) and store.noted:
+                    record["n"] = next_number(store, self.record_key)
 
         # Keys the loop's store already carried before the first pass. An
         # unnamed (transparent) loop writes body effects straight into the
@@ -572,6 +585,8 @@ class LoopRuntime:
                     meta["each_as"] = self.defn.each_def.as_name
 
                 collection, each_error = self._resolve_collection(ctx)
+                if placed:
+                    self._has_pass(placed.level["pass"], collection, each_error, store)
 
                 if each_error is not None:
                     # An unresolved path is not an exhausted collection: the
@@ -582,20 +597,8 @@ class LoopRuntime:
                         meta["each_in_error"] = each_error
                 elif not collection:
                     termination_reason = "collection_exhausted"
-                elif (
-                    self.defn.max_iterations is not None
-                    and len(collection) > self.defn.max_iterations
-                    and not self.defn.each_def.truncate
-                ):
-                    bounds_error = LoopBoundsError(
-                        f"each loop {self.defn.name or '<unnamed>'!r} "
-                        f"({self.defn.each_def.in_path}): collection "
-                        f"has {len(collection)} items but max_iterations is "
-                        f"{self.defn.max_iterations} — raise max_iterations, bound "
-                        f"the collection, or set each.truncate: true to process "
-                        f"the first {self.defn.max_iterations} and record the "
-                        f"rest as unvisited"
-                    )
+                elif (bounds_text := self._bounds_text(len(collection))) is not None:
+                    bounds_error = LoopBoundsError(bounds_text)
                     if self.defn.on_error == "fail":
                         raise bounds_error
                     # break/continue: gated the same way a pass-level failure
@@ -686,6 +689,9 @@ class LoopRuntime:
                     # every effect inside still reports to the run's observers
                     # at its full path (see Store.parallel_branches).
                     isolated_stores = child_store.parallel_branches(total)
+                    if self.record_key is not None:
+                        for isolated in isolated_stores:
+                            isolated.noted_at = self.record_key
 
                     results: dict[int, dict[str, Any]] = {}
                     errors: dict[int, Exception] = {}
@@ -935,7 +941,7 @@ class LoopRuntime:
                             last_completed = idx
                             completed_indices.append(idx)
                             if record is not None:
-                                record["passes"] = len(completed_indices)
+                                record["passes"] = passes_before + len(completed_indices)
 
                     # Truncation status is independent of whether any
                     # iteration errored — an on_error: continue run with
@@ -954,11 +960,9 @@ class LoopRuntime:
                             raise RunStopped
                         # Every pass is done: the loop ends, and what is around it stops.
                         until.hand_on()
-                    if kept_failed and not errors:
-                        failed_passes.extend(kept_failed)
-                    if errors:
+                    if errors or kept_failed:
                         failed_passes.extend(sorted({*errors, *kept_failed}))
-                        if self.defn.on_error == "fail":
+                        if errors and self.defn.on_error == "fail":
                             termination_reason = "error"
                             # `errors` fills in completion order (as_completed_promptly),
                             # not iteration order — every pass is already
@@ -1019,7 +1023,7 @@ class LoopRuntime:
                                 raise RunStopped
                             last_begun = idx
                             if record is not None:
-                                record["pass"] = idx
+                                self._begin_pass(store, record, idx)
                             iter_ctx = dict(ctx)
                             iter_ctx[self.defn.each_def.as_name] = item
                             iter_ctx["_loop_index"] = idx
@@ -1041,7 +1045,7 @@ class LoopRuntime:
                                 last_completed = idx
                                 completed_indices.append(idx)
                                 if record is not None:
-                                    record["passes"] = len(completed_indices)
+                                    record["passes"] = passes_before + len(completed_indices)
                                 prev_writes = iter_writes
                                 if meta is not None:
                                     # `idx + 1`, not `iteration_count`
@@ -1110,6 +1114,8 @@ class LoopRuntime:
                             termination_reason = "collection_exhausted"
 
             elif self.defn.while_def:
+                if placed:
+                    self._has_pass(placed.level["pass"], None, None, store)
                 # Condition-based iteration mode
                 if meta:
                     meta["mode"] = self.defn.while_def.mode
@@ -1272,7 +1278,7 @@ class LoopRuntime:
                             raise RunStopped
                         last_begun = iteration_count
                         if record is not None:
-                            record["pass"] = iteration_count
+                            self._begin_pass(store, record, iteration_count)
                         iter_ctx = {
                             **ctx,
                             "_loop_index": iteration_count,
@@ -1293,7 +1299,7 @@ class LoopRuntime:
                             last_completed = iteration_count
                             completed_indices.append(iteration_count)
                             if record is not None:
-                                record["passes"] = len(completed_indices)
+                                record["passes"] = passes_before + len(completed_indices)
                             iteration_count += 1
                             prev_writes = last_writes
                             if meta is not None:
@@ -1578,6 +1584,41 @@ class LoopRuntime:
         logger.warning("Loop collection %s; running zero iterations", error)
         return [], error
 
+    def _bounds_text(self, items: int) -> str | None:
+        """What is wrong with a collection of so many *items*, or None."""
+        each, cap = self.defn.each_def, self.defn.max_iterations
+        if each is None or cap is None or each.truncate or items <= cap:
+            return None
+        return (
+            f"each loop {self.defn.name or '<unnamed>'!r} ({each.in_path}): collection "
+            f"has {items} items but max_iterations is {cap} — raise max_iterations, bound "
+            f"the collection, or set each.truncate: true to process the first {cap} and "
+            "record the rest as unvisited"
+        )
+
+    def _has_pass(
+        self, index: int, collection: list[Any] | None, each_error: str | None, store: Store
+    ) -> None:
+        """Raises if the pass that the run starts in (``--from``) is none of this loop any
+        more: the inputs, or ``max_iterations``, are others than in the earlier run.
+        *collection* is that of an ``each``, None for a ``while``."""
+        cap = self.defn.max_iterations
+        if collection is None:
+            if cap is None or index < cap:
+                return
+            now = f"max_iterations is {cap} now."
+        else:
+            problem = each_error or self._bounds_text(len(collection))
+            passes = 0 if problem else len(collection[:cap])
+            if index < passes:
+                return
+            now = f"It has {passes} now" + (f": {problem}." if problem else ".")
+        from .use import ChildChangedError
+
+        path = call_path(store, self.defn.name)
+        loop = path if self.defn.name else f"the loop without a name in {path}"
+        raise ChildChangedError(f"There is no pass {index} of {loop} any more. {now}")
+
     def _record_answer(self, meta: dict[str, Any]) -> None:
         """What the model that judged this check answered, and what that and
         all the checks before it used; nothing for a CEL condition."""
@@ -1788,6 +1829,16 @@ Answer (yes/no):"""
             stopped.append(iteration)
         return effects
 
+    def _begin_pass(self, store: Store, record: dict[str, Any], index: int) -> None:
+        """Pass *index* of a loop without a name begins. Its record says which one, and
+        with what number, if the group notes who writes its nodes."""
+        assert self.record_key is not None
+        record["pass"] = index
+        if store.noted:
+            # What stands before the step that the run starts from is reused.
+            record["n"] = self._pass_n or next_number(store, self.record_key)
+            self._pass_n = None
+
     def _local_writes(
         self, iter_store: Store, baseline: frozenset[str]
     ) -> dict[str, Any]:
@@ -1911,6 +1962,7 @@ Answer (yes/no):"""
             iter_store.scope_names = ("prime",)
             # The pass's node has no `meta`: the loop's own keeps its records.
             iter_store._record_node = store.record_node
+            iter_store.noted = self._noted
         else:
             iter_store = store
 
@@ -1936,14 +1988,14 @@ Answer (yes/no):"""
                 prefix=f"iter_{iteration}.",
             )
             if self.defn.name
-            else lambda _index, _ended_inside: None,
+            else lambda _index: None,
         )
         # Overlays are always rebuilt from the context the iteration started
         # with, never from the previous overlay — layering copies on copies
         # would freeze whatever the enclosing scope looked like one step ago.
         if not self.defn.name:
             # What the pass before left, for the first step of this one.
-            ctx = with_own_writes(
+            ctx = _step_ctx(
                 ctx, store=iter_store, local=self._local_writes(iter_store, baseline)
             )
         base_ctx = ctx
@@ -1951,7 +2003,7 @@ Answer (yes/no):"""
             body_keys: list[str | None] = [
                 f"iter_{iteration}.{i}" for i in range(len(self.defn.body))
             ]
-            if not resume:
+            if self.resume and not resume:
                 with store._lock:
                     forget_unnamed_records(
                         store.record_node, under=f"iter_{iteration}"
@@ -1987,7 +2039,9 @@ Answer (yes/no):"""
             is_yield = isinstance(effect, YieldDefinition)
             is_report = isinstance(effect, ReportDefinition)
 
-            if not is_enabled(effect):
+            effect_key = body_keys[body_idx]
+            if not is_enabled(effect) and not region.reuses(body_idx, None):
+                note_writer(iter_store, getattr(effect, "name", None), effect_key)
                 _skip_disabled_effect(
                     effect,
                     store=iter_store,
@@ -2007,7 +2061,6 @@ Answer (yes/no):"""
                 )
                 continue
 
-            effect_key = body_keys[body_idx]
             existing_node = saved_effect_node(
                 effect, store=iter_store, record_key=effect_key
             )
@@ -2054,8 +2107,9 @@ Answer (yes/no):"""
             # so it carries no record of whether it "ran" on resume at
             # all, and treating it as the pivot would re-run every
             # already-completed sibling after it.
-            effect_resume = region.goes_into(body_idx, existing_node)
-            own_node(iter_store.state, getattr(effect, "name", None))
+            effect_resume = begin_step(
+                iter_store, effect, effect_key, region.goes_into(body_idx, existing_node)
+            )
             if not is_report:
                 region.ran()
 

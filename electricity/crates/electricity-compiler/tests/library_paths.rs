@@ -3,8 +3,8 @@
 //! has to be the same on every system, or a yes would not be one elsewhere.
 
 use electricity_compiler::library::approval_for;
-use electricity_compiler::load_document;
 use electricity_compiler::use_children::find_file;
+use electricity_compiler::{CheckOptions, InspectOptions, check_report, inspect, load_document};
 use electricity_platform::paths::canonical;
 use electricity_value::Value;
 use std::fs;
@@ -95,6 +95,39 @@ fn a_yes_covers_a_file_named_through_a_missing_folder_where_a_run_opens_it() {
     assert_eq!(covered, opened.is_some(), "{:?}", approval.files);
 }
 
+/// Not in the project that a config file somewhere above the cache makes.
+#[test]
+fn a_check_reads_only_files_that_came_with_a_cached_document() {
+    let library = Library::new("check");
+    library.write("circuitry.config.json", "{}", "");
+    library.write("ask.md", "What is it?\n", "cache/hub/abc");
+    library.write("ask.md", "What is it?\n", "");
+    let errors = |file: &str| {
+        let text = format!("effects:\n  - {{type: prompt, name: q, template: {{file: {file}}}}}\n");
+        let path = library.document(&text);
+        let found = inspect(
+            &text,
+            &InspectOptions {
+                path: Some(path.clone()),
+                read_files: true,
+                config_runtime: Some(library.runtime.clone()),
+                ..InspectOptions::default()
+            },
+        );
+        let found: Vec<_> = found.problems.into_iter().map(|it| it.message).collect();
+        let options = CheckOptions {
+            config_runtime: Some(library.runtime.clone()),
+            ..CheckOptions::default()
+        };
+        assert_eq!(check_report(&path, &options).errors, found);
+        found
+    };
+    assert_eq!(errors("ask.md"), [""; 0]);
+    let refused = errors("../../../ask.md");
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].contains("outside"), "{refused:?}");
+}
+
 #[cfg(windows)]
 mod on_windows {
     use super::*;
@@ -161,6 +194,18 @@ mod on_windows {
         }
         for name in names_that_are_refused(&library) {
             assert_eq!(own(&name), None, "{name}");
+        }
+    }
+
+    /// Whoever's document it is, as `cof` has it.
+    #[test]
+    fn a_name_with_a_drive_only_is_looked_for_beside_the_document() {
+        let library = library_with_files("drive");
+        let folder = library.root.join(r"cache\hub\abc");
+        let name = format!("{}part.yml", &folder.to_str().unwrap()[..2]);
+        for came_in in [None, Some(folder.as_path())] {
+            let found = find_file(&name, Some(&folder), came_in);
+            assert_eq!(found, Some(folder.join("part.yml")), "{name}");
         }
     }
 

@@ -39,7 +39,7 @@ import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
 import yaml  # type: ignore[import-untyped]
 
@@ -222,6 +222,8 @@ class FolderSource:
         #: (:meth:`LibraryRegistry.without_links_out`).
         self._hides = hides
         self._cache: list[Entry] | None = None
+        self._known_places: list[Path] | None = None
+        self._manifest: dict[str, dict[str, Any]] | None = None
 
     @property
     def root(self) -> Path:
@@ -230,7 +232,7 @@ class FolderSource:
 
     def refresh(self) -> None:
         """Drop the cached scan so the next `list_entries()` re-reads disk."""
-        self._cache = None
+        self._cache = self._known_places = self._manifest = None
 
     def provenance(self) -> dict[str, str]:
         """Where these entries came from, for `cof info` and the TUI detail pane."""
@@ -248,18 +250,28 @@ class FolderSource:
                 return entry.path
         return None
 
+    def place_of(self, ref: str, *, counts: Callable[[Path], bool]) -> Path | None:
+        """Where :meth:`resolve` finds *ref*, if a link that *counts* is an entry
+        wherever it leads. No entry is read for it."""
+        for place in self._places():
+            _rel, name, raw = self._named(place)
+            name = str((raw or {}).get("name") or name or place.stem)
+            if _name_matches(ref, name, place.stem) and (os.path.isfile(place) or counts(place)):
+                return place
+        return None
+
     # -- internals ----------------------------------------------------------
 
     def _scan(self) -> list[Entry]:
         if not self.path.exists() or not self.path.is_dir():
             return []
 
-        manifest = self._load_manifest()
         entries: list[Entry] = []
-        for file_path in self._orchestration_files():
-            rel = file_path.relative_to(self.path).as_posix()
-            name = rel.rsplit(".", 1)[0]
-            raw = manifest.get(rel) or manifest.get(name)
+        for file_path in self._places():
+            # (In this order: a link that goes in a circle leads nowhere.)
+            if not os.path.isfile(file_path) or (self._hides and self._hides(file_path)):
+                continue
+            rel, name, raw = self._named(file_path)
             if raw is None:
                 metadata = derive_metadata(file_path, name=name, rel=rel)
             else:
@@ -275,24 +287,40 @@ class FolderSource:
             )
         return entries
 
-    def _orchestration_files(self) -> list[Path]:
-        found: list[Path] = []
-        for suffix in FOLDER_SUFFIXES:
-            found.extend(self.path.rglob(f"*{suffix}"))
-        return sorted(
-            # (In this order: a link that goes in a circle leads nowhere.)
-            (p for p in found if os.path.isfile(p) and not (self._hides and self._hides(p))),
-            key=lambda p: p.relative_to(self.path).as_posix(),
-        )
+    def _places(self) -> list[Path]:
+        """Every name of an orchestration in the folder, in the order they win.
+        One can be a link that leads nowhere, or a folder."""
+        if self._known_places is None:
+            found: list[Path] = []
+            for suffix in FOLDER_SUFFIXES:
+                found.extend(self.path.rglob(f"*{suffix}"))
+            self._known_places = sorted(
+                found, key=lambda p: p.relative_to(self.path).as_posix()
+            )
+        return self._known_places
+
+    def _named(self, place: Path) -> tuple[str, str, dict[str, Any] | None]:
+        """*place* as seen from the folder, the same without its suffix, and what
+        the manifest has of it."""
+        if self._manifest is None:
+            self._manifest = self._load_manifest()
+        rel = place.relative_to(self.path).as_posix()
+        name = rel.rsplit(".", 1)[0]
+        return rel, name, self._manifest.get(rel) or self._manifest.get(name)
+
+    @property
+    def manifest_path(self) -> Path:
+        return self.path / "manifest.json"
 
     def _load_manifest(self) -> dict[str, dict[str, Any]]:
         """Index the folder's optional `manifest.json` by `file` and by `name`."""
-        manifest_path = self.path / "manifest.json"
-        if not manifest_path.exists():
+        if self._hides and self._hides(self.manifest_path):
+            return {}
+        if not os.path.isfile(self.manifest_path):  # Reading a pipe would wait for ever.
             return {}
         try:
-            data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+            data = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        except (ValueError, OSError, RecursionError):
             return {}
         if not isinstance(data, dict):
             return {}
@@ -313,19 +341,23 @@ class FolderSource:
         return indexed
 
 
+#: What a listing says of a file that is no YAML mapping.
+_NOT_READABLE = "(can't be read as a document)"
+
+
 def derive_metadata(path: Path, *, name: str, rel: str) -> dict[str, Any]:
-    """Build an index-shaped metadata dict for an unmanifested orchestration."""
+    """Build an index-shaped metadata dict for an unmanifested orchestration.
+    It can be any file, and never raises for what is in it."""
+    text, data = "", None
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
-        text = ""
-
-    try:
         data = yaml.safe_load(text) or {}
-    except yaml.YAMLError:
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
+    except Exception:  # PyYAML raises more than its own errors.
+        pass
+    if isinstance(data, dict):
+        description = _derive_description(text, data)
+    else:
+        data, description = {}, _NOT_READABLE
 
     category = rel.rsplit("/", 1)[0] if "/" in rel else ""
     return _normalise_entry(
@@ -333,7 +365,7 @@ def derive_metadata(path: Path, *, name: str, rel: str) -> dict[str, Any]:
             "name": name,
             "file": rel,
             "category": category,
-            "description": _derive_description(text, data),
+            "description": description.encode("utf-8", "replace").decode("utf-8"),
             "inputs": _derive_inputs(data),
             "backends": [],
         }
@@ -352,7 +384,8 @@ def _derive_description(text: str, data: dict[str, Any]) -> str:
         if isinstance(described, str) and described.strip():
             return described.strip()
 
-    for effect in data.get("effects") or []:
+    effects = data.get("effects")
+    for effect in effects if isinstance(effects, list) else []:
         if not isinstance(effect, dict):
             continue
         template = effect.get("template")
@@ -389,7 +422,11 @@ def _derive_inputs(data: dict[str, Any]) -> dict[str, Any]:
     inputs = interface.get("inputs")
     if not isinstance(inputs, dict):
         return {}
-    return inputs
+    try:  # A listing can be asked for as JSON, and YAML has dates and circles.
+        shown = json.dumps(inputs, default=str, ensure_ascii=False).encode("utf-8", "replace")
+        return cast(dict[str, Any], json.loads(shown))
+    except (TypeError, ValueError, RecursionError):
+        return {}
 
 
 # ── registry ─────────────────────────────────────────────────────────────────
@@ -561,20 +598,51 @@ class LibraryRegistry:
         """These libraries for a document that came in the folder *came_in*
         and may not read the user's files. A link to one of those isn't there,
         whether it leads anywhere or not: or the document could tell which
-        files the user has, by the entry that it gets."""
-        from ..core.prompt_files import in_its_folder, leads_into
+        files the user has, by the entry that it gets. Nor is a manifest that is
+        such a link, by the names that it gives."""
 
-        def hides(path: Path) -> bool:
-            return self.leads_out(path) and not leads_into(in_its_folder(path), came_in)
+        def is_the_users(path: Path) -> bool:
+            return self._is_the_users(path, came_in)
 
         return LibraryRegistry(
             [
-                FolderSource(source.name, source.path, hides=hides)
+                FolderSource(source.name, source.path, hides=is_the_users)
                 if isinstance(source, FolderSource)
                 else source
                 for source in self.sources
             ]
         )
+
+    def _is_the_users(self, path: Path, came_in: Path) -> bool:
+        """Whether what a source has at *path* is a link to one of the user's
+        files, for a document that came in the folder *came_in*. It says nothing
+        of whether there is one."""
+        from ..core.prompt_files import in_its_folder, leads_into
+
+        return self.leads_out(path) and not leads_into(in_its_folder(path), came_in)
+
+    def leads_to_the_users(self, ref: str, came_in: Path) -> bool:
+        """Whether the place that *ref* has in these libraries, for a document
+        that came in the folder *came_in*, is a link to one of the user's files,
+        or its name can come from such a one (a folder's ``manifest.json``). What
+        is at the end of the link, if anything, makes no difference."""
+
+        def is_the_users(path: Path) -> bool:
+            return self._is_the_users(path, came_in)
+
+        source_name, bare = self.split_ref(ref)
+        for source in self.sources:
+            if source_name is not None and source.name != source_name:
+                continue
+            if isinstance(source, FolderSource):
+                if is_the_users(source.manifest_path):
+                    return True
+                place = source.place_of(bare, counts=is_the_users)
+                if place is not None:
+                    return is_the_users(place)
+            elif source.resolve(bare) is not None:
+                return False
+        return False
 
     def is_cache_path(self, path: Path) -> bool:
         """Whether *path*, resolved (symlinks followed), lies inside some
@@ -777,7 +845,8 @@ def library_root(path: Path, *, runtime: dict[str, Any] | None) -> Path:
     own directory where that isn't known (a ``cof run-library`` asset). An
     entry of a source on the user's disk came in that source's folder, or in
     the whole project around it when that is wider, which is as far as the
-    entry's own ``{file: ...}`` may reach.
+    entry's own ``{file: ...}`` may reach. What it is asked about goes by this,
+    so a config file that is a link counts wherever it leads.
     """
     from ..core.prompt_files import default_project_root
 
@@ -791,7 +860,7 @@ def library_root(path: Path, *, runtime: dict[str, Any] | None) -> Path:
     if not around:
         return document.parent
     innermost = max(around, key=lambda root: len(root.parts))
-    project = default_project_root(document.parent)
+    project = default_project_root(document.parent, links_count=True)
     return project if path_is_inside(innermost, project) else innermost
 
 

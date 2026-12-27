@@ -1124,6 +1124,70 @@ def test_a_text_run_as_another_document_does_the_same_on_both_engines(
     assert one["last_run"]["text_path"] == "tries/changed.yml"
 
 
+STEPS_WITH_SECRETS = """
+effects:
+  - {type: yield, name: token, template: t}
+  - {type: dynamic, name: credentials, effects: [{type: yield, name: a, template: a}]}
+  - {type: yield, name: base_url, template: u}
+  - {type: yield, name: z, template: "z"}
+"""
+
+
+def test_a_secret_that_is_set_stays_in_the_state_alone_on_both_engines(
+    tmp_path: Path, electricity_binary: Path
+) -> None:
+    given = {
+        "token": "sesame",
+        "credentials.a": "sesame",
+        "base_url": "http://me:sesame@host/x",
+        "z": "ghp_" + "sesame" * 6,
+    }
+    pairs = [f"prime.{step}.value={value}" for step, value in given.items()]
+    errors = ["prime.token.value=@sesame", "prime.token.value=@", "prime.z.value=@"]
+    told: dict[str, Any] = {}
+    for engine in ENGINES:
+        case_dir, home_dir = tmp_path / engine, tmp_path / f"{engine}-home"
+        _write_last_stash_case(case_dir, STEPS_WITH_SECRETS)
+        run = ["orchestration.yml", "--config", "config.json"]
+        said = [_run(engine, electricity_binary, case_dir, home_dir, [*run, "--out", "one.json"])]
+        assert said[0].returncode == 0, said[0].stdout
+        told[engine] = []
+        for pair in pairs:
+            said.append(
+                _run(
+                    engine, electricity_binary, case_dir, home_dir,
+                    [*run, "--state", "one.json", "--set", pair, "--out", "two.json",
+                     "--events", "events.jsonl"],
+                )
+            )  # fmt: skip
+            assert said[-1].returncode == 0, said[-1].stdout
+            state = json.loads((case_dir / "two.json").read_text(encoding="utf-8"))
+            assert "sesame" in json.dumps(state["prime"])
+            assert "sesame" not in json.dumps(state["runtime"])
+            stash = home_dir / ".config" / "circuitry" / "last-run.json"
+            kept = json.loads(stash.read_text(encoding="utf-8"))
+            assert "sesame" not in json.dumps(kept)
+            assert "sesame" not in (case_dir / "events.jsonl").read_text(encoding="utf-8")
+            again = _run(engine, electricity_binary, case_dir, home_dir, ["--last"])
+            assert again.returncode == 1
+            told[engine].append((kept["set"], " ".join(again.stdout.split())))
+        for pair in errors:
+            said.append(
+                _run(
+                    engine, electricity_binary, case_dir, home_dir,
+                    [*run, "--state", "one.json", "--set", pair],
+                )
+            )  # fmt: skip
+            assert said[-1].returncode == 1
+            text = said[-1].stdout
+            error = json.loads(text)["error"] if text.startswith("{") else text
+            told[engine].append(" ".join(error.removeprefix("Error: ").split()))
+        for result in said:
+            assert "sesame" not in result.stdout + result.stderr
+    assert told["cof"] == told["electricity"]
+    assert told["cof"][-1] == "--set prime.z.value: No file is named after the '@'."
+
+
 @pytest.mark.parametrize("resume_engine", ENGINES)
 @pytest.mark.parametrize("write_engine", ENGINES)
 def test_resume_last_resumes_the_same_state_regardless_of_which_engine_wrote_or_reads_the_stash(

@@ -138,7 +138,8 @@ def resolve_ref(
 
 class LibraryPins:
     """Every library entry that a run has used, each once, in the order of their
-    first use. Branches of a tree add to it at the same time.
+    first use, and what the run has said about the files it takes instead.
+    Branches of a tree add to it at the same time.
 
     *saved* is what the run that is being resumed had on its list."""
 
@@ -152,6 +153,7 @@ class LibraryPins:
             if isinstance(pin.get("sha"), str)
         }
         self._warnings: list[str] = []
+        self._said: set[str] = set()
         self._lock = threading.Lock()
 
     def record(self, resolved: ResolvedRef) -> None:
@@ -168,6 +170,13 @@ class LibraryPins:
                     f"use {resolved.ref!r}: it is at commit {resolved.sha[:7]} now; "
                     f"the run that is being resumed used {before[:7]}."
                 )
+
+    def is_first_time(self, message: str) -> bool:
+        """Whether nobody has asked this about *message* before."""
+        with self._lock:
+            is_first = message not in self._said
+            self._said.add(message)
+            return is_first
 
     def entries(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -188,6 +197,13 @@ def record_pin(runtime_config: dict[str, Any] | None, resolved: ResolvedRef) -> 
     """Put *resolved* on the list of the run that *runtime_config* belongs to."""
     if runtime_config is not None:
         runtime_config.setdefault(PINS_KEY, LibraryPins()).record(resolved)
+
+
+def is_first_time(runtime_config: dict[str, Any], message: str) -> bool:
+    """Whether the run that *runtime_config* belongs to has yet to say
+    *message*."""
+    said: LibraryPins = runtime_config.setdefault(PINS_KEY, LibraryPins())
+    return said.is_first_time(message)
 
 
 def check_use_refs(

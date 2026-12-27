@@ -83,7 +83,7 @@ fn add_readers(node: &Value, found: &mut Map<String, Value>) {
             name.starts_with('r') && name[1..].starts_with(|c: char| c.is_ascii_digit());
         if is_reader && child.is_object() {
             found.insert(name.clone(), child["value"].clone());
-        } else if name != "last" {
+        } else if name != "last" && name != "meta" {
             add_readers(child, found);
         }
     }

@@ -240,38 +240,6 @@ def static_tool_providers(orch: Any) -> frozenset[str]:
     return frozenset(providers)
 
 
-def unknown_tool_errors(orch: Any) -> list[str]:
-    """One sentence for each step of *orch* that names a tool provider which
-    doesn't exist (#1096): what the step would fail with. A provider written
-    as a template is known only when its step runs."""
-    from .plugins.factory import unknown_plugin_message
-
-    known = _known_providers()
-    errors: list[str] = []
-
-    def walk(effects: Any, path: str) -> None:
-        for effect in effects if isinstance(effects, list) else ():
-            if not isinstance(effect, dict):
-                continue
-            name = effect.get("name")
-            own_path = f"{path}.{name}" if isinstance(name, str) and name else path
-            etype = _normalize_name(effect.get("type"))
-            provider = _normalize_name(effect.get("provider")) if etype == "tool" else None
-            if provider and provider not in known and "{{" not in provider:
-                errors.append(f"{own_path}: {unknown_plugin_message(provider)}")
-            inline = effect.get("inline") if etype == "use" else None
-            walk_document(_best_effort_yaml(inline) if isinstance(inline, str) else effect, own_path)
-
-    def walk_document(document: Any, path: str) -> None:
-        if isinstance(document, dict):
-            walk(document.get("effects") or document.get("steps"), path)
-            for key in ("body", "then", "else", "finally"):
-                walk(document.get(key), path)
-
-    walk_document(orch, "prime")
-    return errors
-
-
 def _walk_shell_allowed_commands(effects: Any, commands: set[str]) -> None:
     if not isinstance(effects, list):
         return

@@ -30,7 +30,7 @@ Execute an orchestration.
 | `--as` PATH | Run the text of the file as if it stood in the document at this path: relative paths, profiles and names are those of that document. It isn't read or changed, and needn't be there; its folder does. |
 | `--from` PATH | Start from this step of an earlier run (e.g. `prime.fix.iter_1.review`): everything before it is reused as recorded, it and what comes after it runs. Needs `--state` \<file\>, `--resume` or `--last`, whose file isn't changed. |
 | `--set` PATH.value=VALUE | Give a step of an earlier run this value (or =@FILE, what is in the file). The run goes on after it, or starts at `--from`. Repeatable with `--from`. Needs `--state` \<file\>, `--resume` or `--last`. |
-| `--until` PATH | End the run after this step, and after the question that comes right after it. That is a success, and `--resume` can go on from there. |
+| `--until` PATH | End the run after this step, and after the question that comes right after it. That is a success. `--resume` goes on from there by its own rules, and can run some finished steps again: see 'From a step, and up to a step' in the orchestration reference. |
 | `--force` | With `--resume`, `--from` or `--set`, continue even though the orchestration's content changed since the saved run. |
 | `--skip-preflight` | Bypass dependency preflight; run even if check()s reported missing deps. |
 | `--allow-capabilities` ALLOW_CAPABILITIES | Comma-separated capabilities (shell,python_eval,fs-write,fs-read,network,env) to approve for this run without prompting — a scripted/CI escape hatch for a use: ref: child that needs fresh consent. Not persisted; see `cof trust` to approve a document permanently. |

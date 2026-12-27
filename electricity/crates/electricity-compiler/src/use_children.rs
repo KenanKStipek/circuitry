@@ -26,8 +26,8 @@ use crate::document_text::Entry;
 use crate::library;
 use crate::library_sources::Registry;
 use crate::project_root::child_confinement_root;
-use crate::prompt_files::{document_path, leads_into};
-use electricity_platform::paths::{is_whole, stays_here};
+use crate::prompt_files::{document_path, followed, in_its_folder, leads_into};
+use electricity_platform::paths::{file_id, is_whole, seen_from_folder, stays_here};
 use electricity_platform::run_place;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
@@ -121,23 +121,34 @@ fn trimmed_str_field<'a>(effect: &'a Dict, field: &str) -> Option<&'a str> {
 pub(crate) enum Kind {
     /// `ref:`, a name in a library.
     Ref,
-    /// `path:`, or an `orchestration:`, which is a file or else a name.
+    /// `path:`, a file.
     Path,
+    /// The older `orchestration:`, which is a file or else a name in a library.
+    Orchestration,
+}
+
+impl Kind {
+    fn of(field: &str) -> Self {
+        match field {
+            "ref" => Kind::Ref,
+            "orchestration" => Kind::Orchestration,
+            _ => Kind::Path,
+        }
+    }
 }
 
 /// `core/cycle_check.py::collect_use_refs`: what every `use` effect anywhere
 /// in *document* names, but for an `inline:` one. A non-blank `ref:` goes
-/// before a `path:`/`orchestration:` on the same effect.
+/// before a `path:` on the same effect, and that before an `orchestration:`.
 pub(crate) fn collect_use_refs(document: &Value) -> Vec<(Kind, String)> {
     use_effect_dicts(document)
         .into_iter()
         .filter_map(|effect| {
-            let text = |field| trimmed_str_field(effect, field);
-            let (kind, value) = match text("ref") {
-                Some(name) => (Kind::Ref, name),
-                None => (Kind::Path, text("path").or_else(|| text("orchestration"))?),
-            };
-            Some((kind, value.to_string()))
+            let fields = ["ref", "path", "orchestration"].into_iter();
+            let mut named =
+                fields.filter_map(|field| Some((field, trimmed_str_field(effect, field)?)));
+            let (field, value) = named.next()?;
+            Some((Kind::of(field), value.to_string()))
         })
         .collect()
 }
@@ -216,36 +227,165 @@ fn format_of(named: &Path) -> String {
 
 /// `core/use.py::resolve_filesystem_use_path`: the file that a
 /// `path:`/`orchestration:` value names -- by an absolute path, from the
-/// working directory, then from the parent document's own directory. A
-/// library's document (*came_in*: the folder it came in) finds what it brought
-/// along ahead of all that, whatever the working directory happens to hold.
-/// The name it has here, not where a link leads.
+/// parent document's own directory, then from the working directory (#1123).
+/// A library's document (*came_in*: the folder it came in) finds what it
+/// brought along, in either place, ahead of any other file. The name it has
+/// here, not where a link leads.
 pub fn find_file(
     value: &str,
     parent_dir: Option<&Path>,
     came_in: Option<&Path>,
 ) -> Option<PathBuf> {
-    own_file(value, parent_dir, came_in).or_else(|| {
-        let candidate = python_path(value);
-        if came_in.is_some_and(|root| !stays_here(&candidate, root)) {
+    find_file_of_run(value, parent_dir, came_in, Some(&working_dir()))
+}
+
+/// [`find_file`] for a run that starts in *working_dir*, `None` where that
+/// isn't known.
+pub fn find_file_of_run(
+    value: &str,
+    parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
+    working_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    own_file_of_run(value, parent_dir, came_in, working_dir).or_else(|| {
+        let named = python_path(value);
+        if came_in.is_some_and(|root| !stays_here(&named, root)) {
             return None;
         }
-        let relative = parent_dir.map(|dir| dir.join(&candidate));
-        let here = match bundled::is_bundled(&candidate) {
-            true => candidate,
-            false => run_place::from_working_dir(&candidate),
-        };
-        std::iter::once(here)
-            .chain(relative)
-            .find(|candidate| bundled::is_file(candidate))
+        if bundled::is_bundled(&named) {
+            return bundled::is_file(&named).then_some(named);
+        }
+        // Where both are one folder, the file keeps the name that it was given.
+        let beside =
+            parent_dir.filter(|dir| !working_dir.is_some_and(|here| is_same(dir, &here.join("."))));
+        let folders = [beside, working_dir].into_iter().flatten();
+        folders
+            .map(|folder| seen_from_folder(folder, &named))
+            .find(|file| bundled::is_file(file))
     })
 }
 
+/// `core/use.py::resolve_use_file`, for an `orchestration:`: [`find_file`], but
+/// a plain name in a library's document ([`is_surely_a_path`]) is a file that it
+/// brought along or else a library entry, never one of the user's files.
+pub fn find_orchestration_file(
+    value: &str,
+    parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
+) -> Option<PathBuf> {
+    find_orchestration_file_of_run(value, parent_dir, came_in, Some(&working_dir()))
+}
+
+/// [`find_orchestration_file`] for a run that starts in *working_dir*, `None`
+/// where that isn't known.
+pub fn find_orchestration_file_of_run(
+    value: &str,
+    parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
+    working_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    match came_in.is_some() && !is_surely_a_path(value) {
+        true => own_file_of_run(value, parent_dir, came_in, working_dir),
+        false => find_file_of_run(value, parent_dir, came_in, working_dir),
+    }
+}
+
+/// `core/use.py::is_surely_a_path`: whether an `orchestration:` can't be the
+/// name of a library entry. It ends like a document's file, is a whole path or
+/// has a `..` in it.
+pub fn is_surely_a_path(value: &str) -> bool {
+    let path = Path::new(value);
+    matches!(format_of(path).as_str(), "yml" | "yaml" | "json" | "toon")
+        || is_whole(path)
+        || path.components().any(|part| part == Component::ParentDir)
+}
+
+/// The file that *value* names on the disk, by the field of that *kind*.
+fn find_on_disk(
+    kind: Kind,
+    value: &str,
+    folder: Option<&Path>,
+    came_in: Option<&Path>,
+) -> Option<PathBuf> {
+    match kind {
+        Kind::Ref => None,
+        Kind::Path => find_file(value, folder, came_in),
+        Kind::Orchestration => find_orchestration_file(value, folder, came_in),
+    }
+}
+
+/// Nothing for this process's own, so that what is found there keeps the name
+/// that it was given.
+fn working_dir() -> PathBuf {
+    run_place::from_working_dir(Path::new(""))
+}
+
+/// Whether two paths lead to one file or folder of the disk.
+fn is_same(one: &Path, other: &Path) -> bool {
+    let id = file_id(one);
+    id.is_some() && id == file_id(other)
+}
+
+/// `core/use.py::two_files_warning`: what a check and a run say when *value* is
+/// one file beside the document and another in the working directory; `None`
+/// when it isn't. *document* is the path of the document that names it, links
+/// followed. A library's document that takes its own file has no choice to be
+/// told about.
+pub fn two_files_warning(
+    name: &str,
+    value: &str,
+    document: Option<&Path>,
+    parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
+) -> Option<String> {
+    let (folder, named) = (parent_dir?, python_path(value));
+    let working_dir = working_dir();
+    if own_file_of_run(value, parent_dir, came_in, Some(&working_dir)).is_some()
+        || came_in.is_some_and(|root| !stays_here(&named, root))
+        || bundled::is_bundled(&named)
+    {
+        return None;
+    }
+    let (beside, here) = (
+        seen_from_folder(folder, &named),
+        seen_from_folder(&working_dir, &named),
+    );
+    if !bundled::is_file(&beside) || !bundled::is_file(&here) || is_same(&beside, &here) {
+        return None;
+    }
+    let document = document.map_or_else(|| "the document".to_string(), seen_from_working_dir);
+    Some(format!(
+        "use '{name}': {} is beside {document} and in the working directory. The run takes {}.",
+        Value::Str(value.to_string()).py_repr(),
+        seen_from_working_dir(&beside)
+    ))
+}
+
+/// *file* as a path from the working directory, if it is in there.
+fn seen_from_working_dir(file: &Path) -> String {
+    let (file, here) = (in_its_folder(file), followed(&working_dir().join(".")));
+    let shown = file.strip_prefix(&here).unwrap_or(&file);
+    shown.display().to_string()
+}
+
+/// `core/use.py::_own_file`: the file that a library's document names and that
+/// it brought along: beside it, or else from the working directory. Both go
+/// before any file of the user's, or what runs would tell the document whether
+/// they have that one.
+fn own_file_of_run(
+    value: &str,
+    parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
+    working_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    own_file(value, parent_dir, came_in).or_else(|| own_file(value, working_dir, came_in))
+}
+
 /// The file *value* names in the folder that a library's document came in
-/// (*came_in*), seen from the document's own *dir*. Never one that the system
-/// would take for something else than a file here, which is not even looked at.
+/// (*came_in*), seen from *dir*. Never one that the system would take for
+/// something else than a file here, which is not even looked at.
 pub fn own_file(value: &str, dir: Option<&Path>, came_in: Option<&Path>) -> Option<PathBuf> {
-    let (own, came_in) = (dir?.join(python_path(value)), came_in?);
+    let (own, came_in) = (seen_from_folder(dir?, &python_path(value)), came_in?);
     let is_own = stays_here(Path::new(value), came_in) && bundled::is_file(&own);
     (is_own && leads_into(&own, came_in)).then_some(own)
 }
@@ -278,7 +418,8 @@ pub(crate) struct Followed {
 /// that was never fetched leads nowhere here. *came_in* is that of the document
 /// naming it, *registry* what a config's own `runtime:` block, *runtime*,
 /// names. Without a *registry*, only the files that a library's document brings
-/// along by their path.
+/// along by their path. What a template in a library's document will name isn't
+/// known before it runs, and what is there by the name of its text is no answer.
 pub(crate) fn follow_use(
     (kind, value): &(Kind, String),
     folder: Option<&Path>,
@@ -286,10 +427,10 @@ pub(crate) fn follow_use(
     registry: Option<&Registry<'_>>,
     runtime: Option<&Value>,
 ) -> Option<Followed> {
-    let on_disk = match kind {
-        Kind::Ref => None,
-        Kind::Path => find_file(value, folder, came_in),
-    };
+    if came_in.is_some() && value.contains("{{") {
+        return None;
+    }
+    let on_disk = find_on_disk(*kind, value, folder, came_in);
     if let Some(named) = &on_disk {
         if came_in.is_some() || registry.is_none() || !library::is_cached(named, runtime) {
             return Some(Followed {
@@ -352,6 +493,113 @@ fn read_leniently(path: &Path) -> Value {
         Ok(value @ Value::Dict(_)) => value,
         _ => empty(),
     }
+}
+
+/// `core/cycle_check.py::_ABSORBING_ON_ERROR`: whether a step lets the run go
+/// on when anything in it fails.
+fn absorbs(effect_type: &str, on_error: &str) -> bool {
+    match effect_type {
+        "use" | "dynamic" => matches!(on_error, "skip" | "continue"),
+        "loop" => matches!(on_error, "break" | "continue"),
+        _ => false,
+    }
+}
+
+/// One `use` that names another document, not in an `inline:`.
+pub(crate) struct NamedChild {
+    /// What its messages call it.
+    pub(crate) name: String,
+    /// `ref`, `path` or `orchestration`.
+    pub(crate) field: &'static str,
+    pub(crate) value: String,
+    /// Whether an `on_error` on the way to it, its own included, lets the run
+    /// go on without it.
+    pub(crate) tolerant: bool,
+    pub(crate) validate: bool,
+    /// Where the step is: `effects[0].then[1]`.
+    pub(crate) place: String,
+}
+
+impl NamedChild {
+    pub(crate) fn kind(&self) -> Kind {
+        Kind::of(self.field)
+    }
+}
+
+/// `core/cycle_check.py::_use_effects_by_tolerance`, of those that name a
+/// document. *tolerant*: whether the way to *document* is.
+pub(crate) fn named_children(document: &Value, tolerant: bool) -> Vec<NamedChild> {
+    let mut out = Vec::new();
+    let effects = dict_get(document, "effects").filter(|effects| is_truthy(effects));
+    let effects = effects.or_else(|| dict_get(document, "steps"));
+    for (key, effects) in [
+        ("effects", effects),
+        ("finally", dict_get(document, "finally")),
+    ] {
+        walk_named_children(effects, key, tolerant, &mut out);
+    }
+    out
+}
+
+fn walk_named_children(
+    effects: Option<&Value>,
+    place: &str,
+    tolerant: bool,
+    out: &mut Vec<NamedChild>,
+) {
+    let Some(Value::List(effects)) = effects else {
+        return;
+    };
+    for (index, effect) in effects.iter().enumerate() {
+        let place = format!("{place}[{index}]");
+        let Some(dict) = effect.as_dict() else {
+            continue;
+        };
+        let text = |field| trimmed_str_field(dict, field);
+        let effect_type = text("type").unwrap_or_default().to_lowercase();
+        let on_error = text("on_error").unwrap_or_default().to_lowercase();
+        let tolerant = tolerant || absorbs(&effect_type, &on_error);
+        if effect_type != "use" {
+            let own = dict_get(effect, "effects").filter(|effects| is_truthy(effects));
+            let own = own.or_else(|| dict_get(effect, "steps"));
+            walk_named_children(own, &format!("{place}.effects"), tolerant, out);
+            for field in ["then", "else", "body", "finally"] {
+                let inner = dict_get(effect, field);
+                walk_named_children(inner, &format!("{place}.{field}"), tolerant, out);
+            }
+            continue;
+        }
+        let named = ["ref", "path", "orchestration"]
+            .into_iter()
+            .find_map(|field| Some((field, text(field)?)));
+        if let Some((field, value)) =
+            named.filter(|(field, _)| *field == "ref" || text("inline").is_none())
+        {
+            out.push(NamedChild {
+                name: text("name").unwrap_or("use").to_string(),
+                field,
+                value: value.to_string(),
+                tolerant,
+                validate: dict_get(effect, "validate").is_none_or(is_truthy),
+                place,
+            });
+        }
+    }
+}
+
+/// `core/use.py::path_not_found_message` and `orchestration_not_found_message`:
+/// what a run says when nothing is there for a `path:` or an `orchestration:`.
+pub fn not_found_message(field: &str, name: &str, value: &str) -> String {
+    if field == "path" {
+        return format!(
+            "Use effect '{name}': path '{value}' not found (checked absolute, \
+             parent-orchestration-relative, and cwd-relative)."
+        );
+    }
+    format!(
+        "Use effect '{name}': orchestration '{value}' not found. Provide a valid file \
+         path or a bundled orchestration name (run `cof list` to see available names)."
+    )
 }
 
 /// `core/cycle_check.py::Child`: one document that another one uses.
@@ -430,7 +678,7 @@ pub fn iter_use_file_children(
 
 /// What a walk has visited. The same file or text can lead to others from
 /// another folder, and be another document under another format or as a
-/// library's.
+/// library's. A file reached from outside ([`Followed`]) is another find.
 #[derive(PartialEq, Eq, Hash)]
 enum Seen {
     File {
@@ -438,6 +686,7 @@ enum Seen {
         format: String,
         came_in: Option<PathBuf>,
         is_entry: bool,
+        outside: bool,
     },
     Text {
         text: String,
@@ -469,6 +718,7 @@ impl Walk<'_> {
             format: format_of(path),
             came_in: came_in.clone(),
             is_entry: false,
+            outside: false,
         });
         let mut seen: HashSet<Seen> = root.into_iter().collect();
         let mut out = Reached::default();
@@ -496,6 +746,7 @@ impl Walk<'_> {
                 format: found.file.format(),
                 came_in: found.came_in.clone(),
                 is_entry: found.is_entry,
+                outside: found.outside,
             });
             if !is_new {
                 continue;
@@ -596,37 +847,35 @@ fn inline_children(document: &Value) -> impl Iterator<Item = Value> {
     texts.filter_map(|(_, text)| parse_inline(&text))
 }
 
-/// `core/cycle_check.py::names_a_missing_file`: whether a library's document
-/// names a file by its path, itself or in an `inline:` child, that isn't there.
-/// The run looks for it where its user is, too, and has the same answer for it
-/// as for one of the user's. An `orchestration:` that is no file can be the name
-/// of a library entry, unless it ends like a file's, is a whole path or has a
-/// `..` in it. *folder* is where its paths lead from, *came_in* the one it came
-/// in.
-pub(crate) fn names_a_missing_file(
+/// `core/cycle_check.py::names_the_users_file`: whether a library's document,
+/// itself or in an `inline:` child, names a place where only a file of the user's
+/// can be, though nothing may be there. That is a path to a file that isn't
+/// there: the run looks for it where its user is, too, and has the same answer
+/// for it as for one of the user's. It is also a library entry that is a link out
+/// of the libraries, wherever that leads ([`Registry::leads_to_the_users`]). An
+/// `orchestration:` is a path where it is surely one, and else the name of an
+/// entry. *folder* is where the document's paths lead from, *came_in* the one it
+/// came in.
+pub(crate) fn names_the_users_file(
     document: &Value,
     folder: Option<&Path>,
-    came_in: Option<&Path>,
+    came_in: &Path,
+    registry: Option<&Registry<'_>>,
 ) -> bool {
-    let is_surely_a_path = |value: &str| {
-        let path = Path::new(value);
-        matches!(format_of(path).as_str(), "yml" | "yaml" | "json" | "toon")
-            || is_whole(path)
-            || path.components().any(|part| part == Component::ParentDir)
-    };
-    let is_missing = |effect: &Dict| {
-        if trimmed_str_field(effect, "ref").is_some() {
+    let is_the_users = |(kind, value): &(Kind, String)| {
+        // (What is there says itself whose it is: `Followed::outside`.)
+        if value.contains("{{") || find_on_disk(*kind, value, folder, Some(came_in)).is_some() {
             return false;
         }
-        let value = trimmed_str_field(effect, "path").or_else(|| {
-            trimmed_str_field(effect, "orchestration").filter(|value| is_surely_a_path(value))
-        });
-        value.is_some_and(|value| {
-            !value.contains("{{") && find_file(value, folder, came_in).is_none()
-        })
+        match kind {
+            Kind::Path => true,
+            Kind::Orchestration if is_surely_a_path(value) => true,
+            _ => registry.is_some_and(|registry| registry.leads_to_the_users(value, came_in)),
+        }
     };
-    use_effect_dicts(document).into_iter().any(is_missing)
-        || inline_children(document).any(|child| names_a_missing_file(&child, folder, came_in))
+    collect_use_refs(document).iter().any(is_the_users)
+        || inline_children(document)
+            .any(|child| names_the_users_file(&child, folder, came_in, registry))
 }
 
 /// `core/library_ref.py::check_use_refs`: `(ref, message)` for each `ref:`
@@ -720,13 +969,7 @@ fn walk_uses_that_must_resolve(effects: Option<&Value>, out: &mut Vec<NamedUse>)
         let text = |field| trimmed_str_field(dict, field);
         let effect_type = text("type").unwrap_or_default().to_lowercase();
         let on_error = text("on_error").unwrap_or_default().to_lowercase();
-        // `core/cycle_check.py::_ABSORBING_ON_ERROR`.
-        let absorbs = match effect_type.as_str() {
-            "use" | "dynamic" => matches!(on_error.as_str(), "skip" | "continue"),
-            "loop" => matches!(on_error.as_str(), "break" | "continue"),
-            _ => false,
-        };
-        if absorbs {
+        if absorbs(&effect_type, &on_error) {
             continue;
         }
         if effect_type != "use" {
@@ -1194,16 +1437,16 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_starts_elsewhere_finds_what_is_there_first_and_tells_what_is_not() {
+    fn a_run_that_starts_elsewhere_finds_what_is_there_last_and_tells_what_is_not() {
         let dir = crate::prompt_files::document_path(&tmp_dir("elsewhere"));
         for folder in ["flows/lib", "lib", "shelf"] {
             fs::create_dir_all(dir.join(folder)).unwrap();
         }
         let nested = "effects: [{type: use, name: deep, path: gone.yaml}]\n";
         for (file, text) in [
-            ("flows/lib/child.yaml", "effects: []\n"),
-            ("flows/beside.yaml", "effects: []\n"),
-            ("lib/child.yaml", nested),
+            ("flows/lib/child.yaml", nested),
+            ("here.yaml", "effects: []\n"),
+            ("lib/child.yaml", "effects: []\n"),
             ("shelf/entry.yml", nested),
         ] {
             fs::write(dir.join(file), text).unwrap();
@@ -1211,9 +1454,9 @@ mod tests {
         let bundled = crate::bundled::root().join("learn/hello.yml");
         let document = doc_with_effects(vec![
             use_effect("a", "lib/child.yaml"),
-            use_effect("b", "beside.yaml"),
+            use_effect("b", "here.yaml"),
             use_effect("c", "{{input.which}}"),
-            use_effect_with_ref("d", "no-such-entry", "beside.yaml"),
+            use_effect_with_ref("d", "no-such-entry", "here.yaml"),
             use_effect_with_ref("e", "shelf:entry", ""),
             use_effect("f", bundled.to_str().unwrap()),
         ]);
@@ -1243,8 +1486,8 @@ mod tests {
         assert_eq!(
             found,
             [
-                ("lib/child.yaml", "lib/child.yaml".to_string(), false),
-                ("beside.yaml", "flows/beside.yaml".to_string(), false),
+                ("lib/child.yaml", "flows/lib/child.yaml".to_string(), false),
+                ("here.yaml", "here.yaml".to_string(), false),
                 ("shelf:entry", "shelf/entry.yml".to_string(), true),
                 (bundled.to_str().unwrap(), bundled_path, false),
             ]
@@ -1252,6 +1495,27 @@ mod tests {
         // Not what the entry names: that is a part of it.
         let not_found: Vec<_> = reached.not_found.into_iter().collect();
         assert_eq!(not_found, ["gone.yaml", "no-such-entry", "{{input.which}}"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// How its user got to that folder is no concern of the library's.
+    #[cfg(unix)]
+    #[test]
+    fn a_library_finds_its_own_file_from_a_working_directory_behind_a_link() {
+        let dir = crate::prompt_files::document_path(&tmp_dir("behind-a-link"));
+        let library = dir.join("project/lib");
+        fs::create_dir_all(&library).unwrap();
+        fs::write(library.join("part.yml"), "effects: []").unwrap();
+        std::os::unix::fs::symlink("project", dir.join("link")).unwrap();
+        let place = RunPlace {
+            working_dir: dir.join("link"),
+            home: None,
+            variables: Default::default(),
+        };
+        let _elsewhere = place.enter();
+        let found = super::find_file("lib/part.yml", None, Some(&library)).unwrap();
+        assert!(crate::prompt_files::leads_into(&found, &library));
+        assert_eq!(found, library.join("part.yml"));
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -299,55 +299,93 @@ pub struct SchemaError {
     pub location: String,
     pub message: String,
     pub rule: SchemaRule,
+    /// What keeps a value from being each of the alternatives it may be, by
+    /// place and message.
+    pub alternatives: Vec<SchemaError>,
 }
 
 /// The kind of keyword a document broke.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SchemaRule {
-    /// `additionalProperties`, with the first key there is no place for if it
-    /// is a string.
-    AdditionalProperties(Option<String>),
-    Required,
+    /// `additionalProperties`: the keys there is no place for, as they are
+    /// written (`None` for one that is no text), and those there is one for.
+    AdditionalProperties {
+        unexpected: Vec<Option<String>>,
+        known: Vec<String>,
+    },
+    /// The key that isn't there.
+    Required(String),
     Type,
-    Enum,
-    /// `oneOf`, where each alternative is a key that has to be there.
-    ExclusiveKeys,
+    /// The value, if it is a text, and the texts that are allowed.
+    Enum {
+        value: Option<String>,
+        allowed: Vec<String>,
+    },
+    /// `oneOf`, where each alternative is some keys that have to be there,
+    /// with the keys that are there.
+    ExclusiveKeys {
+        present: Vec<String>,
+        ways: Vec<Vec<String>>,
+    },
     Other,
 }
 
 impl SchemaRule {
+    /// The fallback's: without what only the engine knows.
     fn of_crate(kind: &jsonschema::error::ValidationErrorKind) -> Self {
         use jsonschema::error::ValidationErrorKind as Kind;
         match kind {
-            Kind::AdditionalProperties { unexpected } => {
-                Self::AdditionalProperties(unexpected.first().cloned())
+            Kind::AdditionalProperties { unexpected } => Self::AdditionalProperties {
+                unexpected: unexpected.iter().cloned().map(Some).collect(),
+                known: Vec::new(),
+            },
+            Kind::Required { property } => {
+                Self::Required(property.as_str().unwrap_or_default().to_string())
             }
-            Kind::Required { .. } => Self::Required,
             Kind::Type { .. } => Self::Type,
-            Kind::Enum { .. } => Self::Enum,
+            Kind::Enum { .. } => Self::Enum {
+                value: None,
+                allowed: Vec::new(),
+            },
             _ => Self::Other,
         }
     }
 
     fn of_engine(violation: &engine::Violation<'_>) -> Self {
         match &violation.kind {
-            // `unexpected` is sorted for the message, not as it is written.
             engine::Kind::AdditionalPropertiesPlain { unexpected }
             | engine::Kind::AdditionalPropertiesPatterned { unexpected } => {
+                // `unexpected` is sorted for the message, not as it is written.
                 let keys = violation.local_instance.as_dict().map(|dict| dict.keys());
-                let first = keys
-                    .into_iter()
-                    .flatten()
-                    .find(|key| unexpected.contains(key));
-                Self::AdditionalProperties(first.and_then(|key| key.as_str()).map(str::to_string))
+                let written = keys.into_iter().flatten();
+                Self::AdditionalProperties {
+                    unexpected: written
+                        .filter(|key| unexpected.contains(key))
+                        .map(|key| key.as_str().map(str::to_string))
+                        .collect(),
+                    known: violation.known_keys(),
+                }
             }
-            engine::Kind::Required { .. } => Self::Required,
+            engine::Kind::Required { property } => Self::Required(property.to_string()),
             engine::Kind::Type => Self::Type,
-            engine::Kind::Enum => Self::Enum,
-            engine::Kind::OneOfNotValid { .. } | engine::Kind::OneOfMultipleValid { .. }
-                if violation.chooses_between_keys() =>
-            {
-                Self::ExclusiveKeys
+            engine::Kind::Enum => Self::Enum {
+                value: violation.local_instance.as_str().map(str::to_string),
+                allowed: violation.allowed_texts(),
+            },
+            engine::Kind::OneOfNotValid { .. } | engine::Kind::OneOfMultipleValid { .. } => {
+                match violation.ways_of_only_keys() {
+                    Some(ways) => Self::ExclusiveKeys {
+                        present: engine::texts(
+                            violation
+                                .local_instance
+                                .as_dict()
+                                .into_iter()
+                                .flat_map(|dict| dict.keys()),
+                        ),
+                        ways,
+                    },
+                    None => Self::Other,
+                }
             }
             _ => Self::Other,
         }
@@ -630,6 +668,7 @@ fn orchestration_errors_crate(schema_instance: &Value) -> Vec<SchemaError> {
                 location: orchestration_location(schema_instance, err.instance_path.as_str()),
                 message: substitute_value_prefix(&err.instance, err.to_string()),
                 rule: SchemaRule::of_crate(&err.kind),
+                alternatives: Vec::new(),
             };
             (path, schema_error)
         })
@@ -707,25 +746,27 @@ fn orchestration_errors_engine(document: &electricity_value::Value) -> Option<Ve
     // they run would silently render every message as if the schema
     // were 2020-12 again (caught directly: a draft-07 `contains`
     // failure rendered 2020-12's text until this moved).
-    let mut errors: Vec<(Vec<engine::PathSegment>, SchemaError)> = engine::with_draft7_mode(|| {
-        violations
-            .iter()
-            .map(|violation| {
-                let raw_message = engine::render(violation);
-                (
-                    violation.path.clone(),
-                    describe_schema_error_engine(violation, &raw_message),
-                )
-            })
-            .collect()
-    });
-    // The path compared element by element (`engine::compare_paths`),
-    // not as one rendered string -- see `orchestration_errors_crate`'s
-    // own comment.
+    Some(engine::with_draft7_mode(|| describe_all(&violations)))
+}
+
+/// Each of *violations* described, by place and message. The path is compared
+/// element by element (`engine::compare_paths`), not as one rendered string --
+/// see `orchestration_errors_crate`'s own comment.
+fn describe_all(violations: &[engine::Violation<'_>]) -> Vec<SchemaError> {
+    let mut errors: Vec<(&[engine::PathSegment], SchemaError)> = violations
+        .iter()
+        .map(|violation| {
+            let raw_message = engine::render(violation);
+            (
+                violation.path.as_slice(),
+                describe_schema_error_engine(violation, &raw_message),
+            )
+        })
+        .collect();
     errors.sort_by(|a, b| {
-        engine::compare_paths(&a.0, &b.0).then_with(|| a.1.message.cmp(&b.1.message))
+        engine::compare_paths(a.0, b.0).then_with(|| a.1.message.cmp(&b.1.message))
     });
-    Some(errors.into_iter().map(|(_, error)| error).collect())
+    errors.into_iter().map(|(_, error)| error).collect()
 }
 
 /// One [`engine::Violation`] rendered as Circuitry's own
@@ -764,6 +805,7 @@ fn describe_schema_error_engine<'a>(
         location,
         message,
         rule: SchemaRule::of_engine(violation),
+        alternatives: violation_context(violation).map_or_else(Vec::new, describe_all),
     }
 }
 
@@ -875,6 +917,7 @@ pub fn profile_errors(document: &Value) -> Vec<SchemaError> {
             location: profile_location(err.instance_path.as_str()),
             message: substitute_value_prefix(&err.instance, err.to_string()),
             rule: SchemaRule::of_crate(&err.kind),
+            alternatives: Vec::new(),
         })
         .collect()
 }
@@ -2574,6 +2617,7 @@ mod tests {
             location: "effects[0].name".to_string(),
             message: "boom".to_string(),
             rule: super::SchemaRule::Other,
+            alternatives: Vec::new(),
         };
         assert_eq!(error.describe(), "effects[0].name: boom");
         assert_eq!(error.to_string(), error.describe());

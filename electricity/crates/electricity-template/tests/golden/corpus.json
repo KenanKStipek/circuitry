@@ -2088,8 +2088,8 @@
         ]
       },
       "label": "template",
-      "render_err": "template: could not render: 'NoneType' object is not subscriptable",
-      "render_ok": null,
+      "render_err": null,
+      "render_ok": "",
       "template": "{{x.0}}"
     },
     {

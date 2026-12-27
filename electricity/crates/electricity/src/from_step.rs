@@ -5,9 +5,11 @@
 
 use electricity_bytecode::Program;
 use electricity_platform::paths::file_id;
+use electricity_redaction::{REDACTED, names_a_secret};
 use electricity_value::{Dict, Value};
 use electricity_vm::exec::use_::child_loader;
 use electricity_vm::rewind::{Start, kept_library_refs, rewind, still_runs, until_error};
+use electricity_vm::writes::drop_bad_writes;
 use electricity_vm::{Cursor, Level, Resume, StopAfter, Store, hydrate_resumed_state};
 use indexmap::IndexMap;
 use std::path::Path;
@@ -68,8 +70,19 @@ pub(crate) fn parse_set(pairs: &[String], store: &Store) -> Result<Vec<(String, 
         let (path, given) = split(pair)?;
         let text = match given.strip_prefix('@') {
             None => given.to_string(),
-            Some(file) => read_value(file)
-                .map_err(|why| format!("--set {path}{VALUE}: Could not read {file}: {why}"))?,
+            Some("") => {
+                return Err(format!(
+                    "--set {path}{VALUE}: No file is named after the '@'."
+                ));
+            }
+            Some(file) => read_value(file).map_err(|why| {
+                // It can be a secret that begins with an '@'.
+                let file = match names_a_secret(path) {
+                    true => REDACTED,
+                    false => file,
+                };
+                format!("--set {path}{VALUE}: Could not read {file}: {why}")
+            })?,
         };
         let value = match step_value(store, path) {
             Some(Value::Str(_)) => Value::Str(text),
@@ -163,10 +176,18 @@ pub(crate) fn prepare(
         begun: None,
         cursor: Vec::new(),
     };
+    let root_key = Value::from(program.root.name.as_deref().unwrap_or("prime"));
+    if resume {
+        let prime = store.child(&store.root, &root_key).ok().flatten();
+        let mut prime = prime.map_or(Value::None, |prime| store.saved(&prime));
+        if drop_bad_writes(&mut prime) {
+            let slot = electricity_vm::Slot::Node(hydrate_resumed_state(prime));
+            store.root.borrow_mut().insert(root_key.clone(), slot);
+        }
+    }
     if !steps.starts_at_a_step() && steps.until.is_none() {
         return Ok(prepared);
     }
-    let root_key = Value::from(program.root.name.as_deref().unwrap_or("prime"));
     let state = Rc::new(store.snapshot(&store.root));
     let load = child_loader(runtime_config, orchestration_dir, program, state);
     if steps.starts_at_a_step() {
@@ -291,6 +312,17 @@ mod tests {
         for wrong in ["prime.a=1", "prime.a.value", ".value=1"] {
             let error = parse_set(&[wrong.to_string()], &store).unwrap_err();
             assert!(error.contains("expected PATH.value=VALUE"), "{error}");
+        }
+        for (given, error) in [
+            ("prime.a.value=@", "No file is named after the '@'."),
+            ("prime.a.value=@/no/x", "Could not read /no/x: "),
+            (
+                "prime.token.value=@/no/x",
+                "Could not read ***REDACTED***: ",
+            ),
+        ] {
+            let told = parse_set(&[given.to_string()], &store).unwrap_err();
+            assert!(told.contains(error), "{told}");
         }
     }
 }

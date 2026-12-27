@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use electricity_compiler::inspect::{self as found, Format, InspectOptions};
-use electricity_compiler::use_children::python_path;
+use electricity_compiler::use_children::find_file_of_run;
 use electricity_yaml::{Node, compose_json_with_positions, compose_with_positions};
 use serde::Serialize;
 use specta::Type;
@@ -53,6 +53,8 @@ fn options(root: &Path, name: &str, config_runtime: Option<Runtime>) -> InspectO
         path: Some(path),
         read_files: false,
         config_runtime,
+        // Where the studio starts its runs.
+        working_dir: Some(root.to_path_buf()),
     }
 }
 
@@ -262,7 +264,7 @@ pub struct Problem {
     pub message: String,
     pub document_path: String,
     pub span: Option<Span>,
-    /// Only `check` can say it: a file that isn't there, or documents that use each other.
+    /// Only `check` can say it: a file that isn't there, or a mistake in a document that this one uses.
     pub needs_disk: bool,
     /// The one edit that puts it right.
     pub fix: Option<Fix>,
@@ -320,10 +322,9 @@ impl Used {
             let Some(folder) = around.last().and_then(|path| path.parent()) else {
                 continue;
             };
-            // As for a run that is started in the open folder: from there, or else from the document.
-            let named = python_path(&used.document.text);
-            let places = [root.join(&named), folder.join(&named)];
-            let Some(path) = places.into_iter().find(|path| path.is_file()) else {
+            // As for a run that is started in the open folder.
+            let named = &used.document.text;
+            let Some(path) = find_file_of_run(named, Some(folder), None, Some(root)) else {
                 continue;
             };
             let is_open = |path: &Path| {
@@ -770,21 +771,27 @@ mod tests {
     }
 
     #[test]
-    fn a_use_is_looked_for_in_the_open_folder_and_then_beside_its_document() {
-        let one = |name: &str| format!("effects: [{{type: yield, name: {name}, value: 1}}]");
+    fn a_use_is_looked_for_beside_its_document_and_then_in_the_open_folder() {
+        let one = |name: &str| format!("effects: [{{type: yield, name: {name}, template: x}}]");
         let folder = folder(&[
             ("both.yml", &one("in_the_folder")),
             ("flows/both.yml", &one("beside")),
-            ("flows/own.yml", &one("own")),
+            ("own.yml", &one("own")),
         ]);
         let text = "effects:\n\
              - {type: use, name: a, path: both.yml}\n\
              - {type: use, name: b, path: own.yml}\n";
-        let steps = check(folder.path(), "flows/a.yml", text, None)
-            .outline
-            .steps;
+        std::fs::write(folder.path().join("flows/a.yml"), text).unwrap();
+        let found = check(folder.path(), "flows/a.yml", text, None);
+        let steps = &found.outline.steps;
         let files: Vec<_> = steps.iter().map(|it| it.steps[0].file.as_deref()).collect();
-        assert_eq!(files, [Some("both.yml"), Some("flows/own.yml")]);
+        assert_eq!(files, [Some("flows/both.yml"), Some("own.yml")]);
+        let [warning] = &found.problems[..] else {
+            panic!("{:?}", found.problems);
+        };
+        assert_eq!(warning.code, "ambiguous-path");
+        assert_eq!(warning.document_path, "effects[0].path");
+        assert!(warning.needs_disk);
     }
 
     #[test]
@@ -817,6 +824,43 @@ mod tests {
                 .iter()
                 .any(|message| message.contains("Cycle"))
         );
+    }
+
+    /// A path is looked up from the open folder too, in which the studio starts its runs.
+    #[test]
+    fn what_is_wrong_with_a_used_document_is_at_the_step_until_it_is_put_right() {
+        let folder = folder(&[]);
+        let text = "effects:\n\
+             - {type: yield, name: a, template: x}\n\
+             - {type: use, name: b, path: flows/b.yml}\n";
+        let uses = |path: &str| format!("effects: [{{type: use, name: x, path: {path}}}]");
+        let look = || check(folder.path(), "flows/a.yml", text, None).problems;
+        let write = |name: &str, text: &str| {
+            std::fs::create_dir_all(folder.path().join("flows")).unwrap();
+            std::fs::write(folder.path().join("flows").join(name), text).unwrap();
+        };
+        let shown = |code: &str, part: &str| {
+            let problems = look();
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            let problem = &problems[0];
+            assert_eq!(problem.code, code);
+            assert!(problem.message.contains(part), "{}", problem.message);
+            assert_eq!(problem.document_path, "effects[1]");
+            assert_eq!(problem.span.map(|span| span.start.line), Some(2));
+            assert!(problem.needs_disk);
+        };
+
+        shown("child-document", "path 'flows/b.yml' not found");
+        write("a.yml", text);
+        write("b.yml", &uses("flows/a.yml"));
+        shown("use-cycle", "Cycle");
+        write(
+            "b.yml",
+            "effects: [{type: tool, name: x, provider: nosuch}]",
+        );
+        shown("child-document", "nosuch");
+        write("b.yml", "effects: [{type: yield, name: x, template: x}]");
+        assert_eq!(look(), []);
     }
 
     #[test]

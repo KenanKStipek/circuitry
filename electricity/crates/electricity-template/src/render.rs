@@ -160,14 +160,14 @@ fn wrapped_index(len: usize, n: i64) -> Option<usize> {
 /// `_get_key`'s int-index fallback (`scope[int(child)]`) is the *last* of
 /// three attempts (`scope[child]`, then `getattr(scope, child)`, then
 /// this) and, uniquely among the three, isn't wrapped in its own
-/// `try`/`except` -- so on a scalar (`None`/`bool`/`int`/`float`/a date),
-/// once `int(child)` itself parses, `scope[int(child)]` raises a bare
-/// `TypeError` ("'NoneType' object is not subscriptable", etc.) that
+/// `try`/`except` -- so on a scalar (`bool`/`int`/`float`/a date), once `int(child)` itself parses, `scope[int(child)]` raises a bare
+/// `TypeError` ("'int' object is not subscriptable", etc.) that
 /// escapes `_get_key` entirely rather than being treated as "not found,
 /// try the next scope". A `part` that *doesn't* parse as an int never
 /// reaches that subscript at all (`int(child)` itself raises `ValueError`,
 /// which the outer per-scope `try` does catch), so it's just "not found"
-/// here too, same as a dict/list miss.
+/// here too, same as a dict/list miss. So is every part of `None`
+/// (issue #1097): a value that isn't there has nothing at any index.
 ///
 /// `pub`, not `pub(crate)`: a store-backed [`ScopeRoot`] (issue #463)
 /// resolves a dotted path's live-store-tracked prefix itself (a
@@ -181,6 +181,7 @@ fn wrapped_index(len: usize, n: i64) -> Option<usize> {
 /// than a second copy of it in `electricity-vm`.
 pub fn step(current: &Value, part: &str) -> Result<Option<Value>, String> {
     match current {
+        Value::None => Ok(None),
         Value::Dict(d) => Ok(d.get(&Value::Str(part.to_string())).cloned()),
         Value::List(items) => {
             let Ok(n) = part.parse::<i64>() else {
@@ -232,7 +233,7 @@ pub fn step(current: &Value, part: &str) -> Result<Option<Value>, String> {
 }
 
 /// The scalar fallback shared by every `step` arm with no index/key
-/// concept of its own (`None`/`bool`/`int`/`float`, and a `Date`/
+/// concept of its own (`bool`/`int`/`float`, and a `Date`/
 /// `DateTime` segment that isn't one of their own named attributes
 /// above): an int-parseable segment is a hard error (mirrors chevron's
 /// own bare, un-caught `scope[int(child)]` `TypeError` on these types),

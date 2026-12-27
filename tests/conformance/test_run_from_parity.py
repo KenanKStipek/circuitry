@@ -9,8 +9,11 @@ resume what they left then. Compared are the steps of the state at the end, what
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import random
+import re
 import subprocess
 import sys
 import threading
@@ -29,8 +32,16 @@ from . import harness
 from .normalize import normalize
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
+from random_run_from_documents import INPUT, NO_ANSWER, document, prompts
 from run_from_cases import (
+    CHILD_THAT_FAILS,
     DOCUMENTS,
+    FAILED_CHILD,
+    FAILED_PASS,
+    ONE_FAILS,
+    PLANS,
+    REFLECTOR_READS_ITS_LAST_PLAN,
+    SECOND_PLAN,
     SHARED_NAMES,
     STALE,
     STOPS,
@@ -41,24 +52,35 @@ from run_from_cases import (
     steps,
 )
 
+#: What is wrong with a text that isn't YAML, each engine's parser says in its own words.
 RUNS = {
     **DOCUMENTS,
     **SHARED_NAMES,
+    "reflector that reads its last plan": REFLECTOR_READS_ITS_LAST_PLAN,
+    **{f"a second plan {what}": SECOND_PLAN.replace("WHAT", what) for what in PLANS if what != "in prose"},
     **{name: document for name, (document, _, _) in STOPS.items()},
 }
 
 
 class _Ollama(BaseHTTPRequestHandler):
+    #: The prompt that it doesn't answer.
+    fails_at: str | None = None
+
     def do_GET(self) -> None:
         self._answer(200, {"models": [{"name": "m"}]})
 
     def do_POST(self) -> None:
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        prompt = asked["prompt"]
         try:
-            text = Replies().generate(prompt=asked["prompt"]).text
+            if prompt == self.fails_at or NO_ANSWER in prompt:
+                raise RuntimeError("no reply")
+            text = Replies().generate(prompt=prompt).text
         except RuntimeError as e:
             self._answer(400, {"error": str(e)})
             return
+        if len(text) > 200:  # An answer that has the ones before in it grows with each.
+            text = hashlib.sha1(text.encode()).hexdigest()
         counts = {"prompt_eval_count": 10, "eval_count": 1}
         self._answer(200, {"response": text, "done": True, **counts})
 
@@ -135,9 +157,19 @@ class Engines:
             *(o for path, value in how.get("set_values", ()) for o in ("--set", f"{path}.value={value}")),
             *(["--until", how["until_path"]] if "until_path" in how else []),
         ]
-        cof = self.cof(state, **how)
-        assert not list(_differences(cof, self.electricity(state, *options)))
-        return cof
+        told = [self.cof(state, **how), self.electricity(state, *options)]
+        assert not list(_differences(*told))
+        cof, electricity = (json.dumps(engine["prime"]) for engine in told)
+        assert cof == electricity, "the keys are in another order"
+        return told[0]
+
+    def environment(self) -> dict[str, str]:
+        kept = {
+            name: value
+            for name, value in os.environ.items()
+            if name not in harness.CREDENTIAL_ENV_VARS and not name.startswith("CIRCUITRY_")
+        }
+        return {**kept, "HOME": str(self.folder / "home")}
 
     def cof(self, state: Any, **how: Any) -> Any:
         events = self.folder / "cof.jsonl"
@@ -160,23 +192,19 @@ class Engines:
     def electricity(self, state: Any, *options: str) -> Any:
         events, out = self.folder / "electricity.jsonl", self.folder / "out.json"
         (self.folder / "state.json").write_text(json.dumps(state), encoding="utf-8")
-        environment = {
-            name: value
-            for name, value in os.environ.items()
-            if name not in harness.CREDENTIAL_ENV_VARS and not name.startswith("CIRCUITRY_")
-        }
         result = subprocess.run(
             [
                 str(self.binary), "run", "doc.yml", "--config", "config.json", "--out", "out.json",
                 "--events", events.name, "--state", "state.json", *options,
             ],
             cwd=self.folder,
-            env={**environment, "HOME": str(self.folder / "home")},
+            env=self.environment(),
             capture_output=True,
             text=True,
             timeout=60,
             check=False,
         )
+        self.stderr = result.stderr
         told = json.loads(result.stdout)
         saved = json.loads(out.read_text(encoding="utf-8"))
         return self._told(saved, told["error"], told["warnings"], events)
@@ -293,6 +321,463 @@ def test_two_steps_with_one_name_after_a_run_that_got_to_the_first(
         for end in ends:
             assert end["error"] is None
             assert end["state"]["prime"]["z"]["value"] == "<z <outer>>"
+
+
+def test_a_reflector_that_reads_its_last_plan(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    engines = Engines(tmp_path, electricity_binary, ollama, REFLECTOR_READS_ITS_LAST_PLAN)
+    inputs = {"input": {}}
+    whole = engines.both(inputs)["state"]
+    planned_once = engines.both(inputs, until_path="prime.plan.generated.iter_0.p1")["state"]
+    _Ollama.fails_at = "p2"
+    try:
+        broken = engines.both(inputs)["state"]
+    finally:
+        _Ollama.fails_at = None
+    resumed = engines.both(broken, "--resume", "x", resume=True)["state"]
+    planning = engines.both(inputs, until_path="prime.plan.inner.propose")["state"]
+    assert engines.both(planning, "--resume", "x", resume=True)["error"] is None
+    lost = "Start at prime.plan."
+    for name, state, path, refused in (
+        ("whole", whole, "inner.propose", True),
+        ("whole", whole, "generated.iter_0.p1", True),
+        ("whole", whole, "generated.iter_1.p1", False),
+        ("in the first planning", planning, "inner.propose", False),
+        ("planned once", planned_once, "inner.propose", False),
+        ("planned once", planned_once, "generated.iter_0.p1", False),
+        ("resumed", resumed, "inner.propose", True),
+        ("resumed", resumed, "generated.iter_1.p1", False),
+    ):
+        told = engines.both(state, from_path=f"prime.plan.{path}")
+        assert (lost in str(told["error"])) == refused, (name, path, told["error"])
+        assert refused or told["error"] is None, (name, path, told["error"])
+
+
+@pytest.mark.parametrize("on_error", ["continue", "break"])
+def test_a_pass_whose_failure_was_passed_over(
+    tmp_path: Path, electricity_binary: Path, ollama: str, on_error: str
+) -> None:
+    document = FAILED_PASS.replace("on_error: continue", f"on_error: {on_error}")
+    engines = Engines(tmp_path, electricity_binary, ollama, document)
+    inputs = {"input": {"files": ONE_FAILS}}
+    stopped = engines.both(inputs, until_path="prime.l.iter_0.mail")
+    for state in (engines.both(inputs)["state"], stopped["state"]):
+        again = engines.both(state, set_values=(("prime.l.iter_0.mail", "mine"),))
+        assert again["error"] is None, again["error"]
+        assert again["prime"]["l"]["meta"]["failed_passes"] == [1]
+        assert again["last_run"]["reused"]["effects"] >= 4
+
+
+def test_a_child_that_failed_or_was_refused_after_one_that_ran(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    engines = Engines(
+        tmp_path, electricity_binary, ollama, FAILED_CHILD, files={"child.yml": CHILD_THAT_FAILS}
+    )
+    failed = engines.both({"input": {"files": ONE_FAILS}})
+    assert "a" not in failed["prime"]["child"]
+    told = engines.both(failed["state"], from_path="prime.child.b")
+    assert "The state has no steps of what prime.child ran." in told["error"]
+    child = CHILD_THAT_FAILS.replace("mood: {type: string}", "mood: {type: integer}")
+    (tmp_path / "child.yml").write_text(child, encoding="utf-8")
+    files = [{"name": "p", "mood": 1}, {"name": "q", "mood": "none"}]
+    refused = engines.both({"input": {"files": files}})
+    told = engines.both(refused["state"], from_path="prime.child.b")
+    assert "prime.child failed before its first step." in told["error"]
+
+
+def _passes(*lines: str, more: str = "") -> str:
+    loop = ["name: l", "on_error: continue", "max_iterations: 60", *lines]
+    body = """      - {type: yield, name: a, template: "a {{file}}"}
+      - {type: yield, name: b, template: "b {{file}}"}
+"""
+    text = "effects:\n  - type: loop\n" + "".join(f"    {line}\n" for line in loop)
+    return f"{text}    body:\n{body}  - {{type: yield, name: z, template: z}}\n{more}"
+
+
+EACH_FILE = "each: {in: input.files, as: file}"
+THREE_TIMES = 'while: {mode: cel, expr: "state.iter.count < 3"}'
+
+
+@pytest.mark.parametrize(
+    ("document", "step", "change"),
+    [
+        (_passes(EACH_FILE), "l.iter_2.b", ["p"]),
+        (_passes(EACH_FILE), "l.iter_0.b", []),
+        (_passes(EACH_FILE), "l.iter_0.b", None),
+        (_passes(EACH_FILE), "l.iter_1.b", ["p"] * 61),
+        (_passes(EACH_FILE, "flow: tree"), "l.iter_2.b", ["p"]),
+        (_passes(EACH_FILE).replace("    name: l\n", ""), "b", ["p"]),
+        (_passes(EACH_FILE.replace("file}", "file, truncate: true}")), "l.iter_2.b", 2),
+        (_passes(THREE_TIMES), "l.iter_2.b", 2),
+        (REFLECTOR_READS_ITS_LAST_PLAN, "plan.generated.iter_1.p2", 1),
+    ],
+    ids=[
+        "each", "nothing", "no list", "too many", "tree", "without a name", "truncated", "while",
+        "reflector",
+    ],
+)  # fmt: skip
+def test_a_pass_that_is_not_there_any_more(
+    tmp_path: Path, electricity_binary: Path, ollama: str, document: str, step: str, change: Any
+) -> None:
+    engines = Engines(tmp_path, electricity_binary, ollama, document)
+    first = engines.both({"input": {"files": ["p", "q", "r"]}})
+    assert first["error"] is None, first["error"]
+    state, forced = first["state"], []
+    if isinstance(change, int):
+        lower = re.sub("max_iterations: [0-9]+", f"max_iterations: {change}", document)
+        (tmp_path / "doc.yml").write_text(lower, encoding="utf-8")
+        forced = ["--force"]
+    else:
+        state["input"] = {"files": change}
+    told = engines.both(state, *forced, from_path=f"prime.{step}")
+    assert re.match("There is no (pass|iteration) [0-9] of .* any more[.] ", told["error"])
+
+
+@pytest.mark.parametrize(
+    ("around", "path"),
+    [
+        ("{type: dynamic, name: g, on_error: continue, effects: [BODY], finally: [LAST]}", "g"),
+        ('{type: if, name: g, on_error: continue, if: {mode: cel, expr: "true"}, then: [BODY]}', "g"),
+        ('{type: if, on_error: continue, if: {mode: cel, expr: "true"}, then: [BODY]}', ""),
+        ("{type: loop, name: g, on_error: continue, OUTER, body: [BODY]}", "g.iter_1"),
+        ("{type: loop, name: g, flow: tree, on_error: continue, OUTER, body: [BODY]}", "g.iter_1"),
+        ("{type: loop, on_error: continue, OUTER, body: [BODY]}", ""),
+    ],
+    ids=["group", "if", "if without a name", "loop", "tree loop", "loop without a name"],
+)
+def test_nothing_around_a_pass_that_is_not_there_any_more_passes_it_over(
+    tmp_path: Path, electricity_binary: Path, ollama: str, around: str, path: str
+) -> None:
+    body = "[{type: yield, name: a, template: a}, {type: yield, name: b, template: b}]"
+    loop = f"{{type: loop, name: l, on_error: continue, {EACH_FILE}, body: {body}}}"
+    inside = (
+        around.replace("BODY", f"{loop}, {{type: yield, name: y, template: y}}")
+        .replace("LAST", "{type: yield, name: last, template: last}")
+        .replace("OUTER", "each: {in: input.two, as: n}")
+    )
+    document = f"effects:\n  - {inside}\n  - {{type: yield, name: z, template: z}}\n"
+    engines = Engines(tmp_path, electricity_binary, ollama, document)
+    state = engines.both({"input": {"files": ["p", "q", "r"], "two": [1, 2]}})["state"]
+    state["input"]["files"] = ["p"]
+    place = ".".join(part for part in ("prime", path, "l") if part)
+    told = engines.both(state, from_path=f"{place}.iter_2.b")
+    assert told["error"] == f"There is no pass 2 of {place} any more. It has 1 now."
+    assert "z" not in told["prime"]
+
+
+def test_a_pass_that_is_not_there_any_more_in_a_child(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    """Neither the ``retries`` nor the ``on_error`` of the ``use`` passes that over."""
+    child = "interface: {inputs: {files: {type: array}}, outputs: {}}\n" + _passes(EACH_FILE)
+    document = """
+runtime: {state: {record_children: true}}
+effects:
+  - type: dynamic
+    name: g
+    flow: tree
+    on_error: continue
+    effects:
+      - type: use
+        name: child
+        path: child.yml
+        inputs: {files: {from: input.files}}
+        retries: {max_attempts: 2, backoff_ms: 0}
+        on_error: skip
+      - {type: yield, name: y, template: y}
+  - {type: yield, name: z, template: z}
+"""
+    engines = Engines(tmp_path, electricity_binary, ollama, document, files={"child.yml": child})
+    state = engines.both({"input": {"files": ["p", "q", "r"]}})["state"]
+    state["input"] = {"files": ["p"]}
+    told = engines.both(state, from_path="prime.g.child.l.iter_2.b")
+    assert told["error"] == "There is no pass 2 of prime.g.child.l any more. It has 1 now."
+    assert "z" not in told["prime"]
+
+
+@pytest.mark.parametrize("number", ["pass", "passes"])
+def test_a_pass_that_no_run_can_have_got_to(
+    tmp_path: Path, electricity_binary: Path, ollama: str, number: str
+) -> None:
+    document = _passes(EACH_FILE).replace("    name: l\n", "")
+    engines = Engines(tmp_path, electricity_binary, ollama, document)
+    state = engines.both({"input": {"files": ["p", "q", "r"]}})["state"]
+    for value in (50, 2**31, 2**40, -1, "2", True, 2.0, None):
+        state["prime"]["meta"]["unnamed"]["0"][number] = value
+        told = engines.both(state, from_path="prime.b")
+        assert (told["error"] is None) == (number == "passes"), value
+
+
+def test_a_profile_that_disables_a_step_that_is_reused(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    engines = Engines(
+        tmp_path,
+        electricity_binary,
+        ollama,
+        RUNS["group and tree"],
+        files={"profiles/off.yml": "effects: {g.a: {enabled: false}, t.x: {enabled: false}}\n"},
+    )
+    first = engines.both({"input": {}})
+    how = {"profile_name": "off"}
+    for step in ("prime.g.b", "prime.t.y"):
+        told = engines.both(
+            first["state"], "--profile", "profiles/off.yml", from_path=step, **how
+        )
+        assert told["error"] is None, told["error"]
+        assert told["prime"]["g"]["a"] == first["prime"]["g"]["a"]
+        assert ("disabled" in told["prime"]["t"]["x"]["meta"]) == (step == "prime.g.b")
+
+
+#: The steps of each part, all in one place. A profile disables the first and the last one.
+_ABC = ", ".join(f"{{type: yield, name: {name}, template: {name}}}" for name in "abc")
+_THREE_STEPS = f"""
+effects:
+  - {{type: loop, name: l, each: {{in: input.files, as: file}}, max_iterations: 9, body: [{_ABC}]}}
+  - {{type: loop, name: t, flow: tree, each: {{in: input.files, as: file}}, body: [{_ABC}]}}
+  - {{type: if, name: gate, if: {{mode: cel, expr: "true"}}, then: [{_ABC}]}}
+"""
+
+
+@pytest.mark.parametrize("part", ["l", "t", "gate"])
+def test_a_reused_step_that_a_profile_disables_is_not_disabled_in_the_record(
+    tmp_path: Path, electricity_binary: Path, ollama: str, part: str
+) -> None:
+    off = "{enabled: false}"
+    profile = f"effects: {{{part}.a: {off}, {part}.c: {off}}}\n"
+    engines = Engines(
+        tmp_path, electricity_binary, ollama, _THREE_STEPS, files={"profiles/off.yml": profile}
+    )
+    first = engines.both({"input": {"files": ["p", "q"]}})
+    step = "prime.gate.b" if part == "gate" else f"prime.{part}.iter_1.b"
+    told = engines.both(
+        first["state"], "--profile", "profiles/off.yml", from_path=step, profile_name="off"
+    )
+    assert told["error"] is None, told["error"]
+
+    def record(run: Any) -> Any:
+        value = run["prime"][part]["value"]
+        return value["effects"] if part == "gate" else value["effects_by_iteration"][1]["executed_effects"]
+
+    a, b, c = record(first)
+    assert record(told) == [a, b, {**c, "disabled": True}]
+
+
+def _shell(name: str, script: str, *args: str, more: str = "") -> str:
+    given = json.dumps(["-c", script, *args])
+    params = f"{{command: sh, allowed_commands: [sh], args: {given}}}"
+    return f"{{type: tool, name: {name}, provider: shell, {more}params: {params}}}"
+
+
+def _mark(name: str, line: str) -> str:
+    """A step that leaves a *line* in a file, as a mail or a payment would."""
+    return _shell(name, 'echo "$0" >> marks', line)
+
+
+#: Waits until the step of both passes has got here, so that they end at about the same time.
+_TOGETHER = (
+    'touch "here.$0"; n=0; '
+    'while [ "$(ls here.* | wc -l)" -lt 2 ] && [ $n -lt 500 ]; do n=$((n+1)); sleep 0.01; done'
+)
+_IN_A_PASS = "{type: loop, FLOWeach: {in: input.files, as: file}, body: [BODY]}"
+_IN_A_BRANCH = "{type: dynamic, name: t, flow: tree, effects: [BODY]}"
+_GROUP = "{type: dynamic, name: g, effects: [BODY]}"
+_IF = '{type: if, if: {mode: cel, expr: "true"}, then: [BODY]}'
+_B = "{type: yield, name: b, template: b}"
+
+#: A document, and commands: the first ones, and the lines that there are after each.
+MARKS: dict[str, tuple[str, list[tuple[list[str], list[str]]]]] = {
+    "passes that end the step at the same time": (
+        _IN_A_PASS.replace("FLOW", "flow: tree, ").replace(
+            "BODY", f"{_shell('x', _TOGETHER, '{{file}}')}, {_mark('pay', 'pay {{file}}')}"
+        ),
+        [(["--until", "prime.x"], [])],
+    ),
+    "branches that end the step at the same time": (
+        _IN_A_BRANCH.replace(
+            "BODY",
+            ", ".join(
+                _IF.replace("BODY", f"{_shell('x', _TOGETHER, n)}, {_mark('pay', n)}") for n in "pq"
+            ),
+        ),
+        [(["--until", "prime.t.x"], [])],
+    ),
+    "a pass whose failure was passed over": (
+        _IN_A_PASS.replace("type: loop", "type: loop, name: l, on_error: continue")
+        .replace("FLOW", "flow: tree, ")
+        .replace("BODY", f"{_mark('mail', '{{file}}')}, {_shell('x', 'test $0 != q', '{{file}}')}"),
+        [
+            (["--until", "prime.l.iter_0.mail"], ["p", "q"]),
+            (["--set", "prime.l.iter_0.mail.value=x"], ["p", "q"]),
+        ],
+    ),
+    "a branch that --until left": (
+        _IN_A_BRANCH.replace("BODY", _GROUP.replace("BODY", f"{_mark('mail', 'mail')}, {_B}")),
+        [
+            (["--until", "prime.t.g.mail"], ["mail"]),
+            (["--set", "prime.t.g.mail.value=x"], ["mail"]),
+            (["--resume", "x"], ["mail", "mail"]),
+        ],
+    ),
+    "a loop without a name that --until left": (
+        _IN_A_PASS.replace("FLOW", "").replace("BODY", f"{_mark('mail', '{{file}}')}, {_B}"),
+        [
+            (["--until", "prime.mail"], ["p"]),
+            (["--set", "prime.mail.value=x"], ["p", "q"]),
+            (["--resume", "x"], ["p", "p", "q", "q"]),
+        ],
+    ),
+    "a step after a failure that was passed over": (
+        f"{_shell('a', 'exit 1', more='on_error: skip, ')}, {_mark('mail', 'mail')}, {_B}",
+        [
+            (["--until", "prime.mail"], ["mail"]),
+            (["--set", "prime.mail.value=x"], ["mail"]),
+            (["--resume", "x"], ["mail", "mail"]),
+        ],
+    ),
+    "a use that tries again": (
+        "{type: use, name: child, path: child.yml, retries: {max_attempts: 2, backoff_ms: 0}}",
+        [
+            (["--until", "prime.child.b"], ["pay"]),
+            (["--from", "prime.child.b"], ["pay", "pay"]),
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+@pytest.mark.parametrize("name", MARKS)
+def test_which_steps_run_again(
+    tmp_path: Path, electricity_binary: Path, ollama: str, name: str, engine: str
+) -> None:
+    """The real programs, with steps that can't be undone. All commands but the first start
+    from the state that this one saved."""
+    effects, commands = MARKS[name]
+    document = f"runtime: {{state: {{record_children: true}}}}\neffects: [{effects}]\n"
+    fails_later = "if test -e state.json && ! test -e failed; then touch failed; exit 1; fi"
+    child = f"effects: [{_mark('pay', 'pay')}, {_shell('b', fails_later)}]\n"
+    engines = Engines(
+        tmp_path, electricity_binary, ollama, document, files={"child.yml": child}
+    )
+    (tmp_path / "input.json").write_text('{"input": {"files": ["p", "q"]}}', encoding="utf-8")
+    program = [sys.executable, "-m", "circuitry.cli.app"] if engine == "cof" else [str(electricity_binary)]
+    for options, lines in commands:
+        first = options == commands[0][0]
+        result = subprocess.run(
+            [
+                *program, "run", "doc.yml", "--config", "config.json", *options,
+                "--state", "input.json" if first else "state.json",
+                "--out", "state.json" if first else "again.json",
+            ],
+            cwd=tmp_path,
+            env=engines.environment(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )  # fmt: skip
+        assert result.returncode == 0, result.stdout + result.stderr
+        marks = tmp_path / "marks"
+        found = marks.read_text(encoding="utf-8").split("\n")[:-1] if marks.exists() else []
+        assert sorted(found) == lines, options
+
+
+def _random_runs(folder: Path, binary: Path, url: str, seed: int, starts: int = 1) -> None:
+    """Both engines run a random document, let it break somewhere, and go on from what is
+    left: from steps in it, up to one, and after that with ``--resume`` or from another."""
+    rng = random.Random(seed)
+    folder.mkdir(exist_ok=True)
+    text = document(rng, folder)
+    engines = Engines(folder, binary, url, text)
+    whole = engines.both({"input": INPUT})
+    assert whole["error"] is None, whole["error"]
+    asked = dict(prompts(whole["state"]["prime"]))
+    there = sorted(asked)
+    _Ollama.fails_at = rng.choice(sorted(asked.values()))
+    try:
+        broken = engines.both({"input": INPUT})["state"]
+    finally:
+        _Ollama.fails_at = None
+    engines.both(broken, "--resume", "x", resume=True)
+    left = [whole["state"], broken]
+    part = engines.both(broken if rng.random() < 0.3 else {"input": INPUT}, until_path=rng.choice(there))
+    if part["error"] is None:
+        engines.both(part["state"], "--resume", "x", resume=True)
+        left.append(part["state"])
+    for state in left:
+        for how in rng.choices(["from", "from, until, from", "set"], k=starts):
+            step = rng.choice(there)
+            if how == "set":
+                engines.both(state, set_values=((step, "mine"),))
+            elif how == "from":
+                engines.both(state, from_path=step)
+            else:
+                told = engines.both(state, from_path=step, until_path=step)
+                if told["error"] is None:
+                    engines.both(told["state"], from_path=rng.choice(there))
+
+
+@pytest.mark.parametrize("seeds", [range(n, n + 5) for n in range(75, 100, 5)], ids=str)
+def test_random_documents(
+    tmp_path: Path,
+    electricity_binary: Path,
+    ollama: str,
+    seeds: range,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for seed in seeds:
+        (tmp_path / str(seed)).mkdir()
+        monkeypatch.chdir(tmp_path / str(seed))
+        try:
+            _random_runs(tmp_path / str(seed), electricity_binary, ollama, seed)
+        except AssertionError as e:
+            raise AssertionError(f"seed {seed}: {e}") from e
+
+
+#: One field of the parameters is hidden, and the answer has the same secret in it.
+SECRETS = """
+effects:
+  - type: loop
+    each: {in: input.files, as: file}
+    body:
+      - type: tool
+        name: send
+        provider: json
+        params: {mode: stringify, input: {password: "{{input.word}}", file: "{{file}}"}}
+"""
+
+
+def _places_of(secret: str, node: Any, path: str = "") -> Iterator[str]:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield from _places_of(secret, value, f"{path}.{key}")
+    elif secret in str(node):
+        yield path
+
+
+def test_what_is_hidden_in_a_node_is_hidden_in_its_earlier_versions(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    engines = Engines(tmp_path, electricity_binary, ollama, SECRETS)
+    state = {"input": {"files": ["p", "q", "r"], "word": "sesame"}}
+    electricity = engines.electricity(state, "--live-state", "electricity.live.json")
+    # Only cof has a persistence so far.
+    path = tmp_path / "config.json"
+    config = json.loads(path.read_text(encoding="utf-8"))
+    config["runtime"]["persistence"] = {"enabled": True, "backend": "jsonl-file", "path": "kept"}
+    path.write_text(json.dumps(config), encoding="utf-8")
+    cof = engines.cof(state, live_state_path=tmp_path / "cof.live.json")
+    kept = json.loads((tmp_path / "kept").read_text(encoding="utf-8"))
+    for engine, end in (("cof", cof), ("electricity", electricity)):
+        live = json.loads((tmp_path / f"{engine}.live.json").read_text(encoding="utf-8"))
+        for saved in (end["state"], live, kept["state"]):
+            send = saved["prime"]["send"]
+            assert send["meta"]["params_rendered"]["input"]["password"] == "***REDACTED***"
+            assert list(_places_of("sesame", send)) == [".value"]
+            versions = saved["prime"]["meta"]["writes"]["send"]["before"]
+            assert [list(_places_of("sesame", v["node"])) for v in versions] == [[".value"]]
 
 
 def _library_refs(told: Any) -> list[str]:
@@ -430,3 +915,32 @@ def test_a_used_file_that_changed_has_no_step_to_start_from(
     whole = engines.both(first["state"], from_path="prime.child")
     assert whole["error"] is None, whole["error"]
     assert whole["prime"]["child"]["one"]["value"] == "c"
+
+
+def test_a_run_from_a_step_warns_once_that_a_path_is_two_files(
+    tmp_path: Path, electricity_binary: Path, ollama: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The place of the step is looked for in the used documents before the run
+    reads them itself."""
+    kid = "effects: [{type: yield, name: a, template: a}, {type: yield, name: b, template: b}]"
+    engines = Engines(
+        tmp_path,
+        electricity_binary,
+        ollama,
+        """
+runtime: {state: {record_children: true}}
+effects:
+  - {type: use, name: child, path: parts/child.yml}
+""",
+        files={
+            "parts/child.yml": "effects: [{type: use, name: kid, path: kid.yml}]",
+            "parts/kid.yml": kid,
+            "kid.yml": kid,
+        },
+    )
+    first = engines.both({})
+    caplog.clear()
+    again = engines.both(first["state"], from_path="prime.child.kid.b")
+    assert again["error"] is None, again["error"]
+    for said in (caplog.text, engines.stderr):
+        assert said.count("use 'kid': 'kid.yml' is beside") == 1

@@ -390,8 +390,13 @@ def test_a_library_name_leads_to_no_file_of_the_users(
         assert allow or "MINE" not in str(result.state)
         return str(result.state["prime"]["said"]["value"] or "MINE").replace(at, "<at>")
 
-    names = (str(plain), f"{up}{str(plain)[1:]}", f"{plain}x", f"{up}no/such", "mine:there", "mine:missing")
-    assert len({told(name) for name in names}) == 1, {name: told(name) for name in names}
+    paths = (str(plain), f"{up}{str(plain)[1:]}", f"{plain}x", f"{up}no/such")
+    names = ("mine:there", "mine:missing", "mine:nothing", "nothing")
+    answers = {name: told(name) for name in (*paths, *names)}
+    assert len({answers[name] for name in paths}) == 1, answers
+    assert len({answers[name] for name in names}) == 1, answers
+    # (The older field takes a path for a file, and a plain name for an entry's.)
+    assert (answers[paths[0]] == answers[names[0]]) == (field == "ref"), answers
     # A link is the user's to follow, and the document's once it may read files.
     assert told("mine:there", "fs-read") == "MINE"
     mine = _write(tmp_path / "mine.yml", {"type": "use", "name": "u", field: "mine:there"})
@@ -688,7 +693,7 @@ def test_a_document_finds_its_own_file_whatever_the_current_folder_holds(
     result = _run(_write(cache / "doc.yml", kid))
     assert result.ok, result.error
     assert result.state["prime"]["kid"]["value"] == {"y": "the document's"}
-    # Their own document looks where it always did.
+    # Their own document finds it, for there is none beside that.
     mine = _run(_write(tmp_path / "elsewhere" / "mine.yml", kid))
     assert mine.state["prime"]["kid"]["value"] == {"y": "the user's"}
 

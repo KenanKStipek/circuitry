@@ -35,10 +35,10 @@
 //! which only the actual run of a generated plan writes.
 //!
 //! **Fatal errors, never absorbed, never wrapped** (`VmError::is_fatal`).
-//! [`VmError::Cancelled`] propagates with *no* record at all -- not
-//! even the iteration that was in flight -- from wherever it's first
-//! observed (the inner dynamic or the generated child), balanced only
-//! by this effect's own `effect_complete`. A [`VmError::Refused`]
+//! [`VmError::Cancelled`] propagates with no error on the record, balanced
+//! only by this effect's own `effect_complete`: during the planning there is no
+//! record of that iteration at all, and a plan that was running stays there as
+//! it was put before it began, so that a run can go on in it. A [`VmError::Refused`]
 //! either the inner planner's own dispatch (an unbuildable `adapter:`)
 //! or a generated child's own fresh compile turns up (PR #462)
 //! *is* recorded on this effect's own node
@@ -149,6 +149,16 @@ pub(crate) async fn execute_reflector(
     let instance = observer.effect_start(&effect_path, label.as_deref());
 
     let iterations = std::cmp::max(1, reflector.max_iterations);
+    if let Some(first) = start.as_ref().map(|start| start.iteration) {
+        if first >= iterations {
+            observer.effect_complete(&effect_path, instance, None, false);
+            observer.write();
+            return Err(VmError::ChildChanged(format!(
+                "There is no iteration {first} of {effect_path} any more. max_iterations is \
+                 {iterations} now."
+            )));
+        }
+    }
     let stop = frame.stop_after();
 
     for i in start.as_ref().map_or(0, |start| start.iteration)..iterations {

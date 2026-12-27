@@ -5,6 +5,7 @@ prompt/raise/allow-capabilities resolution logic.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -280,6 +281,35 @@ def test_resolve_consent_does_not_reprompt_once_consented() -> None:
         store_path=store, allow_capabilities=None, prompt=fail_if_called,
     )
     assert result == {"shell"}
+
+
+@pytest.mark.parametrize("whole", [True, False], ids=["fetched", "an-entry"])
+def test_nobody_is_asked_about_a_file_that_cannot_be_read(tmp_path: Path, whole: bool) -> None:
+    """No yes could be about what is in it, and the run is refused as without one."""
+    unreadable = _write_yaml(tmp_path / "part.yml", {"effects": []})
+    use = {"type": "use", "name": "u", "path": "../part.yml"}
+    document = _write_yaml(tmp_path / "shelf" / "doc.yml", {"effects": [use]})
+    root, orch = document, {"effects": [use]}
+    if not whole:
+        orch = {"effects": [{"type": "use", "name": "d", "ref": "local:doc"}]}
+        root = _write_yaml(tmp_path / "mine" / "root.yml", orch)
+    runtime = _folder_runtime(tmp_path / "shelf")
+    store = trust_store_path()
+
+    def fail_if_called(*_: Any) -> bool:
+        raise AssertionError("nobody can say yes to this")
+
+    unreadable.chmod(0)
+    try:
+        if os.access(unreadable, os.R_OK):
+            pytest.skip("this user reads every file")
+        with pytest.raises(DocumentConsentError, match="nobody has consented to: fs-read"):
+            enforce_consent(
+                orch=orch, orchestration_path=root, gate_whole_document=whole, runtime=runtime,
+                store_path=store, allow_capabilities=None, prompt=fail_if_called,
+            )  # fmt: skip
+    finally:
+        unreadable.chmod(0o600)
 
 
 def test_refusal_message_names_the_cof_trust_and_allow_capabilities_hints() -> None:

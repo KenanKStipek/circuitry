@@ -129,6 +129,7 @@ def test_set_takes_a_value_or_a_file_and_goes_on_after_the_step(document: Path) 
         ("prime.b.value", "expected PATH.value=VALUE"),
         (".value=1", "expected PATH.value=VALUE"),
         ("prime.b.value=@gone.txt", "Could not read gone.txt"),
+        ("prime.b.value=@", "--set prime.b.value: No file is named after the '@'."),
         ("prime.nope.value=1", "There is no step 'nope' in prime."),
     ],
 )
@@ -201,3 +202,63 @@ def test_last_repeats_a_set_from_another_folder(
     monkeypatch.chdir(tmp_path / "elsewhere")
     cof("run", "--last", "--out", "new.json")
     assert values(read("new.json"))["b"] == "text"
+
+
+SECRETS = """
+interface: {inputs: {token: {type: string, default: none}}}
+effects:
+  - {type: tool, name: token, provider: uuid}
+  - {type: dynamic, name: credentials, effects: [{type: tool, name: a, provider: uuid}]}
+  - {type: tool, name: base_url, provider: uuid}
+  - {type: tool, name: plain, provider: uuid}
+  - {type: tool, name: z, provider: uuid}
+"""
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [
+        ("prime.token.value=sesame", "prime.token.value=***REDACTED***"),
+        ("prime.credentials.a.value=sesame", "prime.credentials.a.value=***REDACTED***"),
+        ("prime.base_url.value=http://me:sesame@host/x", "prime.base_url.value=http://***REDACTED***@host/x"),
+        ("prime.plain.value=ghp_" + "sesame" * 6, "prime.plain.value=***REDACTED***"),
+    ],
+)
+def test_a_secret_that_is_set_stays_in_the_state_alone(
+    document: Path, monkeypatch: pytest.MonkeyPatch, given: str, kept: str
+) -> None:
+    monkeypatch.setattr(BytesIOCopy, "isatty", lambda self: True)
+    document.write_text(SECRETS, encoding="utf-8")
+    cof("run", "doc.yml", "--out", "run.json")
+    again = ("run", "doc.yml", "--state", "run.json", "--set", given)
+    said = cof(*again, "--out", "new.json", "--events", "events.jsonl", "--verbose")
+    said += cof(*again, "--dry-run")
+    assert "Set: prime." in said
+    stash = read("home/last-run.json")
+    assert stash["set"] == [kept]
+    new = read("new.json")
+    for text in (said, json.dumps(stash), Path("events.jsonl").read_text(encoding="utf-8")):
+        assert "sesame" not in text
+    assert "sesame" not in json.dumps(new["runtime"])
+    assert "sesame" in json.dumps(new["prime"])
+    said = cof("run", "--last", code=1)
+    assert "previous run included redacted secrets in --set values" in said
+    assert "or via --set for this invocation" in said
+
+
+def test_a_file_with_a_secret_is_remembered_by_its_name(document: Path) -> None:
+    document.write_text(SECRETS, encoding="utf-8")
+    Path("secret.txt").write_text("sesame", encoding="utf-8")
+    cof("run", "doc.yml", "--out", "run.json")
+    cof("run", "doc.yml", "--state", "run.json", "--set", "prime.token.value=@secret.txt")
+    assert read("home/last-run.json")["set"] == [f"prime.token.value=@{Path('secret.txt').absolute()}"]
+    cof("run", "--last", "--out", "new.json")
+    assert values(read("new.json"))["token"] == "sesame"
+
+
+def test_a_secret_that_begins_as_a_file_does_is_not_in_the_error(document: Path) -> None:
+    said = cof(
+        "run", "doc.yml", "--state", "run.json", "--set", "prime.token.value=@sesame", code=1
+    )
+    assert "--set prime.token.value: Could not read ***REDACTED***: No such file" in said
+    assert "sesame" not in said

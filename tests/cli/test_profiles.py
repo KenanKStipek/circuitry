@@ -11,6 +11,7 @@ from circuitry.cli.profiles import (
     collect_orchestration_effect_paths,
     discover_profile_path,
     load_profile,
+    profiles_beside,
 )
 
 
@@ -94,6 +95,22 @@ def test_discover_profile_path_falls_back_to_project_level(tmp_path: Path) -> No
 
     resolved = discover_profile_path(name="fast", orchestration_path=orch_path, cwd=cwd)
     assert resolved == project_profile.resolve()
+
+
+def test_a_profile_that_is_a_link_into_a_closed_folder_is_not_found(tmp_path: Path) -> None:
+    closed, folder = tmp_path / "closed", tmp_path / "profiles"
+    closed.mkdir()
+    folder.mkdir()
+    (closed / "p.yml").write_text("effects: {}", encoding="utf-8")
+    (folder / "p.yml").symlink_to(closed / "p.yml")
+    orch_path = tmp_path / "orch.yml"
+    closed.chmod(0)
+    try:
+        assert profiles_beside(orch_path) == []
+        with pytest.raises(ProfileNotFoundError):
+            discover_profile_path(name="p", orchestration_path=orch_path, cwd=tmp_path)
+    finally:
+        closed.chmod(0o700)
 
 
 def test_discover_profile_path_not_found_lists_searched_locations(tmp_path: Path) -> None:

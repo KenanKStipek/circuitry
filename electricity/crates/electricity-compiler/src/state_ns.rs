@@ -630,7 +630,7 @@ fn own_loop_names(effect: &electricity_value::Dict) -> BTreeSet<String> {
 
 /// Every (field-label, text) pair the runtime Mustache-renders -- ports
 /// `core/state_ns.py::_iter_template_strings`.
-fn iter_template_strings(effect: &electricity_value::Dict) -> Vec<(String, String)> {
+pub(crate) fn iter_template_strings(effect: &electricity_value::Dict) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for field in ["template", "prompt", "inline", "params_json"] {
         if let Some(Value::Str(s)) = effect.get(&Value::Str(field.to_string())) {
@@ -668,7 +668,7 @@ fn iter_template_strings(effect: &electricity_value::Dict) -> Vec<(String, Strin
     found
 }
 
-fn nested_strings(value: &Value, prefix: &str) -> Vec<(String, String)> {
+pub(crate) fn nested_strings(value: &Value, prefix: &str) -> Vec<(String, String)> {
     match value {
         Value::Str(s) => vec![(prefix.to_string(), s.clone())],
         Value::Dict(d) => d

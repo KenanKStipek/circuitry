@@ -35,6 +35,7 @@
 
 use super::resume::{RegionResume, Resume};
 use super::stop::{RegionStop, StopAfter};
+use super::unnamed::RecordRegion;
 use super::{
     BoxExecFuture, CtxChain, CtxSource, effect_label, execute_op, interrupted_text, key,
     normalize_labels, store_err, wrap_effect_error,
@@ -298,6 +299,10 @@ pub(crate) fn execute_dynamic<'a>(
         let effect_path = frame.effect_path(&op.path);
         let instance = observer.effect_start(&effect_path, own_label.as_deref());
 
+        let cleanup = finally.map_or(&[][..], region_ops);
+        let goes_on = resume != Resume::No;
+        let noted = super::noted::start(store, &dyn_node, region_ops(body), cleanup, "", goes_on);
+        let records = RecordRegion::of_group(&dyn_node, noted);
         let body_result = match body {
             Region::Block { ops, .. } => {
                 execute_chain(
@@ -311,7 +316,7 @@ pub(crate) fn execute_dynamic<'a>(
                     observer,
                     token,
                     resume,
-                    true,
+                    Some(&records),
                 )
                 .await
             }
@@ -333,6 +338,7 @@ pub(crate) fn execute_dynamic<'a>(
                     observer,
                     token,
                     resume,
+                    records.clone().of_branches(),
                 )
                 .await
             }
@@ -374,6 +380,9 @@ pub(crate) fn execute_dynamic<'a>(
                 // second one still ends what it runs: that goes by
                 // `electricity_tools::run_processes`, not by a token (#796).
                 let finally_token = CancellationToken::new();
+                for name in names_of_ops(ops) {
+                    super::noted::note(store, &dyn_node, &name, &records.finally());
+                }
                 Some(
                     // `core/dynamic.py::_execute_chain`'s own
                     // `resume_active=False`: cleanup always reruns in
@@ -391,7 +400,7 @@ pub(crate) fn execute_dynamic<'a>(
                         observer,
                         &finally_token,
                         Resume::No,
-                        false,
+                        None,
                     )
                     .await,
                 )
@@ -623,15 +632,16 @@ fn execute_chain<'a>(
     // DynamicRuntime.execute`'s own `resume_active` local, chain-flow
     // branch: "positional, not per-effect").
     resume: Resume,
-    // Whether its unnamed `if`s and loops leave a record (#1116): not in a
-    // `finally:`, which always runs.
-    keeps_records: bool,
+    // Where its unnamed `if`s and loops leave a record (#1116), and its steps are
+    // noted: not in a `finally:`, which always runs.
+    records: Option<&'a RecordRegion>,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
         let mut region = RegionResume::new(resume);
-        let records = super::unnamed::RecordRegion::of_group(write_node);
-        let mut stop = RegionStop::new(frame, |first, ended_inside| {
-            super::unnamed::forget_effects(store, write_node, ops, first, ended_inside, &records);
+        let mut stop = RegionStop::new(frame, |first| {
+            if let Some(records) = records {
+                super::unnamed::forget_effects(store, write_node, ops, first, records);
+            }
         });
         for (index, child_op) in ops.iter().enumerate() {
             if token.is_set() {
@@ -649,7 +659,7 @@ fn execute_chain<'a>(
                 token,
                 region.goes_into(index),
                 true,
-                records.place(child_op, index).filter(|_| keeps_records),
+                records.map(|records| records.place(index)),
                 question_only,
             )
             .await;
@@ -708,6 +718,7 @@ fn execute_tree<'a>(
     // has no positional record to continue inside (this crate's own
     // `execute_op` doc comment on `ExecOutcome`).
     resume: Resume,
+    records: RecordRegion,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
         let n = branch_ops.len();
@@ -739,7 +750,6 @@ fn execute_tree<'a>(
         // into until the merge below).
         let tree_chain: CtxChain = vec![CtxSource::Frozen(super::live_ctx(ctx_chain, store))];
         let branches = store.parallel_branches(dyn_node, n).map_err(store_err)?;
-        let records = super::unnamed::RecordRegion::of_group(dyn_node);
         // `cof run --resume` (#356 follow-up's own tree-seed comment in
         // `core/dynamic.py`): a branch store starts life empty, so
         // without this, `execute_op`'s own skip check could never see a
@@ -766,9 +776,7 @@ fn execute_tree<'a>(
         if resume.is_saved() {
             for (idx, branch_op) in branch_ops.iter().enumerate() {
                 let Some(branch_name) = &branch_op.name else {
-                    let Some(place) = records.place(branch_op, idx) else {
-                        continue;
-                    };
+                    let place = records.place(idx);
                     if super::unnamed::saved_record(store, &place, branch_op)
                         .is_some_and(|r| super::unnamed::record_completed_ok(store, &r))
                     {
@@ -840,7 +848,7 @@ fn execute_tree<'a>(
                         token,
                         region.goes_into(idx),
                         false,
-                        records.place(branch_op, idx),
+                        Some(records.place(idx)),
                         false,
                     )
                     .await;

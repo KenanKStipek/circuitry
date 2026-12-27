@@ -81,7 +81,7 @@ use crate::adapter::Adapter;
 use crate::exec::child_templates::{Around, render_child_document, render_child_text};
 use crate::exec::live_scope::LiveRoot;
 use crate::exec::prompt::{allowed_adapters, is_unbuildable};
-use crate::exec::{CtxChain, store_err};
+use crate::exec::{CtxChain, key, store_err};
 use crate::observer::{InstanceId, ProgressData};
 use crate::params::ParamsCtx;
 use crate::rewind::{Child, ChildLoader};
@@ -92,7 +92,10 @@ use electricity_bytecode::{
 };
 use electricity_compiler::library_sources::{Entry, Registry};
 use electricity_compiler::prompt_files::leads_into;
-use electricity_compiler::use_children::{NamedUse, find_file};
+use electricity_compiler::use_children::{
+    NamedUse, find_file, find_orchestration_file, is_surely_a_path, not_found_message,
+    two_files_warning,
+};
 use electricity_compiler::{bundled, library};
 use electricity_config::default_models;
 use electricity_value::pycompat::{PyExc, py_strip};
@@ -166,6 +169,7 @@ fn read_key(store: &Store, node: &NodeRef, key: &str) -> Value {
 /// overlay is ever built with a `use` effect's own node as its
 /// `fallback`.
 fn clear_child_record(node: &NodeRef) {
+    put_records(node, Vec::new());
     node.borrow_mut()
         .retain(|key, _| matches!(key, Value::Str(s) if s == "value" || s == "meta"));
 }
@@ -235,8 +239,32 @@ impl SavedChildRun {
     }
 }
 
-/// `core/use.py::_take_child_record` -- every key but `value`/`meta`
-/// *node* carries, removed and returned, preserving each one's own
+/// `core/use.py::_records_of`: what a child's root says of its effects without a name,
+/// and of who wrote its nodes. Where the child's effects go, the `meta` of the `use` has it.
+fn records_of(node: &NodeRef) -> Vec<(Value, Slot)> {
+    let Some(Slot::Node(meta)) = node.borrow().get(&key("meta")).cloned() else {
+        return Vec::new();
+    };
+    let meta = meta.borrow();
+    [key("unnamed"), key("writes")]
+        .into_iter()
+        .filter_map(|name| meta.get(&name).cloned().map(|slot| (name, slot)))
+        .collect()
+}
+
+/// `core/use.py::_put_records`, in the `meta` of the `use` *node*.
+fn put_records(node: &NodeRef, records: Vec<(Value, Slot)>) {
+    let Some(Slot::Node(meta)) = node.borrow().get(&key("meta")).cloned() else {
+        return;
+    };
+    let mut meta = meta.borrow_mut();
+    meta.shift_remove(&key("unnamed"));
+    meta.shift_remove(&key("writes"));
+    meta.extend(records);
+}
+
+/// `core/use.py::_take_child_record`, in the form of a child's root -- every key but
+/// `value`/`meta` *node* carries, removed and returned, preserving each one's own
 /// [`Slot`] (a grafted loop's `last` stays an alias of its own sibling,
 /// not a flattened copy -- see [`graft_child_record`]'s own doc
 /// comment for why that identity matters).
@@ -247,7 +275,10 @@ fn take_child_record(node: &NodeRef) -> IndexMap<Value, Slot> {
         .filter(|(key, _)| !matches!(key, Value::Str(s) if s == "value" || s == "meta"))
         .map(|(key, _)| key.clone())
         .collect();
-    let mut taken = IndexMap::new();
+    let records = records_of(node);
+    put_records(node, Vec::new());
+    let meta = Slot::Node(node_from_entries(records.into_iter().collect()));
+    let mut taken = IndexMap::from([(key("meta"), meta)]);
     let mut node_map = node.borrow_mut();
     for key in keys {
         if let Some(slot) = node_map.shift_remove(&key) {
@@ -602,6 +633,8 @@ pub fn graft_child_record(node: &NodeRef, child_prime: &NodeRef) {
     for (key, slot) in entries {
         node_map.insert(key, slot);
     }
+    drop(node_map);
+    put_records(node, records_of(child_prime));
 }
 
 /// `allowlist_gate.py::allowed_adapters`/`allowed_tools`, against
@@ -670,7 +703,8 @@ enum Found {
 /// `core/use.py::UseRuntime._find_orchestration`: what the `use` effect *name*
 /// names by *source*, which is no `inline:` one. A `ref:` is looked up in the
 /// user's libraries, a `path:` on the disk, an `orchestration:` on the disk and
-/// then in the libraries.
+/// then in the libraries. A plain name in a library's document is never one of the
+/// user's files.
 fn find_orchestration(
     name: &str,
     source: &UseSource,
@@ -678,7 +712,6 @@ fn find_orchestration(
     runtime_config: &Value,
 ) -> Result<Found, String> {
     let came_in = library::came_in(runtime_config);
-    let find_file = |value| find_file(value, Some(orchestration_dir), came_in);
     match source {
         UseSource::Ref(value) => {
             let entry = find_library_entry(name, value, runtime_config)?;
@@ -695,17 +728,13 @@ fn find_orchestration(
             })
         }
         UseSource::Path(value) => {
-            let file = find_file(value);
+            let file = find_file(value, Some(orchestration_dir), came_in);
             check_file_reach(name, value, file.as_deref(), runtime_config)?;
-            file.map(Found::File).ok_or_else(|| {
-                format!(
-                    "Use effect '{name}': path '{value}' not found (checked absolute, \
-                     cwd-relative, and parent-orchestration-relative)."
-                )
-            })
+            file.map(Found::File)
+                .ok_or_else(|| not_found_message("path", name, value))
         }
         UseSource::Orchestration(value) => {
-            let file = find_file(value);
+            let file = find_orchestration_file(value, Some(orchestration_dir), came_in);
             // (A file that the document may not open is as good as none, or
             // what runs would tell it that there is one.)
             let may_open = |file: &Path| {
@@ -716,13 +745,11 @@ fn find_orchestration(
                     return Ok(Found::Entry(entry));
                 }
             }
-            check_file_reach(name, value, file.as_deref(), runtime_config)?;
-            file.map(Found::File).ok_or_else(|| {
-                format!(
-                    "Use effect '{name}': orchestration '{value}' not found. Provide a valid file \
-                     path or a bundled orchestration name (run `cof list` to see available names)."
-                )
-            })
+            if is_surely_a_path(value) {
+                check_file_reach(name, value, file.as_deref(), runtime_config)?;
+            }
+            file.map(Found::File)
+                .ok_or_else(|| not_found_message("orchestration", name, value))
         }
         UseSource::Inline(_) | UseSource::InlineDocument(_) => {
             unreachable!("an inline child is no document of its own")
@@ -934,7 +961,8 @@ impl<'a> Surroundings<'a> {
 /// errors = structural_errors(...)` sits inside the same function for
 /// both source kinds).
 ///
-/// *is_retry*: for a later attempt of a step, which was warned about already.
+/// *is_retry*: for a later attempt of a step, which was warned about already, or
+/// for a look at a document that nothing runs of.
 /// (`cof` looks a child up once for all of them.)
 #[allow(clippy::too_many_arguments)]
 fn load_child<R: ParamsCtx>(
@@ -1090,7 +1118,12 @@ fn load_child<R: ParamsCtx>(
             let runtime_config = around.runtime_config;
             let found = find_orchestration(name, source, around.orchestration_dir, runtime_config)?;
             let (resolved, entry) = match found {
-                Found::File(file) => (file, None),
+                Found::File(file) => {
+                    if !is_retry {
+                        warn_of_two_files(name, source, frame, around);
+                    }
+                    (file, None)
+                }
                 Found::Entry(entry) => (entry.path.clone(), Some(entry)),
             };
             let pin = entry.as_ref().map(|entry| entry.as_pin(now_text()));
@@ -1230,6 +1263,24 @@ enum AttemptProblem {
         message: String,
         child_record: Option<NodeRef>,
     },
+}
+
+/// `core/use.py::UseRuntime._warn_of_two_files`: once in a run for each use,
+/// however often it runs.
+fn warn_of_two_files(name: &str, source: &UseSource, frame: &Frame, around: &Surroundings<'_>) {
+    let (UseSource::Path(value) | UseSource::Orchestration(value)) = source else {
+        return;
+    };
+    let warning = two_files_warning(
+        name,
+        value,
+        frame.document().as_deref(),
+        Some(around.orchestration_dir),
+        library::came_in(around.runtime_config),
+    );
+    if let Some(warning) = warning.filter(|warning| frame.library_pins().is_first_time(warning)) {
+        log::warn!("{warning}");
+    }
 }
 
 fn warn_of_clashes(name: &str, use_op: &UseOp, clashes: &[String]) {
@@ -1621,7 +1672,14 @@ async fn attempt_once<R: ParamsCtx>(
         UseSource::Inline(_) | UseSource::InlineDocument(_)
     ) {
         // Before the first step, not in the middle (#1096).
-        let unknown = crate::generated_doc::unknown_tool_errors(&loaded.document);
+        // Also what only the tests of this workspace build.
+        let is_known = |name: &str| {
+            electricity_tools::supported_names()
+                .iter()
+                .any(|it| it == name)
+        };
+        let unknown =
+            electricity_compiler::provider_names::unknown_tool_errors(&loaded.document, &is_known);
         if !unknown.is_empty() {
             return Err(not_retried(unknown.join("; ")));
         }
@@ -1937,7 +1995,12 @@ async fn attempt_once<R: ParamsCtx>(
     // `loaded.digest` is `meta.orchestration_sha256`'s own value for this
     // run (set just above `attempt_once`'s own allowlist check).
     let resume_child = match child_resume {
-        ChildResume::No => None,
+        // Whatever becomes of this run, no step of an earlier one stays under the
+        // node: in an unnamed loop, that of the pass before.
+        ChildResume::No => {
+            clear_child_record(effect_node);
+            None
+        }
         ChildResume::Saved(saved) => {
             let taken = take_child_record(effect_node);
             (use_op.resume_mode == ResumeMode::Continue
@@ -2015,17 +2078,14 @@ async fn attempt_once<R: ParamsCtx>(
     // `child_errors` collection below, which only apply to the
     // `except Exception` cof paths (an ordinary failure, a refusal, a
     // successful run) this `use` child's own cancellation never takes.
-    if let Err(e @ (VmError::Cancelled | VmError::Stopped)) = run_result {
+    if let Err(e @ (VmError::Cancelled | VmError::Stopped | VmError::ChildChanged(_))) = run_result
+    {
         // `--until`: what the child has done is on the record either way, so that
         // the step can be read, and that a run can start from there.
         if record_children || e == VmError::Stopped {
             if let Ok(Some(child_prime_node)) =
                 child_store.child(&child_store.root, &Value::Str(CHILD_ROOT.to_string()))
             {
-                if e == VmError::Stopped {
-                    // Without the steps after it that an earlier run left here.
-                    take_child_record(effect_node);
-                }
                 graft_child_record(effect_node, &child_prime_node);
             }
         }
@@ -3404,7 +3464,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
     /// Issue #513: the outer `execute_use_with_ctx`
     /// retry check, not just `attempt_once`'s own `Raised`
     /// classification, must not retry a `TemplateError` -- a render
-    /// failure in the expect template itself (subscripting an `int`
+    /// failure in the expect template itself (subscripting a `bool`
     /// like a list, the same trigger `exec::prompt`'s own render-
     /// failure tests use), with `retries.max_attempts: 2` so a retry
     /// would be observable as a second attempt (`meta.retries_used`
@@ -3429,7 +3489,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             },
             expect: Some(ExpectCondition::Model {
                 template: electricity_bytecode::TemplateText::new(
-                    "{{value.0}} ok?",
+                    "{{meta.inline.0}} ok?",
                     false,
                     electricity_bytecode::Escape::Html,
                 ),

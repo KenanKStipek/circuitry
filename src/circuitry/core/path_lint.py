@@ -12,23 +12,29 @@ without an error, so ``cof check`` says it (#1095):
 * ``prime.<loop>.prev`` outside the loop, or in one with ``flow: tree``.
 * ``prime.<step>`` outside the group, the ``if`` or the loop that has the step:
   that is a part of its path.
+* ``prime.<step>`` of a step that runs only after the reader, or that is
+  nowhere in the document (#1109).
+* ``input.<name>`` that the document doesn't declare, if it declares any (#1109).
+* ``state.`` in a template: that name is only there in expressions (#1080).
 * a step in another branch of a ``flow: tree`` around: the branches run at the
   same time and don't see each other. In a loop without a name the path has what
   the pass before wrote.
 
 :class:`StatePaths` knows every named step of a document and where it is, and
 follows a path from where it is written. A name that it doesn't know, or that
-two steps have, gets no warning.
+two steps have, gets no warning. The last three are looked for only where a text
+is rendered (:func:`_reads`), never in the words around a tag.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .finding import Finding
+from .document_check import close_names
+from .finding import Finding, Rewrite
 from .prompt_compose import (
     _is_tree_flow,
     _tree_container_label,
@@ -36,6 +42,15 @@ from .prompt_compose import (
     inline_as_written,
     partial_references,
 )
+from .state_ns import (
+    NAMESPACES,
+    _iter_template_strings,
+    _nested_strings,
+    declared_input_names,
+)
+from .template_quote import without_quotes
+from .tool import param_reference
+from .use import reference_path
 
 __all__ = ["CHILD_KEYS", "StatePaths"]
 
@@ -44,6 +59,14 @@ CHILD_KEYS = ("effects", "then", "else", "body", "finally")
 
 _ITER_SEGMENT = re.compile(r"iter_\d+")
 _STATE_PATH = re.compile(r"\bprime((?:\.\w+)+)")
+#: A comment, or a tag that reads: its sign and its path.
+_TAG = re.compile(r"\{\{!.*?\}\}|\{\{\{?\s*([#^/&]?)\s*([A-Za-z0-9_.\-]+)\s*\}?\}\}", re.DOTALL)
+_PATH = re.compile(r"[A-Za-z0-9_.\-]+")
+#: A tag that can bring a whole part of a document, such as a step.
+_WHOLE_PART = re.compile(r"\{\{[{&#^>]")
+
+#: Input types whose section has no names of its own.
+_SCALAR_TYPES = ("string", "number", "integer", "boolean")
 
 #: What a loop's own node has besides its passes.
 _LOOP_KEYS = frozenset({"value", "meta", "collected"})
@@ -78,6 +101,24 @@ class _Place:
     loops: tuple[_Step, ...]
     #: The container with a name that is around it.
     container: _Step | None = None
+    #: In a `reflector`, whose steps read its own node.
+    in_reflector: bool = False
+
+
+@dataclass(frozen=True)
+class _Read:
+    """A path that a rendered text reads."""
+
+    path: str
+    #: The field of the step that has the text, and the path's characters in it.
+    at: str
+    start: int
+    end: int
+    #: Whether a fix can be made here: not in a section's name, whose end has it
+    #: too, nor in a text that quotes another.
+    can_fix: bool
+    #: In a section whose items can have names of their own.
+    in_items: bool = False
 
 
 class StatePaths:
@@ -92,6 +133,15 @@ class StatePaths:
         at_the_top = _Place(position=(), scopes=(root,), loops=())
         if _is_tree(orch):
             self._trees["effects"] = _tree_container_label(effect_path=None, name=None)
+        self._declared = declared_input_names(orch)
+        self._scalars = _scalar_inputs(orch, self._declared)
+        #: Every name of a step, wherever it is.
+        self._step_names = all_effect_names(orch)
+        #: What a loop binds, or a step is called.
+        self._bound = set(self._step_names)
+        #: A step without a name writes its own steps where nothing tells.
+        self._writes_unknown_names = False
+        self._keeps_state = _keeps_state(orch)
         self._add(effects, "effects", at_the_top, (root,))
         self._add(orch.get("finally"), "finally", at_the_top, (root,))
 
@@ -109,6 +159,11 @@ class StatePaths:
             raw_type, name = effect.get("type"), effect.get("name")
             kind = raw_type.strip().lower() if isinstance(raw_type, str) else ""
             named = isinstance(name, str) and name != ""
+            if kind in ("reflector", "use") and not named:
+                self._writes_unknown_names = True
+            each = effect.get("each")
+            if isinstance(each, Mapping):
+                self._bound.add(str(each.get("as") or "item"))
             step = _Step(
                 name=str(name) if named else "",
                 position=(*around.position, (path, index)),
@@ -139,9 +194,10 @@ class StatePaths:
                 self._trees[f"{here}.effects"] = label
 
             container = step if named else around.container
-            within = _Place(step.position, scopes, loops, container)
+            in_reflector = around.in_reflector or kind == "reflector"
+            within = _Place(step.position, scopes, loops, container, in_reflector)
             # A loop's own `while` and `each` are read where its body is.
-            own = within if kind == "loop" else _Place(step.position, around.scopes, loops)
+            own = within if kind == "loop" else replace(around, position=step.position, loops=loops, container=None)
             self._places[here] = own
             for key in CHILD_KEYS:
                 self._add(effect.get(key), f"{here}.{key}", within, inner)
@@ -162,7 +218,129 @@ class StatePaths:
                 path, code, message = warning
                 seen.add(path)
                 found.append(Finding(f"{where}: {message}", code, where))
+        found += self._gaps(_reads(effect, self._scalars), where, place, _own_names(effect))
         return found
+
+    def prompt_warnings(self, text: str, where: str) -> list[Finding]:
+        """The same for a declared prompt, which any step can use."""
+        return self._gaps(_reads_in(text, "", self._scalars), where, None, _OwnNames())
+
+    def _gaps(
+        self, reads: Iterable[_Read], where: str, place: _Place | None, own: _OwnNames
+    ) -> list[Finding]:
+        """What to say about *reads* that can only be empty. Each name is said
+        once."""
+        reads = list(reads)
+        found: dict[str, Finding] = {}
+        for read in reads:
+            root, *names = read.path.split(".")
+            if not names or not all(names) or root in own.bound:
+                continue
+            name = f"{root}.{names[0]}"
+            gap: tuple[str, str | None] | None = None
+            if own.unknown_child and read.at == "inline" and root != "state":
+                continue
+            if root == "state":
+                gap = self._state_gap(names, read)
+            elif root == "input":
+                if names[0] not in own.inputs and not read.in_items:
+                    gap = self._input_gap(names[0])
+            elif root == "prime" and place is not None and names[0] not in own.steps:
+                gap = self._step_gap(names, place)
+            if gap is None or name in found:
+                continue
+            message, instead = gap
+            wrong = read.path if root == "state" else name
+            fix = None
+            if instead is not None and read.can_fix and _is_only(name, read, reads):
+                fix = Rewrite(read.start, read.start + len(wrong), instead)
+            found[name] = Finding(
+                f"{where}: {message}", "unknown-state-path", where, at=read.at, fix=fix
+            )
+        return list(found.values())
+
+    def _state_gap(self, names: list[str], read: _Read) -> tuple[str, str | None] | None:
+        """The sentence for ``state.`` in a template, and what to write instead."""
+        if "state" in self._bound:
+            return None
+        why = f"'{read.path}' has no value in a template — only expressions have 'state'."
+        if names[0] in NAMESPACES:
+            path = ".".join(names)
+            return f"{why} Write '{path}'.", path
+        if read.in_items:
+            return None
+        message = (
+            f"{why} Write 'input.{names[0]}' for a caller's value or "
+            f"'prime.{names[0]}.value' for a step's."
+        )
+        return message, None
+
+    def _input_gap(self, name: str) -> tuple[str, str | None] | None:
+        if not self._declared or name in self._declared or "input" in self._bound:
+            return None
+        close = close_names(name, self._declared)
+        message = (
+            f"'input.{name}' is none of the inputs that this document declares, so it is "
+            f"empty unless a caller gives it anyway.{_did_you_mean('input', close)}"
+        )
+        return message, f"input.{close[0]}" if len(close) == 1 else None
+
+    def _step_gap(self, names: list[str], place: _Place) -> tuple[str, str | None] | None:
+        """For a step that nothing can have written yet, or that isn't there."""
+        if place.in_reflector or "prime" in self._bound:
+            return None
+        if names[0] == "meta":
+            return None  # The run's own, there before its first step.
+        scope = next((s for s in reversed(place.scopes) if names[0] in s), None)
+        if scope is None:
+            if self._writes_unknown_names or names[0] in self._step_names:
+                return None
+            close = close_names(names[0], self._readable(place))
+            message = (
+                f"'prime.{names[0]}' has no value — no step has this name."
+                f"{_did_you_mean('prime', close)}"
+            )
+            return message, f"prime.{close[0]}" if len(close) == 1 else None
+        for at, name in enumerate(names):
+            step = _the_one(scope.get(name, []), place)
+            if step is None:
+                return None
+            if self._runs_later(place, step) and not self._keeps_state:
+                path = ".".join(names[: at + 1])
+                message = (
+                    f"'prime.{path}' has no value yet in this run — '{name}' runs after "
+                    "this step."
+                )
+                return message, None
+            if step.is_loop:
+                return None
+            scope = step.steps
+        return None
+
+    def _readable(self, place: _Place) -> set[str]:
+        """The steps that ``prime.<name>`` can mean at *place*."""
+        return {
+            name
+            for scope in place.scopes
+            for name, steps in scope.items()
+            if (step := _the_one(steps, place)) is not None
+            and step.position != place.position
+            and not self._runs_later(place, step)
+            and self._tree_between(place, step) is None
+        }
+
+    def _runs_later(self, place: _Place, step: _Step) -> bool:
+        """Whether *step* stands after *place* in the same list of steps, one
+        after another, and no loop has run it before."""
+        both = zip(place.position, step.position, strict=False)
+        for depth, ((path, index), (other_path, other_index)) in enumerate(both):
+            if path != other_path:
+                return False
+            if index != other_index:
+                # A loop without a name has what its pass before wrote.
+                again = any(not loop.name for loop in place.loops if len(loop.position) <= depth)
+                return index < other_index and path not in self._trees and not again
+        return False
 
     def _follow(
         self, names: list[str], partial: str | None, place: _Place
@@ -244,6 +422,150 @@ class StatePaths:
             if (loop is not None and loop.is_tree) or place.position[up - 1][0] in self._trees:
                 return False
         return False
+
+
+@dataclass(frozen=True)
+class _OwnNames:
+    """The names that a step brings to its own texts."""
+
+    bound: frozenset[str] = frozenset()
+    #: Inputs and steps of an ``inline:`` child.
+    inputs: frozenset[str] = frozenset()
+    steps: frozenset[str] = frozenset()
+    #: Whether nothing tells the names of the ``inline:`` child.
+    unknown_child: bool = False
+
+
+def _kind(effect: Mapping[str, Any]) -> str:
+    return str(effect.get("type") or "").strip().lower()
+
+
+def _own_names(effect: Mapping[str, Any]) -> _OwnNames:
+    given = effect.get("inputs")
+    inputs = frozenset(map(str, given)) if isinstance(given, Mapping) else frozenset()
+    if _kind(effect) != "use":
+        return _OwnNames(bound=inputs)
+    inline = effect.get("inline")
+    if not isinstance(inline, str):
+        return _OwnNames()
+    child = inline_as_written(inline)
+    if not isinstance(child, Mapping) or _WHOLE_PART.search(without_quotes(inline)):
+        return _OwnNames(unknown_child=True)
+    return _OwnNames(
+        inputs=inputs | declared_input_names(child), steps=all_effect_names(child)
+    )
+
+
+def _keeps_state(orch: Mapping[str, Any]) -> bool:
+    """Whether a run starts with what the one before it wrote."""
+    runtime = orch.get("runtime")
+    persistence = runtime.get("persistence") if isinstance(runtime, Mapping) else None
+    return isinstance(persistence, Mapping) and bool(persistence.get("enabled"))
+
+
+def _scalar_inputs(orch: Mapping[str, Any], declared: frozenset[str]) -> frozenset[str]:
+    """The paths of the inputs that are a text, a number, or a yes or no."""
+    if not declared:
+        return frozenset()
+    inputs = orch["interface"]["inputs"]
+    return frozenset(
+        f"input.{name}"
+        for name in declared
+        if isinstance(inputs[name], Mapping) and inputs[name].get("type") in _SCALAR_TYPES
+    )
+
+
+def _reads(effect: Mapping[str, Any], scalars: frozenset[str]) -> Iterator[_Read]:
+    """Every path in the texts of *effect* that are rendered, and in its
+    ``{from: <path>}``, without those of the effects in it."""
+    kind = _kind(effect)
+    given = effect.get("inputs") if kind == "use" else None
+    # Any other value of an input goes to the child as it is.
+    inputs = {
+        key: value
+        for key, value in (given.items() if isinstance(given, Mapping) else ())
+        if isinstance(value, str) or reference_path(value) is not None
+    }
+    texts = _iter_template_strings({**effect, "inputs": inputs})
+    expect = effect.get("expect")
+    if isinstance(expect, Mapping):
+        texts += _nested_strings(expect.get("template"), prefix="expect.template")
+    texts += _nested_strings(effect.get("label"), prefix="label")
+    texts += _nested_strings(effect.get("timeout_ms"), prefix="timeout_ms")
+    for key in ("template", "messages"):  # `{file: {from: <path>}, within: {from: <path>}}`
+        nested = _nested_strings(effect.get(key), prefix=key)
+        # The compiler refuses a `within` from anything but an input.
+        texts += [
+            (at, text)
+            for at, text in nested
+            if at.endswith(".file.from")
+            or (at.endswith(".within.from") and text.startswith("input."))
+        ]
+    if kind == "tool" and str(effect.get("provider") or "").strip().lower() == "cel":
+        # The expression, which is never rendered.
+        texts = [(at, text) for at, text in texts if at != "params.expr"]
+    if kind == "report":
+        texts += _nested_strings(effect.get("message"), prefix="message")
+        texts += _nested_strings(effect.get("data"), prefix="data")
+    fields = ("template", "messages", "timeout_ms", "while", "if", "data")
+    references = [
+        *_references(inputs, "inputs"),
+        *_references(effect.get("params"), "params"),
+        *_references({key: effect.get(key) for key in fields}, ""),
+    ]
+    for at, text in texts:
+        reference = next((place for place in references if at.startswith(f"{place}.")), None)
+        if reference is None:
+            yield from _reads_in(text, at, scalars)
+        # The compiler refuses `state.` there. A `default` is never rendered.
+        elif (
+            at == f"{reference}.from" and _PATH.fullmatch(text) and not text.startswith("state.")
+        ):
+            yield _Read(text, at, 0, len(text), can_fix=True)
+
+
+def _references(container: Any, at: str) -> Iterator[str]:
+    """The place of every ``{from: <path>}`` in *container*, the one at *at*.
+    It isn't one itself: a parameter can be called ``from`` (#1109)."""
+    children: Iterable[tuple[str, Any]] = ()
+    if isinstance(container, Mapping):
+        children = ((f"{at}.{key}" if at else str(key), child) for key, child in container.items())
+    elif isinstance(container, list):
+        children = ((f"{at}[{index}]", child) for index, child in enumerate(container))
+    for place, child in children:
+        if param_reference(child) is not None:
+            yield place
+        else:
+            yield from _references(child, place)
+
+
+def _reads_in(text: str, at: str, scalars: frozenset[str]) -> Iterator[_Read]:
+    plain = without_quotes(text)
+    if "{{=" in plain:
+        return  # Other delimiters: the tags aren't where they look to be.
+    sections: list[bool] = []
+    for tag in _TAG.finditer(plain):
+        sign, path = tag.groups()
+        if path is None:
+            continue
+        if sign == "/":
+            del sections[-1:]
+            continue
+        can_fix = plain == text and sign not in ("#", "^")
+        yield _Read(path, at, *tag.span(2), can_fix=can_fix, in_items=any(sections))
+        if sign in ("#", "^"):
+            sections.append(sign == "#" and path not in scalars)
+
+
+def _is_only(name: str, read: _Read, reads: list[_Read]) -> bool:
+    """Whether *read* is the one place of its text that has *name*."""
+    same = [r for r in reads if r.at == read.at and f"{r.path}.".startswith(f"{name}.")]
+    return len(same) == 1
+
+
+def _did_you_mean(root: str, close: list[str]) -> str:
+    names = " or ".join(f"'{root}.{name}'" for name in close)
+    return f" Did you mean {names}?" if names else ""
 
 
 def _the_one(steps: list[_Step], place: _Place) -> _Step | None:

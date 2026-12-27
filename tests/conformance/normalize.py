@@ -1117,6 +1117,11 @@ def _is_same(actual: Any, expected: Any) -> bool:
     return _with_slashes(actual) == _with_slashes(expected)
 
 
+def are_same_lines(actual: list[str], expected: list[str]) -> bool:
+    """Whether both are the same warnings, as :func:`_is_same` has it."""
+    return len(actual) == len(expected) and all(map(_is_same, actual, expected))
+
+
 def _with_slashes(text: str) -> str:
     return re.sub(r"\.exe\b", "", re.sub(r"\\+", "/", text), flags=re.IGNORECASE)
 

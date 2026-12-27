@@ -14,8 +14,8 @@ mod system;
 mod system;
 
 pub use system::{
-    FileId, canonical, file_id, follow, home, is_elsewhere, is_whole, located, stays_here,
-    written_by_python,
+    FileId, canonical, file_id, follow, home, is_elsewhere, is_whole, located, seen_from_folder,
+    stays_here, written_by_python,
 };
 
 /// [`follow`] didn't get to the end. What `so_far` leads to isn't known, so
@@ -47,7 +47,7 @@ pub fn is_around(folder: &Path, roots: &[&Path]) -> bool {
     roots.iter().any(is_around)
 }
 
-/// Why [`follow`] stops at a `..`.
+/// Why [`follow`] stops at a `..` or a link.
 pub fn through_another_folder() -> io::Error {
     io::Error::other("it leads through another folder")
 }

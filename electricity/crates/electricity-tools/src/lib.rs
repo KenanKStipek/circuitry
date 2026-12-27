@@ -63,7 +63,7 @@ pub mod validate_yaml;
 /// `electricity-vm::adapter` each used to keep their own copy.
 pub use electricity_value::pycompat::PyExc;
 pub use output_limit::OutputLimit;
-pub use registry::{build_plugin, supported_names, unknown_plugin_message};
+pub use registry::{build_plugin, supported_names};
 
 /// `plugins/base.py::ToolResult`, field for field. `PartialEq` only, not
 /// `Eq`: `cost_usd` is an `Option<f64>`, which has no total order.

@@ -762,7 +762,7 @@
         },
         "path": {
           "type": "string",
-          "description": "Filesystem path (absolute, cwd-relative, or parent-orchestration-relative). Mutually exclusive with 'ref', 'orchestration', and 'inline'."
+          "description": "Filesystem path (absolute, parent-orchestration-relative, or cwd-relative). Mutually exclusive with 'ref', 'orchestration', and 'inline'."
         },
         "orchestration": {
           "type": "string",

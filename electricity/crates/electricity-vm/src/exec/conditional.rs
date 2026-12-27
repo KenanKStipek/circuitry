@@ -142,6 +142,7 @@ pub(crate) fn execute_conditional<'a>(
                     BranchResume::of(&resume, saved_branch, None),
                     question_only,
                     None,
+                    None,
                 )
                 .await;
                 if result == Err(VmError::Stopped) {
@@ -175,7 +176,7 @@ pub(crate) fn execute_conditional<'a>(
                 let mut saved_branch = None;
                 let mut saved_next = None;
                 let mut record = None;
-                if let Some(place) = &place {
+                if let Some(place) = place.as_ref().filter(|place| place.keeps_record()) {
                     if resume.is_saved() {
                         if let Some(saved) = unnamed::saved_record(store, place, op) {
                             saved_branch = branch_of(store, &saved);
@@ -203,7 +204,8 @@ pub(crate) fn execute_conditional<'a>(
                     token,
                     BranchResume::of(&resume, saved_branch, saved_next),
                     question_only,
-                    place.as_ref().zip(record.as_ref()),
+                    place.as_ref(),
+                    record.as_ref(),
                 )
                 .await;
                 if let (Some(record), false) = (&record, result == Err(VmError::Stopped)) {
@@ -369,8 +371,9 @@ async fn decide_and_run<'a>(
     // actually selects, below, once the condition is (re-)evaluated.
     branch_resume: BranchResume,
     question_only: bool,
-    // An unnamed `if`'s own record, and where it is (#1116).
-    recorded: Option<(&'a RecordPlace, &'a NodeRef)>,
+    // Where an unnamed `if` is, and its record there, if it keeps one (#1116).
+    place: Option<&'a RecordPlace>,
+    record: Option<&'a NodeRef>,
 ) -> Result<(), VmError> {
     // Set only by a *successful* evaluation by a model below --
     // its own `answer`/`adapter`/`model`/`tokens_*` write happens after
@@ -417,7 +420,7 @@ async fn decide_and_run<'a>(
                 }
                 Err(e) => {
                     let text = e.to_string();
-                    if let Some((_, record)) = recorded {
+                    if let Some(record) = record {
                         store.set_leaf(record, key("error"), Value::Str(text.clone()));
                     }
                     if let Some((_, meta)) = named {
@@ -553,7 +556,7 @@ async fn decide_and_run<'a>(
                 }
                 Err(failure) => {
                     let text = failure.message;
-                    if let Some((_, record)) = recorded {
+                    if let Some(record) = record {
                         store.set_leaf(record, key("error"), Value::Str(text.clone()));
                     }
                     if let Some((_, meta)) = named {
@@ -661,40 +664,30 @@ async fn decide_and_run<'a>(
         store.set_leaf(meta, key("condition_result"), Value::Bool(result));
         store.set_leaf(meta, key("branch"), Value::Str(branch_label.to_string()));
     }
-    if let Some((_, record)) = recorded {
+    if let Some(record) = record {
         store.set_leaf(record, key("branch"), Value::Str(branch_label.to_string()));
     }
     if let (Some((node, _)), false) = (named, continues) {
         unnamed::forget_records(store, node, None);
     }
-    let records = match (named, recorded) {
-        (Some((node, _)), _) => Some(RecordRegion::of_part(node, branch_label)),
-        (None, Some((place, _))) => Some(place.region(branch_label)),
-        (None, None) => None,
-    };
     if let Some(judgement) = model_reply_after {
         if let Some((_, meta)) = named {
             write_model_condition_reply(store, meta, run_ctx, &judgement);
         }
     }
     let runs_before = |index: usize| {
-        if let Some((_, record)) = recorded {
+        if let Some(record) = record {
             store.set_leaf(record, key("next"), Value::from(index as i64));
         }
     };
     if question_only {
         match (named, saved_next) {
             (Some((node, _)), _) if !continues => {
+                let records = RecordRegion::of_group(node, Default::default());
                 for ops in [region_ops(then_), else_.as_deref().map_or(&[], region_ops)] {
-                    unnamed::forget_effects(
-                        store,
-                        node,
-                        ops,
-                        0,
-                        false,
-                        &RecordRegion::of_group(node),
-                    );
+                    unnamed::forget_effects(store, node, ops, 0, &records);
                 }
+                super::noted::restart(store, node);
             }
             (None, Some(next)) => runs_before(next as usize),
             (None, None) if !continues => runs_before(0),
@@ -702,7 +695,15 @@ async fn decide_and_run<'a>(
         }
         return Err(VmError::Stopped);
     }
-
+    let records = match (named, place) {
+        (Some((node, _)), _) => {
+            let prefix = format!("{branch_label}.");
+            let noted = super::noted::start(store, node, branch_ops, &[], &prefix, continues);
+            Some(RecordRegion::of_part(node, branch_label, noted))
+        }
+        (None, Some(place)) => Some(place.region(branch_label)),
+        (None, None) => None,
+    };
     let branch = if result {
         Some(then_)
     } else {
@@ -734,13 +735,11 @@ async fn decide_and_run<'a>(
             frame.display_depth(),
         ))
         .for_a_body();
-    let mut stop = RegionStop::new(&branch_frame, |first, ended_inside| {
-        match (named, &records) {
-            (Some((node, _)), Some(records)) => {
-                unnamed::forget_effects(store, node, branch_ops, first, ended_inside, records);
-            }
-            _ => runs_before(first),
+    let mut stop = RegionStop::new(&branch_frame, |first| match (named, &records) {
+        (Some((node, _)), Some(records)) => {
+            unnamed::forget_effects(store, node, branch_ops, first, records);
         }
+        _ => runs_before(first),
     });
 
     for (index, child_op) in branch_ops.iter().enumerate() {
@@ -748,6 +747,8 @@ async fn decide_and_run<'a>(
             region.ran();
         }
         let question_only = stop.only_asks(child_op, &region)?;
+        let resume = region.goes_into(index);
+        let reused = resume == Resume::Reused;
         match execute_op(
             child_op,
             store,
@@ -757,9 +758,9 @@ async fn decide_and_run<'a>(
             run_ctx,
             observer,
             token,
-            region.goes_into(index),
+            resume,
             true,
-            records.as_ref().and_then(|r| r.place(child_op, index)),
+            records.as_ref().map(|records| records.place(index)),
             question_only,
         )
         .await
@@ -769,7 +770,7 @@ async fn decide_and_run<'a>(
                     region.ran();
                 }
                 stop.after(region.set_at() == Some(index), &region)?;
-                executed.push(effect_record(child_op, index));
+                executed.push(effect_record(child_op, index, reused));
                 let local = local_writes(branch_parent, &baseline, &own_names);
                 // `core/scope.py::scope_ctx`'s own early return (`if not
                 // local: return ctx`): nothing has been written at this
@@ -945,8 +946,9 @@ fn select_branch_ops<'a>(
 /// `ConditionalRuntime._effect_record` -- `index`/`type`/`name`, in that
 /// order; `type` is the Python class name [`Op::python_type_name`]
 /// already reproduces. A disabled op's own record additionally carries
-/// `disabled: true` (`core/conditional.py:285-287`), always last.
-fn effect_record(op: &Op, index: usize) -> Value {
+/// `disabled: true` (`core/conditional.py:285-287`), always last --
+/// unless it is *reused* (`--from`), whatever a profile says of it now.
+fn effect_record(op: &Op, index: usize, reused: bool) -> Value {
     let mut m = IndexMap::new();
     m.insert(key("index"), Value::from(index as i64));
     m.insert(key("type"), Value::from(op.python_type_name()));
@@ -957,7 +959,7 @@ fn effect_record(op: &Op, index: usize) -> Value {
             None => Value::None,
         },
     );
-    if !op.enabled {
+    if !op.enabled && !reused {
         m.insert(key("disabled"), Value::Bool(true));
     }
     Value::Dict(m)
