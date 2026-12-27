@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import signal
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -38,6 +40,7 @@ from ..core.compiler import (
 from ..core.concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
 from ..core.concurrency import RunConcurrencyLimiter
 from ..core.cycle_check import _walk_effects
+from ..core.disabled import is_disabled_node
 from ..core.document_check import (
     name_syntax_error,
     structural_errors,
@@ -320,6 +323,9 @@ class RunResult:
     # The names of the document's effects that clean up (`finally:`), for a
     # run that ended well: their values aren't what the run was for.
     cleanup_effects: frozenset[str] = frozenset()
+    # How many of the document's steps ran, those of the documents it uses
+    # included: `effects_run` in the state counts the document itself too.
+    steps_run: int = 0
 
 
 def _declared_outputs(orch: dict[str, Any]) -> dict[str, str]:
@@ -443,6 +449,11 @@ def _run_totals(state: dict[str, Any], *, wall_time_s: float) -> dict[str, Any]:
     return totals
 
 
+#: The `dynamic` a reflector's own effects are in, and the `use` that runs a
+#: plan of its, by the path of the reflector: nobody wrote those as steps.
+_REFLECTORS_OWN = re.compile(r"(.+)\.(?:inner|generated\.iter_\d+)")
+
+
 class _TotalsAccumulator:
     """Builds ``state.runtime.last_run.totals`` live, from the same
     ``effect_complete`` stream plugins and ``--live-state`` already observe
@@ -460,6 +471,10 @@ class _TotalsAccumulator:
 
     def __init__(self) -> None:
         self.effects_run = 0
+        #: `effects_run` without what isn't a step that ran: the document
+        #: itself, a disabled effect, and what only a reflector has.
+        self.steps_run = 0
+        self._maybe_a_reflectors_own: Counter[str] = Counter()
         self.tokens_sent = 0
         self.tokens_received = 0
         self.tokens_cached_in: int | None = None
@@ -471,6 +486,13 @@ class _TotalsAccumulator:
         if not isinstance(meta, dict) or not meta.get("completed_at"):
             return
         self.effects_run += 1
+        if effect_path != "prime" and not is_disabled_node(effect_result):
+            self.steps_run += 1
+        if own := _REFLECTORS_OWN.fullmatch(effect_path):
+            self._maybe_a_reflectors_own[own[1]] += 1
+        if isinstance(meta.get("iterations"), list):
+            # A reflector, which ends after everything in it.
+            self.steps_run -= self._maybe_a_reflectors_own.pop(effect_path, 0)
         # The same keys, precedence and presence rule as this one effect's
         # own `--events` `end` line (#855): the totals are this function's
         # sum of every effect's `_effect_totals_fields`.
@@ -1475,6 +1497,7 @@ def run(req: RunRequest) -> RunResult:
             out_path=resolved_out,
             declared_outputs=_declared_outputs(orch),
             cleanup_effects=_cleanup_effects(orch),
+            steps_run=totals_accumulator.steps_run,
         )
         return result
 
@@ -1600,6 +1623,7 @@ def run(req: RunRequest) -> RunResult:
             interrupted=interrupted,
             sigterm=sigterm,
             sighup=sighup,
+            steps_run=totals_accumulator.steps_run,
         )
         return result
     finally:

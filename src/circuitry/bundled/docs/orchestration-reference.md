@@ -2503,6 +2503,8 @@ An explicit `outputs:` on the `use` effect takes precedence over the child's `in
 
 On a terminal, `cof run` and `cof run-library` show the declared outputs when a run ends well, each with its name (`null` for one without a value; nothing when none has one). A document that declares none shows the value of the last effect that ran and has one, with its path in the state; an effect under `finally:` counts only when no other has a value. `--print`, `--json`, `--quiet` and `--tail` turn this off, and output that isn't a terminal never has it.
 
+The `Totals:` line after it says how many effects ran: every effect of the document that did, each pass of a loop anew, and those of the documents that a `use` or a `reflector` ran. A disabled effect and a `report` don't count. `runtime.last_run.totals.effects_run` in the state is a higher number: it counts everything that has a `completed_at`, so also the document itself, a disabled effect, and the two groups that a `reflector` makes for each of its passes (`inner` and `generated.iter_<N>`).
+
 ---
 
 ## Deprecated spellings

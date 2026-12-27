@@ -279,6 +279,16 @@ def test_piped_output_is_the_state_and_nothing_else(tmp_path: Path) -> None:
     assert "prime.a.value" not in piped.stdout
 
 
+@requires_pty
+@pytest.mark.parametrize(("names", "count"), [("a", "1 effect"), ("ab", "2 effects")])
+def test_the_document_is_not_one_of_the_effects_that_ran(
+    tmp_path: Path, names: str, count: str
+) -> None:
+    command = _command(tmp_path, _document(tmp_path, [says(name) for name in names]))
+    (totals,) = re.findall(r"^Totals: (.*)$", _plain(_on_a_terminal(command)), re.MULTILINE)
+    assert totals.split("  ·  ")[1] == count
+
+
 def test_run_library_shows_the_result_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

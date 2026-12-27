@@ -361,8 +361,10 @@ def _format_seconds(value: float) -> str:
     return f"{value:.1f}s"
 
 
-def _format_run_totals_line(totals: Any) -> str | None:
+def _format_run_totals_line(totals: Any, *, steps: int) -> str | None:
     """The one-line run summary (#271): wall time, effects, tokens, cost.
+    The effects are the *steps* that ran (``RunResult.steps_run``), not
+    ``effects_run``, which counts the document as one of them (#1075).
 
     ``None`` when ``totals`` isn't the dict ``run()`` writes — a caller on
     an old state shape, or a run that failed before totals were computed.
@@ -373,9 +375,8 @@ def _format_run_totals_line(totals: Any) -> str | None:
     wall_time_s = totals.get("wall_time_s")
     if isinstance(wall_time_s, (int, float)):
         bits.append(_format_seconds(wall_time_s))
-    effects_run = totals.get("effects_run")
-    if isinstance(effects_run, int):
-        bits.append(f"{effects_run} effects")
+    if "effects_run" in totals:
+        bits.append("1 effect" if steps == 1 else f"{steps} effects")
     tokens_sent = totals.get("tokens_sent")
     tokens_received = totals.get("tokens_received")
     if isinstance(tokens_sent, int) or isinstance(tokens_received, int):
@@ -1705,7 +1706,8 @@ def run_cmd(
             if resolved_out:
                 console.print(f"[bold]State written:[/bold] {escape(str(resolved_out))}")
             totals_line = _format_run_totals_line(
-                result.state.get("runtime", {}).get("last_run", {}).get("totals")
+                result.state.get("runtime", {}).get("last_run", {}).get("totals"),
+                steps=result.steps_run,
             )
             if totals_line:
                 console.print(f"[bold]Totals:[/bold] {totals_line}")
@@ -1736,7 +1738,8 @@ def run_cmd(
         if not print_state:
             print_run_result(console, result, resumed=bool(resume))
         totals_line = _format_run_totals_line(
-            result.state.get("runtime", {}).get("last_run", {}).get("totals")
+            result.state.get("runtime", {}).get("last_run", {}).get("totals"),
+            steps=result.steps_run,
         )
         if totals_line:
             console.print(f"[bold]Totals:[/bold] {totals_line}")
@@ -2089,7 +2092,8 @@ def run_library_cmd(
             if resolved_out:
                 console.print(f"[bold]State written:[/bold] {escape(str(resolved_out))}")
             totals_line = _format_run_totals_line(
-                result.state.get("runtime", {}).get("last_run", {}).get("totals")
+                result.state.get("runtime", {}).get("last_run", {}).get("totals"),
+                steps=result.steps_run,
             )
             if totals_line:
                 console.print(f"[bold]Totals:[/bold] {totals_line}")
@@ -2158,7 +2162,8 @@ def run_library_cmd(
         if not print_state:
             print_run_result(console, result)
         totals_line = _format_run_totals_line(
-            result.state.get("runtime", {}).get("last_run", {}).get("totals")
+            result.state.get("runtime", {}).get("last_run", {}).get("totals"),
+            steps=result.steps_run,
         )
         if totals_line:
             console.print(f"[bold]Totals:[/bold] {totals_line}")

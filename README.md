@@ -30,7 +30,7 @@ Run succeeded
 prime.greet.value
 Hello, World. I've been told I have a personality. …
 
-Totals: 2.6s  ·  2 effects  ·  ↑17 ↓79 tok
+Totals: 2.6s  ·  1 effect  ·  ↑17 ↓79 tok
 ```
 
 The script installs the newest `main`. [Releases](https://github.com/KenanKStipek/circuitry/releases) have a wheel of each version, and two previews as single binaries for macOS and Linux: `osi`, which shows a run in the terminal, and `electricity`, which runs many orchestrations without Python.

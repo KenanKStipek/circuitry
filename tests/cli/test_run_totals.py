@@ -251,3 +251,74 @@ def test_totals_are_already_written_when_on_run_failure_plugins_see_the_state(
     assert len(seen_totals) == 1
     assert seen_totals[0] is not None
     assert seen_totals[0]["effects_run"] >= 1
+
+
+def _steps_and_effects(
+    tmp_path: Path, document: str, *, adapter: Any = None, profile: dict[str, Any] | None = None
+) -> tuple[int, int]:
+    """``steps_run`` of a run of *document*, and ``effects_run`` in its state."""
+    result = run(
+        RunRequest(
+            orchestration_path=_write(tmp_path, document),
+            state_path=None,
+            out_path=None,
+            dry_run=False,
+            validate_only=False,
+            adapter=adapter or _FakeAdapter(),
+            config=CircuitryConfig(default_adapter="fake", default_model="test"),
+            profile_record=profile,
+        )
+    )
+    return result.steps_run, result.state["runtime"]["last_run"]["totals"]["effects_run"]
+
+
+def test_steps_are_the_effects_without_the_document(tmp_path: Path) -> None:
+    (tmp_path / "child.yml").write_text(
+        "effects:\n"
+        "  - {type: prompt, name: inner, template: a}\n"
+        "  - {type: prompt, name: b, template: b}\n",
+        encoding="utf-8",
+    )
+    one = "effects:\n  - {type: prompt, name: greet, template: hi}\n"
+    assert _steps_and_effects(tmp_path, one) == (1, 2)
+    # The `use` and the two steps of its document, but not that document.
+    use = "  - {type: use, name: sub, path: child.yml, outputs: {b: prime.b.value}}\n"
+    assert _steps_and_effects(tmp_path, one + use) == (4, 5)
+    # A document that fails says what ran until then.
+    fails = "  - {type: tool, name: boom, provider: shell, params: {command: exit 1}}\n"
+    assert _steps_and_effects(tmp_path, one + fails + use) == (2, 3)
+    # An effect named like a reflector's own is a step.
+    named = (
+        "effects:\n  - type: dynamic\n    name: a\n    effects:\n"
+        "      - type: dynamic\n        name: inner\n        effects:\n"
+        "          - {type: prompt, name: greet, template: hi}\n"
+    )
+    assert _steps_and_effects(tmp_path, named) == (3, 4)
+
+
+def test_a_disabled_effect_is_not_a_step_that_ran(tmp_path: Path) -> None:
+    without_greet = {"effects": {"greet": {"enabled": False}}}
+    document = (
+        "effects:\n"
+        "  - {type: prompt, name: greet, template: hi}\n"
+        "  - {type: prompt, name: farewell, template: bye}\n"
+    )
+    assert _steps_and_effects(tmp_path, document, profile={"name": "p", "content": without_greet}) == (1, 3)
+
+
+def test_a_reflectors_own_groups_are_not_steps(tmp_path: Path) -> None:
+    class Planner(_FakeAdapter):
+        def generate(self, *, model: str, prompt: str, **kwargs: Any) -> GenerateResult:
+            if "Propose steps." in prompt:
+                plan = "done: true\neffects:\n  - {type: prompt, name: check, template: go}\n"
+                return GenerateResult(text=plan, raw={})
+            return super().generate(model=model, prompt=prompt)
+
+    document = (
+        "effects:\n  - type: reflector\n    name: plan_it\n    prime_template: '-'\n"
+        "    stop_on_done: false\n    max_iterations: 2\n    effects:\n"
+        "      - {type: prompt, name: propose_steps, template: Propose steps.}\n"
+    )
+    # The reflector, and twice its planning step and the plan's one step; the
+    # state counts the group around each of these four, and the document.
+    assert _steps_and_effects(tmp_path, document, adapter=Planner()) == (5, 10)
