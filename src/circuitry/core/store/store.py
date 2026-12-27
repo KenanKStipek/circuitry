@@ -290,9 +290,12 @@ class Store:
     #: The names whose writers are noted, if a node here can be written again
     #: (``core.resume.start_writes``).
     noted: frozenset[str] = frozenset()
-    #: In a branch of a tree: the nodes of the group as they were before the branches
-    #: began. The branch's own state begins empty.
-    branch_of: dict[str, Any] | None = field(default=None, repr=False)
+    #: In a branch of a tree, whose own state begins empty: the nodes around it as they
+    #: were before the branches began, the nearest first.
+    branch_of: tuple[dict[str, Any], ...] = field(default=(), repr=False)
+    #: In a pass of a ``flow: tree`` loop without a name: the place of the loop, under
+    #: which all its steps are noted (``core.resume.note_writer``).
+    noted_at: str | None = None
 
     @property
     def root_state(self) -> dict[str, Any]:
@@ -486,7 +489,8 @@ class Store:
                 scope_names=self.scope_names,
                 _record_node=self.record_node,
                 noted=self.noted,
-                branch_of=self.state,
+                branch_of=(self.state, *self.branch_of),
+                noted_at=self.noted_at,
                 _lock=self._lock,
                 _true_root=self.true_root_state,
             )

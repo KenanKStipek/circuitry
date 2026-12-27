@@ -49,6 +49,7 @@ from .resume import (
     forget_unnamed_record,
     forget_unnamed_records,
     is_parallel,
+    loop_begins,
     nested_record_key,
     note_writer,
     saved_unnamed_record,
@@ -543,11 +544,12 @@ class LoopRuntime:
                     self.record_key,
                     kind="loop",
                     steps=steps,
-                    outcome={"passes": len(completed_indices), "pass": None},
+                    outcome={
+                        "passes": len(completed_indices),
+                        "pass": None,
+                        **(loop_begins(store, self.record_key) if is_parallel(self.defn) else {}),
+                    },
                 )
-                if is_parallel(self.defn):
-                    for name in sorted(steps):
-                        note_writer(store, name, self.record_key)
 
         # Keys the loop's store already carried before the first pass. An
         # unnamed (transparent) loop writes body effects straight into the
@@ -693,6 +695,9 @@ class LoopRuntime:
                     # every effect inside still reports to the run's observers
                     # at its full path (see Store.parallel_branches).
                     isolated_stores = child_store.parallel_branches(total)
+                    if self.record_key is not None:
+                        for isolated in isolated_stores:
+                            isolated.noted_at = self.record_key
 
                     results: dict[int, dict[str, Any]] = {}
                     errors: dict[int, Exception] = {}

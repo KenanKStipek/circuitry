@@ -53,6 +53,7 @@ __all__ = [
     "RegionResume",
     "Resume",
     "ResumeMode",
+    "began_again",
     "begin_step",
     "drop_bad_writes",
     "effect_completed_ok",
@@ -63,6 +64,7 @@ __all__ = [
     "has_writes_for",
     "is_parallel",
     "last_write",
+    "loop_begins",
     "nested_record_key",
     "note_writer",
     "own_node",
@@ -70,6 +72,7 @@ __all__ = [
     "saved_unnamed_record",
     "start_unnamed_record",
     "start_writes",
+    "started_at",
     "take_back",
     "writes_of",
     "written_again",
@@ -395,10 +398,47 @@ def own_node(node: Any, nodes: Mapping[str, Any], place: str | None, name: str) 
     return next((v["node"] for v in before if v["by"] == place and "node" in v), WRITTEN_OVER)
 
 
+def started_at(node: Any, entry: Mapping[str, Any]) -> int:
+    """The ``n`` that a run goes back to which starts from the step of *entry*. The
+    passes of a ``flow: tree`` loop without a name start again together, so for a step in
+    one it is where the loop began."""
+    n: int = entry["n"]
+    began = _loop_n(node, entry["by"])
+    return began if 0 < began < n else n
+
+
+def began_again(node: Any, entry: Mapping[str, Any]) -> bool:
+    """Whether the ``flow: tree`` loop without a name that the step of *entry* is in has
+    begun again since."""
+    return _loop_n(node, entry["by"]) > int(entry["n"])
+
+
+def _loop_n(node: Any, place: str) -> int:
+    records = node["meta"].get("unnamed")
+    record = records.get(place) if isinstance(records, dict) else None
+    n = record.get("n") if isinstance(record, dict) else None
+    return n if type(n) is int else 0
+
+
+def loop_begins(store: Store, place: str) -> dict[str, Any]:
+    """The ``n`` that the record of a ``flow: tree`` loop without a name at *place* has,
+    if the group notes who wrote its nodes: the next one, which its first step gets."""
+    if not store.noted:
+        return {}
+    with store._lock:
+        return {"n": _next_n(store, place)}
+
+
+def _next_n(store: Store, place: str) -> int:
+    writes, head = store.record_node["meta"]["writes"], _of_pass(place)
+    return 1 + max((writes[head + o]["n"] for o in store.noted if head + o in writes), default=0)
+
+
 def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> Resume:
     """*effect* at *place* begins, and isn't reused. Notes it, and says what it is told:
     *resume*, or False if the node that is there is from another step."""
     name = getattr(effect, "name", None)
+    place = place or store.noted_at
     if place is not None and name in store.noted:
         last = last_write(store.record_node, place, name)
         if last is None or last["by"] != place:
@@ -434,20 +474,30 @@ def note_writer(store: Store, name: Any, place: str | None, *, goes_on: bool = F
     ``to`` that of the step that wrote over it, and without a ``node`` if nothing was. It
     keeps what a step that a run can start from has seen: each at the last time that it
     began. Without ``before``, nothing was ever there.
+
+    The steps in a ``flow: tree`` loop without a name have the loop's place, and each name
+    is noted once, by the first pass that gets to it.
     """
+    place = place or store.noted_at
     if place is None or name not in store.noted:
         return
     with store._lock:
-        writes = store.record_node["meta"]["writes"]
+        node = store.record_node
+        writes = node["meta"]["writes"]
         head = _of_pass(place)
         last = writes.get(head + name)
+        if store.noted_at is not None:
+            goes_on = last is not None and not began_again(node, last)
         if goes_on and last is not None and last["by"] == place:
             return
-        begun = [writes[head + other]["n"] for other in store.noted if head + other in writes]
-        n = 1 + max(begun, default=0)
-        there = store.state.get(name)
-        if there is None and store.branch_of is not None:
-            there = store.branch_of.get(name)
+        begun = [
+            started_at(node, writes[head + other])
+            for other in store.noted
+            if head + other in writes
+        ]
+        n = _next_n(store, place)
+        nodes = (store.state, *store.branch_of)
+        there = next((of[name] for of in nodes if of.get(name) is not None), None)
         entry: dict[str, Any] = {"by": place, "n": n}
         if last or isinstance(there, dict):
             last = last or {"by": None, "n": 0}
@@ -457,9 +507,9 @@ def note_writer(store: Store, name: Any, place: str | None, *, goes_on: bool = F
             versions = [version]
             if last["n"]:
                 if place != "finally":  # A run can still start from the step before it.
-                    begun.remove(last["n"])
+                    begun.remove(started_at(node, last))
                 versions += last.get("before", [{"by": None, "n": 0, "to": last["n"]}])
-            begun.append(n)
+            begun.append(started_at(node, entry))
             entry["before"] = [v for v in versions if any(v["n"] < b <= v["to"] for b in begun)]
         writes[head + name] = entry
 

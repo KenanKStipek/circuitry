@@ -38,6 +38,7 @@ from .loop import PASS_KEY, LoopDefinition
 from .reflector import ReflectorDefinition, plan_ended
 from .report import ReportDefinition
 from .resume import (
+    began_again,
     drop_bad_writes,
     effect_completed_ok,
     forget_unnamed_record,
@@ -48,6 +49,7 @@ from .resume import (
     own_node,
     place_order,
     saved_unnamed_record,
+    started_at,
     take_back,
     writes_of,
     written_again,
@@ -172,9 +174,12 @@ def rewind(
                 f"A step's path begins with '{root.name}.'"
                 + _there_are(_reached_names(root.effects, prime, prime), root.name)
             )
-        levels = _in_group(
-            here, root, prime, steps[1:], root.name, load_child
-        )
+        because = _tree_because(root, {})
+        if because is not None and mode != "edit":
+            raise here.error(
+                f"A run can't start in {root.name}, because {because}. Run the document again."
+            )
+        levels = _in_group(here, root, prime, steps[1:], root.name, load_child) or []
         if mode != "edit":
             cursor = levels
 
@@ -289,7 +294,13 @@ def _in_group(
     path: str,
     load: ChildLoader,
     left: Mapping[str, Any] | None = None,
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]] | None:
+    """The levels in *group*, or None if it starts again as a whole."""
+    because = None if walk.mode == "edit" else _tree_because(group, left or {})
+    if because is not None:
+        _is_there(walk, group, node, steps, path)
+        _starts_again(walk, path, because)
+        return None
     finished = effect_completed_ok(node)
     names = _Names(left=left or {})
     _has_all_writes(walk, node, group.effects, group.finally_effects, path=path)
@@ -351,7 +362,7 @@ def _in_effects(
                 if i != index
                 and (
                     tree_finished
-                    or effect_completed_ok(_saved(other, nodes, holder, f"{prefix}{i}"))
+                    or _has_ended(other, _saved(other, nodes, holder, f"{prefix}{i}"))
                 )
             ]
             level["keep"] = keep
@@ -425,27 +436,30 @@ def _drop_later(
         return
     own = frozenset(own)
     writes = writes_of(holder, place)
-    begun = min((writes[n]["n"] for n in own | {name} if n in writes), default=None)
+    begun = started_at(holder, writes[name]) if name in writes else None
     branch = place_order(place)[0]
 
     def is_later(entry: Mapping[str, Any]) -> bool:
-        if names.kept_branches is not None:
-            other = place_order(entry["by"])[0]
-            if other != branch:
-                return other not in names.kept_branches
+        # The branches of a tree don't wait for each other: what another one wrote goes,
+        # all of it, if that branch isn't kept.
+        if names.kept_branches is not None and place_order(entry["by"])[0] != branch:
+            return True
         return begun is not None and bool(entry["n"] >= begun)
 
     for other in sorted(names.later | own | set(writes)):
         if other not in writes:
             if other in names.later or other in own:
                 _as_left(nodes, other, names.left)
-        elif other != name or own:
-            start = begun if names.kept_branches is None else None
-            if not take_back(holder, nodes, place, other, is_later, start):
-                raise walk.error(
-                    f"What {path}.{other} was when {path}.{name} began isn't in the state any "
-                    "more. Start at a step after it, or run the document again."
-                )
+            continue
+        by = place_order(writes[other]["by"])[0]
+        if (other == name and not own) or by in (names.kept_branches or ()):
+            continue
+        start = begun if names.kept_branches is None or by == branch else None
+        if not take_back(holder, nodes, place, other, is_later, start):
+            raise walk.error(
+                f"What {path}.{other} was when {path}.{name} began isn't in the state any "
+                "more. Start at a step after it, or run the document again."
+            )
 
 
 def _part(left: Mapping[str, Any], name: str) -> Mapping[str, Any]:
@@ -540,17 +554,20 @@ def _went_on_to(
                     f"The run didn't get to {path}.{name} again after {where}. Start there."
                 )
             saved = own_node(holder, nodes, place, own)
-        meta = saved.get("meta") if isinstance(saved, Mapping) else None
-        failed = isinstance(meta, Mapping) and meta.get("error")
-        if (
-            not isinstance(meta, Mapping)
-            or not meta.get("completed_at")
-            or (failed and getattr(effect, "on_error", "fail") == "fail")
-        ):
+        if not _has_ended(effect, saved):
             raise walk.error(
                 f"The run never got to {path}.{name}, because {where} didn't finish. "
                 "Start there."
             )
+
+
+def _has_ended(effect: Any, saved: Any) -> bool:
+    """Whether the run went on after *effect*, of which *saved* is left: it finished, or
+    its ``on_error`` passed over that it failed."""
+    meta = saved.get("meta") if isinstance(saved, Mapping) else None
+    if not isinstance(meta, Mapping) or not meta.get("completed_at"):
+        return False
+    return not meta.get("error") or getattr(effect, "on_error", "fail") != "fail"
 
 
 def _branch(effect: ConditionalDefinition, branch: Any) -> Sequence[Any]:
@@ -596,19 +613,22 @@ def _inside(
     rest = steps[1:] if named else steps
     own = f"{path}.{steps[0]}" if named else path
     left = _left_before(names, holder, key, steps[0]) if named else {}
+    because = None
+    if named and walk.mode != "edit":
+        if getattr(effect, "resume", None) == "restart":
+            because = "it has 'resume: restart'"
+        elif isinstance(effect, LoopDefinition) and is_parallel(effect) and left:
+            because = _BEGAN_ON_LEFT
+    if because is not None:
+        _is_there(walk, effect, nodes[steps[0]], rest, own)
+        _starts_again(walk, own, because)
+        return None
     if isinstance(effect, ConditionalDefinition):
         inner = _Names(left=left) if named else names
         return _in_if(walk, effect, nodes, holder, key, rest, own, load, inner)
     if isinstance(effect, LoopDefinition):
         inner = _Names(left=left) if named else names
         return _in_loop(walk, effect, nodes, holder, key, rest, own, load, inner)
-    if (
-        isinstance(effect, (DynamicDefinition, UseDefinition))
-        and effect.resume == "restart"
-        and walk.mode != "edit"
-    ):
-        _starts_again(walk, own, "it has 'resume: restart'")
-        return None
     if isinstance(effect, DynamicDefinition):
         return _in_group(walk, effect, nodes[steps[0]], rest, own, load, left)
     if isinstance(effect, UseDefinition):
@@ -626,6 +646,48 @@ def _left_before(names: _Names, holder: Any, place: str, name: str) -> Mapping[s
     else:
         node = entry["before"][0].get("node") if entry.get("before") else None
     return node if isinstance(node, dict) else {}
+
+
+#: A branch of a tree begins with no nodes, and the tree with those that are there.
+_BEGAN_ON_LEFT = "its steps run at the same time, and began on what was left there before"
+
+
+def _tree_because(group: DynamicDefinition, left: Mapping[str, Any]) -> str | None:
+    """Why a run can't start in one branch of *group*, or None."""
+    if group.flow != "tree":
+        return None
+    if left:
+        return _BEGAN_ON_LEFT
+    seen: set[str] = set()
+    for effect in group.effects:
+        names = region_effect_names([effect])
+        for name in sorted(names & seen):  # The node is that of the last branch.
+            return (
+                "its steps run at the same time, and more than one of its branches "
+                f"writes {name!r}"
+            )
+        seen |= names
+    return None
+
+
+def _is_there(
+    walk: _Walk, group: Any, node: Mapping[str, Any], steps: Sequence[str], own: str
+) -> None:
+    """Raises if *node*, that of *group*, has no such step. The group starts again as a
+    whole, so nothing else has to be known of the step."""
+    if isinstance(group, DynamicDefinition):  # Another one of its name can have left more.
+        node = {name: node[name] for name in region_effect_names(group.effects) if name in node}
+    for step in steps:
+        there = [
+            name
+            for name, inner in sorted(node.items())
+            if name not in ("value", "meta") and isinstance(inner, Mapping)
+        ]
+        # A loop also has the last pass once more, and `collected`.
+        there = [name for name in there if PASS_KEY.match(name)] or there
+        if step not in there:
+            raise walk.error(f"There is no step {step!r} in {own}." + _there_are(there, own))
+        node, own = node[step], f"{own}.{step}"
 
 
 def _starts_again(walk: _Walk, own: str, because: str) -> None:
@@ -824,7 +886,19 @@ def _in_unnamed_loop(
 ) -> list[dict[str, Any]] | None:
     what = f"the loop without a name in {own}"
     if is_parallel(effect):
+        _is_there(walk, effect, nodes, steps, own)
         _starts_again(walk, what, "its passes run at the same time")
+        writes = writes_of(holder, key)
+        if began_again(holder, writes[steps[0]]):
+            of_last = [
+                name
+                for name, entry in sorted(writes.items())
+                if entry["by"] == key and not began_again(holder, entry)
+            ]
+            raise walk.error(
+                f"The run never got to {own}.{steps[0]} when {what} ran the last time."
+                + _there_are(of_last, own)
+            )
         return None
     record = _record(effect, holder, key)
     n = record.get("pass") if record is not None else None
@@ -864,7 +938,7 @@ def _in_use(
     steps: Sequence[str],
     own: str,
     load: ChildLoader,
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]] | None:
     if not any(k not in ("value", "meta") for k in node):
         raise walk.error(
             f"The state has no steps of what {own} ran. With "
@@ -882,10 +956,10 @@ def _in_use(
         )
     if walk.mode == "edit":
         walk.notes.append(f"The value of {own} is still the one from before the change.")
-    return [
-        {"child": recorded if child.sha256 is not None else None},
-        *_in_group(walk, child.root, node, steps, own, child.load),
-    ]
+    inner = _in_group(walk, child.root, node, steps, own, child.load)
+    if inner is None:
+        return None
+    return [{"child": recorded if child.sha256 is not None else None}, *inner]
 
 
 def _plans(node: dict[str, Any]) -> list[Any]:
@@ -955,8 +1029,7 @@ def _in_reflector(
                     f"{own}.{steps[0]} is a group of steps. Only the value of a step "
                     "can be set."
                 )
-            _as_left(node, effect.inner.name, left)
-            levels: list[dict[str, Any]] = []
+            levels: list[dict[str, Any]] | None = None
         else:
             levels = _in_group(
                 walk,
@@ -967,6 +1040,8 @@ def _in_reflector(
                 load,
                 _part(left, effect.inner.name),
             )
+        if levels is None:
+            _as_left(node, effect.inner.name, left)
         planning = True
     elif steps[0] == effect.generated_key and len(steps) > 1:
         match = PASS_KEY.match(steps[1])
@@ -992,8 +1067,7 @@ def _in_reflector(
                     f"{where}.{steps[1]} is a group of steps. Only the value of a step "
                     "can be set."
                 )
-            _as_left(generated, steps[1], left_plans)
-            levels = []
+            levels = None
         else:
             levels = _in_use(
                 walk,
@@ -1008,6 +1082,8 @@ def _in_reflector(
                 f"{where}.{steps[1]}",
                 load,
             )
+        if levels is None:
+            _as_left(generated, steps[1], left_plans)
         planning = False
     else:
         there = [effect.inner.name] if isinstance(inner_node, dict) else []
@@ -1020,7 +1096,7 @@ def _in_reflector(
             if n > k or (planning and n == k):
                 _as_left(generated, f"iter_{n}", left_plans)
         _reopen(node, left)
-    return [{"iteration": k, "planning": planning}, *levels]
+    return [{"iteration": k, "planning": planning}, *(levels or [])]
 
 
 def _milliseconds(meta: Mapping[str, Any]) -> int:
