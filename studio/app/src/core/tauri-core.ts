@@ -10,6 +10,7 @@ export const tauriCore: Core = {
   },
   appInfo: () => commands.appInfo(),
   chooseFolder: () => commands.chooseFolder(),
+  inspect: (text) => commands.inspect(text),
   async setMenu(menu, onChosen) {
     await events.menuChosen.listen((event) => onChosen(event.payload.id));
     await commands.setMenu(menu);

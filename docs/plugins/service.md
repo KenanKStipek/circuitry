@@ -156,7 +156,7 @@ default `~/.config/circuitry/services` (beside the global config):
 
 A service outlives the run on purpose — a later run can use it, or stop it.
 To stop it when the run ends, win or lose, put the `stop` in a
-[`finally:`](../guidebook/05-errors.md#finally--cleanup-that-always-runs)
+[`finally:`](../guidebook/06-errors.md#finally--cleanup-that-always-runs)
 block. `finally:` runs on success, on failure and on Ctrl-C/SIGTERM. A
 second Ctrl-C while `finally:` runs exits at once: the service then keeps
 running with its record, and a later `stop` still finds it.
@@ -217,7 +217,12 @@ it rather than replacing it. Without a pin, `service` runs any command,
 as before — a host that wants to rely on the shell pin alone still needs
 to leave `service` out of the `enabled_tools` allowlist.
 
-POSIX only (macOS, Linux). The leader's start time comes from
+With `cof`, POSIX only (macOS, Linux). electricity has `service` on Windows
+too, where a service ends with the run that started it, `shell: true` means
+`cmd.exe /d /s /c`, and `stop` ends it at once (see
+[On Windows](https://github.com/KenanKStipek/circuitry/blob/main/electricity/README.md#on-windows)).
+
+The leader's start time comes from
 `/proc/<pid>/stat` on Linux and `ps -o lstart=` elsewhere; the boot time
 from `/proc/stat` or `sysctl -n kern.boottime`. `lsof` is optional.
 

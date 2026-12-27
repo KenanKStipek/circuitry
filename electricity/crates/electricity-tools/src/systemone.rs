@@ -32,10 +32,12 @@ use crate::http_client::{self, ConnectTarget, RawRequest, Scheme, SendError, Tim
 use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
 use electricity_compiler::prompt_files::{followed, real_path};
+use electricity_platform::errors::strerror;
+use electricity_platform::paths::is_elsewhere;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, IntValue, Value};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const ENDPOINT_PATH: &str = "/v1/systemone";
@@ -789,14 +791,6 @@ impl From<ToolError> for StateFailure {
     }
 }
 
-fn strerror(err: &std::io::Error) -> String {
-    let text = err.to_string();
-    match text.rfind(" (os error ") {
-        Some(idx) if text.ends_with(')') => text[..idx].to_string(),
-        _ => text,
-    }
-}
-
 fn reject_non_finite_json(text: &str, path_text: &str) -> Result<Value, StateFailure> {
     let value = electricity_json::loads(text).map_err(|err| {
         StateFailure::Error(value_error(format!(
@@ -858,7 +852,6 @@ fn read_state_file(
 
     // (All of them the same way: `canonicalize` would also give a name the
     // letter case that it has on disk, but only where it is there.)
-    let within = followed(Path::new(within_text));
     if limited {
         let Some(confine_to) = confine_to else {
             return Err(StateFailure::Error(value_error(
@@ -866,17 +859,25 @@ fn read_state_file(
                  params.state_file",
             )));
         };
-        if !within.starts_with(followed(Path::new(confine_to))) {
+        let project = followed(Path::new(confine_to));
+        if is_elsewhere(Path::new(within_text), &project)
+            || !followed(Path::new(within_text)).starts_with(project)
+        {
             return Err(StateFailure::Error(value_error(format!(
                 "systemone: params.within: {OUTSIDE_PROJECT}"
             ))));
         }
     }
+    let within = followed(Path::new(within_text));
     // Where it leads comes first: what is elsewhere gets one answer, whether it
     // is there or not, or a document could tell which files the user has.
-    let found = real_path(Path::new(path_text));
+    let is_other_computers = is_elsewhere(Path::new(path_text), &within);
+    let found = match is_other_computers {
+        true => Ok(PathBuf::from(path_text)),
+        false => real_path(Path::new(path_text)),
+    };
     let leads_to = found.as_ref().unwrap_or_else(|stopped| &stopped.so_far);
-    if !leads_to.starts_with(&within) {
+    if is_other_computers || !leads_to.starts_with(&within) {
         return Err(StateFailure::Error(value_error(format!(
             "systemone: params.state_file {} resolves outside params.within",
             Value::Str(path_text.to_string()).py_repr()
@@ -1491,6 +1492,7 @@ pub fn make_plugin(cfg: &Value) -> Result<Box<dyn ToolPlugin>, ToolError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_platform::test_support::symlink;
     use electricity_value::CancellationToken;
     use std::io::{Read, Write};
 
@@ -1866,8 +1868,8 @@ mod tests {
     fn a_state_file_elsewhere_gets_one_answer() {
         let (project, outside) = (TempDir::new(), TempDir::new());
         std::fs::write(outside.0.join("there"), "x").unwrap();
-        std::os::unix::fs::symlink(outside.0.join("nowhere"), project.0.join("link")).unwrap();
-        std::os::unix::fs::symlink(outside.0.join("circle"), outside.0.join("circle")).unwrap();
+        symlink(&outside.0.join("nowhere"), &project.0.join("link"));
+        symlink(&outside.0.join("circle"), &outside.0.join("circle"));
         for path in [
             outside.0.join("there"),
             outside.0.join("nowhere"),
@@ -1897,9 +1899,9 @@ mod tests {
         std::fs::write(outside.0.join("there"), "x").unwrap();
         let link = |n: usize| project.0.join(format!("l{n}"));
         for n in 1..60 {
-            std::os::unix::fs::symlink(link(n + 1), link(n)).unwrap();
+            symlink(&link(n + 1), &link(n));
         }
-        std::os::unix::fs::symlink(&outside.0, link(60)).unwrap();
+        symlink(&outside.0, &link(60));
         for n in 1..=60 {
             let path = link(n).join("there");
             let read = read_state_file(path.to_str().unwrap(), project.0.to_str(), false, None);

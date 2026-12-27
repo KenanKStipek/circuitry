@@ -1,0 +1,11 @@
+930x368
+frame effects[0] at 10,14 910x122 "explain" "each language in input.languages, side by side"
+step effects[0].body[0] in effects[0] at 38,46 194x62 "summary" "prompt"
+frame effects[1] at 10,192 910x166 "tagline" ""
+question effects[1].while in effects[1] at 38,224 280x66 "iter.count < 3" "while"
+step effects[1].body[0] in effects[1] at 370,226 194x62 "draft" "prompt"
+wire effects[1].while yes effects[1].body[0]: 318,257 367,257
+wire effects[1].body[0] again effects[1].while: 467,288 467,332 178,332 178,293
+wire effects[0] next effects[1]: 581,136 581,189
+label yes of effects[1].while at 338,248
+label again of effects[1].body[0] again effects[1].while at 323,337

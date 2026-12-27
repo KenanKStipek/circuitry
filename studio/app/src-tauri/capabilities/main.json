@@ -9,6 +9,7 @@
     "allow-save-settings",
     "allow-app-info",
     "allow-choose-folder",
+    "allow-inspect",
     "allow-set-menu",
     "allow-page-ready",
     "core:event:allow-listen",
