@@ -6,6 +6,7 @@
 //! token kills every tracked process group at once on `request()`, and
 //! a per-call *timeout* still applies independently.
 
+use crate::run_processes::{self, Listed};
 use crate::{OutputLimit, PyExc, ToolError};
 use electricity_platform::errors::{errno, strerror};
 use electricity_platform::process as platform;
@@ -147,13 +148,9 @@ struct KillGroupOnDrop {
     /// process holding it is still alive, so `!reaped.get()` here is
     /// proof *pid* is still this child's own.
     reaped: Rc<Cell<bool>>,
-    /// Whether this process was registered with [`register_cleanup_process`]
-    /// (#796) -- `true` only while `token.is_cleanup_scope()` was set at
-    /// construction, so [`disarm`]/[`Drop::drop`] know to
-    /// [`unregister_cleanup_process`] too.
-    ///
-    /// [`disarm`]: KillGroupOnDrop::disarm
-    cleanup_registered: bool,
+    /// Its place among the run's processes, which a second signal kills. It
+    /// goes after the kill in `Drop`: such a signal in between finds it.
+    listed: Option<Listed>,
 }
 
 impl KillGroupOnDrop {
@@ -168,12 +165,7 @@ impl KillGroupOnDrop {
     /// including a dropped future) leaves the guard armed, so its own
     /// `Drop` below still fires.
     fn disarm(&mut self) {
-        if self.cleanup_registered {
-            if let Some(pid) = self.pid {
-                unregister_cleanup_process(pid);
-            }
-            self.cleanup_registered = false;
-        }
+        drop(self.listed.take());
         if let Some(pid) = self.pid.take() {
             platform::let_go(pid);
         }
@@ -183,11 +175,6 @@ impl KillGroupOnDrop {
 impl Drop for KillGroupOnDrop {
     // This guard's own version of `run_tracked`'s `except BaseException:` fallback kill (`core/cancellation.py:888-895`).
     fn drop(&mut self) {
-        if self.cleanup_registered {
-            if let Some(pid) = self.pid {
-                unregister_cleanup_process(pid);
-            }
-        }
         let Some(pid) = self.pid else { return };
         if self.isolated {
             // Safe regardless of whether *pid* (the group's own leader)
@@ -199,7 +186,7 @@ impl Drop for KillGroupOnDrop {
             // specifically to protect a *pid*-based kill from ever
             // landing on a reused pid, which a `killpg` on a
             // structurally-still-valid pgid never risks).
-            repeat_group_kill(pid);
+            run_processes::kill_groups(vec![pid]);
         } else if !self.reaped.get() {
             kill_process_group(pid);
         }
@@ -513,24 +500,26 @@ pub async fn run_tracked(
     }
     platform::prepare(command.as_std_mut(), opts.new_session);
 
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            return Err(ProcError::NotFound(format!("{program}: {err}")));
-        }
-        Err(err) => {
-            let (py_class, message) = describe_spawn_error(&err, program, opts.cwd.as_deref());
-            return Err(ProcError::Other { py_class, message });
-        }
-    };
-
-    let pid = child.id();
-    if let Some(pid) = pid {
-        platform::started(pid).map_err(|err| ProcError::Other {
-            py_class: PyExc::OSError,
-            message: format!("{program}: {err}"),
+    let start = || {
+        let mut child = command.spawn().map_err(|err| match err.kind() {
+            io::ErrorKind::NotFound => ProcError::NotFound(format!("{program}: {err}")),
+            _ => {
+                let (py_class, message) = describe_spawn_error(&err, program, opts.cwd.as_deref());
+                ProcError::Other { py_class, message }
+            }
         })?;
-    }
+        let pid = child.id();
+        if let Some(Err(err)) = pid.map(platform::started) {
+            let _ = child.start_kill();
+            return Err(ProcError::Other {
+                py_class: PyExc::OSError,
+                message: format!("{program}: {err}"),
+            });
+        }
+        Ok((child, pid))
+    };
+    let (mut child, listed) = run_processes::start(opts.new_session, start)?;
+    let pid = child.id();
     // `setsid()` makes the child its own session **and** process
     // group leader, so its pgid is its own pid -- captured once, right
     // after spawn, exactly like `core/cancellation.py::_isolated_pgid`:
@@ -546,17 +535,11 @@ pub async fn run_tracked(
     // call's safety net against being torn down mid-await from outside
     // (see the struct's own doc comment above). `mut`: the normal-exit
     // path below calls `disarm()` on it before returning `Ok`.
-    let cleanup_registered = token.is_cleanup_scope();
-    if cleanup_registered {
-        if let Some(pid) = pid {
-            register_cleanup_process(pid, opts.new_session);
-        }
-    }
     let mut kill_on_drop = KillGroupOnDrop {
         pid,
         isolated: opts.new_session,
         reaped: reaped.clone(),
-        cleanup_registered,
+        listed: Some(listed),
     };
 
     if let Some(data) = opts.input.clone() {
@@ -861,69 +844,6 @@ fn utf8_lead_shape(lead: u8) -> Option<(usize, u8, u8)> {
         0xF4 => Some((4, 0x80, 0x8F)),
         _ => None,
     }
-}
-
-/// Every process [`run_tracked`] has started against a `finally:`'s own
-/// disconnected [`CancellationToken::new_cleanup_scope`] token (#796)
-/// and not yet finished or been disarmed -- reachable from the signal-
-/// handling thread (`electricity-cli`'s own `arm_signals`), which a
-/// genuine *second* SIGINT/SIGTERM kills outright via
-/// [`kill_every_cleanup_process`] before `std::process::exit`, since
-/// nothing on that disconnected token would otherwise ever see *any*
-/// signal at all -- mirrors `core/cancellation.py::CancellationToken`'s
-/// own `_processes` registry and `kill_cleanup_processes_too`.
-static CLEANUP_PROCESSES: std::sync::OnceLock<std::sync::Mutex<Vec<CleanupProcess>>> =
-    std::sync::OnceLock::new();
-
-#[derive(Clone, Copy)]
-struct CleanupProcess {
-    pid: u32,
-    /// Same meaning as `KillGroupOnDrop::isolated`: `true` means *pid*
-    /// is also its own process-group leader, so `repeat_group_kill` is
-    /// the safe-even-after-reap kill; otherwise `kill_process_group`'s
-    /// own `getpgid(pid)` precheck.
-    isolated: bool,
-}
-
-fn cleanup_processes() -> &'static std::sync::Mutex<Vec<CleanupProcess>> {
-    CLEANUP_PROCESSES.get_or_init(|| std::sync::Mutex::new(Vec::new()))
-}
-
-fn register_cleanup_process(pid: u32, isolated: bool) {
-    cleanup_processes()
-        .lock()
-        .expect("cleanup-process registry lock poisoned")
-        .push(CleanupProcess { pid, isolated });
-}
-
-fn unregister_cleanup_process(pid: u32) {
-    cleanup_processes()
-        .lock()
-        .expect("cleanup-process registry lock poisoned")
-        .retain(|p| p.pid != pid);
-}
-
-/// Kills every process [`register_cleanup_process`] is still tracking --
-/// call only from the signal-handling thread, only for a genuine
-/// *second* SIGINT/SIGTERM, mirroring `core/cancellation.py::
-/// CancellationToken.kill_cleanup_processes_too`.
-///
-/// The caller must end this process next. The registry stays locked: a
-/// thread whose step's process dies here waits for it in
-/// [`unregister_cleanup_process`], so nothing records that step's end,
-/// or goes on after it.
-pub fn kill_every_cleanup_process() {
-    let registry = cleanup_processes()
-        .lock()
-        .expect("cleanup-process registry lock poisoned");
-    for p in registry.iter() {
-        if p.isolated {
-            repeat_group_kill(p.pid);
-        } else {
-            kill_process_group(p.pid);
-        }
-    }
-    std::mem::forget(registry);
 }
 
 pub use platform::kill_group as kill_process_group;

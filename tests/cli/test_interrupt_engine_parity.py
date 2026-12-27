@@ -1067,7 +1067,7 @@ def _processes_with(text: str) -> list[str]:
     return [line.strip() for line in listing.stdout.splitlines() if text in line]
 
 
-@pytest.mark.parametrize("engine", ("cof",))
+@pytest.mark.parametrize("engine", ENGINES)
 def test_a_second_signal_right_after_the_first_leaves_no_process(
     tmp_path: Path, electricity_binary: Path, engine: str,
 ) -> None:

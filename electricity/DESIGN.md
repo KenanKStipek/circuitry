@@ -944,11 +944,13 @@ stop promptly.** On the first SIGINT, SIGTERM or SIGHUP:
   `VmError::Cancelled` once the token is set outside a `finally:`'s own disconnected scope,
   and `exec::dynamic` reports a `finally:` step's own later ordinary failure as the
   interrupt too, once a signal already landed there first (#799). A genuine *second* signal
-  still ends a `finally:` step's own tracked
-  process, same as any other running leaf -- electricity's own version of this (its
-  `TryFinally` region's `finally:` runs against a token fully disconnected from the real one,
-  so nothing on it would otherwise ever see *any* signal) keeps a separate, process-wide
-  registry of processes started this way for exactly that second-signal kill.
+  still ends a `finally:` step's own tracked process, same as every other one of the run. It
+  goes by no token (a `finally:` runs against one that is disconnected from the real one, so
+  nothing on it ever sees *any* signal), but by the process-wide list in
+  `electricity_tools::run_processes`. Every process is in it from the start itself on: the
+  second signal waits for a start that is under way, and no other one begins after it, so
+  nothing is left however close the two signals are (#1083). A `service` is in it only until
+  it has its record.
 - the state an interrupted run leaves is **otherwise unchanged**: an interrupted leaf's or
   branch's result is not recorded and not merged, whether it was already running or never
   started — an interrupted parallel/tree step is not merged, `--resume` reruns it like any other
