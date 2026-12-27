@@ -1,0 +1,6 @@
+# A version is installed only once it has been published for three days (4320 minutes): time for
+# a bad release to be noticed and pulled. This applies when versions are chosen (pnpm add, pnpm
+# update), not when installing from the lock file.
+minimumReleaseAge: 4320
+packages:
+  - .

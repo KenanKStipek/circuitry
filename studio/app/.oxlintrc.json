@@ -1,0 +1,47 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // oxlint's default rules (the "correctness" category), and the type-aware ones among them, since
+  // `pnpm lint` runs `oxlint --type-aware`, which uses oxlint-tsgolint.
+  //
+  // eslint-plugin-solid runs as a JS plugin. The solid/* rules below are the plugin's
+  // "typescript" preset plus what its "v2" preset adds for Solid 2: settings.solid.version 2
+  // switches the version-aware rules (reactivity, imports, event-handlers, jsx-no-undef) to
+  // Solid 2's semantics, and the rules after "Solid 2" below are the 2.0-only ones.
+  "jsPlugins": ["eslint-plugin-solid"],
+  "settings": { "solid": { "version": 2 } },
+  "ignorePatterns": ["src/core/bindings.ts", "dist", "src-tauri"],
+  "rules": {
+    // Replaced by solid/no-unassigned-vars, as the plugin's preset does: the core rule can't see
+    // that `ref={el}` assigns `el`.
+    "no-unassigned-vars": "off",
+
+    "solid/jsx-no-duplicate-props": "error",
+    "solid/jsx-no-undef": ["error", { "typescriptEnabled": true }],
+    "solid/jsx-uses-vars": "error",
+    "solid/no-unassigned-vars": "error",
+    "solid/validate-jsx-nesting": "error",
+    "solid/no-innerhtml": "error",
+    "solid/jsx-no-script-url": "error",
+    "solid/components-return-once": "warn",
+    "solid/no-destructure": "error",
+    "solid/prefer-for": "error",
+    "solid/reactivity": "warn",
+    "solid/imports": "warn",
+    "solid/style-prop": "warn",
+    "solid/self-closing-comp": "warn",
+
+    // Solid 2 (the plugin's v2 preset). Errors are near-certain bugs; the warnings are heuristics.
+    "solid/removed-api": "error",
+    "solid/no-single-arg-create-effect": "error",
+    "solid/no-store-mutation-outside-setter": "error",
+    "solid/no-write-in-pure-computation": "error",
+    "solid/no-unused-signal": "warn",
+    "solid/no-accessor-as-prop": "error",
+    "solid/no-boolean-enumerated-attribute": "error",
+    "solid/prefer-structured-class": "warn",
+    // Only camelCase onClick is an event handler in Solid 2; onclick is a plain attribute.
+    "solid/event-handlers": "error",
+    // className and htmlFor are plain attributes the DOM ignores.
+    "solid/no-react-specific-props": "error"
+  }
+}

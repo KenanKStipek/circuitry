@@ -1,0 +1,132 @@
+import type { MenuCommand, MenuPlace } from "../core/core";
+import { SCREEN_NAMES, TABS, type Screen, type Studio } from "../studio";
+import { accelerator } from "./keys";
+
+/**
+ * One thing a person can do. This table is the only place that knows it: the keyboard, the command
+ * palette, the native menu, the key line and the help sheet are all made from it.
+ */
+export type Command = {
+  id: string;
+  /** In Title Case, as it's shown everywhere. */
+  name: string;
+  /** Like `mod+k`: see keys.ts. */
+  keys?: string;
+  /** The one screen it belongs to. Without it, it's everywhere. */
+  screen?: Screen;
+  /** Where it is in the native menu, if it's there. */
+  menu?: MenuPlace;
+  /** Whether it's in the key line: on every screen, or only on those with a tab. */
+  keyLine?: "always" | "tabs" | "end";
+  /** It runs, stops or deletes something, or can't be undone: the mouse acts when its button comes up. */
+  waitsForRelease?: true;
+  /** Whether it can be done now. Without it, always. */
+  when?: (studio: Studio) => boolean;
+  /** What it does. Without it, the part of the screen that has the focus does it, and here are only its keys. */
+  run?: (studio: Studio) => void;
+};
+
+export const COMMANDS: Command[] = [
+  { id: "themes.move", name: "Theme", keys: "arrows", screen: "settings", keyLine: "always" },
+  { id: "themes.use", name: "Use", keys: "enter", screen: "settings", keyLine: "always" },
+  {
+    id: "folder.open",
+    name: "Open a Folder…",
+    keys: "mod+o",
+    menu: "file",
+    keyLine: "tabs",
+    run: (studio) => void studio.openFolder(),
+  },
+  ...TABS.map((tab, index): Command => ({
+    id: `screen.${tab}`,
+    name: SCREEN_NAMES[tab],
+    keys: String(index),
+    menu: "view",
+    run: (studio) => studio.show(tab),
+  })),
+  {
+    id: "themes.next",
+    name: "Next Theme",
+    keys: "shift+t",
+    menu: "view",
+    keyLine: "always",
+    run: (studio) => studio.nextTheme(),
+  },
+  {
+    id: "drawer.toggle",
+    name: "Left Pane",
+    keys: "mod+b",
+    screen: "settings",
+    keyLine: "always",
+    when: (studio) => studio.narrow(),
+    run: (studio) => studio.setDrawerOpen(!studio.drawerOpen()),
+  },
+  {
+    id: "settings.open",
+    name: "Settings…",
+    keys: "mod+,",
+    menu: "app",
+    keyLine: "tabs",
+    when: (studio) => studio.screen() !== "settings",
+    run: (studio) => studio.openSettings(),
+  },
+  {
+    id: "settings.close",
+    name: "Close",
+    keys: "escape",
+    screen: "settings",
+    keyLine: "always",
+    run: (studio) => studio.closeSettings(),
+  },
+  {
+    id: "palette.open",
+    name: "Commands",
+    keys: "mod+k",
+    menu: "view",
+    keyLine: "always",
+    run: (studio) => studio.setPaletteOpen(!studio.paletteOpen()),
+  },
+  {
+    id: "help.open",
+    name: "Help",
+    keys: "?",
+    menu: "help",
+    keyLine: "end",
+    run: (studio) => studio.setHelpOpen(!studio.helpOpen()),
+  },
+];
+
+/** Whether the command can be done on this screen now. */
+export function isAvailable(command: Command, studio: Studio): boolean {
+  return (command.screen === undefined || command.screen === studio.screen()) && (command.when?.(studio) ?? true);
+}
+
+/** Whether the command can be started now. While a dialog is open, only the command that opened it can. */
+export function canRun(command: Command, studio: Studio): boolean {
+  const opener = studio.paletteOpen() ? "palette.open" : studio.helpOpen() ? "help.open" : null;
+  return command.run !== undefined && isAvailable(command, studio) && (opener === null || command.id === opener);
+}
+
+/** Starts a command, if that can be done now. The keyboard, the native menu, the palette and the key line all do it here. */
+export function runCommand(id: string, studio: Studio) {
+  const command = COMMANDS.find((command) => command.id === id);
+  if (command && canRun(command, studio)) command.run?.(studio);
+}
+
+/** The commands in the key line now. */
+export function keyLineCommands(studio: Studio): Command[] {
+  return COMMANDS.filter(
+    (command) =>
+      command.keyLine && isAvailable(command, studio) && !(command.keyLine === "tabs" && studio.screen() === "settings"),
+  );
+}
+
+/** The table as the native menu wants it. */
+export function menuCommands(): MenuCommand[] {
+  return COMMANDS.flatMap(({ id, name, keys, menu }) =>
+    menu ? [{ id, name, place: menu, accelerator: accelerator(keys) }] : [],
+  );
+}
+
+/** What the mouse does with a control for this command: see kit/press.ts. */
+export const pressOf = (command: Command) => (command.waitsForRelease ? "off" : undefined);
