@@ -83,6 +83,7 @@ from __future__ import annotations
 
 import os
 import signal
+import sys
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -132,6 +133,7 @@ class _SignalCount:
 
     def __init__(self) -> None:
         self._count = 0
+        self._stood_in_for: list[FrameType] = []
 
     def is_none(self) -> bool:
         return self._count == 0
@@ -143,15 +145,24 @@ class _SignalCount:
         self._count += 1
         return first
 
+    def stand_in_for(self, handlers: list[FrameType]) -> None:
+        """Record that the handlers running in these frames, interrupted
+        before they had counted themselves, have nothing left to do."""
+        self._stood_in_for.extend(handlers)
 
-def _is_in_handler(frame: FrameType | None) -> bool:
-    """Whether another signal's handler is running at *frame*, which this
-    one's has interrupted."""
+    def has_stand_in(self, handler: FrameType) -> bool:
+        return any(handler is known for known in self._stood_in_for)
+
+
+def _handlers_at(frame: FrameType | None) -> list[FrameType]:
+    """The frames of other signals' handlers that are running at *frame*,
+    which this one's has interrupted."""
+    handlers = []
     while frame is not None:
         if frame.f_code is _HANDLER_CODE:
-            return True
+            handlers.append(frame)
         frame = frame.f_back
-    return False
+    return handlers
 
 
 def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
@@ -160,13 +171,20 @@ def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
         # before the first line of the first one's. That one hasn't counted
         # itself then, and what this one raises would end it before it does:
         # the run would go on as after a single signal (#1083).
-        is_after_another = signal_count.is_none() and _is_in_handler(frame)
+        interrupted = _handlers_at(frame) if signal_count.is_none() else []
         del frame
-        if is_after_another and signum == getattr(signal, "SIGHUP", None):
+        if interrupted and signum == getattr(signal, "SIGHUP", None):
             return
+        signal_count.stand_in_for(interrupted)
         # Counted before touching the token at all: this decides
         # first-vs-second before either branch below does anything else.
-        first = signal_count.note() and not is_after_another
+        first = signal_count.note() and not interrupted
+        if signal_count.has_stand_in(sys._getframe()):
+            # The one that interrupted this one was the second signal, and is
+            # done: the end of the start that both have interrupted ends the
+            # process. Going on here would be a third signal, which doesn't
+            # wait for that, and leaves what is being started running (#1083).
+            return
         if not first:
             if signum == getattr(signal, "SIGHUP", None):
                 # Every further SIGHUP is a no-op once cancellation has

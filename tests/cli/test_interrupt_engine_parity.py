@@ -1067,13 +1067,16 @@ def _processes_with(text: str) -> list[str]:
     return [line.strip() for line in listing.stdout.splitlines() if text in line]
 
 
+@pytest.mark.parametrize("flow", ("tree", "chain"))
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_second_signal_right_after_the_first_leaves_no_process(
-    tmp_path: Path, electricity_binary: Path, engine: str,
+    tmp_path: Path, electricity_binary: Path, engine: str, flow: str,
 ) -> None:
     """#1083: 0 to 10 ms after the first signal, steps are being started, by
-    the body as well as by `finally:`. SIGINT and then SIGTERM, since two of
-    the same can become one before the program sees them."""
+    the body as well as by `finally:`. In `cof` those of a tree start on
+    threads, and those of a chain on the main one, where a signal's handler
+    interrupts the start. SIGINT and then SIGTERM, since two of the same can
+    become one before the program sees them."""
     env = _sandboxed_env(tmp_path)
     left: dict[int, list[str]] = {}
     for gap_ms in range(11):
@@ -1083,17 +1086,17 @@ def test_a_second_signal_right_after_the_first_leaves_no_process(
         case_dir = tmp_path / mark
         case_dir.mkdir()
 
-        def parallel_steps(name: str, mark: str = mark) -> str:
+        def steps_of(name: str, mark: str = mark) -> str:
             steps = "".join(
                 _shell_step(f"step_{n}", f"sleep 60; : {mark}", indent="      ")
                 for n in range(6)
             )
-            return f"  - type: dynamic\n    name: {name}\n    flow: tree\n    effects:\n{steps}"
+            return f"  - type: dynamic\n    name: {name}\n    flow: {flow}\n    effects:\n{steps}"
 
         document = case_dir / "orchestration.yml"
         document.write_text(
             "effects:\n" + _shell_step("first", "touch started", indent="  ")
-            + parallel_steps("body") + "finally:\n" + parallel_steps("cleanup"),
+            + steps_of("body") + "finally:\n" + steps_of("cleanup"),
             encoding="utf-8",
         )
         proc = subprocess.Popen(
