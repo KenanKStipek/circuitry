@@ -7,6 +7,8 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu, SubmenuBuilder};
 use tauri::{AppHandle, Wry};
 use tauri_specta::Event;
 
+use crate::window;
+
 /// Where a command is in the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
@@ -34,7 +36,13 @@ pub struct MenuChosen {
     pub id: String,
 }
 
+/// The system's own entry ends the app at once on macOS. This one asks about unsaved changes first.
+const QUIT: &str = "quit";
+
 pub fn chosen(app: &AppHandle, id: &str) {
+    if id == QUIT {
+        return window::quit(app);
+    }
     // Fails only when no window is left to hear it.
     let _ = MenuChosen { id: id.to_string() }.emit(app);
 }
@@ -56,6 +64,11 @@ pub fn set(app: &AppHandle, commands: &[MenuCommand]) -> tauri::Result<()> {
             .collect()
     };
     let menu = Menu::new(app)?;
+    let quit = match cfg!(target_os = "macos") {
+        true => "Quit Circuitry Studio",
+        false => "Quit",
+    };
+    let quit = MenuItem::with_id(app, QUIT, quit, true, Some("CmdOrCtrl+Q"))?;
     if cfg!(target_os = "macos") {
         let mut own = SubmenuBuilder::new(app, "Circuitry Studio")
             .about(None)
@@ -71,7 +84,7 @@ pub fn set(app: &AppHandle, commands: &[MenuCommand]) -> tauri::Result<()> {
             .hide_others()
             .show_all()
             .separator()
-            .quit()
+            .item(&quit)
             .build()?;
         menu.append(&own)?;
         menu.append(&with_items(app, "File", &at(MenuPlace::File)?)?)?;
@@ -82,7 +95,7 @@ pub fn set(app: &AppHandle, commands: &[MenuCommand]) -> tauri::Result<()> {
             file.append(item)?;
         }
         file.append(&PredefinedMenuItem::separator(app)?)?;
-        file.append(&PredefinedMenuItem::quit(app, None)?)?;
+        file.append(&quit)?;
         menu.append(&file)?;
     }
     let edit = SubmenuBuilder::new(app, "Edit");

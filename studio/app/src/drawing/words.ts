@@ -19,6 +19,9 @@ export function noteOf(step: Step): string {
 const CONTAINERS = ["dynamic", "loop", "reflector", "use"];
 export const isContainer = (step: Step) => CONTAINERS.includes(step.kind);
 
+/** Whether the steps in it run side by side: its own, or those of the document that it uses. A loop has passes. */
+export const isTree = (step: Step) => step.flow === "tree" && (step.kind === "dynamic" || step.kind === "use");
+
 /** What a folded frame, or one without a step, says instead of showing them. */
 export const foldedNote = (step: Step) => {
   const count = countSteps(step.steps);

@@ -2,11 +2,14 @@
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+use specta::Type;
 use studio_core::settings::Settings;
 use studio_core::themes;
 use tauri::window::Color;
 use tauri::{App, AppHandle, Manager, Theme, Url, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_window_state::{StateFlags, WindowExt};
+use tauri_specta::Event;
 
 use crate::commands::Studio;
 
@@ -56,6 +59,22 @@ fn is_the_page(url: &Url) -> bool {
     url.scheme() == "tauri"
         || url.host_str() == Some("tauri.localhost")
         || (cfg!(debug_assertions) && url.host_str() == Some("localhost"))
+}
+
+/// The window should close, or the app quit, while the page has changes that aren't saved. The page
+/// asks the person, and calls `leave`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct LeaveAsked;
+
+/// Asks the page before its unsaved changes are lost. Without any, nothing is asked.
+pub fn asks_the_page(app: &AppHandle) -> bool {
+    app.state::<Studio>().has_unsaved() && LeaveAsked.emit(app).is_ok()
+}
+
+pub fn quit(app: &AppHandle) {
+    if !asks_the_page(app) {
+        app.exit(0);
+    }
 }
 
 pub fn bring_to_front(app: &AppHandle) {
