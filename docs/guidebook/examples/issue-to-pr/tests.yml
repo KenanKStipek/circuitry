@@ -1,0 +1,57 @@
+interface:
+  inputs:
+    folder:
+      type: string
+      required: true
+      description: Where the tests are run.
+    options:
+      type: array
+      default: [-q, --tb=short]
+      description: What pytest gets on its command line.
+  outputs:
+    passed:
+      type: boolean
+      path: prime.passed.value
+    failures:
+      type: array
+      path: prime.failures.value
+      description: The names of the tests that failed.
+    report:
+      type: string
+      path: prime.pytest.value
+
+effects:
+  - type: tool
+    name: command
+    provider: cel
+    params:
+      expr: >-
+        ['run', '--rm', '--network=none', '--memory=1g',
+        '--pids-limit=100', '--user=1000',
+        '--volume=.:/code:ro', '--workdir=/code', 'durations-tests',
+        'timeout', '100', 'pytest', '-p', 'no:cacheprovider']
+        + state.input.options
+
+  - type: tool
+    name: pytest
+    provider: docker
+    timeout_ms: 120000
+    expect: "meta.exit_code < 100"
+    params:
+      args: {from: prime.command.value}
+      cwd: {from: input.folder}
+      allow_nonzero: true
+
+  - type: tool
+    name: passed
+    provider: cel
+    params:
+      expr: "state.prime.pytest.meta.exit_code == 0"
+
+  - type: tool
+    name: failures
+    provider: regex
+    params:
+      pattern: "^FAILED (\\S+)"
+      flags: [MULTILINE]
+      input: {from: prime.pytest.value}

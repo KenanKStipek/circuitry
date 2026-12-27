@@ -35,13 +35,12 @@ from circuitry import validate_orchestration
 GUIDEBOOK = Path("docs/guidebook")
 # The running example as it stands after a chapter, NN-name.yml, and the documents
 # that it uses.
-PROFILES = sorted((GUIDEBOOK / "examples" / "profiles").glob("*.yml"))
+PROFILES = sorted((GUIDEBOOK / "examples").rglob("profiles/*.yml"))
 EXAMPLES = sorted({*(GUIDEBOOK / "examples").rglob("*.yml")} - {*PROFILES})
-# Chapters whose code fits a printed page.
-FITTING_CHAPTERS = [
-    path.name for path in sorted(GUIDEBOOK.glob("[01][0-9]-*.md")) if path.name < "15"
-]
-PAGE_WIDTH = 68
+# What the book consists of; the other two files are for whoever reads it on GitHub, or builds it.
+BOOK = [path.name for path in sorted(GUIDEBOOK.glob("*.md")) if path.name not in ("README.md", "build.md")]
+# The characters of code that fit into a line of the PDF's page.
+PAGE_WIDTH = 78
 CODE_BLOCK = re.compile(r"^```[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 FENCE = re.compile(r"^```yaml[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
@@ -184,7 +183,7 @@ def test_the_first_example_is_what_its_chapter_arrives_at() -> None:
 def test_code_fits_a_printed_page() -> None:
     blocks = {
         name: "\n".join(CODE_BLOCK.findall((GUIDEBOOK / name).read_text("utf-8")))
-        for name in FITTING_CHAPTERS
+        for name in BOOK
     }
     blocks |= {str(path): path.read_text("utf-8") for path in [*EXAMPLES, *PROFILES]}
     long = [

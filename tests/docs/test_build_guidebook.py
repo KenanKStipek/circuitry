@@ -7,7 +7,9 @@ neither pandoc nor LaTeX.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -38,7 +40,7 @@ def _sources(script: ModuleType) -> list[Path]:
 def test_every_code_block_is_in_the_book_as_it_is_in_its_chapter(
     script: ModuleType,
 ) -> None:
-    book = CODE_BLOCK.findall(script.assemble(None))
+    book = CODE_BLOCK.findall(script.assemble())
     blocks = [
         block
         for source in _sources(script)
@@ -54,7 +56,7 @@ def test_every_code_block_is_in_the_book_as_it_is_in_its_chapter(
 
 
 def test_every_heading_is_one_level_down(script: ModuleType) -> None:
-    book = HEADING.findall(CODE_BLOCK.sub("", script.assemble(None)))
+    book = HEADING.findall(CODE_BLOCK.sub("", script.assemble()))
     for source in _sources(script):
         text = CODE_BLOCK.sub("", source.read_text(encoding="utf-8"))
         for marks, title in HEADING.findall(text):
@@ -88,7 +90,7 @@ def test_the_book_has_every_file_of_the_guidebook(script: ModuleType) -> None:
 def test_the_front_matter_stands_before_the_first_chapter(
     script: ModuleType, for_epub: bool
 ) -> None:
-    book = script.assemble(None, for_epub=for_epub)
+    book = script.assemble(for_epub=for_epub)
     before = book[: book.index("First run {#first-run}")]
     front = script.front_matter()
     for piece in ("acknowledgements", "preface"):
@@ -102,7 +104,7 @@ def test_the_front_matter_stands_before_the_first_chapter(
 
 
 def test_part_two_begins_with_its_opening(script: ModuleType) -> None:
-    book = script.assemble(None)
+    book = script.assemble()
     part = book.index("\n# The machine steering itself\n")
     opening = book.index("\n## What Circuitry borrows from Gordon Pask {-}\n")
     assert book.index("\n## Errors {#errors}\n") < part < opening
@@ -110,7 +112,7 @@ def test_part_two_begins_with_its_opening(script: ModuleType) -> None:
 
 
 def test_an_epub_has_the_numbers_that_the_text_uses(script: ModuleType) -> None:
-    book = script.assemble(None, for_epub=True)
+    book = script.assemble(for_epub=True)
     for name in script.chapters():
         title = script._chapter_title((script.GUIDEBOOK / name).read_text("utf-8"))
         assert f"\n## {int(name[:2])}. {title} {{#" in book
@@ -118,7 +120,7 @@ def test_an_epub_has_the_numbers_that_the_text_uses(script: ModuleType) -> None:
 
 
 def test_every_link_inside_the_book_has_its_heading(script: ModuleType) -> None:
-    book = CODE_BLOCK.sub("", script.assemble(None))
+    book = CODE_BLOCK.sub("", script.assemble())
     pinned = set(re.findall(r"\{#([\w-]+)\}$", book, re.MULTILINE))
     titles = {script._slug(title) for _, title in HEADING.findall(book)}
     links = set(re.findall(r"\]\(#([^)]+)\)", book))
@@ -130,7 +132,17 @@ def test_a_chapter_s_picture_is_in_the_book_itself(script: ModuleType) -> None:
     [(caption, target)] = re.findall(r"!\[([^\]]+)\]\(([^)]+)\)", chapter)
     picture = (script.GUIDEBOOK / target).resolve()
     assert picture.is_file()
-    assert f"![{caption}]({picture})" in script.assemble(None)
+    assert f"![{caption}]({picture})" in script.assemble()
+
+
+@pytest.mark.parametrize("for_epub", [False, True], ids=["pdf", "epub"])
+def test_the_drawing_of_the_language_stands_before_the_first_chapter(
+    script: ModuleType, for_epub: bool
+) -> None:
+    book = script.assemble(for_epub=for_epub, paper=not for_epub)
+    drawing = f"]({script.ASSETS / 'shape-of-the-language.svg'})"
+    before = script.WHERE_THE_FILES_ARE if not for_epub else "## About this book {-}"
+    assert book.index(before) < book.index(drawing) < book.index("First run {#first-run}")
 
 
 def test_the_appendices_from_the_code_are_up_to_date() -> None:
@@ -163,36 +175,79 @@ def test_a_heading_is_not_left_alone_above_a_code_block(script: ModuleType) -> N
 
 def test_a_table_stays_on_one_page(script: ModuleType) -> None:
     table = "| a | b |\n| --- | --- |\n| 1 | 2 |\n"
-    assert _asked(script, f"One.\n\n{table}\nTwo.\n\n{table}") == ["6", "6"]
-    # Its last cell takes three lines of half the page's width.
-    wide = f"| a | b |\n| --- | --- |\n| 1 | {'x' * 100} |\n"
-    assert _asked(script, f"One.\n\n{wide}") == ["8"]
+    assert _asked(script, f"One.\n\n{table}\nTwo.\n\n{table}") == ["5", "5"]
+    # Its last cell takes two lines of the page.
+    wide = f"| a | b |\n| --- | --- |\n| 1 | {'word ' * 20} |\n"
+    assert _asked(script, f"One.\n\n{wide}") == ["6"]
+    # A long one can go on, on the next page.
     assert _asked(script, "| a |\n| --- |\n" + "| x |\n" * 40) == ["9"]
     assert _asked(script, f"```\n{table}```\n") == ["4"]
     book = script.room_for_blocks(f"### The shape\n\n{table}")
-    assert book.index("\\roomfor{10}") < book.index("### The shape")
+    assert book.index("\\roomfor{9}") < book.index("### The shape")
+
+
+def test_each_chapter_of_the_pdf_says_where_it_begins_and_ends(
+    script: ModuleType,
+) -> None:
+    """`_typeset` takes a chapter's last few lines back to the page before by these."""
+    marks = re.compile(r"\\chapter(begins|ends)\{([\w-]+)\}")
+    names = [Path(name).stem for name in [*script.chapters(), *script.APPENDICES]]
+    expected = [(what, name) for name in names for what in ("begins", "ends")]
+    assert marks.findall(script.assemble()) == expected
+    assert not marks.search(script.assemble(for_epub=True))
+
+
+def test_a_chapter_with_a_few_lines_on_its_last_page_is_found(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    """The heights are in XeTeX's scaled points, from the bottom of the page."""
+
+    def line(name: str, points: int) -> str:
+        return f"\\lastline{{{name}}}{{{points * 65782}}}\n"
+
+    (tmp_path / "book.aux").write_text(
+        line("02-prompt", 640) + line("grammar", 200) + line("03-dynamic", 58)
+    )
+    assert script._short_ends(tmp_path) == {"02-prompt"}
+
+
+def test_the_edition_on_paper_says_where_its_files_are(script: ModuleType) -> None:
+    assert script.WHERE_THE_FILES_ARE in script.assemble(paper=True)
+    assert script.WHERE_THE_FILES_ARE not in script.assemble()
 
 
 def test_asking_for_room_changes_nothing_else(script: ModuleType) -> None:
-    book = script.assemble(None)
+    book = script.assemble()
     asked = re.compile(r"\n```\{=latex\}\n\\roomfor\{\d+\}\n```\n\n")
     assert asked.sub("", script.room_for_blocks(book)) == book
     assert len(asked.findall(script.room_for_blocks(book))) > 100
 
 
-def test_the_cover_s_font_is_a_file_where_fontconfig_knows_one(
-    script: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("kept", [None, "work"], ids=["a temporary folder", "GUIDEBOOK_WORK"])
+def test_a_relative_folder_is_the_one_where_the_script_was_started(
+    script: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kept: str | None,
 ) -> None:
-    font = tmp_path / "DejaVuSans.ttf"
-    said = str(font)
-    monkeypatch.setattr(script.shutil, "which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(
-        script.subprocess,
-        "run",
-        lambda command, **_: subprocess.CompletedProcess(command, 0, stdout=said),
-    )
-    assert script._cover_font() == "DejaVu-Sans"
-    font.touch()
-    assert script._cover_font() == said
-    monkeypatch.setattr(script.shutil, "which", lambda name: None)
-    assert script._cover_font() == "DejaVu-Sans"
+    """pandoc runs in a folder of its own, where a relative path would lead elsewhere."""
+
+    def pandoc(command: list[str], *, cwd: Path, stdin: str) -> str:
+        for option in command:
+            if option.startswith("--css="):
+                assert (cwd / option.removeprefix("--css=")).is_file()
+        if "-o" in command:
+            target = cwd / command[command.index("-o") + 1]
+            target.parent.mkdir(parents=True, exist_ok=True)  # as pandoc does
+            target.write_text("the book", encoding="utf-8")
+        return json.dumps({"pandoc-api-version": [1, 23], "meta": {}, "blocks": []})
+
+    monkeypatch.setattr(script, "_run", pandoc)
+    monkeypatch.setattr(shutil, "which", lambda program: program)
+    if kept is None:
+        monkeypatch.delenv("GUIDEBOOK_WORK", raising=False)
+    else:
+        monkeypatch.setenv("GUIDEBOOK_WORK", kept)
+    monkeypatch.chdir(tmp_path)
+    script.build(Path("out"), pdf=False, epub=True)
+    assert (tmp_path / "out" / "circuitry-guidebook.epub").read_text("utf-8") == "the book"

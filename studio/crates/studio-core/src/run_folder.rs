@@ -12,7 +12,7 @@ use oscilloscope_core::{registry, system};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::engine::{Engine, EngineName, write_private};
+use crate::engine::{self, Engine, EngineName, write_private};
 use crate::places::Places;
 use crate::run_reader::RunFiles;
 use crate::shell::Environment;
@@ -112,7 +112,7 @@ impl RunFolder {
             .stdout(output(STDOUT)?)
             .stderr(output(STDERR)?);
         system::in_its_own_group(&mut command);
-        let mut child = command.spawn().map_err(failed)?;
+        let mut child = engine::start(&mut command).map_err(failed)?;
         let run = RunFolder {
             path: folder.path().to_path_buf(),
             note: Note {

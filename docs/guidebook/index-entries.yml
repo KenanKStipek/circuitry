@@ -1,0 +1,1718 @@
+# The index of the guidebook. `scripts/guidebook/index.py` says how an entry is written.
+#
+# Each place is a chapter and a short piece of its text, which has to stand there once.
+# Who changes that text changes it here, too: tests/docs/test_guidebook_index.py says where.
+
+- term: "`&lt;` and `&quot;` in a text"
+  at:
+    - [05-tools, "it rewrites four characters"]
+- term: "`--` before an argument"
+  at:
+    - [05-tools, "What about the lonely"]
+- term: "`{{#path}}...{{/path}}`"
+  at:
+    - [04-state, "repeats a piece of the template"]
+- term: "`{{...}}`"
+  at:
+    - [01-first-run, "What stands in double braces"]
+- term: "`{{> name}}`"
+  at:
+    - [02-prompt, "put it where you need it with"]
+- term: "`{{^path}}...{{/path}}`"
+  at:
+    - [04-state, "is the opposite, and stands only"]
+- term: "`{{{...}}}`"
+  at:
+    - [05-tools, "Three braces leave everything alone"]
+- term: adapters
+  sub:
+    - term: list of all
+      at:
+        - [catalog, "An adapter carries one call out"]
+    - term: settings of
+      at:
+        - [11-configuration, "each adapter can have settings of its own"]
+    - term: what they are
+      at:
+        - [11-configuration, "is the part of Circuitry that talks to one source"]
+        - [02-prompt, "An *adapter* is the part of Circuitry"]
+    - term: writing one
+      at:
+        - [19-embedding, "It is an object with a name and a function"]
+- term: "`agent` (tool)"
+  at:
+    - [05-tools, "tool gives such a task to a coding agent"]
+- term: agent loop
+  at:
+    - [20-issue-to-pull-request, "It is one `while` loop"]
+    - [20-issue-to-pull-request, "Which of the two should you take"]
+- term: agents
+  see: [agent loop, coding agents, "issue agent, the whole"]
+- term: aliases of adapters
+  at:
+    - [11-configuration, "Give it a name of its own, an *alias*"]
+- term: "`--allow-capabilities`"
+  at:
+    - [12-trust, "The second one holds for this run only"]
+- term: "`allow_capabilities`"
+  at:
+    - [19-embedding, "A program can also give the yes itself"]
+- term: "`allowed_commands`"
+  at:
+    - [05-tools, "Without `allowed_commands` it runs"]
+  sub:
+    - term: in the configuration
+      at:
+        - [12-trust, "You can limit them for all documents"]
+- term: "`allow_nonzero`"
+  at:
+    - [05-tools, "lets the step succeed whatever the number"]
+- term: "`allow_tools`"
+  sub:
+    - term: of a reflector
+      at:
+        - [09-reflector, "A plan may use the tools that your document"]
+    - term: "of a `use`"
+      at:
+        - [12-trust, "Such steps can use the tools"]
+- term: answers
+  sub:
+    - term: in the wrong form
+      at:
+        - [02-prompt, "What the model did say is in the state"]
+    - term: that are wrong
+      at:
+        - [02-prompt, "A type is a promise about the form"]
+    - term: that differ from run to run
+      at:
+        - [01-first-run, "Some models give the same answer"]
+- term: API keys
+  sub:
+    - term: for a service
+      at:
+        - [12-trust, "Never write a key into a document"]
+    - term: in the environment
+      at:
+        - [11-configuration, "The adapters read them from the environment"]
+        - [01-first-run, "Put your key into the environment"]
+- term: "`api_key_env`"
+  at:
+    - [11-configuration, "says in which variable the key is"]
+- term: "`assets`"
+  at:
+    - [02-prompt, "`ref` is the path of a file"]
+- term: "`backoff_ms`"
+  at:
+    - [06-errors, "is the longest wait before"]
+- term: backticks on a command line
+  at:
+    - [15-running, "Between double quotes, your shell takes"]
+- term: bands
+  at:
+    - [13-complexity, "Each line of the table is a *band*"]
+  sub:
+    - term: finding the line between
+      at:
+        - [13-complexity, "Run the agent with the large model for everything"]
+    - term: in a profile
+      at:
+        - [13-complexity, "A profile can also talk about the bands"]
+    - term: rules about them
+      at:
+        - [13-complexity, "The last band has no `max`"]
+- term: "`base_url`"
+  at:
+    - [12-trust, "It uses no tool, so nobody would be asked"]
+- term: branch
+  see: ["`if`", "`tree`"]
+- term: branches
+  sub:
+    - term: in Git
+      at:
+        - [20-issue-to-pull-request, "The branch stays when the copy is removed"]
+    - term: of a tree
+      at:
+        - [03-dynamic, "All steps of a tree start from the same state"]
+- term: "`budget_tokens`"
+  at:
+    - [14-decomposition, "New are the two lines with `split`"]
+- term: cache of a provider
+  at:
+    - [16-watching, "If a provider reads a part of a prompt"]
+- term: capabilities
+  at:
+    - [12-trust, "messages call them *capabilities*"]
+  sub:
+    - term: "`env`"
+      at:
+        - [12-trust, "read environment variables, where"]
+    - term: "`fs-write` and `fs-read`"
+      at:
+        - [12-trust, "can read files too, so a tool with one"]
+    - term: "`network`"
+      at:
+        - [12-trust, "Together, those two words mean"]
+    - term: "`python_eval`"
+      at:
+        - [12-trust, "run Python that is in the document"]
+    - term: "`shell`"
+      at:
+        - [12-trust, "With `shell`, a document can ask"]
+- term: CEL
+  at:
+    - [04-state, "there is a second language"]
+- term: "`cel` (tool)"
+  at:
+    - [05-tools, "It can answer with anything"]
+    - [04-state, "A small tool called `cel`"]
+- term: "`chain`"
+  at:
+    - [03-dynamic, "In a `chain`, each step waits"]
+- term: "chain, loop or reflector?"
+  at:
+    - [09-reflector, "So ask yourself three things"]
+- term: changing a document before it goes on
+  at:
+    - [17-resuming, "Often a run has failed because something"]
+- term: checking the result of a step
+  at:
+    - [18-testing, "a step says what must be true of its result"]
+- term: checks before a run
+  at:
+    - [06-errors, "checks two things at the start"]
+- term: CI
+  see: [GitHub Actions]
+- term: Circuitry Studio
+  see: [Studio]
+- term: "`circuitry.config.json`"
+  at:
+    - [11-configuration, "what is right for this project"]
+- term: "`CircuitryExecutionError`"
+  at:
+    - [19-embedding, "raises a `CircuitryExecutionError`"]
+- term: citations
+  at:
+    - [05-tools, "its sources are in `meta.citations`"]
+- term: classifying a text
+  at:
+    - [07-if, "has a document for finding the kind"]
+- term: Claude Code
+  sub:
+    - term: as a tool of a document
+      at:
+        - [05-tools, "Claude Code or pi, which"]
+    - term: running a document from
+      at:
+        - [19-embedding, "is a server that gives documents to a chat"]
+        - [19-embedding, "For Claude Code, put this into a file"]
+- term: "`claude_code` (adapter)"
+  at:
+    - [11-configuration, "If you use Claude Code or pi"]
+- term: cleaning up
+  at:
+    - [06-errors, "It has to remove it every time"]
+  also: ["`finally`"]
+- term: code written by a model
+  sub:
+    - term: locking it in
+      at:
+        - [12-trust, "The agent runs what a model has written when"]
+    - term: tried out by tests
+      at:
+        - [08-loop, "The condition is the exit code of `pytest`"]
+- term: coding agents
+  at:
+    - [05-tools, "tool gives such a task to a coding agent"]
+  sub:
+    - term: what holds them back
+      at:
+        - [12-trust, "starts programs all by itself"]
+        - [05-tools, "**The agent is not locked in.**"]
+  also: ["`agent` (tool)"]
+- term: "`/cof`"
+  at:
+    - [19-embedding, "explains all this to the model"]
+- term: "`cof` (all commands)"
+  at:
+    - [options, "Every"]
+    - [15-running, "All commands with all their options"]
+- term: "`cof check`"
+  at:
+    - [01-first-run, "`cof run` makes the same check"]
+- term: "`cof doctor`"
+  at:
+    - [11-configuration, "shows which files count"]
+    - [01-first-run, "`cof doctor` tells you at any time"]
+- term: "`cof eject`"
+  at:
+    - [10-composition, "puts a copy of it into the folder"]
+- term: "`cof gen`"
+  at:
+    - [15-running, "takes a name and one sentence"]
+- term: "`cof info`"
+  at:
+    - [10-composition, "one of them, with a table of its inputs"]
+- term: "`cof library refresh`"
+  at:
+    - [10-composition, "fetches it, and nothing else"]
+- term: "`cof list`"
+  at:
+    - [10-composition, "shows them all, and"]
+- term: "`cof man`"
+  at:
+    - [15-running, "opens its page in the manual"]
+- term: "`cof run`"
+  at:
+    - [01-first-run, "makes the same check before it starts"]
+    - [03-dynamic, "It is also a good last step"]
+- term: "`cof score`"
+  at:
+    - [13-complexity, "shows the scores of a document without"]
+- term: "`cof setup`"
+  at:
+    - [01-first-run, "The second one looks for models"]
+- term: "`cof trust`"
+  at:
+    - [12-trust, "Before you run it, ask what it needs"]
+  sub:
+    - term: for a project
+      at:
+        - [12-trust, "is the same problem in a file of its own"]
+- term: "`cof tui`"
+  at:
+    - [15-running, "opens Circuitry as a set of screens"]
+- term: "`cof untrust`"
+  at:
+    - [12-trust, "takes one back"]
+- term: "`cof wizard`"
+  at:
+    - [15-running, "is a conversation. The model can ask"]
+- term: "`collect`"
+  at:
+    - [08-loop, "puts the value of the step"]
+- term: composition
+  at:
+    - [10-composition, "A document can run another document as one"]
+- term: "`concurrency_groups`"
+  at:
+    - [11-configuration, "The second line makes a queue"]
+- term: conditional
+  see: ["`if`"]
+- term: conditions
+  at:
+    - [07-if, "step has a condition, under"]
+- term: "`--config`"
+  at:
+    - [11-configuration, "that file takes the place of both"]
+- term: "`config.json`"
+  at:
+    - [11-configuration, "Who that is stands in"]
+    - [01-first-run, "writes your answer into a file"]
+- term: configuration
+  at:
+    - [11-configuration, "A document says what to do. Your"]
+- term: containers
+  at:
+    - [12-trust, "does stop it. It is a small system"]
+    - [12-trust, "there is no network in it"]
+- term: "context length, a model's"
+  at:
+    - [14-decomposition, "The first is that a text doesn't fit"]
+- term: conversation theory
+  at:
+    - [part-2, "His conversation theory asks"]
+    - [front, "whose writing on conversation theory"]
+- term: costs
+  sub:
+    - term: of a run
+      at:
+        - [16-watching, "The last line that `cof run` prints has the sums"]
+    - term: saving with a small model
+      at:
+        - [13-complexity, "With a provider they are money"]
+  also: [tokens, models]
+- term: "`cost_usd`"
+  at:
+    - [16-watching, "is an amount in dollars"]
+- term: "`criteria`"
+  at:
+    - [07-if, "When the line between the two is hard"]
+- term: "`cron`"
+  at:
+    - [20-issue-to-pull-request, "A line for `cron` that starts it"]
+    - [15-running, "A timer such as `cron` starts in your home"]
+- term: Ctrl-C
+  at:
+    - [17-resuming, "In the first four cases the"]
+    - [06-errors, "We stopped a run with Ctrl-C"]
+- term: "`cwd`"
+  at:
+    - [05-tools, "the folder to run it in"]
+- term: databases
+  at:
+    - [05-tools, "send a query to a database"]
+  sub:
+    - term: of runs
+      at:
+        - [17-resuming, "A database keeps them all"]
+        - [17-resuming, "The other backends are"]
+- term: debugging
+  see: [looking into a run]
+- term: "decisions, looking them up"
+  at:
+    - [16-watching, "says which way an `if` or a `while` went"]
+- term: "`--decompose-out`"
+  at:
+    - [14-decomposition, "writes every plan into a folder"]
+- term: decomposition
+  at:
+    - [14-decomposition, "To take a task apart, somebody has to understand it"]
+- term: default models
+  at:
+    - [11-configuration, "the adapter uses its own default"]
+- term: "`default_adapter` and `default_model`"
+  at:
+    - [11-configuration, "The first two lines say who answers"]
+- term: "`deterministic`"
+  at:
+    - [02-prompt, "asks for the likeliest answer"]
+- term: Docker
+  at:
+    - [12-trust, "runs containers, and there is a tool for it"]
+- term: "`docker` (tool)"
+  at:
+    - [12-trust, "runs containers, and there is a tool for it"]
+- term: documents
+  sub:
+    - term: calling another one
+      at:
+        - [10-composition, "step runs another document"]
+    - term: from somebody else
+      at:
+        - [12-trust, "Somebody sends you a document"]
+    - term: the first one of your own
+      at:
+        - [01-first-run, "Write this into a file, `triage.yml`"]
+    - term: when to split one
+      at:
+        - [10-composition, "Three reasons are good ones"]
+    - term: without tools
+      at:
+        - [19-embedding, "What runs by itself on a stranger's text gets a document without tools,**"]
+    - term: written by a model
+      at:
+        - [15-running, "A model can write documents, too"]
+  also: ["`interface`", "`use`"]
+- term: "`done`"
+  at:
+    - [09-reflector, "the planner can say `done: true`"]
+- term: downloading a file
+  at:
+    - [05-tools, "A picture or an archive isn't text"]
+- term: "`--dry-run`"
+  at:
+    - [18-testing, "goes through a document without asking a model"]
+- term: duplicates among issues
+  at:
+    - [14-decomposition, "Before anybody repairs a bug, it is good to know"]
+- term: "`dynamic`"
+  at:
+    - [03-dynamic, "It asks no model and does nothing itself"]
+  sub:
+    - term: in another
+      at:
+        - [03-dynamic, "A step of a tree can be a group again"]
+- term: "`-e`"
+  at:
+    - [04-state, "If the text after the `=` is JSON"]
+    - [01-first-run, "gave the document an *input*"]
+    - [01-first-run, "`-e name=World` gave"]
+- term: "`each`"
+  at:
+    - [08-loop, "is the path to the list, without braces"]
+- term: effects (steps)
+  at:
+    - [01-first-run, "a step an *effect*"]
+- term: "`electricity`"
+  at:
+    - [19-embedding, "is a second program that runs the same documents"]
+- term: "`enabled: false`"
+  at:
+    - [11-configuration, "switches a step off"]
+- term: "`enabled_adapters`"
+  at:
+    - [11-configuration, "are lists of names. If a list"]
+- term: "`enabled_tools`"
+  at:
+    - [11-configuration, "are lists of names. If a list"]
+- term: "`.env`"
+  at:
+    - [12-trust, "If they are in the file `.env`"]
+    - [11-configuration, "put them into a file `.env`"]
+- term: "`env` (setting of a tool)"
+  at:
+    - [12-trust, "There are two places for a secret"]
+- term: environment variables
+  sub:
+    - term: "`ANTHROPIC_API_KEY`"
+      at:
+        - [01-first-run, "`export ANTHROPIC_API_KEY=...`"]
+    - term: "`CIRCUITRY_MODEL`"
+      at:
+        - [11-configuration, "one terminal, or a server"]
+    - term: "`CIRCUITRY_TRUST_PROJECT_CONFIG`"
+      at:
+        - [12-trust, "It is meant for a server that only"]
+    - term: "`OPENAI_API_KEY`"
+      at:
+        - [01-first-run, "`export OPENAI_API_KEY=...`"]
+- term: error messages
+  sub:
+    - term: "\"already exists\""
+      at:
+        - [15-running, "Each makes its copy of the repository"]
+    - term: "\"Applied host settings\""
+      at:
+        - [12-trust, "It uses no tool, so nobody would be asked"]
+    - term: "\"changed since the run being resumed\""
+      at:
+        - [17-resuming, "Circuitry can't tell which of the old results"]
+    - term: "\"could not be converted\""
+      at:
+        - [10-composition, "arrives as the text \"404\""]
+    - term: "\"Cycle:\""
+      at:
+        - [10-composition, "That would never end, and"]
+    - term: "\"did not resolve to a value\""
+      at:
+        - [05-tools, "If there is nothing at the path"]
+    - term: "\"didn't finish within 120s\""
+      at:
+        - [11-configuration, "A large model on your own computer"]
+    - term: "\"expect failed\""
+      at:
+        - [18-testing, "Either the tests pass, or at least one"]
+    - term: "\"host_claude only accepts Claude-family models\""
+      at:
+        - [19-embedding, "If your configuration names a model"]
+    - term: "\"is a state namespace\""
+      at:
+        - [04-state, "In a template this is one more path to nothing"]
+    - term: "\"is marked strict\""
+      at:
+        - [07-if, "makes the gap an error:"]
+    - term: "\"JSON schema validation failed\""
+      at:
+        - [02-prompt, "What the model did say is in the state"]
+    - term: "\"missing required input\""
+      at:
+        - [10-composition, "So a misspelled input is an error"]
+    - term: "\"must end with a catch-all band\""
+      at:
+        - [13-complexity, "The message says which it is"]
+    - term: "\"needs capabilities nobody has consented to\""
+      at:
+        - [12-trust, "in a script or on a server, the run stops"]
+    - term: "\"No adapter resolved\""
+      at:
+        - [19-embedding, "The program has given no `config`"]
+    - term: "\"not ready — missing\""
+      at:
+        - [06-errors, "The second is everything that the document will need"]
+    - term: "\"not trusted — skipped\""
+      at:
+        - [11-configuration, "means that nobody has agreed to the file yet"]
+    - term: "\"references unknown effect path(s)\""
+      at:
+        - [11-configuration, "A path that doesn't exist is an error"]
+    - term: "\"running zero iterations\""
+      at:
+        - [08-loop, "That is a gap, not an error. The loop"]
+    - term: "\"'schema' is a required property\""
+      at:
+        - [02-prompt, "**A structured answer without a schema.**"]
+    - term: "\"unknown key\""
+      at:
+        - [01-first-run, "If you misspell a key"]
+- term: errors
+  at:
+    - [06-errors, "A step that fails stops the run"]
+  sub:
+    - term: messages about them
+      at:
+        - [06-errors, "The message is made of names"]
+    - term: which are tried again
+      at:
+        - [06-errors, "Not everything is tried again"]
+  also: [error messages, "`on_error`"]
+- term: escaping in templates
+  at:
+    - [05-tools, "it rewrites four characters"]
+- term: "`--events`"
+  at:
+    - [16-watching, "is a list of what happened, in the order"]
+- term: events
+  at:
+    - [16-watching, "is a list of what happened, in the order"]
+- term: exit codes
+  sub:
+    - term: "after Ctrl-C and `kill`"
+      at:
+        - [17-resuming, "In the first four cases the"]
+    - term: "of `cof run`"
+      at:
+        - [15-running, "The exit code says so, as with every program"]
+        - [06-errors, "itself ends with the exit code 1"]
+    - term: of programs
+      at:
+        - [05-tools, "Programs end with a number"]
+- term: "`expect`"
+  at:
+    - [18-testing, "a step says what must be true of its result"]
+  sub:
+    - term: for a container
+      at:
+        - [12-trust, "is a check of the result (chapter 18)"]
+- term: "`--explain-routing`"
+  at:
+    - [13-complexity, "For each prompt there is a line"]
+- term: expressions
+  see: [CEL]
+- term: "`fail_on_error`"
+  at:
+    - [05-tools, "The status is in"]
+- term: files
+  sub:
+    - term: paths to them
+      at:
+        - [05-tools, "A path like this one starts from"]
+    - term: reading and writing
+      at:
+        - [05-tools, "works with files"]
+- term: "`finally`"
+  at:
+    - [06-errors, "A group can have a `finally`, and so can"]
+  sub:
+    - term: and resuming
+      at:
+        - [17-resuming, "a group or a document with a `finally` gets"]
+- term: "`flow`"
+  at:
+    - [03-dynamic, "A group has one of two flows"]
+  sub:
+    - term: of a loop
+      at:
+        - [08-loop, "starts all passes together"]
+- term: for each
+  see: ["`each`"]
+- term: "`--force`"
+  at:
+    - [17-resuming, "Circuitry can't tell which of the old results"]
+- term: forks
+  at:
+    - [20-issue-to-pull-request, "a copy that belongs to another account"]
+- term: "`{from: ...}`"
+  at:
+    - [05-tools, "takes the value at that path"]
+  also: ["`{{{...}}}`"]
+- term: "`fs` (tool)"
+  at:
+    - [05-tools, "works with files"]
+- term: gaps
+  sub:
+    - term: in a tree
+      at:
+        - [03-dynamic, "**A branch reads its neighbor.**"]
+    - term: in CEL
+      at:
+        - [04-state, "A template can leave out what isn't there"]
+    - term: in templates
+      at:
+        - [04-state, "A path to nothing gives nothing"]
+  also: ["`strict`", sections (in templates)]
+- term: "`generated`"
+  at:
+    - [09-reflector, "Under the reflector, with the number of the plan"]
+- term: "`gh` (tool)"
+  at:
+    - [05-tools, "run the two programs of these names"]
+- term: "`git` (tool)"
+  at:
+    - [05-tools, "run the two programs of these names"]
+  sub:
+    - term: the diff of a change
+      at:
+        - [08-loop, "a last step keeps the change"]
+    - term: what it could do
+      at:
+        - [09-reflector, "What a tool is told to do is up to the plan"]
+- term: Git hooks
+  at:
+    - [20-issue-to-pull-request, "are programs that Git starts by itself"]
+    - [20-issue-to-pull-request, "switches them off for one command"]
+- term: GitHub Actions
+  at:
+    - [18-testing, "On GitHub, this file does it"]
+- term: "GitHub, issues from"
+  at:
+    - [15-running, "The agent wants the text of an issue, its labels"]
+    - [05-tools, "This fetches an issue from GitHub"]
+- term: "`goal`"
+  at:
+    - [09-reflector, "The goal is the value of the step"]
+- term: grammar of the language
+  at:
+    - [grammar, "Formal grammar"]
+- term: groups of steps
+  see: ["`dynamic`"]
+- term: "`has()`"
+  at:
+    - [04-state, "And `has(...)` asks"]
+- term: "`headers`"
+  at:
+    - [12-trust, "There are two places for a secret"]
+- term: "`http` (tool)"
+  at:
+    - [05-tools, "sends a request"]
+- term: "`if`"
+  at:
+    - [07-if, "step has a condition, under"]
+  sub:
+    - term: inside another
+      at:
+        - [07-if, "Three levels deep, nobody"]
+    - term: the same name on both sides
+      at:
+        - [07-if, "Both prompts in the example are called"]
+    - term: without a name
+      at:
+        - [07-if, "an `if` leaves no trace"]
+  also: [conditions, CEL]
+- term: images
+  see: [pictures in a prompt]
+- term: improving a text in passes
+  at:
+    - [08-loop, "Here one prompt writes and another one criticizes"]
+- term: "`inline`"
+  at:
+    - [10-composition, "There is a third way to name a document"]
+- term: "`input`"
+  at:
+    - [04-state, "what you gave the run"]
+- term: inputs
+  sub:
+    - term: declaring them
+      at:
+        - [10-composition, "An input can be `required`"]
+    - term: from a file
+      at:
+        - [04-state, "An issue with ten paragraphs"]
+    - term: too long for a model
+      at:
+        - [14-decomposition, "its input is too long, or it asks"]
+- term: "`install.sh`"
+  at:
+    - [01-first-run, "The first line installs the command"]
+- term: installing Circuitry
+  at:
+    - [01-first-run, "Circuitry needs Python 3.10"]
+- term: "`interface`"
+  at:
+    - [10-composition, "New is the *interface* at the top"]
+- term: invented facts
+  at:
+    - [08-loop, "There is no such branch"]
+- term: "issue agent, the whole"
+  at:
+    - [20-issue-to-pull-request, "Nobody needs to have read the issue before it starts"]
+- term: issues written by a stranger
+  at:
+    - [20-issue-to-pull-request, "go through every place where a stranger's text could do more"]
+    - [12-trust, "and an issue can come from anybody"]
+- term: "`iter_0`, `iter_1` ..."
+  at:
+    - [08-loop, "Every pass has a place of its own"]
+- term: "`jq`"
+  at:
+    - [15-running, "is a small program that picks something"]
+    - [04-state, "The program `jq`"]
+- term: "`--json`"
+  at:
+    - [15-running, "says so for certain"]
+- term: JSON Schema
+  at:
+    - [02-prompt, "[JSON Schema]"]
+- term: judging a plan or a text
+  at:
+    - [07-if, "This is common. To judge something"]
+  sub:
+    - term: "with `expect`"
+      at:
+        - [18-testing, "That way, a model can be the judge as well"]
+- term: Keychain (Mac)
+  at:
+    - [12-trust, "the third is in the Keychain"]
+- term: "`keywords`"
+  at:
+    - [13-complexity, "you can name your own words"]
+- term: "`kill -9`"
+  at:
+    - [17-resuming, "We killed a run with `kill -9`"]
+- term: "`--label`"
+  at:
+    - [16-watching, "If you know a better one, say it"]
+- term: "`label`"
+  at:
+    - [16-watching, "A step can have a `label` too"]
+- term: labels
+  sub:
+    - term: "for issues, by themselves"
+      at:
+        - [19-embedding, "GitHub can send every new issue to a server"]
+    - term: of a run
+      at:
+        - [16-watching, "This is the *label* of the run"]
+    - term: of a step or a pass
+      at:
+        - [16-watching, "A step can have a `label` too"]
+- term: "`--last`"
+  at:
+    - [15-running, "repeats the last run, with all its options"]
+- term: "`last`"
+  at:
+    - [08-loop, "the last pass that was completed"]
+- term: "`last-run.json`"
+  at:
+    - [15-running, "The options of every run are kept for"]
+- term: "`level: warning`"
+  at:
+    - [16-watching, "marks a message that somebody should look at"]
+- term: library
+  sub:
+    - term: on GitHub
+      at:
+        - [10-composition, "A library can also be a folder in a repository"]
+    - term: one of your own
+      at:
+        - [10-composition, "would be useful for other documents"]
+    - term: the first run from it
+      at:
+        - [01-first-run, "Circuitry comes with a library of small documents"]
+    - term: what is in it
+      at:
+        - [10-composition, "Some jobs are the same everywhere"]
+        - [10-composition, "before you write a small job yourself"]
+  also: ["`ref`"]
+- term: lists
+  sub:
+    - term: in templates
+      at:
+        - [04-state, "A list as JSON is seldom"]
+    - term: picking entries from
+      at:
+        - [05-tools, "keeps the entries for which"]
+- term: "`--live-state`"
+  at:
+    - [16-watching, "is the state so far. The file"]
+- term: logging
+  see: [logs of all runs, "`--events`"]
+- term: logs of all runs
+  at:
+    - [16-watching, "The simplest one writes to a file"]
+    - [16-watching, "Each run adds a line when it starts"]
+- term: looking into a run
+  at:
+    - [04-state, "When a run did something strange"]
+- term: "`loop`"
+  at:
+    - [08-loop, "runs the same steps more than once"]
+  sub:
+    - term: inside another
+      at:
+        - [08-loop, "The inner loop can go through a list"]
+    - term: resuming
+      at:
+        - [17-resuming, "goes on with its first unfinished pass"]
+    - term: that stops at its limit
+      at:
+        - [08-loop, "the loop goes round three times and stops"]
+    - term: why it ended
+      at:
+        - [08-loop, "can end in two ways"]
+    - term: with a limit
+      at:
+        - [08-loop, "The limit.** If the critic"]
+    - term: without a name
+      at:
+        - [08-loop, "a loop has no `iter_0`"]
+  also: ["`each`", "`while`", passes of a loop]
+- term: "`_loop_index`"
+  at:
+    - [08-loop, "the number of the pass, from 0"]
+- term: "`max_concurrency`"
+  sub:
+    - term: for the whole run
+      at:
+        - [11-configuration, "is one limit for the whole run"]
+    - term: of a loop
+      at:
+        - [08-loop, "says how many may run at a time"]
+    - term: of a tree
+      at:
+        - [03-dynamic, "keeps it to four at a time"]
+- term: "`max_depth`"
+  at:
+    - [14-decomposition, "says how often a part may be taken apart"]
+- term: "`max_effects`"
+  at:
+    - [09-reflector, "it has more steps than"]
+- term: "`max_input_tokens`"
+  at:
+    - [14-decomposition, "You can also set the budget for all prompts"]
+- term: "`max_iterations`"
+  sub:
+    - term: for a long list
+      at:
+        - [08-loop, "is a limit, and a list that is longer"]
+    - term: of a loop
+      at:
+        - [08-loop, "The limit.** If the critic"]
+    - term: of a reflector
+      at:
+        - [09-reflector, "So far, one plan had to be enough"]
+- term: "`max_output_mb`"
+  at:
+    - [05-tools, "If you do want that much"]
+  sub:
+    - term: in the configuration
+      at:
+        - [11-configuration, "is another limit, for all tools"]
+- term: "`max_parts`"
+  at:
+    - [14-decomposition, "For more parts, there is"]
+- term: "`max_tokens`"
+  at:
+    - [02-prompt, "limits the length of the answer"]
+- term: MCP
+  sub:
+    - term: Circuitry in a chat
+      at:
+        - [19-embedding, "is a server that gives documents to a chat"]
+    - term: servers used by a document
+      at:
+        - [05-tools, "is a common way for services"]
+- term: "`messages`"
+  at:
+    - [02-prompt, "write `messages` instead of `template`"]
+- term: "`meta`"
+  at:
+    - [01-first-run, "`meta`, everything about how"]
+  sub:
+    - term: "`answer`"
+      at:
+        - [02-prompt, "the words that the model used are in"]
+    - term: "`attempts`"
+      at:
+        - [06-errors, "has every attempt with its error"]
+    - term: "`child_errors`"
+      at:
+        - [10-composition, "says which one and why"]
+    - term: "`complexity`"
+      at:
+        - [13-complexity, "You find the score in the state"]
+    - term: "`decomposition`"
+      at:
+        - [14-decomposition, "The state says for each prompt whether it was cut"]
+    - term: "`error`"
+      at:
+        - [06-errors, "Each step that went wrong has the reason"]
+    - term: "`exit_code`"
+      at:
+        - [05-tools, "and the number is in"]
+    - term: "`failed_passes`"
+      at:
+        - [08-loop, "The number of the pass that failed"]
+    - term: "`fallback_attempts`"
+      at:
+        - [06-errors, "So Circuitry asked the second one"]
+    - term: "`model`"
+      at:
+        - [11-configuration, "The first is the model that answered"]
+        - [06-errors, "is always the one that answered"]
+    - term: "`model_reason`"
+      at:
+        - [13-complexity, "is `router` if it was the score"]
+        - [11-configuration, "is `explicit` then"]
+    - term: "`probability`"
+      at:
+        - [07-if, "The number is kept in"]
+    - term: "`resolved_path`"
+      at:
+        - [10-composition, "says which file it was"]
+    - term: "`warnings`"
+      at:
+        - [02-prompt, "Some of the newest models can't"]
+- term: "`min_iterations`"
+  at:
+    - [08-loop, "lets the first pass run without asking"]
+- term: misspelled keys
+  at:
+    - [01-first-run, "If you misspell a key"]
+- term: "`mode`"
+  at:
+    - [07-if, "says who decides. With"]
+  sub:
+    - term: "`cel`"
+      at:
+        - [07-if, "it is a rule in the language"]
+    - term: "`decision`"
+      at:
+        - [07-if, "There are models that are made for this"]
+    - term: "`model`"
+      at:
+        - [07-if, "That is a judgment, and a model can make it"]
+- term: "`--model`"
+  at:
+    - [11-configuration, "doesn't change a step that names its own model"]
+- term: "`model` (field)"
+  at:
+    - [11-configuration, "A step can name its own model"]
+    - [02-prompt, "give that step a `model`"]
+- term: models
+  sub:
+    - term: another one when one fails
+      at:
+        - [06-errors, "name another one"]
+    - term: chosen by the score
+      at:
+        - [13-complexity, "uses it: a prompt with a score"]
+    - term: for one step
+      at:
+        - [02-prompt, "When one step needs a certain model"]
+    - term: listing them
+      at:
+        - [11-configuration, "asks an adapter what it can offer"]
+    - term: on your own computer
+      at:
+        - [01-first-run, "**A model on your computer.**"]
+    - term: which one answers
+      at:
+        - [11-configuration, "Now there are many places that name a model"]
+  also: [adapters, profiles, score of a prompt]
+- term: monitoring services
+  at:
+    - [16-watching, "The others send the same to a place"]
+- term: Mustache
+  at:
+    - [04-state, "[Mustache]"]
+- term: "`name` (of a run)"
+  at:
+    - [16-watching, "at the top of a document is a template for that"]
+- term: names
+  sub:
+    - term: of steps
+      at:
+        - [01-first-run, "That is the whole trick"]
+    - term: rules for them
+      at:
+        - [02-prompt, "Names are made of letters"]
+    - term: steps without one
+      at:
+        - [17-resuming, "leaves no record.** So nobody can say"]
+- term: Ollama
+  at:
+    - [01-first-run, "Install [Ollama]"]
+- term: "`on_error`"
+  at:
+    - [06-errors, "Say so on the step"]
+  sub:
+    - term: "`break`"
+      at:
+        - [08-loop, "ends, and keeps the passes before"]
+    - term: "`continue`"
+      at:
+        - [06-errors, "does the same, except for an"]
+    - term: of a group
+      at:
+        - [06-errors, "A group can have an"]
+    - term: of a loop
+      at:
+        - [08-loop, "A step that fails in a loop fails the pass"]
+    - term: "of an `if`"
+      at:
+        - [07-if, "So with `continue`, make"]
+    - term: "`skip`"
+      at:
+        - [06-errors, "goes on; the step has an empty value"]
+- term: optional steps
+  at:
+    - [06-errors, "Related issues are nice to have"]
+- term: orchestration
+  see: [documents]
+- term: "`osi`"
+  at:
+    - [16-watching, "is a program that shows a run in the terminal"]
+- term: "`--out`"
+  at:
+    - [15-running, "writes it at the end, also when the run has failed"]
+    - [01-first-run, "`--out run.json` saved everything"]
+- term: "output, too much of it"
+  at:
+    - [05-tools, "One more way to fail is to say too much"]
+- term: outputs of a document
+  at:
+    - [10-composition, "An output has a `path`"]
+- term: "`override_model`"
+  at:
+    - [19-embedding, "Tell Claude to start the run with"]
+- term: parallel steps
+  at:
+    - [03-dynamic, "`flow: tree` means all at once"]
+- term: "`params`"
+  sub:
+    - term: of a prompt
+      at:
+        - [02-prompt, "Any other name under `params`"]
+    - term: of a tool
+      at:
+        - [05-tools, "is what that tool wants to know"]
+- term: "`params_json`"
+  at:
+    - [05-tools, "There is one more way"]
+- term: "`parse: json`"
+  at:
+    - [05-tools, "turns the output into a value with fields"]
+- term: partials
+  at:
+    - [02-prompt, "put it where you need it with"]
+- term: "Pask, Gordon"
+  at:
+    - [part-2, "Gordon Pask was a British"]
+    - [front, "Gordon Pask (1928–1996)"]
+- term: passes of a loop
+  at:
+    - [08-loop, "One time through is a *pass*"]
+- term: passwords
+  see: [secrets]
+- term: paths
+  at:
+    - [04-state, "**The path doesn't begin at the top.**"]
+  sub:
+    - term: into groups
+      at:
+        - [03-dynamic, "Look at the path in the last template"]
+    - term: into loops
+      at:
+        - [08-loop, "So there are several paths to it"]
+- term: permissions
+  at:
+    - [12-trust, "messages call them *capabilities*"]
+  sub:
+    - term: "asked by a library's document"
+      at:
+        - [05-tools, "**A document from somebody else asks"]
+    - term: when you are asked for one
+      at:
+        - [12-trust, "What a document may do depends on how it got"]
+- term: Perplexity
+  at:
+    - [05-tools, "A prompt with `provider: perplexity`"]
+- term: persistence
+  see: [databases]
+- term: "`pi` (adapter)"
+  at:
+    - [11-configuration, "If you use Claude Code or pi"]
+- term: pi (coding agent)
+  at:
+    - [05-tools, "Claude Code or pi, which"]
+- term: pictures in a prompt
+  at:
+    - [02-prompt, "Somebody files an issue with a screenshot"]
+- term: "plans, written by a model"
+  at:
+    - [09-reflector, "is the answer of the prompt"]
+  sub:
+    - term: as a draft for you
+      at:
+        - [14-decomposition, "Let the model take the task apart once"]
+    - term: refused
+      at:
+        - [09-reflector, "A plan is checked before its first step runs"]
+    - term: what they may do
+      at:
+        - [09-reflector, "A plan is a program that a model has written"]
+    - term: written again
+      at:
+        - [09-reflector, "The planner should get to know what was wrong"]
+- term: plugins
+  see: [runtime plugins, tools]
+- term: "`plugins` and `enabled_plugins`"
+  at:
+    - [16-watching, "They are switched on in the configuration"]
+- term: "`postgres` (tool)"
+  at:
+    - [05-tools, "send a query to a database"]
+- term: "`prev`"
+  at:
+    - [08-loop, "is the reply of the last pass"]
+- term: prices
+  see: [costs]
+- term: "`prime`"
+  at:
+    - [04-state, "what the steps left, each under its name"]
+- term: "`--profile`"
+  at:
+    - [11-configuration, "is a file that says how to run a document"]
+- term: "`--profile-from-state`"
+  at:
+    - [15-running, "If a run had a profile, its content"]
+- term: profiles
+  at:
+    - [11-configuration, "is a file that says how to run a document"]
+  sub:
+    - term: and called documents
+      at:
+        - [11-configuration, "A profile can't reach into it either"]
+    - term: inputs in
+      at:
+        - [11-configuration, "are values that you'd otherwise pass"]
+    - term: or bands
+      at:
+        - [13-complexity, "Should you use a profile or the bands"]
+- term: project configuration
+  at:
+    - [12-trust, "is the same problem in a file of its own"]
+    - [11-configuration, "A project's file came with the project"]
+- term: "`prompt` (step)"
+  at:
+    - [02-prompt, "A prompt asks a model something"]
+- term: prompt injection
+  at:
+    - [12-trust, "This is called *prompt injection*"]
+- term: "`prompts`"
+  at:
+    - [02-prompt, "Write it down once, under `prompts`"]
+- term: prompts
+  sub:
+    - term: how often one is right
+      at:
+        - [18-testing, "Now the second question. `facts` decides"]
+    - term: improving them
+      at:
+        - [01-first-run, "The promise is gone."]
+    - term: one job each
+      at:
+        - [02-prompt, "**One prompt does three jobs.**"]
+    - term: shared between documents
+      at:
+        - [10-composition, "Shared texts stay in their document"]
+- term: "`prompt_sent`"
+  at:
+    - [04-state, "The second shows what the model really read"]
+    - [01-first-run, "`prompt_sent` is the exact text"]
+  sub:
+    - term: how much is kept
+      at:
+        - [04-state, "`prompt_sent: sha256` leaves out"]
+- term: "`prompt_type`"
+  at:
+    - [02-prompt, "says that the answer is data"]
+  sub:
+    - term: "`array`"
+      at:
+        - [08-loop, "The list has to be a real list"]
+    - term: "`boolean`"
+      at:
+        - [02-prompt, "the answer must begin with yes or no"]
+    - term: "`json`"
+      at:
+        - [02-prompt, "`prompt_type: json` says"]
+    - term: "`number`"
+      at:
+        - [02-prompt, "the answer must be the number"]
+- term: "`provider`"
+  sub:
+    - term: of a tool
+      at:
+        - [05-tools, "says which tool, and"]
+    - term: with a model in it
+      at:
+        - [11-configuration, "is the adapter and its model in one"]
+- term: "`provider_fallbacks`"
+  at:
+    - [06-errors, "is an adapter, or an adapter and a model"]
+- term: providers
+  at:
+    - [11-configuration, "for programs on your computer such as"]
+  also: [adapters]
+- term: "pull requests, opened by a document"
+  at:
+    - [20-issue-to-pull-request, "It is a draft, and it says in plain words"]
+- term: putting answers together
+  at:
+    - [14-decomposition, "It depends on what the prompt gives"]
+    - [14-decomposition, "is the list of the answers. The merged answer"]
+- term: putting texts together
+  at:
+    - [03-dynamic, "If you catch yourself asking"]
+- term: "`pytest` (tool)"
+  at:
+    - [06-errors, "The `pytest` that runs is the first one"]
+- term: Python
+  sub:
+    - term: running a document from
+      at:
+        - [19-embedding, "Circuitry is a Python package"]
+        - [19-embedding, "Without `config`, there is no adapter"]
+    - term: running without
+      at:
+        - [19-embedding, "is a second program that runs the same documents"]
+- term: rate limits
+  at:
+    - [06-errors, "If the provider says how long to wait"]
+- term: "`record_children`"
+  at:
+    - [17-resuming, "the state keeps the steps of the called documents too"]
+    - [10-composition, "the whole inside: every step"]
+- term: "`ref`"
+  at:
+    - [10-composition, "write `ref` and the name instead"]
+- term: "`reflector`"
+  at:
+    - [09-reflector, "a model writes the steps, and Circuitry"]
+  sub:
+    - term: or something simpler
+      at:
+        - [09-reflector, "So ask yourself three things"]
+  also: ["`goal`", "plans, written by a model"]
+- term: "`regex` (tool)"
+  at:
+    - [08-loop, "The tool `regex` finds all pieces"]
+- term: "`report`"
+  at:
+    - [16-watching, "says something to whoever is watching"]
+- term: "`required` (input)"
+  at:
+    - [10-composition, "An input can be `required`"]
+- term: "`respect_explicit`"
+  at:
+    - [13-complexity, "If you want the bands to win"]
+- term: "`result_file`"
+  at:
+    - [05-tools, "the agent has to write its result as JSON"]
+- term: "`--resume`"
+  at:
+    - [17-resuming, "takes the state of your last run"]
+  sub:
+    - term: "a run that isn't the last one"
+      at:
+        - [17-resuming, "For a run that isn't the last one"]
+- term: "`resume: restart`"
+  at:
+    - [17-resuming, "a group that isn't done begins with its first step"]
+- term: resuming a run
+  at:
+    - [17-resuming, "Runs stop before they are done"]
+  also: ["`--resume`"]
+- term: "`retries`"
+  at:
+    - [06-errors, "Some errors pass."]
+  sub:
+    - term: of steps that change something
+      at:
+        - [06-errors, "Be careful with steps that change something"]
+- term: retry
+  see: ["`retries`"]
+- term: review by a person
+  at:
+    - [20-issue-to-pull-request, "Read the change, line by line"]
+- term: "`ripgrep` (tool)"
+  at:
+    - [05-tools, "[ripgrep]"]
+  sub:
+    - term: keeping it in bounds
+      at:
+        - [09-reflector, "So give a search a folder of its own"]
+    - term: "what isn't locked in"
+      at:
+        - [12-trust, "Circuitry checks that they use no other tool"]
+- term: "roles (system, user, assistant)"
+  at:
+    - [02-prompt, "Most models know two kinds of text"]
+- term: "`routing`"
+  at:
+    - [13-complexity, "uses it: a prompt with a score"]
+- term: "\"Run succeeded\", what it means"
+  at:
+    - [15-running, "means that every step has done its work"]
+- term: running
+  sub:
+    - term: "at night, unattended"
+      at:
+        - [15-running, "also works when a timer starts it, at night"]
+        - [20-issue-to-pull-request, "Before you leave an agent alone, go through"]
+    - term: message when one fails
+      at:
+        - [16-watching, "For a run at night, one message is enough"]
+    - term: the same run again
+      at:
+        - [15-running, "repeats the last run, with all its options"]
+- term: "`runtime`"
+  sub:
+    - term: "`complexity`"
+      at:
+        - [13-complexity, "They all stand under `runtime.complexity`"]
+    - term: "`effective_settings`"
+      at:
+        - [11-configuration, "The second is who chose the model"]
+        - [04-state, "has the adapter, the model and everything"]
+    - term: in a document
+      at:
+        - [12-trust, "A document can have a part called"]
+    - term: in the state
+      at:
+        - [04-state, "`runtime` is mostly for you"]
+    - term: "`last_run`"
+      at:
+        - [16-watching, "The last line that `cof run` prints has the sums"]
+        - [04-state, "has the times and the totals"]
+    - term: "`library`"
+      at:
+        - [10-composition, "is the library that comes with Circuitry"]
+    - term: "`persistence`"
+      at:
+        - [17-resuming, "A database keeps them all"]
+    - term: "`secrets`"
+      at:
+        - [12-trust, "Give the key a name in your configuration"]
+- term: runtime plugins
+  at:
+    - [16-watching, "That is what *runtime plugins* are for"]
+  sub:
+    - term: and tools
+      at:
+        - [05-tools, "The names are used twice"]
+    - term: list of all
+      at:
+        - [catalog, "A runtime plugin observes a run"]
+- term: safety
+  see: [trust]
+- term: sandbox
+  see: [containers]
+- term: "`save_to`"
+  at:
+    - [05-tools, "A picture or an archive isn't text"]
+  sub:
+    - term: "in a library's document"
+      at:
+        - [12-trust, "works only in a document that you run by its file"]
+- term: "`schema`"
+  at:
+    - [02-prompt, "says which form it must have"]
+- term: score of a prompt
+  at:
+    - [13-complexity, "gives each prompt a *score*"]
+  sub:
+    - term: what is counted
+      at:
+        - [13-complexity, "Circuitry looks at seven things"]
+    - term: "what it doesn't see"
+      at:
+        - [13-complexity, "So the score doesn't know what a prompt"]
+- term: "`scoring`"
+  at:
+    - [13-complexity, "gives each prompt a *score*"]
+- term: "`scripted` (adapter)"
+  at:
+    - [18-testing, "The adapter `scripted` does"]
+    - [18-testing, "To see the other branch, somebody has to answer"]
+- term: scripts that start a run
+  at:
+    - [15-running, "`gh` writes two files, `jq` makes one"]
+- term: second look
+  at:
+    - [07-if, "This is common. To judge something"]
+- term: "`{secret: ...}`"
+  at:
+    - [12-trust, "Circuitry fetches the key when the step begins"]
+- term: secrets
+  at:
+    - [12-trust, "Never write a key into a document"]
+- term: sections (in templates)
+  at:
+    - [04-state, "A list as JSON is seldom"]
+- term: self-hosted runner
+  at:
+    - [20-issue-to-pull-request, "And if you have set up a computer of your own"]
+- term: "`service` (tool)"
+  at:
+    - [06-errors, "starts one, waits until it answers"]
+- term: "settings, where they come from"
+  at:
+    - [11-configuration, "A setting can stand in several places"]
+    - [04-state, "under `sources` who decided it"]
+- term: shadow state
+  see: [state]
+- term: "`shell` (tool)"
+  at:
+    - [05-tools, "runs any program for which there is no tool"]
+- term: "`size()`"
+  at:
+    - [04-state, "counts, and texts have"]
+- term: "`--skip-preflight`"
+  at:
+    - [11-configuration, "leaves the check out, for the times"]
+- term: "`split`"
+  at:
+    - [14-decomposition, "New are the two lines with `split`"]
+- term: splitting a prompt
+  at:
+    - [14-decomposition, "No model takes part in it. Circuitry looks"]
+    - [14-decomposition, "You can also set the budget for all prompts"]
+- term: "SQL, values in"
+  at:
+    - [05-tools, "Values go under the inner"]
+- term: SQLite
+  at:
+    - [17-resuming, "SQLite is a database in one file"]
+- term: stable parts of Circuitry
+  at:
+    - [15-running, "The text that `cof run` prints on a terminal can change"]
+- term: "`--state`"
+  at:
+    - [15-running, "takes a file with the inputs in it, as JSON"]
+    - [04-state, "An issue with ten paragraphs"]
+- term: state
+  at:
+    - [04-state, "Everything a run gets, does and notices"]
+    - [04-state, "The reference calls this tree"]
+  sub:
+    - term: of a called document
+      at:
+        - [10-composition, "has a state of its own"]
+    - term: "of the last run, read by the next"
+      at:
+        - [17-resuming, "if a document runs without any inputs"]
+  also: [paths, "`--state`", "`--live-state`"]
+- term: "`state.` in front of a path"
+  at:
+    - [04-state, "belongs in expressions and not in templates"]
+- term: "`stdout` and `stderr`"
+  at:
+    - [05-tools, "Next to it are"]
+- term: steps
+  at:
+    - [01-first-run, "Each entry is a *step*"]
+- term: "steps that change something, last"
+  at:
+    - [20-issue-to-pull-request, "The steps that change something in the world"]
+- term: steps written by a model
+  at:
+    - [12-trust, "The rules are the same for both"]
+- term: "`strict`"
+  at:
+    - [07-if, "makes the gap an error:"]
+- term: Studio
+  at:
+    - [16-watching, "there is Circuitry Studio, an app"]
+- term: subroutines
+  see: ["`use`"]
+- term: subscription in the place of a key
+  at:
+    - [11-configuration, "If you use Claude Code or pi"]
+- term: "`surrealdb` (tool)"
+  at:
+    - [05-tools, "send a query to a database"]
+- term: switching a step off
+  at:
+    - [11-configuration, "switches a step off"]
+- term: system message
+  at:
+    - [02-prompt, "Don't rely on the system message alone"]
+- term: "`systemone` (tool)"
+  at:
+    - [07-if, "asks the same server"]
+- term: "`--tail` and `--quiet`"
+  at:
+    - [15-running, "you get the value of the last step"]
+- term: "`temperature`"
+  at:
+    - [02-prompt, "`temperature` and `stop` work"]
+- term: templates
+  at:
+    - [04-state, "a path in braces is replaced"]
+  sub:
+    - term: in files of their own
+      at:
+        - [02-prompt, "Long texts are easier to edit"]
+- term: terminal UI
+  at:
+    - [15-running, "opens Circuitry as a set of screens"]
+- term: "`termination.reason`"
+  at:
+    - [08-loop, "can end in two ways"]
+- term: testing
+  sub:
+    - term: a document without a model
+      at:
+        - [18-testing, "Does the document do what you meant"]
+    - term: failures of a provider
+      at:
+        - [18-testing, "You can also write down that a provider fails"]
+    - term: the prompts that were sent
+      at:
+        - [18-testing, "This is easily forgotten. The answers"]
+    - term: what to look at
+      at:
+        - [18-testing, "What do you test? Not every value"]
+    - term: with the answers of an old run
+      at:
+        - [18-testing, "But you have the answers already"]
+  also: ["`expect`", "`--dry-run`"]
+- term: "`threshold`"
+  at:
+    - [07-if, "The condition is a yes when the number"]
+  sub:
+    - term: "of `decomposition`"
+      at:
+        - [14-decomposition, "If a prompt has a score above the"]
+- term: time limits
+  at:
+    - [06-errors, "A test can hang"]
+  sub:
+    - term: for a model
+      at:
+        - [11-configuration, "A large model on your own computer"]
+    - term: "without a `timeout_ms`"
+      at:
+        - [06-errors, "A tool without a `timeout_ms` gets"]
+  also: ["`timeout_ms`", "`timeout_seconds`"]
+- term: timeout
+  see: [time limits]
+- term: "`timeout_ms`"
+  at:
+    - [06-errors, "A test can hang"]
+  sub:
+    - term: of a tool
+      at:
+        - [05-tools, "is the longest it may take, here 30 minutes"]
+- term: "`timeout_seconds`"
+  at:
+    - [11-configuration, "So this limit is in the configuration"]
+- term: tokens
+  at:
+    - [01-first-run, "A *token* is the unit"]
+  sub:
+    - term: estimate of
+      at:
+        - [14-decomposition, "Circuitry counts one token for every four"]
+- term: "`tool` (step)"
+  at:
+    - [05-tools, "A `tool` step has a name and a value"]
+- term: tools
+  at:
+    - [05-tools, "A `tool` step has a name and a value"]
+  sub:
+    - term: list of all
+      at:
+        - [catalog, "names one of these as its"]
+        - [05-tools, "Some seventy tools come"]
+- term: Totals line
+  at:
+    - [16-watching, "The last line that `cof run` prints has the sums"]
+    - [01-first-run, "The last line says how long the run took"]
+- term: "`tree`"
+  at:
+    - [03-dynamic, "In a `tree`, all steps start together"]
+  also: ["`max_concurrency`"]
+- term: "`truncate`"
+  at:
+    - [08-loop, "If the first twenty are enough"]
+- term: trust
+  at:
+    - [12-trust, "A document can start programs, delete files"]
+  also: [capabilities, containers, secrets]
+- term: "`trust_document`"
+  at:
+    - [19-embedding, "There is an option that sounds like a protection"]
+- term: "`trusted.json`"
+  at:
+    - [12-trust, "keeps a checksum of them"]
+- term: "`trust_orchestration_runtime`"
+  at:
+    - [12-trust, "The protection is switched off"]
+- term: two accounts at one provider
+  at:
+    - [11-configuration, "With an alias, you can also use"]
+- term: types of inputs
+  at:
+    - [10-composition, "The types are `string`, `number`"]
+- term: until
+  see: ["`while`"]
+- term: "`use`"
+  at:
+    - [10-composition, "step runs another document"]
+  sub:
+    - term: without an interface
+      at:
+        - [10-composition, "you get the whole inside"]
+- term: "`utilities/classify`"
+  at:
+    - [10-composition, "This one sorts an issue into kinds"]
+    - [07-if, "has a document for finding the kind"]
+- term: validation
+  see: ["`cof check`"]
+- term: "`value`"
+  at:
+    - [01-first-run, "Each has a `value`"]
+- term: variables
+  see: [inputs, state]
+- term: "`--verbose`"
+  at:
+    - [16-watching, "prints a line when a step begins"]
+- term: watching a run
+  at:
+    - [16-watching, "The agent works for a minute, and with a larger"]
+- term: web
+  sub:
+    - term: requests to the
+      at:
+        - [05-tools, "sends a request"]
+    - term: searching the
+      at:
+        - [05-tools, "takes a `query` and gives"]
+- term: web server for a run
+  at:
+    - [06-errors, "starts one, waits until it answers"]
+- term: "`web_fetch` (tool)"
+  at:
+    - [05-tools, "reads the main text of a page"]
+- term: webhooks
+  at:
+    - [19-embedding, "That is called a *webhook*"]
+- term: "`web_search` (tool)"
+  at:
+    - [05-tools, "takes a `query` and gives"]
+- term: "`weights`"
+  at:
+    - [13-complexity, "give it more"]
+- term: "`while`"
+  at:
+    - [08-loop, "Instead of a list, this loop has a condition"]
+- term: worktrees
+  at:
+    - [06-errors, "Git can put a second copy"]
+- term: YAML
+  at:
+    - [01-first-run, "It is YAML, a format"]
+    - [05-tools, "**An argument isn't what you wrote.**"]
+- term: yes-or-no questions
+  at:
+    - [07-if, "Two things make such a question a good one"]
+  sub:
+    - term: with a prompt
+      at:
+        - [02-prompt, "For a single value you need no schema"]
+- term: "`yield`"
+  at:
+    - [03-dynamic, "A `yield` fills in its template"]

@@ -1,0 +1,21 @@
+interface:
+  inputs:
+    open: {type: array, required: true}
+  outputs:
+    labels: {type: array, path: prime.labels.collected.value}
+
+effects:
+  - type: loop
+    name: labels
+    each:
+      in: input.open
+      as: issue
+    collect: label
+    body:
+      - type: prompt
+        name: label
+        template: |
+          Which label fits this issue best: parser, output, docs
+          or speed? Answer with the one word, nothing else.
+
+          {{issue}}
