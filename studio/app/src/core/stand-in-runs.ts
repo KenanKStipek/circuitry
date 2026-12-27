@@ -33,6 +33,8 @@ interface Recorded {
   list: RunList;
   /** The line of `issue` while it runs. */
   running: RunLine;
+  /** Milliseconds, and how the core tells such a time. */
+  times: [number, string][];
 }
 
 /** The runs of `studio-core/tests/runs`, as the app would tell of them. */
@@ -40,6 +42,9 @@ export async function recordedRuns(): Promise<Recorded> {
   const { default: recorded } = await import("./recorded-runs.json");
   return recorded as unknown as Recorded;
 }
+
+/** What a step that hasn't ended doesn't have yet. */
+const UNDONE = { sent: null, received: null, cached: null, finish: null, reply: null, output: null, record: null, attempts: [] };
 
 type Runs = Pick<
   Core,
@@ -78,6 +83,9 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
   let open: string | null = null;
   let listShown = false;
 
+  /** The recorded run, as if it had begun now. */
+  const begunNow = (head: RunView["run"], begun: string) => ({ ...head, started: begun });
+
   const tell = (news: RunNews) => listeners.forEach((hear) => hear(news));
   const isGoing = (id: string) => ["starting", "running", "stopping"].includes(started.get(id)?.view.run.status ?? "");
   const change = (id: string, next: RunChange) => {
@@ -86,6 +94,9 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
     if (open === id) tell({ run_change: next });
   };
 
+  /** The step as it is now, in a run that was started here. */
+  const rowNow = (run: string, id: string) => started.get(run)?.view.steps.find((step) => step.id === id);
+
   const list = async (): Promise<RunList> => {
     const recorded = await recordedRuns();
     const going = [...started.keys()].filter(isGoing);
@@ -93,6 +104,7 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
     const lines = going.map((id) => ({
       ...recorded.running,
       id,
+      started: started.get(id)!.view.run.started,
       name: started.get(id)!.view.run.name,
       document: started.get(id)!.view.run.document,
     }));
@@ -108,7 +120,8 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
     const [at, what] = next;
     started.get(id)!.timer = setTimeout(
       () => {
-        change(id, what);
+        const begun = started.get(id)!.view.run.started!;
+        change(id, what.run ? { ...what, run: begunNow(what.run, begun) } : what);
         started.get(id)!.at = at;
         play(id, recorded, nth + 1, at);
       },
@@ -154,7 +167,8 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
       const recorded = runs[id]!;
       clearTimeout(started.get(id)?.timer);
       dismissed.delete(id);
-      started.set(id, { view: recorded.first, at: 0 });
+      const begun = new Date().toISOString();
+      started.set(id, { view: { ...recorded.first, run: begunNow(recorded.first.run, begun) }, at: 0 });
       play(id, recorded, 0, 0);
       await tellList();
       return id;
@@ -205,8 +219,33 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
       const { outline, last } = await opened(run);
       return { outline, file: last.run.document === "issue.yml" ? "issue.yml" : null };
     },
-    runStep: async (run, id) => (await opened(run)).steps[id] ?? null,
-    runValues: async (run) => (await opened(run)).values,
+    async runStep(run, id) {
+      const [step, now] = [(await opened(run)).steps[id], rowNow(run, id)];
+      if (!step || !now) return step ?? null;
+      if (now.status !== "running") return now.status === step.row.status ? step : { ...step, ...UNDONE, row: now };
+      // As much of the reply as was written by now.
+      const { reply, row } = step;
+      const written = (started.get(run)!.at - (now.started ?? 0)) / ((row.ended ?? 0) - (row.started ?? 0));
+      const part = now.line === "writing" ? reply?.text.slice(0, Math.ceil(reply.text.length * Math.min(written, 1))) : null;
+      return {
+        ...step,
+        ...UNDONE,
+        prompt: step.prompt,
+        reply: part ? { text: part, is_json: false } : null,
+        is_part: true,
+        row: now,
+      };
+    },
+    async runValues(run) {
+      const { values } = await opened(run);
+      const isThere = (id: string | null) => {
+        const row = id === null ? undefined : rowNow(run, id);
+        return !row || (row.started !== null && (row.status !== "running" || row.kind !== "prompt"));
+      };
+      const rows = values.rows.filter(({ id }) => isThere(id));
+      const missing = values.rows.filter((row) => !row.is_group && !rows.includes(row));
+      return { ...values, count: values.count - missing.length, rows };
+    },
     runValue: async (run, id) => (await opened(run)).value[id] ?? null,
     async onRunNews(hear) {
       listeners.push(hear);

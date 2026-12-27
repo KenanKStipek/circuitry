@@ -3,7 +3,7 @@ import type { RunNews, RunView } from "./core";
 import { applyRunChange } from "./run-changes";
 import { recordedRuns, standInRuns } from "./stand-in-runs";
 
-beforeEach(() => void vi.useFakeTimers());
+beforeEach(() => void vi.useFakeTimers({ now: Date.parse("2026-12-24T21:09:43.508Z") }));
 afterEach(() => void vi.useRealTimers());
 
 const { runs: recorded } = await recordedRuns();

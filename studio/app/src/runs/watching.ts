@@ -1,0 +1,276 @@
+import { createSignal } from "solid-js";
+import type {
+  BeforeRun,
+  Core,
+  LastRun,
+  RunDocument,
+  RunInput,
+  RunList,
+  RunNews,
+  RunOptions,
+  RunView,
+  StepDetail,
+  ValueDetail,
+  Values,
+} from "../core/core";
+import { applyRunChange, applyRunListChange } from "../core/run-changes";
+import type { StepId } from "../drawing/overlay";
+import { createAsking } from "./asking";
+import { isGoing, loopOf, placeOfWork, type Place } from "./on-document";
+
+/** How often a clock on the page moves while a run goes. */
+export const TICK_MS = 100;
+
+/** What is told to a screen reader: not every pass of a step, and never a token. */
+const TOLD = ["decision", "loop", "plan", "failed", "handled", "warning", "report", "end"];
+
+/** A document that is about to run, and what there is to ask before. */
+export type Asked = { document: string; before: BeforeRun };
+
+export type WatchingStart = { core: Core; failed: (error: unknown) => void };
+
+/**
+ * The runs, and the one that is open: what all screens share of them. The core tells what changes, at
+ * most ten times a second. What didn't change stays the same object, and so its part of the page as it is.
+ */
+export function createWatching({ core, failed }: WatchingStart) {
+  // Plain values, for a signal has its new value only later. The signals are what the page shows of them.
+  let view: RunView | null = null;
+  let runs: RunList | null = null;
+  let place: Place | null = null;
+  let isFollowing = true;
+  let listShown = false;
+  let storeShown = false;
+  let valueId: string | null = null;
+  /** The runs that the Studio started, as far as it was told. */
+  const own = new Set<string>();
+
+  const [run, setRun] = createSignal<RunView | null>(null);
+  const [list, setList] = createSignal<RunList | null>(null);
+  const [line, setLine] = createSignal<string | null>(null);
+  const [document, setDocument] = createSignal<RunDocument | null>(null);
+  const [selected, setSelected] = createSignal<Place | null>(null);
+  const [following, setFollowing] = createSignal(true);
+  const [detail, setDetail] = createSignal<StepDetail | null>(null);
+  const [values, setValues] = createSignal<Values | null>(null);
+  const [selectedValue, setSelectedValue] = createSignal<string | null>(null);
+  const [value, setValue] = createSignal<ValueDetail | null>(null);
+  const [lastRun, setLastRun] = createSignal<LastRun | null>(null);
+  const [asked, setAsked] = createSignal<Asked | null>(null);
+  const [told, setTold] = createSignal("");
+  const [clock, setClock] = createSignal(Date.now());
+
+  let ticking: ReturnType<typeof setInterval> | undefined;
+  /** The clock only goes while something that it is for is on the page. */
+  const keepTime = () => {
+    const goes = isGoing(view?.run.status) || (listShown && runs?.lines.some(({ group }) => group === "running"));
+    if (!goes) {
+      clearInterval(ticking);
+      ticking = undefined;
+    } else if (ticking === undefined) {
+      setClock(Date.now());
+      ticking = setInterval(() => {
+        if (!globalThis.document.hidden) setClock(Date.now());
+      }, TICK_MS);
+    }
+  };
+
+  const documents = createAsking((id: string) => core.runDocument(id), setDocument, failed);
+  const details = createAsking(({ run, row }: { run: string; row: string }) => core.runStep(run, row), setDetail, failed);
+  const stores = createAsking(
+    (id: string) => core.runValues(id),
+    (all: Values) => {
+      setValues(all);
+      const isThere = all.rows.some(({ id }) => id !== null && id === valueId);
+      if (!isThere) selectValue(all.rows.find(({ id, is_group }) => id !== null && !is_group)?.id ?? null);
+    },
+    failed,
+  );
+  const wholeValues = createAsking(({ run, id }: { run: string; id: string }) => core.runValue(run, id), setValue, failed);
+  const lastRuns = createAsking((path: string) => core.lastRun(path), setLastRun, failed);
+
+  const selectValue = (id: string | null) => {
+    if (id !== valueId) setValue(null);
+    valueId = id;
+    setSelectedValue(id);
+    if (id !== null && view) wholeValues.want({ run: view.run.id, id });
+    else wholeValues.drop();
+  };
+
+  const goTo = (next: Place | null) => {
+    if (next?.step === place?.step && next?.row === place?.row) return;
+    if (next?.row !== place?.row) {
+      setDetail(null);
+      if (next && view) details.want({ run: view.run.id, row: next.row });
+      else details.drop();
+    }
+    place = next;
+    setSelected(next);
+  };
+  const follow = () => {
+    const work = view && placeOfWork(view);
+    // Between two steps nothing runs for a moment.
+    if (work) goTo(work);
+  };
+
+  const hear = (news: RunNews) => {
+    if (news.runs || news.runs_change) {
+      runs =
+        news.runs ?? applyRunListChange(runs ?? { totals: { runs: 0, tokens: "", cost: null }, lines: [] }, news.runs_change!);
+      for (const { id, can_stop } of runs.lines) if (can_stop) own.add(id);
+      setList(runs);
+      // The keys always have something to act on.
+      setLine((id) => (runs!.lines.some((line) => line.id === id) ? id : (runs!.lines[0]?.id ?? null)));
+    } else if (news.run) {
+      const isAnother = news.run.run.id !== view?.run.id;
+      view = news.run;
+      setRun(view);
+      if (isAnother) {
+        setDocument(null);
+        documents.want(view.run.id);
+        setValues(null);
+        goTo(null);
+        isFollowing = true;
+        setFollowing(true);
+      }
+      follow();
+      if (storeShown) stores.want(view.run.id);
+    } else if (news.run_change && view?.run.id === news.run_change.id) {
+      const before = view;
+      view = applyRunChange(view, news.run_change);
+      setRun(view);
+      if (isFollowing) follow();
+      const rowIn = ({ steps }: RunView) => steps.find(({ id }) => id === place?.row);
+      const [then, now] = [rowIn(before), rowIn(view)];
+      // While a reply is written only its tokens grow, which the totals have.
+      if (place && now && (then !== now || now.status === "running")) details.want({ run: view.run.id, row: place.row });
+      if (storeShown) {
+        stores.want(view.run.id);
+        if (valueId !== null) wholeValues.want({ run: view.run.id, id: valueId });
+      }
+      const happened = view.story.filter((line) => TOLD.includes(line.sign) && !before.story.some(({ id }) => id === line.id));
+      if (happened.length > 0) setTold(happened.map(({ text }) => text).join(". "));
+    }
+    keepTime();
+  };
+
+  const open = async (id: string) => {
+    try {
+      await core.openRun(id);
+      return true;
+    } catch (error) {
+      failed(error);
+      return false;
+    }
+  };
+
+  /** Starts it and opens the run. Fails with the core's words. */
+  const start = async (path: string, inputs: RunInput[], options: RunOptions) => {
+    const id = await core.startRun(path, inputs, options);
+    own.add(id);
+    setAsked(null);
+    return open(id);
+  };
+
+  return {
+    /** Once, before anything else is asked. */
+    begin: () => core.onRunNews(hear),
+    /** The run that is open, as it is now. */
+    run,
+    /** The document that it is of, as it was then. */
+    document,
+    /** The runs, while they are shown. */
+    list,
+    /** The selected one of them. */
+    line,
+    selectLine: setLine,
+    /** The step that is selected in the run, and which of its passes. */
+    selected,
+    detail,
+    following,
+    values,
+    selectedValue,
+    selectValue,
+    value,
+    /** What the document in the Write screen did in its latest run. */
+    lastRun,
+    lookAtLastRun(path: string | null) {
+      if (path !== null) return lastRuns.want(path);
+      lastRuns.drop();
+      setLastRun(null);
+    },
+    asked,
+    /** What just happened, in words, for a screen reader. */
+    told,
+    /** The time now, moving only while a run goes. */
+    clock,
+    /** Milliseconds since a run started. */
+    since: (started: string | null) => (started === null ? 0 : Math.max(clock() - Date.parse(started), 0)),
+    canStop: () => {
+      const head = run()?.run;
+      return head !== undefined && isGoing(head.status) && own.has(head.id);
+    },
+    showList(shown: boolean) {
+      if (shown === listShown) return;
+      listShown = shown;
+      core.showRuns(shown).catch(failed);
+      keepTime();
+    },
+    showStore(shown: boolean) {
+      storeShown = shown;
+      if (shown && view) {
+        stores.want(view.run.id);
+        if (valueId !== null) wholeValues.want({ run: view.run.id, id: valueId });
+      }
+    },
+    open,
+    /** Selects a step by hand, which ends following. Without a row it is its last one. */
+    select(step: StepId, row?: string) {
+      if (!view) return;
+      const of = loopOf(step) ?? step;
+      const its = row ?? view.steps.findLast((other) => other.step === of)?.id;
+      // An `if` without a name stands at what is around it.
+      const id = its ?? view.decisions.findLast((other) => other.step === of)?.row;
+      isFollowing = false;
+      setFollowing(false);
+      if (id !== undefined) goTo({ step, row: id });
+    },
+    toggleFollowing() {
+      isFollowing = !isFollowing;
+      setFollowing(isFollowing);
+      if (isFollowing) follow();
+    },
+    /** Runs a document, or asks first what there is to ask. Answers whether a run was started. */
+    async beginRun(path: string): Promise<boolean> {
+      try {
+        const before = await core.beforeRun(path);
+        if (before.asks || before.inputs.length > 0 || before.unsupported.length > 0) {
+          setAsked({ document: path, before });
+          return false;
+        }
+        return await start(path, [], { label: null, engine: null, allow: false });
+      } catch (error) {
+        failed(error);
+        return false;
+      }
+    },
+    start,
+    dontRun: () => setAsked(null),
+    async stop() {
+      if (!view) return;
+      await core.stopRun(view.run.id).catch(failed);
+    },
+    async dismiss(id: string) {
+      const at = runs?.lines.findIndex((line) => line.id === id) ?? -1;
+      const next = runs?.lines[at + 1] ?? runs?.lines[at - 1];
+      try {
+        await core.dismissRun(id);
+        if (next) setLine(next.id);
+      } catch (error) {
+        failed(error);
+      }
+    },
+  };
+}
+
+export type Watching = ReturnType<typeof createWatching>;

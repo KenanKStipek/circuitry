@@ -1560,7 +1560,8 @@ fn doing_now(node: &NodeMeta) -> Option<String> {
     tool.or_else(|| agent.phase.clone())
 }
 
-fn time_text(milliseconds: u32) -> String {
+/// `5.3s`, `1m22s`. For a clock that runs the page has the same rule.
+pub fn time_text(milliseconds: u32) -> String {
     format::format_duration(f64::from(milliseconds) / 1000.0)
 }
 
