@@ -4,6 +4,7 @@ import { SIGNS, STATUS_WORDS } from "../drawing/look";
 import { Pane } from "../frame/Pane";
 import { Split } from "../frame/Split";
 import { Button } from "../kit/button";
+import { visible } from "../kit/quoted";
 import { takeFocus } from "../kit/take-focus";
 import { EmptyScreen } from "../screens/EmptyScreen";
 import { useStudio } from "../studio";
@@ -157,7 +158,7 @@ function RunsPane() {
 
 /** What is said of a run at the end of its line. */
 export function lastWords(line: RunLine): string {
-  if (line.failed_in) return `failed in ${line.failed_in}`;
+  if (line.failed_in) return `failed in ${visible(line.failed_in)}`;
   if (line.group === "running") return line.eta ? `ETA ${line.eta}` : line.status === "stopping" ? "stopping" : "";
   const how = line.status === "ended" ? "ok" : RUN_STATUS[line.status].word.toLowerCase();
   return line.group === "finished" && line.ended ? `ended ${line.ended} · ${how}` : how;

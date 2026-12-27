@@ -152,7 +152,7 @@ for (const run of ["review", "plan", "ended"])
 
 test("and of every text on the screens for runs", async ({ page }) => {
   // At its own speed the run stays where it is while one looks; the second is over at once.
-  await open(page, "&needs=yes");
+  await open(page, "&needs=many");
   await page.keyboard.press("Control+o");
   await expect(page.getByRole("treeitem", { name: "review" })).toBeVisible();
   await page.keyboard.press("Control+Enter");

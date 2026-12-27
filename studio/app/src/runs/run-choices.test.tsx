@@ -54,8 +54,11 @@ async function open(address = "", core: Partial<Core> = {}) {
 
 const before = (more: Partial<BeforeRun>): BeforeRun => ({
   needs: [],
+  settings: [],
   library: [],
+  allowed: [],
   not_found: [],
+  not_read: [],
   not_fetched: [],
   must_fetch: false,
   asks: [],
@@ -147,15 +150,47 @@ it("says which needs are a library document's, and where that yes is kept", asyn
   const needs = [{ word: "shell", about: "runs programs on this computer", by: ["shelf:list · ls · shell"] }];
   const asks = ["library:ab12:shelf:list · shell"];
   const { startRun, press, openFolder } = await open("", {
-    beforeRun: async () => before({ needs, library: ["shelf:list"], asks }),
+    beforeRun: async () => before({ needs, library: [{ name: "shelf:list", place: "~/shelf/list.yml" }], asks }),
   });
   await openFolder();
   await press("▶ Run");
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain("shelf:list · ls · shell");
-  expect(dialog.textContent).toContain("From a library: shelf:list. That yes is recorded");
+  expect(dialog.textContent).toContain("From a library: shelf:list (~/shelf/list.yml). That yes is recorded");
   await press("Allow and Run");
   expect(startRun.mock.calls[0]?.[2]).toEqual({ label: null, engine: null, allow: asks });
+});
+
+it("shows what the document sets for its run whole, with the reason, and what can't be read", async () => {
+  const value = `"/tmp/${"x".repeat(3000)}.sh"`;
+  const path = "runtime.adapters.claude_code.binary";
+  const settings = [{ path, value, about: "adapter program: what Circuitry executes" }];
+  const { press, openFolder } = await open("", {
+    beforeRun: async () => before({ settings, not_read: ["child.toon"], asks: ["one", "two"] }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain(`▲ ${path} = ${value}adapter program: what Circuitry executes`);
+  expect(dialog.textContent).toContain("It sets: 1 setting of its own run");
+  expect(dialog.textContent).toContain("Can’t be read here: child.toon. What it needs isn’t known.");
+  expect(screen.getByRole("button", { name: "Allow and Run" })).toBeTruthy();
+});
+
+it("keeps a document's names from turning its sentences around, and says what is already allowed", async () => {
+  const name = `hub:${String.fromCodePoint(0x202e)}${"n".repeat(2000)}`;
+  const allowed = [{ name: "learn/http", place: "comes with Circuitry" }];
+  const { press, openFolder } = await open("", {
+    beforeRun: async () => before({ not_found: [name], allowed, asks: ["one"] }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Already allowed: learn/http (comes with Circuitry).");
+  const quoted = [...dialog.querySelectorAll("bdi")].find((bdi) => bdi.textContent!.startsWith("hub:"))!;
+  expect(quoted.textContent).toMatch(/^hub:\\u\{202e\}n+…n+$/);
+  expect(quoted.textContent!.length).toBeLessThan(100);
+  expect(quoted.title.length).toBeGreaterThan(2000);
 });
 
 it("names the command for a library that wasn't fetched, and runs nothing before that", async () => {

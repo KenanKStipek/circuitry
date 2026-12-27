@@ -4,7 +4,9 @@ import { Pane } from "../frame/Pane";
 import { Button } from "../kit/button";
 import { JsonTree } from "../kit/JsonTree";
 import { Markdown } from "../kit/Markdown";
+import { Quoted, shortened, visible } from "../kit/quoted";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "../kit/tabs";
+import { wordsOf } from "../kit/words-of";
 import { useStudio } from "../studio";
 import { allSteps, readersOf, readersOfInput } from "../write/steps";
 
@@ -173,9 +175,9 @@ function Picture(props: { id: string; name: string; which: number }) {
     try {
       const found = await studio.runImage(run, props.id, props.which);
       setAddress(found);
-      setError(found === null ? `${props.name} isn’t there any more` : null);
+      setError(found === null ? `${visible(shortened(props.name, 80))} isn’t there any more` : null);
     } catch (error) {
-      setError(String(error instanceof Error ? error.message : error));
+      setError(wordsOf(error));
     }
   };
   return (
@@ -184,11 +186,11 @@ function Picture(props: { id: string; name: string; which: number }) {
         when={address()}
         fallback={
           <Button class="btn btn-outline btn-sm" onClick={show}>
-            Show {props.name}
+            Show <Quoted text={props.name} />
           </Button>
         }
       >
-        {(address) => <img src={address()} alt={props.name} />}
+        {(address) => <img src={address()} alt={visible(props.name)} />}
       </Show>
       <Show when={error()}>
         <p class="is-failed" role="alert">

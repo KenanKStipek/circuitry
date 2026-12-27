@@ -1,22 +1,31 @@
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import type { RunStatus, RunView } from "../core/core";
+import { wordsOf } from "../kit/words-of";
 import { useStudio } from "../studio";
 import { timeText } from "./clock";
 import { RUN_STATUS } from "./status";
 
-/** `● Running 37.5s`, after the run's name in the window's first line. */
+/** `● Running 37.5s · electricity`, after the run's name in the window's first line. */
 export function RunState(props: { run: RunView["run"] }) {
   const { watching } = useStudio();
   const status = () => RUN_STATUS[props.run.status];
   return (
     <>
       <span class="faint">·</span>
-      <span class={["run-state", status().look]} title={[props.run.engine, props.run.error].filter(Boolean).join(" · ")}>
+      <span class={["run-state", status().look]} title={props.run.error === null ? undefined : wordsOf(props.run.error)}>
         <b>
           {status().sign} {status().word}
         </b>{" "}
         <span>{props.run.time ?? timeText(watching.since(props.run.started))}</span>
       </span>
+      <Show when={props.run.engine}>
+        {(engine) => (
+          <>
+            <span class="faint">·</span>
+            <span class="run-engine">{engine()}</span>
+          </>
+        )}
+      </Show>
     </>
   );
 }

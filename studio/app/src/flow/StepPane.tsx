@@ -6,6 +6,7 @@ import { Pane } from "../frame/Pane";
 import { Button } from "../kit/button";
 import { JsonTree } from "../kit/JsonTree";
 import { Markdown } from "../kit/Markdown";
+import { visible } from "../kit/quoted";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "../kit/tabs";
 import { timeText } from "../runs/clock";
 import { useStudio } from "../studio";
@@ -70,7 +71,7 @@ function Detail(props: { detail: StepDetail; onShowPlan?: (() => void) | undefin
     return row().status === "running" && detail().prompt !== null ? "counting" : null;
   };
   const by = () =>
-    [detail().row.kind, [detail().provider, detail().model].filter(Boolean).join(" / ")].filter(Boolean).join(" · ");
+    visible([detail().row.kind, [detail().provider, detail().model].filter(Boolean).join(" / ")].filter(Boolean).join(" · "));
 
   const passes = createMemo(() => watching.run()?.steps.filter(({ step }) => step !== null && step === row().step) ?? []);
   const at = () => passes().findIndex(({ id }) => id === row().id);

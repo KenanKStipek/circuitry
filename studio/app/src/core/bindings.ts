@@ -243,16 +243,24 @@ export type BeforeRun = BeforeRun_Serialize | BeforeRun_Deserialize;
 
 export type BeforeRun_Deserialize = {
 	needs: Need[],
+	settings: Setting[],
 	/**
-	 *  The library documents among what needs something, by the names that the document has for
-	 *  them. A yes to one is recorded as `cof trust` does it. One that has it isn't here.
+	 *  The library documents among what needs something. A yes to one is recorded as `cof trust`
+	 *  does it.
 	 */
-	library: string[],
+	library: FromLibrary[],
+	/**  The library documents that somebody has said yes to. They aren't in `needs`. */
+	allowed: FromLibrary[],
 	/**
 	 *  The other documents that it uses and that aren't found before it runs, as they are written.
 	 *  What they need isn't known.
 	 */
 	not_found: string[],
+	/**
+	 *  The documents that it uses and that are there, but can't be read here. What they need isn't
+	 *  known either.
+	 */
+	not_read: string[],
 	/**  The ones in a repository that was never fetched, with the command that fetches it. */
 	not_fetched: string[],
 	/**  No engine starts before that. */
@@ -268,16 +276,24 @@ export type BeforeRun_Deserialize = {
 
 export type BeforeRun_Serialize = {
 	needs: Need[],
+	settings: Setting[],
 	/**
-	 *  The library documents among what needs something, by the names that the document has for
-	 *  them. A yes to one is recorded as `cof trust` does it. One that has it isn't here.
+	 *  The library documents among what needs something. A yes to one is recorded as `cof trust`
+	 *  does it.
 	 */
-	library: string[],
+	library: FromLibrary[],
+	/**  The library documents that somebody has said yes to. They aren't in `needs`. */
+	allowed: FromLibrary[],
 	/**
 	 *  The other documents that it uses and that aren't found before it runs, as they are written.
 	 *  What they need isn't known.
 	 */
 	not_found: string[],
+	/**
+	 *  The documents that it uses and that are there, but can't be read here. What they need isn't
+	 *  known either.
+	 */
+	not_read: string[],
 	/**  The ones in a repository that was never fetched, with the command that fetches it. */
 	not_fetched: string[],
 	/**  No engine starts before that. */
@@ -552,6 +568,14 @@ export type Folder_Serialize = {
 	files: ProjectFile[],
 	/**  There is more in the folder than is looked at. */
 	cut: boolean,
+};
+
+/**  A library document that needs something. */
+export type FromLibrary = {
+	/**  What the document that is run calls it. */
+	name: string,
+	/**  The path of its file, or `comes with Circuitry`. */
+	place: string,
 };
 
 export type Input = Input_Serialize | Input_Deserialize;
@@ -1363,6 +1387,19 @@ export type SavedTheme_Serialize = {
 	/**  Nothing was written if the file isn't the one that the page has seen. */
 	saved: boolean,
 	themes: Themes_Serialize,
+};
+
+/**
+ *  What the document itself sets for its run and `cof trust` marks in a project's config: which
+ *  program runs, or where something is sent.
+ */
+export type Setting = {
+	/**  `runtime.adapters.claude_code.binary` */
+	path: string,
+	/**  All of it as JSON, but for keys and passwords. */
+	value: string,
+	/**  Why it matters, in the words of `cof trust`. */
+	about: string,
 };
 
 /**  What the person chose in the page. */
