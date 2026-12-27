@@ -240,6 +240,7 @@ mod tests {
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         };
         HashPlugin.execute(params, &call).await
     }

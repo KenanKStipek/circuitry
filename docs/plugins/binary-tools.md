@@ -145,6 +145,26 @@ effect:
   renders empty doesn't fail. Any other value fails before the process
   runs.
 
+## `max_output_mb`: how much a tool may print
+
+Each of the two streams, `stdout` and `stderr`, may have 10 MB. A program
+that prints more is stopped, and the step fails. `max_output_mb` changes that:
+in the step's `params`, or in config for one tool or for all of them.
+
+```json
+{
+  "runtime": {
+    "plugins": {
+      "max_output_mb": 20,
+      "git": {"max_output_mb": 100}
+    }
+  }
+}
+```
+
+See [Output limit](../orchestration-reference.md#tool-output-limit) for the
+whole rule, which `shell`, `gpg`, `diff_patch` and `pdf_render` follow too.
+
 ## Not covered
 
 - **`shell`** cannot call a binary by absolute path (its allowlist works

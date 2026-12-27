@@ -177,7 +177,8 @@ connection before sending any status line at all), or
 `truncate_after_bytes` (#674: close the connection after writing only this
 many bytes of `body`, with the headers still advertising the *full*
 length — a mid-stream disconnect, for a streamed model reply that drops
-partway through).
+partway through). `framing: chunked` sends the body in chunks and `framing:
+close` ends it by closing the connection; neither sends a `Content-Length`.
 
 `harness.mock_http_server(case_dir, metadata)` is a context manager both
 runners and the generator use identically: it starts the server (owned

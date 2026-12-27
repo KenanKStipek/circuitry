@@ -35,6 +35,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .. import http_conventions
+from ..core.output_limit import read_limited_body
 from ..preflight import CheckResult
 from .base import ToolResult
 
@@ -88,7 +89,7 @@ class RssPlugin:
                 with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
                     # As a file: feedparser takes plain bytes for the name of
                     # one first, and the server says what they are.
-                    source: Any = io.BytesIO(resp.read())
+                    source: Any = io.BytesIO(read_limited_body(resp))
                     response_headers = dict(resp.headers)
                     response_headers["content-location"] = resp.geturl()
             except (

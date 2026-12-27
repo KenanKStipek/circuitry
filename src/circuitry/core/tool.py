@@ -55,6 +55,12 @@ from .concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
 from .effect_identity import model_call
 from .expect import ExpectDef, evaluate_expect, expect_failure_summary
 from .label import render_effect_label
+from .output_limit import (
+    MAX_OUTPUT_MB,
+    OutputLimitExceeded,
+    output_limited_to,
+    resolve_output_limit,
+)
 from .parsed_stdout import dropped_stdout_fields, drops_parsed_stdout
 from .prompt import RetryPolicyDef
 from .prompt_compose import (
@@ -611,7 +617,9 @@ class ToolRuntime:
       process-backed plugins) — it is ``None`` for every other plugin. A
       process that exits non-zero without ``allow_nonzero`` fails the step
       and still records its code here (``stdout``/``stderr`` stay ``None``);
-      a timeout, a missing binary or a cancelled step leaves it ``None``. A
+      a timeout, a missing binary or a cancelled step leaves it ``None``, and
+      so does a program stopped at the step's output limit (``max_output_mb``,
+      #1093), whose ``stdout``/``stderr`` hold what it had printed. A
       tool fails — ``meta.error`` is set and ``on_error`` applies — whenever
       the plugin raises, or returns a ``ToolResult`` with ``ok=False``. HTTP-
       family plugins (``http``, ``web_fetch``, ``webhook``, ``linear``,
@@ -998,8 +1006,12 @@ class ToolRuntime:
             # The exit code of a process that failed this attempt by exiting
             # non-zero (#963), read off the exception for the same reason.
             failed_exit_code: int | None = None
+            # What a program had printed when it went over the step's output
+            # limit (#1093).
+            over_limit: OutputLimitExceeded | None = None
             retryable = False
             timeout_unresolved = False
+            output_limit_invalid = False
             prompt_file_unread = False
             secret_unresolved = False
             dispatch_refused = False
@@ -1142,6 +1154,18 @@ class ToolRuntime:
                     dispatch_refused = True
                     raise ValueError("; ".join(dispatch_violations))
 
+                try:
+                    output_limit = resolve_output_limit(
+                        plugin_params,
+                        provider=self.defn.provider.strip().lower(),
+                        runtime_config=self.runtime_config,
+                        limited=self.defn.limited,
+                    )
+                except ValueError:
+                    output_limit_invalid = True
+                    raise
+                plugin_params = {k: v for k, v in plugin_params.items() if k != MAX_OUTPUT_MB}
+
                 # Per attempt, from the state this attempt sees (#564). A
                 # reference that can't resolve is not retried: a retry reads
                 # the same state.
@@ -1262,7 +1286,7 @@ class ToolRuntime:
                     hidden = without_the_users_addresses(
                         self.runtime_config if users_server else None
                     )
-                    with live_cm, hidden:
+                    with live_cm, hidden, output_limited_to(output_limit):
                         if isinstance(plugin, CelPlugin):
                             result = plugin.evaluate(params=plugin_params, ctx=ctx)
                         elif isinstance(plugin, HttpPlugin):
@@ -1320,8 +1344,12 @@ class ToolRuntime:
                     parse_raw_output = (e.stdout, e.stderr, e.exit_code)
                 elif isinstance(e, ProcessExitError):
                     failed_exit_code = e.exit_code
+                elif isinstance(e, OutputLimitExceeded):
+                    over_limit = e
                 retryable = (
                     not timeout_unresolved
+                    and not output_limit_invalid
+                    and over_limit is None
                     and not prompt_file_unread
                     and not secret_unresolved
                     and not dispatch_refused
@@ -1356,6 +1384,9 @@ class ToolRuntime:
                     meta["stdout"], meta["stderr"], meta["exit_code"] = parse_raw_output
                 elif failed_exit_code is not None:
                     meta["exit_code"] = failed_exit_code
+                elif over_limit is not None:
+                    for stream in ("stdout", "stderr"):
+                        meta[stream] = over_limit.recorded(stream, dispatch_secrets.scrub_cut)
                 meta["completed_at"] = _now_iso()
                 # This attempt is no longer running (#636).
                 meta.pop("live", None)

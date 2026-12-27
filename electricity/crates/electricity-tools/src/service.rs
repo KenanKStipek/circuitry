@@ -2239,6 +2239,7 @@ mod imp {
                 agent_earlier_attempts: None,
                 limited: false,
                 confine_to: None,
+                output_limit: None,
             }
         }
 

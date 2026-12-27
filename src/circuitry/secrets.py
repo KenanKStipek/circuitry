@@ -293,6 +293,21 @@ class SecretValues:
             return tuple(self.scrub(item) for item in value)
         return value
 
+    def scrub_cut(self, text: str) -> str:
+        """:meth:`scrub` for *text* that ends where it was cut (#1093): the
+        beginning of a secret the cut went through is removed too."""
+        scrubbed: str = self.scrub(text)
+        longest = max(
+            (
+                size
+                for secret, _ in self._replacements
+                for size in range(1, min(len(secret), len(scrubbed) + 1))
+                if scrubbed.endswith(secret[:size])
+            ),
+            default=0,
+        )
+        return scrubbed[: len(scrubbed) - longest]
+
     def scrub_live_tail(self, text: str) -> str:
         """*text* (one of #741's own live tails) with every line that
         contains a line of a resolved secret -- at least

@@ -29,6 +29,7 @@ pub mod decompose;
 pub mod exec;
 pub mod frame;
 pub mod generated_doc;
+mod large_prompt;
 pub mod limiter;
 pub mod observer;
 pub mod params;

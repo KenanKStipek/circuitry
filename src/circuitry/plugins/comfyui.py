@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import http_conventions
+from ..core.output_limit import output_limited_to, step_output_limit
 from ..core.prompt_files import NotFollowed, real_path
 from ..curl_support import curl_failure_message, probe_head, redact_host_url, run_curl
 from ..preflight import CheckResult
@@ -476,9 +477,6 @@ class ComfyUIPlugin:
                 "type": img_info.get("type", "output"),
             })
         )
-        image_bytes = self._curl_bytes(
-            url=view_url, timeout_seconds=min(60, timeout_seconds)
-        )
 
         # Determine output format
         image_output = (
@@ -486,6 +484,12 @@ class ComfyUIPlugin:
             or self.default_image_output
             or "path"
         )
+        # An image that goes to a file, or is only named, isn't brought back.
+        with output_limited_to(step_output_limit() if image_output == "base64" else None):
+            image_bytes = self._curl_bytes(
+                url=view_url, timeout_seconds=min(60, timeout_seconds)
+            )
+
         image_dir_raw = params.get("image_dir") or self.image_dir or "./output/images"
         validated_image_dir = _validate_image_dir(image_dir_raw)
 

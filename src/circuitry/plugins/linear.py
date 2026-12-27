@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..cli.redaction import redact
+from ..core.output_limit import limited_requests
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool, http_error_excerpt
 
@@ -109,6 +110,7 @@ class LinearPlugin:
                 },
                 json={"query": query, "variables": variables},
                 timeout=int(timeout_seconds),
+                **limited_requests(),
             )
         except requests.exceptions.RequestException as exc:
             raise RuntimeError(f"linear request failed: {exc}") from exc

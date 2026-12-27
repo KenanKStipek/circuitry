@@ -292,6 +292,7 @@ mod tests {
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         };
         tool.execute(params, &call).await
     }

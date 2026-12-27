@@ -85,6 +85,20 @@ model's socket budget. Every tool plugin receives this resolved integer as
 `execute(..., timeout_seconds=N)` and is responsible for enforcing it itself (subprocess
 `timeout=`, `urlopen(timeout=)`, `asyncio.wait_for`, the `python_eval` forked-child deadline).
 
+### 1.3a Output limit
+
+`core/output_limit.py` (issue #1093): one step brings back at most `max_output_mb` megabytes (of
+1,048,576 bytes; 10 unless set) in each stream of a program and in each body or file it keeps in
+memory. `params.max_output_mb`, then `runtime.plugins.<tool>.max_output_mb`, then
+`runtime.plugins.max_output_mb`; an int, a float or the digits a template rendered, over 0. A limited
+document's own value counts only up to what the config says (or 10). Counted in bytes while they are
+read, never after: exactly the limit is fine, one byte more is not. Over it the process group is killed
+as on a timeout, the failure is never retried, `meta.stdout`/`meta.stderr` hold what came (the stream
+that went over cut at the limit, at a whole character, then `\n[cut here: more than <limit> MB came]`) and
+`meta.exit_code` stays `null`. A `Content-Length` or a file size over the limit is refused before a read.
+The Rust side is `electricity-tools/src/output_limit.rs`, handed on in `ToolCall::output_limit` and
+`RunOpts::output_limit`.
+
 ### 1.4 Failures → `meta.error`
 
 `ToolRuntime.execute` (`src/circuitry/core/tool.py:453-854`) writes a node shaped

@@ -1,0 +1,61 @@
+name: c1093-output-limit-http
+interface:
+  inputs:
+    base: {type: string, required: true}
+effects:
+  - type: tool
+    name: declared_over
+    provider: http
+    on_error: continue
+    params: {url: "{{input.base}}/declared", method: GET, max_output_mb: 0.0001}
+  - type: tool
+    name: declared_at_the_limit
+    provider: http
+    on_error: continue
+    params: {url: "{{input.base}}/at", method: GET, max_output_mb: 0.0001}
+  - type: tool
+    name: chunked_over
+    provider: http
+    on_error: continue
+    params: {url: "{{input.base}}/chunked", method: GET, max_output_mb: 0.0001}
+  - type: tool
+    name: chunked_at_the_limit
+    provider: http
+    on_error: continue
+    params: {url: "{{input.base}}/chunked-at", method: GET, max_output_mb: 0.0001}
+  - type: tool
+    name: until_closed_over
+    provider: http
+    on_error: continue
+    params: {url: "{{input.base}}/closed", method: GET, max_output_mb: 0.0001}
+  - type: tool
+    name: until_closed_at_the_limit
+    provider: http
+    on_error: continue
+    params: {url: "{{input.base}}/closed-at", method: GET, max_output_mb: 0.0001}
+  - type: tool
+    name: head
+    provider: http
+    on_error: continue
+    params: {url: "{{input.base}}/head", method: HEAD, max_output_mb: 0.0001}
+  - type: tool
+    name: error_over
+    provider: http
+    on_error: continue
+    retries: {max_attempts: 3, backoff_ms: 1}
+    params: {url: "{{input.base}}/error", method: GET, max_output_mb: 0.0001}
+  - type: tool
+    name: error_not_saved
+    provider: http
+    on_error: continue
+    params: {url: "{{input.base}}/error-saved", method: GET, max_output_mb: 0.0001, save_to: out.bin}
+  - type: tool
+    name: chunked_error_not_saved
+    provider: http
+    on_error: continue
+    params: {url: "{{input.base}}/error-chunked", method: GET, max_output_mb: 0.0001, save_to: out.bin}
+  - type: tool
+    name: packed
+    provider: http
+    on_error: continue
+    params: {url: "{{input.base}}/packed", method: GET, max_output_mb: 0.0001}

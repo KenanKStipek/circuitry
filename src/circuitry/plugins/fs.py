@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..core.output_limit import decode_text, read_file_limited
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
 
@@ -67,7 +68,7 @@ class FsPlugin:
         if mode == "read":
             if not path.is_file():
                 raise FileNotFoundError(f"fs: not a file: {path}")
-            value = path.read_text(encoding=encoding)
+            value = decode_text(read_file_limited(path, "fs"), encoding)
 
         elif mode in ("write", "append"):
             content = params.get("content")

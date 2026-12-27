@@ -96,6 +96,7 @@ async fn golden_corpus_json_tool() {
         agent_earlier_attempts: None,
         limited: false,
         confine_to: None,
+        output_limit: None,
     };
     let mut failures = Vec::new();
     for (i, case) in corpus.json_tool_cases.into_iter().enumerate() {

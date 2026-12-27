@@ -630,14 +630,53 @@ pub async fn send_capped(
     match timeout {
         TimeoutModel::Total(d) => tokio::time::timeout(
             d,
-            send_inner(client, target, request, timeout, None, Some(max_body_bytes)),
+            send_inner(
+                client,
+                target,
+                request,
+                timeout,
+                None,
+                Some(BodyCap::Cut(max_body_bytes)),
+            ),
         )
         .await
         .unwrap_or(Err(SendError::Timeout)),
         TimeoutModel::PerOperation(_) => {
-            send_inner(client, target, request, timeout, None, Some(max_body_bytes)).await
+            send_inner(
+                client,
+                target,
+                request,
+                timeout,
+                None,
+                Some(BodyCap::Cut(max_body_bytes)),
+            )
+            .await
         }
     }
+}
+
+/// Like [`send`], but a body of more than *max_bytes* is refused: the
+/// response's `body_error` is then a [`SendError::BodyOverCap`], before
+/// anything of the body is read where its `Content-Length` says so
+/// (`core/output_limit.py::read_limited_body`, issue #1093).
+pub async fn send_limited(
+    client: &HttpClient,
+    target: &ConnectTarget,
+    request: &RawRequest,
+    timeout: TimeoutModel,
+    max_bytes: usize,
+) -> Result<RawResponse, SendError> {
+    let cap = Some(BodyCap::Refuse(max_bytes));
+    send_inner(client, target, request, timeout, None, cap).await
+}
+
+/// What [`send_inner`] does with a body that is too long.
+#[derive(Clone, Copy)]
+enum BodyCap {
+    /// Keep this many bytes of it, without an error.
+    Cut(usize),
+    /// Fail with [`SendError::BodyOverCap`] for more than this many.
+    Refuse(usize),
 }
 
 /// Like [`send`], but calls *on_chunk* with each piece of the response
@@ -740,7 +779,7 @@ pub async fn send_to_sink(
                 request,
                 timeout,
                 Some(&mut on_chunk),
-                Some(max_bytes.saturating_add(1)),
+                Some(BodyCap::Cut(max_bytes.saturating_add(1))),
             ),
         )
         .await
@@ -752,7 +791,7 @@ pub async fn send_to_sink(
                 request,
                 timeout,
                 Some(&mut on_chunk),
-                Some(max_bytes.saturating_add(1)),
+                Some(BodyCap::Cut(max_bytes.saturating_add(1))),
             )
             .await
         }
@@ -779,7 +818,7 @@ async fn send_inner(
     request: &RawRequest,
     timeout: TimeoutModel,
     mut on_chunk: Option<OnChunk<'_>>,
-    max_body_bytes: Option<usize>,
+    body_cap: Option<BodyCap>,
 ) -> Result<RawResponse, SendError> {
     let (connect_deadline, response_deadline, body_deadline) = match timeout {
         TimeoutModel::PerOperation(d) => (d, d, d),
@@ -908,7 +947,26 @@ async fn send_inner(
     // `Content-Length` longer than the cap must not read as
     // [`SendError::IncompleteRead`] below.
     let mut capped = false;
-    loop {
+    // A response to `HEAD` never carries a body on the wire, even when
+    // its own `Content-Length` echoes what a `GET` to the same path
+    // would have sent (RFC 9110 §9.3.2) -- `hyper`'s own decoder
+    // already knows this (it tracks the request method internally and
+    // treats the body as already complete, zero-length, regardless of
+    // the header), so the frame loop below correctly reads nothing; the
+    // checks here would otherwise misreport that as a short body, or
+    // refuse it as a long one. `http.client` makes the same exception
+    // for 1xx/204/304 (RFC 9110 §6.4.1/§8.6: a response in any of these
+    // classes never has a body even when `Content-Length` is still
+    // present).
+    let never_has_a_body = request.method == "HEAD" || matches!(status, 100..=199 | 204 | 304);
+    if let (Some(BodyCap::Refuse(max)), Some(declared)) = (body_cap, content_length) {
+        if declared > max && !never_has_a_body {
+            body_error = Some(SendError::BodyOverCap {
+                declared: Some(declared),
+            });
+        }
+    }
+    while body_error.is_none() {
         let frame = match tokio::time::timeout(body_deadline, incoming.frame()).await {
             Ok(frame) => frame,
             Err(_) => {
@@ -923,8 +981,8 @@ async fn send_inner(
                     if let Some(on_chunk) = on_chunk.as_mut() {
                         on_chunk(chunk);
                     }
-                    match max_body_bytes {
-                        Some(cap) => {
+                    match body_cap {
+                        Some(BodyCap::Cut(cap)) => {
                             let remaining = cap.saturating_sub(body_bytes.len());
                             let take = remaining.min(chunk.len());
                             body_bytes.extend_from_slice(&chunk[..take]);
@@ -933,7 +991,10 @@ async fn send_inner(
                                 break;
                             }
                         }
-                        None => body_bytes.extend_from_slice(chunk),
+                        Some(BodyCap::Refuse(max)) if body_bytes.len() + chunk.len() > max => {
+                            body_error = Some(SendError::BodyOverCap { declared: None });
+                        }
+                        _ => body_bytes.extend_from_slice(chunk),
                     }
                 }
             }
@@ -947,17 +1008,6 @@ async fn send_inner(
             }
         }
     }
-    // A response to `HEAD` never carries a body on the wire, even when
-    // its own `Content-Length` echoes what a `GET` to the same path
-    // would have sent (RFC 9110 §9.3.2) -- `hyper`'s own decoder
-    // already knows this (it tracks the request method internally and
-    // treats the body as already complete, zero-length, regardless of
-    // the header), so the frame loop above correctly read nothing; this
-    // check would otherwise misreport that as a short body. `http.
-    // client` makes the same exception for 1xx/204/304 (RFC 9110
-    // §6.4.1/§8.6: a response in any of these classes never has a
-    // body even when `Content-Length` is still present).
-    let never_has_a_body = request.method == "HEAD" || matches!(status, 100..=199 | 204 | 304);
     if body_error.is_none() && !capped {
         if let Some(expected) = content_length {
             if !never_has_a_body && body_bytes.len() < expected {
