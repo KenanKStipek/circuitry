@@ -74,9 +74,11 @@ def test_book_build_lists_every_chapter_in_order() -> None:
 # text: a link says where it goes, a plain "chapter 9" has only its number.
 NAMED_BY_NUMBER = {
     "01-first-run.md": ["state"],
-    "02-prompt.md": ["decomposition", "complexity", "decomposition"],
-    "03-dynamic.md": ["errors", "resuming"],
-    "05-tools.md": ["errors", "testing"],
+    "02-prompt.md": ["if", "tools", "errors", "state", "tools", "configuration"],
+    "03-dynamic.md": ["loop", "prompt", "loop"],
+    "04-state.md": ["prompt", "composition", "if", "if"],
+    "05-tools.md": ["trust", "state", "loop", "watching", "configuration", "complexity", "if", "trust"],
+    "06-errors.md": ["resuming", "if", "state", "prompt", "configuration", "state", "testing"],
     "10-composition.md": ["errors", "testing", "resuming"],
     "11-configuration.md": ["complexity"],
     "14-decomposition.md": ["reflector", "dynamic", "composition", "state"],

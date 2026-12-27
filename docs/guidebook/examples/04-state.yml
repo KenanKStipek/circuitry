@@ -1,0 +1,66 @@
+prompts:
+  voice: |
+    Write short, plain sentences, without exclamation marks.
+    Promise nothing beyond what you are told to say.
+
+effects:
+  - type: prompt
+    name: facts
+    prompt_type: json
+    schema:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [bug, feature, question]
+        error:
+          type: string
+      required: [kind, error]
+    template: |
+      Read this issue. Return ONLY a JSON object with two fields:
+      "kind" is bug, feature or question.
+      "error" is the error message that the program printed, or ""
+      if there is none. Copy it without the name of the exception
+      and without a final period.
+
+      Issue: {{input.issue}}
+      {{#input.labels}}
+      Somebody gave it the label "{{.}}".
+      {{/input.labels}}
+
+  - type: dynamic
+    name: drafts
+    flow: tree
+    effects:
+      - type: prompt
+        name: title
+        template: |
+          {{> voice}}
+
+          Write a title for this issue, at most eight words.
+          Reply with the title only.
+
+          Issue: {{input.issue}}
+
+      - type: prompt
+        name: reply
+        template: |
+          {{> voice}}
+
+          Reply as the maintainer to whoever filed this issue
+          (it is a {{prime.facts.value.kind}}).
+          Thank them, and say that somebody will look at it this
+          week. Two sentences.
+
+          Issue: {{input.issue}}
+
+  - type: yield
+    name: summary
+    template: |
+      {{prime.drafts.title.value}}
+      Kind: {{prime.facts.value.kind}}
+      {{#prime.facts.value.error}}
+      Error: {{prime.facts.value.error}}
+      {{/prime.facts.value.error}}
+
+      {{prime.drafts.reply.value}}

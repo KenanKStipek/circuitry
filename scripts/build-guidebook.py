@@ -15,7 +15,8 @@ assembles them: the dedication, the acknowledgements and the preface of
 `front.md`, the first chapter, the parts (Part II with its opening), and the
 appendices. It shifts every chapter heading down one level so the parts are on
 top, and rewrites cross-chapter links into in-book anchors and repo-relative
-links into GitHub URLs.
+links into GitHub URLs. A picture's text in brackets becomes its caption;
+pandoc needs rsvg-convert to put a chapter's pictures into the PDF.
 """
 
 from __future__ import annotations
@@ -89,7 +90,8 @@ WHOLE, BEGINNING = 18, 8
 
 HEADING = re.compile(r"^(#{1,5})\s")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-LINK = re.compile(r"\]\(([^)\s]+)\)")
+# A link's target, and what stands before it when it is a picture.
+LINK = re.compile(r"(!\[[^\]]*)?\]\(([^)\s]+)\)")
 
 
 def _slug(text: str) -> str:
@@ -145,7 +147,9 @@ def _chapter_title(md: str) -> str:
 
 def _rewrite_links(md: str, chapter_anchors: dict[str, str]) -> str:
     def fix(match: re.Match[str]) -> str:
-        target = match.group(1)
+        picture, target = match.group(1), match.group(2)
+        if picture is not None:  # pandoc puts the file itself into the book
+            return f"{picture}]({(GUIDEBOOK / target).resolve()})"
         if target.startswith(("http://", "https://", "mailto:")):
             return match.group(0)
         path, _, fragment = target.partition("#")
