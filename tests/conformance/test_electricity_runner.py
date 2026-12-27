@@ -24,6 +24,7 @@ import pytest
 from . import harness
 from .normalize import (
     apply_known_divergence,
+    are_same_lines,
     assert_errors_equal,
     assert_events_equal,
     assert_events_totals_invariant,
@@ -79,7 +80,7 @@ def _assert_warnings_match(case_dir: Path, metadata: dict, stderr: str) -> None:
     # counterpart for why this makes a committed fixture's masking vintage
     # (none, or an older/wider per-case pattern) irrelevant.
     expected = redact_third_party_text_lines(expected, metadata.get("third_party_text", []))
-    assert actual == expected, (
+    assert are_same_lines(actual, expected), (
         f"{case_dir.name}: stderr warning lines mismatch\n  got: {actual}\n  want: {expected}"
     )
 

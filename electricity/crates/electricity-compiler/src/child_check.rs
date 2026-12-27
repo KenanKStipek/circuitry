@@ -8,6 +8,7 @@ use crate::library_sources::{Entry, Registry};
 use crate::prompt_files::document_path;
 use crate::use_children::{
     NamedChild, find_file, follow_use, load_child, named_children, not_found_message, start,
+    two_files_warning,
 };
 use crate::{DocumentOrigin, compile_document, groups, library, project_root, provider_names};
 use electricity_value::Value;
@@ -33,6 +34,7 @@ pub(crate) fn child_findings(
         seen: HashSet::new(),
         seen_entries: HashSet::new(),
         found: Vec::new(),
+        two_files: Vec::new(),
         root_step: None,
     };
     let using = Using {
@@ -45,7 +47,7 @@ pub(crate) fn child_findings(
     check.visit(document, &using);
 
     let root_folder = folder.unwrap_or_default();
-    let (mut errors, mut warnings) = (Vec::new(), Vec::new());
+    let (mut errors, mut warnings) = (Vec::new(), check.two_files);
     for found in check.found {
         let shown = match Path::new(&found.label).strip_prefix(&root_folder) {
             Ok(inside) => inside.to_string_lossy().into_owned(),
@@ -88,6 +90,9 @@ struct ChildCheck<'a> {
     seen: HashSet<(PathBuf, bool, bool)>,
     seen_entries: HashSet<(PathBuf, bool)>,
     found: Vec<Problem>,
+    /// The warnings about a path that is one file beside the document and
+    /// another in the working directory.
+    two_files: Vec<Finding>,
     /// Where the step of the first document is that is being followed.
     root_step: Option<String>,
 }
@@ -137,8 +142,29 @@ impl ChildCheck<'_> {
                 let folder = using.folder.as_deref();
                 self.check_entry(child, folder, using.came_in.as_deref());
             } else {
+                self.look_for_two_files(child, using, is_root);
                 self.check_file(child, using);
             }
+        }
+    }
+
+    fn look_for_two_files(&mut self, child: &NamedChild, using: &Using, is_root: bool) {
+        let warning = two_files_warning(
+            &child.name,
+            &child.value,
+            Some(Path::new(&using.label)),
+            using.folder.as_deref(),
+            using.came_in.as_deref(),
+        );
+        let Some(warning) = warning else {
+            return;
+        };
+        let place = self.root_step.clone().unwrap_or_default();
+        let same = |known: &Finding| known.path == place && known.message == warning;
+        if !self.two_files.iter().any(same) {
+            let mut found = Finding::at(place, Code::AmbiguousPath, warning);
+            found.key = is_root.then(|| child.field.to_string());
+            self.two_files.push(found);
         }
     }
 

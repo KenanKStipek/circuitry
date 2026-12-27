@@ -89,7 +89,9 @@ use electricity_bytecode::{
 };
 use electricity_compiler::library_sources::{Entry, Registry};
 use electricity_compiler::prompt_files::leads_into;
-use electricity_compiler::use_children::{NamedUse, find_file, not_found_message};
+use electricity_compiler::use_children::{
+    NamedUse, find_file, not_found_message, two_files_warning,
+};
 use electricity_compiler::{bundled, library};
 use electricity_config::default_models;
 use electricity_value::pycompat::{PyExc, py_strip};
@@ -1050,7 +1052,10 @@ async fn load_child<R: ParamsCtx>(
             let found =
                 find_orchestration(name, source, run_ctx.orchestration_dir, runtime_config)?;
             let (resolved, entry) = match found {
-                Found::File(file) => (file, None),
+                Found::File(file) => {
+                    warn_of_two_files(name, source, frame, run_ctx);
+                    (file, None)
+                }
                 Found::Entry(entry) => (entry.path.clone(), Some(entry)),
             };
             let pin = entry.as_ref().map(|entry| entry.as_pin(now_text()));
@@ -1191,6 +1196,24 @@ enum AttemptProblem {
         message: String,
         child_record: Option<NodeRef>,
     },
+}
+
+/// `core/use.py::UseRuntime._warn_of_two_files`: once in a run for each use,
+/// however often it runs.
+fn warn_of_two_files(name: &str, source: &UseSource, frame: &Frame, run_ctx: &RunContext<'_>) {
+    let (UseSource::Path(value) | UseSource::Orchestration(value)) = source else {
+        return;
+    };
+    let warning = two_files_warning(
+        name,
+        value,
+        frame.document().as_deref(),
+        Some(run_ctx.orchestration_dir),
+        library::came_in(run_ctx.runtime_config),
+    );
+    if let Some(warning) = warning.filter(|warning| frame.library_pins().is_first_time(warning)) {
+        log::warn!("{warning}");
+    }
 }
 
 fn warn_of_clashes(name: &str, use_op: &UseOp, clashes: &[String]) {

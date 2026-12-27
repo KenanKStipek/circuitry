@@ -197,6 +197,18 @@ mod on_windows {
         }
     }
 
+    /// Whoever's document it is, as `cof` has it.
+    #[test]
+    fn a_name_with_a_drive_only_is_looked_for_beside_the_document() {
+        let library = library_with_files("drive");
+        let folder = library.root.join(r"cache\hub\abc");
+        let name = format!("{}part.yml", &folder.to_str().unwrap()[..2]);
+        for came_in in [None, Some(folder.as_path())] {
+            let found = find_file(&name, Some(&folder), came_in);
+            assert_eq!(found, Some(folder.join("part.yml")), "{name}");
+        }
+    }
+
     #[test]
     fn a_prompt_is_read_from_the_librarys_own_folder_only() {
         let library = library_with_files("prompt");

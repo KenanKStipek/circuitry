@@ -458,6 +458,25 @@ USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
     "a path from the folder that the run starts in": (
         {"flows/a.yml": using("flows/b.yml"), "flows/b.yml": using("flows/gone.yml")}, "flows/a.yml",
     ),
+    "two files of a name, in a document that is used by two others": (
+        {"flows/a.yml": using("b.yml") + using("../c.yml").split("\n", 1)[1].replace("name: u", "name: v"),
+        "flows/b.yml": using("sub/d.yml"), "flows/sub/d.yml": "effects:\n" + STEP,
+        "b.yml": NO_TOOL, "sub/d.yml": NO_TOOL, "c.yml": using("flows/b.yml")},
+        "flows/a.yml",
+    ),
+    "two files of a name, and a mistake in the one that is taken": (
+        {"flows/a.yml": using("b.yml", ", on_error: skip"), "flows/b.yml": TYPO, "b.yml": "effects:\n" + STEP},
+        "flows/a.yml",
+    ),
+    "two files of a name, for the older field": (
+        {"flows/a.yml": using("b.yml").replace("path:", "orchestration:"),
+        "flows/b.yml": "effects:\n" + STEP, "b.yml": NO_TOOL},
+        "flows/a.yml",
+    ),
+    "two files of a name, with a slash at its end": (
+        {"flows/a.yml": using("./b.yml/"), "flows/b.yml": "effects:\n" + STEP, "b.yml": NO_TOOL},
+        "flows/a.yml",
+    ),
     "documents that use each other from the folder that the run starts in": (
         {"flows/a.yml": using("flows/b.yml"), "flows/b.yml": using("flows/a.yml")}, "flows/a.yml",
     ),

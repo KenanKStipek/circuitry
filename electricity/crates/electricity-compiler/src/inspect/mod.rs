@@ -67,7 +67,7 @@ pub struct InspectOptions {
     /// The `runtime:` of the config file the document would run with.
     pub config_runtime: Option<Value>,
     /// The folder that a run would start in, a whole path: a `path:` is looked
-    /// up from there first, then from the document's own folder. This
+    /// up from the document's own folder first, then from there. This
     /// process's own working directory without it.
     pub working_dir: Option<PathBuf>,
 }
