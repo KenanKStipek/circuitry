@@ -131,3 +131,31 @@ async fn a_value_in_a_child_is_text_however_it_writes_its_braces() {
     }
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Circuitry has the same limit (`_MOST_PLACES_TRIED`), and the same test.
+#[tokio::test]
+async fn so_many_places_for_a_value_in_a_child_are_tried() {
+    let dir = temp_dir("places");
+    for (places, expected) in [(50, "A"), (51, "{{prime.a.value}}")] {
+        let mut inline = "effects:\n  - {type: yield, name: a, template: A}\n".to_string();
+        let (mut inputs, mut outputs) = (Map::new(), Map::new());
+        for n in 0..places {
+            inline.push_str(&format!(
+                "  {{{{{{input.s{n}}}}}}}\n  - {{type: yield, name: k{n}, template: K}}\n"
+            ));
+            let step = format!("- {{type: yield, name: s{n}, template: '{{{{prime.a.value}}}}'}}");
+            inputs.insert(format!("s{n}"), json!({"type": "string", "default": step}));
+            outputs.insert(format!("s{n}"), json!(format!("prime.s{n}.value")));
+        }
+        let child = json!({"type": "use", "name": "u", "inline": inline, "outputs": outputs});
+        let document = json!({"interface": {"inputs": inputs}, "effects": [child]});
+        let prime = run(&dir, &document).await;
+        let read = prime["u"]["value"].as_object().unwrap();
+        assert_eq!(read.len(), places);
+        assert!(
+            read.values().all(|value| value == expected),
+            "{places}: {read:?}"
+        );
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}

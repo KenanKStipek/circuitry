@@ -437,6 +437,21 @@ def test_a_value_in_a_document_that_can_not_be_told_apart_is_data() -> None:
     assert _child(inline, "b", plan=plan, text="{{prime.a.value}}") == "{{prime.a.value}}"
 
 
+@pytest.mark.parametrize(("places", "expected"), [(50, "A"), (51, "{{prime.a.value}}")])
+def test_so_many_places_for_a_value_are_tried(places: int, expected: str) -> None:
+    """Each try reads the whole text. Beyond the limit their values are text."""
+    lines = "".join(
+        f"  {{{{{{input.s{n}}}}}}}\n  - {{type: yield, name: k{n}, template: K}}\n"
+        for n in range(places)
+    )
+    steps = {
+        f"s{n}": f"- {{type: yield, name: s{n}, template: '{{{{prime.a.value}}}}'}}"
+        for n in range(places)
+    }
+    read = _child(f"effects:\n  {A}\n{lines}", "s0", f"s{places - 1}", **steps)
+    assert set(read.values()) == {expected}
+
+
 def test_a_key_is_written_as_it_reads() -> None:
     inline = f"""
 effects:
