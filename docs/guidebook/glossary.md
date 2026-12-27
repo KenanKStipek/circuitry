@@ -22,6 +22,8 @@
 
 **Decision model.** A model that answers a question with a number: how likely it is that the answer is yes.
 
+**Decomposition.** Having a model take a large task apart into several steps, before the prompt is sent.
+
 **Document.** A YAML file that says what a run does: a list of steps, and the limits they work in. The reference also calls it an *orchestration*.
 
 **Effect.** What the reference and the program's messages call a step.
@@ -75,6 +77,8 @@
 **Secret.** A key or a password that a document uses by a name. Where it is, your configuration says.
 
 **Section.** A piece of a template between `{{#path}}` and `{{/path}}`. It repeats for each entry of a list, and is left out if there is nothing at the path.
+
+**Splitting.** Cutting a long input into parts, asking the same question about each, and putting the answers together.
 
 **State.** The record of a run, and the place where its steps find each other's results: a tree with one entry for each step, under the step's name. The reference calls it the *shadow state*.
 

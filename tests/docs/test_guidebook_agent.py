@@ -170,6 +170,7 @@ def _run(
     repo: Path,
     replies: dict[str, str | list[str]] | None = None,
     config: CircuitryConfig | None = None,
+    inputs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The state after *agent* ran, with *replies* over `REPLIES`."""
     code = (EXAMPLES / "durations" / "durations.py").read_text(encoding="utf-8")
@@ -190,7 +191,12 @@ def _run(
     )
     result = run_orchestration(
         orchestration_path=agent.resolve(),
-        state={"issue": ISSUE, "labels": ["parser"], "repo": str(repo)},
+        state={
+            "issue": ISSUE,
+            "labels": ["parser"],
+            "repo": str(repo),
+            **(inputs or {}),
+        },
         config=config or CircuitryConfig(),
         adapter=ScriptedAdapter(replies_file=str(replies_file)),
     )
@@ -526,6 +532,61 @@ def test_the_scores_that_the_chapter_gives_without_a_run() -> None:
     listed = re.findall(r"^([\w.]+) +([\d.]+)   (?:light|heavy)$", text, re.MULTILINE)
     bug = (EXAMPLES / "agent" / "bug.yml").read_text("utf-8")
     assert scores(bug) == dict(listed)
+
+
+def test_the_decomposition_chapter_shows_its_documents() -> None:
+    blocks = _blocks("14-decomposition", "yaml")
+    for name in ("duplicates.yml", "texts.yml"):
+        text = (EXAMPLES / "agent" / name).read_text("utf-8")
+        assert any(b.startswith("interface:") and text.startswith(b) for b in blocks), name
+
+    agent = yaml.safe_load((EXAMPLES / "14-decomposition.yml").read_text("utf-8"))
+    (ask,) = [s for s in agent["effects"] if "state.input.open" in str(s.get("if"))]
+    assert [ask] in [yaml.safe_load(block) for block in blocks]
+
+    issues = json.loads((EXAMPLES / "open-issues.json").read_text("utf-8"))["open"]
+    assert len(issues) == 150
+    assert set(json.loads(_blocks("14-decomposition", "json")[0])["open"]) < set(issues)
+
+
+def test_the_agent_asks_about_the_open_issues_in_parts(repo: Path) -> None:
+    issues = json.loads((EXAMPLES / "open-issues.json").read_text("utf-8"))["open"]
+    asked = "prime.duplicates.same.parts.iter_{}.map"
+    replies: dict[str, str | list[str]] = {
+        asked.format(n): text for n, text in enumerate(["[103, 121]", "[]", "[211]", *["[]"] * 3])
+    }
+    prime = _run(
+        EXAMPLES / "14-decomposition.yml", repo, replies, inputs={"open": issues}
+    )["prime"]
+
+    assert prime["duplicates"]["value"]["same"] == [103, 121, 211]
+    said = [n for n in (103, 121, 211) if f"Reported before: {n}" in prime["summary"]["value"]]
+    assert said == [103, 121, 211]
+
+
+def test_the_cut_is_the_one_that_the_chapter_shows(tmp_path: Path) -> None:
+    replies = tmp_path / "replies.yml"
+    parts = {f"prime.same.parts.iter_{n}.map": [{"text": "[]"}] for n in range(6)}
+    replies.write_text(yaml.safe_dump(parts), "utf-8")
+    issues = json.loads((EXAMPLES / "open-issues.json").read_text("utf-8"))["open"]
+    result = run_orchestration(
+        orchestration_path=(EXAMPLES / "agent" / "duplicates.yml").resolve(),
+        state={"issue": ISSUE, "open": issues},
+        config=CircuitryConfig(),
+        adapter=ScriptedAdapter(replies_file=str(replies)),
+    )
+    record = result.state["prime"]["same"]["meta"]["decomposition"]
+    (shown,) = [b for b in _blocks("14-decomposition", "yaml") if "trigger: size" in b]
+    assert yaml.safe_load(shown).items() <= record.items()
+
+
+@pytest.mark.parametrize("chapter", ["13-complexity", "14-decomposition"])
+def test_every_configuration_for_prompts_is_accepted(chapter: str) -> None:
+    shown = [json.loads(block) for block in _blocks(chapter, "json")]
+    settings = [block["runtime"] for block in shown if "runtime" in block]
+    assert len(settings) == 2
+    for runtime in settings:
+        resolve_complexity_settings(runtime)
 
 
 def test_the_profile_gives_the_easy_steps_the_small_model() -> None:

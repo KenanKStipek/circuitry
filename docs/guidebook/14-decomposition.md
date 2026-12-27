@@ -1,10 +1,232 @@
 # Decomposition
 
-Everything above, composed. "Move the parser, the command line and the docs to the new config format" is too much for one prompt — a single model call asked to change three parts of a codebase at once does all of them badly — and when that prompt scores over the decomposition threshold, the runtime *knows* it. What it does next uses every part of the language so far: the prompt goes to a **planner that is itself an orchestration** (chapter 9's reflector, purpose-built); the planner emits a fan-out-and-merge document (chapter 3's tree and chain); the document is validated and run as an isolated child (chapter 10's `use`); the merged result is written back at the original prompt's own state path (chapter 4's determinism), so the effect after it reads `{{prime.<name>.value}}` and never knows the fix was ever in pieces.
+A prompt can be too much for a model in two ways: its input is too long, or it asks for too many things at once. At the end of this chapter you can have Circuitry cut up the input, and put the answers together again. You can have a model take a large task apart, and you know why its plan is a draft for you to read. The agent finds out whether a bug has been reported before.
 
-This is the third of the four complexity switches, and it needs the first: decomposition consumes scores, so `scoring.enabled` must be on.
+## A list that is too long
 
-## Turning it on
+Before anybody repairs a bug, it is good to know whether somebody else has reported it, too. We have the open issues of our small library in a file, 150 of them, each with its number. Here are three of them:
+
+```json
+{
+  "open": [
+    "107: Weeks as a unit, please: 5w",
+    "108: The import takes 400 ms on my machine",
+    "171: 1h20m is refused, 30m works"
+  ]
+}
+```
+
+They are in [`examples/open-issues.json`](examples/open-issues.json). Twenty-five of them report what our issue reports, in other words: a duration with two units is refused. This document, `agent/duplicates.yml`, looks for them:
+
+```yaml
+interface:
+  inputs:
+    issue:
+      type: string
+      required: true
+    open:
+      type: array
+      required: true
+      description: The open issues, each with its number first.
+  outputs:
+    same:
+      type: array
+      path: prime.same.value
+      description: The numbers of the issues that report the same.
+
+effects:
+  - type: prompt
+    name: same
+    prompt_type: array
+    schema:
+      type: array
+      items: {type: integer}
+    split:
+      budget_tokens: 500
+    template: |
+      A new issue has come in. Which issues of the list below
+      report the same problem? Return ONLY a JSON array with
+      their numbers, or [] if there is none.
+
+      The new issue: {{input.issue}}
+
+      The list:
+      {{#input.open}}
+      {{.}}
+      {{/input.open}}
+```
+
+```bash
+cof run agent/duplicates.yml --state open-issues.json \
+  --out run.json \
+  -e issue="parse_duration fails on 1h30m with ValueError: \
+invalid duration. 90m works."
+```
+
+New are the two lines with `split`. The prompt is some 1,700 tokens long, and `budget_tokens` allows 500. So Circuitry cuts the list into six parts, asks the same question about each, and makes one list of the six answers. The step after this one reads `prime.same.value`, as if there had been one prompt.
+
+Our small model could have read the whole list at once. It has room for much more. We tried how well it does with and without `split`:
+
+| The list | Right, of 25 | Wrong |
+| --- | --- | --- |
+| whole | 5 | 3 |
+| in 6 parts | 12 | 2 |
+| in 9 parts (`budget_tokens: 300`) | 15 | 2 |
+
+In a long list a model loses track, and a small one sooner than a large one. The larger model found 20 with the whole list, in both runs. With parts it found 22 and 23, and it never named a wrong one.
+
+So there are two reasons to split. The first is that a text doesn't fit. We gave the small model 1,500 issues, and this came back:
+
+```
+input length (23000 tokens) exceeds the model's maximum context
+length (16384 tokens)
+```
+
+The second comes much earlier: the model does better with less in front of it.
+
+## How the cut is made
+
+No model takes part in it. Circuitry looks for the value that takes up most of the prompt, here `input.open`, and cuts that one. Everything else, the question and the new issue, is in every part.
+
+- A list is cut between two entries, never inside one.
+- An object is cut between two fields.
+- A text is cut at an empty line if there is one, or else at the end of a line, of a sentence, or of a word.
+
+The parts then run like a loop with `flow: tree` (chapter 8), all together, or as many at a time as you allow with `max_concurrency` under `splitting` in the configuration (below).
+
+**The budget is an estimate.** Circuitry counts one token for every four characters. For plain English that is close. Our list had 2,372 tokens, not 1,700, and a log file full of numbers had more than twice the estimate. Leave room for that, and for the answer: half of what the model can read is a good upper limit.
+
+You can also set the budget for all prompts, in the configuration. Every model has its own room, so there can be one number for each, and `max_input_tokens` for the others:
+
+```json
+{
+  "runtime": {
+    "complexity": {
+      "splitting": {
+        "enabled": true,
+        "models": {"molmo3:8b": 6000},
+        "max_input_tokens": 20000
+      }
+    }
+  }
+}
+```
+
+This is a safety net for the day when somebody passes a very long issue. The budget in a step says something else: that this step works better in small pieces. It wins over the configuration, and works also when `splitting` is off. `split: {enabled: false}` keeps a step whole in any case.
+
+## How the answers come together
+
+It depends on what the prompt gives:
+
+| The answer is | The parts are |
+| --- | --- |
+| a list (`array`, or `json` with a list) | put one after the other, in one list |
+| a text | put one below the other |
+| everything else | merged by a prompt that you write |
+
+Two numbers can't be put one after the other, and neither can two objects. So for everything else you have to say what to do. Which of the 150 issues is the most urgent one? Ask that about each part, and then ask again about the winners:
+
+```yaml
+- type: prompt
+  name: first
+  prompt_type: json
+  schema:
+    type: object
+    properties:
+      number: {type: integer}
+      why: {type: string}
+    required: [number, why]
+  split:
+    budget_tokens: 500
+    merge:
+      template: |
+        Each of these issues was the most urgent one in its
+        part of a list. Which one is the most urgent of all?
+        Return ONLY a JSON object with its "number" and "why".
+
+        {{#parts}}
+        {{number}}: {{why}}
+        {{/parts}}
+  template: |
+    Which one of these issues should be repaired first?
+    Return ONLY a JSON object with two fields: "number", and
+    "why", one short sentence that also says what the issue is.
+
+    {{#input.open}}
+    {{.}}
+    {{/input.open}}
+```
+
+In `merge.template`, `parts` is the list of the answers. The merged answer has the same form as each of them.
+
+This doesn't work for every question. The most urgent issue of all is also the most urgent one in its part, so nothing is lost on the way. But "Which wish is the most frequent?" can go wrong: a wish that comes second in every part might be the first in the whole list, and it never reaches the merge. Before you split a question, ask yourself whether the answers of the parts are enough to answer it.
+
+## What happened
+
+The state says for each prompt whether it was cut, and how:
+
+```bash
+jq .prime.same.meta.decomposition run.json
+```
+
+```yaml
+decomposed: true
+trigger: size
+estimated_tokens: 1728
+budget: 500
+split:
+  path: input.open
+  kind: list
+  parts: 6
+  sizes: [355, 349, 348, 352, 353, 22]
+outcome: decomposed
+reason: null
+```
+
+If one part fails, the answers of the others are thrown away, and the prompt is sent whole after all. Then `outcome` is `run_as_is`, and `reason` says why. The same happens when there would be more than 16 parts, or when a single entry is longer than the budget. So look here when a run succeeds and the answer is poor. If you would rather have an error, set `on_failure: fail` under `splitting`. For more parts, there is `max_parts`, in the step or in the configuration.
+
+## A task that is too large
+
+Now the other kind. The repair is done, and four texts have to be written about it. This is `publish.yml`:
+
+```yaml
+effects:
+  - type: prompt
+    name: texts
+    prompt_type: json
+    schema:
+      type: object
+      properties:
+        commit: {type: string}
+        changelog: {type: string}
+        readme: {type: string}
+        reply: {type: string}
+      required: [commit, changelog, readme, reply]
+    template: |
+      A bug has been repaired. Write four texts about it, and
+      return ONLY a JSON object with four fields:
+
+      1. "commit": a commit message. One line of at most 50
+         characters, an empty line, and why the change was
+         needed.
+      2. "changelog": one sentence for the users of the library
+         that says what works now.
+      3. "readme": a paragraph for the README that explains which
+         durations can be written, with three examples.
+      4. "reply": an answer to whoever filed the issue. Thank
+         them, and say what was wrong. Three sentences.
+
+      The issue: {{input.issue}}
+
+      The change:
+      {{input.change}}
+```
+
+The input is short, only the issue and the diff that the agent has printed, and there is nothing to cut in it. What is too much is the task. The larger model wrote all four texts well. The small one left out why the change was needed, and wrote for the README that units are "separated by spaces", which is wrong.
+
+![Two ways to cut a prompt. If the input is too long, each part gets the whole question. If the task is too large, each part gets the whole input.](../assets/guidebook/two-cuts.svg)
+
+A list can be cut by a program. To take a task apart, somebody has to understand it. So here a model does it, and the score from chapter 13 says when:
 
 ```json
 {
@@ -13,44 +235,78 @@ This is the third of the four complexity switches, and it needs the first: decom
       "scoring": {"enabled": true},
       "decomposition": {
         "enabled": true,
-        "threshold": 45,
-        "max_chunks": 5,
-        "max_depth": 1,
-        "on_failure": "route_up"
+        "threshold": 23,
+        "max_depth": 1
       }
     }
   }
 }
 ```
 
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `threshold` | `80` | A prompt whose score **strictly exceeds** this is decomposed. A score equal to it does not trigger. 0–100. |
-| `max_chunks` | `8` | The widest fan-out a plan may propose. |
-| `max_depth` | `2` | Recursion ceiling: chunks are scored too, and an over-complex chunk decomposes again, down to this depth. |
-| `on_failure` | `route_up` | `route_up` runs the original prompt on a stronger model instead; `fail` propagates the error. |
+If a prompt has a score above the `threshold`, Circuitry doesn't send it. It asks the model for a plan: a document that does the same work in several steps. The plan is checked like that of a reflector (chapter 9). It may have at most `max_chunks` parts, 8 if you say nothing, and its last step has to be called `merge` and give an answer of the same form as the prompt would have. Then the plan runs, and its result takes the place of the answer.
 
-`cof run … --decompose` forces the switch on for one run (with `--scoring`, or scoring already on); `--no-decompose` forces it off.
+We put this beside the bands from chapter 13. This is the order in which the prompts were sent, with their scores:
 
-## What a decomposition does
+```
+texts             23.7   not sent: above the threshold
+  plan            55.4   qwen4
+  parts.commit    14.3   molmo3:8b
+  parts.changelog  9.3   molmo3:8b
+  parts.readme    11.2   molmo3:8b
+  parts.reply      9.3   molmo3:8b
+  merge           27.3   qwen4
+```
 
-When a prompt's recorded score exceeds `threshold`, the runtime replaces the single model call with three bounded steps.
+One hard prompt has become four easy ones for the small model. That is the idea.
 
-**1. Plan.** The bundled planner — `agents/decompose`, a curation entry you can read and run yourself — runs in an isolated store. It is handed the effect's raw template, a listing of the inputs the template reads, the effect's declared output shape (`prompt_type` and `schema`), and `max_chunks`. Its directive (`DECOMPOSE_PRIME_V1`) is specific: *split on the seam that is already in the prompt* — one chunk per numbered instruction, per input document, per output field, per entity — and *do not invent a pipeline the work does not have*. The planner's own run has decomposition switched off; its planning prompt would otherwise trigger the feature it implements.
+## Read the plan
 
-**2. Validate.** The emitted YAML must parse, pass the full orchestration schema, keep the fan-out within `[2, max_chunks]` — a "decomposition" into one chunk is the original prompt with scaffolding and is refused — and honour the merge contract: a top-level effect named `merge`, producing the same `prompt_type` and `schema` as the source, with `interface.outputs.result` pointing at `prime.merge.value`, and `interface.inputs` declaring every input the source template read, under the same names. An invalid plan never runs.
+And this is what came of it. The reply to the person who had filed the issue ended with "We will investigate further to determine the cause." The bug had been repaired. In another run, the README said that hours and minutes are "separated by colons".
 
-**3. Execute and write back.** The plan runs as a state-isolated child seeded with a *copy* of the effect's render context — the same inline-identity cycle guard as a `use` child, the same namespaced observability (chunk effects announce under the decomposing effect's node via `on_effect_start`/`on_effect_complete` and `cof run --events <file>`; `--live-state` shows a still-running chunk the same way it shows a running chain leaf, within the mirror's usual coalescing interval, even though the chunk runs in its own isolated store until it merges back). The value at `prime.merge.value` is written at the **original effect's own path**. Downstream, nothing changes.
+You can find out why, because `--decompose-out` writes every plan into a folder:
 
-The oversized fix, decomposed, looks like a plan you might have written yourself:
+```bash
+cof run publish.yml --state change.json --decompose-out plans
+```
+
+(`change.json` holds the two inputs, `issue` and `change`.)
+
+This is a piece of one, as the larger model wrote it:
+
+```
+- type: prompt
+  name: reply
+  prompt_type: text
+  template: |
+    Write a three-sentence reply to the person who filed this
+    issue: thank them, then say what was wrong.
+
+    {{input.issue}}
+
+    Return ONLY the reply.
+```
+
+It is a good prompt, except for one thing. The step doesn't get the change, so it can't know that there is one. We looked at four plans, and all four had this mistake. The planner wanted to keep each part small, and it doesn't see what the parts will answer.
+
+It wasn't cheap, either. The larger model took 25 to 40 seconds for all four texts in one prompt. With the plan, it was a minute and a half. In one of three runs the plan wasn't in the right form, so the prompt was sent whole after all, and the time for the plan was lost.
+
+So don't switch this on for everything. We see two uses for it:
+
+- **No model that you can use does the whole task well.** Then parts are better than nothing, and the time is worth it.
+- **As a draft.** Let the model take the task apart once, read the plan, repair it, and make it a document of your own. It is a file like any other, and `cof run` runs it.
+
+We did the second. The change went into the reply. And `merge` had to go: it was a prompt that copies four texts into an object, and that is no work for a model. An interface with four outputs does it for nothing. The result is [`examples/agent/texts.yml`](examples/agent/texts.yml). It begins like this:
 
 ```yaml
 interface:
   inputs:
     issue: {type: string, required: true}
-    constraints: {type: string, required: false}
+    change: {type: string, required: true}
   outputs:
-    result: {path: prime.merge.value, type: string}
+    commit: {type: string, path: prime.parts.commit.value}
+    changelog: {type: string, path: prime.parts.changelog.value}
+    readme: {type: string, path: prime.parts.readme.value}
+    reply: {type: string, path: prime.parts.reply.value}
 
 effects:
   - type: dynamic
@@ -58,94 +314,113 @@ effects:
     flow: tree
     effects:
       - type: prompt
-        name: parser
-        template: "Write the change to the config parser that this issue needs. Issue: {{input.issue}}"
-      - type: prompt
-        name: cli
-        template: "Write the change to the command-line options that this issue needs. Respect: {{input.constraints}}. Issue: {{input.issue}}"
-      - type: prompt
-        name: docs
-        template: "Write the change to the documentation that this issue needs. Issue: {{input.issue}}"
-  - type: prompt
-    name: merge
-    template: |
-      Combine these changes into one plan for the pull request, file by file.
-      Parser: {{prime.parts.parser.value}}
-      Command line: {{prime.parts.cli.value}}
-      Docs: {{prime.parts.docs.value}}
+        name: commit
+        template: |
+          Write a commit message for this change.
+
+          Change:
+          {{input.change}}
+
+          Reported as:
+          {{input.issue}}
+
+          Format: one line of at most 50 characters, a blank
+          line, then a short paragraph on why the change was
+          needed. Return ONLY the commit message.
 ```
 
-Parts that are planned in parallel, and a merge that puts them in one order.
+With this document, the small model wrote all four texts in 12 seconds, and there was nothing wrong in them. It is chapter 3 again, a tree of four prompts. That is where most decompositions should end: with you, in a file.
 
-## Bounded at every edge
+## When a plan fails
 
-**Depth.** Chunks are scored inside the child, so an over-complex chunk decomposes again — and `max_depth` bounds that recursion. At the ceiling the effect **routes up** rather than decomposing: it runs once on the routing table's catch-all (most capable) band model — or, with routing off, simply runs as-is — and the depth it stopped at is recorded. The ceiling is checked before the planner runs, so a depth-limited effect costs no extra calls.
+A plan may not be valid, or one of its steps may fail. Then the prompt is sent as it was, to the model of the highest band if there are bands, and the run goes on. So switching this on doesn't make a run fail that would have worked. With `on_failure: fail` it does, if you want to know. A failed plan is written into the folder of `--decompose-out` as well, with the reason at its top.
 
-**Failure.** `on_failure` governs the three real failure paths — the planner failing, an invalid plan, the child execution failing. `route_up`, the default, falls back exactly like the depth ceiling: the original prompt runs on the catch-all band model, the failure is recorded under `meta.decomposition.reason`, and the run lives. **A decomposition attempt can never turn a working run into a failed one.** `fail` propagates like any other effect error, under the effect's own `on_error`. Either way the child's scratch state is discarded whole; nothing partial ever lands at the original path. `respect_explicit` from the routing block covers the fallback too: an effect that pins its own `model:` keeps it when route-up would otherwise substitute one.
+`max_depth` says how often a part may be taken apart again. We set it to 1, because with the usual 2 the step `merge` had a score of 27 and was itself given to the planner. That made two plans and nine prompts, and the run took six minutes. The reply then began with "Understood. We will investigate the issue further". Each time a task is handed on, a little of it gets lost.
 
-**Record.** `meta.decomposition` on the effect node carries the full decision — `{decomposed, trigger: "score", outcome, reason, score, threshold, depth, max_depth, plan, chunk_count, yaml, result_path, fallback_model, error}` — whether it decomposed, routed up, ran as-is, or failed. Like `meta.complexity`, the key is absent entirely when the feature never triggered. The size trigger (splitting an over-budget prompt into parts, see below) shares this record with `trigger: "size"`.
+If a prompt is both too long and too large, the length is looked at first.
 
-## Reading the plans: `--decompose-out`
+## The agent so far
 
-`meta.decomposition.yaml` carries the generated orchestration, but a run that finishes and is never looked at makes that plan effectively unreadable. `--decompose-out <dir>` writes every plan out, one file per decomposed effect:
+The agent takes one more input, `open`, a list of the open issues. If there is one, it asks `agent/duplicates.yml` about them:
+
+```yaml
+- type: if
+  if:
+    mode: cel
+    expr: "size(state.input.open) > 0"
+  then:
+    - type: use
+      name: duplicates
+      path: agent/duplicates.yml
+      inputs:
+        issue: {from: input.issue}
+        open: {from: input.open}
+```
 
 ```bash
-cof run migrate_config.yml --scoring --decompose --decompose-out ./plans -e issue="Move to the new config format"
+cof run triage.yml --state open-issues.json -e repo=durations \
+  -e issue="parse_duration fails on 1h30m with ValueError: \
+invalid duration. 90m works."
 ```
 
 ```
-plans/
-  3f2c9e7a-…__prime.plan.yml
+summary
+parse_duration Fails for 1h30m
+Kind: bug
+Error: invalid duration
+Reported before: 103
+Reported before: 121
+Reported before: 160
+...
 ```
 
-Each file is `<run_id>__<effect_path>.yml`, the planner's YAML verbatim, headed by a comment block naming the run, the effect, the outcome, and the merge contract — plain comments, so `cof run ./plans/<file>.yml` runs it as an ordinary document. Failed plans are written too, with `# status: failed` and the error: a plan that failed validation or whose execution failed is the one worth reading, and a planner payload that failed its own envelope is written as `.rejected.yml`. This is the loop that grows the library — a good plan is a candidate `recipes/` entry, promoted by hand.
+With the bands from chapter 13, the question about the duplicates went to the larger model, because its score is 29.9, and all 25 were found. The whole document is [`examples/14-decomposition.yml`](examples/14-decomposition.yml).
 
-## Why the seams matter
+This ends the third part. The agent is a handful of short documents. It runs with the models that you have, it knows which of them to ask, and you know what it may do on your computer. So far, though, you have sat beside it and watched. The next part is about running it for real.
 
-Decomposition is where the design pays off all at once. The planner can emit a fan-out because the *dynamic* makes parallel composition a first-class thing. The runtime can run the plan safely because *use* isolates it and *validation* gates it. The merged result can be substituted invisibly because every effect's path is *deterministic* — `prime.plan.value` means the same thing whether one model call or a child orchestration produced it. And the decision is auditable because everything that happened was written to `meta`. None of that was built for decomposition; decomposition is what you get when the pieces fit.
+## What goes wrong
 
-## Anti-patterns
+**A part has nothing to say, and says so.** We asked for all lines with an error in a log, or "none". The log was cut into three parts, and the last one had no error in it:
 
-**A threshold at the default with a small local model.** `80` is conservative. If your model struggles at 45, set 45 — `cof score` shows you where your prompts sit.
+```
+12:00:40 ERROR invalid duration: 1h30m
+12:02:10 ERROR cannot write state: disk full
+12:04:20 ERROR lost the connection to the queue
+none
+```
 
-**Decomposition without routing.** Legal, and the route-up fallback then "runs as-is" — meaning a failed decomposition retries the original prompt on the same model that was too small for it. Pair the two switches.
+Ask for a list instead of a text. An empty list leaves nothing behind.
 
-**Expecting chunks to read the parent's state.** They read the *source effect's inputs*, which the plan declares; the chunks are a self-contained document.
+**The prompt has a `split`, and no way to merge.** For an answer that is neither a text nor a list, `cof check` warns you:
 
-**Never reading the plans.** `--decompose-out` costs nothing. The plans are how you learn what the planner thinks your prompts are made of — and where the next library entry comes from.
+```yaml
+# ⚠ two numbers can't be put together
+- type: prompt
+  name: count
+  prompt_type: number
+  split:
+    budget_tokens: 500
+  template: |
+    How many of these issues are about time zones?
+    Answer with the number only.
 
-## The other trigger: size
+    {{#input.open}}
+    {{.}}
+    {{/input.open}}
+```
 
-Score and threshold are a judgement about *difficulty*. "Summarize these 400
-reviews" is not difficult — it scores low, a small model can follow the
-instruction — but it is **big**: the rendered input is bigger than the
-model's context window, and no amount of capability fixes that. That is
-what `runtime.complexity.splitting` is for: a second, independent trigger at
-the same seam, keyed to a token estimate instead of a score, needing no
-`scoring` at all.
+In the run, this prompt is sent whole. Give it a `merge.template`. Better still, ask for the list of the issues, and count it with `cel`.
 
-When the estimated size of what a prompt is about to send strictly exceeds a
-budget (the effect's own `split.budget_tokens`, or `splitting.models.<model>`/
-`splitting.max_input_tokens`), the runtime slices the template's one largest
-state reference — a list into whole items, a mapping into whole entries, text
-at its own structure — into balanced parts, *generates* (never asks a model
-for) a `loop` running a copy of the prompt over the parts, and merges the
-results back: natively for `text`/array output, through an author-written
-`split.merge.template` reduce prompt otherwise. Deterministic, no planner
-call, same place in the seam, same record (`meta.decomposition`, now
-distinguished by `trigger: "score"`/`"size"`) — and size runs *first*: a part
-is within budget by construction, a planned chunk is not, so checking size
-first means every leaf finally sent fits, whatever the planner does. Each
-part is then an ordinary prompt one level deeper — scored, routed, and
-subject to both triggers again, under the one shared depth counter.
+**A bigger model against a long input.** A larger model isn't always one with more room. Look up how much a model can read, and split if that isn't enough.
 
-No route-up for size (a bigger model is not a bigger window), so
-`splitting.on_failure` is `run_as_is` or `fail` only. See [Complexity
-Configuration → `splitting`](../complexity-config.md#splitting) for every
-field, the splitting algorithm, and the full failure/merge semantics.
+**The planner may not use its tools.** It needs `cel`, `json` and `validate_yaml`. If your configuration has a list of `enabled_tools` (chapter 11) and they aren't on it, every plan fails, and every prompt is sent whole. There is a warning on the terminal.
 
-## See also
+**The threshold is never reached.** Without a number of your own, it is 80. None of the agent's prompts comes near that. Look at your scores first (chapter 13).
 
-- [Complexity Configuration → `decomposition`](../complexity-config.md#decomposition) — every field, error, and the exact `meta.decomposition` record.
-- [Complexity Configuration → `splitting`](../complexity-config.md#splitting) — the size trigger's own fields, algorithm and failure semantics.
-- [`agents/decompose`](../../src/circuitry/curation/agents/decompose.yml) — the planner, as an orchestration you can run.
+## In short
+
+- `split` with a `budget_tokens` cuts a long input into parts, and asks the same question about each. It needs no plan and no second model.
+- Lists and texts are put together by themselves. For everything else, write a `merge.template`.
+- Small parts help long before a text is too long to be read.
+- `decomposition` has a model take a task apart, if its score is above a threshold. Take the plan as a draft, and read it.
+- `meta.decomposition` says what was cut, and why something wasn't.

@@ -215,6 +215,21 @@ With this, a document that names another adapter doesn't run. And `cof check tri
 
 At most four prompts and tools work at the same time here. The second line makes a queue for something of which you have only one. A step with `group: gpu` waits until no other step of that group is running.
 
+**How much a tool may bring back.** A tool fails if it brings back more than 10 MB (chapter 5). `max_output_mb` is another limit, for all tools or for one:
+
+```json
+{
+  "runtime": {
+    "plugins": {
+      "max_output_mb": 20,
+      "git": {"max_output_mb": 100}
+    }
+  }
+}
+```
+
+If a step has its own `max_output_mb`, that one counts. Only a document from a library can't go over what your configuration says. The reference has [the whole rule](../orchestration-reference.md#tool-output-limit).
+
 ## When nobody chooses
 
 If no place names a model, the adapter uses its own default. For Ollama and most programs on your computer that is `llama3.1:8b`, and for a provider a model that it serves today, listed in the [catalog](catalog.md#adapters). These defaults change with new versions of Circuitry, because providers retire their models. The same document can then give other answers, at other prices. If that matters, name the model in your configuration.
