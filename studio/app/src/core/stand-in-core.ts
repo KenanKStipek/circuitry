@@ -1,4 +1,4 @@
-import type { Core, Platform, Settings, Theme } from "./core";
+import type { Core, Inspection, Platform, Settings, Theme } from "./core";
 import recordedThemes from "./recorded-themes.json";
 
 /** What a first start has (`Settings::default` in `studio-core`). */
@@ -12,6 +12,19 @@ export const firstSettings: Settings = {
 };
 
 const KEY = "studio-settings";
+
+/** What the core says of the bundled documents, and of those in `studio-core/tests/drawings`. */
+export async function recordedDocuments(): Promise<{ name: string; text: string; inspection: Inspection }[]> {
+  const { default: recorded } = await import("./recorded-documents.json");
+  return recorded as Awaited<ReturnType<typeof recordedDocuments>>;
+}
+
+const NOTHING: Inspection = {
+  outline: { name: null, flow: "chain", fields: [], steps: [], reads: [], read_to: null },
+  inputs: [],
+  problems: [],
+  unsupported: [],
+};
 
 /**
  * Stands in for the app in a plain browser (`pnpm dev`) and in tests: recorded themes, settings
@@ -32,6 +45,8 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
     },
     appInfo: async () => ({ version: "0.0.0", platform, folder: null }),
     chooseFolder: async () => "~/code/parse-duration",
+    /** Only knows the recorded texts. Any other one is empty here. */
+    inspect: async (text) => (await recordedDocuments()).find((document) => document.text === text)?.inspection ?? NOTHING,
     setMenu: async () => {},
     async pageReady() {
       document.documentElement.dataset.ready = "true";

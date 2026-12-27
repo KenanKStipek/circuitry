@@ -22,6 +22,7 @@ use electricity_bytecode::effects::{
 };
 use electricity_bytecode::path::EffectPath;
 use electricity_bytecode::{Escape, LeafKind, NodeKind, OnError, Op, ParamNode, Region};
+use electricity_platform::paths::is_elsewhere;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
 use std::collections::BTreeMap;
@@ -880,9 +881,11 @@ fn check_systemone_confinement(
         errors.extend(within_errors);
         if within_ok && limited && param_reference(within_value).is_none() {
             if let (Value::Str(within_text), Some(confine_to)) = (within_value, confine_to) {
-                let within = prompt_files::followed(Path::new(within_text));
-                let root = prompt_files::followed(Path::new(confine_to));
-                if !prompt_files::path_is_inside(&within, &root) {
+                let (within, root) = (Path::new(within_text), Path::new(confine_to));
+                let root = prompt_files::followed(root);
+                if is_elsewhere(within, &root)
+                    || !prompt_files::path_is_inside(&prompt_files::followed(within), &root)
+                {
                     errors.push(format!("params.within: {OUTSIDE_PROJECT}"));
                 }
             }

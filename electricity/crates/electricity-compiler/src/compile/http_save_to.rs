@@ -126,7 +126,7 @@ pub(crate) fn http_save_to_errors(
         if !is_param_reference(save_to) {
             match save_to {
                 Value::Str(s) if !s.trim().is_empty() => {
-                    if std::path::Path::new(s).is_absolute() {
+                    if electricity_platform::paths::is_whole(std::path::Path::new(s)) {
                         errors.push(format!(
                             "params.save_to must be a relative path, got {}",
                             save_to.py_repr()
@@ -210,9 +210,10 @@ mod tests {
 
     #[test]
     fn an_absolute_within_is_fine() {
+        let within = electricity_platform::test_support::whole("/tmp/run");
         let params = params_with(&[
             ("save_to", Value::from("a.png")),
-            ("within", Value::from("/tmp/run")),
+            ("within", Value::from(within.as_str())),
         ]);
         assert_eq!(
             http_save_to_errors(&params, None, true),

@@ -123,6 +123,15 @@ const SPECIAL_CASED: &[&str] = &[
     "loop_while_cel_parse_error_has_its_own_label",
 ];
 
+/// Whether a file of the case has a `within: /srv/...`.
+fn has_a_unix_path(
+    files: &std::collections::BTreeMap<String, support::reference::FileContent>,
+) -> bool {
+    files.values().any(|content| {
+        matches!(content, support::reference::FileContent::Text(text) if text.contains("within: /srv"))
+    })
+}
+
 #[test]
 fn compile_corpus_matches_circuitry() {
     for case in load_cases() {
@@ -132,6 +141,9 @@ fn compile_corpus_matches_circuitry() {
         let temp = support::corpus::materialize(&case.name, &case.files);
         let entry = temp.entry_path(&case.entry);
         let document = parse_document(&entry);
+        if cfg!(windows) && case.definition.is_some() && has_a_unix_path(&case.files) {
+            continue; // It is no whole path there, so the document is refused.
+        }
         let root = temp.root.clone();
         let origin = DocumentOrigin::File {
             document_dir: root.clone(),

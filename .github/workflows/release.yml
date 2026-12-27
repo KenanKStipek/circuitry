@@ -182,6 +182,7 @@ jobs:
       binary-crate: electricity-cli
       binary-name: electricity
       build-image: true
+      windows: true
 
   osi-build:
     name: Build osi (release, preview)

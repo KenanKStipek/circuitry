@@ -10,5 +10,6 @@
   },
   "config": "config.json",
   "expect": "failure",
-  "error_compare": "exact"
+  "error_compare": "exact",
+  "windows_skip": "its path, /nonexistent/mediainfo, names no drive, so it is no absolute path"
 }

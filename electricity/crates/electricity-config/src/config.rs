@@ -255,29 +255,7 @@ fn config_from_dict(merged: &Dict) -> CircuitryConfig {
 /// interpolates the path exactly the way Python's own f-string does
 /// (`str` on a `pathlib.Path`), not the raw CLI argument text.
 fn pathlib_str(path: &Path) -> String {
-    use std::path::Component;
-    let mut is_absolute = false;
-    let mut parts: Vec<String> = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::RootDir => is_absolute = true,
-            Component::CurDir => {}
-            Component::ParentDir => parts.push("..".to_string()),
-            Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
-            Component::Prefix(prefix) => {
-                parts.push(prefix.as_os_str().to_string_lossy().into_owned())
-            }
-        }
-    }
-    if parts.is_empty() {
-        return ".".to_string();
-    }
-    let joined = parts.join("/");
-    if is_absolute {
-        format!("/{joined}")
-    } else {
-        joined
-    }
+    electricity_platform::paths::written_by_python(&path.to_string_lossy())
 }
 
 /// `exc.lineno`/`exc.colno` for a `json.JSONDecodeError` at char offset
@@ -331,7 +309,11 @@ pub fn resolve_config(
 /// path, or a file discovered rather than named).
 fn load_config_file(path: &Path, env_var: Option<&str>) -> Result<Dict, ConfigError> {
     let display_path = pathlib_str(path);
-    let bytes = std::fs::read(path).map_err(|err| read_error(&display_path, &err, env_var))?;
+    let bytes = std::fs::read(path).map_err(|err| match cfg!(windows) && path.is_dir() {
+        // (It only says that it can't be opened.)
+        true => read_error(&display_path, &io::ErrorKind::IsADirectory.into(), env_var),
+        false => read_error(&display_path, &err, env_var),
+    })?;
     let text = String::from_utf8(bytes).map_err(|_| {
         config_error_message(
             &display_path,
@@ -433,15 +415,7 @@ fn read_error(display_path: &str, err: &io::Error, env_var: Option<&str>) -> Con
     }
 }
 
-/// `exc.strerror`: the bare OS error message, without Rust's own
-/// `io::Error::to_string()` " (os error N)" suffix.
-pub fn strerror(err: &io::Error) -> String {
-    let text = err.to_string();
-    match text.rfind(" (os error ") {
-        Some(idx) if text.ends_with(')') => text[..idx].to_string(),
-        _ => text,
-    }
-}
+pub use electricity_platform::errors::strerror;
 
 /// `cli/config.py::_apply_env_vars`, in the same order `CONFIG_ENV_VARS`
 /// lists them.
@@ -802,11 +776,9 @@ mod tests {
 
     #[test]
     fn missing_file_reports_not_found() {
-        let err = resolve_config(Path::new("/no/such/config.json"), &HashMap::new()).unwrap_err();
-        assert_eq!(
-            err.0,
-            "Config file not found: /no/such/config.json".to_string()
-        );
+        let path = ScratchDir::new("not-found").0.join("config.json");
+        let err = resolve_config(&path, &HashMap::new()).unwrap_err();
+        assert_eq!(err.0, format!("Config file not found: {}", path.display()));
     }
 
     #[test]

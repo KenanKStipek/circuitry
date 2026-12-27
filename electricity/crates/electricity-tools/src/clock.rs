@@ -6,9 +6,8 @@ use crate::fs::{as_bool, get, py_truthy, value_error};
 use crate::{CheckResult, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Duration, NaiveDateTime, Timelike, Utc};
+use electricity_platform::clock::{Moment, strftime};
 use electricity_value::{Dict, Value};
-use std::ffi::CString;
-use std::os::raw::c_char;
 
 /// A zone lookup's own failure -- unknown name, or a name `jiff`
 /// accepts but can't place this *instant* in (never actually reached:
@@ -95,7 +94,12 @@ fn isoformat(naive: &NaiveDateTime, offset_seconds: i32) -> String {
 /// other directive, known or not, is handed to [`platform_strftime`]
 /// verbatim, the same division of labour CPython's own `time.strftime`
 /// call gets.
-fn wrap_strftime(format: &str, naive: &NaiveDateTime, offset_seconds: i32, tzname: &str) -> String {
+fn wrap_strftime(
+    format: &str,
+    naive: &NaiveDateTime,
+    offset_seconds: i32,
+    tzname: &str,
+) -> Option<String> {
     let micros = naive.nanosecond() / 1_000;
     let mut freplace: Option<String> = None;
     let mut zreplace: Option<String> = None;
@@ -141,36 +145,19 @@ fn wrap_strftime(format: &str, naive: &NaiveDateTime, offset_seconds: i32, tznam
 
 /// The platform's own C `strftime(3)` -- every directive `wrap_strftime`
 /// didn't already substitute (`%Y`, `%m`, `%d`, `%A`, `%p`, locale-
-/// dependent names, GNU/BSD extensions, ...), grown until the buffer is
-/// big enough or a sane upper bound is hit.
-fn platform_strftime(format: &str, naive: &NaiveDateTime) -> String {
-    if format.is_empty() {
-        return String::new();
-    }
-    let Ok(c_format) = CString::new(format) else {
-        return String::new();
+/// dependent names, GNU/BSD extensions, ...). `None`: see [`strftime`].
+fn platform_strftime(format: &str, naive: &NaiveDateTime) -> Option<String> {
+    let moment = Moment {
+        year: naive.year() - 1900,
+        month: naive.month() as i32 - 1,
+        day: naive.day() as i32,
+        hour: naive.hour() as i32,
+        minute: naive.minute() as i32,
+        second: naive.second() as i32,
+        weekday: naive.weekday().num_days_from_sunday() as i32,
+        day_of_year: naive.ordinal() as i32 - 1,
     };
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    tm.tm_year = naive.year() - 1900;
-    tm.tm_mon = naive.month() as i32 - 1;
-    tm.tm_mday = naive.day() as i32;
-    tm.tm_hour = naive.hour() as i32;
-    tm.tm_min = naive.minute() as i32;
-    tm.tm_sec = naive.second() as i32;
-    tm.tm_wday = naive.weekday().num_days_from_sunday() as i32;
-    tm.tm_yday = naive.ordinal() as i32 - 1;
-    tm.tm_isdst = -1;
-
-    let mut buf_size: usize = 256;
-    loop {
-        let mut buf: Vec<c_char> = vec![0; buf_size];
-        let written = unsafe { libc::strftime(buf.as_mut_ptr(), buf_size, c_format.as_ptr(), &tm) };
-        if written > 0 || buf_size > (1 << 20) {
-            let bytes: Vec<u8> = buf[..written].iter().map(|&c| c as u8).collect();
-            return String::from_utf8_lossy(&bytes).into_owned();
-        }
-        buf_size *= 2;
-    }
+    strftime(format, &moment)
 }
 
 /// `ClockPlugin::execute`'s own body, taking *now* as a parameter
@@ -201,12 +188,8 @@ pub fn execute_at(params: &Value, now: DateTime<Utc>) -> Result<ToolResult, Tool
             .cloned()
             .unwrap_or_else(|| Value::Str("%Y-%m-%dT%H:%M:%S%z".to_string()));
         let format = format_value.py_str();
-        Value::Str(wrap_strftime(
-            &format,
-            &naive_local,
-            offset_seconds,
-            &tz_abbr,
-        ))
+        let text = wrap_strftime(&format, &naive_local, offset_seconds, &tz_abbr);
+        Value::Str(text.ok_or_else(|| value_error("Invalid format string"))?)
     };
 
     let mut raw = Dict::new();

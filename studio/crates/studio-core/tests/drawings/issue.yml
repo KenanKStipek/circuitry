@@ -1,0 +1,54 @@
+# issue.yml: a system that steers itself
+effects:
+  - type: yield
+    name: goal
+    template: "Resolve this issue: {{input.issue}}"
+
+  - type: if
+    name: triage
+    if:
+      mode: model
+      template: "Is this a bug? {{input.issue}}"
+    then:
+      - type: loop
+        name: fix
+        min_iterations: 1
+        max_iterations: 5
+        while:
+          mode: model
+          template: |
+            {{prime.review.value}}
+            Does this review ask for a change?
+        body:
+          - type: prompt
+            name: patch
+            template: |
+              Patch this. Reply with the code only.
+              {{input.issue}}
+              {{prime.fix.prev.patch.value}}
+              {{prime.fix.prev.review.value}}
+          - type: prompt
+            name: review
+            template: |
+              We merge a patch that has a docstring and a test.
+              Ask for one change, or approve it.
+              {{prime.patch.value}}
+      - type: reflector
+        name: follow_up
+        max_iterations: 3
+        max_effects: 4
+        effects:
+          - type: prompt
+            name: propose_steps
+            template: |
+              The fix is merged, with a docstring and a test.
+              Plan the texts that go out with it, one prompt for each.
+              Written so far: {{{inner.propose_steps.value}}}
+              When nothing is missing, say done: true with no effects.
+    else:
+      - type: dynamic
+        name: answer
+        effects:
+          - type: prompt
+            name: reply
+            template: "Answer this question. {{input.issue}}"

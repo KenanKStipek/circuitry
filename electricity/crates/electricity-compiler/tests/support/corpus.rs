@@ -30,7 +30,7 @@ impl Drop for TempCase {
 /// Materializes *files* into a fresh temporary directory unique to this
 /// process and *tag* (so two tests running concurrently never collide).
 ///
-/// The returned root is canonicalized (`fs::canonicalize`, resolving
+/// The returned root is canonicalized (resolving
 /// any symlink in the temp directory's own path, e.g. macOS's `/tmp` ->
 /// `/private/tmp`) -- the same resolved form `_compiler_corpus.py`
 /// records (`Path(tmp).resolve()`), so [`super::reference::normalize`]
@@ -42,7 +42,7 @@ pub fn materialize(tag: &str, files: &BTreeMap<String, FileContent>) -> TempCase
         unique_suffix()
     ));
     fs::create_dir_all(&root).expect("create temp case root");
-    let root = fs::canonicalize(&root).expect("canonicalize temp case root");
+    let root = electricity_platform::paths::canonical(&root).expect("canonicalize temp case root");
 
     // Symlinks after every plain/binary file, same ordering rule as the
     // Python side: a symlink's target may be a file this same case
@@ -79,16 +79,8 @@ pub fn materialize(tag: &str, files: &BTreeMap<String, FileContent>) -> TempCase
     TempCase { root }
 }
 
-#[cfg(unix)]
 fn make_symlink(target: &str, dest: &Path) {
-    std::os::unix::fs::symlink(target, dest).expect("create symlink");
-}
-
-#[cfg(windows)]
-fn make_symlink(target: &str, dest: &Path) {
-    // Best-effort: a case that depends on symlink behavior is skipped on
-    // Windows by the test itself, not here.
-    let _ = std::os::windows::fs::symlink_file(target, dest);
+    electricity_platform::test_support::symlink(Path::new(target), dest);
 }
 
 /// *mode* (an octal permission string, e.g. `"000"`) applied to *dest*

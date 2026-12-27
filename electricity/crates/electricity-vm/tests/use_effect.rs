@@ -232,16 +232,21 @@ async fn a_cycle_between_two_path_children_is_detected_with_the_exact_arrow_text
     // PR #472: this used to only check `contains("
     // → ")`, but the PR body calls this "exact arrow text" -- so check
     // the full, real message, both resolved identities included.
-    let identity_a = std::fs::canonicalize("tests/fixtures/use/cycle_a.yml")
-        .expect("cycle_a.yml must exist")
-        .display()
-        .to_string();
-    let identity_b = std::fs::canonicalize("tests/fixtures/use/cycle_b.yml")
-        .expect("cycle_b.yml must exist")
-        .display()
-        .to_string();
+    let identity_a = electricity_platform::paths::canonical(std::path::Path::new(
+        "tests/fixtures/use/cycle_a.yml",
+    ))
+    .expect("cycle_a.yml must exist")
+    .display()
+    .to_string();
+    let identity_b = electricity_platform::paths::canonical(std::path::Path::new(
+        "tests/fixtures/use/cycle_b.yml",
+    ))
+    .expect("cycle_b.yml must exist")
+    .display()
+    .to_string();
+    let cycle_a = "tests/fixtures/use/cycle_a.yml".replace('/', std::path::MAIN_SEPARATOR_STR);
     let expected = format!(
-        "prime.step: use 'step' -> tests/fixtures/use/cycle_a.yml: prime.to_b: use 'to_b' -> \
+        "prime.step: use 'step' -> {cycle_a}: prime.to_b: use 'to_b' -> \
          {identity_b}: prime.to_a: use 'to_a' -> {identity_a}: use 'to_a': cycle detected — \
          {identity_a} → {identity_b} → {identity_a}"
     );
