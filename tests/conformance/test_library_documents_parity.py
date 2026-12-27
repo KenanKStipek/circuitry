@@ -684,25 +684,25 @@ def _reads(world: World, *effects: dict[str, Any]) -> None:
     world.write(world.shelf / "reads.yml", *effects, interface=GIVEN)
 
 
-def test_a_path_through_the_bundled_library_leads_where_it_leads(secret: World) -> None:
+@pytest.mark.parametrize("reader", ["template", "message", "agent", "systemone"])
+def test_a_path_through_the_bundled_library_leads_where_it_leads(secret: World, reader: str) -> None:
     """For a library's document, that is out of its folder, whoever reads the file."""
     shelf = str(secret.shelf)
     file = {"file": {"from": "input.at"}, "within": shelf}
-    outside = f"file '<path>' resolves outside 'within' ({shelf})."
-    prompt = {"type": "prompt", "name": "p"}
-    _reads(secret, {**prompt, "template": file})
-    assert outside in _answer(secret, "secret.txt")
-    _reads(secret, {**prompt, "messages": [{"role": "user", "content": file}]})
-    assert outside in _answer(secret, "secret.txt")
-    # What an agent is asked, and what a model is given to judge.
-    asked = {"engine": "claude_code", "prompt": file}
-    _reads(secret, {"type": "tool", "name": "p", "provider": "agent", "params": asked})
-    assert outside in _answer(secret, "secret.txt", *ALLOWED)
-    judged = {"model": "m", "state_file": {"from": "input.at"}, "within": shelf}
-    judged["questions"] = {"q": {"type": "noul", "instructions": "?"}}
-    _reads(secret, {"type": "tool", "name": "p", "provider": "systemone", "params": judged})
-    refused = "params.state_file '<path>' resolves outside params.within"
-    assert refused in _answer(secret, "secret.txt", *ALLOWED)
+    questions = {"q": {"type": "noul", "instructions": "?"}}
+    judged = {"model": "m", "state_file": {"from": "input.at"}, "within": shelf, "questions": questions}
+    effects: dict[str, dict[str, Any]] = {
+        "template": {"type": "prompt", "template": file},
+        "message": {"type": "prompt", "messages": [{"role": "user", "content": file}]},
+        "agent": {"type": "tool", "provider": "agent", "params": {"engine": "claude_code", "prompt": file}},
+        "systemone": {"type": "tool", "provider": "systemone", "params": judged},
+    }
+    _reads(secret, {"name": "p", **effects[reader]})
+    told = _answer(secret, "secret.txt", *ALLOWED)
+    if reader == "systemone":
+        assert "params.state_file '<path>' resolves outside params.within" in told
+    else:
+        assert f"file '<path>' resolves outside 'within' ({shelf})." in told
 
 
 def test_a_folder_named_through_the_bundled_library_is_not_the_documents_own(secret: World) -> None:
