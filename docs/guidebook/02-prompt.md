@@ -16,7 +16,7 @@ Prompt ::= { type: 'prompt', name: NAME,
              assets?: Asset*, retries?: Retry,
              timeout_ms?: INT | {from: PATH, default?: INT}, deterministic?: BOOL,
              group?: STRING,                             — names a runtime.concurrency_groups key; leaf only
-             split?: Split,                              — for long input, see chapter 11
+             split?: Split,                              — for long input, see chapter 14
              on_error?: 'fail'|'skip'|'continue',
              label?: TEMPLATE, description?: STRING }
 ```
@@ -240,8 +240,8 @@ prime.<name>.meta.finish_reason          # the provider's stop reason, when it r
 prime.<name>.meta.warnings               # present only when something needs saying: a reply
                                          # cut off at the length limit, options an adapter ignored
 prime.<name>.meta.assets                 # present only with image assets: path, size, sha256
-prime.<name>.meta.complexity             # present only when scoring is on (chapter 10)
-prime.<name>.meta.decomposition          # present only when decomposition fired (chapter 11)
+prime.<name>.meta.complexity             # present only when scoring is on (chapter 13)
+prime.<name>.meta.decomposition          # present only when decomposition fired (chapter 14)
 ```
 
 **Keeping the prompt text out of the state.** `prompt_sent` is the whole rendered prompt, which a run that sends tens of large prompts keeps in its saved state: `--out`, `--live-state`, `--resume`, persistence. `runtime.state.prompt_sent` shapes only that record. `full` (the default) keeps the text; `sha256` leaves `null`; `head:<N>` keeps the first N characters and a marker saying how many were left out. `prompt_sent_sha256` and `prompt_chars` always describe the whole text, so the identity of a prompt survives without its copy.

@@ -1,4 +1,4 @@
-# Shadow state
+# State
 
 Every effect writes to a deterministic path derived from its name, and every later effect reads it there. That single rule is what makes interpolation — and therefore cybernetic feedback — reliable. It is worth being precise about, because the rest of the language rests on it.
 
@@ -115,7 +115,7 @@ effects:
 One more shape is well-formed YAML that the compiler cannot flag. A template is free text and a missing reference is legal Mustache, so a typo inside `{{ }}` is invisible to the compiler the way a bare name inside a CEL expression no longer is:
 
 ```yaml
-# ✗ runtime — state. is a CEL binding; in a template it resolves to nothing
+# ✗ at run time — state. is a CEL binding; in a template it resolves to nothing
 - type: prompt
   name: kind
   template: "Is this issue a bug, a feature or a question? Issue: {{state.input.issue}}"
@@ -130,7 +130,7 @@ A `text` value interpolates as itself. A structured value is a dict or a list, a
 A node without `.value` is also a legal read and renders the whole node, `meta` included. Nearly always a mistake:
 
 ```yaml
-# ✗ runtime — renders the whole node, timestamps and all; you meant .value
+# ✗ at run time — renders the whole node, timestamps and all; you meant .value
 - type: prompt
   name: label
   template: "Name the one GitHub label for an issue of this kind: {{prime.kind}}"
@@ -161,7 +161,7 @@ runtime.library_refs                # every ref: a use effect resolved, with its
 
 `runtime.effective_settings.sources` deserves a sentence of its own. For every setting — model, adapter, `out`, the complexity switches — it records `cli`, `profile`, `orchestration`, `config`, `default`, or `router`. Every model decision is auditable after the fact, from the state file alone. [Configuration](11-configuration.md) explains the layers.
 
-A document's own `runtime:` block applies over config, and a key in it replaces config's key of the same name (`plugins`, `adapters` and `secrets` merge with it instead): all of it for a file you run by path, only `runtime.complexity` and `runtime.state` for a document that arrives through a library, a fetch or a model ([Configuration](11-configuration.md) has the rule). CEL can read `state.runtime.<key>` and a loop can iterate a `runtime.` path, though there is rarely a reason to.
+A document's own `runtime:` block applies over config, and a key in it replaces config's key of the same name (`plugins`, `adapters` and `secrets` merge with it instead): all of it for a file you run by path, only `runtime.complexity` and `runtime.state` for a document that arrives through a library, a fetch or a model ([Trust](12-trust.md#what-a-document-can-set) has the rule). CEL can read `state.runtime.<key>` and a loop can iterate a `runtime.` path, though there is rarely a reason to.
 
 ## Watching it fill in
 
@@ -173,7 +173,7 @@ cof run triage.yml -e issue="parse_duration fails on 1h30m" --json | jq '.prime.
 
 `--live-state` mirrors the graph to the file while the run goes. It writes the first snapshot at once, then at most every half second, and the last write at the end of the run makes the mirror equal to the `--out` state. Each write is atomic, so a viewer pointed at the file watches the graph grow. `--out` is the finished record. `--json` (automatic when stdout is not a terminal) prints it.
 
-A tree branch, a `use` child, and a running chain leaf are all visible in `--live-state` within its own 0.5 s mirror interval of starting — every effect republishes the graph the moment it starts. `cof run --events <file>` complements it: a JSONL stream of effect starts and ends, written the instant each one dispatches and lands — see [Surfaces](15-running.md).
+A tree branch, a `use` child, and a running chain leaf are all visible in `--live-state` within its own 0.5 s mirror interval of starting — every effect republishes the graph the moment it starts. `cof run --events <file>` complements it: a JSONL stream of effect starts and ends, written the instant each one dispatches and lands — see [Watching a run](16-watching.md).
 
 A saved shadow state holds each loop's final pass only once. In `--out`, `--json`, and the live mirror, a named loop's `last` is written as a reference to the pass it aliases, `"last": {"$ref": "iter_2"}`. Every reader that loads a state file links it back: `--state`, a persistence resume, and the TUI's Runs view. A run-time read of `{{prime.diagnoses.last.diagnose.value}}` does not change. Only a tool that reads the file directly must follow the reference: `jq '.prime.diagnoses | .[.last["$ref"]]'`.
 

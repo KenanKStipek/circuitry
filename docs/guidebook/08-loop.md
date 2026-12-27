@@ -43,7 +43,7 @@ Loop ::= { type: 'loop', body: Effect+,
 The path is checked statically for its root — a bare key or a `state.` spelling is a hard error from `cof check`, with the fix named — and dynamically for its type. A path that resolves to nothing, or to something that is not a list, ends the loop with termination reason `collection_unresolved` and zero passes. Never silent success: a text prompt that was supposed to produce a list, and produced prose, is caught here.
 
 ```yaml
-# ✗ runtime — failures is text; each.in needs an array, so the loop terminates collection_unresolved
+# ✗ at run time — failures is text; each.in needs an array, so the loop terminates collection_unresolved
 - type: prompt
   name: failures
   template: "List the failing tests in this pytest output: {{{prime.test_run.value}}}"

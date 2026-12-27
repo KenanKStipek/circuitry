@@ -8,12 +8,12 @@ The **dynamic** is the answer: composition as a first-class operator. It takes a
 
 ```
 Dynamic ::= { type: 'dynamic', name: NAME, effects: Effect+,
-              finally?: Effect+,                      — cleanup that always runs (chapter 5)
+              finally?: Effect+,                      — cleanup that always runs (chapter 6)
               flow?: 'chain' | 'tree',                — default chain
               max_concurrency?: INT≥1,                — tree only
               stop_on_error?: BOOL,
               on_error?: 'fail'|'skip'|'continue',
-              resume?: 'continue' | 'restart',        — default continue (chapter 13)
+              resume?: 'continue' | 'restart',        — default continue (chapter 17)
               labels?: MAP, label?: TEMPLATE, description?: STRING }
 ```
 
@@ -41,7 +41,7 @@ Inside the container, the children's paths gain the container's name: `cause` wr
 What does *not* work is the root spelling. `error` lives under `investigate`, so `{{prime.error.value}}` names a node that does not exist. It does not fail — Mustache renders a missing reference as an empty string — which makes this the first of the silent errors this guidebook will keep pointing at:
 
 ```yaml
-# ✗ runtime — renders empty: error lives at prime.investigate.error, not prime.error
+# ✗ at run time — renders empty: error lives at prime.investigate.error, not prime.error
 - type: dynamic
   name: investigate
   effects:
@@ -57,7 +57,7 @@ The run goes green, the cause prompt reads "Name the most likely cause of this e
 
 ## Tree
 
-Before an agent changes anything it looks around: it searches the code for the error message, reads the recent history, and checks for related issues. These are `tool` effects: a tool calls a plugin — here `ripgrep`, `git` and `gh` — instead of a model, and composes like any other leaf ([Tools and persistence](05-tools.md) covers them). And none of the three needs the others:
+Before an agent changes anything it looks around: it searches the code for the error message, reads the recent history, and checks for related issues. These are `tool` effects: a tool calls a plugin — here `ripgrep`, `git` and `gh` — instead of a model, and composes like any other leaf ([Tools](05-tools.md) covers them). And none of the three needs the others:
 
 ```yaml
 - type: dynamic

@@ -5,9 +5,9 @@ is that positive examples validate and anti-patterns provably do not. This
 test holds the prose to it:
 
 * a ```yaml block whose first line starts with ``# ✗`` (and is not
-  ``# ✗ runtime``) must FAIL validation;
+  ``# ✗ at run time``) must FAIL validation;
 * a block whose first line starts with ``# ⚠`` must validate WITH warnings;
-* a block whose first line starts with ``# ✗ runtime`` documents a shape the
+* a block whose first line starts with ``# ✗ at run time`` documents a shape the
   validator cannot catch — it must still validate cleanly, since the whole
   point is that it goes green;
 * every other block that is an orchestration (has a top-level ``effects:``)
@@ -56,7 +56,7 @@ def _body(block: str) -> str:
 
 def _classify(block: str) -> str | None:
     first = block.lstrip().splitlines()[0] if block.strip() else ""
-    if first.startswith("# ✗ runtime"):
+    if first.startswith("# ✗ at run time"):
         return "runtime"
     if first.startswith("# ✗"):
         return "reject"

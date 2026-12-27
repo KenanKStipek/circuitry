@@ -1,4 +1,4 @@
-# Complexity — scoring and routing
+# Complexity
 
 The system measuring itself. Every prompt in a run has a difficulty — a two-line classification is not a forty-reference audit — and a runtime that can *measure* that difficulty can act on it: send the easy prompt to a small, fast, cheap model and the hard one to a large one, and say afterwards which it chose and why. Circuitry does this with four switches, all off by default: **scoring** measures, **routing** chooses a model from the measurement, [**decomposition**](14-decomposition.md) splits what is too hard for any one model to do well, and [**splitting**](14-decomposition.md#the-other-trigger-size) cuts up input that is too long for the model.
 

@@ -15,8 +15,8 @@ Use ::= { type: 'use', name: NAME,
           inputs?: { NAME: value | TEMPLATE | {from: PATH} … },   — become the child's input.*
           outputs?: { NAME: OutputDecl … },              — omitted ⇒ full child namespace exposed
           allow_tools?: PLUGIN_NAME*,                    — for a generated inline child
-          retries?: Retry, expect?: Expect,              — see chapter 5
-          resume?: 'continue' | 'restart',               — default continue (chapter 13)
+          retries?: Retry, expect?: Expect,              — see chapters 6 and 18
+          resume?: 'continue' | 'restart',               — default continue (chapter 17)
           on_error?: 'fail'|'skip'|'continue',
           label?: TEMPLATE, description?: STRING }
 
@@ -125,7 +125,7 @@ effects:
     then: []
 ```
 
-Three effects and no model call. `test_run` runs pytest with the caller's arguments (`params_json` passes the array as an array; [Tools and persistence](05-tools.md) explains it). `failures` pulls the failing test ids out of pytest's summary. `verdict` exists for its decision alone: a named `if` records `result`, and the interface hands it back as `passed`.
+Three effects and no model call. `test_run` runs pytest with the caller's arguments (`params_json` passes the array as an array; [Tools](05-tools.md) explains it). `failures` pulls the failing test ids out of pytest's summary. `verdict` exists for its decision alone: a named `if` records `result`, and the interface hands it back as `passed`.
 
 Two things happen when a `use` calls a document with an interface. **Required inputs are validated** — a caller that omits `repo` fails with *missing required input 'repo' declared in orchestration interface* before the child runs a single effect. And **outputs are auto-generated**: the caller's mapping is the child's `interface.outputs`, so callers do not repeat dot-paths, and the child can rename its internal effects without breaking anyone. The `use` in the first example could drop its `outputs:` block entirely.
 
@@ -138,7 +138,7 @@ interface:
     verbose: {type: boolean, default: false}
 ```
 
-The interface is also what `cof info` prints, what `cof list` shows as inputs, and what the [wizard](15-running.md) reads when it composes library entries into a draft. Declare one on anything reusable-shaped.
+The interface is also what `cof info` prints, what `cof list` shows as inputs, and what the [wizard](15-running.md#cof-gen-and-cof-wizard) reads when it composes library entries into a draft. Declare one on anything reusable-shaped.
 
 A declared input has one spelling inside the document — `{{input.repo}}` in templates, `state.input.repo` in CEL — and the compiler holds you to it, unless an effect somewhere in scope is also named `repo`: then the effect wins (the same nearest-wins rule bare sibling references follow everywhere else), and `repo` the declared input is unreachable bare at all from there:
 

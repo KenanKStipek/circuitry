@@ -199,7 +199,7 @@ def test_while_model_condition_does_not_carry_over_a_previous_answer_on_error() 
 
 
 # --------------------------------------------------------------------------
-# Guidebook regression: chapter 1's `is_vegetarian` classifier pattern.
+# Guidebook regression: chapter 2's `is_vegetarian` classifier pattern.
 # --------------------------------------------------------------------------
 
 

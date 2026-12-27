@@ -1098,10 +1098,10 @@ for the parallel rule on host settings), only about what it uses from a
 library: a `use: ref:` child, or a file inside a refreshable source's cache
 directory, which is fetched content regardless of what string names it, a
 `use: path:` or the command line. The gate is the same on every surface — CLI, TUI, SDK, MCP, REST (#334) — see
-[Surfaces](./guidebook/15-running.md) for how each one reaches it, and a
+[Trust](./guidebook/12-trust.md#from-the-tui-python-mcp-and-rest) for how each one reaches it, and a
 `cof run-library` run replayed via `cof run --last` or the TUI Runs view
 carries the same classification into the replay (#337). See [Threat Model §9](./threat-model.md#9-capability-consent-for-a-document-that-is-not-the-users-own)
-for the full gate and [Configuration](./guidebook/11-configuration.md#capability-consent-for-a-fetched-or-referenced-document)
+for the full gate and [Trust](./guidebook/12-trust.md#capability-consent-for-a-fetched-or-referenced-document)
 for the CLI walkthrough. Each provider's capability tag
 (`circuitry.plugins.capabilities.PLUGIN_CAPABILITIES`):
 
@@ -1770,7 +1770,7 @@ because `params_json` is runtime-built and can carry model-generated content
 The same key is also rejected in `params:` itself when any of its string
 entries is still a Mustache tag (e.g. `allowed_commands: ["{{cmd}}"]`)
 rather than a plain, written-down value — only a literal list counts. See
-[Tools and persistence](guidebook/05-tools.md).
+[Trust](guidebook/12-trust.md#what-a-tool-may-run).
 
 ---
 

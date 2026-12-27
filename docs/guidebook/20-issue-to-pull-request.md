@@ -245,7 +245,7 @@ The transcript is the agent's only memory, every pass costs one model call whose
 | [Reflector](09-reflector.md) | a bounded planner whose template states the situation |
 | [Composition](10-composition.md) | `run_tests.yml` with an interface, called twice; typed outputs (`passed`, `failures`) feed CEL and a loop |
 | [Complexity](13-complexity.md), [Decomposition](14-decomposition.md) | switched on in config, invisible to the document |
-| [Surfaces](15-running.md) | `--live-state`, `--explain-routing`, `--decompose-out` |
+| [Running](15-running.md), [Watching a run](16-watching.md) | `--live-state`, `--explain-routing`, `--decompose-out` |
 | [Tools](05-tools.md) | `ripgrep`, `git`, `gh`, `pytest` and `regex` as effects like any other |
 
 An orchestration is a declared control mechanism which, through reflectors and decomposition, lays its own plans. The pull request is open; a maintainer reviews it.

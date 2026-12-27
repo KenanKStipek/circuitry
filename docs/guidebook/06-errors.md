@@ -47,7 +47,7 @@ one is available — a provider's validation reason, not just the bare
 status line — so `meta.error` alone usually says why, without a separate
 lookup into `meta.raw.body`.
 
-## `retries` and `expect` on `tool` and `use`
+## `retries` on `tool` and `use`
 
 ```yaml
 - type: tool
@@ -56,37 +56,11 @@ lookup into `meta.raw.body`.
   prompt: "{{input.prompt}}"
   model: flux1-dev-fp8.safetensors
   retries: {max_attempts: 3, backoff_ms: 1000}
-  expect: "size(value) > 0"
 ```
-
-(`comfyui`'s own `value` is the generated image's path/URL/base64 string, not
-an object — `size(value) > 0` is the right shape for it; a tool whose
-`value` actually is an object, e.g. an `http` JSON response, checks a field
-on it the way the second example below does.)
 
 **`retries`** on `tool` and `use` is the same two fields, the same default (unset: one attempt) and the same backoff curve as a prompt's — and on both `tool` and `use`, the same `meta.created_at`/`meta.retries_used` rule too: `created_at` is the first attempt's start, and `retries_used` is set on success or failure alike. What counts as retryable differs by what kind of failure it is. An **HTTP-family** tool (`http`, `web_fetch`, `webhook`, `linear`, `systemone`) classifies by status the way an adapter dispatch does: 429, 408 and 5xx retry; any other 4xx does not, for the same reason a prompt's bad request or missing key doesn't — it cannot succeed on a second try. Every other **process** tool — `shell`, `ffmpeg`, `comfyui`, and the rest — retries on any failure: there is no status to classify, and the motivating case is a macOS GPU watchdog killing a FLUX render mid-job, which a second attempt on a cooled-down GPU often clears. A `use` effect's `retries` re-runs the **whole child orchestration** from scratch each attempt, not just the step that failed inside it. When more than one attempt ran, a `use`'s own `meta.attempts` keeps every one, oldest first, not only the attempt that decided the outcome.
 
-**`expect`** is a check run after an attempt otherwise succeeds — the native replacement for the hand-built "did this actually work" `tool` step a model-generation pipeline tends to grow on its own. Either a CEL expression (a bare string is shorthand for `{mode: cel, expr: <string>}`) over this effect's own `value` and `meta` — bound directly, not under `state.` the way every other CEL site in the framework binds — plus `state` for reaching other effects' output the normal way; or `{mode: model, template: ...}`, which asks yes/no the same way a model-mode `if` does, on the run's own adapter/model, spending real tokens recorded at `meta.expect.tokens_sent`/`tokens_received`. A false or unreadable expectation fails the attempt with `expect failed: <expr or template summary>` — `retries` and `on_error` apply exactly as they would for any other failure, and an expect failure is always worth retrying (it carries no status of its own to classify). The outcome always lands at `meta.expect`, pass or fail:
-
-```yaml
-- type: tool
-  name: ladder_step
-  provider: comfyui
-  prompt: "{{input.prompt}}"
-  model: "{{input.checkpoint}}"
-  params: {width: 1024, height: 1024}
-  retries: {max_attempts: 3, backoff_ms: 2000}
-  expect:
-    mode: cel
-    expr: "size(value) > 0 && has(meta.raw.outputs)"
-```
-
-(`meta.status_code` is only ever set for an HTTP-family tool — `comfyui` is
-a process tool and never has one, so checking it here would always fail,
-not skip; `meta.raw` is this tool's own result, ComfyUI's history entry for
-the prompt, which carries an `outputs` node once the job actually ran.)
-
-This replaces the `awk`-based `exit 1` guards a video pipeline otherwise writes by hand (`count`/`check8k`-style steps checking a prior tool's output before trusting it): the check is the effect's own `expect:`, not a sibling step, and a failure feeds the same `retries`/`on_error` every other failure does.
+A step can also check its own result with `expect`, and an answer that fails the check is retried like any other failure. [Testing](18-testing.md) shows how to write one.
 
 ## `finally` — cleanup that always runs
 
@@ -120,7 +94,7 @@ A Ctrl-C/SIGTERM/SIGHUP during a `flow: tree` `dynamic` or parallel `loop` stops
 Before `finally` existed, the only way to guarantee a cleanup step always ran was to mark the step *before* it `on_error: continue` with a comment explaining why — which quietly changes that step's own error policy too, turning "this step's failure doesn't matter" into "run the next thing regardless of what happened here":
 
 ```yaml
-# ✗ runtime — on_error: continue on `ask` is doing two jobs at once: "a bad
+# ✗ at run time — on_error: continue on `ask` is doing two jobs at once: "a bad
 # reply doesn't matter" AND "the server below must still be stopped". It
 # validates and runs fine; `finally:` above is the fix, not a rejection.
 - type: tool
@@ -283,10 +257,6 @@ Warnings are advisory: deprecated spellings, type-keyword names, an unknown key 
   owner: triage
   params: {command: gh, args: [issue, list, --search, "{{input.error}}"]}
 ```
-
-## Dry runs
-
-`cof run … --dry-run` executes the whole orchestration without calling a model: every prompt writes `value: null` and a `meta` block with the rendered `prompt_sent`; CEL conditions evaluate for real, while model-mode and decision-mode ones take a fixed answer (an `if` takes `then`, a `while` stops after its minimum passes); `each` loops iterate whatever collection is already in `input`; tools are skipped. It is the fastest way to see the state graph a document will produce, and to read every rendered prompt before spending a token. The [complexity scorer](13-complexity.md) runs in a dry run too.
 
 ## Anti-patterns
 
