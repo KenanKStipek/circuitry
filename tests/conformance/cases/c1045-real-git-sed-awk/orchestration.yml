@@ -7,7 +7,8 @@ effects:
     name: changed
     provider: git
     params:
-      args: [diff, --no-index, --no-color, --no-ext-diff, before.txt, after.txt]
+      # How long git makes its short ids depends on the repository around it.
+      args: [diff, --no-index, --full-index, --no-color, --no-ext-diff, before.txt, after.txt]
       cwd: work
       allow_nonzero: true
   - {type: tool, name: edited, provider: sed, params: {args: [-e, "s/two/2/", work/before.txt]}}
