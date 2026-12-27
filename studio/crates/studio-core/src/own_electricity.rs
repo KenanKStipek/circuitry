@@ -303,28 +303,71 @@ const FOR_A_PROFILE: &str = r#"export PATH="$HOME/.local/bin:$PATH""#;
 
 /// Takes away what the Studio put in place, and the folder's entry in the user's `Path` if the
 /// Studio added it. A program that somebody else has put there since stays, and so does the entry.
+/// Anything else that is left is an error, but the entry goes all the same.
 pub fn remove(places: &Places) -> Result<(), String> {
     let note = Note::read(places);
-    if let Some(installed) = &note.installed {
-        let failed = |error: std::io::Error| {
-            let place = short_path(&installed.path, &places.home);
-            format!("Can't remove {place}: {error}")
-        };
-        if note.is_ours(&installed.path) {
-            std::fs::remove_file(&installed.path).map_err(failed)?;
-        } else if installed.path.exists() {
-            return forget(places);
-        }
+    let installed = note.installed.as_ref().map(|it| it.path.as_path());
+    let program = installed.filter(|path| path.exists());
+    if program.is_some_and(|path| !note.is_ours(path)) {
+        return forget(places);
     }
     #[cfg(windows)]
-    if let Some(folder) = &note.added_to_path {
-        user_path::remove(folder).map_err(|error| format!("Can't change your Path: {error}"))?;
-        let _ = std::fs::remove_file(folder.join("electricity.exe.old"));
-        // Each goes only when it is empty.
-        let _ = std::fs::remove_dir(folder);
-        let _ = std::fs::remove_dir(folder_of(folder));
+    let path = note.added_to_path.as_deref().map_or(Ok(()), |folder| {
+        user_path::remove(folder).map_err(|error| format!("Can't change your Path: {error}"))
+    });
+    if let Some(program) = program {
+        take_away(program).map_err(|error| {
+            let place = short_path(program, &places.home);
+            format!("Can't remove {place}: {error}")
+        })?;
+    }
+    #[cfg(windows)]
+    {
+        path?;
+        let left = installed.map(old_name).filter(|old| !is_gone(old));
+        if let Some(folder) = &note.added_to_path {
+            // Each goes only when it is empty.
+            let _ = std::fs::remove_dir(folder);
+            let _ = std::fs::remove_dir(folder_of(folder));
+        }
+        if let Some(old) = left {
+            let place = short_path(&old, &places.home);
+            let folders_too = note.added_to_path.as_deref() == old.parent();
+            next_sign_in::delete(&old, folders_too)
+                .map_err(|error| format!("{place} is still running and stays: {error}"))?;
+            forget(places)?;
+            return Err(format!(
+                "{place} is still running. Windows deletes it when you sign in next"
+            ));
+        }
     }
     forget(places)
+}
+
+#[cfg(not(windows))]
+fn take_away(program: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(program)
+}
+
+/// Windows doesn't delete a program that runs, but lets it have another name.
+#[cfg(windows)]
+fn take_away(program: &Path) -> std::io::Result<()> {
+    let old = old_name(program);
+    let _ = std::fs::remove_file(&old);
+    std::fs::remove_file(program).or_else(|_| std::fs::rename(program, &old))
+}
+
+/// The name that a program gets which is still running when it is replaced or removed.
+#[cfg(windows)]
+fn old_name(program: &Path) -> PathBuf {
+    program.with_extension("exe.old")
+}
+
+/// Deletes *old* if it can be deleted by now.
+#[cfg(windows)]
+fn is_gone(old: &Path) -> bool {
+    let _ = std::fs::remove_file(old);
+    !old.exists()
 }
 
 fn forget(places: &Places) -> Result<(), String> {
@@ -369,7 +412,7 @@ fn copy_program(from: &Path, to: &Path) -> std::io::Result<()> {
     new.as_file().sync_all()?;
     // Windows doesn't replace a program that runs, but lets it have another name.
     #[cfg(windows)]
-    let old = to.with_extension("exe.old");
+    let old = old_name(to);
     #[cfg(windows)]
     {
         let _ = std::fs::remove_file(&old);
@@ -410,6 +453,39 @@ fn without_entry(path: &str, folder: &str) -> Option<String> {
     let at = entries.iter().rposition(|entry| *entry == folder)?;
     entries.remove(at);
     Some(entries.join(";"))
+}
+
+/// The command that deletes the file *name* in *folder* and, with *folders_too*, the folder and the
+/// one around it, each only when it is empty then. Windows takes at most 260 characters.
+#[cfg(any(windows, test))]
+fn deleting(folder: &str, name: &str, folders_too: bool) -> String {
+    let mut command = format!(r#"cmd.exe /d /c cd /d "{folder}" && del "{name}""#);
+    if folders_too {
+        for part in folder.rsplit('\\').take(2) {
+            command += &format!(r#" && cd .. && rd "{part}""#);
+        }
+    }
+    command
+}
+
+/// What Windows does when the person signs in the next time. It would also delete a file at its next
+/// start by itself (`MOVEFILE_DELAY_UNTIL_REBOOT`), but only for an administrator.
+#[cfg(windows)]
+mod next_sign_in {
+    use std::io;
+    use std::path::Path;
+
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    pub fn delete(old: &Path, folders_too: bool) -> io::Result<()> {
+        let folder = super::folder_of(old).to_string_lossy();
+        let name = old.file_name().unwrap_or_default().to_string_lossy();
+        let once = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+        let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(once)?;
+        let command = super::deleting(&folder, &name, folders_too);
+        key.set_value("Circuitry Studio", &command)
+    }
 }
 
 /// The user's own part of `Path`, in the registry.
@@ -511,6 +587,63 @@ mod tests {
         }
         let theirs = format!("{}\\;C:\\a", folder.to_lowercase());
         assert_eq!(with_entry(&theirs, folder), None);
+    }
+
+    #[test]
+    fn what_is_left_is_deleted_with_its_folders_at_the_next_sign_in() {
+        let folder = r"C:\Users\me\AppData\Local\Programs\Circuitry\bin";
+        let only_the_file =
+            format!(r#"cmd.exe /d /c cd /d "{folder}" && del "electricity.exe.old""#);
+        let name = "electricity.exe.old";
+        assert_eq!(deleting(folder, name, false), only_the_file);
+        let folders_too = r#" && cd .. && rd "bin" && cd .. && rd "Circuitry""#;
+        assert_eq!(
+            deleting(folder, name, true),
+            format!("{only_the_file}{folders_too}")
+        );
+    }
+
+    /// The program that runs is a copy of this one, in the next test.
+    #[cfg(windows)]
+    mod with_a_running_program {
+        use std::process::{Child, Command, Stdio};
+
+        use super::*;
+
+        #[test]
+        #[ignore = "only waits, for the other test"]
+        fn waits_until_its_input_ends() {
+            std::io::read_to_string(std::io::stdin()).unwrap();
+        }
+
+        fn start(program: &Path) -> Child {
+            let name = "own_electricity::tests::with_a_running_program::waits_until_its_input_ends";
+            let mut child = Command::new(program)
+                .args(["--exact", name, "--ignored"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            assert!(child.try_wait().unwrap().is_none(), "it isn't running");
+            child
+        }
+
+        #[test]
+        fn a_running_program_leaves_its_name_and_goes_once_it_has_ended() {
+            let folder = tempfile::tempdir().unwrap();
+            let program = folder.path().join("electricity.exe");
+            std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+            let mut child = start(&program);
+            take_away(&program).unwrap();
+            assert!(!program.exists());
+            assert!(child.try_wait().unwrap().is_none(), "the run goes on");
+            // Input that has ended ends the program.
+            drop(child.stdin.take());
+            child.wait().unwrap();
+            assert!(is_gone(&old_name(&program)));
+            assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+        }
     }
 
     /// A program is a shell script here, which Windows can't start.

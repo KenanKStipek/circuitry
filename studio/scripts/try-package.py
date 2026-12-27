@@ -46,6 +46,12 @@ def run(*command: object, env: dict[str, str] | None = None, check: bool = True)
     return text
 
 
+def run_as_written(command: str) -> None:
+    """Runs a line that Windows would start by itself, quotes and all."""
+    print("$", command, flush=True)
+    subprocess.run(command, stdin=subprocess.DEVNULL, timeout=60, check=False)
+
+
 def expect(is_so: bool, what: str) -> None:
     if not is_so:
         sys.exit(f"Not so: {what}")
@@ -143,6 +149,37 @@ class Windows(Computer):
 
     def start(self, studio: object) -> str:
         return run(studio, "--smoke", env=self.env)
+
+    def start_a_run(self) -> "subprocess.Popen[bytes]":
+        """A run of the electricity in place that goes on until it is ended."""
+        folder = Path(tempfile.mkdtemp(dir=self.scratch))
+        code = "import time; open('running', 'w').close(); time.sleep(300)"
+        program = {"command": "python", "allowed_commands": ["python"], "args": ["-c", code]}
+        step = {"type": "tool", "name": "wait", "provider": "shell", "params": program}
+        (folder / "wait.yml").write_text(json.dumps({"effects": [step]}))
+        (folder / "config.json").write_text("{}")
+        command = [str(self.own), "run", "wait.yml", "--config", "config.json"]
+        print("$", subprocess.list2cmdline(command), flush=True)
+        going = subprocess.Popen(command, cwd=folder, env=self.env, stdin=subprocess.DEVNULL)
+        end = time.monotonic() + 60
+        while not (folder / "running").exists() and time.monotonic() < end:
+            time.sleep(0.2)
+        expect((folder / "running").exists() and going.poll() is None, "a run goes on")
+        return going
+
+    @staticmethod
+    def at_the_next_sign_in() -> str | None:
+        """What Windows does for the Studio then. It is taken off the list, as Windows does it."""
+        import winreg
+
+        once = r"Software\Microsoft\Windows\CurrentVersion\RunOnce"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, once, 0, winreg.KEY_ALL_ACCESS) as key:
+                command = winreg.QueryValueEx(key, APP)[0]
+                winreg.DeleteValue(key, APP)
+                return command
+        except FileNotFoundError:
+            return None
 
 
 def try_it(computer: Computer, version: str) -> None:
@@ -264,20 +301,53 @@ def try_installer(package: Path, version: str, computer: Windows) -> None:
     added = computer.path()[0].split(";")
     expect(str(computer.own.parent) in added, "its folder is on the user's Path")
 
-    command = uninstaller()
-    if command is None:
-        sys.exit("Windows doesn't know how to remove it")
-    run(command.strip('"'), "/S", "/DELETEAPPDATA")
-    # It goes on as a copy of itself, which can take the folder away.
-    end = time.monotonic() + 120
-    while (folder.exists() or uninstaller()) and time.monotonic() < end:
-        time.sleep(1)
     data = "io.github.kenankstipek.circuitry-studio"
-    gone = [folder, computer.own.parent.parent, *links, computer.local / data]
-    gone.append(Path(os.environ["APPDATA"], data))
-    expect(not [path for path in gone if path.exists()], "its files are gone")
-    expect(uninstaller() is None, "Windows doesn't list it any more")
+    gone = [folder, *links, computer.local / data, Path(os.environ["APPDATA"], data)]
+
+    def uninstall() -> None:
+        command = uninstaller()
+        if command is None:
+            sys.exit("Windows doesn't know how to remove it")
+        run(command.strip('"'), "/S", "/DELETEAPPDATA")
+        # It goes on as a copy of itself, which can take the folder away.
+        end = time.monotonic() + 120
+        while (folder.exists() or uninstaller()) and time.monotonic() < end:
+            time.sleep(1)
+        expect(not [path for path in gone if path.exists()], "its files are gone")
+        expect(uninstaller() is None, "Windows doesn't list it any more")
+        expect(computer.path() == before, "Path is what it was")
+
+    uninstall()
+    own_folder = computer.own.parent.parent
+    expect(not own_folder.exists(), "electricity is gone")
+    expect(computer.at_the_next_sign_in() is None, "nothing is left to do")
+
+    # Once more, while a run goes on. Not every Windows keeps a program that runs.
+    studio, old = folder / "circuitry-studio.exe", computer.own.with_name("electricity.exe.old")
+    run(package, "/S")
+    going = computer.start_a_run()
+    said = run(studio, "--remove-electricity", env=computer.env, check=False)
+    print("Windows keeps a program that runs:", old.exists(), flush=True)
+    expect(old.exists() == ("is still running" in said), "the Studio says so if something is left")
+    expect(not computer.own.exists(), "electricity has left its place")
     expect(computer.path() == before, "Path is what it was")
+    going.kill()
+    going.wait()
+    computer.at_the_next_sign_in()
+    run(studio, "--install-electricity", env=computer.env)
+    expect(computer.has_electricity(), "a new terminal finds electricity again")
+
+    going = computer.start_a_run()
+    uninstall()
+    expect(not computer.own.exists(), "electricity has left its place")
+    expect(going.poll() is None, "the run still goes on")
+    command = computer.at_the_next_sign_in()
+    expect(old.exists() == (command is not None), "what is left goes at the next sign-in")
+    going.kill()
+    going.wait()
+    if command is not None:
+        run_as_written(command)
+    expect(not own_folder.exists(), "then all of it is gone")
 
 
 def main() -> None:
