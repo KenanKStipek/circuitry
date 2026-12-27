@@ -259,7 +259,8 @@ def _write_state_json(*, out: Path, state: dict, pretty: bool) -> None:
 
 
 def _print_run_warnings(warnings: list[str]) -> None:
-    """Print a run's warnings on stderr, for a failed run as for a good one.
+    """Print a run's warnings on stderr, for a failed run as for a good one,
+    and what there is to say before it starts.
 
     Stderr leaves `--json` / `--tail` / piped stdout machine-readable, so
     `--quiet` (which a pipe implies) does not silence them: a warning can say
@@ -1559,10 +1560,11 @@ def run_cmd(
             if "out" not in given:
                 out = None
                 if not looks_at_last:
-                    _warn(
+                    not_saved = (
                         "The state of this run isn't saved: the last run's --out is what "
                         "it starts from, and stays as it is. Name another file with --out."
                     )
+                    _print_run_warnings([not_saved])
         else:
             from_path = stashed.get("from")
             set_pairs = stashed.get("set")
@@ -1634,12 +1636,11 @@ def run_cmd(
     orch_path = as_path or _resolve_orchestration(
         orchestration,
         registry=run_registry,
-        on_warning=_warn,
+        on_warning=lambda message: _print_run_warnings([message]),
     )
     if orch_path is None:
         console.print(f"[red]Error:[/red] Orchestration not found: {escape(str(orchestration))}")
-        _print_source_notices(run_registry)
-        _print_run_warnings(cfg.resolution_warnings())
+        _print_run_warnings([*run_registry.notices(), *cfg.resolution_warnings()])
         console.print("[dim]Tip: run [bold]cof list[/bold] to see available orchestrations.[/dim]")
         raise typer.Exit(code=1)
     # The same cache-path override `runtime_shim.run()` applies (#343):

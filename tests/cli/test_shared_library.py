@@ -190,16 +190,18 @@ def test_run_library_verbose_leaves_stdout_to_the_json(tmp_path: Path, fails: bo
         "  - {type: tool, name: parse, provider: json, "
         f"params: {{mode: parse, input: '{text}'}}}}\n",
     )
+    _write(lib_root / "welcome" / "profiles" / "p.yml", "out: theirs.json\n")
     _write_config(config_path, lib_root)
 
     result = runner.invoke(
-        app, ["run-library", "welcome", "--config", str(config_path), "--verbose"]
+        app, ["run-library", "welcome", "--config", str(config_path), "--verbose", "--profile", "p"]
     )
 
     assert result.exit_code == int(fails), result.output
     printed = json.loads(result.stdout)
     assert (printed["ok"] is False) if fails else printed["prime"]["say"]["value"] == "done"
     assert "✓" in result.stderr
+    assert "Ignored out from profile 'p'" in result.stderr
 
 
 def test_run_library_accepts_skip_preflight_and_profile_flags(

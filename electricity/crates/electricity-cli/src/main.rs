@@ -2134,6 +2134,12 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                     run_args.orchestration = path_to_string(base.join(&run_args.orchestration));
                     resolved_names.push("orchestration");
                 }
+                if let Some(as_path) = run_args.as_path.clone() {
+                    if !Path::new(&as_path).is_absolute() {
+                        run_args.as_path = Some(path_to_string(base.join(&as_path)));
+                        resolved_names.push("as");
+                    }
+                }
                 if let Some(cfg) = run_args.config.clone() {
                     if !Path::new(&cfg).is_absolute() {
                         run_args.config = Some(path_to_string(base.join(&cfg)));
@@ -2144,12 +2150,6 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                     if !Path::new(&state).is_absolute() {
                         run_args.state = Some(path_to_string(base.join(&state)));
                         resolved_names.push("state");
-                    }
-                }
-                if let Some(as_path) = run_args.as_path.clone() {
-                    if !Path::new(&as_path).is_absolute() {
-                        run_args.as_path = Some(path_to_string(base.join(&as_path)));
-                        resolved_names.push("as");
                     }
                 }
                 if !resolved_names.is_empty() {

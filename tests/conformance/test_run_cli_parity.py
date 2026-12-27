@@ -1064,6 +1064,9 @@ def test_a_text_run_as_another_document_does_the_same_on_both_engines(
         (1, [f"{fetched}/theirs.yml", *issue, "--out", "two.json"]),
     ]  # fmt: skip
     told: dict[str, list[Any]] = {}
+    resolved: dict[str, str] = {}
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
     for engine, profile in (("cof", "p"), ("electricity", f"{fetched}/profiles/p.yml")):
         case_dir = tmp_path / engine
         for name, text in files.items():
@@ -1112,6 +1115,17 @@ def test_a_text_run_as_another_document_does_the_same_on_both_engines(
         assert started["orchestration"] == "issue.yml"
         assert not (case_dir / "work" / "new.yml").exists()
         assert (case_dir / "work" / "issue.yml").read_text(encoding="utf-8") == files["work/issue.yml"]
+        # From another folder, `--last` finds each of them, and names them in the same order.
+        command = ["tries/changed.yml", *issue, "--config", "config.json", "--state", "one.json"]
+        for folder, typed in ((case_dir, command), (elsewhere, ["--last"])):
+            result = _run(engine, electricity_binary, folder, case_dir / "home", typed)
+            assert result.returncode == 0, (engine, result.stdout, result.stderr)
+        resolved[engine] = result.stderr.replace(str(case_dir), "<case>")
+        assert json.loads(result.stdout)["prime"]["a"]["value"] == "the voice, w"
+    assert resolved["cof"] == resolved["electricity"] == (
+        "Resolved orchestration, as, config and state against <case> "
+        "(the last run's working directory).\n"
+    )
     for (code, command), cof, electricity in zip(
         commands, told["cof"], told["electricity"], strict=True
     ):

@@ -111,6 +111,44 @@ def test_verbose_leaves_stdout_to_the_json(
         assert "say" in result.stderr
 
 
+@pytest.mark.parametrize("flags", [["--json"], []], ids=["json", "pipe"])
+def test_a_warning_leaves_stdout_to_the_json(tmp_path: Path, flags: list[str]) -> None:
+    """Those before a run, and those of the run itself."""
+    fetched = Path(os.environ["CIRCUITRY_CACHE_DIR"]) / "hub" / "sha1"
+    config = {"runtime": {"library": {"sources": [
+        {"type": "folder", "name": name, "path": str(tmp_path / name)} for name in ("one", "two")
+    ]}}}
+    for path, text in {
+        tmp_path / "good.yml": GOOD,
+        tmp_path / "one" / "same.yml": GOOD,
+        tmp_path / "two" / "same.yml": GOOD,
+        tmp_path / "config.json": json.dumps(config),
+        fetched / "profiles" / "p.yml": "out: theirs.json\n",
+    }.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    commands = {
+        "'same' matched multiple sources": ["same", "--config", "config.json"],
+        "Ignored out from profile 'p'": [
+            "good.yml", "--as", str(fetched / "entry.yml"), "--profile", "p", "--verbose",
+        ],
+        "The state of this run isn't saved": ["--last", "--from", "prime.say", "--verbose"],
+    }  # fmt: skip
+    for warning, command in commands.items():
+        if "--last" in command:
+            assert _cof(tmp_path, "good.yml", "--out", "run.json").returncode == 0
+        result = _cof(tmp_path, *command, *flags)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert json.loads(result.stdout)["prime"]["say"]["value"] == "done"
+        assert f"Warning: {warning}" in result.stderr.replace("\n", " ")
+        assert ("✓" in result.stderr) == ("--verbose" in command)
+
+    _cof(tmp_path, "good.yml", "--out", "run.json")
+    tail = _cof(tmp_path, "--last", "--from", "prime.say", "--tail")
+    assert (tail.stdout, "isn't saved" in tail.stderr) == ("done\n", True)
+
+
 def test_tail_into_a_pipe_still_says_which_run_failed(tmp_path: Path) -> None:
     (tmp_path / "bad.yml").write_text(BAD, encoding="utf-8")
     result = _cof(tmp_path, "bad.yml", "--tail")

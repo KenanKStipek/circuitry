@@ -2766,7 +2766,7 @@ An explicit `outputs:` on the `use` effect takes precedence over the child's `in
 
 On a terminal, `cof run` and `cof run-library` show the declared outputs when a run ends well, each with its name (`null` for one without a value; nothing when none has one). A document that declares none shows the value of the last effect that ran and has one, with its path in the state; an effect under `finally:` counts only when no other has a value. `--print`, `--json`, `--quiet` and `--tail` turn this off, and output that isn't a terminal never has it.
 
-For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state. With `--quiet` and without `--json`, a run that has an `--out` and ends well prints nothing. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say. What `--verbose` prints goes to stderr whenever stdout is for the JSON or for `--tail`'s value, so `cof run doc.yml --verbose > out.json` shows the steps and keeps the file readable. `--explain-routing` prints to stderr with `--tail`, and nothing with `--json`.
+For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state. With `--quiet` and without `--json`, a run that has an `--out` and ends well prints nothing. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say. What `--verbose` prints goes to stderr whenever stdout is for the JSON or for `--tail`'s value, so `cof run doc.yml --verbose > out.json` shows the steps and keeps the file readable. A `Warning:` always goes to stderr. `--explain-routing` prints to stderr with `--tail`, and nothing with `--json`.
 
 ---
 
@@ -3938,7 +3938,9 @@ Everything else is as if that text stood in `issue.yml`:
 - **Names.** Messages, `cof check` and `--events` say `issue.yml`, and so does
   `runtime.last_run.orchestration_path`. Beside it, `runtime.last_run.text_path` says where
   the text came from. A run of a document doesn't have that field. A database from
-  `runtime.persistence` keeps the run under `issue.yml`.
+  `runtime.persistence` keeps the run under `issue.yml`, too. A later plain run of
+  `issue.yml`, one without `-e` or `--state`, starts from the newest state there: that can
+  be the one of a try, with the try's inputs.
 - **An earlier run.** With `--resume` and `--from`, the text is compared with the document
   of that run. If they differ, it takes `--force`, as for any document that has changed.
 - **`--last`** repeats both, and reads the text again.

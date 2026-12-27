@@ -266,3 +266,14 @@ def test_a_document_of_a_library_is_no_text_of_your_own(library: str) -> None:
         "run", "fetched/hub/sha1/part.yml", "--as", "work/issue.yml", "--config", library, code=1
     )
     assert "part.yml came from a library" in said
+
+
+def test_a_plain_run_starts_from_the_try_that_persistence_has_kept() -> None:
+    kept = "runtime: {persistence: {enabled: true, backend: jsonl-file, path: kept.jsonl}}\n"
+    write("work/issue.yml", kept + "effects: [{type: yield, name: who, template: '{{input.who}}'}]\n")
+    write("tries/changed.yml", TEXT + kept)
+
+    run("tries/changed.yml", "--as", "work/issue.yml", "-e", "who=somebody")
+
+    assert found(run("work/issue.yml"), "who") == "somebody"
+    assert found(run("work/issue.yml", "-e", "who=me"), "who") == "me"
