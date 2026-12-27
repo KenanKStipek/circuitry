@@ -250,8 +250,8 @@ def try_installer(package: Path, version: str, computer: Windows) -> None:
     try_it(computer, version)
     printed = computer.start(folder / "circuitry-studio.exe")
     expect(f"electricity {version} in " in printed, "the Studio finds it")
-    added = computer.path()[0]
-    expect(added.endswith(str(computer.own.parent)), "its folder is on the user's Path")
+    added = computer.path()[0].split(";")
+    expect(str(computer.own.parent) in added, "its folder is on the user's Path")
 
     command = uninstaller()
     if command is None:

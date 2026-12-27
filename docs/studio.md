@@ -12,7 +12,7 @@ It is a preview, and it is being built: [its own README](../studio/README.md) sa
 
 ## Installing it
 
-The packages are attached to each [release](https://github.com/KenanKStipek/circuitry/releases) from 0.4.0 on:
+The packages are attached to each [release](https://github.com/KenanKStipek/circuitry/releases) after 0.3.0:
 
 | System | Package |
 | --- | --- |
@@ -24,7 +24,7 @@ The packages are attached to each [release](https://github.com/KenanKStipek/circ
 
 Each has a file with its SHA-256 beside it, with `.sha256` at the end. With both in one folder, `shasum -a 256 -c <that file>` on macOS and `sha256sum -c <that file>` on Linux say `OK`.
 
-The packages bring [`electricity`](../electricity/README.md) along, the command that runs your documents.
+Each package brings [`electricity`](../electricity/README.md) along, the command that runs your documents.
 
 **The app isn't signed yet**: no certificate says who made it. So macOS and Windows warn you before its first start. The next two sections have what they say, word for word, and how to open it.
 
@@ -45,7 +45,15 @@ After that it opens like any other app. Apple describes the same steps in [Safel
 
 ### Windows
 
-SMARTSCREEN
+1. Start the installer. Windows says:
+
+   > **Windows protected your PC**
+   >
+   > Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.
+
+2. Click **More info**, and then **Run anyway**.
+
+On a PC where **Smart App Control** is on, Windows blocks every app that it doesn't know and that has no certificate, and there is no exception for a single one. **Windows Security > App & browser control** says whether it is on. The Studio can't run there until its packages are signed. [Microsoft's page](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/overview) explains it.
 
 The installer is for you alone and needs no administrator rights. It puts the Studio into `%LOCALAPPDATA%\Circuitry Studio`, and `electricity` into `%LOCALAPPDATA%\Programs\Circuitry\bin`, which it adds to your `Path`. A terminal that is already open has to be opened again to find it.
 
@@ -106,6 +114,7 @@ The Studio never edits that file itself.
 | your documents | in your own folders, and nowhere else |
 | Circuitry's config, which `cof` and `electricity` use too | `~/.config/circuitry/config.json` |
 | the Studio's settings | `~/.config/circuitry/studio.json` |
+| your own themes, which `osi` reads too | `~/.config/circuitry/themes` |
 | the latest 200 runs, and what the Studio knows about the `electricity` that it installed | `~/.local/state/circuitry/studio` |
 | the window's size and place, and what the system keeps for the window | on macOS `~/Library/Application Support`, `~/Library/Caches` and `~/Library/WebKit`; on Windows `%APPDATA%` and `%LOCALAPPDATA%`; on Linux `~/.config`, `~/.local/share` and `~/.cache`; each in `io.github.kenankstipek.circuitry-studio` |
 

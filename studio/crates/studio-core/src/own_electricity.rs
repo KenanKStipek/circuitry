@@ -384,7 +384,8 @@ fn copy_program(from: &Path, to: &Path) -> std::io::Result<()> {
     put.map(|_| ())
 }
 
-/// *path*, a value of `Path`, with *folder* at its end, unless it is in it.
+/// *path*, a value of `Path`, with *folder* as its last entry, unless it is in it. Many a `Path`
+/// ends with a semicolon, and keeps it.
 #[cfg(any(windows, test))]
 fn with_entry(path: &str, folder: &str) -> Option<String> {
     let is_it = |entry: &str| {
@@ -395,12 +396,11 @@ fn with_entry(path: &str, folder: &str) -> Option<String> {
     if path.split(';').any(is_it) {
         return None;
     }
-    let between = if path.is_empty() || path.ends_with(';') {
-        ""
-    } else {
-        ";"
-    };
-    Some(format!("{path}{between}{folder}"))
+    Some(match path {
+        "" => folder.to_string(),
+        path if path.ends_with(';') => format!("{path}{folder};"),
+        path => format!("{path};{folder}"),
+    })
 }
 
 /// *path* without the entry that [`with_entry`] added. Everything else in it stays as it is written.
@@ -449,6 +449,11 @@ mod user_path {
         let Some(path) = new(&path) else {
             return Ok(false);
         };
+        if path.is_empty() {
+            key.delete_value("Path")?;
+            tell_the_others();
+            return Ok(true);
+        }
         let words = path.encode_utf16().chain([0]);
         let bytes: Vec<u8> = words.flat_map(u16::to_le_bytes).collect();
         let bytes = bytes.into();
@@ -498,10 +503,10 @@ mod tests {
         let folder = r"C:\Users\me\AppData\Local\Programs\Circuitry\bin";
         for before in ["", r"%USERPROFILE%\bin", r"C:\a;;C:\b;", r"C:\a;C:\a\"] {
             let with = with_entry(before, folder).unwrap();
-            assert!(with.ends_with(folder), "{with}");
+            assert!(with.trim_end_matches(';').ends_with(folder), "{with}");
             assert_eq!(with_entry(&with, folder), None);
             let after = without_entry(&with, folder).unwrap();
-            assert_eq!(after.trim_end_matches(';'), before.trim_end_matches(';'));
+            assert_eq!(after, before);
             assert_eq!(without_entry(&after, folder), None);
         }
         let theirs = format!("{}\\;C:\\a", folder.to_lowercase());

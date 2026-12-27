@@ -93,7 +93,8 @@ jobs:
           unpack() { # <target of the archive>
             local name="electricity-$version-$1"
             if [[ "$1" == *windows* ]]; then
-              unzip -q "electricity-dist/$name.zip" -d electricity-dist
+              # Windows' own tar reads a .zip. Git's doesn't, and unzip isn't everywhere.
+              /c/Windows/System32/tar.exe xf "electricity-dist/$name.zip" -C electricity-dist
             else
               tar xzf "electricity-dist/$name.tar.gz" -C electricity-dist
             fi

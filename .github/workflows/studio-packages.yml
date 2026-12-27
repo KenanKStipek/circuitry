@@ -42,3 +42,21 @@ jobs:
   packages:
     needs: electricity
     uses: ./.github/workflows/studio-release-build.yml
+
+  # Only for now: what Windows itself says of an app without a certificate.
+  words:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - shell: python
+        run: |
+          import glob, re
+          files = [f for p in ("*smartscreen*", "*apprep*", "*ci.dll*", "*sac*", "en-US/*smart*", "en-US/*apprep*", "en-US/ci*", "en-US/*shell32*") for f in glob.glob("C:/Windows/System32/" + p)]
+          files += glob.glob("C:/Windows/SystemResources/**/*martscreen*", recursive=True)
+          for file in files:
+              try: data = open(file, "rb").read()
+              except OSError: continue
+              found = {m.decode("utf-16-le", "replace") for m in re.findall(rb"(?:[\x20-\x7e]\x00|\x19\x20){4,}", data)}
+              for text in sorted(found):
+                  if re.search(r"protected your PC|unrecognized app|Run anyway|More info|Don.t run|Smart App Control|at risk|Unknown publisher", text, re.I):
+                      print(file, "|", text[:300])
