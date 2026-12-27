@@ -435,6 +435,68 @@ def test_a_pass_that_is_not_there_any_more(
     assert re.match("There is no (pass|iteration) [0-9] of .* any more[.] ", told["error"])
 
 
+@pytest.mark.parametrize(
+    ("around", "path"),
+    [
+        ("{type: dynamic, name: g, on_error: continue, effects: [BODY], finally: [LAST]}", "g"),
+        ('{type: if, name: g, on_error: continue, if: {mode: cel, expr: "true"}, then: [BODY]}', "g"),
+        ('{type: if, on_error: continue, if: {mode: cel, expr: "true"}, then: [BODY]}', ""),
+        ("{type: loop, name: g, on_error: continue, OUTER, body: [BODY]}", "g.iter_1"),
+        ("{type: loop, name: g, flow: tree, on_error: continue, OUTER, body: [BODY]}", "g.iter_1"),
+        ("{type: loop, on_error: continue, OUTER, body: [BODY]}", ""),
+    ],
+    ids=["group", "if", "if without a name", "loop", "tree loop", "loop without a name"],
+)
+def test_nothing_around_a_pass_that_is_not_there_any_more_passes_it_over(
+    tmp_path: Path, electricity_binary: Path, ollama: str, around: str, path: str
+) -> None:
+    body = "[{type: yield, name: a, template: a}, {type: yield, name: b, template: b}]"
+    loop = f"{{type: loop, name: l, on_error: continue, {EACH_FILE}, body: {body}}}"
+    inside = (
+        around.replace("BODY", f"{loop}, {{type: yield, name: y, template: y}}")
+        .replace("LAST", "{type: yield, name: last, template: last}")
+        .replace("OUTER", "each: {in: input.two, as: n}")
+    )
+    document = f"effects:\n  - {inside}\n  - {{type: yield, name: z, template: z}}\n"
+    engines = Engines(tmp_path, electricity_binary, ollama, document)
+    state = engines.both({"input": {"files": ["p", "q", "r"], "two": [1, 2]}})["state"]
+    state["input"]["files"] = ["p"]
+    place = ".".join(part for part in ("prime", path, "l") if part)
+    told = engines.both(state, from_path=f"{place}.iter_2.b")
+    assert told["error"] == f"There is no pass 2 of {place} any more. It has 1 now."
+    assert "z" not in told["prime"]
+
+
+def test_a_pass_that_is_not_there_any_more_in_a_child(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    """Neither the ``retries`` nor the ``on_error`` of the ``use`` passes that over."""
+    child = "interface: {inputs: {files: {type: array}}, outputs: {}}\n" + _passes(EACH_FILE)
+    document = """
+runtime: {state: {record_children: true}}
+effects:
+  - type: dynamic
+    name: g
+    flow: tree
+    on_error: continue
+    effects:
+      - type: use
+        name: child
+        path: child.yml
+        inputs: {files: {from: input.files}}
+        retries: {max_attempts: 2, backoff_ms: 0}
+        on_error: skip
+      - {type: yield, name: y, template: y}
+  - {type: yield, name: z, template: z}
+"""
+    engines = Engines(tmp_path, electricity_binary, ollama, document, files={"child.yml": child})
+    state = engines.both({"input": {"files": ["p", "q", "r"]}})["state"]
+    state["input"] = {"files": ["p"]}
+    told = engines.both(state, from_path="prime.g.child.l.iter_2.b")
+    assert told["error"] == "There is no pass 2 of prime.g.child.l any more. It has 1 now."
+    assert "z" not in told["prime"]
+
+
 @pytest.mark.parametrize("number", ["pass", "passes"])
 def test_a_pass_that_no_run_can_have_got_to(
     tmp_path: Path, electricity_binary: Path, ollama: str, number: str

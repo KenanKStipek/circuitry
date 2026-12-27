@@ -31,14 +31,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "core"))
 
 from _compiler_corpus import write_or_check
-from random_run_from_documents import INPUT
+from random_run_from_documents import INPUT, NO_ANSWER
 from random_run_from_documents import document as random_document
 from run_from_cases import (
     BAD_WRITES,
     DOCUMENTS,
+    FAILED_PASS,
     LOOP_IN_A_LOOP,
+    ONE_FAILS,
+    PLANS,
     REFLECTOR_READS_ITS_LAST_PLAN,
     REPAIR,
+    SECOND_PLAN,
     SHARED_NAMES,
     Replies,
     saved,
@@ -150,7 +154,7 @@ effects:
 """,
 }
 #: The random documents, by their seeds. The states of the others are long.
-RANDOM = (10, 20, 31)
+RANDOM = (40, 80, 137)
 #: Not in any state.
 NOWHERE = ["a", "prime", "prime.", "prime.nope", "prime.nope.x"]
 
@@ -321,6 +325,29 @@ def resumed_reflector(folder: Path) -> dict[str, Any]:
     return told_from("a reflector that was resumed", document, saved(result))
 
 
+def second_plans(folder: Path) -> Iterator[dict[str, Any]]:
+    """States in which a plan that never ran is on record, and one with a plan that has been
+    made longer than it may be."""
+    for what in PLANS:
+        document = SECOND_PLAN.replace("WHAT", what)
+        result, _ = start(folder, document)
+        yield told_from(f"a second plan {what}", document, saved(result))
+    state = saved(start(folder, REFLECTOR_READS_ITS_LAST_PLAN)[0])
+    effects = state["prime"]["plan"]["meta"]["iterations"][1]["parsed"]["effects"]
+    effects += [{"type": "prompt", "name": f"q{n}", "template": "q"} for n in range(7)]
+    yield told_from("a plan that is too long", REFLECTOR_READS_ITS_LAST_PLAN, state)
+
+
+def failed_passes(folder: Path) -> Iterator[dict[str, Any]]:
+    """A run that ended in the first pass of a loop whose second one has failed."""
+    for on_error in ("continue", "break"):
+        document = FAILED_PASS.replace("on_error: continue", f"on_error: {on_error}")
+        result, _ = start(
+            folder, document, {"input": {"files": ONE_FAILS}}, until_path="prime.l.iter_0.mail"
+        )
+        yield told_from(f"a failed pass, on_error: {on_error}", document, saved(result))
+
+
 def about_writes(folder: Path) -> Iterator[dict[str, Any]]:
     """States whose ``meta.writes`` isn't there, or can't be right, and those of
     random documents (``RANDOM``), whose steps write over each other."""
@@ -349,6 +376,8 @@ class Short(Replies):
 
     def generate(self, *, prompt: str, **how: Any) -> GenerateResult:
         result = super().generate(prompt=prompt, **how)
+        if NO_ANSWER in prompt:
+            raise RuntimeError("no reply")
         return replace(result, text=f"{prompt.split()[0]}, {len(self.asked)}")
 
 
@@ -360,6 +389,8 @@ def main() -> int:
             cases.append(case(name, document, Path(tmp)))
             cases.append(stopped(name, document, Path(tmp)))
         cases.append(resumed_reflector(Path(tmp)))
+        cases += second_plans(Path(tmp))
+        cases += failed_passes(Path(tmp))
         cases += about_writes(Path(tmp))
     lines = [f" {json.dumps(case, ensure_ascii=False)}" for case in cases]
     text = f'{{"now": "{NOW}", "cases": [\n' + ",\n".join(lines) + "\n]}\n"

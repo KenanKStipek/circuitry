@@ -2078,7 +2078,8 @@ async fn attempt_once<R: ParamsCtx>(
     // `child_errors` collection below, which only apply to the
     // `except Exception` cof paths (an ordinary failure, a refusal, a
     // successful run) this `use` child's own cancellation never takes.
-    if let Err(e @ (VmError::Cancelled | VmError::Stopped)) = run_result {
+    if let Err(e @ (VmError::Cancelled | VmError::Stopped | VmError::ChildChanged(_))) = run_result
+    {
         // `--until`: what the child has done is on the record either way, so that
         // the step can be read, and that a run can start from there.
         if record_children || e == VmError::Stopped {

@@ -313,5 +313,16 @@ mod tests {
             let error = parse_set(&[wrong.to_string()], &store).unwrap_err();
             assert!(error.contains("expected PATH.value=VALUE"), "{error}");
         }
+        for (given, error) in [
+            ("prime.a.value=@", "No file is named after the '@'."),
+            ("prime.a.value=@/no/x", "Could not read /no/x: "),
+            (
+                "prime.token.value=@/no/x",
+                "Could not read ***REDACTED***: ",
+            ),
+        ] {
+            let told = parse_set(&[given.to_string()], &store).unwrap_err();
+            assert!(told.contains(error), "{told}");
+        }
     }
 }

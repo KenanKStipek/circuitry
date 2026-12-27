@@ -2012,7 +2012,8 @@ async fn run_each_tree<'a>(
                 }
             }
             if let Some(m) = meta {
-                let done = (results.len() + errors.len() + kept_failed.len()) as u32;
+                let gone = usize::from(matches!(refused, Some(VmError::ChildChanged(_))));
+                let done = (results.len() + errors.len() + kept_failed.len() + gone) as u32;
                 store.set_leaf(
                     m,
                     key("progress"),
@@ -2036,6 +2037,11 @@ async fn run_each_tree<'a>(
         // loop never merges, but its overlay must still come down here.
         observer.clear_tree_branches(&dispatch_path, &branches);
         return Err(VmError::Cancelled);
+    }
+    if let Some(gone @ VmError::ChildChanged(_)) = refused {
+        // In cof a `BaseException` like a cancellation: nothing is merged.
+        observer.clear_tree_branches(&dispatch_path, &branches);
+        return Err(gone);
     }
 
     // Cleared *before* the merge below, which takes *branches* by

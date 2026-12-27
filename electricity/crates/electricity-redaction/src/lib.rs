@@ -660,6 +660,27 @@ mod tests {
     }
 
     #[test]
+    fn redact_set_pairs_goes_by_the_step_and_the_groups_around_it() {
+        for (given, kept) in [
+            ("prime.token.value=s", "prime.token.value=***REDACTED***"),
+            (
+                "prime.credentials.a.value=s",
+                "prime.credentials.a.value=***REDACTED***",
+            ),
+            (
+                "prime.base_url.value=http://me:s@host/x",
+                "prime.base_url.value=http://***REDACTED***@host/x",
+            ),
+            ("prime.token.value=@/a/file", "prime.token.value=@/a/file"),
+            ("prime.tokens.value=s", "prime.tokens.value=s"),
+        ] {
+            assert_eq!(redact_set_pairs(&[given.to_string()]), [kept]);
+        }
+        assert!(names_a_secret("prime.password.a"));
+        assert!(!names_a_secret("prime.draft"));
+    }
+
+    #[test]
     fn redact_env_pairs_passes_a_pair_with_no_equals_through() {
         assert_eq!(redact_env_pairs(&[]), Vec::<String>::new());
         assert_eq!(
