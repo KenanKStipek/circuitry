@@ -28,6 +28,7 @@
 //!   OS-specific suffix is compared by location only (DESIGN.md §1,
 //!   §12).
 
+use crate::bundled::{self, BundledPath};
 use crate::finding::Code;
 use crate::{CompileError, DocumentOrigin};
 use electricity_bytecode::DispatchFile;
@@ -255,32 +256,25 @@ fn resolve_prompt_file(
     let (path_str, resolved) =
         resolve_prompt_file_path(file_value, field, document_dir, Some(confinement_root))?;
 
-    if !resolved.exists() {
-        return Err(unusable(
-            field,
-            format!("{field}: 'file' {} does not exist.", repr_str(&path_str)),
-        ));
-    }
-    if !resolved.is_file() {
-        return Err(unusable(
-            field,
-            format!(
-                "{field}: 'file' {} is not a regular file.",
-                repr_str(&path_str)
-            ),
-        ));
-    }
-
-    let metadata = std::fs::metadata(&resolved).map_err(|err| {
-        unusable(
-            field,
-            format!(
-                "{field}: 'file' {} could not be read: {err}",
-                repr_str(&path_str)
-            ),
-        )
-    })?;
-    let size = metadata.len();
+    let size = match bundled::file_size(&resolved) {
+        Ok(Some(size)) => size,
+        Ok(None) => {
+            return Err(unusable(
+                field,
+                format!(
+                    "{field}: 'file' {} is not a regular file.",
+                    repr_str(&path_str)
+                ),
+            ));
+        }
+        // (As `Path.exists`: any reason not to find it is as good as another.)
+        Err(_) => {
+            return Err(unusable(
+                field,
+                format!("{field}: 'file' {} does not exist.", repr_str(&path_str)),
+            ));
+        }
+    };
     if size > MAX_PROMPT_FILE_BYTES {
         return Err(unusable(
             field,
@@ -638,17 +632,21 @@ pub fn read_dispatch_file(
         )));
     }
 
-    if !resolved.exists() {
-        return Err(fail(format!(
-            "file {} does not exist.",
-            repr_str(raw_path_str)
-        )));
-    }
-    if !resolved.is_file() {
-        return Err(fail(format!(
-            "file {} is not a regular file.",
-            repr_str(raw_path_str)
-        )));
+    match bundled::file_size(&resolved) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return Err(fail(format!(
+                "file {} is not a regular file.",
+                repr_str(raw_path_str)
+            )));
+        }
+        // (As `Path.exists`: any reason not to find it is as good as another.)
+        Err(_) => {
+            return Err(fail(format!(
+                "file {} does not exist.",
+                repr_str(raw_path_str)
+            )));
+        }
     }
     let read_error = |err: io::Error| {
         fail(format!(
@@ -656,14 +654,7 @@ pub fn read_dispatch_file(
             repr_str(raw_path_str)
         ))
     };
-    let mut bytes = Vec::new();
-    {
-        use std::io::Read;
-        let file = std::fs::File::open(&resolved).map_err(read_error)?;
-        file.take(MAX_PROMPT_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(read_error)?;
-    }
+    let bytes = bundled::read_start(&resolved, MAX_PROMPT_FILE_BYTES + 1).map_err(read_error)?;
     if bytes.len() as u64 > MAX_PROMPT_FILE_BYTES {
         return Err(fail(format!(
             "file {} is over the {MAX_PROMPT_FILE_BYTES}-byte limit for a prompt file.",
@@ -725,14 +716,33 @@ fn universal_newlines(text: &str) -> String {
 /// followed, whether there is anything or not -- `fs::canonicalize` needs all of
 /// it to exist. To check where a file is, and then to open that.
 pub fn real_path(path: &Path) -> Result<PathBuf, NotFollowed> {
-    follow(path, None)
+    real_path_in(path, &[])
 }
 
 /// `core/prompt_files.py::leads_into`: whether *path*, followed to its end, is
 /// in the folder *root*, which is already resolved, and doesn't get there
 /// through another one.
 pub fn leads_into(path: &Path, root: &Path) -> bool {
-    follow(path, Some(root)).is_ok_and(|real| path_is_inside(&real, root))
+    real_path_in(path, &[root]).is_ok_and(|real| path_is_inside(&real, root))
+}
+
+/// `core/prompt_files.py::in_its_folder`: *entry* with the folder it is in
+/// followed, but not itself: how the user wrote that folder in their settings
+/// is no concern of the library's.
+pub(crate) fn in_its_folder(entry: &Path) -> PathBuf {
+    match (entry.parent(), entry.file_name()) {
+        (Some(folder), Some(name)) => followed(folder).join(name),
+        _ => followed(entry),
+    }
+}
+
+/// [`real_path`]. *only_in*: the folders that a path somebody else wrote may
+/// lead into; none for any.
+pub(crate) fn real_path_in(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
+    match BundledPath::of(path) {
+        Some(bundled) => bundled.follow(only_in),
+        None => follow(path, only_in),
+    }
 }
 
 /// [`real_path`], or as far as that got: to compare, not to open.
@@ -743,7 +753,10 @@ pub fn followed(path: &Path) -> PathBuf {
 /// `core/prompt_files.py::document_path`: where the document at *path* is,
 /// links followed, or as far as that goes.
 pub fn document_path(path: &Path) -> PathBuf {
-    electricity_config::located(path).unwrap_or_else(|_| followed(path))
+    if bundled::is_bundled(path) {
+        return followed(path);
+    }
+    electricity_platform::paths::located(path).unwrap_or_else(|_| followed(path))
 }
 
 /// [`real_path`] of *path*, which has to be inside *root*. One that has left it

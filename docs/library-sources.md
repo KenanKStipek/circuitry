@@ -243,6 +243,10 @@ library alone:
   transitively through other orchestrations. Static cycle detection also follows
   cross-source refs into their cache paths.
 
+`electricity run` resolves a `ref:` from the same sources, with the same pins and
+the same consent. It fetches nothing: `cof library refresh` fills the cache that
+both read.
+
 ## Listing
 
 ```sh

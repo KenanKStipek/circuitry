@@ -180,12 +180,7 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
 
     // UseDefinition -> effects::UseOp
     add("UseDefinition", "name", "op::Op::name");
-    add(
-        "UseDefinition",
-        "ref",
-        "documented divergence: no IR field -- ref: is rejected at compile \
-         time (no library-name/remote-library resolution, DESIGN.md §4)",
-    );
+    add("UseDefinition", "ref", "effects::UseSource::Ref");
     add("UseDefinition", "path", "effects::UseSource::Path");
     add(
         "UseDefinition",

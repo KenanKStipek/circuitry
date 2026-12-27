@@ -41,12 +41,14 @@ pub fn path_is_inside(path: &Path, root: &Path) -> bool {
     path == root || path.starts_with(root)
 }
 
-/// Whether *folder* is inside *root*, or *root* inside it.
-fn is_around(folder: &Path, root: &Path) -> bool {
-    path_is_inside(folder, root) || path_is_inside(root, folder)
+/// Whether *folder* is inside one of *roots*, or one of them inside it.
+pub fn is_around(folder: &Path, roots: &[&Path]) -> bool {
+    let is_around = |root: &&Path| path_is_inside(folder, root) || path_is_inside(root, folder);
+    roots.iter().any(is_around)
 }
 
-fn through_another_folder() -> io::Error {
+/// Why [`follow`] stops at a `..`.
+pub fn through_another_folder() -> io::Error {
     io::Error::other("it leads through another folder")
 }
 

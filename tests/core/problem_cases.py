@@ -126,6 +126,14 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "effects:\n  - {type: use, name: a, path: a.yml, inline: x}\n",
         "conflicting-keys", "effects[0]", "{type: use, name: a, path: a.yml, inline: x}", None,
     ),
+    "a name in the library beside a path": (
+        "effects:\n  - {type: use, name: a, ref: utilities/critique, path: a.yml}\n",
+        "conflicting-keys", "effects[0]", "{type: use, name: a, ref: utilities/critique, path: a.yml}", None,
+    ),
+    "a mistake beside a name in the library": (
+        "effects:\n  - {type: use, name: a, ref: utilities/critique, input: {}}\n",
+        "unknown-key", "effects[0].input", "input", "inputs",
+    ),
     "a schema that is none": (
         "effects:\n  - {type: prompt, name: a, template: x, prompt_type: json, schema: {type: 5}}\n",
         "invalid-schema", "effects[0].schema", "{type: 5}", None,

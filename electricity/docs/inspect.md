@@ -21,7 +21,7 @@ let json = serde_json::to_string(&found)?;
 |---|---|
 | `format` | `Yaml` (the default), `Json` or `Toon`; `Format::of(path)` tells from a file's name |
 | `path` | the file the text is, or will be, saved as; some sentences name it |
-| `read_files` | whether prompt files and the documents of `use: path:` may be read. Without it, a file that isn't there and a cycle of documents are not reported |
+| `read_files` | whether prompt files and the documents that a `use` names may be read. Without it, a file that isn't there and a cycle of documents are not reported |
 | `config_runtime` | the `runtime:` of the config file the document would run with |
 
 A text of 1,000 lines takes less than 10 ms in an optimized build, after the
@@ -348,6 +348,6 @@ there, what your configuration allows, and what a run needs on this machine.
 
 Everything in the document that `cof` runs and electricity can't, not only the
 first, in the order of the text. `kind` is `tool`, `adapter`, `field` (a key
-of the document, such as `ref` or `plugins`) or `format`. `message` is the
+of the document, such as `plugins`) or `format`. `message` is the
 sentence a run is refused with. A value that is only known when a step runs,
 such as an adapter that a template names, can't be in this list.

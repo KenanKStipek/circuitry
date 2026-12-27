@@ -2315,33 +2315,31 @@ def test_a_link_is_read_as_its_own_name_says(
     assert "part.json isn't among the files that were approved with this document" in refused.stdout
 
 
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize(
-    "entry", ["ref: utilities/critique", "orchestration: utilities/critique"]
+    "entry", ["ref: utilities/critique", "orchestration: utilities/critique", "orchestration: part.yml"]
 )
-def test_electricity_says_which_library_entry_keeps_an_approval_from_it(
-    tmp_path: Path, electricity_binary: Path, entry: str
+def test_one_approval_covers_the_library_entry_that_a_document_uses(
+    tmp_path: Path, electricity_binary: Path, engine: str, entry: str
 ) -> None:
-    """`cof trust` counts what the entry is, and electricity can't look it up."""
+    """`cof trust` counts what the entry is, and either engine finds the same."""
     never = "if: {mode: cel, expr: 'false'}"
     text = (
         f"effects: [{SHELL_STEP}, "
         f"{{type: conditional, {never}, then: [{{type: use, name: c, {entry}}}]}}]"
     )
-    _, doc = _run_from_the_library(tmp_path, "cof", electricity_binary, text)
-    _trust(doc, tmp_path)
-    assert _run_from_the_library(tmp_path, "cof", electricity_binary, text)[0].returncode == 0
-    refused, _ = _run_from_the_library(tmp_path, "electricity", electricity_binary, text)
-    assert json.loads(refused.stdout)["error"].endswith(
-        f"It names a library entry (`{entry}`), which electricity can't look up, so a yes from "
-        "`cof trust` holds for `cof run` only."
-    )
-    # A file of its own under the older field is no such entry.
-    (doc.parent / "part.yml").write_text("effects: [{type: yield, name: y, template: x}]", "utf-8")
-    text = f"effects: [{SHELL_STEP}, {{type: use, name: c, orchestration: part.yml}}]"
-    refused, _ = _run_from_the_library(tmp_path, "electricity", electricity_binary, text)
-    assert "It names a library entry" not in refused.stdout
-    _trust(doc, tmp_path)
-    assert _run_from_the_library(tmp_path, "electricity", electricity_binary, text)[0].returncode == 0
+    folder = tmp_path / "home/.cache/circuitry/library/hub/abc"
+    folder.mkdir(parents=True)
+    (folder / "part.yml").write_text("effects: [{type: yield, name: y, template: x}]", "utf-8")
+
+    def run(text: str) -> subprocess.CompletedProcess[str]:
+        return _run_from_the_library(tmp_path, engine, electricity_binary, text)[0]
+
+    assert "nobody has consented to: shell." in run(text).stdout
+    _trust(folder / "doc.yml", tmp_path)
+    approved = run(text)
+    assert approved.returncode == 0, approved.stdout
+    assert "nobody has consented to: shell." in run(text.replace("critique", "refine") + " ").stdout
 
 
 #: A document that brings along everything one can. Each of its names leads

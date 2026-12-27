@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from problem_cases import CASES, file_name
 
+from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.runtime_shim import validate
 from circuitry.core.document_check import structural_errors
 from circuitry.core.finding import PROBLEM_CODES
@@ -74,6 +75,15 @@ def test_every_problem_of_every_document_has_a_code_of_its_own(tmp_path: Path) -
         for problem in validate(path, trust_document=True)["problems"]:
             assert problem["code"] in PROBLEM_CODES
             assert problem["code"] != "other", (path.name, problem)
+
+
+def test_a_library_that_is_wrong_is_a_mistake_in_the_settings(tmp_path: Path) -> None:
+    path = tmp_path / "doc.yml"
+    path.write_text("effects:\n  - {type: use, name: a, ref: utilities/critique}\n", encoding="utf-8")
+    config = CircuitryConfig(runtime={"library": {"sources": [{"type": "nope"}]}})
+    (problem,) = validate(path, config=config, skip_preflight=True)["problems"]
+    assert problem["code"] == "invalid-config"
+    assert problem["message"].startswith("Unknown library source type")
 
 
 def test_the_sentences_stay_plain_text(tmp_path: Path) -> None:

@@ -198,11 +198,12 @@ pub fn written_by_python(text: &str) -> String {
 /// `core/prompt_files.py::real_path`: where *path* leads, with every link in it
 /// followed, whether there is anything or not.
 ///
-/// *only_in*: the folder that a path somebody else wrote may lead into. As on
-/// Unix, it stops at a `..` out of any other, unless that is above it. It also
-/// stops at one behind a link. The system takes the `..` off the name before it
-/// looks at the link, a Unix after, so the two would open different files.
-pub fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowed> {
+/// *only_in*: the folders that a path somebody else wrote may lead into; none
+/// for any. As on Unix, it stops at a `..` out of any other, unless that is
+/// above one. It also stops at one behind a link. The system takes the `..` off
+/// the name before it looks at the link, a Unix after, so the two would open
+/// different files.
+pub fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
     let stop = |why| NotFollowed {
         so_far: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
         why,
@@ -228,8 +229,8 @@ pub fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowe
     } else {
         std::env::current_dir().map_err(stop)?.join(path)
     };
-    if let Some(root) = only_in {
-        if is_elsewhere(&whole, root) {
+    if !only_in.is_empty() {
+        if only_in.iter().all(|root| is_elsewhere(&whole, root)) {
             return Err(stop(through_another_folder()));
         }
         let mut named = PathBuf::new();
@@ -242,7 +243,7 @@ pub fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowe
             if !named.pop() {
                 continue;
             }
-            if !is_around(&here, root) || here.parent() != Some(real(&named)?.as_path()) {
+            if !is_around(&here, only_in) || here.parent() != Some(real(&named)?.as_path()) {
                 return Err(stop(through_another_folder()));
             }
         }
@@ -364,7 +365,7 @@ mod tests {
     }
 
     fn leads_into(path: &Path, root: &Path) -> bool {
-        follow(path, Some(root)).is_ok_and(|real| path_is_inside(&real, root))
+        follow(path, &[root]).is_ok_and(|real| path_is_inside(&real, root))
     }
 
     /// Whether *path*, seen from *root*, leads into it.
@@ -411,11 +412,11 @@ mod tests {
             text.replace('\\', "/"),
             format!(r"\\?\{text}"),
         ] {
-            assert_eq!(follow(Path::new(&path), None).unwrap(), file, "{path}");
+            assert_eq!(follow(Path::new(&path), &[]).unwrap(), file, "{path}");
             assert!(inside(&own, &path), "{path}");
         }
         if let Some(short) = short_name(&file) {
-            assert_eq!(follow(&short, None).unwrap(), file);
+            assert_eq!(follow(&short, &[]).unwrap(), file);
             assert!(leads_into(&short, &own));
         }
     }
@@ -474,7 +475,7 @@ mod tests {
             "file?.yml",
         ] {
             assert!(!inside(&own, path), "{path}");
-            assert!(follow(&own.join(path), None).is_err(), "{path}");
+            assert!(follow(&own.join(path), &[]).is_err(), "{path}");
             assert!(!stays_here(Path::new(path), &own), "{path}");
         }
         for name in [
@@ -498,7 +499,7 @@ mod tests {
         for path in [r"gone\a/../../../secret.yml", "a/../../secret.yml", "a/b"] {
             let path = PathBuf::from(format!(r"\\?\{}\{path}", own.display()));
             assert!(!leads_into(&path, &own), "{path:?}");
-            assert!(follow(&path, None).is_err(), "{path:?}");
+            assert!(follow(&path, &[]).is_err(), "{path:?}");
             assert!(!stays_here(&path, &own), "{path:?}");
             assert_eq!(plainly_written(path.clone()).as_os_str(), path.as_os_str());
         }
@@ -558,12 +559,12 @@ mod tests {
         assert!(inside(&own, r"in\file.yml"));
         assert!(leads_into(&scratch.0.join(r"way-in\sub\file.yml"), &own));
         assert_eq!(
-            follow(&own.join(r"gone\x.yml"), None).unwrap(),
+            follow(&own.join(r"gone\x.yml"), &[]).unwrap(),
             scratch.0.join(r"not there\x.yml")
         );
         // What the system opens at this one is beside the junction.
         assert_eq!(
-            follow(&own.join(r"out\..\sub\file.yml"), None).unwrap(),
+            follow(&own.join(r"out\..\sub\file.yml"), &[]).unwrap(),
             own.join(r"sub\file.yml")
         );
     }
@@ -585,7 +586,7 @@ mod tests {
         }
         assert!(inside(&own, "fine.yml"));
         assert_eq!(
-            follow(&own.join("circle.yml"), None)
+            follow(&own.join("circle.yml"), &[])
                 .unwrap_err()
                 .to_string(),
             "Too many levels of symbolic links"
@@ -615,7 +616,7 @@ mod tests {
         let file = long.join("file.yml");
         std::fs::write(&file, "x").unwrap();
         assert!(file.as_os_str().len() > 260);
-        assert_eq!(follow(&file, None).unwrap(), file);
+        assert_eq!(follow(&file, &[]).unwrap(), file);
         assert!(leads_into(&file, &scratch.0));
         assert!(!leads_into(&scratch.0.join("x.yml"), &long));
     }

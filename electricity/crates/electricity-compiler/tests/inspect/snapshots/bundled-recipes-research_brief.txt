@@ -87,5 +87,3 @@ use review 160:11-160:17 [effects[5]] 159:5-168:56
 input topic string required 31:5-31:10
 input audience string = "informed general reader" 35:5-35:13
 input sources array = [] 39:5-39:12
-unsupported Field "ref" [effects[0].ref] 57:5-57:8 Use effect 'plan' at 'prime.effects[0]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.
-unsupported Field "ref" [effects[5].ref] 161:5-161:8 Use effect 'review' at 'prime.effects[5]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.

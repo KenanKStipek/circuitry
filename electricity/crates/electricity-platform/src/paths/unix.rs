@@ -102,11 +102,11 @@ pub fn written_by_python(text: &str) -> String {
 /// followed, whether there is anything or not -- `fs::canonicalize` needs all of
 /// it to exist.
 ///
-/// *only_in*: the folder that a path somebody else wrote may lead into. It
-/// stops at a `..` out of any other, unless that is above it:
+/// *only_in*: the folders that a path somebody else wrote may lead into; none
+/// for any. It stops at a `..` out of any other, unless that is above one:
 /// `../there/../lib/x.yml` is a file only where `there` is a folder, so what is
 /// found by it would tell.
-pub fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowed> {
+pub fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -125,7 +125,7 @@ pub fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowe
 
     while let Some(part) = queue.pop_front() {
         if part == ".." {
-            if only_in.is_some_and(|root| !is_around(&resolved, root)) {
+            if !only_in.is_empty() && !is_around(&resolved, only_in) {
                 resolved.push(part);
                 resolved.extend(queue);
                 return Err(NotFollowed {

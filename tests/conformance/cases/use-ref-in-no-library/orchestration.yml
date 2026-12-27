@@ -1,0 +1,4 @@
+name: use-ref-in-no-library
+effects:
+  - {type: yield, name: before, template: ran}
+  - {type: use, name: u, ref: "nothing-of-the-kind"}

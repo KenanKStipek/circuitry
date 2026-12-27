@@ -4,6 +4,7 @@
 
 use electricity_compiler::library::approval_for;
 use electricity_compiler::load_document;
+use electricity_compiler::use_children::find_file;
 use electricity_platform::paths::canonical;
 use electricity_value::Value;
 use std::fs;
@@ -76,6 +77,24 @@ fn a_consent_digest_is_the_same_on_every_system() {
     );
 }
 
+/// A Unix finds nothing by `gone/..` without a folder `gone`. Windows, and
+/// Python there, take both off the name before they look. A yes covers the files
+/// that a run opens on the system that it is on.
+#[test]
+fn a_yes_covers_a_file_named_through_a_missing_folder_where_a_run_opens_it() {
+    let library = Library::new("missing-folder");
+    let part = library.write("part.yml", "effects: []\n", "cache/hub/abc");
+    let part = canonical(&part).unwrap();
+    let path = library.document("effects:\n  - {type: use, name: a, path: gone/../part.yml}\n");
+    let folder = path.parent();
+    let opened = find_file("gone/../part.yml", folder, folder);
+    assert_eq!(opened.is_some(), cfg!(windows));
+    let document = load_document(&path).unwrap();
+    let approval = approval_for(&path, &document, Some(&library.runtime)).unwrap();
+    let covered = approval.files.contains_key(part.to_str().unwrap());
+    assert_eq!(covered, opened.is_some(), "{:?}", approval.files);
+}
+
 #[cfg(windows)]
 mod on_windows {
     use super::*;
@@ -91,6 +110,8 @@ mod on_windows {
         let there = library.root.join("cache/hub/abc/part.yml");
         let there = there.to_str().unwrap().replace('/', "\\");
         let on_drive = &there[2..];
+        let secret = library.root.join("secret.yml");
+        let secret = secret.to_str().unwrap()[2..].replace('/', "\\");
         [
             "part.yml:stream",
             "part.yml::$DATA",
@@ -114,6 +135,10 @@ mod on_windows {
             format!(r"//localhost/{}${on_drive}", &there[..1]),
             format!(r"\\?\UNC\localhost\{}${on_drive}", &there[..1]),
             format!(r"\\?\GLOBALROOT{on_drive}"),
+            // Through the library that is a part of the program, and out again.
+            format!(r"\(circuitry)\..{secret}"),
+            format!(r"/(circuitry)/curation/../..{secret}"),
+            format!(r"\(circuitry)\curation\learn\..\..\..{secret}"),
         ])
         .collect()
     }
@@ -233,6 +258,8 @@ mod on_windows {
                 .unwrap()
                 .to_string(),
             format!(r"\\localhost\{}${}", &text[..1], &text[2..]),
+            format!(r"\(circuitry)\..{}", &text[2..]),
+            format!(r"\(circuitry)\curation\..\..{}", &text[2..]),
         ] {
             assert!(!Path::new(&name).is_file() || cached(&name), "{name}");
         }

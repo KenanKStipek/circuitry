@@ -275,7 +275,7 @@ def redact_runtime_strings(value: Any, replacements: Sequence[tuple[str, str]]) 
 
 
 #: A path behind one of `harness.case_redaction_replacements`' placeholders.
-_REDACTED_PATH = re.compile(r"<(?:CASE|FAKES)_DIR>[^\s'\"]*")
+_REDACTED_PATH = re.compile(r"<(?:CASE_DIR|FAKES_DIR|CURATION)>[^\s'\"]*")
 
 
 def _as_on_posix(text: str) -> str:
