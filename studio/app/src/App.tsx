@@ -101,6 +101,7 @@ export function App(props: AppProps) {
     const look = () => {
       // One changes a theme's file with this window beside the editor.
       if (!document.hidden) void studio.own.look();
+      void studio.electricity.lookAgain();
       if (!document.hasFocus()) return;
       void studio.writing.look();
       if (studio.watching.lastRun()?.is_going) lookAtLastRun();
@@ -143,6 +144,11 @@ export function App(props: AppProps) {
     ([document]) => {
       if (document !== null) studio.watching.lookAtLastRun(document);
     },
+  );
+
+  createEffect(
+    () => studio.isDialogOpen(),
+    (open) => void studio.electricity.setFree(!open),
   );
 
   createEffect(

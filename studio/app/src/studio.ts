@@ -63,13 +63,18 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
 
   const watching = createWatching({ core, failed });
   const writing = createWriting({ core, failed, lastRun: watching.lastRun });
-  const electricity = createElectricity({ core, failed });
   const [leavingRuns, setLeavingRuns] = createSignal<LeavingRuns | null>(null);
   const [leaving, setLeaving] = createSignal<Leaving | null>(null);
   const [newDocumentOpen, setNewDocumentOpen] = createSignal(false);
   const [differenceOpen, setDifferenceOpen] = createSignal(false);
 
   const own = createOwnThemes({ core, themes, failed });
+
+  /** Whether something is asked that has to be answered before anything else. */
+  const asks = () =>
+    leaving() !== null || leavingRuns() !== null || differenceOpen() || own.asked() !== null || watching.asked() !== null;
+  const isDialogOpen = () => asks() || paletteOpen() || helpOpen() || newDocumentOpen() || drawerOpen();
+  const electricity = createElectricity({ core, failed, isBehind: isDialogOpen });
 
   /** Goes on at once if all is saved, and asks otherwise. */
   const leave = (files: string[], theme: string | null, go: () => void) => {
@@ -179,6 +184,9 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     /** The files that are open for writing. */
     writing,
     electricity,
+    asks,
+    /** Whether a dialog is open, other than electricity's own. */
+    isDialogOpen,
     /** The runs, and the one that is open. */
     watching,
     engines: () => core.engines(),

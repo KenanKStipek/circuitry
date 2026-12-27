@@ -24,6 +24,29 @@ test("a document that needs more than a model is asked about before its first ru
   await expect(page.getByRole("banner")).toContainText("Running");
 });
 
+test("a question about electricity waits for the one before the run, and nothing is on top of it", async ({ page }) => {
+  await page.goto("/?platform=linux&needs=yes&electricity=older&looks=3000");
+  await page.waitForSelector("html[data-ready]");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+  await page.keyboard.press("Control+Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("issue.yml with electricity 0.3.0");
+  await expect(page.getByText("older than the Studio’s 0.4.0")).toBeVisible();
+  await expect(dialog).toHaveCount(1);
+  await dialog.getByRole("textbox", { name: "issue" }).fill("90m is read as 90 seconds");
+  await dialog.getByRole("button", { name: "Allow and Run" }).click();
+
+  await expect(page.getByRole("dialog", { name: "Replace the Older electricity?" })).toBeVisible();
+  await expect(dialog).toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: "Keep 0.3.0" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("banner")).toContainText("Running");
+  await page.getByRole("button", { name: "■ Stop" }).click();
+  await expect(page.getByRole("banner")).toContainText("Stopped");
+});
+
 test("a run that electricity can't make is offered to cof, with the reason", async ({ page }) => {
   await page.goto("/?platform=linux&unsupported=yes");
   await page.waitForSelector("html[data-ready]");

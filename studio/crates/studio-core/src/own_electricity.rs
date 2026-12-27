@@ -10,6 +10,8 @@ use specta::Type;
 
 use crate::engine::{self, Engine, EngineName, write_private};
 use crate::places::Places;
+use crate::run_folder::RunFolder;
+use crate::run_watch::Process;
 use crate::settings::short_path;
 use crate::shell::Environment;
 
@@ -26,6 +28,9 @@ pub struct ElectricityReport {
     pub older: Option<OlderElectricity>,
     /// The person hasn't said yet what becomes of it.
     pub asks: bool,
+    /// The Studio's older one is updated as soon as no run goes any more: nothing is replaced under
+    /// a run.
+    pub waits: bool,
     /// How a terminal finds it. It is said once.
     pub path_advice: Option<PathAdvice>,
 }
@@ -128,6 +133,14 @@ impl Desk<'_> {
         engine::find(name, self.chosen, self.environment, &self.places.home)
     }
 
+    /// Whether electricity makes a run that the Studio started, now or at an earlier start.
+    fn has_a_run(&self) -> bool {
+        RunFolder::all(self.places).into_iter().any(|run| {
+            let is_one = run.note.engine == EngineName::Electricity && run.note.ended_at.is_none();
+            is_one && Process::other(run.note.pid, Some(run.name())).is_there()
+        })
+    }
+
     /// Looks for electricity. Without any, the Studio's own is put in place, and an older one that
     /// the Studio put there is updated. *new_terminal* is for the environment that a terminal has
     /// after that: many profiles have `~/.local/bin` on the `PATH` only once it exists.
@@ -135,6 +148,7 @@ impl Desk<'_> {
         let mut note = Note::read(self.places);
         let found = self.find();
         let mut report = ElectricityReport::default();
+        let mut waiting = None;
         if let Some(brought) = self.brought {
             let ours = engine::version_of(brought, self.environment);
             let done = match (&found, ours) {
@@ -145,6 +159,10 @@ impl Desk<'_> {
                     self.put(brought, &ours, &to, &mut note).map(Some)
                 }
                 (Some(found), Some(ours)) if !is_older(found, &ours) => Ok(None),
+                (Some(found), Some(ours)) if note.is_ours(&found.path) && self.has_a_run() => {
+                    waiting = Some(ours);
+                    Ok(None)
+                }
                 (Some(found), Some(ours)) if note.is_ours(&found.path) => {
                     self.put(brought, &ours, &found.path, &mut note).map(Some)
                 }
@@ -166,6 +184,10 @@ impl Desk<'_> {
             found
         };
         report.line = self.line(found.as_ref(), report.older.as_ref());
+        if let Some(ours) = waiting {
+            report.line += &format!(", updated to {ours} when no run goes");
+            report.waits = true;
+        }
         if let Some(found) = found.filter(|_| !note.told_of_path && cfg!(not(windows))) {
             report.path_advice = self.path_advice(&found.path, new_terminal);
             if report.path_advice.is_some() {
@@ -189,6 +211,9 @@ impl Desk<'_> {
         let mut note = Note::read(self.places);
         let done = match (found, self.brought) {
             (Some(found), Some(brought)) => match same(&found) {
+                Some(_) if replace && self.has_a_run() => {
+                    Err("A run is still going. Replace electricity when it has ended".to_string())
+                }
                 Some(ours) if replace => self.put(brought, &ours, &found.path, &mut note).map(Some),
                 Some(_) => {
                     note.kept = Some(asked.clone());

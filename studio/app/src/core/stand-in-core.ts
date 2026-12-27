@@ -1,7 +1,7 @@
 import { Text } from "@codemirror/state";
 import { changeBetween, placeOf } from "../write/places";
 import type { Position } from "./bindings";
-import type { Core, ElectricityReport, Inspection, Platform, Settings } from "./core";
+import type { Core, ElectricityReport, Engines, Inspection, Platform, Settings } from "./core";
 import { standInFolder } from "./stand-in-folder";
 import { standInRuns } from "./stand-in-runs";
 import { standInThemes } from "./stand-in-themes";
@@ -67,6 +67,7 @@ const NO_REPORT: ElectricityReport = {
   problem: null,
   older: null,
   asks: false,
+  waits: false,
   path_advice: null,
 };
 
@@ -84,6 +85,18 @@ const electricityReports: Record<string, ElectricityReport> = {
     older: { place: "~/bin/electricity", version: "0.3.0", ours: "0.4.0" },
     asks: true,
   },
+  replaced: {
+    ...NO_REPORT,
+    line: "electricity 0.4.0 in ~/bin",
+    news: "electricity 0.4.0 is in ~/bin now",
+  },
+};
+
+/** The one that a run would have then. */
+const electricityThere: Record<string, Engines["electricity"]> = {
+  new: { version: "0.4.0", new_enough: true, place: "~/.local/bin/electricity" },
+  older: { version: "0.3.0", new_enough: true, place: "~/bin/electricity" },
+  replaced: { version: "0.4.0", new_enough: true, place: "~/bin/electricity" },
 };
 
 /**
@@ -91,11 +104,13 @@ const electricityReports: Record<string, ElectricityReport> = {
  * kept by the browser, and folders for documents and for themes that are only in memory. `?platform=windows` in the address
  * shows another system's keys, and `?theme=nord` starts with another theme. Runs are recorded too
  * (`stand-in-runs.ts`). `?electricity=new` is a first start, `?electricity=older` one with somebody
- * else's older electricity.
+ * else's older electricity; `&looks=3000` finds it only after three seconds.
  */
 export function standInCore(address = new URLSearchParams(location.search)): Core {
   const platform = (address.get("platform") ?? "macos") as Platform;
   const folder = standInFolder(recordedDocuments);
+  const runs = standInRuns(address, async (path) => (await inspectLikeRecorded((await folder.readFile(path)).text)).inputs);
+  let electricity = address.get("electricity") ?? "none";
   return {
     ...folder,
     ...standInThemes(),
@@ -118,12 +133,18 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
     async pageReady() {
       document.documentElement.dataset.ready = "true";
     },
-    ...standInRuns(address, async (path) => (await inspectLikeRecorded((await folder.readFile(path)).text)).inputs),
-    lookForElectricity: async () => electricityReports[address.get("electricity") ?? "none"] ?? NO_REPORT,
-    replaceElectricity: async (_asked, replace) => ({
-      ...(replace ? electricityReports.new! : electricityReports.older!),
-      asks: false,
-      path_advice: null,
-    }),
+    ...runs,
+    async engines() {
+      const engines = await runs.engines();
+      return { ...engines, electricity: electricityThere[electricity] ?? engines.electricity };
+    },
+    async lookForElectricity() {
+      await new Promise((resolve) => setTimeout(resolve, Number(address.get("looks") ?? 0)));
+      return electricityReports[electricity] ?? NO_REPORT;
+    },
+    async replaceElectricity(_asked, replace) {
+      if (replace) electricity = "replaced";
+      return { ...electricityReports[electricity]!, asks: false };
+    },
   };
 }

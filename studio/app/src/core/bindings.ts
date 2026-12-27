@@ -478,6 +478,11 @@ export type ElectricityReport_Deserialize = {
 	older?: OlderElectricity_Deserialize | null,
 	/**  The person hasn't said yet what becomes of it. */
 	asks: boolean,
+	/**
+	 *  The Studio's older one is updated as soon as no run goes any more: nothing is replaced under
+	 *  a run.
+	 */
+	waits: boolean,
 	/**  How a terminal finds it. It is said once. */
 	path_advice?: PathAdvice_Deserialize | null,
 };
@@ -494,6 +499,11 @@ export type ElectricityReport_Serialize = {
 	older: OlderElectricity_Serialize | null,
 	/**  The person hasn't said yet what becomes of it. */
 	asks: boolean,
+	/**
+	 *  The Studio's older one is updated as soon as no run goes any more: nothing is replaced under
+	 *  a run.
+	 */
+	waits: boolean,
 	/**  How a terminal finds it. It is said once. */
 	path_advice: PathAdvice_Serialize | null,
 };

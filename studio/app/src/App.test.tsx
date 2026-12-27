@@ -178,6 +178,7 @@ describe("electricity", () => {
     problem: null,
     older: { place: "~/bin/electricity", version: "0.3.0", ours: "0.4.0" },
     asks: true,
+    waits: false,
     path_advice: null,
   };
   const advice = { folder: "~/.local/bin", line: "fish_add_path ~/.local/bin", file: null };

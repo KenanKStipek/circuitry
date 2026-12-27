@@ -182,7 +182,7 @@ test("somebody else's older electricity is only replaced after a yes, which can 
   await page.getByRole("button", { name: "older than the Studio’s 0.4.0" }).click();
   await page.getByRole("button", { name: "Replace It with 0.4.0" }).click();
   await expect(question).toBeHidden();
-  await expect(page.getByText("electricity 0.4.0 in ~/.local/bin")).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText("electricity 0.4.0 in ~/bin")).toBeInViewport({ ratio: 1 });
 });
 
 test("a first start says how a terminal finds electricity", async ({ page }) => {
