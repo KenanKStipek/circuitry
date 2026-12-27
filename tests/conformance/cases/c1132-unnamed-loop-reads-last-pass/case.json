@@ -1,0 +1,6 @@
+{
+  "spec_case": "issue #1132",
+  "description": "In a loop without a name, the first step of a pass reads by its short name what the pass before left, wherever the loop stands: at the top, in a group, in an if with and without a name, in a pass of a loop with a name, and in an if without a name there. In the first pass there is nothing.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

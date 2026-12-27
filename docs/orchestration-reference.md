@@ -947,6 +947,10 @@ Rules of the form:
   — so a template renders it empty and CEL's `has()` reads false; `.meta` is
   there the same as `.value`. A nested loop's own `prev` is independent of
   any enclosing loop's.
+- **A loop without a name has no `prev`, and needs none.** Its passes write the same
+  nodes, so until a step runs again, its name still means what the pass before
+  left: `{{review.value}}` in the first step of a pass is the last review,
+  wherever the loop stands. In the first pass there is nothing yet.
 - **In a group, both spellings of the loop work in its body**: `prime.<loop>.prev`,
   and the full path `prime.<group>.<loop>.prev`, which also has the passes that
   are done. After the loop there is only the full path.

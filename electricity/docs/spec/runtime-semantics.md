@@ -413,6 +413,8 @@ rebuilt from the original `ctx` after *every* sibling in a loop body /
 conditional branch (never layered on the previous overlay) — confirmed in
 `core/loop.py` (`_execute_body`, `base_ctx = ctx` then rebuild per iteration)
 and `core/conditional.py` (`_decide_and_run`, same pattern).
+The passes of an *unnamed* loop write the same nodes, so there a pass begins with
+this overlay, too: its first step reads what the pass before left (#1132).
 
 **Shadowing**: `local_writes()` (`core/scope.py:30`) keeps a name "local" to
 the current container if it is in `own_names` (the body/branch's own effect

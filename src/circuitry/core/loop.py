@@ -52,7 +52,7 @@ from .resume import (
     saved_unnamed_record,
     start_unnamed_record,
 )
-from .scope import enter_container, place_node, with_own_writes
+from .scope import enter_container, place_node
 from .scope import local_writes as _local_writes_state
 from .scope import step_ctx as _step_ctx
 from .stop_after import RegionStop, RunStopped, stop_after
@@ -1943,7 +1943,7 @@ Answer (yes/no):"""
         # would freeze whatever the enclosing scope looked like one step ago.
         if not self.defn.name:
             # What the pass before left, for the first step of this one.
-            ctx = with_own_writes(
+            ctx = _step_ctx(
                 ctx, store=iter_store, local=self._local_writes(iter_store, baseline)
             )
         base_ctx = ctx

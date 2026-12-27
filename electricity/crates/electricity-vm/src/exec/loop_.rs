@@ -1310,6 +1310,27 @@ fn step_overlay(store: &Store, pass_chain: &CtxChain, local: &IndexMap<Value, Sl
     layered(top_entries, Some(Rc::clone(base)))
 }
 
+/// `core.scope.step_ctx`: what the next step of a pass reads, with the *local*
+/// writes that are there already.
+fn chain_after_a_step(
+    store: &Store,
+    pass_chain: &CtxChain,
+    pass_frame: &Frame,
+    write_node: &NodeRef,
+    local: &IndexMap<Value, Slot>,
+) -> CtxChain {
+    if local.is_empty() {
+        return pass_chain.clone();
+    }
+    vec![CtxSource::Live(super::scope::after_a_step(
+        store,
+        step_overlay(store, pass_chain, local),
+        pass_frame,
+        write_node,
+        local,
+    ))]
+}
+
 /// `core.scope.local_writes` -- *node*'s own top-level keys since
 /// *baseline*, plus any of *own_names* even if already present in
 /// *baseline*.
@@ -1481,11 +1502,7 @@ async fn execute_body<'a>(
     let pass_chain = if loop_name.is_none() {
         // What the pass before left, for the first step of this one.
         let local = local_writes_of(write_node, baseline, own_names);
-        let base = single_live(pass_chain).expect("build_pass_chain gives one live entry");
-        let base = Rc::clone(base);
-        own_pass_chain = vec![CtxSource::Live(super::scope::with_own_writes(
-            store, base, pass_frame, write_node, &local,
-        ))];
+        own_pass_chain = chain_after_a_step(store, pass_chain, pass_frame, write_node, &local);
         &own_pass_chain
     } else {
         pass_chain
@@ -1519,17 +1536,7 @@ async fn execute_body<'a>(
                 stop.after(region.set_at() == Some(index), &region)?;
                 executed.push(body_effect_record(child_op));
                 let local = local_writes_of(write_node, baseline, own_names);
-                step_chain = if local.is_empty() {
-                    pass_chain.clone()
-                } else {
-                    vec![CtxSource::Live(super::scope::after_a_step(
-                        store,
-                        step_overlay(store, pass_chain, &local),
-                        pass_frame,
-                        write_node,
-                        &local,
-                    ))]
-                };
+                step_chain = chain_after_a_step(store, pass_chain, pass_frame, write_node, &local);
             }
             Err(e) if e.is_fatal() => {
                 if e == VmError::Stopped {
