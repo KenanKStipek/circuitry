@@ -10,6 +10,12 @@ on:
       - main
       - master
 
+# A push to a pull request ends the runs of the commit it replaces. On main
+# every commit keeps its own run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # Builds the `electricity` binary once, with a Rust cache, and uploads it
   # so every Python matrix job's conformance run downloads the same binary
@@ -87,7 +93,11 @@ jobs:
       - name: Run tests
         env:
           ELECTRICITY_BINARY: ${{ github.workspace }}/electricity-bin/electricity
-        run: pytest -q -m 'not integration' --cov=circuitry --cov-report=term-missing --cov-report=xml:coverage.xml
+        # Four at a time: the runner has four cores. Measuring coverage slows
+        # every test down, so only the version whose report is kept does it.
+        run: >-
+          pytest -q -n 4 --dist worksteal -m 'not integration'
+          ${{ matrix.python-version == '3.11' && '--cov=circuitry --cov-report=term-missing --cov-report=xml:coverage.xml' || '' }}
 
       - name: Upload coverage artifact
         if: matrix.python-version == '3.11'

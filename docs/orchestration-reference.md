@@ -491,7 +491,7 @@ Evaluates a condition against state and executes exactly one branch (`then` or `
 | `type` | `"if"` | yes | — | `"conditional"` also parses; see [Deprecated spellings](#deprecated-spellings) |
 | `name` | string | no | — | Optional; enables state recording of the decision |
 | `if` | object | yes | — | Condition definition |
-| `if.mode` | string | no | `model` | `model`, `cel` or `decision` |
+| `if.mode` | string | yes | — | `model`, `cel` or `decision` |
 | `if.template` | string | model only | — | LLM evaluates and returns boolean. The runtime wraps it and appends `Answer (yes/no):`, so phrase the ask as yes/no. Reply parsed leniently — `Yes.`, `yes, because …`, `**TRUE**`, `Y` parse as true, `No.`/`false!`/`N` as false (wrapping quotes/markdown/punctuation stripped first); an answer that still doesn't parse raises rather than defaulting to false, so `on_error` applies. Raw reply recorded on `meta.answer` (plus `meta.adapter`/`meta.model`/`meta.tokens_sent`/`meta.tokens_received`, and `meta.tokens_cached_in`/`meta.tokens_cache_write` when the reply carries them) |
 | `if.expr` | string | cel only | — | CEL expression; must use `state.prime.<name>.value` prefix |
 | `if.strict` | bool | no | `false` | cel only. When true, an unset `state.` path whose read decides the result raises instead of making the expression `False` |
@@ -595,7 +595,7 @@ Repeats a `body` of effects for each element of a collection (`each`) or while a
 | `each.as` | string | no | `item` | Variable name for current element in body templates *and* in `mode: cel` expressions inside this loop's own body — see [CEL Expressions](#cel-expressions) |
 | `each.truncate` | bool | no | `false` | `false`: a collection longer than `max_iterations` fails the loop at start (see [Loop termination](#loop-termination)). `true`: process only the first `max_iterations` elements and record `termination: max_iterations_reached` plus `unvisited` instead. |
 | `while` | object | one-of | — | Continuation condition; mutually exclusive with `each` |
-| `while.mode` | string | no | `model` | `model`, `cel` or `decision` |
+| `while.mode` | string | yes (while) | — | `model`, `cel` or `decision` |
 | `while.template` | string | model only | — | LLM returns boolean for continuation decision. The runtime wraps it and appends `If the condition is true, answer yes: the loop runs again. If it is not true, answer no: the loop ends. Answer (yes/no):`, so phrase the ask as a yes/no question whose *yes* means another pass. Parsed the same lenient way as `if.template`; raw reply recorded on `meta.answer` (plus `meta.adapter`/`meta.model`, `meta.tokens_sent`/`meta.tokens_received` for the last check and `meta.tokens_sent_total`/`meta.tokens_received_total` summed across every check this loop made, each with its own `tokens_cached_in`/`tokens_cache_write` pair when a check's reply carries them) on each check |
 | `while.expr` | string | cel only | — | CEL expression against state |
 | `while.strict` | bool | no | `false` | cel only. When true, an unset `state.` path whose read decides the result raises instead of making the expression `False` |
@@ -886,6 +886,19 @@ The built-in prime constrains the plan's step descriptions and every generated e
       template: "Execute: {{prime.goal.propose_steps.value}}"
 ```
 
+**A plan is checked before it runs.** One that isn't a valid orchestration, or
+that has a `use` of a document that can't be found (`ref:`, `path:` or
+`orchestration:`), fails the reflector before any of the plan's steps runs. The
+reason is in the reflector's `meta.error` and `meta.iterations`. The document is
+looked up where the step itself would look, wherever in the plan the `use` is,
+also in an `inline:` child or a branch that wouldn't be taken. Nothing is
+downloaded for it: a library source that was never fetched is named with the
+`cof library refresh` command it needs. Two kinds of `use` are left to the run:
+one whose name still has a Mustache tag in it, and one whose failure an
+`on_error` absorbs, its own (`skip` or `continue`) or that of a `dynamic` or
+`loop` around it. So a plan can't write a document in one step and use it by its
+path in a later one, unless that `use` has such an `on_error`.
+
 A reflector is the effect most worth switching off for a single run: a profile
 with `effects.goal.enabled: false` turns agentic planning off while leaving the
 rest of the orchestration intact — see [Disabling Effects](#disabling-effects).
@@ -971,7 +984,7 @@ Executes a non-LLM side-effect via a named plugin. The plugin runs synchronously
 |-------|------|----------|---------|-------------|
 | `type` | `"tool"` | yes | — | |
 | `name` | string | yes | — | Pattern `^[A-Za-z_][A-Za-z0-9_]*$`; `iter_<N>` reserved; `value`/`meta`/`input`/`prime`/`runtime` reserved |
-| `provider` | string | yes | — | Plugin name: `ffmpeg`, `comfyui` |
+| `provider` | string | yes | — | Plugin name, such as `shell`, `http`, `fs` or `ffmpeg`. An unknown one is an error that lists them all |
 | `prompt` | string | no | — | Primary input text. Mustache-rendered. For comfyui: the image generation prompt |
 | `model` | string | no | — | Model/checkpoint name. For comfyui: checkpoint filename |
 | `params` | object | no | `{}` | Plugin-specific parameters. All string values support Mustache rendering. A leaf anywhere in `params` (any depth, in objects and lists), `{from: <path>}`, passes the value at that path unchanged instead of rendering it (see [Params by reference](#params-by-reference)). Takes precedence over top-level `prompt`/`model`. Quote every `args` entry: an unquoted `0x1`, `off` or `-0` reaches the tool as `1`, `False`, `0` (`cof check` warns) |
@@ -1231,6 +1244,11 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
   names the kind (`context_exceeded`, `unauthorized`, `too_large`, `invalid`,
   ...). It has no `fail_on_error`; it also fails an answer that does not match
   its question, and any redirect (never followed).
+- **`web_search`** (see `docs/plugins/web_search.md`) fails on any answer that
+  isn't a 2xx. A search that finds nothing succeeds, with an empty list.
+- **`meta.warnings`** is a list of what you should know about a call that
+  succeeded, each also logged; absent when there is nothing. Today only
+  `web_search` gives one, when DuckDuckGo has no answer.
 - **Soft-outcome plugins** (`wikipedia`, `dns`, `port_check`,
   `validate_yaml`) keep `ok: true` regardless of outcome and report it on
   their own fields instead: a missing Wikipedia page or an NXDOMAIN lookup
@@ -2476,6 +2494,8 @@ An input `interface.inputs` doesn't declare is never rejected — undeclared ext
 
 An explicit `outputs:` on the `use` effect takes precedence over the child's `interface.outputs`.
 
+On a terminal, `cof run` and `cof run-library` show the declared outputs when a run ends well, each with its name (`null` for one without a value; nothing when none has one). A document that declares none shows the value of the last effect that ran and has one, with its path in the state; an effect under `finally:` counts only when no other has a value. `--print`, `--json`, `--quiet` and `--tail` turn this off, and output that isn't a terminal never has it.
+
 ---
 
 ## Deprecated spellings
@@ -2846,7 +2866,7 @@ unresolved read that decides the result raises instead:
   then:
     - type: tool
       name: close_position
-      tool: webhook
+      provider: webhook
 ```
 
 Without `strict`, a `tick` that failed to produce a `price` would evaluate the
@@ -3067,6 +3087,7 @@ instant it starts, from whichever worker thread runs it:
 | `ok` | On `end`: whether the effect's `meta.error` is `null`. On `run_end`: whether the run succeeded. |
 | `error` | Present only when `ok` is false: the first 500 characters of the effect's (or run's) error text, exactly as it appears in state. |
 | `tokens_sent`, `tokens_received`, `tokens_cached_in`, `tokens_cache_write`, `cost_usd` | On `end` only, in this order, right after `ms` (and after `error` on a failed effect): what this one effect added to `runtime.last_run.totals` -- a `prompt`, an `agent` tool, a *named* model-mode or decision-mode `if`/`while`'s own condition call(s), a `tool`'s own *base* call, and a `tool` or `use` effect's own model-mode `expect:` check, summed over every attempt that ran one, retried ones included (see [Every attempt](#every-attempt-metaattempts)), can carry them. An **unnamed** `if`/`while` has no node of its own to carry a line at all, so its condition's tokens are in neither the totals nor any `end` line. A `use` makes no base call of its own, so its line carries these keys only from its own `expect:` check, none at all without one. Any other effect with no adapter call and no `expect:` check of its own (`dynamic`, plain `loop`/`if`) carries none either. Each key is present only when this effect's own `meta` has it, or its `expect:` check's attempts do (`<field>_total` read before the plain field, so a retried or fallen-back-from prompt's one `end` line carries the sum of every attempt) -- zero included, `null` never. For every finished run, the sum of every `end` line's own value for one of these keys equals that key on `runtime.last_run.totals`; for an interrupted run, the lines written so far are the figures so far. |
+| `warnings` | On a tool's `end` only, last: its `meta.warnings`, when it has any. |
 | `signal` | On `run_end` after an interruption: `SIGINT`, `SIGTERM` or `SIGHUP`. |
 | `level`, `message`, `data` | On `report` only: the [`report`](#report) effect's own rendered `level`/`message`/`data`. `data` is omitted when the report has none; when its compact JSON exceeds 16 KiB, `data_truncated` (that size, in bytes) replaces it instead — a named report still keeps the full value in the shadow state regardless. `report` never carries `id`: it never pairs with a `start`/`end`, since it fires neither — it is never counted as work. `path` is the report's own state path when it is named, otherwise the path of the container it runs in, the same fallback `dispatch`'s own `path` uses for an unnamed loop/dynamic. |
 | `ms`, `tokens_received_estimate`, `chars_received`, `tokens_sent`, `tokens_sent_estimate`, `first_token_ms` | On `progress` only: a streaming [`prompt`](#streaming-adapters-and-a-prompts-live-progress) effect's own throttled update, the same figures `meta.live` carries (minus its timestamps and version). `id` is the open `start` instance for `path`, `null` when there is none. `ms` is time since that `start`; `first_token_ms` is `ms` at the first `progress` line for the instance's *current attempt*, held fixed for that attempt and reset when the next attempt (a retry) delivers its own first delta. Emitted only on a publish a delta caused — never on the write that starts or clears `meta.live` — so a non-streaming adapter's event stream is unchanged. |

@@ -15,7 +15,7 @@ Start with the [README](../README.md) for install, first run, and the mental mod
 ## Running orchestrations
 
 - [Named Profiles](./profiles.md) — per-run overlays: defaults, inputs, per-effect model/provider/enabled/routing, persistence.
-- [Complexity Configuration](./complexity-config.md) — `runtime.complexity`: the scoring, routing, and decomposition switches, their defaults, precedence, and errors.
+- [Complexity Configuration](./complexity-config.md) — `runtime.complexity`: the scoring, routing, decomposition and splitting switches, their defaults, precedence, and errors.
 - [Routing](./routing.md) — signals, band tables, the full model precedence ladder, a worked example, and what the scorer cannot see.
 - [`cof score`](./score-command.md) — the static per-effect complexity preview.
 - [Terminal UI](./tui.md) — `cof tui`: keymap and every view.
@@ -40,6 +40,7 @@ Start with the [README](../README.md) for install, first run, and the mental mod
 - [`systemone` tool plugin](./plugins/systemone.md) — typed decisions (`noul`, `choice`, `score`) about a piece of state: host settings, `state_file` confinement, answer validation, error kinds and retries.
 - [`postgres` tool plugin](./plugins/postgres.md) — parameter-bound SQL and transactions via psycopg 3, jsonb binding, JSON-safe type conversion, env-only credentials, and `sqlstate`-carrying errors.
 - [`notion` tool plugin](./plugins/notion.md) — query and add rows, databases with several data sources, and what differs between versions of `notion-client`.
+- [`web_search` tool plugin](./plugins/web_search.md) — search with Brave, Tavily, Exa or your own SearXNG: which engine is used, the common options, and where a key goes.
 
 ## Project
 

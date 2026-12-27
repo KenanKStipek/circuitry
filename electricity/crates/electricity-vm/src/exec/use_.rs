@@ -85,6 +85,7 @@ use electricity_bytecode::{
     EffectPath, ExpectCondition, OnError, Op, Program, ResumeMode, UseOp, UseSource,
 };
 use electricity_compiler::library;
+use electricity_compiler::use_children::NamedUse;
 use electricity_value::pycompat::PyExc;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
@@ -734,6 +735,38 @@ fn resolve_path_child(
             "Use effect '{name}': path '{raw}' not found (checked absolute, cwd-relative, \
              and parent-orchestration-relative)."
         ))
+    }
+}
+
+/// `core/use.py::UseRuntime._check_plan_documents`: refuses a reflector's
+/// *plan* that uses a document which isn't there, before any of its steps
+/// runs. Each one is looked up as its own step would, so that a library's
+/// document reads here what it would read there. A `ref:` in the plan itself
+/// was refused when it compiled; one in an `inline:` child of it, which only
+/// compiles at its turn, is refused here.
+fn check_plan_documents(
+    plan: &Value,
+    orchestration_dir: &Path,
+    runtime_config: &Value,
+) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for named in electricity_compiler::use_children::uses_that_must_resolve(plan) {
+        let NamedUse { name, field, value } = named;
+        if field == "ref" {
+            errors.push(format!(
+                "Use effect '{name}': library refs ('ref:') are not supported by \
+                 electricity; use 'path:' for a filesystem child instead."
+            ));
+            continue;
+        }
+        let legacy = field == "orchestration";
+        let found = resolve_path_child(&name, &value, orchestration_dir, legacy, runtime_config);
+        errors.extend(found.err());
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
     }
 }
 
@@ -1440,6 +1473,15 @@ async fn attempt_once<R: ParamsCtx>(
             &loaded.label,
             &group_errors,
         )));
+    }
+
+    if matches!(use_op.source, UseSource::InlineDocument(_)) {
+        check_plan_documents(
+            &loaded.document,
+            &loaded.document_dir,
+            child_limits.as_ref().unwrap_or(run_ctx.runtime_config),
+        )
+        .map_err(not_retried)?;
     }
 
     // Render `inputs:` -- a top-level `{from:}`/template/literal walk
@@ -3940,6 +3982,41 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             Ok(loaded) => loaded.origin,
             Err(e) => panic!("expected load_child to succeed, got: {e}"),
         }
+    }
+
+    /// Issue #1020: a refused plan tells a library's document no more than
+    /// its step would, which is the same for a file of the user's as for none.
+    #[test]
+    fn a_refused_plan_does_not_tell_a_library_document_which_files_there_are() {
+        let project = ChildProject::new("refused-plan");
+        let library = project.0.join("library");
+        std::fs::create_dir_all(&library).unwrap();
+        std::fs::write(library.join("part.yml"), "effects: []\n").unwrap();
+        let limited = dict_of(vec![
+            (
+                Value::from(library::LIBRARY_ROOT_KEY),
+                Value::Str(library.display().to_string()),
+            ),
+            (
+                Value::from(electricity_config::CAPABILITY_CEILING_KEY),
+                Value::List(Vec::new()),
+            ),
+        ]);
+        let refusal = |file: &Path, config: &Value| {
+            let file = file.display().to_string();
+            let plan = format!("effects: [{{type: use, name: later, path: '{file}'}}]");
+            let plan = electricity_yaml::load_yaml(&plan).unwrap();
+            let told = check_plan_documents(&plan, &library, config).err();
+            told.map(|told| told.replace(&file, "<file>"))
+        };
+        let (here, nowhere) = (project.0.join("child.yml"), project.0.join("nowhere.yml"));
+        let told = refusal(&here, &limited).unwrap();
+        assert!(told.contains("'<file>', not in the document's own folder, needs fs-read"));
+        assert_eq!(refusal(&nowhere, &limited), Some(told));
+        assert_eq!(refusal(Path::new("part.yml"), &limited), None);
+        let own = Value::Dict(Dict::new());
+        assert_eq!(refusal(&here, &own), None);
+        assert!(refusal(&nowhere, &own).unwrap().contains("not found"));
     }
 
     /// Issue #578: a child named by `path:` gets its parent's trust, so a

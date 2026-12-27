@@ -32,6 +32,7 @@ PAGES = (
     "plugins/notion.md",
     "plugins/service.md",
     "plugins/systemone.md",
+    "plugins/web_search.md",
 )
 
 

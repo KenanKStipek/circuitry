@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from rich.markup import escape
 
@@ -46,6 +46,9 @@ from .saved_state import canonical_key_order
 from .store import Store
 from .store.store import replace_node
 from .yaml_load import load_yaml
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from .library_ref import ResolvedRef
 
 logger = logging.getLogger(__name__)
 
@@ -878,7 +881,17 @@ class UseRuntime:
         self.resume = resume
 
     def _resolve_orchestration(self) -> Path:
-        """Resolve orchestration reference to a file path.
+        """Resolve orchestration reference to a file path
+        (:meth:`_find_orchestration`), recording the pin of a library entry."""
+        found = self._find_orchestration()
+        if isinstance(found, Path):
+            return found
+        self._record_library_entry(found)
+        return found.path
+
+    def _find_orchestration(self) -> Path | ResolvedRef:
+        """The file that this effect names, or the library entry. Raises
+        ``ValueError`` when there is none.
 
         Field-driven resolution:
           - ref: library lookup across every configured source — bare names by
@@ -889,9 +902,9 @@ class UseRuntime:
             chain as the legacy field semantics.
         """
         if self.defn.ref:
-            resolved = self._resolve_library_ref(self.defn.ref)
-            if resolved is not None:
-                return resolved
+            entry = self._find_library_entry(self.defn.ref)
+            if entry is not None:
+                return entry
             # Which libraries the user has is not for a library's document.
             names = f" ({self._source_names()})" if self._came_in() is None else ""
             raise ValueError(
@@ -915,7 +928,7 @@ class UseRuntime:
             # (A file that the document may not open is as good as none, or
             # what runs would tell it that there is one.)
             if resolved_path is None or not self._may_open(resolved_path):
-                bundled = self._resolve_library_ref(legacy)
+                bundled = self._find_library_entry(legacy)
                 if bundled is not None:
                     return bundled
 
@@ -978,33 +991,28 @@ class UseRuntime:
 
         return not capabilities_beyond_ceiling(frozenset({FS_READ}), self.runtime_config)
 
-    def _resolve_library_ref(self, ref: str) -> Path | None:
-        """Resolve through the library registry, recording the pin on success.
+    def _find_library_entry(self, ref: str) -> ResolvedRef | None:
+        """Resolve through the library registry.
 
         A never-fetched source raises with the `cof library refresh` command
         needed — validate/preflight normally catches that first, so reaching it
         here means the cache went away between check and run.
         """
-        from .library_ref import (
-            LibraryRefError,
-            build_registry,
-            record_pin,
-            resolve_ref,
-        )
+        from .library_ref import LibraryRefError, build_registry, resolve_ref
 
         registry = build_registry(self.runtime_config)
         came_in = self._came_in()
         if came_in is not None and not self._may_read_files():
             registry = registry.without_links_out(came_in)
         try:
-            resolved = resolve_ref(ref, registry=registry)
+            return resolve_ref(ref, registry=registry)
         except LibraryRefError as exc:
             if came_in is not None:
                 return None  # Which library isn't there yet isn't its to know.
             raise ValueError(f"Use effect '{self.defn.name}': {exc}") from exc
 
-        if resolved is None:
-            return None
+    def _record_library_entry(self, resolved: ResolvedRef) -> None:
+        from .library_ref import record_pin
 
         record_pin(self.runtime_config, resolved)
         self._pin = resolved.as_pin()
@@ -1012,12 +1020,40 @@ class UseRuntime:
             logger.warning(
                 "use '%s': ref %r matched multiple sources; using %s:%s (also in: %s)",
                 self.defn.name,
-                ref,
+                resolved.ref,
                 resolved.source,
-                ref,
+                resolved.ref,
                 ", ".join(resolved.ambiguous_sources),
             )
-        return resolved.path
+
+    def _check_plan_documents(
+        self, plan: dict[str, Any], runtime_config: dict[str, Any]
+    ) -> None:
+        """Refuse a reflector's *plan* that uses a document which isn't there,
+        before any of its steps runs. Each one is looked up as its own step
+        would (:meth:`_find_orchestration`), so that a library's document
+        reads here what it would read there. Nothing is fetched for it."""
+        from .cycle_check import _text_in, uses_that_must_resolve
+
+        errors: list[str] = []
+        for effect in uses_that_must_resolve(plan):
+            step = UseRuntime(
+                UseDefinition(
+                    name=_text_in(effect, "name") or "use",
+                    ref=_text_in(effect, "ref"),
+                    path=_text_in(effect, "path"),
+                    orchestration=_text_in(effect, "orchestration"),
+                ),
+                adapter=self.adapter,
+                model=self.model,
+                runtime_config=runtime_config,
+            )
+            try:
+                step._find_orchestration()
+            except ValueError as exc:
+                errors.append(str(exc))
+        if errors:
+            raise ValueError("; ".join(errors))
 
     def _source_names(self) -> str:
         from .library_ref import build_registry
@@ -1030,7 +1066,7 @@ class UseRuntime:
 
         A `ref:` resolved from a remote (github) source is confined to that
         source's own cached tree at the pinned commit — ``self._pin``'s
-        ``cache_path``, recorded by ``_resolve_library_ref`` — and so is a
+        ``cache_path``, recorded by ``_record_library_entry`` — and so is a
         file that such a document names by `path:` in turn. Anything else
         (a `path:`/legacy `orchestration:` field, or a `ref:` served from a
         folder/curation source already on disk) is treated like an ordinary
@@ -1908,6 +1944,9 @@ class UseRuntime:
                                 f"Orchestration {label} validation failed:\n"
                                 + "\n".join(f"  - {e}" for e in child_group_errors)
                             )
+
+                    if self.defn.inline_document is not None:
+                        self._check_plan_documents(child_orch, child_runtime_config)
 
                     # Build isolated child state: rendered inputs land in the
                     # child's `input` namespace, same contract as a top-level run.

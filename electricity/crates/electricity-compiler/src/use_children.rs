@@ -595,6 +595,74 @@ pub(crate) fn names_a_missing_file(
         || inline_children(document).any(|child| names_a_missing_file(&child, folder, came_in))
 }
 
+/// A `use` effect that names a document ([`uses_that_must_resolve`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedUse {
+    /// The effect's own name, or `use`.
+    pub name: String,
+    /// Which field names the document: `ref`, `path` or `orchestration`.
+    pub field: &'static str,
+    pub value: String,
+}
+
+/// `core/cycle_check.py::uses_that_must_resolve`: every `use` effect of
+/// *document*, or of an `inline:` child in it, that fails the run when the
+/// document it names isn't there -- not one whose failure an `on_error` on the
+/// way down to it absorbs, nor one whose name still has a Mustache tag in it.
+pub fn uses_that_must_resolve(document: &Value) -> Vec<NamedUse> {
+    let mut out = Vec::new();
+    let effects = dict_get(document, "effects").filter(|effects| is_truthy(effects));
+    let effects = effects.or_else(|| dict_get(document, "steps"));
+    for effects in [effects, dict_get(document, "finally")] {
+        walk_uses_that_must_resolve(effects, &mut out);
+    }
+    out
+}
+
+fn walk_uses_that_must_resolve(effects: Option<&Value>, out: &mut Vec<NamedUse>) {
+    let Some(Value::List(effects)) = effects else {
+        return;
+    };
+    for effect in effects {
+        let Some(dict) = effect.as_dict() else {
+            continue;
+        };
+        let text = |field| trimmed_str_field(dict, field);
+        let effect_type = text("type").unwrap_or_default().to_lowercase();
+        let on_error = text("on_error").unwrap_or_default().to_lowercase();
+        // `core/cycle_check.py::_ABSORBING_ON_ERROR`.
+        let absorbs = match effect_type.as_str() {
+            "use" | "dynamic" => matches!(on_error.as_str(), "skip" | "continue"),
+            "loop" => matches!(on_error.as_str(), "break" | "continue"),
+            _ => false,
+        };
+        if absorbs {
+            continue;
+        }
+        if effect_type != "use" {
+            let own = dict_get(effect, "effects").filter(|effects| is_truthy(effects));
+            walk_uses_that_must_resolve(own.or_else(|| dict_get(effect, "steps")), out);
+            for field in ["then", "else", "body", "finally"] {
+                walk_uses_that_must_resolve(dict_get(effect, field), out);
+            }
+        } else if let Some(inline) = text("inline") {
+            let child = parse_inline(inline);
+            out.extend(child.iter().flat_map(uses_that_must_resolve));
+        } else {
+            let named = ["ref", "path", "orchestration"]
+                .into_iter()
+                .find_map(|field| Some((field, text(field)?)));
+            if let Some((field, value)) = named.filter(|(_, value)| !value.contains("{{")) {
+                out.push(NamedUse {
+                    name: text("name").unwrap_or("use").to_string(),
+                    field,
+                    value: value.to_string(),
+                });
+            }
+        }
+    }
+}
+
 /// Every `use` child statically
 /// reachable from *document* -- the root excluded, each visited once
 /// ([`Seen`]) -- ported from

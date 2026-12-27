@@ -38,28 +38,6 @@ from circuitry.core.dynamic import DynamicRuntime
 from circuitry.core.store import Store
 
 
-@pytest.fixture(autouse=True)
-def _restore_process_signal_state():
-    """Same fixture as `tests.cli.test_interrupts`: several tests here
-    drive `sigterm_as_interrupt` with a real SIGINT -- a cancelled run
-    leaves SIGHUP `SIG_IGN` on its way out by design and nothing put it
-    back, so without this, a later `cof run`
-    subprocess test (`tests/cli/test_run_sighup.py`) could find SIGHUP
-    already ignored and skip installing its own handler. Undoes both the
-    process-wide signal handlers and the module-level `CancellationToken`
-    singleton after every test here, regardless of what the test itself
-    left behind.
-    """
-    sigs = [signal.SIGINT, signal.SIGTERM]
-    if hasattr(signal, "SIGHUP"):
-        sigs.append(signal.SIGHUP)
-    previous = {sig: signal.getsignal(sig) for sig in sigs}
-    yield
-    for sig, handler in previous.items():
-        signal.signal(sig, handler)
-    cancellation.get_token().reset()
-
-
 @dataclass
 class EchoAdapter:
     name: str = "echo"

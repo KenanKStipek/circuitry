@@ -16,7 +16,9 @@ Prompt ::= { type: 'prompt', name: NAME,
              assets?: Asset*, retries?: Retry,
              timeout_ms?: INT | {from: PATH, default?: INT}, deterministic?: BOOL,
              group?: STRING,                             — names a runtime.concurrency_groups key; leaf only
-             on_error?: 'fail'|'skip'|'continue', description?: STRING }
+             split?: Split,                              — for long input, see chapter 11
+             on_error?: 'fail'|'skip'|'continue',
+             label?: TEMPLATE, description?: STRING }
 ```
 
 Two fields are required: `name` and exactly one of `template` or `messages`. Everything else is a refinement.
@@ -29,7 +31,7 @@ Two fields are required: `name` and exactly one of `template` or `messages`. Eve
   template: "Is this issue a bug, a feature or a question? Answer with the one word, nothing else. Issue: {{input.issue}}"
 ```
 
-Run it, and one node appears in state:
+Run it, and `cof run` ends with the answer, under `prime.kind.value`. That is its path in the state, where one node has appeared:
 
 ```
 prime.kind.value    # the model's answer

@@ -1,0 +1,20 @@
+name: c1020-reflector-plan-missing-document
+adapter: scripted
+model: test
+effects:
+  - type: loop
+    each: {in: "input.tries", as: "try"}
+    on_error: continue
+    body:
+      # The loop has no name, so each pass plans in the same node, and the
+      # planner finds there why the plan before was refused.
+      - type: reflector
+        name: plan_it
+        prime_template: "Plan it."
+        effects:
+          - type: prompt
+            name: propose_steps
+            template: "Propose steps.{{#meta.iterations}}{{#error}} Refused: {{error}}{{/error}}{{/meta.iterations}}"
+interface:
+  inputs:
+    tries: {type: array, default: [1, 2]}

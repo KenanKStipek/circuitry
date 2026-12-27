@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -37,6 +37,7 @@ from ..core.compiler import (
 )
 from ..core.concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
 from ..core.concurrency import RunConcurrencyLimiter
+from ..core.cycle_check import _walk_effects
 from ..core.document_check import (
     name_syntax_error,
     structural_errors,
@@ -46,6 +47,7 @@ from ..core.dynamic import DynamicRuntime
 from ..core.interface_inputs import check_interface_inputs
 from ..core.label import clean_label as _clean_label
 from ..core.label import render_document_label
+from ..core.outputs import normalize_outputs
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.prompt_files import document_folder
 from ..core.prompt_record import prompt_sent_errors
@@ -63,6 +65,7 @@ from ..core.store import Store, build_persistence_backend
 from ..core.store.persistence import PersistenceBackend
 from ..default_models import UNCHOSEN_MODEL_KEY, unchosen_model
 from ..plugins.factory import build_plugin
+from ..plugins.web_search import WebSearchPlugin
 from ..preflight import CheckResult, call_check
 from ..secrets import runtime_env_secret_paths
 from .allowlist import (
@@ -74,6 +77,7 @@ from .allowlist import (
     profile_provider_denials,
     soft_dependency_outcomes,
     spare_effect_names,
+    tool_params_in,
     walk_orchestration_refs,
 )
 from .config import CircuitryConfig, trust_store_path
@@ -83,6 +87,7 @@ from .effective_settings import (
     EffectiveSettings,
     _merge_runtime,
     _split_orchestration_runtime,
+    _web_search_settings,
     orchestration_host_setting_warnings,
     resolve_effective_settings,
     secret_definition_sources,
@@ -309,6 +314,38 @@ class RunResult:
     # SIGHUP (a terminal hangup) rather than Ctrl-C/SIGINT or SIGTERM —
     # same resumable shape, but the CLI exits 129 (128 + SIGHUP) instead.
     sighup: bool = False
+    # The document's `interface.outputs`, each name with its path in the
+    # state; empty when it declares none, and for a run that didn't end well.
+    declared_outputs: dict[str, str] = field(default_factory=dict)
+    # The names of the document's effects that clean up (`finally:`), for a
+    # run that ended well: their values aren't what the run was for.
+    cleanup_effects: frozenset[str] = frozenset()
+
+
+def _declared_outputs(orch: dict[str, Any]) -> dict[str, str]:
+    """*orch*'s ``interface.outputs``, name to state path. A declaration no
+    path can be read from (a blank one) never fails the run it belongs to."""
+    interface = orch.get("interface")
+    if not isinstance(interface, dict):
+        return {}
+    try:
+        return normalize_outputs(interface.get("outputs"), context="interface.outputs")
+    except ValueError:
+        return {}
+
+
+def _cleanup_effects(orch: dict[str, Any]) -> frozenset[str]:
+    """The names of *orch*'s effects in a ``finally:``, its own or that of a
+    ``dynamic`` at any depth, without those that an effect elsewhere has too."""
+    main = _walk_effects(orch.get("effects") or orch.get("steps"))
+    every = [*main, *_walk_effects(orch.get("finally"))]
+    lists = [orch.get("finally"), *(effect.get("finally") for effect in main)]
+    cleanup = {id(effect) for effects in lists for effect in _walk_effects(effects)}
+    names: dict[bool, set[str]] = {True: set(), False: set()}
+    for effect in every:
+        if isinstance(effect.get("name"), str):
+            names[id(effect) in cleanup].add(effect["name"])
+    return frozenset(names[True] - names[False])
 
 
 def _now_iso() -> str:
@@ -1431,7 +1468,14 @@ def run(req: RunRequest) -> RunResult:
                 state["runtime"]["persistence"]["error"] = str(e)
                 raise RuntimeError(f"Failed to persist runtime state: {e}") from e
 
-        result = RunResult(ok=True, state=state, warnings=warnings, out_path=resolved_out)
+        result = RunResult(
+            ok=True,
+            state=state,
+            warnings=warnings,
+            out_path=resolved_out,
+            declared_outputs=_declared_outputs(orch),
+            cleanup_effects=_cleanup_effects(orch),
+        )
         return result
 
     except (Exception, KeyboardInterrupt, RunCancelledBySignal) as e:
@@ -2093,6 +2137,7 @@ def validate(
         # without an environment-resolved config don't hit network probes.
         # ``skip_preflight`` lets offline / structure-only contexts (CI
         # smoke tests, ``cof check --skip-preflight``) bypass it.
+        web_search_engines: list[str] = []
         if config is not None and not skip_preflight:
             preflight_runtime = with_document_aliases(config.runtime, merged_runtime)
             preflight_results = preflight(
@@ -2117,6 +2162,11 @@ def validate(
                     "warnings": lint_warnings,
                 }
             lint_warnings = [*lint_warnings, *format_preflight_warnings(soft_results)]
+            web_search_engines = [
+                result.message
+                for label, result in preflight_results
+                if label == "tool:web_search" and result.message
+            ]
 
         return {
             "ok": True,
@@ -2125,6 +2175,7 @@ def validate(
             "secrets": named_secrets,
             "secret_sources": secret_sources,
             "secret_children": secret_children,
+            **({"web_search": web_search_engines} if web_search_engines else {}),
         }
     except Exception as e:
         return {"ok": False, "errors": [str(e)], "warnings": lint_warnings}
@@ -2133,7 +2184,8 @@ def validate(
 def with_document_aliases(
     config_runtime: dict[str, Any] | None, run_runtime: dict[str, Any] | None
 ) -> dict[str, Any]:
-    """*config_runtime* plus the adapter aliases *run_runtime* defines.
+    """*config_runtime* plus the adapter aliases *run_runtime* defines, and its
+    settings for ``web_search``, which say the engine that has to be set up.
 
     Preflight builds adapters from the config alone, not from the run's merge
     of config and a trusted document's ``runtime:``. An alias that only the
@@ -2146,6 +2198,9 @@ def with_document_aliases(
     aliases = {name: adapters[name] for name in alias_names(run_runtime)}
     if aliases:
         base["adapters"] = {**(base.get("adapters") or {}), **aliases}
+    web_search = _web_search_settings(run_runtime)
+    if web_search:
+        base["plugins"] = {**(base.get("plugins") or {}), "web_search": web_search}
     return base
 
 
@@ -2251,6 +2306,15 @@ def preflight(
                     CheckResult(ok=False, missing=[], message=str(exc)),
                 )
             )
+            continue
+        if isinstance(tool, WebSearchPlugin):
+            # What it needs depends on the engine, which an effect can name.
+            checked: list[CheckResult] = []
+            for params, overlaid in tool_params_in(orch, tool.name):
+                result = tool.check(params, overlaid=overlaid)
+                if result not in checked:
+                    checked.append(result)
+            results += [(f"tool:{tool_name}", result) for result in checked]
             continue
         results.append((f"tool:{tool_name}", call_check(tool)))
 

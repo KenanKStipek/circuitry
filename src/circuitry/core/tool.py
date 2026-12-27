@@ -39,6 +39,7 @@ from ..plugins.ffmpeg import FfmpegPlugin
 from ..plugins.http import HttpPlugin
 from ..plugins.postgres import CANNOT_CONNECT
 from ..plugins.shell import ShellPlugin
+from ..plugins.web_search import WebSearchPlugin
 from ..secrets import (
     SecretError,
     SecretRef,
@@ -160,7 +161,7 @@ def _without_its_address(
         no_connection = provider == "postgres" and stderr.startswith(CANNOT_CONNECT)
         instead = f"{CANNOT_CONNECT}." if no_connection else None
         stderr = as_the_document_reads_it(stderr, runtime_config, instead=instead)
-    if provider == "surrealdb":
+    if provider in ("surrealdb", "web_search"):
         raw = {key: value for key, value in raw.items() if key != "url"}
     return dataclasses.replace(result, raw=raw, stderr=stderr)
 
@@ -626,6 +627,9 @@ class ToolRuntime:
       size-capped (``_RAW_META_MAX_BYTES``); always set for a tool effect
       that returned a result. Prompt effects never set it.
 
+      ``meta.warnings`` is the plugin's ``ToolResult.warnings``, each of them
+      also logged; absent when there are none.
+
       ``meta.binary`` is also set for binary-wrapping tool plugins
       (the resolved absolute executable path), when the plugin's result
       carries one.
@@ -970,6 +974,7 @@ class ToolRuntime:
             meta.pop("stdout_chars", None)
             meta.pop("stdout_sha256", None)
             meta.pop("template_files", None)
+            meta.pop("warnings", None)
             # An agent effect's live summary (#636): fresh per attempt,
             # removed again once this attempt ends (success or failure)
             # below, so it never lingers once nothing is running.
@@ -1250,7 +1255,10 @@ class ToolRuntime:
                                 }
                         store.set(f"{self.defn.name}.meta.live", snapshot)
 
-                    users_server = self.defn.provider.strip().lower() in _USERS_SERVERS
+                    users_server = self.defn.provider.strip().lower() in _USERS_SERVERS or (
+                        isinstance(plugin, WebSearchPlugin)
+                        and plugin.goes_to_the_users_server(plugin_params)
+                    )
                     hidden = without_the_users_addresses(
                         self.runtime_config if users_server else None
                     )
@@ -1425,6 +1433,10 @@ class ToolRuntime:
             if "binary" in result.raw:
                 meta["binary"] = result.raw["binary"]
             meta["raw"] = _capped_raw(result.raw)
+            for warning in result.warnings:
+                logger.warning("tool %r: %s", self.defn.name, warning)
+            if result.warnings:
+                meta["warnings"] = list(result.warnings)
             # Spent whether this attempt succeeds or not — an earlier, failed
             # attempt's usage still counts toward this pass's total (#414).
             if result.tokens_sent is not None:

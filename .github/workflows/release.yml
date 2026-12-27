@@ -56,7 +56,7 @@ jobs:
           pip install -e ".[tools,toon]" -c electricity/scripts/generator-constraints.txt
           pip install -r requirements-dev.txt
       - name: Run tests
-        run: pytest -q -m 'not integration'
+        run: pytest -q -n 4 --dist worksteal -m 'not integration'
 
   verify-version:
     name: Verify tag matches pyproject version
