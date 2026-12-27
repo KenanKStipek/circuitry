@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="322" viewBox="0 0 480 322" role="img" aria-labelledby="t d">
+<title id="t">A document beside its state</title>
+<desc id="d">On the left the command's input and the names in the document: facts, drafts with title and reply in it, summary. On the right the state: input with issue; prime with facts, drafts, title, reply and summary, each with its value; runtime. A line goes from every name on the left to the entry with the same name on the right. Nothing on the left leads to runtime.</desc>
+<rect width="480" height="322" fill="#ffffff"/>
+<g font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#1a1a1a">
+  <text x="10" y="18">what you write</text>
+  <text x="252" y="18">what the run writes down</text>
+</g>
+<rect x="6" y="26" width="186" height="288" fill="none" stroke="#8a8a8a"/>
+<rect x="248" y="26" width="226" height="288" fill="none" stroke="#8a8a8a"/>
+<g font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10.5" fill="#1a1a1a">
+  <text x="256.0" y="44.0">input:</text>
+  <text x="268.7" y="60.5"><tspan font-weight="bold">issue</tspan>: parse_duration fails ...</text>
+  <text x="256.0" y="77.0">prime:</text>
+  <text x="268.7" y="93.5"><tspan font-weight="bold">facts</tspan>:</text>
+  <text x="281.4" y="110.0">value:</text>
+  <text x="294.1" y="126.5">kind: bug</text>
+  <text x="294.1" y="143.0">error: invalid duration</text>
+  <text x="268.7" y="159.5"><tspan font-weight="bold">drafts</tspan>:</text>
+  <text x="281.4" y="176.0"><tspan font-weight="bold">title</tspan>:</text>
+  <text x="294.1" y="192.5">value: parse_duration ...</text>
+  <text x="281.4" y="209.0"><tspan font-weight="bold">reply</tspan>:</text>
+  <text x="294.1" y="225.5">value: Thank you for ...</text>
+  <text x="268.7" y="242.0"><tspan font-weight="bold">summary</tspan>:</text>
+  <text x="281.4" y="258.5">value: parse_duration ...</text>
+  <text x="256.0" y="275.0">runtime:</text>
+  <text x="268.7" y="291.5">last_run: ...</text>
+  <text x="14.0" y="60.5">-e <tspan font-weight="bold">issue</tspan>=...</text>
+  <text x="14.0" y="77.0">effects:<tspan font-weight="bold"></tspan></text>
+  <text x="26.7" y="93.5">name: <tspan font-weight="bold">facts</tspan></text>
+  <text x="26.7" y="159.5">name: <tspan font-weight="bold">drafts</tspan></text>
+  <text x="39.4" y="176.0">name: <tspan font-weight="bold">title</tspan></text>
+  <text x="39.4" y="209.0">name: <tspan font-weight="bold">reply</tspan></text>
+  <text x="26.7" y="242.0">name: <tspan font-weight="bold">summary</tspan></text>
+</g>
+<g stroke="#1a1a1a" stroke-width="0.9" fill="none">
+  <path d="M95.2 57.0H263.7"/><path d="M258.7 54.0L263.7 57.0L258.7 60.0"/>
+  <path d="M101.5 90.0H263.7"/><path d="M258.7 87.0L263.7 90.0L258.7 93.0"/>
+  <path d="M107.9 156.0H263.7"/><path d="M258.7 153.0L263.7 156.0L258.7 159.0"/>
+  <path d="M114.2 172.5H276.4"/><path d="M271.4 169.5L276.4 172.5L271.4 175.5"/>
+  <path d="M114.2 205.5H276.4"/><path d="M271.4 202.5L276.4 205.5L271.4 208.5"/>
+  <path d="M114.2 238.5H263.7"/><path d="M258.7 235.5L263.7 238.5L258.7 241.5"/>
+</g>
+</svg>

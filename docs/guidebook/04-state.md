@@ -1,197 +1,249 @@
 # State
 
-Every effect writes to a deterministic path derived from its name, and every later effect reads it there. That single rule is what makes interpolation — and therefore cybernetic feedback — reliable. It is worth being precise about, because the rest of the language rests on it.
+Everything a run gets, does and notices is in one place, the state. At the end of this chapter you can find any value in it, hand a run its input as a file, read a field or a whole list into a prompt, and tell why a prompt had a gap in it.
 
-The **shadow state** is a real-time graph with the same keys as the orchestration, shadowing the run. The YAML fixes the graph's shape before execution begins — every effect name is a node address — and execution fills it in. A snapshot at any instant is the run's current truth: what has completed, what it produced, which branch was taken, which pass a loop is on, which model answered and why. `--live-state` streams that graph to a file as it grows; `--out` writes the finished one.
+## A tree with the names you gave
 
-## Three namespaces
+Here is the agent of the last chapter, beside the state of its run:
 
-The shadow state has exactly three root namespaces. Every path starts with one of them.
+![The names in the document are the names in the state.](../assets/guidebook/document-and-state.svg)
 
-| Namespace | Holds | Written by |
-| --- | --- | --- |
-| `input` | What the caller supplied | CLI `-e` / `--state`, a profile's `inputs`, a parent's `use.inputs`, the REST or scheduler payload, the TUI launch form |
-| `prime` | What effects produced | Every effect, at the path its name and position dictate |
-| `runtime` | What the framework recorded | The runtime: `last_run`, `effective_settings`, `plugins`, `persistence`, `library_refs` |
+There is nothing to look up. A step called `reply` in a group called `drafts` leaves its value at `prime.drafts.reply.value`. You know this before the run has begun, and so does every other step. The reference calls this tree the *shadow state*, because it follows the document like a shadow.
 
-`input` is read-only from the orchestration's point of view; `prime` is where the run happens; `runtime` is the audit trail. Every entry point wraps caller-supplied keys under `input` for you — `cof run triage.yml -e issue="parse_duration fails on 1h30m"` puts the issue text at `input.issue` — so the spelling inside the document is always `input.<name>`, whether or not the document declares the input in an [interface](10-composition.md).
+It has three parts at the top, and every path begins with one of them:
 
-## Where effects write
+| Begins with | What is there |
+| --- | --- |
+| `input` | what you gave the run |
+| `prime` | what the steps left, each under its name |
+| `runtime` | what Circuitry noted about the run as a whole |
 
-| Effect | Writes | Notes |
-| --- | --- | --- |
-| `prompt`, `tool` | `prime.<name>.value` | plus `meta` |
-| `use` | `prime.<name>.value` | a dict of declared outputs — or the child's whole `prime` subtree under `prime.<name>.<child_effect>` when nothing is declared; `meta.inputs` records what the child received |
-| `dynamic` | `prime.<name>.<child>…` | one segment per container |
-| named `if` | `prime.<name>.<branch_effect>…` | plus the decision under `value` and `meta` |
-| unnamed `if` | into the parent scope | the branch's effects write as if they were siblings of the `if` |
-| named `loop` | `prime.<name>.iter_<n>.<step>…`, `…last…`, `…collected` | plus iteration count and termination reason under `value` |
-| unnamed `loop` | into the parent scope | each pass overwrites the same paths |
-| `reflector` | `prime.<name>.inner…`, `prime.<name>.generated.iter_<n>…` | the planning prompt and the plans it ran |
+A step can read all three. It can only write to its own place under `prime`. So nothing a step does can change your input, or what another step has said.
 
-The rule beneath the table: **the path is the full path from `prime`, one segment per named container.** A `search` tool inside a `context` dynamic inside a `gather` dynamic is `prime.gather.context.search.value` from anywhere in the document.
+`runtime` is mostly for you. `runtime.last_run` has the times and the totals. `runtime.effective_settings` has the adapter, the model and everything else that was in force, and under `sources` who decided it: you on the command line, a file, or nobody.
 
-## Two reading languages, one namespace
+## Giving a run its input
 
-**Mustache**, inside any `template:` — a prompt's template, a tool's `params`, a `use` effect's `inputs`, a model-mode condition, a decision-mode one's `question`, `state` and `criteria`, an `inline` orchestration:
-
-```
-{{input.issue}}                          caller input
-{{prime.kind.value}}                     a top-level effect's value
-{{prime.context.search.value}}           a value inside a dynamic
-{{prime.assessment.value.severity}}      a field of a structured value
-{{prime.diagnoses.last.diagnose.value}}  the final pass of a loop
-{{{prime.patch.value}}}                  the same read, without HTML escaping
-```
-
-A tag must be well-formed: an unclosed `{{input.issue}`, or a section closed under a different name than it opened with, is an error from `cof check`, never text sent on as written.
-
-The attribute fallback resolves only a date/datetime's own calendar fields. Looking up a name tries the current scope, then each enclosing one in turn — a dict key, a list index, or, on a date/datetime value, one of its own `year`, `month`, `day`, `hour`, `minute`, `second`, `microsecond` fields. Every other attribute is a miss and falls through to the next scope, like any missing key: a method (`{{#title}}{{title}}{{/title}}` over the string `"Intro"` landing on `str.title`, or `{{prime.today.value.isoformat}}` on a date landing on `date.isoformat`); `int`/`float`'s own `real`/`imag`/`numerator`/`denominator`; `tzinfo`/`fold`/`min`/`max`/`resolution`; or any dunder (`__doc__`, ...).
-
-**CEL**, inside any `expr:` — a `cel`-mode `if`, a `cel`-mode `while`. Here `state` is bound to the root, so every path gains that prefix:
-
-```
-size(state.input.labels) > 0
-state.prime.kind.value != ""
-state.prime.assessment.value.severity == 'high' && size(state.prime.assessment.value.components) >= 2
-!('question' in state.input.labels)
-```
-
-This is real [CEL](https://github.com/google/cel-spec), evaluated by cel-python: comparisons, `&& || !`, the `?:` ternary, `has()`, the macros (`all`, `exists`, `exists_one`, `map`, `filter`), and the standard functions (`size()`, `int()`, `string()`, `matches()`, …). Equality is typed the way CEL specifies it, so `1 == true` is `false`. `cof check` parses every expression, so one that does not parse is an error before the run. `state` is the only binding; `cof run learn/cel_showcase` runs one branch per construct.
-
-One rule is Circuitry's own. **A `state.` read that decides an expression's result, and is unset, makes that result `false`**: missing or resolving through `null` counts as unset, and the runtime logs a warning that names the path. So `state.prime.related.value != ""` is false after the related-issues lookup was skipped, and so is `state.prime.related.value == null`. The rule follows evaluation, not the raw text: `has()`, `?:`, `&&`/`||` and the `all`/`exists` macros guard a read the way CEL defines those constructs, so `has(state.prime.related.value) ? state.prime.related.value.id : 'none'` and `!has(state.prime.related.value) || state.prime.related.value.id != ''` both evaluate properly instead of collapsing to `false`. [If](07-if.md) covers `strict: true`, which makes a deciding unset read an error.
-
-Also Circuitry's own: **CEL has exactly one bound root, `state`** (plus `value` and `meta` inside a tool/use `expect:`). Any other bare name — a state namespace spelled without `state.`, a loop binding spelled without `state.`, or anything else undeclared — is a hard error from `cof check`. CEL's own type names (`int`, `string`, `type`, …) and a macro's own bound variable, inside that macro's body, are the only other names a bare identifier may be.
-
-## Four spellings that fail — and one that fails only at run time
-
-The compiler enforces the namespace rule wherever it can see the path. Four shapes are hard errors from `cof check`, each with the fix spelled out in the message:
-
-```yaml
-# ✗ each.in must be rooted at input. / prime. / runtime. (or at an enclosing loop's binding)
-- type: loop
-  each: {in: failures, as: test}
-  body:
-    - type: prompt
-      name: diagnose
-      template: "Explain why this test fails: {{test}}"
-```
-
-```yaml
-# ✗ in CEL, state.<key> must name one of the three namespaces
-- type: if
-  if: {mode: cel, expr: "'bug' in state.labels"}
-  then:
-    - type: prompt
-      name: next_step
-      template: "Name the first thing to check to reproduce this bug."
-```
-
-```yaml
-# ✗ a declared interface input is read as {{input.<name>}}, never bare
-interface:
-  inputs:
-    issue: {type: string, required: true}
-effects:
-  - type: prompt
-    name: kind
-    template: "Is this issue a bug, a feature or a question? Issue: {{issue}}"
-```
-
-```yaml
-# ✗ 'bug' in input.labels is a bare namespace; CEL's only root is state
-- type: if
-  if: {mode: cel, expr: "'bug' in input.labels"}
-  then:
-    - type: prompt
-      name: next_step
-      template: "Name the first thing to check to reproduce this bug."
-  else:
-    - type: prompt
-      name: next_step
-      template: "Name the docs page that answers this issue."
-```
-
-One more shape is well-formed YAML that the compiler cannot flag. A template is free text and a missing reference is legal Mustache, so a typo inside `{{ }}` is invisible to the compiler the way a bare name inside a CEL expression no longer is:
-
-```yaml
-# ✗ at run time — state. is a CEL binding; in a template it resolves to nothing
-- type: prompt
-  name: kind
-  template: "Is this issue a bug, a feature or a question? Issue: {{state.input.issue}}"
-```
-
-This goes green and renders "Is this issue a bug, a feature or a question? Issue: " — a question about nothing, silently. Read what the run recorded (`meta.prompt_sent`) to catch it.
-
-## Rendering values
-
-A `text` value interpolates as itself. A structured value is a dict or a list, and interpolating the whole thing renders it as JSON text — `{"severity": "high", "components": ["parser"]}` — which is rarely what a prompt wants. Read fields: `{{prime.assessment.value.severity}}`, `{{prime.assessment.value.components}}`. To hand a whole collection to the model, prefer iterating it with a [loop](08-loop.md), or ask the producing prompt for prose in the first place.
-
-A node without `.value` is also a legal read and renders the whole node, `meta` included. Nearly always a mistake:
-
-```yaml
-# ✗ at run time — renders the whole node, timestamps and all; you meant .value
-- type: prompt
-  name: label
-  template: "Name the one GitHub label for an issue of this kind: {{prime.kind}}"
-```
-
-**Escaping.** `{{…}}` HTML-escapes in exactly these places: a tool's `params` and `prompt`, `params_json`, a `use` effect's `inputs` and `inline` orchestration, and an asset's `ref`. Everywhere else — a prompt's `template` and `messages`, a `yield`'s `template`, a declared `prompts:` entry, a prompt file, the question of a model-mode `if`, `while` or `expect:`, everything a decision-mode `if` or `while` sends, a `report`'s message — it passes the value through untouched. In the escaping places, `if a < b and c:` becomes `if a &lt; b and c:`, and every double quote in a traceback becomes `&quot;`. To hand a value to a tool or a `use` child as it is, pass it with `{from: prime.draft.value}`, or triple-stache it: `{{{prime.draft.value}}}`.
-
-## Inside a loop
-
-Two bare bindings exist only inside a loop body: `{{<each.as>}}` (the current element of an `each` loop, `{{item}}` by default) and `{{_loop_index}}` (the zero-based pass number, in `each` and `while` loops). They reach every effect in the body however deeply it is nested — inside an `if` branch, a grouping dynamic, an inner loop.
-
-CEL has the same two bindings, one level down: in an `if` condition inside the body, `state.<each.as>` is the current element and `state.iter.index` is the pass number. A `while` loop's own `mode: cel` condition also sees `state.iter.index`, but there it means something different: the index of the *last finished* pass — `-1` on the check before the first pass, `N - 1` once N passes have run (a pass failed under `on_error: continue` still counts) — so a condition caps the loop at N passes by writing `state.iter.index + 1 < N`, or the uncompensated `state.iter.count < N` (`0` before the first pass, `N` once N have run). They are legal only inside the loop that binds them; outside it, `state.test` is the namespace error above. An inner loop's `each.in` can also start at an outer loop's binding (`suite.tests`), and [Loop](08-loop.md) shows it.
-
-Within the body, `{{prime.<step>.value}}` means *this pass's* `<step>`. Resolution is a scope chain: the current iteration first, then the enclosing scope, then root — so a root input or an effect that ran before the loop keeps resolving, and a body step with the same name as an outer effect shadows it for the length of the body. The five read forms for loop state — this pass, the previous pass, a fixed pass, the final pass, every pass — are the subject of [Loop](08-loop.md); they are the most-consulted table in the reference.
-
-## The `runtime` namespace
-
-```
-runtime.last_run                    # run_id, orchestration_path, dry_run, started_at, completed_at
-runtime.last_run.totals             # wall_time_s, effects_run, tokens_sent/received, cost_usd (null if unknown),
-                                     #   tokens_cached_in/cache_write (absent unless some effect reported one)
-runtime.effective_settings          # every resolved setting …
-runtime.effective_settings.sources  # … and which layer supplied each one
-runtime.plugins                     # contract version, loaded plugins, hook events
-runtime.persistence                 # backend, status, loaded_from_persistence
-runtime.library_refs                # every ref: a use effect resolved, with its pin
-```
-
-`runtime.effective_settings.sources` deserves a sentence of its own. For every setting — model, adapter, `out`, the complexity switches — it records `cli`, `profile`, `orchestration`, `config`, `default`, or `router`. Every model decision is auditable after the fact, from the state file alone. [Configuration](11-configuration.md) explains the layers.
-
-A document's own `runtime:` block applies over config, and a key in it replaces config's key of the same name (`plugins`, `adapters` and `secrets` merge with it instead): all of it for a file you run by path, only `runtime.complexity` and `runtime.state` for a document that arrives through a library, a fetch or a model ([Trust](12-trust.md#what-a-document-can-set) has the rule). CEL can read `state.runtime.<key>` and a loop can iterate a `runtime.` path, though there is rarely a reason to.
-
-## Watching it fill in
+Each `-e` puts one value under `input`:
 
 ```bash
-cof run triage.yml -e issue="parse_duration fails on 1h30m" --live-state ./triage.live.json
-cof run triage.yml -e issue="parse_duration fails on 1h30m" --out ./triage.json --pretty
-cof run triage.yml -e issue="parse_duration fails on 1h30m" --json | jq '.prime.kind'
+cof run triage.yml --out run.json \
+  -e issue="parse_duration fails on 1h30m" \
+  -e labels='["parser", "regression"]'
 ```
 
-`--live-state` mirrors the graph to the file while the run goes. It writes the first snapshot at once, then at most every half second, and the last write at the end of the run makes the mirror equal to the `--out` state. Each write is atomic, so a viewer pointed at the file watches the graph grow. `--out` is the finished record. `--json` (automatic when stdout is not a terminal) prints it.
+If the text after the `=` is JSON, it arrives as what it is. `labels` is a list with two entries, `-e count=3` is a number, and `-e urgent=true` is a truth value. Everything else is text.
 
-A tree branch, a `use` child, and a running chain leaf are all visible in `--live-state` within its own 0.5 s mirror interval of starting — every effect republishes the graph the moment it starts. `cof run --events <file>` complements it: a JSONL stream of effect starts and ends, written the instant each one dispatches and lands — see [Watching a run](16-watching.md).
+An issue with ten paragraphs doesn't belong on a command line. Put it into a file:
 
-A saved shadow state holds each loop's final pass only once. In `--out`, `--json`, and the live mirror, a named loop's `last` is written as a reference to the pass it aliases, `"last": {"$ref": "iter_2"}`. Every reader that loads a state file links it back: `--state`, a persistence resume, and the TUI's Runs view. A run-time read of `{{prime.diagnoses.last.diagnose.value}}` does not change. Only a tool that reads the file directly must follow the reference: `jq '.prime.diagnoses | .[.last["$ref"]]'`.
+```json
+{
+  "issue": "parse_duration fails on 1h30m with ValueError: ...",
+  "labels": ["parser", "regression"]
+}
+```
 
-An unquoted YAML date (`issued: 2024-01-02`) or `!!binary` value can reach state without you asking for it — a `reflector`'s own parsed plan, a tool's recorded `params_rendered`, a `use` effect's literal inputs, an `interface.inputs` default with no declared `type:`. Saved state writes it as its string form (`"2024-01-02"`, `"b'...'"`) rather than failing the write; a resumed run's already-completed node shows that string back, not the original typed value.
+```bash
+cof run triage.yml --state issue.json
+```
 
-And when a run diverges from what you expected, `inspect_divergence_paths(state)` from the SDK walks the whole tree and returns every node with a `meta.error`, in path order — [Troubleshooting State Paths](../troubleshooting-state-paths.md) is the workflow built around it.
+You can use both. What `-e` says wins over the file.
 
-## Anti-patterns
+## Fields and lists
 
-**Bare keys.** `{{issue}}` for a caller input, `each: {in: failures}`, `state.labels` in CEL. The document has three namespaces; spell them. Undeclared bare template keys are tolerated for backward compatibility, but nothing in this guidebook writes one, and a declared input written bare is an error -- unless an effect in scope shares the input's own name, in which case the effect wins and the input is unreachable bare at all.
+In a template, a path in braces is replaced by what is there. How it comes out depends on what it is. With the input from above, and the facts from chapter 2:
 
-**Reading a container as if it were a leaf.** `prime.context.value` is `true` when the dynamic finished; it is not the search results. `prime.diagnoses.value` is the loop's iteration count and termination reason; it is not the collected diagnoses.
+| In the template | In the text |
+| --- | --- |
+| `{{input.issue}}` | the text, as it is |
+| `{{prime.facts.value.kind}}` | `bug`, one field of a record |
+| `{{input.labels.0}}` | `parser`, one entry of a list |
+| `{{input.labels}}` | `["parser", "regression"]`, all of it as JSON |
 
-**Depending on the string form of a structure.** Ask for fields, or iterate.
+A list as JSON is seldom what you want to say to a model. A *section* repeats a piece of the template for each entry. It begins with `{{#path}}` and ends with `{{/path}}`, and `{{.}}` in it is the entry:
 
-**Forgetting the escaping.** One `<` in a traceback handed to a tool's `params` or a `use` input as `{{…}}`, and the step receives `&lt;`. Pass it with `{from: …}`, or triple-stache it.
+```yaml
+- type: yield
+  name: about
+  template: |
+    Issue: {{input.issue}}
+    {{#input.labels}}
+    Somebody gave it the label "{{.}}".
+    {{/input.labels}}
+```
 
-## See also
+```
+Issue: parse_duration fails on 1h30m
+Somebody gave it the label "parser".
+Somebody gave it the label "regression".
+```
 
-- [Orchestration Reference → State Path Addressing](../orchestration-reference.md#state-path-addressing).
-- [Troubleshooting Deterministic State Paths](../troubleshooting-state-paths.md).
+If the entries are records, you can name their fields in the section, `{{name}}` for instance. This way of writing templates is called [Mustache](https://mustache.github.io/mustache.5.html), and what you have seen here is nearly all of it.
+
+## When nothing is there
+
+A path to nothing gives nothing. That is no error, not in `cof check` and not in the run:
+
+```yaml
+# ✗ at run time: the input is called issue, not isue
+- type: prompt
+  name: title
+  template: |
+    Write a title for this issue, at most eight words.
+    Reply with the title only.
+
+    Issue: {{input.isue}}
+```
+
+```
+Run succeeded
+
+prime.title.value
+Please provide the issue you would like me to write a title for.
+```
+
+The prompt went out as "Issue: " with nothing after it, and what came back is now the title of your issue. At least you can see that something is wrong. In a longer prompt, a model may fill the gap with something it made up, and then the answer looks fine.
+
+Why isn't it an error? Because gaps are normal. Whether an issue has labels, whether a step was skipped, whether an answer has an optional field: a document has to work with all of these. So Circuitry fills in nothing, and leaves it to you to write templates that still read well then.
+
+Sections do that. When the path is empty or missing, the whole piece is left out. An issue without labels gets no line about labels. A section with `^` is the opposite, and stands only if there is nothing:
+
+```yaml
+- type: yield
+  name: found
+  template: |
+    {{#prime.facts.value.error}}
+    Error: {{prime.facts.value.error}}
+    {{/prime.facts.value.error}}
+    {{^prime.facts.value.error}}
+    The issue shows no error message.
+    {{/prime.facts.value.error}}
+```
+
+There is a way to make misspelled inputs an error after all. A document can declare the inputs it takes, and chapter 10 shows how.
+
+## Asking questions about the state
+
+Templates make text. To decide something, a document needs a yes or a no, and for that there is a second language, *CEL*. You need it from chapter 7 on, but it reads the same state, so here is how. A small tool called `cel` works out an expression and keeps the result:
+
+```yaml
+- type: tool
+  name: can_search
+  provider: cel
+  params:
+    expr: >-
+      state.prime.facts.value.kind == 'bug'
+      && state.prime.facts.value.error != ''
+```
+
+For our issue, `prime.can_search.value` is `true`.
+
+The paths are the ones you know, with `state.` in front. The rest looks like most programming languages: `==` and `!=`, `<` and `>`, `&&` for and, `||` for or, `!` for not. `'parser' in state.input.labels` asks whether a list has an entry, `size(state.input.labels)` counts, and texts have `contains`, `startsWith` and `endsWith`.
+
+Now the gaps. A template can leave out what isn't there. A question can't: is `x` equal to `'bug'` when there is no `x`? CEL has no answer, and a condition without an answer counts as no. **That holds whichever way you ask.** Say that there is no step `related`, or that it was skipped and its value is empty:
+
+| The question | A condition takes it as |
+| --- | --- |
+| `state.prime.related.value != ''` | no |
+| `state.prime.related.value == ''` | no |
+| `state.prime.related.value == null` | no |
+| `!(state.prime.related.value == '')` | no |
+
+The run goes on, with a warning on the terminal that names the path. The `cel` tool, which isn't a condition but keeps a value, keeps an empty one.
+
+Only a gap that decides the result does this. In `state.input.urgent || state.prime.related.value != ''`, an urgent issue is a yes whether `related` is there or not. And `has(...)` asks if a path is there at all, and always has an answer:
+
+```yaml
+- type: tool
+  name: labelled
+  provider: cel
+  params:
+    expr: "has(state.input.labels) && size(state.input.labels) > 0"
+```
+
+So ask for what you need, not for what is missing. `size(...) > 0` is a no if there is nothing, and that is the right answer. In chapter 7 you can also tell a condition that a gap is an error.
+
+## Looking into a run
+
+When a run did something strange, its state tells you why, and there are three places to look first. The program `jq`, which most systems have or can install, picks them out of the file that `--out` wrote:
+
+```bash
+jq .prime.facts.value run.json
+jq -r .prime.facts.meta.prompt_sent run.json
+jq .runtime.last_run.totals run.json
+```
+
+The first shows what the step left. The second shows what the model really read, and a gap is easy to see there:
+
+```
+Read this issue. Return ONLY a JSON object with two fields:
+...
+Issue: Durations of more than a day.
+Somebody gave it the label "question".
+```
+
+The third shows what it cost.
+
+The state keeps every prompt in full. If you send whole files to a model, that can make a large file, or one that you don't want to keep. `prompt_sent: sha256` leaves out the text and keeps its length and a checksum, and `prompt_sent: "head:500"` keeps the beginning:
+
+```yaml
+runtime:
+  state:
+    prompt_sent: "head:500"
+```
+
+This goes at the top of the document or into your configuration. The model still gets everything.
+
+## The agent so far
+
+The agent now reads the labels that somebody has put on the issue, and mentions an error only if there is one. In `facts`, the template ends like this:
+
+```
+Issue: {{input.issue}}
+{{#input.labels}}
+Somebody gave it the label "{{.}}".
+{{/input.labels}}
+```
+
+It makes a difference. For the issue "Durations of more than a day.", which could mean anything, the model said `feature`. With the label `question` it said `question`. The whole document is [`examples/04-state.yml`](examples/04-state.yml).
+
+## What goes wrong
+
+**The path doesn't begin at the top.** `{{issue}}` is not `{{input.issue}}`, and `{{facts.value.kind}}` is not `{{prime.facts.value.kind}}`. Begin with `input`, `prime` or `runtime`, always. You will see shorter forms that work in some places. They stop working when you move the step.
+
+**The two languages get mixed up.** `state.` belongs into expressions and not into templates:
+
+```yaml
+# ✗ at run time: a template knows no state.
+- type: prompt
+  name: title
+  template: "Write a title for this issue: {{state.input.issue}}"
+```
+
+In a template this is one more path to nothing. The other way round, `cof check` tells you:
+
+```yaml
+# ✗ an expression needs state. in front
+- type: tool
+  name: is_bug
+  provider: cel
+  params:
+    expr: "prime.facts.value.kind == 'bug'"
+```
+
+```
+CEL expression at 'prime.effects[0]': 'prime' is a state
+namespace: in CEL, write 'state.prime'.
+```
+
+**`.value` is missing.** `{{prime.facts}}` is the whole entry, with everything in `meta`, as a page of JSON. The model will read it, and may even find the answer in it.
+
+**A group is read like a step.** `{{prime.drafts.value}}` is `true`. The texts are one level further in.
+
+## In short
+
+- `input` is what you gave, `prime` what the steps left, `runtime` what Circuitry noted.
+- The path of a value is the names above it, from the top.
+- `{{#path}}` ... `{{/path}}` repeats for each entry of a list, and disappears if there is nothing.
+- In a template, a gap is empty. In a condition, a gap that decides is a no.
+- `meta.prompt_sent` shows what the model really read.
