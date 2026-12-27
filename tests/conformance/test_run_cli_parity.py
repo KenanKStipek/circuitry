@@ -908,6 +908,80 @@ def test_last_refuses_what_would_make_it_another_run(
     )
 
 
+THREE_STEPS = """
+effects:
+  - {type: tool, name: a, provider: json, params: {mode: parse, input: '"{{input.word}}"'}}
+  - {type: tool, name: b, provider: json, params: {mode: parse, input: "[1]"}}
+  - {type: tool, name: c, provider: json, params: {mode: stringify, input: {b: "{{prime.b.value}}"}}}
+"""
+
+
+def test_from_set_and_until_say_and_keep_the_same_on_both_engines(
+    tmp_path: Path, electricity_binary: Path
+) -> None:
+    """Each command in turn: what it prints, the state that it saves, and what
+    `--last` finds after it."""
+    commands = [
+        ["orchestration.yml", "--config", "config.json", "-e", "word=w", "--out", "one.json"],
+        ["--last", "--from", "prime.b", "--out", "two.json"],
+        ["--last", "--set", "prime.a.value=@reply.txt", "--until", "prime.b", "--out", "three.json"],
+        ["--last"],
+        ["--last", "--until", "prime.a"],
+        ["orchestration.yml", "--config", "config.json", "--resume", "last", "--from", "prime.a"],
+        ["--last", "--from", "prime.b"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.b", "--set", "prime.a.value=1",
+         "--set", "prime.a.value=2", "--out", "four.json", "-e", "word=v"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.b"],
+        ["orchestration.yml", "--from", "prime.b"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.d", "--out", "five.json"],
+        ["orchestration.yml", "--state", "two.json", "--set", "prime.b", "--out", "five.json"],
+        ["orchestration.yml", "--state", "two.json", "--set", "prime.b.value=@no", "--out", "five.json"],
+        ["orchestration.yml", "--state", "two.json", "--resume", "x", "--until", "prime.b",
+         "--out", "five.json"],
+        ["orchestration.yml", "--until", "prime.b", "--out", "five.json"],
+    ]  # fmt: skip
+    told: dict[str, list[Any]] = {}
+    for engine in ("cof", "electricity"):
+        case_dir, home_dir = tmp_path / engine, tmp_path / f"{engine}-home"
+        _write_last_stash_case(case_dir, THREE_STEPS)
+        (case_dir / "reply.txt").write_bytes(b"two\r\nlines\r\n")
+        told[engine] = []
+        for command in commands:
+            for saved in case_dir.glob("*.json"):
+                if command[0] != "--last" and saved.name in ("four.json", "five.json"):
+                    saved.unlink()
+            result = _run(engine, electricity_binary, case_dir, home_dir, command)
+            stash_path = home_dir / ".config" / "circuitry" / "last-run.json"
+            stash = json.loads(stash_path.read_text(encoding="utf-8"))
+            states = {}
+            for path in sorted(case_dir.glob("[a-z]*.json")):
+                state = json.loads(path.read_text(encoding="utf-8"))
+                if "prime" not in state:
+                    continue
+                last_run = state["runtime"]["last_run"]
+                states[path.name] = {
+                    "values": {
+                        k: v["value"] for k, v in state["prime"].items() if k not in ("value", "meta")
+                    },
+                    "effects_reused": last_run.get("reused", {}).get("effects"),
+                    "stopped_after": last_run.get("stopped_after"),
+                    "from": {k: v for k, v in last_run.get("from", {}).items() if k != "run_id"},
+                }
+            is_json = result.stdout.startswith("{")
+            printed = json.loads(result.stdout) if is_json else " ".join(result.stdout.split())
+            if is_json and "prime" in printed:
+                printed = "the state"
+            elif is_json and printed["error"] and printed["state_out"] is None:
+                # What `cof` refuses before a run, it says in a line of text.
+                printed = f"Error: {printed['error']}"
+            text = json.dumps([printed, stash, states]).replace(str(case_dir), "<case>")
+            told[engine].append((command, result.returncode, json.loads(text)))
+    for cof, electricity in zip(told["cof"], told["electricity"], strict=True):
+        assert cof == electricity
+    codes = [code for _, code, _ in told["cof"]]
+    assert codes == [0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0]
+
+
 @pytest.mark.parametrize("resume_engine", ENGINES)
 @pytest.mark.parametrize("write_engine", ENGINES)
 def test_resume_last_resumes_the_same_state_regardless_of_which_engine_wrote_or_reads_the_stash(
