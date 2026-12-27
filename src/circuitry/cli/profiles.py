@@ -22,6 +22,7 @@ the orchestration/config ``runtime.persistence`` block.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -139,7 +140,7 @@ def discover_profile_path(
         for suffix in _PROFILE_SUFFIXES:
             candidate = folder / f"{name}{suffix}"
             searched.append(candidate)
-            if candidate.exists() and candidate.is_file():
+            if os.path.isfile(candidate):
                 return candidate
 
     searched_str = "; ".join(str(p) for p in searched)
@@ -163,8 +164,9 @@ def profiles_beside(orchestration_path: Path) -> list[Path]:
         found = list(_beside(orchestration_path).iterdir())
     except OSError:
         return []
+    # (`os.path.isfile`: `Path.is_file` raises for a link into a closed folder.)
     return [
-        file for file in found if file.suffix.lower() in _PROFILE_SUFFIXES and file.is_file()
+        file for file in found if file.suffix.lower() in _PROFILE_SUFFIXES and os.path.isfile(file)
     ]
 
 

@@ -98,6 +98,25 @@ def test_a_path_that_comes_back_through_another_folder_does_not_lead_into_its_ow
     assert real_path(folder / "back" / "b", only_in=several) == folder / "a" / "b"
 
 
+def test_a_path_through_a_link_outside_does_not_lead_into_its_own(folder: Path) -> None:
+    """The user can have one there or not. A link in the folder with a whole path
+    goes by the way that the user has to it."""
+    outside = folder.parent
+    (outside / "way").symlink_to("folder")
+    (outside / "whole-way").symlink_to(folder)
+    (folder / "by-way").symlink_to("../way/a")
+    (folder / "by-whole-way").symlink_to("../whole-way/a")
+    (folder / "whole").symlink_to(outside / "way" / "a")
+    (folder / "whole-then-by-way").symlink_to(outside / "way" / "by-way")
+    (folder / "self").symlink_to(folder)
+    for path in ("whole", "whole/b", "self/a", "self/whole/b"):
+        assert leads_into(folder / path, folder), path
+    ways = ("../way/a", "../whole-way/a", str(outside / "way" / "a"), "../way")
+    for path in (*ways, "by-way", "by-whole-way", "whole-then-by-way", "self/../way/a"):
+        assert real_path(folder / path).is_relative_to(folder), path
+        assert not leads_into(folder / path, folder), path
+
+
 def test_the_folder_of_an_entry_is_followed_but_not_the_entry(folder: Path) -> None:
     (folder / "sub").symlink_to("a/b")
     for path in ("link", "sub/x.yml", "../other/../folder/link"):

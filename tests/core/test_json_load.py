@@ -137,7 +137,7 @@ def test_use_path_child_json_with_duplicate_key_fails_to_load(tmp_path: Path) ->
 
 
 # A `use ref:` child can't actually be `.json`: every `LibrarySource` that
-# discovers entries from a directory (`FolderSource._orchestration_files`,
+# discovers entries from a directory (`FolderSource._places`,
 # and `CurationSource`'s own filesystem fallback) is hardcoded to
 # `FOLDER_SUFFIXES = (".yml", ".yaml")` (`cli/library_sources.py`) — a
 # `.json` file is never enumerated as a resolvable entry, `path:`/inline are

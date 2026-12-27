@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -205,6 +206,8 @@ def _legacy_document_sha256(
     for prompt_file in sorted(
         set(_referenced_prompt_files(path, orch, document_dir=document_dir, confinement_root=root))
     ):
+        if not os.path.isfile(prompt_file):  # Reading a pipe would wait for ever.
+            continue
         try:
             hasher.update(read_file_cached(prompt_file, file_cache))
         except OSError:

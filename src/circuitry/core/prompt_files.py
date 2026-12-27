@@ -130,7 +130,10 @@ def real_path(path: str | os.PathLike[str], *, only_in: Collection[Path] = ()) -
     *only_in*: the folders that a path somebody else wrote may lead into. It
     stops at a ``..`` out of any other, unless that is above one of them:
     ``../there/../lib/x.yml`` is a file only where ``there`` is a folder, so
-    what is found by it would tell.
+    what is found by it would tell. For the same reason it stops at a link that
+    is in none of them. Only a link in one of them that has a whole path goes
+    through any link on its way, up to its own end: how the user gets to their
+    folder is in it.
 
     ``Path.resolve`` won't do for it. Where links go in a circle, Python before
     3.13 returns what it hasn't followed: ``circle/../link`` comes out as
@@ -143,8 +146,11 @@ def real_path(path: str | os.PathLike[str], *, only_in: Collection[Path] = ()) -
     names = deque(_names_in(path))
     real = "/" if os.path.isabs(path) else os.path.realpath(os.getcwd())
     links = 0
+    by_whole_path, after_it = False, 0
     while names:
         name = names.popleft()
+        if len(names) < after_it:
+            by_whole_path = False
         if name == "..":
             if only_in and not any(_is_around(Path(real), root) for root in only_in):
                 raise NotFollowed(Path(real, name, *names), "it leads through another folder")
@@ -161,6 +167,10 @@ def real_path(path: str | os.PathLike[str], *, only_in: Collection[Path] = ()) -
         links += 1
         if links > _MAX_LINKS:
             raise NotFollowed(Path(here, *names), os.strerror(errno.ELOOP))
+        if any(_is_around(Path(here), root) for root in only_in):
+            by_whole_path, after_it = os.path.isabs(target), len(names)
+        elif only_in and not by_whole_path:
+            raise NotFollowed(Path(here, *names), "it leads through another folder")
         if os.path.isabs(target):
             real = "/"
         names.extendleft(reversed(_names_in(target)))
@@ -177,7 +187,7 @@ def followed(path: str | os.PathLike[str]) -> Path:
 
 def leads_into(path: str | os.PathLike[str], root: Path) -> bool:
     """Whether *path*, followed to its end, is in the folder *root*, which is
-    already resolved, and doesn't get there through another one."""
+    already resolved, and doesn't get there through another one or its link."""
     try:
         return path_is_inside(real_path(path, only_in=(root,)), root)
     except NotFollowed:
@@ -239,17 +249,20 @@ def path_is_inside(path: Path, root: Path) -> bool:
     return path == root or path.is_relative_to(root)
 
 
-def default_project_root(document_dir: Path) -> Path:
+def default_project_root(document_dir: Path, *, links_count: bool = False) -> Path:
     """The confinement ceiling for *document_dir*'s own ``file:`` references.
 
     Walks upward from *document_dir* for the nearest directory holding a
     ``circuitry.config.json``/``config.json``; falls back to *document_dir*
-    itself when none is found anywhere above it.
+    itself when none is found anywhere above it. *links_count*: a link of that
+    name is one wherever it leads, so that nothing depends on what is there.
     """
     current = document_dir
     while True:
         for name in _CONFIG_FILENAMES:
-            if (current / name).is_file():
+            config = current / name
+            # (`os.path`: `Path.is_file` raises for a link into a closed folder.)
+            if os.path.isfile(config) or (links_count and os.path.islink(config)):
                 return current
         if current.parent == current:
             return document_dir

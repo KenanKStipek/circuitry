@@ -721,7 +721,7 @@ pub fn real_path(path: &Path) -> Result<PathBuf, NotFollowed> {
 
 /// `core/prompt_files.py::leads_into`: whether *path*, followed to its end, is
 /// in the folder *root*, which is already resolved, and doesn't get there
-/// through another one.
+/// through another one or its link.
 pub fn leads_into(path: &Path, root: &Path) -> bool {
     real_path_in(path, &[root]).is_ok_and(|real| path_is_inside(&real, root))
 }
@@ -1207,6 +1207,40 @@ mod tests {
             assert!(!leads_into(&own.join(path), &own), "{path}");
         }
         assert_eq!(real_path(&own.join("back")).unwrap(), own.join("a"));
+    }
+
+    /// The user can have such a link or not. One in the folder that has a whole
+    /// path goes by the way that the user has to it.
+    #[cfg(unix)]
+    #[test]
+    fn leads_into_goes_through_no_link_outside() {
+        let dir = temp_dir("leads-into-link");
+        let own = dir.join("own");
+        fs::create_dir(&own).unwrap();
+        let link = |to: &Path, at: PathBuf| std::os::unix::fs::symlink(to, at).unwrap();
+        link(Path::new("own"), dir.join("way"));
+        link(&own, dir.join("whole-way"));
+        link(Path::new("../way/a"), own.join("by-way"));
+        link(Path::new("../whole-way/a"), own.join("by-whole-way"));
+        link(&dir.join("way/a"), own.join("whole"));
+        link(&dir.join("way/by-way"), own.join("whole-then-by-way"));
+        link(&own, own.join("self"));
+        for path in ["whole", "whole/b", "self/a", "self/whole/b"] {
+            assert!(leads_into(&own.join(path), &own), "{path}");
+        }
+        for path in [
+            "../way/a",
+            "../whole-way/a",
+            "../way",
+            "by-way",
+            "by-whole-way",
+            "whole-then-by-way",
+            "self/../way/a",
+        ] {
+            assert!(real_path(&own.join(path)).unwrap().starts_with(&own));
+            assert!(!leads_into(&own.join(path), &own), "{path}");
+        }
+        assert!(!leads_into(&dir.join("way/a"), &own));
     }
 
     /// macOS opens what is behind a link that it lets nobody read.

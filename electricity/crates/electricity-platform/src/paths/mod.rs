@@ -47,7 +47,7 @@ pub fn is_around(folder: &Path, roots: &[&Path]) -> bool {
     roots.iter().any(is_around)
 }
 
-/// Why [`follow`] stops at a `..`.
+/// Why [`follow`] stops at a `..` or a link.
 pub fn through_another_folder() -> io::Error {
     io::Error::other("it leads through another folder")
 }

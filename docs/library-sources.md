@@ -87,8 +87,9 @@ get metadata derived from the YAML itself:
 
 - **description** — the first non-empty line of the file's leading `#` comment
   block; failing that, `interface.description`; failing that, the first line of
-  the first effect's `template`.
-- **inputs** — `interface.inputs`, verbatim.
+  the first effect's `template`. A file that isn't readable YAML has
+  `(can't be read as a document)` there.
+- **inputs** — `interface.inputs`, verbatim, with a date as text.
 - **category** — the entry's directory relative to the folder root (empty for
   top-level files).
 - **backends** — empty, unless the manifest supplies them.

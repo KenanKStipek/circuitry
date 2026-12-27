@@ -120,23 +120,34 @@ fn trimmed_str_field<'a>(effect: &'a Dict, field: &str) -> Option<&'a str> {
 pub(crate) enum Kind {
     /// `ref:`, a name in a library.
     Ref,
-    /// `path:`, or an `orchestration:`, which is a file or else a name.
+    /// `path:`, a file.
     Path,
+    /// The older `orchestration:`, which is a file or else a name in a library.
+    Orchestration,
+}
+
+impl Kind {
+    fn of(field: &str) -> Self {
+        match field {
+            "ref" => Kind::Ref,
+            "orchestration" => Kind::Orchestration,
+            _ => Kind::Path,
+        }
+    }
 }
 
 /// `core/cycle_check.py::collect_use_refs`: what every `use` effect anywhere
 /// in *document* names, but for an `inline:` one. A non-blank `ref:` goes
-/// before a `path:`/`orchestration:` on the same effect.
+/// before a `path:` on the same effect, and that before an `orchestration:`.
 pub(crate) fn collect_use_refs(document: &Value) -> Vec<(Kind, String)> {
     use_effect_dicts(document)
         .into_iter()
         .filter_map(|effect| {
-            let text = |field| trimmed_str_field(effect, field);
-            let (kind, value) = match text("ref") {
-                Some(name) => (Kind::Ref, name),
-                None => (Kind::Path, text("path").or_else(|| text("orchestration"))?),
-            };
-            Some((kind, value.to_string()))
+            let fields = ["ref", "path", "orchestration"].into_iter();
+            let mut named =
+                fields.filter_map(|field| Some((field, trimmed_str_field(effect, field)?)));
+            let (field, value) = named.next()?;
+            Some((Kind::of(field), value.to_string()))
         })
         .collect()
 }
@@ -253,6 +264,55 @@ pub fn find_file_of_run(
     })
 }
 
+/// `core/use.py::resolve_use_file`, for an `orchestration:`: [`find_file`], but
+/// a plain name in a library's document ([`is_surely_a_path`]) is a file that it
+/// brought along or else a library entry, never one of the user's files.
+pub fn find_orchestration_file(
+    value: &str,
+    parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
+) -> Option<PathBuf> {
+    find_orchestration_file_of_run(value, parent_dir, came_in, Some(&working_dir()))
+}
+
+/// [`find_orchestration_file`] for a run that starts in *working_dir*, `None`
+/// where that isn't known.
+pub fn find_orchestration_file_of_run(
+    value: &str,
+    parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
+    working_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    match came_in.is_some() && !is_surely_a_path(value) {
+        true => own_file_of_run(value, parent_dir, came_in, working_dir),
+        false => find_file_of_run(value, parent_dir, came_in, working_dir),
+    }
+}
+
+/// `core/use.py::is_surely_a_path`: whether an `orchestration:` can't be the
+/// name of a library entry. It ends like a document's file, is a whole path or
+/// has a `..` in it.
+pub fn is_surely_a_path(value: &str) -> bool {
+    let path = Path::new(value);
+    matches!(format_of(path).as_str(), "yml" | "yaml" | "json" | "toon")
+        || is_whole(path)
+        || path.components().any(|part| part == Component::ParentDir)
+}
+
+/// The file that *value* names on the disk, by the field of that *kind*.
+fn find_on_disk(
+    kind: Kind,
+    value: &str,
+    folder: Option<&Path>,
+    came_in: Option<&Path>,
+) -> Option<PathBuf> {
+    match kind {
+        Kind::Ref => None,
+        Kind::Path => find_file(value, folder, came_in),
+        Kind::Orchestration => find_orchestration_file(value, folder, came_in),
+    }
+}
+
 /// Nothing for this process's own, so that what is found there keeps the name
 /// that it was given.
 fn working_dir() -> PathBuf {
@@ -357,7 +417,8 @@ pub(crate) struct Followed {
 /// that was never fetched leads nowhere here. *came_in* is that of the document
 /// naming it, *registry* what a config's own `runtime:` block, *runtime*,
 /// names. Without a *registry*, only the files that a library's document brings
-/// along by their path.
+/// along by their path. What a template in a library's document will name isn't
+/// known before it runs, and what is there by the name of its text is no answer.
 pub(crate) fn follow_use(
     (kind, value): &(Kind, String),
     folder: Option<&Path>,
@@ -365,10 +426,10 @@ pub(crate) fn follow_use(
     registry: Option<&Registry<'_>>,
     runtime: Option<&Value>,
 ) -> Option<Followed> {
-    let on_disk = match kind {
-        Kind::Ref => None,
-        Kind::Path => find_file(value, folder, came_in),
-    };
+    if came_in.is_some() && value.contains("{{") {
+        return None;
+    }
+    let on_disk = find_on_disk(*kind, value, folder, came_in);
     if let Some(named) = &on_disk {
         if came_in.is_some() || registry.is_none() || !library::is_cached(named, runtime) {
             return Some(Followed {
@@ -459,10 +520,7 @@ pub(crate) struct NamedChild {
 
 impl NamedChild {
     pub(crate) fn kind(&self) -> Kind {
-        match self.field {
-            "ref" => Kind::Ref,
-            _ => Kind::Path,
-        }
+        Kind::of(self.field)
     }
 }
 
@@ -618,7 +676,7 @@ pub fn iter_use_file_children(
 
 /// What a walk has visited. The same file or text can lead to others from
 /// another folder, and be another document under another format or as a
-/// library's.
+/// library's. A file reached from outside ([`Followed`]) is another find.
 #[derive(PartialEq, Eq, Hash)]
 enum Seen {
     File {
@@ -626,6 +684,7 @@ enum Seen {
         format: String,
         came_in: Option<PathBuf>,
         is_entry: bool,
+        outside: bool,
     },
     Text {
         text: String,
@@ -657,6 +716,7 @@ impl Walk<'_> {
             format: format_of(path),
             came_in: came_in.clone(),
             is_entry: false,
+            outside: false,
         });
         let mut seen: HashSet<Seen> = root.into_iter().collect();
         let mut out = Reached::default();
@@ -684,6 +744,7 @@ impl Walk<'_> {
                 format: found.file.format(),
                 came_in: found.came_in.clone(),
                 is_entry: found.is_entry,
+                outside: found.outside,
             });
             if !is_new {
                 continue;
@@ -784,37 +845,35 @@ fn inline_children(document: &Value) -> impl Iterator<Item = Value> {
     texts.filter_map(|(_, text)| parse_inline(&text))
 }
 
-/// `core/cycle_check.py::names_a_missing_file`: whether a library's document
-/// names a file by its path, itself or in an `inline:` child, that isn't there.
-/// The run looks for it where its user is, too, and has the same answer for it
-/// as for one of the user's. An `orchestration:` that is no file can be the name
-/// of a library entry, unless it ends like a file's, is a whole path or has a
-/// `..` in it. *folder* is where its paths lead from, *came_in* the one it came
-/// in.
-pub(crate) fn names_a_missing_file(
+/// `core/cycle_check.py::names_the_users_file`: whether a library's document,
+/// itself or in an `inline:` child, names a place where only a file of the user's
+/// can be, though nothing may be there. That is a path to a file that isn't
+/// there: the run looks for it where its user is, too, and has the same answer
+/// for it as for one of the user's. It is also a library entry that is a link out
+/// of the libraries, wherever that leads ([`Registry::leads_to_the_users`]). An
+/// `orchestration:` is a path where it is surely one, and else the name of an
+/// entry. *folder* is where the document's paths lead from, *came_in* the one it
+/// came in.
+pub(crate) fn names_the_users_file(
     document: &Value,
     folder: Option<&Path>,
-    came_in: Option<&Path>,
+    came_in: &Path,
+    registry: Option<&Registry<'_>>,
 ) -> bool {
-    let is_surely_a_path = |value: &str| {
-        let path = Path::new(value);
-        matches!(format_of(path).as_str(), "yml" | "yaml" | "json" | "toon")
-            || is_whole(path)
-            || path.components().any(|part| part == Component::ParentDir)
-    };
-    let is_missing = |effect: &Dict| {
-        if trimmed_str_field(effect, "ref").is_some() {
+    let is_the_users = |(kind, value): &(Kind, String)| {
+        // (What is there says itself whose it is: `Followed::outside`.)
+        if value.contains("{{") || find_on_disk(*kind, value, folder, Some(came_in)).is_some() {
             return false;
         }
-        let value = trimmed_str_field(effect, "path").or_else(|| {
-            trimmed_str_field(effect, "orchestration").filter(|value| is_surely_a_path(value))
-        });
-        value.is_some_and(|value| {
-            !value.contains("{{") && find_file(value, folder, came_in).is_none()
-        })
+        match kind {
+            Kind::Path => true,
+            Kind::Orchestration if is_surely_a_path(value) => true,
+            _ => registry.is_some_and(|registry| registry.leads_to_the_users(value, came_in)),
+        }
     };
-    use_effect_dicts(document).into_iter().any(is_missing)
-        || inline_children(document).any(|child| names_a_missing_file(&child, folder, came_in))
+    collect_use_refs(document).iter().any(is_the_users)
+        || inline_children(document)
+            .any(|child| names_the_users_file(&child, folder, came_in, registry))
 }
 
 /// `core/library_ref.py::check_use_refs`: `(ref, message)` for each `ref:`
@@ -1426,6 +1485,27 @@ mod tests {
         // Not what the entry names: that is a part of it.
         let not_found: Vec<_> = reached.not_found.into_iter().collect();
         assert_eq!(not_found, ["gone.yaml", "no-such-entry", "{{input.which}}"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// How its user got to that folder is no concern of the library's.
+    #[cfg(unix)]
+    #[test]
+    fn a_library_finds_its_own_file_from_a_working_directory_behind_a_link() {
+        let dir = crate::prompt_files::document_path(&tmp_dir("behind-a-link"));
+        let library = dir.join("project/lib");
+        fs::create_dir_all(&library).unwrap();
+        fs::write(library.join("part.yml"), "effects: []").unwrap();
+        std::os::unix::fs::symlink("project", dir.join("link")).unwrap();
+        let place = RunPlace {
+            working_dir: dir.join("link"),
+            home: None,
+            variables: Default::default(),
+        };
+        let _elsewhere = place.enter();
+        let found = super::find_file("lib/part.yml", None, Some(&library)).unwrap();
+        assert!(crate::prompt_files::leads_into(&found, &library));
+        assert_eq!(found, library.join("part.yml"));
         let _ = fs::remove_dir_all(&dir);
     }
 

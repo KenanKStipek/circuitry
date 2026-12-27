@@ -14,7 +14,7 @@ use electricity_bytecode::{
 use electricity_compiler::library_sources::Registry;
 use electricity_compiler::project_root::child_confinement_root;
 use electricity_compiler::prompt_files::document_path;
-use electricity_compiler::use_children::find_file_of_run;
+use electricity_compiler::use_children::{find_file_of_run, find_orchestration_file_of_run};
 use electricity_compiler::{
     CheckOptions, DocumentOrigin, RunCheckError, check_for_run, file_cache, library,
     merged_runtime_block, post_state_checks, pre_state_checks, prepare_document,
@@ -1941,15 +1941,18 @@ fn with_own_library(
 /// `ref:` in the libraries, an `orchestration:` in one and then the other.
 /// `None` for an `inline:` child, and for one that isn't found.
 fn find_use_child(source: &UseSource, ctx: &WalkCtx) -> Option<UseChild> {
-    let (path, reference) = match source {
-        UseSource::Path(path) => (Some(path), None),
+    let (folder, came_in, working_dir) = (ctx.base_dir, ctx.came_in, ctx.working_dir);
+    let (file, reference) = match source {
+        UseSource::Path(path) => (find_file_of_run(path, folder, came_in, working_dir), None),
         UseSource::Ref(reference) => (None, Some(reference)),
-        UseSource::Orchestration(either) => (Some(either), Some(either)),
+        UseSource::Orchestration(either) => (
+            find_orchestration_file_of_run(either, folder, came_in, working_dir),
+            Some(either),
+        ),
         UseSource::Inline(_) | UseSource::InlineDocument(_) => return None,
     };
     let runtime = ctx.libraries.runtime;
-    let find = |path: &String| find_file_of_run(path, ctx.base_dir, ctx.came_in, ctx.working_dir);
-    if let Some(file) = path.and_then(find) {
+    if let Some(file) = file {
         let is_entry = ctx.came_in.is_none() && library::is_cached(&file, runtime);
         let came_in = match is_entry {
             true => Some(library::library_root(&file, runtime)),
