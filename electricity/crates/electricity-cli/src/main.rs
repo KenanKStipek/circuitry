@@ -58,8 +58,7 @@ Usage: electricity <config.json> <orchestration.yml> [-e key=value]... [--out st
                     [--out state.json] [--live-state state.json] [--events events.jsonl]
                     [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]
                     [--pretty] [--profile <path>] [--state state.json] [--resume MODE] [--force]
-                    [--from PATH] [--set PATH.value=VALUE]... [--until PATH]
-                    [--last]
+                    [--from PATH] [--set PATH.value=VALUE]... [--until PATH] [--last]
        electricity man [run] [--roff]
 
 electricity is a preview: it runs tool/dynamic/if/finally/loop/use/yield/prompt/reflector documents

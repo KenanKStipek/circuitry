@@ -7,7 +7,7 @@ electricity run [orchestration.yml] [-e key=value]... [--config config.json]
 [--out state.json] [--live-state state.json] [--events events.jsonl]
 [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]
 [--pretty] [--profile <path>] [--state state.json] [--resume MODE] [--force]
-[--last]
+[--from PATH] [--set PATH.value=VALUE]... [--until PATH] [--last]
 .fi
 .SH DESCRIPTION
 electricity is a preview: it runs
@@ -92,16 +92,32 @@ skips a named effect whose saved node already finished without error. A bare
 run id (looked up through a persistence backend) is not supported. Refuses a
 document that changed since the saved run unless --force.
 .TP
+.B --from
+\fIpath\fR Start from this step of an earlier run (as in
+prime.fix.iter_1.review): everything before it is reused as recorded, it and
+what comes after it runs. Needs --state <file>, --resume last or --last, whose
+file isn't changed.
+.TP
+.B --set
+\fIpath.value=value\fR Give a step of an earlier run this value (or =@file,
+what is in the file). The run goes on after it, or starts at --from.
+Repeatable with --from.
+.TP
+.B --until
+\fIpath\fR End the run after this step, and after the question that comes
+right after it. That is a success, and --resume can go on from there.
+.TP
 .B --force
-With --resume, continue even though the orchestration's content changed since
-the saved run (or it carries no recorded digest at all).
+With --resume, --from or --set, continue even though the orchestration's
+content changed since the saved run (or it carries no recorded digest at all).
 .TP
 .B --last
 Replay the most recent run's own arguments from the stash cof run --last uses
 (same file, keys and redaction). The options that say how the run is shown and
 saved count beside it, for this run and the next --last: --out, --pretty,
---live-state, --events, --label, --quiet. So does --allow-capabilities, for
-this run only. Any other option is an error, and so is an orchestration.
+--live-state, --events, --label, --quiet. So do --from and --set, which start
+from the last run's --out, and --until. So does --allow-capabilities, for this
+run only. Any other option is an error, and so is an orchestration.
 .SH EXAMPLES
 .TP
 .B electricity config.json orchestration.yml -e name=world --pretty
@@ -115,6 +131,10 @@ writing the final state to a file instead of stdout.
 .B electricity run orchestration.yml --state state.json --resume continue
 Resumes a previous run from its saved state, skipping any named effect that
 already finished without error.
+.TP
+.B electricity run orchestration.yml --state state.json --from prime.draft --until prime.draft
+Runs one step of a previous run again, with everything before it as it was
+recorded.
 .SH ENVIRONMENT
 .TP
 .B CIRCUITRY_CONFIG
