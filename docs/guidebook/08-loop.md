@@ -43,7 +43,7 @@ Loop ::= { type: 'loop', body: Effect+,
 The path is checked statically for its root — a bare key or a `state.` spelling is a hard error from `cof check`, with the fix named — and dynamically for its type. A path that resolves to nothing, or to something that is not a list, ends the loop with termination reason `collection_unresolved` and zero passes. Never silent success: a text prompt that was supposed to produce a list, and produced prose, is caught here.
 
 ```yaml
-# ✗ runtime — failures is text; each.in needs an array, so the loop terminates collection_unresolved
+# ✗ at run time — failures is text; each.in needs an array, so the loop terminates collection_unresolved
 - type: prompt
   name: failures
   template: "List the failing tests in this pytest output: {{{prime.test_run.value}}}"
@@ -108,9 +108,9 @@ Each pass writes into its own isolated state and cannot see its siblings'; their
 
 The condition is evaluated *before* each pass, once the loop has run at least `min_iterations` passes; a pass `min_iterations` still forces runs without the condition being evaluated at all — not evaluated and overridden, never evaluated, so it costs no model call and reads no state. Once evaluated, the condition sees the pass that just finished under the same within-iteration names the body uses — `{{prime.revise.value}}` in the condition is the latest revision. `min_iterations` is the way to say "always revise at least once" regardless of what the condition would have answered — and `max_iterations` stops the loop whatever the model thinks. It has no default: without it, a `while` loop runs until its condition says stop, however many passes that takes. A loop stopped that way completes normally, but it is not recorded as converged: its termination reason is `max_iterations_reached`, and a `--verbose` run prints a warning line. A `while` loop is always sequential; `flow` does not apply.
 
-Model mode wraps the template the way `if` does, and ends by saying what each answer does — *"… If the condition is true, answer yes: the loop runs again. If it is not true, answer no: the loop ends. Answer (yes/no):"* — and parses the reply just as leniently (see [If](06-if.md)): `Yes.`/`yes, because …`/`**TRUE**` continue, `No.`/`false!` stop, and an answer that doesn't parse as either raises instead of silently stopping the loop. Each check's raw reply, adapter and model land on `meta.answer`/`meta.adapter`/`meta.model`. So phrase it as a question whose *yes* means "go around again".
+Model mode wraps the template the way `if` does, and ends by saying what each answer does — *"… If the condition is true, answer yes: the loop runs again. If it is not true, answer no: the loop ends. Answer (yes/no):"* — and parses the reply just as leniently (see [If](07-if.md)): `Yes.`/`yes, because …`/`**TRUE**` continue, `No.`/`false!` stop, and an answer that doesn't parse as either raises instead of silently stopping the loop. Each check's raw reply, adapter and model land on `meta.answer`/`meta.adapter`/`meta.model`. So phrase it as a question whose *yes* means "go around again".
 
-A [decision model](06-if.md#calibrated-mode-decision) can judge the pass instead, with `mode: decision`. It answers with a probability, and `threshold` sets how sure it has to be to go around again:
+A [decision model](07-if.md#calibrated-mode-decision) can judge the pass instead, with `mode: decision`. It answers with a probability, and `threshold` sets how sure it has to be to go around again:
 
 ```yaml
 - type: loop
@@ -257,7 +257,7 @@ prime.diagnoses.last.diagnose.value
 prime.diagnoses.collected.value
 ```
 
-In a saved shadow state — `--out`, `--json`, the `--live-state` mirror — `last` is not a second copy of the final pass. It is written once as a reference, `"last": {"$ref": "iter_2"}`, and every reader that loads the file links it back. [Shadow state](03-state.md) has the details. Inside the run, `prime.diagnoses.last.diagnose.value` reads the same as always.
+In a saved shadow state — `--out`, `--json`, the `--live-state` mirror — `last` is not a second copy of the final pass. It is written once as a reference, `"last": {"$ref": "iter_2"}`, and every reader that loads the file links it back. [Shadow state](04-state.md) has the details. Inside the run, `prime.diagnoses.last.diagnose.value` reads the same as always.
 
 An **unnamed** loop is transparent: the body writes at stable paths in the enclosing scope, and each pass overwrites the last. No `iter_<N>`, no `last`, no `collected`. It is the right shape when only the final pass matters and nothing downstream needs the history. `collect` on an unnamed loop has nowhere to write, so `cof check` rejects it:
 
@@ -314,7 +314,7 @@ A `--events` watcher sees a `pass` line, naming that pass, right before `paint`'
 
 ## Inside nested containers
 
-`{{test}}` and `{{_loop_index}}` reach every effect in the body however deeply it is wrapped — an `if` branch, a grouping `dynamic`, an inner loop. An inner loop's `as` shadows the outer's if they share a name; give them different names. A CEL condition in the body reads the same two as `state.test` and `state.iter.index`, and a branch step reads the branch's earlier steps, as [If](06-if.md) describes:
+`{{test}}` and `{{_loop_index}}` reach every effect in the body however deeply it is wrapped — an `if` branch, a grouping `dynamic`, an inner loop. An inner loop's `as` shadows the outer's if they share a name; give them different names. A CEL condition in the body reads the same two as `state.test` and `state.iter.index`, and a branch step reads the branch's earlier steps, as [If](07-if.md) describes:
 
 ```yaml
 - type: loop

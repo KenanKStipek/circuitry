@@ -199,7 +199,7 @@ def test_while_model_condition_does_not_carry_over_a_previous_answer_on_error() 
 
 
 # --------------------------------------------------------------------------
-# Guidebook regression: chapter 1's `is_vegetarian` classifier pattern.
+# Guidebook regression: chapter 2's `is_vegetarian` classifier pattern.
 # --------------------------------------------------------------------------
 
 
@@ -218,7 +218,7 @@ class ClassifierAdapter:
 
 
 def test_guidebook_is_vegetarian_boolean_prompt_decodes_a_natural_reply() -> None:
-    """docs/guidebook/01-prompt.md's `is_vegetarian` example, driven by a
+    """docs/guidebook/02-prompt.md's `is_vegetarian` example, driven by a
     scripted adapter that answers the way a real model does.
     """
     orch = {

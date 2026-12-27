@@ -4,7 +4,7 @@
 
 Part II closed the loop inside one document. Part III is the machine meeting the world, and the first thing it meets is *other documents*. An orchestration that does one thing well — critique a draft, extract fields, pick one of several candidates — is worth calling from other orchestrations, and calling it should be as safe as calling a function: it gets the inputs you hand it, nothing else; it hands back the outputs it declared, nothing else. That is the `use` effect, and the contract it calls through is the `interface`.
 
-Orchestrations as organs. The curation library is the organ bank. And — the reason this chapter sits where it does — composition is the prerequisite for [decomposition](11-decomposition.md), where the runtime uses the same mechanism to run plans it wrote itself.
+Orchestrations as organs. The curation library is the organ bank. And — the reason this chapter sits where it does — composition is the prerequisite for [decomposition](14-decomposition.md), where the runtime uses the same mechanism to run plans it wrote itself.
 
 ## `use` — the composition effect
 
@@ -15,8 +15,8 @@ Use ::= { type: 'use', name: NAME,
           inputs?: { NAME: value | TEMPLATE | {from: PATH} … },   — become the child's input.*
           outputs?: { NAME: OutputDecl … },              — omitted ⇒ full child namespace exposed
           allow_tools?: PLUGIN_NAME*,                    — for a generated inline child
-          retries?: Retry, expect?: Expect,              — see chapter 5
-          resume?: 'continue' | 'restart',               — default continue (chapter 13)
+          retries?: Retry, expect?: Expect,              — see chapters 6 and 18
+          resume?: 'continue' | 'restart',               — default continue (chapter 17)
           on_error?: 'fail'|'skip'|'continue',
           label?: TEMPLATE, description?: STRING }
 
@@ -62,7 +62,7 @@ A rendered string always arrives as text, so a list interpolated with `{{{…}}}
   validate: true
 ```
 
-Triple-stache matters here: the plan is YAML, and `{{…}}` would HTML-escape its quotes. An `inline` child is the mechanism under the [reflector](08-reflector.md) and under [decomposition](11-decomposition.md); they add the planning directive and the bookkeeping, and delegate the execution to exactly this.
+Triple-stache matters here: the plan is YAML, and `{{…}}` would HTML-escape its quotes. An `inline` child is the mechanism under the [reflector](09-reflector.md) and under [decomposition](14-decomposition.md); they add the planning directive and the bookkeeping, and delegate the execution to exactly this.
 
 A child whose `inline:` is rendered this way — its structure only exists because a prompt wrote it, not because the author did — is held to a narrower set of limits than an author-written `inline:` with only values templated in: it may use only the tool providers this document already uses itself, plus whatever this `use` effect's own literal `allow_tools:` adds, and it can never widen the shell allowlist past what the host config and this document's own `shell` effects already allow. `run_checks` above needs `allow_tools: [<provider>]` for any tool its generated plan calls that `plan_checks`'s own document doesn't otherwise use. Those same limits reach every document nested inside it too — including a further `use: path:`/`ref:` child, which no longer gets a fresh ceiling of its own just because it names a separate file. See [the orchestration reference](../orchestration-reference.md#generated-documents-and-tools) and the [threat model](../threat-model.md#11-generated-documents) for the full rule.
 
@@ -125,7 +125,7 @@ effects:
     then: []
 ```
 
-Three effects and no model call. `test_run` runs pytest with the caller's arguments (`params_json` passes the array as an array; [Tools and persistence](13-tools-and-persistence.md) explains it). `failures` pulls the failing test ids out of pytest's summary. `verdict` exists for its decision alone: a named `if` records `result`, and the interface hands it back as `passed`.
+Three effects and no model call. `test_run` runs pytest with the caller's arguments (`params_json` passes the array as an array; [Tools](05-tools.md) explains it). `failures` pulls the failing test ids out of pytest's summary. `verdict` exists for its decision alone: a named `if` records `result`, and the interface hands it back as `passed`.
 
 Two things happen when a `use` calls a document with an interface. **Required inputs are validated** — a caller that omits `repo` fails with *missing required input 'repo' declared in orchestration interface* before the child runs a single effect. And **outputs are auto-generated**: the caller's mapping is the child's `interface.outputs`, so callers do not repeat dot-paths, and the child can rename its internal effects without breaking anyone. The `use` in the first example could drop its `outputs:` block entirely.
 
@@ -138,7 +138,7 @@ interface:
     verbose: {type: boolean, default: false}
 ```
 
-The interface is also what `cof info` prints, what `cof list` shows as inputs, and what the [wizard](12-surfaces.md) reads when it composes library entries into a draft. Declare one on anything reusable-shaped.
+The interface is also what `cof info` prints, what `cof list` shows as inputs, and what the [wizard](15-running.md#cof-gen-and-cof-wizard) reads when it composes library entries into a draft. Declare one on anything reusable-shaped.
 
 A declared input has one spelling inside the document — `{{input.repo}}` in templates, `state.input.repo` in CEL — and the compiler holds you to it, unless an effect somewhere in scope is also named `repo`: then the effect wins (the same nearest-wins rule bare sibling references follow everywhere else), and `repo` the declared input is unreachable bare at all from there:
 

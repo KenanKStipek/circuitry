@@ -1,13 +1,13 @@
 """Every YAML example in docs/guidebook/ is executable doctrine.
 
-The guidebook's promise (docs/guidebook/README.md, "How to read the examples")
+The guidebook's promise (docs/guidebook/front.md, "How to read the examples")
 is that positive examples validate and anti-patterns provably do not. This
 test holds the prose to it:
 
 * a ```yaml block whose first line starts with ``# ✗`` (and is not
-  ``# ✗ runtime``) must FAIL validation;
+  ``# ✗ at run time``) must FAIL validation;
 * a block whose first line starts with ``# ⚠`` must validate WITH warnings;
-* a block whose first line starts with ``# ✗ runtime`` documents a shape the
+* a block whose first line starts with ``# ✗ at run time`` documents a shape the
   validator cannot catch — it must still validate cleanly, since the whole
   point is that it goes green;
 * every other block that is an orchestration (has a top-level ``effects:``)
@@ -33,6 +33,12 @@ import yaml
 from circuitry import validate_orchestration
 
 GUIDEBOOK = Path("docs/guidebook")
+# The running example as it stands after a chapter: NN-name.yml.
+EXAMPLES = sorted((GUIDEBOOK / "examples").glob("*.yml"))
+# Chapters whose code fits a printed page.
+FITTING_CHAPTERS = ["01-first-run.md"]
+PAGE_WIDTH = 68
+CODE_BLOCK = re.compile(r"^```[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 FENCE = re.compile(r"^```yaml[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
 
@@ -56,7 +62,7 @@ def _body(block: str) -> str:
 
 def _classify(block: str) -> str | None:
     first = block.lstrip().splitlines()[0] if block.strip() else ""
-    if first.startswith("# ✗ runtime"):
+    if first.startswith("# ✗ at run time"):
         return "runtime"
     if first.startswith("# ✗"):
         return "reject"
@@ -151,3 +157,35 @@ def test_guidebook_example(name: str, line: int, block: str, tmp_path: Path) -> 
 
 def test_guidebook_has_examples() -> None:
     assert len(_CASES) > 20, "the guidebook lost its examples"
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=[path.name for path in EXAMPLES])
+def test_example_file(path: Path) -> None:
+    assert (GUIDEBOOK / f"{path.stem}.md").exists(), "named after no chapter"
+    report = validate_orchestration(orchestration_path=path)
+    assert report["ok"], report["errors"]
+    assert not report["warnings"]
+
+
+def test_the_first_example_is_what_its_chapter_arrives_at() -> None:
+    """The chapter shows the whole document, then its second step again, better."""
+    text = (GUIDEBOOK / "01-first-run.md").read_text(encoding="utf-8")
+    steps = [b for b in FENCE.findall(text) if "- type: prompt" in b]
+    whole, reply = steps
+    arrived = whole[: whole.index("  - type: prompt\n    name: reply")] + reply
+    assert (GUIDEBOOK / "examples" / "01-first-run.yml").read_text("utf-8") == arrived
+
+
+def test_code_fits_a_printed_page() -> None:
+    blocks = {
+        name: "\n".join(CODE_BLOCK.findall((GUIDEBOOK / name).read_text("utf-8")))
+        for name in FITTING_CHAPTERS
+    }
+    blocks |= {path.name: path.read_text("utf-8") for path in EXAMPLES}
+    long = [
+        f"{name}: {line}"
+        for name, text in blocks.items()
+        for line in text.splitlines()
+        if len(line) > PAGE_WIDTH
+    ]
+    assert not long, long

@@ -30,7 +30,7 @@ cof eject agents/agent_loop --out my_agent.yml   # a local copy to change
 The document names no `adapter:` and no `model:`, so it runs on whatever you
 configured: your `default_adapter`/`default_model`, a profile, or
 `--adapter`/`--model` on the command line (see
-[Configuration](guidebook/04-configuration.md)). The model must reliably return
+[Configuration](guidebook/11-configuration.md)). The model must reliably return
 one JSON object for each request, so a very small local model can stop more
 often on schema retries than a larger one.
 
@@ -149,7 +149,7 @@ lets this agent run and blocks every other plugin. It does not keep a changed
 copy read-only: `fs` can also write and delete, and the `git` plugin runs any
 subcommand it is given. A copy with a `write_file` branch or a `git commit`
 branch passes the same `enabled_tools` list. See [Threat Model](threat-model.md)
-and [Configuration](guidebook/04-configuration.md).
+and [Configuration](guidebook/11-configuration.md).
 
 ## Limits
 
