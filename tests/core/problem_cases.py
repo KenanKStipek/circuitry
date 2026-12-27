@@ -318,6 +318,25 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "effects:\n  - {typ: yield, name: a, template: x}\n",
         "unknown-key", "effects[0].typ", "typ", "type",
     ),
+    "near miss of a tool": (
+        "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n",
+        "unknown-tool", "effects[0].provider", "rigrep", "ripgrep",
+    ),
+    "a tool there isn't, in an inline": (
+        "effects:\n  - {type: use, name: u, inline: 'effects: [{type: tool, name: a, provider: nosuch}]'}\n",
+        "unknown-tool", "effects[0].inline", "inline", None,
+    ),
+    "near miss of an adapter": (
+        "adapter: olama\neffects:\n" + STEP, "invalid-value", "adapter", "olama", "ollama",
+    ),
+    "near miss of an adapter, with a model": (
+        "effects:\n  - {type: prompt, name: a, template: x, provider: 'opneai:gpt'}\n",
+        "invalid-value", "effects[0].provider", "'opneai:gpt'", "openai",
+    ),
+    "near miss of an adapter in a fallback": (
+        "effects:\n  - {type: prompt, name: a, template: x, provider_fallbacks: [antropic]}\n",
+        "invalid-value", "effects[0].provider_fallbacks[0]", "antropic", "anthropic",
+    ),
     "Windows line endings and text beyond ASCII": (
         "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",
         "unknown-key", "effects[0].labl", "labl", "label",

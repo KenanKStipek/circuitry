@@ -44,7 +44,7 @@ from ..core.document_check import (
     unknown_key_warnings,
 )
 from ..core.dynamic import DynamicRuntime
-from ..core.finding import Finding
+from ..core.finding import Finding, Rewrite
 from ..core.interface_inputs import check_interface_inputs
 from ..core.label import clean_label as _clean_label
 from ..core.label import render_document_label
@@ -53,6 +53,7 @@ from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.problems import finding_of, problems
 from ..core.prompt_files import document_folder
 from ..core.prompt_record import prompt_sent_errors
+from ..core.provider_names import misspelled_adapters, unknown_tool_findings
 from ..core.report import build_report_payload
 from ..core.runtime_plugins import (
     PLUGIN_CONTRACT_VERSION,
@@ -1955,6 +1956,19 @@ def _coded(sentences: Iterable[str], code: str) -> list[str]:
     ]
 
 
+def _about_adapter(
+    sentence: str, slips: list[tuple[str, Finding]], warnings: list[str]
+) -> str:
+    """What preflight says, with the place and the fix if it is about an adapter
+    that is misspelled. That one's own warning goes: it is the same mistake."""
+    for name, found in slips:
+        if f"Unknown adapter: {name!r}." in sentence and found in warnings:
+            warnings.remove(found)
+            meant = found.fix.text if isinstance(found.fix, Rewrite) else ""
+            return found.saying(f"{sentence} Did you mean {meant!r}?")
+    return sentence
+
+
 def _validate(
     orchestration_path: Path,
     *,
@@ -2062,6 +2076,12 @@ def _validate(
                 "warnings": lint_warnings,
             }
 
+        # A check says this of the document, whether or not it looks at what
+        # this machine has. A run doesn't: an `on_error` may let it go on.
+        tool_errors = unknown_tool_findings(orch)
+        if tool_errors:
+            return {"ok": False, "errors": tool_errors, "warnings": lint_warnings}
+
         # Allowlist gate. Skipped when caller supplies no config — keeps
         # programmatic callers (tests, MCP server, internal scripts)
         # default-open. The CLI resolves a config from disk + env vars and
@@ -2153,6 +2173,8 @@ def _validate(
         from ..core.lint import splitting_merge_warnings
 
         lint_warnings += splitting_merge_warnings(orch, merged_runtime)
+        adapter_slips = misspelled_adapters(orch, merged_runtime)
+        lint_warnings += [found for _name, found in adapter_slips]
         secret_sources = secret_definition_sources(
             named_secrets,
             config_runtime=config.runtime if config is not None else None,
@@ -2280,17 +2302,21 @@ def _validate(
                 file_cache=file_cache,
                 run_adapter=run_adapter,
             )
-            preflight_errors = format_preflight_errors(hard_results)
+            preflight_errors = [
+                _about_adapter(error, adapter_slips, lint_warnings)
+                for error in format_preflight_errors(hard_results)
+            ]
             if preflight_errors:
                 return {
                     "ok": False,
                     "errors": _coded(preflight_errors, "not-ready"),
                     "warnings": lint_warnings,
                 }
-            lint_warnings = [
-                *lint_warnings,
-                *_coded(format_preflight_warnings(soft_results), "not-ready"),
+            preflight_warnings = [
+                _about_adapter(warning, adapter_slips, lint_warnings)
+                for warning in format_preflight_warnings(soft_results)
             ]
+            lint_warnings = [*lint_warnings, *_coded(preflight_warnings, "not-ready")]
             web_search_engines = [
                 result.message
                 for label, result in preflight_results

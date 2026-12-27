@@ -168,6 +168,7 @@ pub mod pipeline;
 pub mod profile;
 pub mod project_root;
 pub mod prompt_files;
+pub mod provider_names;
 pub mod reflector_prime;
 pub mod schema_instance;
 pub mod state_ns;

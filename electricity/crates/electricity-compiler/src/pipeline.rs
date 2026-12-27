@@ -25,7 +25,8 @@
 use crate::finding::{Code, Finding, messages};
 use crate::{
     CheckOptions, CheckReport, CompileError, DocumentOrigin, RunCheckError, compile_document,
-    compose, cycles, digest, groups, lint, load, load_document, structural, structural_errors,
+    compose, cycles, digest, groups, lint, load, load_document, provider_names, structural,
+    structural_errors,
 };
 use electricity_bytecode::{DocumentInfo, Program};
 use electricity_value::{Dict, Value};
@@ -917,6 +918,13 @@ pub(crate) fn check_document(
         return checked;
     }
 
+    // A check says this of the document. A run doesn't: an `on_error` may let
+    // it go on.
+    checked.errors = provider_names::unknown_tool_findings(document);
+    if !checked.errors.is_empty() {
+        return checked;
+    }
+
     let program = match compile(document) {
         Ok(program) => &*checked.program.insert(program),
         Err(err) => {
@@ -930,6 +938,8 @@ pub(crate) fn check_document(
     // The first of these that finds something is what is reported.
     let merged_runtime = merged_runtime_block(options, document);
     let runtime = merged_runtime.as_ref();
+    let adapters = provider_names::misspelled_adapters(document, runtime);
+    checked.warnings.extend(adapters);
     let mut errors = concurrency_config_errors(runtime);
     if errors.is_empty() {
         errors = electricity_config::prompt_sent_errors(runtime);

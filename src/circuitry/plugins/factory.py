@@ -671,9 +671,13 @@ SUPPORTED_PLUGINS = tuple(_supported_names())
 
 
 def unknown_plugin_message(plugin_name: str) -> str:
+    from ..core.document_check import only_close_name
+
     supported = ", ".join(_supported_names())
+    meant = only_close_name(plugin_name, PLUGIN_REGISTRY)
+    hint = f" Did you mean {meant!r}?" if meant is not None else ""
     return (
-        f"Unknown plugin: {plugin_name!r}. Supported plugins: {supported}. "
+        f"Unknown plugin: {plugin_name!r}.{hint} Supported plugins: {supported}. "
         "Check the 'provider' field on your tool effect."
     )
 

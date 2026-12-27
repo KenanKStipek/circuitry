@@ -22,7 +22,7 @@
 //! Circuitry's own VM.
 
 pub mod adapter;
-pub mod adapter_names;
+pub use electricity_bytecode::adapter_names;
 pub mod complexity;
 pub mod compose;
 pub mod decompose;

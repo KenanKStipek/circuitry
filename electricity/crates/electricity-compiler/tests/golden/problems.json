@@ -521,6 +521,17 @@
         "document_path": "",
         "span": null,
         "fix": null
+      },
+      {
+        "code": "invalid-value",
+        "severity": "warning",
+        "message": "effects[1].body[2].provider_fallbacks[1]: there is no adapter 'litellm/x' — did you mean 'litellm'?",
+        "document_path": "effects[1].body[2].provider_fallbacks[1]",
+        "span": "17:90@566-17:99@575",
+        "fix": [
+          "17:90@566-17:99@575",
+          "litellm"
+        ]
       }
     ]
   },
@@ -4568,11 +4579,11 @@
     ],
     "problems": [
       {
-        "code": "prompt-reference",
+        "code": "unknown-tool",
         "severity": "error",
-        "message": "Prompt composition errors:\n  - effects[1]: '{{> t1}}' names effect 't1' (type 'tool'), which is neither a 'yield' nor a text 'prompt'.",
-        "document_path": "effects[1]",
-        "span": "5:4@96-7:27@147",
+        "message": "effects[0]: Unknown plugin: 'process'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "document_path": "effects[0].provider",
+        "span": "3:14@51-3:21@58",
         "fix": null
       }
     ]
@@ -4717,11 +4728,11 @@
     ],
     "problems": [
       {
-        "code": "prompt-reference",
+        "code": "unknown-tool",
         "severity": "error",
-        "message": "Prompt composition errors:\n  - effects[0]: '{{> nope}}' does not name a declared prompt or effect.",
-        "document_path": "effects[0]",
-        "span": "1:4@13-4:40@99",
+        "message": "effects[0]: Unknown plugin: 'process'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "document_path": "effects[0].provider",
+        "span": "3:14@51-3:21@58",
         "fix": null
       }
     ]
@@ -7393,6 +7404,93 @@
         "fix": [
           "1:5@14-1:8@17",
           "type"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a tool",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n",
+    "problems": [
+      {
+        "code": "unknown-tool",
+        "severity": "error",
+        "message": "effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "document_path": "effects[0].provider",
+        "span": "1:36@45-1:42@51",
+        "fix": [
+          "1:36@45-1:42@51",
+          "ripgrep"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a tool there isn't, in an inline",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: use, name: u, inline: 'effects: [{type: tool, name: a, provider: nosuch}]'}\n",
+    "problems": [
+      {
+        "code": "unknown-tool",
+        "severity": "error",
+        "message": "effects[0].inline: effects[0]: Unknown plugin: 'nosuch'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "document_path": "effects[0].inline",
+        "span": "1:25@34-1:31@40",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "near miss of an adapter",
+    "entry": "doc.yml",
+    "text": "adapter: olama\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "warning",
+        "message": "adapter: there is no adapter 'olama' — did you mean 'ollama'?",
+        "document_path": "adapter",
+        "span": "0:9@9-0:14@14",
+        "fix": [
+          "0:9@9-0:14@14",
+          "ollama"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of an adapter, with a model",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: prompt, name: a, template: x, provider: 'opneai:gpt'}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "warning",
+        "message": "effects[0].provider: there is no adapter 'opneai' — did you mean 'openai'?",
+        "document_path": "effects[0].provider",
+        "span": "1:51@60-1:63@72",
+        "fix": [
+          "1:52@61-1:58@67",
+          "openai"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of an adapter in a fallback",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: prompt, name: a, template: x, provider_fallbacks: [antropic]}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "warning",
+        "message": "effects[0].provider_fallbacks[0]: there is no adapter 'antropic' — did you mean 'anthropic'?",
+        "document_path": "effects[0].provider_fallbacks[0]",
+        "span": "1:62@71-1:70@79",
+        "fix": [
+          "1:62@71-1:70@79",
+          "anthropic"
         ]
       }
     ]

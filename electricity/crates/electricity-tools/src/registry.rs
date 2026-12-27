@@ -203,15 +203,6 @@ pub fn plugin_config_slice(runtime_config: &Value, plugin_name: &str) -> Value {
     }
 }
 
-/// `plugins/factory.py::unknown_plugin_message`.
-pub fn unknown_plugin_message(name: &str) -> String {
-    format!(
-        "Unknown plugin: {}. Supported plugins: {}. Check the 'provider' field on your tool effect.",
-        Value::Str(name.to_string()).py_repr(),
-        crate::plugin_names::PLUGIN_NAMES.join(", ")
-    )
-}
-
 /// `plugins/factory.py::build_plugin`. *plugin_name* is normalized the
 /// same way (`.strip().lower()`) before lookup; *runtime_config* is the
 /// merged `runtime:` block [`electricity_vm::RunContext::runtime_config`]
@@ -229,7 +220,7 @@ pub fn build_plugin(
     let table = builders();
     let builder = table.get(normalized.as_str()).ok_or_else(|| ToolError {
         py_class: crate::PyExc::ValueError,
-        message: unknown_plugin_message(&normalized),
+        message: electricity_compiler::provider_names::unknown_plugin_message(&normalized),
         cause: crate::ErrorCause::None,
     })?;
     builder(&cfg)

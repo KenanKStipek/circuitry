@@ -599,7 +599,8 @@ def check_use_path_children(
     A failure here is this function's whole point (#832): resolving,
     parsing, validating and compiling a child are exactly what the real
     run does before running it, so skipping any of them silently would
-    let `cof check` pass a root whose run fails. A legacy
+    let `cof check` pass a root whose run fails. So does a tool that no
+    computer has, which is looked for in a `ref:` child, too (#1110). A legacy
     `orchestration:` child the filesystem can't resolve is still followed
     through the library, same as the run's own fallback, but checked
     limited (``trusted=False``) rather than inheriting the root's, since
@@ -632,6 +633,7 @@ def check_use_path_children(
     from .compiler import compile_orchestration, unknown_concurrency_group_errors
     from .document_check import structural_errors
     from .library_ref import LibraryRefError, build_registry, resolve_ref
+    from .provider_names import unknown_tool_findings
     from .use import (
         orchestration_not_found_message,
         path_not_found_message,
@@ -640,6 +642,7 @@ def check_use_path_children(
 
     root_identity = str(document_path(root_path)) if root_path is not None else None
     seen: set[tuple[str, bool, bool]] = set()
+    seen_entries: set[tuple[str, bool]] = set()
     failures: list[tuple[str, str]] = []
     warnings: list[tuple[str, str]] = []
     #: (label, message) -> whether it is currently reported as an error --
@@ -812,6 +815,7 @@ def check_use_path_children(
                     )
                     continue
 
+            report_unknown_tools(child_orch, resolved, effect_tolerant)
             visit(
                 child_orch,
                 child_document_dir,
@@ -820,6 +824,47 @@ def check_use_path_children(
                 effect_tolerant,
                 child_came_in,
             )
+
+        for effect, effect_tolerant in _use_effects_by_tolerance(orch, tolerant=tolerant):
+            if ref := _text_in(effect, "ref"):
+                visit_entry("ref", ref, document_dir, effect_tolerant, came_in)
+
+    def report_unknown_tools(orch: dict[str, Any], path: Path, tolerant: bool) -> None:
+        if errors := unknown_tool_findings(orch):
+            report(
+                tolerant,
+                str(path),
+                f"Orchestration {path} validation failed:\n"
+                + "\n".join(f"  - {error}" for error in errors),
+            )
+
+    def visit_entry(
+        kind: str, value: str, folder: Path | None, tolerant: bool, came_in: Path | None
+    ) -> None:
+        """A library's document, and what it uses in turn, belongs to somebody
+        else: only a tool that no computer has is looked for in it (#1110).
+        One that isn't there is preflight's to report."""
+        try:
+            registry = get_registry()
+        except LibrarySourceError:
+            return
+        found = follow_use(
+            kind, value, parent_dir=folder, came_in=came_in, registry=registry,
+            runtime=runtime,
+        )  # fmt: skip
+        if found is None or (str(found.path), tolerant) in seen_entries:
+            return
+        seen_entries.add((str(found.path), tolerant))
+        entry = load_orch(found.named, file_cache=file_cache)
+        report_unknown_tools(entry, found.path, tolerant)
+        for effect, effect_tolerant in _use_effects_by_tolerance(entry, tolerant=tolerant):
+            ref = _text_in(effect, "ref")
+            path = _text_in(effect, "path") or _text_in(effect, "orchestration")
+            if ref or path:
+                kind = "ref" if ref else "path"
+                visit_entry(
+                    kind, ref or path, found.path.parent, effect_tolerant, found.came_in
+                )
 
     root_came_in = None
     if root_path is not None and is_cached(root_path):

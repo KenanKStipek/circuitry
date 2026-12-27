@@ -1519,7 +1519,14 @@ async fn attempt_once<R: ParamsCtx>(
         UseSource::Inline(_) | UseSource::InlineDocument(_)
     ) {
         // Before the first step, not in the middle (#1096).
-        let unknown = crate::generated_doc::unknown_tool_errors(&loaded.document);
+        // Also what only the tests of this workspace build.
+        let is_known = |name: &str| {
+            electricity_tools::supported_names()
+                .iter()
+                .any(|it| it == name)
+        };
+        let unknown =
+            electricity_compiler::provider_names::unknown_tool_errors(&loaded.document, &is_known);
         if !unknown.is_empty() {
             return Err(not_retried(unknown.join("; ")));
         }
