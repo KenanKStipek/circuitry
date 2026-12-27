@@ -27,7 +27,6 @@ The second is `test_durations.py`. Two of its tests fail, for the reason that th
 
 ```python
 import pytest
-
 from durations import parse_duration
 
 
