@@ -97,8 +97,9 @@ subset of the language:
   when it is loaded.
 - **Versioning.** electricity shares the Python package's version and
   release tags. Each [release](https://github.com/KenanKStipek/circuitry/releases)
-  has its binaries for macOS (Apple silicon), Linux (x86_64 and arm64) and
-  Windows (x86_64 and arm64) beside the Python wheel, marked as a preview,
+  has its binaries for macOS (Apple silicon and Intel), Linux (x86_64 and
+  arm64) and Windows (x86_64 and arm64) beside the Python wheel, marked as a
+  preview. [Circuitry Studio](../docs/studio.md)'s packages bring it along,
   and the container image is
   `ghcr.io/kenankstipek/electricity:<version>`. Progress is tracked in
   issue #358.
