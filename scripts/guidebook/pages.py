@@ -9,7 +9,7 @@ index become `\\ix{n}`. For print, a link becomes what a reader of paper can use
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +22,8 @@ Change = Callable[[Node], "list[Node] | None"]
 TEXT_WIDTH, COLUMN_SPACE = 394.0, 10.0
 #: The sizes of a table's text and code in points.
 TABLE_TEXT, TABLE_CODE = 9.0, 8.0
+#: How much of a table's width the first column may take to stay on one line.
+FIRST_COLUMN = 0.36
 
 _ESCAPES = {
     "\\": r"\textbackslash{}",
@@ -56,7 +58,7 @@ def latex_code(code: str) -> str:
     for i, char in enumerate(code):
         out.append(_ESCAPES.get(char, char))
         rest = len(code) - i - 1
-        if len(code) > 15 and char in "/_.=,:-" and i >= 3 and rest >= 3 and code[i + 1] not in "/_.=,:-":
+        if len(code) > 12 and char in "/_.=,:-" and i >= 3 and rest >= 3 and code[i + 1] not in "/_.=,:-":
             out.append(r"\codebreak{}")
     return r"\code{" + "".join(out) + "}"
 
@@ -170,14 +172,14 @@ def column_widths(rows: list[list[str]]) -> list[float] | None:
     """How wide each column of the table *rows* gets, or `None` if every cell fits into one line.
 
     The first column says what a row is about, so it isn't wrapped unless it
-    would take more than half of the page. The others share what is left."""
+    would take more than a third of the page. The others share what is left."""
     columns = list(zip(*rows, strict=True))
     room = TEXT_WIDTH - COLUMN_SPACE * (len(columns) - 1)
     natural = [max(map(width, column)) * 1.03 + 1 for column in columns]
     if sum(natural) <= room:
         return None
     least = [max(map(_longest_word, column)) * 1.03 + 1 for column in columns]
-    least[0] = max(least[0], min(natural[0], room / 2))
+    natural[0] = least[0] = max(least[0], min(natural[0], room * FIRST_COLUMN))
     # The widest cells give way first, all to the same limit.
     low, high = 0.0, room
     for _ in range(40):
@@ -188,12 +190,14 @@ def column_widths(rows: list[list[str]]) -> list[float] | None:
     return [share + max(0.0, room - sum(shares)) * share / sum(shares) for share in shares]
 
 
-def _size_columns(table: Node) -> None:
+def _size_columns(table: Node) -> bool:
+    """Gives the columns of *table* their widths. Says whether some of its cells take several lines."""
     _, _, columns, head, bodies, foot = table["c"]
     rows = [*head[1], *(row for body in bodies for row in [*body[2], *body[3]]), *foot[1]]
     widths = column_widths([[plain(cell[4]) for cell in row[1]] for row in rows])
     for i, column in enumerate(columns):
-        column[1] = {"t": "ColWidthDefault"} if widths is None else {"t": "ColWidth", "c": widths[i] / TEXT_WIDTH}
+        column[1] = {"t": "ColWidthDefault"} if widths is None else {"t": "ColWidth", "c": widths[i] / sum(widths)}
+    return widths is not None
 
 
 # --- everything -----------------------------------------------------------------------------------
@@ -213,16 +217,6 @@ def with_marks(document: Node, mark: Callable[[int], Node]) -> Node:
         return None
 
     return {**document, "blocks": _change(document["blocks"], change)}
-
-
-def _tables(node: Any) -> Iterable[Node]:
-    if isinstance(node, list):
-        for item in node:
-            yield from _tables(item)
-    elif isinstance(node, dict):
-        if node.get("t") == "Table":
-            yield node
-        yield from _tables(node.get("c"))
 
 
 def for_pages(
@@ -246,6 +240,10 @@ def for_pages(
                 return [block]
             # What pandoc calls a function is a key there, and `cd` or `sh` here.
             return [_raw(r"\begingroup\nokeys"), block, _raw(r"\endgroup")]
+        if kind == "Table":
+            wrapped = _size_columns(node)
+            table = {"t": "Table", "c": _change(node["c"], change)}
+            return [_raw(r"\begingroup\wrappedrows"), table, _raw(r"\endgroup")] if wrapped else [table]
         if kind == "Image":
             (name, classes, more), caption, (target, title) = node["c"]
             if target.endswith(".png"):  # as large as 300 dots per inch allow
@@ -258,8 +256,6 @@ def for_pages(
     blocks = document["blocks"]
     if paper:
         blocks = _on_paper(blocks, repository)
-    for table in _tables(blocks):
-        _size_columns(table)
     return {**document, "blocks": _change(blocks, change)}
 
 

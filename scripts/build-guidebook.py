@@ -109,7 +109,7 @@ ROMAN = ("I", "II", "III", "IV")
 #: Fifty-seven lines of code fill a page.
 WHOLE, BEGINNING = 18, 8
 #: How much higher a line of a table is than a line of code.
-TABLE_LINE = 1.2
+TABLE_LINE = 1.23
 #: The signs that the text's face or that of the headings lacks.
 SIGNS = "✗⚠✓≥∈⇒⇔⊕→↑↓▸◆"
 
@@ -324,7 +324,11 @@ def assemble(
         md = _pin_chapter_anchor(md, anchors[name])
         if for_epub:
             md = re.sub(r"^## ", f"## {number}. ", md, count=1, flags=re.MULTILINE)
-        return _rewrite_links(md, anchors).strip() + "\n\n"
+        md = _rewrite_links(md, anchors).strip() + "\n\n"
+        if for_epub:
+            return md
+        name = Path(name).stem
+        return _latex(f"\\chapterbegins{{{name}}}") + md + _latex(f"\\chapterends{{{name}}}")
 
     front = front_matter(places)
 
@@ -566,20 +570,15 @@ def _build_pdf(target: Path, work: Path, entries: Sequence[book_index.Entry], *,
 
 
 def _typeset(work: Path, entries: Sequence[book_index.Entry]) -> None:
-    """Runs XeTeX on `book.tex` until the numbers of the pages stay, and writes the index in between."""
-    before = ""
-    for _ in range(6):
-        _run(["xelatex", "-interaction=nonstopmode", "-halt-on-error", "book.tex"], cwd=work)
-        aux = (work / "book.aux").read_text(encoding="utf-8")
-        if aux == before:
-            break
-        before = aux
-        found = {int(number): page for number, page in re.findall(r"\\ixat\{(\d+)\}\{(\w+)\}", aux)}
-        written = book_index.to_latex(entries, found, pages.latex_text, pages.latex_code)
-        index = f"\\begin{{theguideindex}}\n{written}\\end{{theguideindex}}\n"
-        (work / "book-index.tex").write_text(index, encoding="utf-8")
-    else:
-        sys.exit("the numbers of the pages don't settle")
+    """Runs XeTeX on `book.tex`, and once more with less space between the
+    paragraphs of the chapters that end with a few lines on a page of their own."""
+    tighter: set[str] = set()
+    short = _settle(work, entries, tighter)
+    if short:
+        _settle(work, entries, short)
+        # Where that didn't bring the lines back, it isn't worth it.
+        tighter = short - _short_ends(work)
+        _settle(work, entries, tighter)
     log = (work / "book.log").read_text(encoding="utf-8", errors="replace")
     wide = [line for line in log.splitlines() if (m := OVERFULL.match(line)) and float(m[1]) > 1]
     missing = sorted({line for line in log.splitlines() if line.startswith("Missing character")})
@@ -587,6 +586,33 @@ def _typeset(work: Path, entries: Sequence[book_index.Entry]) -> None:
         print("\n".join(["these don't fit, or aren't in the face:", *wide, *missing]), file=sys.stderr)
 
 
+def _settle(work: Path, entries: Sequence[book_index.Entry], tighter: set[str]) -> set[str]:
+    """Runs XeTeX until the numbers of the pages stay, and writes the index in between.
+    Returns what `_short_ends` says of the result."""
+    (work / "tighter.tex").write_text("".join(f"\\tighter{{{name}}}\n" for name in sorted(tighter)), encoding="utf-8")
+    before = ""
+    for _ in range(6):
+        _run(["xelatex", "-interaction=nonstopmode", "-halt-on-error", "book.tex"], cwd=work)
+        aux = (work / "book.aux").read_text(encoding="utf-8")
+        if aux == before:
+            return _short_ends(work)
+        before = aux
+        found = {int(number): page for number, page in re.findall(r"\\ixat\{(\d+)\}\{(\w+)\}", aux)}
+        written = book_index.to_latex(entries, found, pages.latex_text, pages.latex_code)
+        index = f"\\begin{{theguideindex}}\n{written}\\end{{theguideindex}}\n"
+        (work / "book-index.tex").write_text(index, encoding="utf-8")
+    sys.exit("the numbers of the pages don't settle")
+
+
+def _short_ends(work: Path) -> set[str]:
+    """The chapters whose last page has less than `SHORT_END` points of text."""
+    aux = (work / "book.aux").read_text(encoding="utf-8")
+    top = 720 - 0.8 * 72
+    ends = re.findall(r"\\lastline\{([\w-]+)\}\{(\d+)\}", aux)
+    return {name for name, height in ends if top - int(height) / 65781.76 < SHORT_END}
+
+
+SHORT_END = 100
 OVERFULL = re.compile(r"Overfull \\hbox \(([\d.]+)pt too wide\)")
 
 

@@ -15,12 +15,12 @@
   BoldFont=*-Bold,BoldItalicFont=*-BoldItalic]
 % Inline code is as high as the letters around it. Its hyphen isn't one to break at:
 % \codebreak says where a line may end, without a sign that isn't in the name.
-\setmonofont{DejaVu Sans Mono}[Scale=MatchLowercase,HyphenChar=None]
+\setmonofont{DejaVu Sans Mono}[Scale=MatchLowercase,HyphenChar=None,NFSSFamily=guidecode]
 % Blocks of code use rigid spaces, so that columns stay columns.
 \newfontfamily\codefont{DejaVu Sans Mono}[WordSpace={1,0,0},HyphenChar=None]
-\newfontfamily\headfont{NunitoSans}[Path=$fonts$/,Extension=.ttf,UprightFont=*-SemiBold,BoldFont=*-Bold]
-\newfontfamily\plainheadfont{NunitoSans}[Path=$fonts$/,Extension=.ttf,UprightFont=*-Regular,BoldFont=*-SemiBold]
-\newfontfamily\lightheadfont{NunitoSans}[Path=$fonts$/,Extension=.ttf,UprightFont=*-Light]
+\newfontfamily\headfont{NunitoSans}[Ligatures=TeX,Path=$fonts$/,Extension=.ttf,UprightFont=*-SemiBold,BoldFont=*-Bold]
+\newfontfamily\plainheadfont{NunitoSans}[Ligatures=TeX,Path=$fonts$/,Extension=.ttf,UprightFont=*-Regular,BoldFont=*-SemiBold]
+\newfontfamily\lightheadfont{NunitoSans}[Ligatures=TeX,Path=$fonts$/,Extension=.ttf,UprightFont=*-Light]
 \newfontfamily\symbolfont{DejaVu Sans}[Scale=MatchLowercase]
 \usepackage{newunicodechar}
 % A sign that a face lacks comes from DejaVu Sans, and in code from its upright letters.
@@ -42,8 +42,16 @@ $endfor$
 
 % --- Paragraphs ----------------------------------------------------------
 \usepackage{microtype}
+% The text's hyphens and periods hang a little into the margin, but not those of code.
+\SetProtrusion{encoding=*,family=guidecode}{}
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{6.5pt plus 1.5pt minus 0.5pt}
+\newcommand{\normalparskip}{\setlength{\parskip}{6.5pt plus 1.5pt minus 0.5pt}}
+\normalparskip
+% The script names the chapters that get a little less space, so that no page has only their last lines.
+\newcommand{\tighter}[1]{\@namedef{tighter@#1}{\setlength{\parskip}{5.2pt plus 0.5pt minus 0.7pt}}}
+\newcommand{\chapterbegins}[1]{\normalparskip\@nameuse{tighter@#1}}
+\newcommand{\chapterends}[1]{\par\pdfsavepos\protected@write\@auxout{}{\string\lastline{#1}{\noexpand\the\pdflastypos}}}
+\newcommand{\lastline}[2]{}
 \setlength{\emergencystretch}{3em}
 \setlength{\topsep}{0pt}
 \raggedbottom
@@ -66,6 +74,11 @@ $endif$
 \DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\{\},
   formatcom=\codefont\codesize\def\signfont{\codefont\upshape},frame=leftline,framerule=0.6pt,framesep=8pt,rulecolor=\color{rule}}
 \fvset{listparameters={\setlength{\topsep}{2.5pt}\setlength{\partopsep}{0pt}}}
+% fancyvrb would let a page end after the first line of a block, or before the last one.
+\def\FV@ListProcessLine@i#1{\hbox{\FV@ListProcessLine{#1}}\nobreak\let\FV@ProcessLine\FV@ListProcessLine@ii}
+\def\FV@ListProcessLine@iii#1{\nobreak\box\@tempboxa\nobreak\setbox\@tempboxa=\FV@ListProcessLine{#1}%
+  \let\FV@ProcessLine\FV@ListProcessLine@iv}
+\def\FV@ListProcessLine@iv#1{\penalty\interlinepenalty\box\@tempboxa\nobreak\setbox\@tempboxa=\FV@ListProcessLine{#1}}
 % A new page, unless that many lines of code still fit on this one.
 \newcommand{\roomfor}[1]{\par\penalty-100\begingroup
   \dimen@=#1\dimexpr10.6pt\relax \dimen@ii=\pagegoal \advance\dimen@ii-\pagetotal
@@ -75,7 +88,9 @@ $endif$
 \setlength{\tabcolsep}{5pt}
 \setlength{\heavyrulewidth}{0.7pt}\setlength{\lightrulewidth}{0.5pt}\setlength{\arrayrulewidth}{0.5pt}
 \setlength{\aboverulesep}{2.5pt}\setlength{\belowrulesep}{2.5pt}
-\setlength{\LTpre}{9pt}\setlength{\LTpost}{9pt}
+\setlength{\LTpre}{10pt}\setlength{\LTpost}{3pt}
+% A little space tells the rows of a table apart that has some of several lines.
+\newcommand{\wrappedrows}{\setlength{\extrarowheight}{2.5pt}}
 \setlength{\LTleft}{0pt}
 \renewcommand{\arraystretch}{1.12}
 \newcommand{\real}[1]{#1}
@@ -109,6 +124,8 @@ $endif$
 \titleformat{\subsection}{\headfont\fontsize{11}{13.5}\selectfont\raggedright}{}{0pt}{}
 \titlespacing*{\subsection}{0pt}{12pt plus 3pt minus 1pt}{2pt}
 \setcounter{secnumdepth}{1}
+% At least three lines follow a heading on its page.
+\pretocmd{\section}{\roomfor{8}}{}{\errmessage{section}}
 
 % A part has a page of its own, with the loop of Circuitry's mark on it.
 \newcommand{\partpage}[2]{\vspace*{1.35in}%
@@ -157,10 +174,10 @@ $endif$
 \newcommand{\tocpage}{\makebox[1.8em][r]{\thecontentspage}}
 \titlecontents{part}[0pt]{\addvspace{17pt}\headfont\bfseries\fontsize{12}{15}\selectfont}{}{}
   {\hfill\thecontentspage}[\nopagebreak]
-\titlecontents{chapter}[1.9em]{\addvspace{8pt}\headfont\fontsize{10}{13}\selectfont}
+\titlecontents{chapter}[1.9em]{\addvspace{7pt}\headfont\fontsize{10}{12.8}\selectfont}
   {\contentslabel{1.9em}}{\hspace*{-1.9em}}{\hfill\tocpage}[\nopagebreak]
-\titlecontents{section}[4.5em]{\fontsize{9.2}{12}\selectfont}
-  {\contentslabel{2.6em}}{}{\tocdots\tocpage}
+\titlecontents{section}[4.9em]{\fontsize{9.2}{11.8}\selectfont}
+  {\contentslabel{2.8em}}{}{\tocdots\tocpage}
 
 % --- The index -----------------------------------------------------------
 % A mark says on which page it is; the script writes the index from that.
@@ -198,6 +215,7 @@ $endif$
 \makeatother
 
 \begin{document}
+\InputIfFileExists{tighter.tex}{}{}
 \frontmatter
 \input{first.tex}
 $body$
