@@ -4,6 +4,6 @@ A desktop app for macOS, Linux and Windows where you write a Circuitry document,
 
 ![The Flow of a run](design/flow.png)
 
-It isn't released yet. So far there are its window and its themes, and the screens are empty: [app/README.md](app/README.md) says how to build and start it. [DESIGN.md](DESIGN.md) says what it will be, and [#1022](https://github.com/KenanKStipek/circuitry/issues/1022) where it stands.
+It isn't released yet. So far there are its window, its themes and the Write screen, where a document is text and drawing at once. It can't run one yet: [app/README.md](app/README.md) says how to build and start it. [DESIGN.md](DESIGN.md) says what it will be, and [#1022](https://github.com/KenanKStipek/circuitry/issues/1022) where it stands.
 
 The pictures are drawn by a page in [`design/source`](design/source/studio.html). Open it in a browser with `?s=run&play=4` to watch the run in them, and add `&theme=gruvbox-light` for another theme.

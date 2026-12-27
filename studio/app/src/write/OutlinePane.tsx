@@ -15,21 +15,24 @@ export function OutlinePane() {
   const [folded, setFolded] = createSignal<StepId[]>([]);
   const steps = createMemo(() => writing.inspection()?.outline.steps ?? []);
   const branches = createMemo(() => allSteps(steps()).flatMap(({ step }) => (step.steps.length > 0 ? [step.document_path] : [])));
-  const row = (step: Step, level: number) => (
-    <TreeItem class="tree-branch" value={step.document_path} branch={step.steps.length > 0}>
-      <div class="tree-row" style={{ "--level": level }}>
-        <span class={["tree-sign", { steers: SIGNS[step.kind] === "◆" }]}>
-          {folded().includes(step.document_path) ? "▸" : (SIGNS[step.kind] ?? "·")}
-        </span>
-        <TreeItemLabel class="tree-name">{nameOf(step)}</TreeItemLabel>
-        <span class="tree-aside">{step.kind}</span>
-      </div>
-      <Show when={step.steps.length > 0}>
-        <TreeGroup>
-          <For each={step.steps}>{(inside) => row(inside, level + 1)}</For>
-        </TreeGroup>
-      </Show>
-    </TreeItem>
+  // By its place in the document, so that a row stays while its step is written.
+  const rows = (steps: () => Step[], level: number) => (
+    <For each={steps()} keyed={(step) => step.document_path}>
+      {(step) => (
+        <TreeItem class="tree-branch" value={step().document_path} branch={step().steps.length > 0}>
+          <div class="tree-row" style={{ "--level": level }}>
+            <span class={["tree-sign", { steers: SIGNS[step().kind] === "◆" }]}>
+              {folded().includes(step().document_path) ? "▸" : (SIGNS[step().kind] ?? "·")}
+            </span>
+            <TreeItemLabel class="tree-name">{nameOf(step())}</TreeItemLabel>
+            <span class="tree-aside">{step().kind}</span>
+          </div>
+          <Show when={step().steps.length > 0}>
+            <TreeGroup>{rows(() => step().steps, level + 1)}</TreeGroup>
+          </Show>
+        </TreeItem>
+      )}
+    </For>
   );
   return (
     <Pane
@@ -53,7 +56,7 @@ export function OutlinePane() {
             void writing.enter(id);
           }}
         >
-          <For each={steps()}>{(step) => row(step, 0)}</For>
+          {rows(steps, 0)}
         </Tree>
       </Show>
     </Pane>

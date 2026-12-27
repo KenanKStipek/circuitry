@@ -94,6 +94,18 @@ test("words that are typed change nothing in the outline and the drawing", async
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.changes)).toBeDefined();
 });
 
+test("a step that gets another name keeps its row", async ({ page }) => {
+  await open(page);
+  const row = page.locator(".tree-row", { hasText: "patch" });
+  await row.evaluate((element) => element.setAttribute("data-seen", ""));
+  await page.locator(".cm-line", { hasText: "name: patch" }).click();
+  await page.keyboard.press("End");
+  for (const _letter of "patch") await page.keyboard.press("Backspace");
+  await page.keyboard.type("change");
+  await expect(page.locator(".tree-row[data-seen]")).toContainText("change");
+  await expect(page.locator('[data-step="effects[1].then[0].body[0]"]')).toContainText("change");
+});
+
 test("everything fits in the smallest window, with the files in a drawer", async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await page.goto("/?platform=macos");
