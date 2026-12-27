@@ -55,6 +55,7 @@
 @import "./drawing/drawing.css";
 @import "./write/write.css";
 @import "./write/editor.css";
+@import "./electricity/electricity.css";
 
 @layer base {
   html,
@@ -268,6 +269,7 @@
 
   /* The last two lines. */
   .totals {
+    position: relative;
     flex: none;
     height: 42px;
     padding: 9px 18px 0;

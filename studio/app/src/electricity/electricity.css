@@ -1,0 +1,31 @@
+@layer components {
+  /* Over the end of the totals: a long path gives way to it. */
+  .electricity-line {
+    position: absolute;
+    inset: 9px 18px auto auto;
+    padding-inline-start: 16px;
+    background: var(--c-background);
+    color: var(--c-fg-muted);
+  }
+  .electricity-line .warning {
+    color: var(--c-warning);
+  }
+  .electricity {
+    width: 540px;
+  }
+  .electricity p {
+    overflow-wrap: anywhere;
+  }
+  .electricity p + p,
+  .electricity pre {
+    margin-top: 8px;
+  }
+  .electricity pre {
+    padding: 8px 12px;
+    overflow-x: auto;
+    border-radius: 6px;
+    background: var(--c-bg-inset);
+    font: 450 14px/22px var(--mono);
+    user-select: text;
+  }
+}

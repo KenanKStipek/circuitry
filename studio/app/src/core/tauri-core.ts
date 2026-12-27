@@ -39,6 +39,8 @@ export const tauriCore: Core = {
   },
   engines: () => commands.engines(),
   chooseElectricity: () => commands.chooseElectricity(),
+  lookForElectricity: () => commands.lookForElectricity(),
+  replaceElectricity: (asked, replace) => commands.replaceElectricity(asked, replace),
   startRun: (document, inputs, options) => commands.startRun(document, inputs, options),
   async stopRun(id) {
     await commands.stopRun(id);

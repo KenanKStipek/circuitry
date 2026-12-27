@@ -5,6 +5,7 @@ import { CommandPalette } from "./commands/CommandPalette";
 import { HelpSheet } from "./commands/HelpSheet";
 import { isFunctionKey, isTyping, matchesKeys } from "./commands/keys";
 import type { Core } from "./core/core";
+import { ElectricityDialogs, ElectricityLine } from "./electricity/ElectricityLine";
 import { KeyLine } from "./frame/KeyLine";
 import { TopBar } from "./frame/TopBar";
 import { createPressSwitch } from "./kit/press";
@@ -74,6 +75,7 @@ export function App(props: AppProps) {
       .then(() => props.core.onLeave(() => studio.leaveWindow()))
       .then(() => studio.openLastFolder())
       .then(() => props.core.pageReady())
+      .then(() => studio.electricity.look())
       .catch((error: unknown) => toast.error(String(error)));
     // Another program can change a file while this window has the focus, but mostly it did before.
     const look = () => void (document.hasFocus() && studio.writing.look());
@@ -152,6 +154,7 @@ export function App(props: AppProps) {
             <span class="muted"> now. Choose a dark theme and a light one.</span>
           </Show>
         </Show>
+        <ElectricityLine />
       </p>
       <KeyLine />
       <CommandPalette />
@@ -159,6 +162,7 @@ export function App(props: AppProps) {
       <NewDocument />
       <Difference />
       <LeaveDialog />
+      <ElectricityDialogs />
       <Toasts />
     </Tabs>
   );

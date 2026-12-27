@@ -1,7 +1,7 @@
 import { Text } from "@codemirror/state";
 import { changeBetween, placeOf } from "../write/places";
 import type { Position } from "./bindings";
-import type { Core, Inspection, Platform, Settings, Theme } from "./core";
+import type { Core, ElectricityReport, Inspection, Platform, Settings, Theme } from "./core";
 import recordedThemes from "./recorded-themes.json";
 import { standInFolder } from "./stand-in-folder";
 import { standInRuns } from "./stand-in-runs";
@@ -61,11 +61,37 @@ const NOTHING: Inspection = {
   unsupported: [],
 };
 
+const NO_REPORT: ElectricityReport = {
+  line: "",
+  news: null,
+  problem: null,
+  older: null,
+  asks: false,
+  path_advice: null,
+};
+
+/** What the app says of electricity at its start. */
+const electricityReports: Record<string, ElectricityReport> = {
+  new: {
+    ...NO_REPORT,
+    line: "electricity 0.4.0 in ~/.local/bin",
+    news: "electricity 0.4.0 is in ~/.local/bin now",
+    path_advice: { folder: "~/.local/bin", line: 'export PATH="$HOME/.local/bin:$PATH"', file: "~/.zshrc" },
+  },
+  older: {
+    ...NO_REPORT,
+    line: "electricity 0.3.0 in ~/bin, older than the Studio’s 0.4.0",
+    older: { place: "~/bin/electricity", version: "0.3.0", ours: "0.4.0" },
+    asks: true,
+  },
+};
+
 /**
  * Stands in for the app in a plain browser (`pnpm dev`) and in tests: recorded themes, settings
  * kept by the browser, and a folder that is always the same. `?platform=windows` in the address
  * shows another system's keys, and `?theme=nord` starts with another theme. Runs are recorded too
- * (`stand-in-runs.ts`).
+ * (`stand-in-runs.ts`). `?electricity=new` is a first start, `?electricity=older` one with somebody
+ * else's older electricity.
  */
 export function standInCore(address = new URLSearchParams(location.search)): Core {
   const platform = (address.get("platform") ?? "macos") as Platform;
@@ -92,5 +118,11 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
       document.documentElement.dataset.ready = "true";
     },
     ...standInRuns(address),
+    lookForElectricity: async () => electricityReports[address.get("electricity") ?? "none"] ?? NO_REPORT,
+    replaceElectricity: async (_asked, replace) => ({
+      ...(replace ? electricityReports.new! : electricityReports.older!),
+      asks: false,
+      path_advice: null,
+    }),
   };
 }

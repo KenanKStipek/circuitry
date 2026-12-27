@@ -172,3 +172,25 @@ test("the focus is always visible", async ({ page, browserName }) => {
   expect([...seen].join("|")).toContain("Resize Themes");
   expect([...seen].join("|")).toContain("Help");
 });
+
+test("somebody else's older electricity is only replaced after a yes, which can come later", async ({ page }) => {
+  await open(page, "&electricity=older");
+  const question = page.getByRole("dialog", { name: "Replace the Older electricity?" });
+  await expect(question).toContainText("~/bin/electricity is electricity 0.3.0. This Studio brings 0.4.0.");
+  await page.getByRole("button", { name: "Keep 0.3.0" }).click();
+  await expect(question).toBeHidden();
+  await page.getByRole("button", { name: "older than the Studio’s 0.4.0" }).click();
+  await page.getByRole("button", { name: "Replace It with 0.4.0" }).click();
+  await expect(question).toBeHidden();
+  await expect(page.getByText("electricity 0.4.0 in ~/.local/bin")).toBeInViewport({ ratio: 1 });
+});
+
+test("a first start says how a terminal finds electricity", async ({ page }) => {
+  await open(page, "&electricity=new");
+  const advice = page.getByRole("dialog", { name: "Use electricity in a Terminal" });
+  await expect(advice).toContainText('export PATH="$HOME/.local/bin:$PATH"');
+  await page.keyboard.press("Enter");
+  await expect(advice).toBeHidden();
+  await page.keyboard.press("2");
+  await expect(heading(page)).toHaveText("Flow");
+});

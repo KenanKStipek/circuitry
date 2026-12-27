@@ -1,6 +1,7 @@
 import { createContext, createSignal, useContext, type Accessor } from "solid-js";
 import type { AppInfo, Core, OpenedFolder, Settings, Theme } from "./core/core";
 import type { DrawingControls } from "./drawing/Drawing";
+import { createElectricity } from "./electricity/electricity";
 import { toast } from "./kit/toast";
 import { createWriting } from "./write/writing";
 import { nextTheme, themeInUse, themeNamed, withFollowSystem, withTheme } from "./themes/choose-theme";
@@ -49,6 +50,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   };
 
   const writing = createWriting({ core, failed });
+  const electricity = createElectricity({ core, failed });
   const [leaving, setLeaving] = createSignal<Leaving | null>(null);
   const [newDocumentOpen, setNewDocumentOpen] = createSignal(false);
   const [differenceOpen, setDifferenceOpen] = createSignal(false);
@@ -113,6 +115,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     show: showTab,
     /** The files that are open for writing. */
     writing,
+    electricity,
     /** What is asked before unsaved changes are left. */
     leaving,
     leave,

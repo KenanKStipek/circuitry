@@ -2,6 +2,7 @@ import type {
   AppInfo as BoundAppInfo,
   Changes_Serialize,
   Condition_Serialize,
+  ElectricityReport_Serialize,
   Engines_Serialize,
   Example,
   FileText,
@@ -9,6 +10,7 @@ import type {
   Key_Serialize,
   Look_Serialize,
   MenuCommand_Deserialize,
+  OlderElectricity,
   OpenedFolder_Serialize,
   OpenFile,
   Outline_Serialize,
@@ -39,6 +41,7 @@ export type {
   Folder_Serialize as Folder,
   Limit,
   MenuPlace,
+  OlderElectricity,
   OpenFile,
   Platform,
   ProjectFile,
@@ -59,6 +62,7 @@ export type OpenedFolder = OpenedFolder_Serialize;
 export type Look = Look_Serialize;
 export type Written = Written_Serialize;
 export type Engines = Engines_Serialize;
+export type ElectricityReport = ElectricityReport_Serialize;
 export type RunOptions = RunOptions_Serialize;
 export type RunNews = RunNews_Serialize;
 export type RunView = RunView_Serialize;
@@ -113,6 +117,10 @@ export interface Core {
   engines(): Promise<Engines>;
   /** Asks for the electricity to use, with the system's dialog. Answers with null for "never mind". */
   chooseElectricity(): Promise<Engines | null>;
+  /** Looks for electricity at the start. Where there is none, the app puts its own in place. */
+  lookForElectricity(): Promise<ElectricityReport>;
+  /** Whether the app's own replaces the older one that the report `asked` about. */
+  replaceElectricity(asked: OlderElectricity, replace: boolean): Promise<ElectricityReport>;
   /** Starts a run of a document of the open folder, by its path in it. Answers with the run's id. */
   startRun(document: string, inputs: RunInput[], options: RunOptions): Promise<string>;
   /** Asks a run that the Studio started to stop. The second time it ends at once. */
