@@ -8,6 +8,10 @@
 
 **Chain.** A group whose steps run one after the other. Each can read what the ones before it left.
 
+**Condition.** The question that an `if` or a `while` asks: a rule in CEL, a question to a model, or one to a decision model.
+
+**Decision model.** A model that answers a question with a number: how likely it is that the answer is yes.
+
 **Document.** A YAML file that says what a run does: a list of steps, and the limits they work in. The reference also calls it an *orchestration*.
 
 **Effect.** What the reference and the program's messages call a step.
@@ -20,15 +24,23 @@
 
 **Input.** A value that the run gets from outside, for instance with `-e name=World`. A document reads it as `{{input.name}}`.
 
+**Loop.** A step that runs the steps in its body more than once: for each entry of a list, or as long as a condition is a yes.
+
 **MCP.** The Model Context Protocol, a common way for services to offer tools to programs that work with models.
 
 **Model.** What answers a prompt: a language model on your computer or at a provider.
 
+**Pass.** One time through the body of a loop. Each has its own place in the state, `iter_0`, `iter_1` and so on.
+
 **Path.** Where a value is in the state: the names from the top down to it, such as `prime.facts.value.kind`.
+
+**Plan.** A list of steps that a model writes for a `reflector` while the document runs. It is checked and then run as a document of its own.
 
 **Prompt.** A step that sends text to a model and keeps the answer.
 
 **Reference.** `{from: <path>}` in a step's parameters. It hands over the value at that path as it is.
+
+**Reflector.** A step that asks a model for a plan, checks it, and runs it.
 
 **Run.** One execution of a document, from the first step to the last.
 

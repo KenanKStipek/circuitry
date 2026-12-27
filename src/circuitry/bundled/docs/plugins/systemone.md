@@ -211,7 +211,7 @@ record the state ([an error may quote it](#security)). Such a condition counts a
 using the `systemone` tool: for a server's tool allowlist, for capability consent
 (`network`), and for what a generated document may use
 (`allow_tools: [systemone]`). See
-[If](../guidebook/07-if.md#calibrated-mode-decision) for when to use it.
+[If](../guidebook/07-if.md#how-sure) for when to use it.
 
 ## Output
 
