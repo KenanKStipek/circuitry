@@ -559,6 +559,12 @@ fn a_program_that_the_document_names_starts_only_after_a_yes_and_one_of_a_used_d
         project.join(name)
     };
     let ((own, own_ran), (other, other_ran)) = (program("own.sh"), program("other.sh"));
+    // The engine wants the one of the person's settings to be there before it starts.
+    let (configured, configured_ran) = program("configured.sh");
+    let config = desk.places.home.join(".config/circuitry/config.json");
+    let mut all: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    all["runtime"]["adapters"]["claude_code"] = json!({"binary": configured});
+    std::fs::write(&config, all.to_string()).unwrap();
     let mut page = desk.open();
     let own = document("own.yml", &own);
     let before = page.runs.before_run(&own, None).unwrap();
@@ -593,7 +599,7 @@ fn a_program_that_the_document_names_starts_only_after_a_yes_and_one_of_a_used_d
         std::fs::remove_file(&own_ran).unwrap();
         page = desk.open();
     }
-    assert!(!other_ran.exists());
+    assert!(!other_ran.exists() && !configured_ran.exists());
 }
 
 #[test]
