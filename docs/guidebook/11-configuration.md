@@ -110,7 +110,17 @@ jq .runtime.effective_settings.sources.model run.json
 
 The first is the model that answered. The second is who chose the model of the run: `cli`, `profile`, `orchestration` (the document), `config` or `default`.
 
-**The documents that a document calls** run with the settings of the run. A `model` at the top of `agent/bug.yml` counts when you run that file, and not when `triage.yml` calls it. A profile can't reach into it either: it knows the steps of the document that you run, and those only. That is why `laptop.yml` names the large model for the run and the small one for the exceptions. All the hard steps are in the documents that are called.
+**The documents that a document calls** run with the settings of the run. A `model` at the top of `agent/bug.yml` counts when you run that file, and not when `triage.yml` calls it. A profile can't name a step in there: it knows the steps of the document that you run, and those only. What it can do is name a model for the call:
+
+```yaml
+effects:
+  repair:
+    model: qwen4
+```
+
+`repair` is a `use`, so every prompt in `repair.yml` runs with `qwen4`, and in the documents that it calls, too. A step that names its own model keeps it. This beats `--model`, and `meta.model_reason` of those prompts is `profile`. It works for `provider` in the same way.
+
+`laptop.yml` does it the other way round. It names the large model for the run and the small one for the exceptions, because nearly all the hard steps are in the documents that are called.
 
 ## What else a profile can do
 
@@ -244,7 +254,7 @@ One run is no comparison, though. Chapter 13 goes a step further, and lets Circu
 
 **The model of one provider goes to another.** A step says `provider: openai`, and your `default_model` is `molmo3:8b`. The default is for every adapter, so OpenAI is asked for a model that it has never heard of. Name both: `provider: "openai:gpt-6-luna"` is the adapter and its model in one.
 
-**`--model` seems to do nothing.** The step names its own model, or a profile does it for the step. `meta.model_reason` is `explicit` then. Change it in the profile.
+**`--model` seems to do nothing.** The step names its own model, or a profile does it for the step. `meta.model_reason` is `explicit` then. A profile's model for a step that calls another document beats `--model`, too, for the prompts in that document, and the reason is `profile`. Change it in the profile.
 
 **The document is tied to your computer.** With `adapter: ollama` and `model: molmo3:8b` at the top, nobody else can run it as it is, and `runtime.adapters` with your addresses in it makes it worse. All of this belongs in your configuration or in a profile.
 

@@ -883,6 +883,8 @@ mod tests {
                 allow_tools: std::collections::BTreeSet::new(),
                 force_generated: false,
                 generating_effect_path_override: None,
+                model: None,
+                provider: None,
             }),
         )
     }
@@ -1795,6 +1797,8 @@ mod tests {
                 allow_tools: std::collections::BTreeSet::new(),
                 force_generated: false,
                 generating_effect_path_override: None,
+                model: None,
+                provider: None,
             }),
         );
         let program = program_with_root(root_block(vec![use_op]));
@@ -1944,6 +1948,8 @@ mod tests {
                 allow_tools: std::collections::BTreeSet::new(),
                 force_generated: false,
                 generating_effect_path_override: None,
+                model: None,
+                provider: None,
             }),
         );
         let if_op = Op {
@@ -2179,6 +2185,8 @@ mod tests {
                 allow_tools: std::collections::BTreeSet::new(),
                 force_generated: false,
                 generating_effect_path_override: None,
+                model: None,
+                provider: None,
             }),
         );
         let program = program_with_root(root_block(vec![use_op]));
@@ -2207,6 +2215,8 @@ mod tests {
                 allow_tools: std::collections::BTreeSet::new(),
                 force_generated: false,
                 generating_effect_path_override: None,
+                model: None,
+                provider: None,
             }),
         );
         let program = program_with_root(root_block(vec![use_op]));
@@ -2356,6 +2366,8 @@ mod tests {
                 allow_tools: std::collections::BTreeSet::new(),
                 force_generated: false,
                 generating_effect_path_override: None,
+                model: None,
+                provider: None,
             }),
         );
         let program = program_with_root(root_block(vec![prompt, use_op]));

@@ -315,12 +315,14 @@ recomputation:
 - **model** — `meta.model`, the model actually about to be dispatched.
 - **why** — `meta.model_reason`: `router` when the band decided, `explicit`
   when the effect names its own `model:` (or a profile override does),
-  `default` when it inherits the run's. A band naming a different model than
+  `profile` when a profile names one for the `use` step that called the
+  document, `default` when it inherits the run's. A band naming a different model than
   the one on the line is not a contradiction — it is the router deferring, and
   `why` says to whom.
 
 `--quiet` and `--json` both suppress it, same as the rest of a run's prose
-output. It composes with `--verbose`: the two report different things (token
+output. With `--tail`, it goes to stderr, and so does what `--verbose` prints.
+It composes with `--verbose`: the two report different things (token
 counts and timing vs. score and model choice), so nothing is printed twice.
 
 #### Try it: one orchestration, three answers

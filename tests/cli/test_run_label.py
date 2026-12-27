@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("typer")
-from typer.testing import CliRunner
+from typer.testing import BytesIOCopy, CliRunner
 
 from circuitry.cli.app import _label_override_header_line, app
 
@@ -89,14 +89,16 @@ def test_label_override_header_line_is_none_when_cleaning_empties_it() -> None:
     assert _label_override_header_line("   ") is None
 
 
-def test_cli_label_markup_does_not_crash_the_run_header(tmp_path: Path) -> None:
+def test_cli_label_markup_does_not_crash_the_run_header(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A `--label` value that looks like Rich markup must not raise
     `MarkupError` when the run header prints it (not under `--quiet`/`--json`,
-    forced here with `--tail` since the test harness's own stdout isn't a
-    terminal).
+    so on a terminal, which the test harness's own stdout isn't).
     """
+    monkeypatch.setattr(BytesIOCopy, "isatty", lambda self: True)
     orch = _write(tmp_path / "doc.yml", "effects:\n" + _tool_step())
-    result = runner.invoke(app, ["run", str(orch), "--label", "[/x]", "--tail"])
+    result = runner.invoke(app, ["run", str(orch), "--label", "[/x]"])
     assert result.exit_code == 0, result.output
     assert "Label (override): [/x]" in result.output
 

@@ -144,7 +144,8 @@ still wants (see [Complexity Configuration §Precedence](complexity-config.md#pr
 **Model chain** — what actually dispatches, and where the router sits in it:
 
 ```
-profile effect override (model)  >  per-effect model:  >  --model  >
+profile effect override (model)  >  per-effect model:  >
+profile override (model) of the `use` that called the document  >  --model  >
 profile effect override (routing pin)  >  ROUTER  >
 orchestration model:  >  config default_model
 ```
@@ -170,7 +171,7 @@ The band is recorded at `meta.complexity.band` even on an effect the router
 never actually decided — a pinned `model:`, an opted-out profile effect —
 so you can always see what routing *would* have picked without removing the
 override to find out. `meta.model_reason` is the field that says whether the
-band actually applied (`router`) or was deferred to (`explicit`, `default`).
+band actually applied (`router`) or was deferred to (`explicit`, `profile`, `default`).
 
 ## Worked example
 

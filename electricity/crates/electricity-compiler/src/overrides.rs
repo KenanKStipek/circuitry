@@ -115,7 +115,15 @@ fn apply_fields(
                 tool_op.provider = provider.to_string();
             }
         }
-        LeafKind::Use(_) | LeafKind::Yield(_) | LeafKind::Reflector(_) | LeafKind::Report(_) => {}
+        LeafKind::Use(use_op) => {
+            if let Some(model) = model {
+                use_op.model = Some(model.to_string());
+            }
+            if let Some(provider) = provider {
+                use_op.provider = Some(provider.to_string());
+            }
+        }
+        LeafKind::Yield(_) | LeafKind::Reflector(_) | LeafKind::Report(_) => {}
     }
     Ok(())
 }
@@ -503,6 +511,30 @@ mod tests {
             prompt_op.routing_override,
             Some(RoutingOverride::Bool(false))
         );
+    }
+
+    #[test]
+    fn model_and_provider_apply_to_a_use() {
+        let mut program = compile("effects:\n  - {type: use, name: child, ref: some-entry}\n");
+        let effects = overrides_of(&[(
+            "child",
+            &[
+                ("model", Value::Str("big".to_string())),
+                ("provider", Value::Str("xai".to_string())),
+            ],
+        )]);
+        apply_effect_overrides(&mut program, &effects, None).unwrap();
+        let NodeKind::Control(region) = &program.root.kind else {
+            unreachable!()
+        };
+        let NodeKind::Leaf(leaf) = &find(block_ops(region), "child").kind else {
+            panic!("expected a leaf")
+        };
+        let LeafKind::Use(use_op) = leaf.as_ref() else {
+            panic!("expected a use")
+        };
+        assert_eq!(use_op.model.as_deref(), Some("big"));
+        assert_eq!(use_op.provider.as_deref(), Some("xai"));
     }
 
     #[test]

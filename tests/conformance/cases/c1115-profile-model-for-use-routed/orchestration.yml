@@ -1,0 +1,6 @@
+name: c1115-profile-model-for-use-routed
+adapter: scripted
+model: m1
+effects:
+  - {type: use, name: plain, path: ask.yml}
+  - {type: use, name: sized, path: ask.yml}

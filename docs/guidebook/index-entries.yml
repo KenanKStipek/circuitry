@@ -492,9 +492,6 @@
     - term: "\"expect failed\""
       at:
         - [18-testing, "Either the tests pass, or at least one"]
-    - term: "\"host_claude only accepts Claude-family models\""
-      at:
-        - [19-embedding, "If your configuration names a model"]
     - term: "\"is a state namespace\""
       at:
         - [04-state, "In a template this is one more path to nothing"]
@@ -1062,9 +1059,6 @@
 - term: outputs of a document
   at:
     - [10-composition, "An output has a `path`"]
-- term: "`override_model`"
-  at:
-    - [19-embedding, "Tell Claude to start the run with"]
 - term: parallel steps
   at:
     - [03-dynamic, "`flow: tree` means all at once"]
@@ -1172,7 +1166,7 @@
   sub:
     - term: and called documents
       at:
-        - [11-configuration, "A profile can't reach into it either"]
+        - [11-configuration, "A profile can't name a step in there"]
     - term: inputs in
       at:
         - [11-configuration, "are values that you'd otherwise pass"]
@@ -1534,7 +1528,7 @@
     - [07-if, "asks the same server"]
 - term: "`--tail` and `--quiet`"
   at:
-    - [15-running, "you get the value of the last step"]
+    - [15-running, "gives another program, or a file, the value"]
 - term: "`temperature`"
   at:
     - [02-prompt, "`temperature` and `stop` work"]

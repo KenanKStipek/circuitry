@@ -142,7 +142,7 @@ def _invoke(tmp_path: Path, orch: Path, *extra: str) -> Any:
     # ``--tail`` opts out of the CliRunner's non-tty auto-detection (which
     # otherwise forces --quiet/--json on every invocation — see run_cmd's
     # "Auto-pipe detection"), so the explain-routing lines actually reach
-    # captured stdout instead of being suppressed before we can assert on them.
+    # captured stderr instead of being suppressed before we can assert on them.
     return runner.invoke(
         app,
         [
@@ -170,7 +170,7 @@ def test_prints_one_line_per_prompt_in_dispatch_order_with_routing_on(
     result = _invoke(tmp_path, orch, "--explain-routing")
 
     assert result.exit_code == 0, result.stdout
-    lines = [line for line in result.stdout.splitlines() if "score" in line]
+    lines = [line for line in result.stderr.splitlines() if "score" in line]
     assert len(lines) == 2
     # Declaration order: "first" (default model) dispatches before "second"
     # (its own pinned model).
@@ -207,7 +207,7 @@ def test_a_routed_effect_reads_why_router(tmp_path: Path) -> None:
     )
 
     assert result.exit_code == 0, result.stdout
-    lines = [line for line in result.stdout.splitlines() if "score" in line]
+    lines = [line for line in result.stderr.splitlines() if "score" in line]
     assert len(lines) == 2
     # "first" inherits the run default, so the router takes it; "second" pins
     # its own model, so the router defers and says so on the same line as the
@@ -223,7 +223,7 @@ def test_states_routing_off_but_still_shows_the_score(tmp_path: Path) -> None:
     result = _invoke(tmp_path, orch, "--explain-routing")
 
     assert result.exit_code == 0, result.stdout
-    lines = [line for line in result.stdout.splitlines() if "score" in line]
+    lines = [line for line in result.stderr.splitlines() if "score" in line]
     assert len(lines) == 2
     assert all("routing off" in line for line in lines)
     assert all("band" not in line for line in lines)
@@ -234,8 +234,8 @@ def test_emits_nothing_when_scoring_is_disabled(tmp_path: Path) -> None:
     result = _invoke(tmp_path, orch, "--explain-routing")
 
     assert result.exit_code == 0, result.stdout
-    assert "score" not in result.stdout
-    assert "▸" not in result.stdout
+    assert "score" not in result.output
+    assert "▸" not in result.output
 
 
 def test_quiet_suppresses_it_even_when_requested(tmp_path: Path) -> None:
@@ -243,8 +243,8 @@ def test_quiet_suppresses_it_even_when_requested(tmp_path: Path) -> None:
     result = _invoke(tmp_path, orch, "--explain-routing", "--quiet")
 
     assert result.exit_code == 0, result.stdout
-    assert "▸" not in result.stdout
-    assert "score" not in result.stdout
+    assert "▸" not in result.output
+    assert "score" not in result.output
 
 
 def test_without_the_flag_nothing_is_printed(tmp_path: Path) -> None:
@@ -252,7 +252,7 @@ def test_without_the_flag_nothing_is_printed(tmp_path: Path) -> None:
     result = _invoke(tmp_path, orch)
 
     assert result.exit_code == 0, result.stdout
-    assert "▸" not in result.stdout
+    assert "▸" not in result.output
 
 
 def test_last_replays_the_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -270,4 +270,4 @@ def test_last_replays_the_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
     replayed = runner.invoke(app, ["run", "--last"])
     assert replayed.exit_code == 0, replayed.stdout
-    assert "▸" in replayed.stdout
+    assert "▸" in replayed.stderr

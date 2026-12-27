@@ -469,6 +469,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         },
         "path_explicit_outputs" | "path_record_children" => {
             let mut outputs = IndexMap::new();
@@ -486,6 +488,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
                 allow_tools: std::collections::BTreeSet::new(),
                 force_generated: false,
                 generating_effect_path_override: None,
+                model: None,
+                provider: None,
             }
         }
         "path_auto_outputs_from_interface" => {
@@ -504,6 +508,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
                 allow_tools: std::collections::BTreeSet::new(),
                 force_generated: false,
                 generating_effect_path_override: None,
+                model: None,
+                provider: None,
             }
         }
         "path_interface_error_not_retried" => UseOp {
@@ -522,6 +528,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         },
         "path_cycle" => UseOp {
             resume_mode: electricity_bytecode::ResumeMode::Continue,
@@ -536,6 +544,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         },
         "retried_failing_expect_then_fails" => UseOp {
             resume_mode: electricity_bytecode::ResumeMode::Continue,
@@ -555,6 +565,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         },
         "on_error_skip_absorbs_failure" => UseOp {
             resume_mode: electricity_bytecode::ResumeMode::Continue,
@@ -571,6 +583,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         },
         "inline_quirk_q3" => {
             let mut inputs = IndexMap::new();
@@ -602,6 +616,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
                     allow_tools: std::collections::BTreeSet::new(),
                     force_generated: false,
                     generating_effect_path_override: None,
+                    model: None,
+                    provider: None,
                 },
                 Value::Dict(ctx_dict),
             );
@@ -624,6 +640,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
                 allow_tools: std::collections::BTreeSet::new(),
                 force_generated: false,
                 generating_effect_path_override: None,
+                model: None,
+                provider: None,
             }
         }
         "inline_validation_failure_wrapped" => UseOp {
@@ -643,6 +661,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         },
         "inline_validation_failure_unwrapped" => UseOp {
             resume_mode: electricity_bytecode::ResumeMode::Continue,
@@ -661,6 +681,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         },
         "record_children_clean_node" => {
             let mut inputs = IndexMap::new();
@@ -692,6 +714,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
                 allow_tools: std::collections::BTreeSet::new(),
                 force_generated: false,
                 generating_effect_path_override: None,
+                model: None,
+                provider: None,
             }
         }
         "full_namespace_clean_node" => {
@@ -728,6 +752,8 @@ fn case_use_op(name: &str) -> (UseOp, Value) {
                 allow_tools: std::collections::BTreeSet::new(),
                 force_generated: false,
                 generating_effect_path_override: None,
+                model: None,
+                provider: None,
             }
         }
         other => panic!("unknown end-to-end corpus case {other:?}"),

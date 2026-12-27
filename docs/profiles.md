@@ -110,7 +110,33 @@ compile-time overlay: after the orchestration compiles to its `*Definition`
 tree, matching nodes are rebuilt via `dataclasses.replace` (the tree stays
 frozen/immutable — a new tree is returned, nothing is mutated in place).
 Overrides targeting an effect type that has no `model`/`provider` field
-(e.g. `use`) are a no-op for that field.
+(a `dynamic`, a `loop`, an `if`, a `reflector`, ...) are a no-op for that field.
+
+### A `use` step
+
+A profile names the steps of the document that you run, and can't name one in a
+document that it calls. What it says for the `use` step counts for all of that
+document:
+
+```yaml
+# profiles/large.yml
+effects:
+  repair:                  # a `use`
+    model: qwen4
+    provider: ollama
+```
+
+- `model` is the one for every prompt and every `mode: model` condition in the
+  called document, and in the documents that that one calls. A step there that
+  names its own `model:` keeps it. It beats `--model` and the
+  [complexity router](routing.md#precedence). `meta.model_reason` of such a
+  prompt is `profile`.
+- `provider` is the adapter there, in place of the run's. A step that names its
+  own `provider:` tries that one first, as always. `adapter:model` names both.
+  With a `provider` alone, the model is the one of the run, if somebody chose
+  one, or that adapter's own default.
+- The `use` step's own `expect:` still asks the run's model, and `routing` has no
+  effect on a `use`.
 
 ## Per-Effect Routing Control
 

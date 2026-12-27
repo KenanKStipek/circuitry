@@ -24,6 +24,9 @@ class PluginContext:
     #: config-level half of the store_raw cascade's environment default (see
     #: _sql_persistence.resolve_environment); env vars still win over it.
     environment: str = "dev"
+    #: The run's label (``--label``, else the document's rendered ``name:``), or
+    #: ``None`` when it has none.
+    label: str | None = None
 
 
 class RuntimePlugin(Protocol):
@@ -91,6 +94,14 @@ class PluginLoadResult:
     plugin_id: str
     plugin: RuntimePlugin | None
     error: str | None = None
+    #: Whether ``error`` is a :class:`PluginNameError`'s: the setting is wrong,
+    #: not the plugin's code.
+    wrong_name: bool = False
+
+
+class PluginNameError(ValueError):
+    """What ``plugins`` names isn't a runtime plugin. The message is all that the
+    user needs, so it is never logged with a traceback."""
 
 
 def load_plugins(
@@ -122,6 +133,12 @@ def load_plugins(
         try:
             plugin = _load_single_plugin(plugin_id)
             results.append(PluginLoadResult(plugin_id=plugin_id, plugin=plugin))
+        except PluginNameError as e:
+            results.append(
+                PluginLoadResult(
+                    plugin_id=plugin_id, plugin=None, error=str(e), wrong_name=True
+                )
+            )
         except Exception as e:
             logger.warning("Failed to load plugin %r: %s", plugin_id, e, exc_info=True)
             results.append(
@@ -220,17 +237,35 @@ def invoke_plugins(
 def _load_single_plugin(plugin_id: str) -> RuntimePlugin:
     plugin_id = plugin_id.strip()
     if not plugin_id:
-        raise ValueError("Plugin identifier cannot be empty")
+        raise PluginNameError("Plugin identifier cannot be empty")
 
-    if ":" in plugin_id:
-        module_name, attr_name = plugin_id.split(":", 1)
+    module_name, _, attr_name = plugin_id.partition(":")
+    try:
         module = importlib.import_module(module_name)
-        attr = getattr(module, attr_name)
+    except ModuleNotFoundError as e:
+        # One that the plugin itself imports is missing in its code, not here.
+        if e.name is None or not f"{module_name}.".startswith(f"{e.name}."):
+            raise
+        raise PluginNameError(
+            f"There is no runtime plugin {plugin_id!r}: Python finds no module {e.name!r}."
+        ) from e
+    except (TypeError, ValueError) as e:
+        if module_name and not module_name.startswith("."):
+            raise
+        raise PluginNameError(
+            f"There is no runtime plugin {plugin_id!r}: it has to be the name of a module."
+        ) from e
+    if attr_name:
+        attr = getattr(module, attr_name, None)
+        if attr is None:
+            raise PluginNameError(
+                f"There is no runtime plugin {plugin_id!r}: the module has no {attr_name!r}."
+            )
     else:
-        module = importlib.import_module(plugin_id)
         attr = getattr(module, "plugin", None)
         if attr is None:
-            raise ValueError(
+            raise PluginNameError(
+                f"{plugin_id!r} is no runtime plugin: "
                 "Plugin module must expose a 'plugin' symbol or use module:attr"
             )
 
@@ -243,7 +278,7 @@ def _load_single_plugin(plugin_id: str) -> RuntimePlugin:
 def _validate_plugin(instance: Any, plugin_id: str) -> None:
     for required in ("on_run_start", "on_run_success", "on_run_failure"):
         if not hasattr(instance, required) or not callable(getattr(instance, required)):
-            raise ValueError(
+            raise PluginNameError(
                 f"Plugin '{plugin_id}' does not implement required hook: {required}"
             )
 

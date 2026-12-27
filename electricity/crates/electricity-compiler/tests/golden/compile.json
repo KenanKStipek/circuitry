@@ -526,7 +526,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -590,7 +592,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -2176,7 +2180,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -2779,7 +2785,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -8906,7 +8914,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -8973,7 +8983,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -9041,7 +9053,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -9111,7 +9125,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -9179,7 +9195,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -9248,7 +9266,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -9317,7 +9337,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -9387,7 +9409,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",

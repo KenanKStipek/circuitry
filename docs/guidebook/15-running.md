@@ -47,7 +47,7 @@ false
 
 `jq` is a small program that picks something out of JSON. The path is the one that you know from the document, with a dot in front.
 
-**Only the last value.** With `--tail --quiet`, you get the value of the last step and nothing around it. That suits a document that ends with a text:
+**Only the last value.** `--tail` gives another program, or a file, the value of the last step and nothing around it. What `--verbose` prints goes to standard error with it, so the other program gets only the value. On a terminal, `--quiet` leaves out the rest, too. That suits a document that ends with a text:
 
 ```bash
 cof run title.yml -e issue="1h30m is refused" --tail --quiet
@@ -63,6 +63,8 @@ cof run title.yml -e issue="1h30m is refused" --tail --quiet
   "state_out": null
 }
 ```
+
+A run that saves its state with `--out` prints the same when it succeeds, with `"ok": true` and the name of the file. With `--quiet`, it prints nothing then.
 
 So a script should look at the exit code first, and then at the values. What had been done before the failure is in the file, if you asked for one with `--out`.
 
@@ -124,7 +126,7 @@ The change below that passed all four tests. And the folder `runs` now holds, fo
 
 ## The same run again
 
-`cof run --last` repeats the last run, with all its options, when you are in the same folder. It is what you need while you work on a document: change a line, `cof run --last`, look. Other options beside it don't count. If you want something different, type it out.
+`cof run --last` repeats the last run, with all its options, when you are in the same folder. It is what you need while you work on a document: change a line, `cof run --last`, look. Beside it, you can say where the run is saved and how it is shown, with `--out` or `--tail` for instance. An option that would make it another run, such as `-e` or `--model`, is an error. For that, type the command out.
 
 A run from last week is harder. Who knows which profile it had, or whether somebody has changed that since? The state knows. If a run had a profile, its content is in the state, and you can use it again:
 

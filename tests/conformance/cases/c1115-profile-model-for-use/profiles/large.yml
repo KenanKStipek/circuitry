@@ -1,0 +1,8 @@
+effects:
+  sized:
+    model: big
+  moved:
+    provider: xai
+  both:
+    provider: "xai:grok-mini"
+    model: big

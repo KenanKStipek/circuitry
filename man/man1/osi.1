@@ -5,8 +5,9 @@
 osi \- Launches a Circuitry orchestration on cof or electricity and shows it
 running.
 .SH SYNOPSIS
-\fBosi\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-e \fR] [\fB\-\-engine\fR]
-[\fB\-\-out\-dir\fR] [\fB\-\-log\fR] [\fB\-\-glance\fR]
+\fBosi\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-c\fR|\fB\-\-config\fR]
+[\fB\-\-profile\fR] [\fB\-s\fR|\fB\-\-state\fR] [\fB\-e \fR]
+[\fB\-\-engine\fR] [\fB\-\-out\-dir\fR] [\fB\-\-log\fR] [\fB\-\-glance\fR]
 [\fB\-\-no\-animation\fR] [\fB\-\-theme\fR] [\fB\-\-no\-history\fR]
 [\fB\-\-label\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIORCHESTRATION\fR]
 [\fICONFIG\fR]
@@ -14,8 +15,9 @@ running.
 osi (oscilloscope) launches a Circuitry orchestration on cof or electricity
 and shows it running.
 .PP
-osi <orchestration> [config.json] [\-e key=value]... [\-\-engine
-cof|electricity] [\-\-out\-dir DIR] [\-\-log] [\-\-label TEXT]
+osi <orchestration> [config.json] [\-e key=value]... [\-\-profile NAME]
+[\-\-state FILE] [\-\-engine cof|electricity] [\-\-out\-dir DIR] [\-\-log]
+[\-\-label TEXT]
 .PP
 osi watch <dir | state.live.json> [\-\-plan doc.yml]
 .PP
@@ -40,6 +42,18 @@ prints its roff when piped or given \-\-roff.
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help and exit
+.TP
+\fB\-c\fR, \fB\-\-config\fR \fI<config.json>\fR
+The same config, by the option that both engines have for it
+.TP
+\fB\-\-profile\fR \fI<NAME>\fR
+A profile of the document by its name, passed through to the engine:
+\fBlarge\fR is \fBprofiles/large.yml\fR beside the document or in this folder.
+With electricity, the path of a file works, too
+.TP
+\fB\-s\fR, \fB\-\-state\fR \fI<FILE>\fR
+A JSON file with the inputs, or the saved state that the run starts from,
+passed through to the engine. \fB\-e\fR wins over it
 .TP
 \fB\-e\fR \fI<key=value>\fR
 \fB\-e key=value\fR inputs, passed through to the engine unchanged

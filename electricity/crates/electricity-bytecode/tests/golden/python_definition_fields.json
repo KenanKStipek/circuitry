@@ -81,7 +81,9 @@
     "allow_tools",
     "force_generated",
     "generating_effect_path_override",
-    "label"
+    "label",
+    "model",
+    "provider"
   ],
   "YieldDefinition": [
     "name",

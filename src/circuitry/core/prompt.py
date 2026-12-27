@@ -37,7 +37,12 @@ from ..agent_live import LivePublisher
 from ..allowlist_gate import AllowlistError, allowed_adapters, require_adapter
 from ..capability_gate import as_the_document_reads_it, without_the_users_addresses
 from ..cli.redaction import redact
-from ..default_models import UNCHOSEN_MODEL_KEY, model_argument, unchosen_model
+from ..default_models import (
+    PROFILE_MODEL_KEY,
+    UNCHOSEN_MODEL_KEY,
+    model_argument,
+    unchosen_model,
+)
 from ..output import console as _console
 from ..output import live_region as _live_region
 from .answers import AnswerParseError, parse_boolean_answer, parse_number_answer
@@ -738,8 +743,9 @@ class PromptRuntime:
     ``"explicit"`` when the definition names its own ``model:`` (which is also
     how a profile effect override arrives — it is overlaid onto the
     definition), ``"router"`` when the complexity router substituted a band's
-    model for the run default, and ``"default"`` when the effect simply
-    inherited the run's model.
+    model for the run default, ``"profile"`` when a profile named the model for
+    the ``use`` step that called this document, and ``"default"`` when the
+    effect simply inherited the run's model.
 
     ``complexity`` is the one conditional key: it is present only when
     ``runtime.complexity.scoring.enabled`` is true, and absent entirely — not
@@ -899,9 +905,16 @@ class PromptRuntime:
         meta["model"] = resolved_model
         # "explicit" when this effect names its own model (a per-effect
         # ``model:`` or a profile override overlaid onto the definition),
-        # "default" when it inherits the run's. Overwritten with "router"
-        # below if the router substitutes a band's model for the default.
-        meta["model_reason"] = "explicit" if self.defn.model else "default"
+        # "profile" when it inherits the one a profile gave the `use` step that
+        # called this document, "default" when it inherits the run's.
+        # Overwritten with "router" below if the router substitutes a band's
+        # model for the default.
+        if self.defn.model:
+            meta["model_reason"] = "explicit"
+        elif self.runtime_config.get(PROFILE_MODEL_KEY) is True:
+            meta["model_reason"] = "profile"
+        else:
+            meta["model_reason"] = "default"
         meta["prompt_type"] = self.defn.prompt_type
         # What ``runtime.state.prompt_sent`` leaves of the text, plus the two
         # fields that describe all of it (#577). Only this record is shaped:

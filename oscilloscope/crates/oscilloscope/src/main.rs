@@ -46,9 +46,7 @@ mod tui;
 use clap::{ArgAction, Parser, ValueEnum};
 use crossterm::event::{self, Event as CEvent, KeyEventKind};
 use oscilloscope_core::diff::Differ;
-use oscilloscope_core::engine::{
-    CofEngine, ElectricityEngine, Engine, EngineCaps, EngineError, RunSpec,
-};
+use oscilloscope_core::engine::{CofEngine, ElectricityEngine, Engine, EngineCaps, RunSpec};
 use oscilloscope_core::format::without_controls;
 use oscilloscope_core::model::{ProcessState, RunModel, RunStatus, run_status};
 use oscilloscope_core::names::display_width;
@@ -73,7 +71,7 @@ const ABOUT: &str = "\
 osi (oscilloscope) launches a Circuitry orchestration on cof or electricity \
 and shows it running.
 
-  osi <orchestration> [config.json] [-e key=value]... [--engine cof|electricity] [--out-dir DIR] [--log] [--label TEXT]
+  osi <orchestration> [config.json] [-e key=value]... [--profile NAME] [--state FILE] [--engine cof|electricity] [--out-dir DIR] [--log] [--label TEXT]
 
   osi watch <dir | state.live.json> [--plan doc.yml]
 
@@ -108,6 +106,23 @@ struct RunArgs {
     /// The engine's config (JSON), passed through unchanged. With
     /// none, the engine resolves its default.
     config: Option<String>,
+    /// The same config, by the option that both engines have for it.
+    #[arg(
+        long = "config",
+        short = 'c',
+        value_name = "config.json",
+        conflicts_with = "config"
+    )]
+    config_option: Option<String>,
+    /// A profile of the document by its name, passed through to the
+    /// engine: `large` is `profiles/large.yml` beside the document or
+    /// in this folder. With electricity, the path of a file works, too.
+    #[arg(long, value_name = "NAME")]
+    profile: Option<String>,
+    /// A JSON file with the inputs, or the saved state that the run
+    /// starts from, passed through to the engine. `-e` wins over it.
+    #[arg(long, short = 's', value_name = "FILE")]
+    state: Option<PathBuf>,
     /// `-e key=value` inputs, passed through to the engine unchanged.
     #[arg(short = 'e', value_name = "key=value")]
     set: Vec<String>,
@@ -1520,7 +1535,8 @@ fn do_run(args: RunArgs) -> ExitCode {
     let mut signals = SignalWatcher::new().ok();
 
     let orchestration = PathBuf::from(&orchestration_arg);
-    let config = args.config.as_ref().map(PathBuf::from);
+    let config_arg = args.config.clone().or(args.config_option.clone());
+    let config = config_arg.as_ref().map(PathBuf::from);
 
     if args.engine == EngineChoice::Electricity {
         if let Some(cfg) = &config {
@@ -1542,6 +1558,8 @@ fn do_run(args: RunArgs) -> ExitCode {
         sets: args.set.clone(),
         run_dir: run_dir.clone(),
         label: args.label.clone(),
+        profile: args.profile.clone(),
+        state: args.state.clone(),
     };
     // `config` recorded in history exactly as given on the command
     // line, never resolved further; `run_dir` made absolute so
@@ -1550,7 +1568,7 @@ fn do_run(args: RunArgs) -> ExitCode {
     let history = history_io::HistoryHandle::for_run(
         history_io::resolve_history_dir(args.no_history),
         history_io::resolve_run_document_path(&orchestration),
-        args.config.clone(),
+        config_arg,
         Some(
             history_io::absolute_path(&run_dir)
                 .to_string_lossy()
@@ -1601,8 +1619,8 @@ fn do_run(args: RunArgs) -> ExitCode {
 
     let cmd = match engine.command(&spec) {
         Ok(cmd) => cmd,
-        Err(EngineError::MissingConfig(message)) => {
-            eprintln!("osi: {message}");
+        Err(err) => {
+            eprintln!("osi: {err}");
             return exit_early(2);
         }
     };
@@ -1620,7 +1638,17 @@ fn do_run(args: RunArgs) -> ExitCode {
     // same no-plan fallback as a compile failure.
     // The failure's notice goes to stderr for plain output and
     // `--glance`, and to the status line in the TUI (DESIGN.md §6.3h).
-    let (plan, plan_notice) = match oscilloscope_core::plan::parse_inputs(&args.set) {
+    let profile_file = args.profile.as_ref().and_then(|profile| {
+        let cwd = std::env::current_dir().ok()?;
+        oscilloscope_core::engine::find_profile(profile, &orchestration, &cwd).ok()
+    });
+    let plan_inputs = oscilloscope_core::plan::started_run_inputs(
+        &orchestration,
+        profile_file.as_deref(),
+        args.state.as_deref(),
+        &args.set,
+    );
+    let (plan, plan_notice) = match plan_inputs {
         Ok(inputs) => match compile_plan!(&orchestration, spec.config.as_deref(), &inputs) {
             Ok((program, discovered_config)) => {
                 let effective_config = discovered_config.as_ref().map(|d| d.path());
@@ -9150,6 +9178,8 @@ mod tests {
             sets: vec![],
             run_dir: dir.path().to_path_buf(),
             label: None,
+            profile: None,
+            state: None,
         };
 
         let (_lines, final_state, _) = drain_until_ended(
@@ -9224,6 +9254,8 @@ mod tests {
             sets: vec![],
             run_dir: dir.path().to_path_buf(),
             label: None,
+            profile: None,
+            state: None,
         };
 
         let (lines, final_state, _) = drain_until_ended(
@@ -9313,6 +9345,8 @@ mod tests {
             sets: vec![],
             run_dir: dir.path().to_path_buf(),
             label: None,
+            profile: None,
+            state: None,
         };
 
         let (lines, final_state, _) = drain_until_ended(
@@ -9598,6 +9632,7 @@ mod tests {
             events: false,
             live_state: true,
             label: false,
+            run_command: false,
             missing: false,
             timed_out: true,
         };
@@ -9610,6 +9645,7 @@ mod tests {
             events: false,
             live_state: true,
             label: false,
+            run_command: false,
             missing: false,
             timed_out: false,
         };
@@ -9622,6 +9658,7 @@ mod tests {
             events: true,
             live_state: true,
             label: true,
+            run_command: true,
             missing: false,
             timed_out: false,
         };
@@ -9631,6 +9668,7 @@ mod tests {
             events: false,
             live_state: false,
             label: false,
+            run_command: false,
             missing: true,
             timed_out: false,
         };
@@ -9642,11 +9680,31 @@ mod tests {
     }
 
     #[test]
+    fn the_engines_own_options_for_a_config_a_profile_and_a_state_parse() {
+        let given = [
+            "do.yml",
+            "--config",
+            "c.json",
+            "--profile",
+            "large",
+            "--state",
+            "in.json",
+        ];
+        let parsed = RunArgs::try_parse_from(args(&given)).expect("they should parse");
+        assert_eq!(parsed.config_option.as_deref(), Some("c.json"));
+        assert_eq!(parsed.profile.as_deref(), Some("large"));
+        assert_eq!(parsed.state, Some(PathBuf::from("in.json")));
+        RunArgs::try_parse_from(args(&["do.yml", "c.json", "--config", "d.json"]))
+            .expect_err("two configs");
+    }
+
+    #[test]
     fn label_capability_notice_only_fires_with_a_label_against_an_engine_with_no_label_support() {
         let no_label = EngineCaps {
             events: true,
             live_state: true,
             label: false,
+            run_command: false,
             missing: false,
             timed_out: false,
         };
@@ -9662,6 +9720,7 @@ mod tests {
 
         let has_label = EngineCaps {
             label: true,
+            run_command: true,
             ..no_label
         };
         assert_eq!(
@@ -9804,6 +9863,8 @@ mod tests {
             sets: vec![],
             run_dir: run_dir.clone(),
             label: None,
+            profile: None,
+            state: None,
         };
         std::fs::write(
             spec.live_state_path(),

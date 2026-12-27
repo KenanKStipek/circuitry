@@ -146,6 +146,21 @@ class ResilientConsole(Console):
 
 console = ResilientConsole(theme=THEME)
 
+
+@contextmanager
+def console_on_stderr() -> Generator[None, None, None]:
+    """What a run itself prints on ``console``, which is what ``--verbose``
+    shows, goes to stderr meanwhile: stdout is for the value of ``--tail``."""
+    before = console.stderr, console._color_system
+    console.stderr = True
+    # Rich asks only once, and the other stream may not be a terminal.
+    console._color_system = console._detect_color_system()
+    try:
+        yield
+    finally:
+        console.stderr, console._color_system = before
+
+
 T = TypeVar("T")
 
 #: Guards every interactive live region this process ever opens on

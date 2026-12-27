@@ -181,7 +181,7 @@ effects:
 
 The reply goes to the model of the band `heavy`, whatever its score is. The title stays out of it, and gets the model that it would get without any bands.
 
-The state says who decided. `meta.model_reason` is `router` if it was the score, `explicit` if somebody has named the model for this step, and `default` otherwise. `meta.complexity.band` is the band that would fit the score. It is there even if somebody else had the last word, so you can see what you have overruled.
+The state says who decided. `meta.model_reason` is `router` if it was the score, `explicit` if somebody has named the model for this step, `profile` if a profile has named it for the `use` that called the document, and `default` otherwise. `meta.complexity.band` is the band that would fit the score. It is there even if somebody else had the last word, so you can see what you have overruled.
 
 If you want the bands to win against everything, set `respect_explicit: false` beside them. That is good for an experiment, to see what a run would cost with small models only. It is a nuisance in a configuration that you share, because then nobody's `model` counts any more.
 

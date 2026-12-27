@@ -1,0 +1,6 @@
+name: c1115-profile-model-for-use
+effects:
+  - {type: use, name: plain, path: ask.yml}
+  - {type: use, name: sized, path: repair.yml}
+  - {type: use, name: moved, path: ask.yml}
+  - {type: use, name: both, path: ask.yml}
