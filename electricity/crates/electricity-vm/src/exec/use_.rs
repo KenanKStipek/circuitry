@@ -75,7 +75,8 @@
 //! the CLI `-e` text-only one `build_input_namespace`'s own preamble
 //! builds) -- a minimal, additive visibility change, not a reshape of its behaviour.
 
-use super::resume::Resume;
+use super::resume::{Level, Resume};
+use super::stop::StopAfter;
 use crate::adapter::Adapter;
 use crate::exec::child_templates::{Around, render_child_document, render_child_text};
 use crate::exec::live_scope::LiveRoot;
@@ -166,6 +167,17 @@ fn read_key(store: &Store, node: &NodeRef, key: &str) -> Value {
 fn clear_child_record(node: &NodeRef) {
     node.borrow_mut()
         .retain(|key, _| matches!(key, Value::Str(s) if s == "value" || s == "meta"));
+}
+
+/// What the first attempt of a `use` knows of the child that ran before.
+enum ChildResume<'a> {
+    No,
+    Saved(&'a SavedChildRun),
+    /// `--from` a step in it, of the document with this hash.
+    At {
+        sha256: Option<&'a str>,
+        rest: Resume,
+    },
 }
 
 /// `core/use.py::_SavedChildRun` (issue #727, #567): what a saved,
@@ -1476,7 +1488,7 @@ async fn attempt_once<R: ParamsCtx>(
     // inputs render and its interface check passes, below -- an error
     // before that point must leave the saved record in place, since
     // this attempt never consulted it).
-    resume_record: Option<&SavedChildRun>,
+    child_resume: ChildResume<'_>,
     is_retry: bool,
 ) -> Result<(), AttemptProblem> {
     let loaded = load_child(
@@ -1835,16 +1847,26 @@ async fn attempt_once<R: ParamsCtx>(
     // attempt's own freshly rendered inputs and the child's own digest --
     // `loaded.digest` is `meta.orchestration_sha256`'s own value for this
     // run (set just above `attempt_once`'s own allowlist check).
-    let resume_child = resume_record.and_then(|saved| {
-        let taken = take_child_record(effect_node);
-        if use_op.resume_mode == ResumeMode::Continue
-            && saved.matches(&loaded.digest, &rendered_inputs)
-        {
-            Some(taken)
-        } else {
-            None
+    let resume_child = match child_resume {
+        ChildResume::No => None,
+        ChildResume::Saved(saved) => {
+            let taken = take_child_record(effect_node);
+            (use_op.resume_mode == ResumeMode::Continue
+                && saved.matches(&loaded.digest, &rendered_inputs))
+            .then_some((taken, Resume::Saved))
         }
-    });
+        // `--from` a step in here: the place decides, also when the inputs are
+        // others now.
+        ChildResume::At { sha256, rest } => {
+            if sha256.is_some_and(|recorded| recorded != loaded.digest) {
+                let path = frame.effect_path(&op.path);
+                return Err(AttemptProblem::Fatal(VmError::ChildChanged(format!(
+                    "--from: What {path} runs has changed since. Start at {path}."
+                ))));
+            }
+            Some((take_child_record(effect_node), rest))
+        }
+    };
 
     let mut initial_state = Dict::new();
     initial_state.insert(
@@ -1904,15 +1926,17 @@ async fn attempt_once<R: ParamsCtx>(
     // `child_errors` collection below, which only apply to the
     // `except Exception` cof paths (an ordinary failure, a refusal, a
     // successful run) this `use` child's own cancellation never takes.
-    if matches!(run_result, Err(VmError::Cancelled)) {
-        if record_children {
+    if let Err(e @ (VmError::Cancelled | VmError::Stopped)) = run_result {
+        // `--until`: what the child has done is on the record either way, so that
+        // the step can be read, and that a run can start from there.
+        if record_children || e == VmError::Stopped {
             if let Ok(Some(child_prime_node)) =
                 child_store.child(&child_store.root, &Value::Str(CHILD_ROOT.to_string()))
             {
                 graft_child_record(effect_node, &child_prime_node);
             }
         }
-        return Err(AttemptProblem::Fatal(VmError::Cancelled));
+        return Err(AttemptProblem::Fatal(e));
     }
 
     // `meta.attempts[].children` (issue #659): whenever this attempt
@@ -2414,10 +2438,17 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
         // taken off *effect_node* -- `attempt_once` itself does that,
         // only once the child's inputs render and its interface check
         // both succeed (that function's own doc comment).
-        let resume_record = if attempt_index == 0 {
-            saved_child_run.as_ref()
-        } else {
-            None
+        let child_resume = match (resume.placed(), &saved_child_run) {
+            _ if attempt_index > 0 => ChildResume::No,
+            (Some(cursor), _) => match cursor.level() {
+                Level::Child { sha256 } => ChildResume::At {
+                    sha256: sha256.as_deref(),
+                    rest: cursor.rest(),
+                },
+                level => unreachable!("a `use` was given {level:?}"),
+            },
+            (None, Some(saved)) => ChildResume::Saved(saved),
+            (None, None) => ChildResume::No,
         };
         let attempt_result = attempt_once(
             op,
@@ -2434,7 +2465,7 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
             &mut label,
             record_children,
             &mut attempt_children,
-            resume_record,
+            child_resume,
             attempt_index > 0,
         )
         .await;
@@ -2506,7 +2537,15 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
                     observer,
                 ));
             }
-            Err(AttemptProblem::Fatal(refused @ VmError::Refused { .. })) => {
+            Err(AttemptProblem::Fatal(VmError::Stopped)) => {
+                set_leaf(store, &effect_node, "value", Value::None);
+                observer.effect_complete(&effect_path, instance, None, false);
+                observer.write();
+                return Err(VmError::Stopped);
+            }
+            Err(AttemptProblem::Fatal(
+                refused @ (VmError::Refused { .. } | VmError::ChildChanged(_)),
+            )) => {
                 let text = refused.to_string();
                 set_leaf(store, &meta_node, "error", Value::Str(text.clone()));
                 let completed_at = now_iso();
@@ -2548,6 +2587,7 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
         // class -- `RecursionError` itself is a `RuntimeError`
         // subclass, checked separately.
         let retryable = !(py_class.is_value_error_class() || py_class == PyExc::RecursionError);
+        let ended = frame.stop_after().and_then(StopAfter::take);
         if !is_last_attempt && retryable {
             // The finished attempts, readable (and on --live-state)
             // before the next one starts (issue #659).
@@ -2598,6 +2638,9 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
         // a model-mode `expect:` check, retried ones included.
         if super::condition_model::attempts_report_expect_tokens(&attempts) {
             observer.record_totals(&store.snapshot(&meta_node));
+        }
+        if let (Some(_), Some(stop)) = (ended, frame.stop_after()) {
+            stop.hand_on();
         }
         return match op.on_error {
             OnError::Fail => {
@@ -2808,7 +2851,7 @@ async fn run_isolated_inner(
     // plain [`Value`]s, incapable of representing a [`Slot::Node`]'s
     // own aliasing). `Some` also means this run resumes: threaded
     // straight into `execute_dynamic`'s own `resume_active`.
-    resume_prime: Option<IndexMap<Value, Slot>>,
+    resume_prime: Option<(IndexMap<Value, Slot>, Resume)>,
     frame: &Frame,
     run_ctx: &RunContext<'_>,
     observer: &dyn RunObserver,
@@ -2822,12 +2865,9 @@ async fn run_isolated_inner(
             child_store.set_leaf(&child_store.root, key, value);
         }
     }
-    let resume = if resume_prime.is_some() {
-        Resume::Saved
-    } else {
-        Resume::No
-    };
-    if let Some(prime_entries) = resume_prime {
+    let mut resume = Resume::No;
+    if let Some((prime_entries, resume_prime)) = resume_prime {
+        resume = resume_prime;
         child_store.root.borrow_mut().insert(
             Value::Str(CHILD_ROOT.to_string()),
             Slot::Node(node_from_entries(prime_entries)),
@@ -3019,7 +3059,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut label,
             true, // record_children
             &mut None,
-            None,
+            ChildResume::No,
             false,
         )
         .await;
@@ -3160,7 +3200,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut label,
             false,
             &mut None,
-            None,
+            ChildResume::No,
             false,
         )
         .await;
@@ -3487,7 +3527,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut label,
             false,
             &mut None,
-            None,
+            ChildResume::No,
             false,
         )
         .await;
@@ -3793,7 +3833,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut label,
             false,
             &mut None,
-            None,
+            ChildResume::No,
             false,
         )
         .await
@@ -4026,7 +4066,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut label,
             false,
             &mut None,
-            None,
+            ChildResume::No,
             false,
         )
         .await
@@ -4130,7 +4170,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut label,
             false,
             &mut None,
-            None,
+            ChildResume::No,
             false,
         )
         .await

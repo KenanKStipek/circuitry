@@ -27,7 +27,8 @@ pub mod complexity;
 pub mod compose;
 pub mod decompose;
 pub mod exec;
-pub use exec::resume::Resume;
+pub use exec::resume::{Cursor, Level, Resume};
+pub use exec::stop::StopAfter;
 pub mod frame;
 pub mod generated_doc;
 mod large_prompt;
@@ -211,6 +212,14 @@ pub enum VmError {
     /// variant only ever signals *that* cancellation happened here, not with
     /// what signal.
     Cancelled,
+    /// The run has reached its `--until` ([`StopAfter`]): fatal, so that no
+    /// `on_error` and no `retries` takes it for a failure, and recorded nowhere
+    /// as one. `core/stop_after.py::RunStopped`.
+    Stopped,
+    /// What a `use` runs isn't what ran when the state was saved, so the step of
+    /// `--from` can't be found in it: fatal, so that nothing runs instead.
+    /// `core/use.py::ChildChangedError`.
+    ChildChanged(String),
     /// A `use` child, compiled at run time (so the static refusal
     /// walker could never see it ahead of time), is itself unsupported
     /// once `electricity_bytecode::first_unsupported` runs against its
@@ -340,7 +349,13 @@ impl VmError {
     /// Loop containers and the `use` effect copy this rule exactly,
     /// rather than re-deriving it per effect type.
     pub fn is_fatal(&self) -> bool {
-        matches!(self, VmError::Cancelled | VmError::Refused { .. })
+        matches!(
+            self,
+            VmError::Cancelled
+                | VmError::Refused { .. }
+                | VmError::Stopped
+                | VmError::ChildChanged(_)
+        )
     }
 }
 
@@ -360,6 +375,7 @@ impl fmt::Display for VmError {
         match self {
             VmError::Raised { message, .. } => write!(f, "{message}"),
             VmError::Cancelled => write!(f, "cancelled"),
+            VmError::Stopped => write!(f, "stopped"),
             VmError::Refused {
                 refusal,
                 child_label,
@@ -371,7 +387,9 @@ impl fmt::Display for VmError {
                 ),
                 None => write!(f, "{}", electricity_bytecode::format_refusal(refusal)),
             },
-            VmError::NotImplemented(message) => write!(f, "{message}"),
+            VmError::NotImplemented(message) | VmError::ChildChanged(message) => {
+                write!(f, "{message}")
+            }
             VmError::Message(message) => write!(f, "{message}"),
         }
     }
@@ -416,6 +434,22 @@ pub async fn execute_root(
     // every call site but a genuinely resumed run passes `false`.
     resume: Resume,
 ) -> Result<(), VmError> {
+    execute_root_until(program, store, ctx, run_ctx, observer, token, resume, None).await
+}
+
+/// [`execute_root`] for a run that ends after the step of *stop_after*
+/// (`--until`): it gives back [`VmError::Stopped`] if it ended there.
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_root_until(
+    program: &Program,
+    store: &Store,
+    ctx: &Value,
+    run_ctx: &RunContext<'_>,
+    observer: &dyn RunObserver,
+    token: &CancellationToken,
+    resume: Resume,
+    stop_after: Option<Rc<StopAfter>>,
+) -> Result<(), VmError> {
     let chain: exec::CtxChain = match ctx {
         Value::None => Vec::new(),
         other => vec![exec::CtxSource::Frozen(other.clone())],
@@ -424,16 +458,18 @@ pub async fn execute_root(
     // use/reflector effect's generated child is judged against (#772),
     // never itself generated.
     let host_pin = crate::generated_doc::host_shell_pin(run_ctx.runtime_config);
-    let frame = Frame::root().with_document_tool_providers(
-        crate::generated_doc::static_tool_providers_from_op(&program.root),
-        crate::generated_doc::resolved_shell_allowlist(
-            &crate::generated_doc::static_shell_allowed_commands_from_op(&program.root),
-            host_pin.as_ref(),
-        ),
-        false,
-        String::new(),
-        true,
-    );
+    let frame = Frame::root()
+        .until(stop_after)
+        .with_document_tool_providers(
+            crate::generated_doc::static_tool_providers_from_op(&program.root),
+            crate::generated_doc::resolved_shell_allowlist(
+                &crate::generated_doc::static_shell_allowed_commands_from_op(&program.root),
+                host_pin.as_ref(),
+            ),
+            false,
+            String::new(),
+            true,
+        );
     let result = exec::dynamic::execute_dynamic(
         &program.root,
         store,

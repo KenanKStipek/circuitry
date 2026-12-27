@@ -32,6 +32,7 @@
 //! output byte-identical until a caller actually calls [`Frame::nested`]/
 //! [`Frame::with_pass`].
 
+use crate::StopAfter;
 use electricity_bytecode::{EffectPath, LoopId};
 use electricity_value::Value;
 use std::cell::RefCell;
@@ -200,6 +201,9 @@ pub struct Frame {
     display_depth: u32,
     /// The library entries that this document has used so far.
     library_pins: LibraryPins,
+    /// The step that the run ends after (`--until`). None in a `finally:`,
+    /// which always runs whole.
+    stop_after: Option<Rc<StopAfter>>,
 }
 
 /// `core/library_ref.py::record_pin`'s list: every library entry that a run has
@@ -257,6 +261,7 @@ impl Frame {
             scope_names: Rc::new(Vec::new()),
             in_body: false,
             library_pins: LibraryPins::default(),
+            stop_after: None,
         }
     }
 
@@ -293,6 +298,7 @@ impl Frame {
             scope_names: Rc::clone(&self.scope_names),
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
+            stop_after: self.stop_after.clone(),
         }
     }
 
@@ -328,6 +334,7 @@ impl Frame {
             scope_names: Rc::clone(&self.scope_names),
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
+            stop_after: self.stop_after.clone(),
         }
     }
 
@@ -493,6 +500,7 @@ impl Frame {
             scope_names: Rc::clone(&self.scope_names),
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
+            stop_after: self.stop_after.clone(),
         }
     }
 
@@ -530,6 +538,7 @@ impl Frame {
             scope_names: Rc::clone(&self.scope_names),
             in_body: self.in_body,
             library_pins: self.library_pins.of_a_child(),
+            stop_after: self.stop_after.clone(),
         }
     }
 
@@ -557,6 +566,7 @@ impl Frame {
             scope_names: Rc::clone(&self.scope_names),
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
+            stop_after: self.stop_after.clone(),
         }
     }
 
@@ -585,6 +595,7 @@ impl Frame {
             scope_names: Rc::clone(&self.scope_names),
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
+            stop_after: self.stop_after.clone(),
         }
     }
 
@@ -654,6 +665,7 @@ impl Frame {
             scope_names: Rc::clone(&self.scope_names),
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
+            stop_after: self.stop_after.clone(),
         }
     }
 
@@ -687,6 +699,18 @@ impl Frame {
         let mut names = (*self.scope_names).clone();
         names.push(name.to_string());
         self.with_scope_names(names)
+    }
+
+    pub(crate) fn stop_after(&self) -> Option<&StopAfter> {
+        self.stop_after.as_deref()
+    }
+
+    /// This frame, for a run that ends after the step of *stop_after*.
+    pub(crate) fn until(&self, stop_after: Option<Rc<StopAfter>>) -> Frame {
+        Frame {
+            stop_after,
+            ..self.clone()
+        }
     }
 
     /// This frame, for the effects of an `if` branch or a loop's body.

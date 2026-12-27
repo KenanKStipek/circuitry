@@ -104,7 +104,7 @@ pub(crate) fn start_record(
     store: &Store,
     place: &RecordPlace,
     op: &Op,
-    outcome: (&str, Value),
+    outcome: &[(&str, Value)],
 ) -> Result<NodeRef, VmError> {
     let meta = store
         .ensure_dict(&place.node, key("meta"))
@@ -119,7 +119,9 @@ pub(crate) fn start_record(
     let kind = kind_of(op).expect("only an `if` or a loop has a record place");
     store.set_leaf(&record, key("type"), Value::from(kind));
     store.set_leaf(&record, key("steps"), Value::List(step_names(op)));
-    store.set_leaf(&record, key(outcome.0), outcome.1);
+    for (field, value) in outcome {
+        store.set_leaf(&record, key(field), value.clone());
+    }
     store.set_leaf(&record, key("completed_at"), Value::None);
     store.set_leaf(&record, key("error"), Value::None);
     Ok(record)

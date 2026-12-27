@@ -34,6 +34,7 @@
 //! doc comment, and `exec::mod`'s own `CtxSource` doc comment, for why.
 
 use super::resume::{RegionResume, Resume};
+use super::stop::{RegionStop, StopAfter};
 use super::{
     BoxExecFuture, CtxChain, CtxSource, effect_label, execute_op, interrupted_text, key,
     normalize_labels, store_err, wrap_effect_error,
@@ -361,6 +362,11 @@ pub(crate) fn execute_dynamic<'a>(
         // wasn't set before `finally:` started but is set once it ends,
         // treat that as if `finally:` itself were cancelled (PR #440's
         // issue #431).
+        //
+        // `--until` is handed on around it: nothing in it takes the step's end for
+        // its own, and it always runs whole.
+        let ended = frame.stop_after().and_then(StopAfter::take);
+        let finally_frame = frame.until(None);
         let was_set_before_finally = token.is_set();
         let finally_result = match finally {
             Some(Region::Block { ops, .. }) => {
@@ -384,7 +390,7 @@ pub(crate) fn execute_dynamic<'a>(
                         &dyn_node,
                         name,
                         &child_chain,
-                        frame,
+                        &finally_frame,
                         run_ctx,
                         observer,
                         &finally_token,
@@ -398,7 +404,14 @@ pub(crate) fn execute_dynamic<'a>(
             None => None,
         };
 
-        let body_exc = body_result.err();
+        if let (Some(_), Some(stop)) = (ended, frame.stop_after()) {
+            stop.hand_on();
+        }
+        let mut body_exc = body_result.err();
+        let stopped = body_exc == Some(VmError::Stopped);
+        if stopped {
+            body_exc = None;
+        }
         let finally_exc = match finally_result {
             None => None,
             // A cleanup step's own ordinary failure, arriving once a
@@ -416,6 +429,13 @@ pub(crate) fn execute_dynamic<'a>(
             Some(Ok(())) if !was_set_before_finally && token.is_set() => Some(VmError::Cancelled),
             Some(Ok(())) => None,
         };
+
+        if stopped && finally_exc.is_none() {
+            // `--until`: unfinished and without an error, so that `--resume` goes on
+            // from here.
+            observer.effect_complete(&effect_path, instance, None, false);
+            return Err(VmError::Stopped);
+        }
 
         let reported_error = if let Some(be) = &body_exc {
             store.set_leaf(&dyn_node, key("value"), Value::Bool(false));
@@ -480,6 +500,9 @@ pub(crate) fn execute_dynamic<'a>(
             return Ok(());
         }
         if let Some(fe) = finally_exc {
+            if let (true, Some(stop)) = (stopped, frame.stop_after()) {
+                stop.hand_on();
+            }
             if fe.is_fatal() || matches!(op.on_error, OnError::Fail) {
                 return Err(fe);
             }
@@ -610,11 +633,13 @@ fn execute_chain<'a>(
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
         let mut region = RegionResume::new(resume);
+        let mut stop = RegionStop::new(frame);
         let records = super::unnamed::RecordRegion::of_group(write_node);
         for (index, child_op) in ops.iter().enumerate() {
             if token.is_set() {
                 return Err(VmError::Cancelled);
             }
+            let question_only = stop.only_asks(child_op)?;
             let result = execute_op(
                 child_op,
                 store,
@@ -627,19 +652,23 @@ fn execute_chain<'a>(
                 region.goes_into(index),
                 true,
                 records.place(child_op, index).filter(|_| keeps_records),
+                question_only,
             )
             .await;
             // `core/dynamic.py`'s own chain loop calls `store.on_write`
             // from a `finally:` around every single effect -- success or
             // failure alike, never skipped by an absorbed `on_error`.
             observer.write();
-            let outcome = result
-                .map_err(|e| wrap_effect_error(&effect_label(container_name, child_op), e))?;
+            let outcome = result.map_err(|e| {
+                stop.failed();
+                wrap_effect_error(&effect_label(container_name, child_op), e)
+            })?;
             if outcome == super::ExecOutcome::Ran {
                 region.ran();
             }
+            stop.after(region.set_at() == Some(index))?;
         }
-        Ok(())
+        stop.at_the_end()
     })
 }
 
@@ -716,6 +745,22 @@ fn execute_tree<'a>(
         // is actually responsible for from *dyn_node* (which, under
         // resume, still carries the earlier run's children) before
         // dispatch.
+        let region = RegionResume::new(resume.clone());
+        if resume.placed().is_some() {
+            // The place says which branches are reused; the one that holds the
+            // step gets its nodes, too.
+            for (idx, branch_op) in branch_ops.iter().enumerate() {
+                if region.goes_into(idx) == Resume::No {
+                    continue;
+                }
+                for name in op_effect_names(branch_op) {
+                    let saved = dyn_node.borrow().get(&key(&name)).cloned();
+                    if let Some(saved) = saved {
+                        branches[idx].borrow_mut().insert(key(&name), saved);
+                    }
+                }
+            }
+        }
         if resume.is_saved() {
             for (idx, branch_op) in branch_ops.iter().enumerate() {
                 let Some(branch_name) = &branch_op.name else {
@@ -751,7 +796,7 @@ fn execute_tree<'a>(
                 }
             }
         }
-        let region = RegionResume::new(resume);
+        let stop = frame.stop_after();
         observer.register_tree_branches(&container_path, &branches);
 
         let container_name = op
@@ -762,12 +807,15 @@ fn execute_tree<'a>(
         // Scoped so `launch`/`in_flight`/`pending` -- which all borrow
         // *branches*/*tree_chain* -- are fully dropped before *branches*
         // is moved into `store.merge` below.
-        let (tree_errors, refused, interrupted) = {
+        let set_here = region.set_at().is_some() && stop.is_some_and(StopAfter::already_set);
+        let (tree_errors, refused, interrupted, until) = {
             let mut pending: VecDeque<usize> = (0..n).collect();
             let mut in_flight = FuturesUnordered::new();
             let mut tree_errors: Vec<VmError> = Vec::new();
             let mut interrupted = false;
             let mut stopped = false;
+            // `--until`'s step ended in a branch.
+            let mut until = set_here;
 
             let launch = |idx: usize| {
                 let branch_op = &branch_ops[idx];
@@ -777,7 +825,7 @@ fn execute_tree<'a>(
                 let region = &region;
                 async move {
                     if token.is_set() {
-                        return (idx, Err(VmError::Cancelled));
+                        return (idx, (false, Err(VmError::Cancelled)));
                     }
                     let result = execute_op(
                         branch_op,
@@ -791,6 +839,7 @@ fn execute_tree<'a>(
                         region.goes_into(idx),
                         false,
                         records.place(branch_op, idx),
+                        false,
                     )
                     .await;
                     // `core/dynamic.py::DynamicRuntime._execute_branch`'s
@@ -800,7 +849,10 @@ fn execute_tree<'a>(
                     // early return above skips it, same as Python's own
                     // `get_token().check()` before that `finally`'s try).
                     observer.write();
-                    (idx, result)
+                    // The other branches finish; the group stops after them.
+                    let until_here = stop.is_some_and(|stop| stop.take().is_some())
+                        || matches!(result, Err(VmError::Stopped));
+                    (idx, (until_here, result))
                 }
             };
 
@@ -831,9 +883,10 @@ fn execute_tree<'a>(
             // to `combine_tree_errors`.
             let mut refused: Option<VmError> = None;
 
-            while let Some((idx, result)) = in_flight.next().await {
+            while let Some((idx, (until_here, result))) = in_flight.next().await {
+                until |= until_here;
                 match result {
-                    Ok(_) => {}
+                    Ok(_) | Err(VmError::Stopped) => {}
                     Err(VmError::Cancelled) => {
                         interrupted = true;
                     }
@@ -871,7 +924,7 @@ fn execute_tree<'a>(
                 }
             }
 
-            (tree_errors, refused, interrupted)
+            (tree_errors, refused, interrupted, until)
         };
 
         if interrupted {
@@ -907,7 +960,13 @@ fn execute_tree<'a>(
             return Err(refused);
         }
         if !tree_errors.is_empty() {
+            if let (true, Some(stop)) = (until, stop) {
+                stop.hand_on();
+            }
             return Err(combine_tree_errors(tree_errors));
+        }
+        if until {
+            return Err(VmError::Stopped);
         }
         Ok(())
     })

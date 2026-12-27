@@ -21,6 +21,7 @@ pub mod reflector;
 pub mod report;
 pub mod resume;
 pub(crate) mod scope;
+pub mod stop;
 pub mod tool;
 pub(crate) mod unnamed;
 pub mod use_;
@@ -625,6 +626,58 @@ pub(crate) fn execute_op<'a>(
     // Where an unnamed `if` or loop keeps its record (#1116); nothing for
     // every other effect, and in a `finally:`, which no resume ever skips.
     place: Option<unnamed::RecordPlace>,
+    // `--until` ended with the step before: *op* is an `if` whose question is
+    // asked and recorded, and that goes no further.
+    question_only: bool,
+) -> BoxExecOutcomeFuture<'a> {
+    Box::pin(async move {
+        let reused = resume == Resume::Reused;
+        let outcome = dispatch_op(
+            op,
+            store,
+            parent,
+            ctx_chain,
+            frame,
+            run_ctx,
+            observer,
+            token,
+            resume,
+            check_use_input_change,
+            place,
+            question_only,
+        )
+        .await;
+        if let (Some(stop), Some(_)) = (frame.stop_after(), &op.name) {
+            let is_report = matches!(&op.kind, NodeKind::Leaf(leaf) if matches!(leaf.as_ref(), LeafKind::Report(_)));
+            let ended = match &outcome {
+                Ok(ExecOutcome::Ran) => true,
+                // A step that is reused doesn't end in this run.
+                Ok(ExecOutcome::NotRan) => op.enabled == is_report && !reused,
+                Err(error) => !error.is_fatal(),
+            };
+            if ended {
+                stop.effect_ended(&frame.effect_path(&op.path));
+            }
+        }
+        outcome
+    })
+}
+
+/// [`execute_op`] itself.
+#[allow(clippy::too_many_arguments)]
+fn dispatch_op<'a>(
+    op: &'a Op,
+    store: &'a Store,
+    parent: &'a NodeRef,
+    ctx_chain: &'a CtxChain,
+    frame: &'a Frame,
+    run_ctx: &'a RunContext<'a>,
+    observer: &'a dyn RunObserver,
+    token: &'a CancellationToken,
+    resume: Resume,
+    check_use_input_change: bool,
+    place: Option<unnamed::RecordPlace>,
+    question_only: bool,
 ) -> BoxExecOutcomeFuture<'a> {
     Box::pin(async move {
         // Wired now (`core/
@@ -672,6 +725,9 @@ pub(crate) fn execute_op<'a>(
         // disabled check above, never before: a disabled effect is always
         // disabled, resume or not (Python's own `is_enabled` check comes
         // first too).
+        if resume == Resume::Reused {
+            return Ok(ExecOutcome::NotRan);
+        }
         if resume.is_saved() {
             if let Some(place) = &place {
                 if unnamed::saved_record(store, place, op)
@@ -747,6 +803,7 @@ pub(crate) fn execute_op<'a>(
                     run_ctx,
                     observer,
                     token,
+                    resume,
                 )
                 .await
                 .map(|()| ExecOutcome::Ran),
@@ -770,7 +827,17 @@ pub(crate) fn execute_op<'a>(
             },
             NodeKind::Control(region) => match region {
                 Region::If { .. } => conditional::execute_conditional(
-                    op, store, parent, ctx_chain, frame, run_ctx, observer, token, resume, place,
+                    op,
+                    store,
+                    parent,
+                    ctx_chain,
+                    frame,
+                    run_ctx,
+                    observer,
+                    token,
+                    resume,
+                    place,
+                    question_only,
                 )
                 .await
                 .map(|()| ExecOutcome::Ran),

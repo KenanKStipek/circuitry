@@ -52,6 +52,8 @@
 //! the same no-record branch as `VmError::Cancelled`).
 
 use super::live_scope::LiveRoot;
+use super::resume::{Level, Resume};
+use super::stop::StopAfter;
 use super::use_::{clean_yaml_fences, execute_use_with_ctx};
 use super::{CtxChain, CtxSource, key, store_err};
 use crate::exec::dynamic::{execute_dynamic, now_iso};
@@ -77,6 +79,9 @@ pub(crate) async fn execute_reflector(
     run_ctx: &RunContext<'_>,
     observer: &dyn RunObserver,
     token: &CancellationToken,
+    // `--from` a step of the planning or of a plan. An ordinary `--resume` never
+    // goes into a reflector.
+    resume: Resume,
 ) -> Result<(), VmError> {
     let name = op
         .name
@@ -87,7 +92,19 @@ pub(crate) async fn execute_reflector(
         store.set_leaf(&node, key("value"), Value::None);
     }
     let meta_node = store.ensure_dict(&node, key("meta")).map_err(store_err)?;
-    if !meta_node.borrow().contains_key(&key("iterations")) {
+    let start = resume.placed().map(|cursor| match cursor.level() {
+        Level::Iteration {
+            iteration,
+            planning,
+        } => Start {
+            iteration: *iteration,
+            planning: *planning,
+            rest: cursor.rest(),
+        },
+        level => unreachable!("a reflector was given {level:?}"),
+    });
+    if start.is_none() || recorded_iterations(store, &meta_node).is_none() {
+        // It plans anew: what an earlier run planned isn't on its record.
         store.set_leaf(&meta_node, key("iterations"), Value::List(Vec::new()));
     }
     store
@@ -123,8 +140,10 @@ pub(crate) async fn execute_reflector(
     let instance = observer.effect_start(&effect_path, label.as_deref());
 
     let iterations = std::cmp::max(1, reflector.max_iterations);
+    let stop = frame.stop_after();
+    let mut until = None;
 
-    for i in 0..iterations {
+    for i in start.as_ref().map_or(0, |start| start.iteration)..iterations {
         // No cancellation check of this loop's own -- the issue's own
         // Rust design ("Paths, --resume, loops and finally:") adds
         // none beyond what the containers this calls already respect
@@ -135,7 +154,18 @@ pub(crate) async fn execute_reflector(
         // and lets the inner `DynamicRuntime.execute`'s own chain check
         // observe it instead, balanced).
         let rec = match run_iteration(
-            i, op, reflector, store, &node, parent, frame, run_ctx, observer, token,
+            i,
+            op,
+            reflector,
+            store,
+            &node,
+            &meta_node,
+            parent,
+            frame,
+            run_ctx,
+            observer,
+            token,
+            start.as_ref().filter(|start| start.iteration == i),
         )
         .await
         {
@@ -155,8 +185,13 @@ pub(crate) async fn execute_reflector(
             }
         };
 
-        append_iteration_record(store, &meta_node, &rec);
+        put_iteration_record(store, &meta_node, &rec);
         observer.write();
+        // `--until`'s step ended in the plan, or is the plan.
+        until = until.or(stop.and_then(StopAfter::take));
+        if let (Some(_), Some(stop)) = (until, stop) {
+            stop.hand_on();
+        }
 
         if let Some(error_text) = rec.error.clone() {
             store.set_leaf(&node, key("value"), Value::Bool(false));
@@ -216,12 +251,36 @@ async fn run_iteration(
     reflector: &ReflectorOp,
     store: &Store,
     node: &NodeRef,
+    meta_node: &NodeRef,
     parent: &NodeRef,
     frame: &Frame,
     run_ctx: &RunContext<'_>,
     observer: &dyn RunObserver,
     token: &CancellationToken,
+    start: Option<&Start>,
 ) -> Result<IterationRecord, VmError> {
+    if let Some(start) = start.filter(|start| !start.planning) {
+        // Its plan is made: it goes on in there.
+        let rec = recorded_iterations(store, meta_node)
+            .and_then(|records| IterationRecord::from_value(records.get(i as usize)?));
+        if let Some((plan, rec)) = rec.and_then(|rec| Some((rec.parsed.clone()?, rec))) {
+            return run_plan(
+                rec,
+                plan,
+                op,
+                reflector,
+                store,
+                node,
+                parent,
+                frame,
+                run_ctx,
+                observer,
+                token,
+                start.rest.clone(),
+            )
+            .await;
+        }
+    }
     let mut rec = IterationRecord {
         i,
         plan_from_step: reflector.plan_from_step.clone(),
@@ -293,13 +352,19 @@ async fn run_iteration(
         run_ctx,
         observer,
         token,
-        super::resume::Resume::No,
+        start.map_or(Resume::No, |start| start.rest.clone()),
         true,
     )
     .await;
+    let stop = frame.stop_after();
+    if let Some(stop) = stop.filter(|_| !matches!(&inner_result, Err(e) if e.is_fatal())) {
+        stop.effect_ended(&inner_frame.effect_path(&inner_op.path));
+    }
     match inner_result {
         Ok(()) => {}
-        Err(VmError::Cancelled) => return Err(VmError::Cancelled),
+        Err(e @ (VmError::Cancelled | VmError::Stopped | VmError::ChildChanged(_))) => {
+            return Err(e);
+        }
         // A `VmError::Refused` the inner planner's own dispatch finds
         // (an unbuildable `adapter:`, `exec::prompt::execute_prompt`'s
         // own up-front `RefusalReason::UnsupportedAdapter` check) is
@@ -328,6 +393,12 @@ async fn run_iteration(
     // ── Phase 3: plan text ─────────────────────────────────────────
     let plan_text = get_plan_text(store, node, &reflector.plan_from_step);
     rec.plan_text = plan_text.clone();
+    // On the record before the plan runs: a run that ends in the plan can be taken
+    // up there later.
+    put_iteration_record(store, meta_node, &rec);
+    if stop.is_some_and(|stop| stop.take().is_some()) {
+        return Err(VmError::Stopped);
+    }
 
     if run_ctx.dry_run {
         rec.done = true;
@@ -382,10 +453,45 @@ async fn run_iteration(
     }
 
     // ── Phase 5: validate + compile + execute via use(inline) ─────
+    put_iteration_record(store, meta_node, &rec);
+    run_plan(
+        rec,
+        parsed_plan,
+        op,
+        reflector,
+        store,
+        node,
+        parent,
+        frame,
+        run_ctx,
+        observer,
+        token,
+        Resume::No,
+    )
+    .await
+}
+
+/// `core/reflector.py::ReflectorRuntime._run_plan`: validates, compiles and runs
+/// *plan* as an inline `use`.
+#[allow(clippy::too_many_arguments)]
+async fn run_plan(
+    mut rec: IterationRecord,
+    parsed_plan: Value,
+    op: &Op,
+    reflector: &ReflectorOp,
+    store: &Store,
+    node: &NodeRef,
+    parent: &NodeRef,
+    frame: &Frame,
+    run_ctx: &RunContext<'_>,
+    observer: &dyn RunObserver,
+    token: &CancellationToken,
+    resume: Resume,
+) -> Result<IterationRecord, VmError> {
     let gen_node = store
         .ensure_dict(node, key(&reflector.generated_key))
         .map_err(store_err)?;
-    let iter_name = format!("iter_{i}");
+    let iter_name = format!("iter_{}", rec.i);
     let use_op = UseOp {
         resume_mode: electricity_bytecode::ResumeMode::Continue,
         parent_trusted: false,
@@ -450,12 +556,20 @@ async fn run_iteration(
         run_ctx,
         observer,
         token,
-        super::resume::Resume::No,
+        resume,
     )
     .await;
+    if let Some(stop) = frame
+        .stop_after()
+        .filter(|_| !matches!(&use_result, Err(e) if e.is_fatal()))
+    {
+        stop.effect_ended(&frame.effect_path(&use_synth_op.path));
+    }
     match use_result {
         Ok(()) => {}
-        Err(VmError::Cancelled) => return Err(VmError::Cancelled),
+        Err(e @ (VmError::Cancelled | VmError::Stopped | VmError::ChildChanged(_))) => {
+            return Err(e);
+        }
         Err(e @ VmError::Refused { .. }) => {
             rec.error = Some(format!("generated_exec_failed: {e}"));
             rec.fatal = Some(e);
@@ -465,6 +579,14 @@ async fn run_iteration(
         }
     }
     Ok(rec)
+}
+
+/// Where a run starts that begins in this reflector.
+struct Start {
+    iteration: u32,
+    /// In the planning, not in the plan.
+    planning: bool,
+    rest: Resume,
 }
 
 /// `rec = {"i":..., "plan_from_step":..., "done":..., "stop":...,
@@ -489,6 +611,24 @@ struct IterationRecord {
 }
 
 impl IterationRecord {
+    /// The record of an earlier run, whose plan goes on.
+    fn from_value(record: &Value) -> Option<Self> {
+        let record = record.as_dict()?;
+        let get = |name: &str| record.get(&Value::from(name));
+        let text = |name: &str| get(name).and_then(Value::as_str).unwrap_or("").to_string();
+        let is_true = |name: &str| matches!(get(name), Some(Value::Bool(true)));
+        Some(IterationRecord {
+            i: super::loop_::small_int(get("i").cloned())?,
+            plan_from_step: text("plan_from_step"),
+            done: is_true("done"),
+            stop: is_true("stop"),
+            parsed: get("parsed").filter(|plan| **plan != Value::None).cloned(),
+            error: None,
+            fatal: None,
+            plan_text: text("plan_text"),
+        })
+    }
+
     fn to_value(&self) -> Value {
         let mut d = Dict::new();
         d.insert(Value::Str("i".to_string()), Value::from(i64::from(self.i)));
@@ -514,12 +654,20 @@ impl IterationRecord {
     }
 }
 
-fn append_iteration_record(store: &Store, meta_node: &NodeRef, rec: &IterationRecord) {
-    let mut iterations: Vec<Value> = match store.peek(meta_node, &key("iterations")) {
-        Some(Slot::Value(v)) => v.as_list().map(<[Value]>::to_vec).unwrap_or_default(),
-        _ => Vec::new(),
-    };
-    iterations.push(rec.to_value());
+fn recorded_iterations(store: &Store, meta_node: &NodeRef) -> Option<Vec<Value>> {
+    match store.peek(meta_node, &key("iterations")) {
+        Some(Slot::Value(v)) => v.as_list().map(<[Value]>::to_vec),
+        _ => None,
+    }
+}
+
+/// Puts *rec* at its place in the reflector's `meta.iterations`.
+fn put_iteration_record(store: &Store, meta_node: &NodeRef, rec: &IterationRecord) {
+    let mut iterations = recorded_iterations(store, meta_node).unwrap_or_default();
+    match iterations.get_mut(rec.i as usize) {
+        Some(record) => *record = rec.to_value(),
+        None => iterations.push(rec.to_value()),
+    }
     store.set_leaf(meta_node, key("iterations"), Value::List(iterations));
 }
 
