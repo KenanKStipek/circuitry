@@ -282,11 +282,20 @@ pub(crate) fn follow_use(
     })
 }
 
-/// The folder that a walk of the document at *entry_path* starts in, links
-/// followed as a run does.
-pub(crate) fn start_folder(entry_path: Option<&Path>) -> Option<PathBuf> {
-    let entry = entry_path?;
-    document_path(entry).parent().map(Path::to_path_buf)
+/// `core/cycle_check.py::_start`: the folder that a walk of the document at
+/// *entry_path* starts in, links followed as a run does, and the one it came
+/// in: *came_in*, or what tells for a document in the library cache.
+pub(crate) fn start(
+    entry_path: Option<&Path>,
+    came_in: Option<&Path>,
+    runtime: Option<&Value>,
+) -> (Option<PathBuf>, Option<PathBuf>) {
+    let folder = entry_path.and_then(|path| Some(document_path(path).parent()?.to_path_buf()));
+    let came_in = came_in.map(Path::to_path_buf).or_else(|| {
+        let entry = entry_path.filter(|path| library::is_cached(path, runtime))?;
+        Some(library::library_root(entry, runtime))
+    });
+    (folder, came_in)
 }
 
 /// Parses *path* the way the run does ([`crate::load_document`]), treating
@@ -385,16 +394,17 @@ impl Walk<'_> {
         entry_path: Option<&Path>,
         came_in: Option<&Path>,
     ) -> Vec<Child> {
+        let (folder, came_in) = start(entry_path, came_in, self.runtime);
         let root = entry_path.map(|path| Seen::File {
             path: document_path(path),
             format: format_of(path),
-            came_in: came_in.map(PathBuf::from),
+            came_in: came_in.clone(),
             is_entry: false,
         });
         let mut seen: HashSet<Seen> = root.into_iter().collect();
         let mut out = Vec::new();
-        let folder = start_folder(entry_path);
-        self.visit(document, folder.as_deref(), came_in, &mut seen, &mut out);
+        let (folder, came_in) = (folder.as_deref(), came_in.as_deref());
+        self.visit(document, folder, came_in, &mut seen, &mut out);
         out
     }
 
@@ -557,7 +567,8 @@ pub fn unfetched_refs(
         visited: HashSet::new(),
         found: Vec::new(),
     };
-    search.visit(document, start_folder(entry_path).as_deref(), came_in);
+    let (folder, came_in) = start(entry_path, came_in, runtime);
+    search.visit(document, folder.as_deref(), came_in.as_deref());
     Ok(search.found)
 }
 

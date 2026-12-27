@@ -27,7 +27,7 @@
 use crate::CompileError;
 use crate::library_sources::Registry;
 use crate::prompt_files::document_path;
-use crate::use_children::{collect_use_refs, follow_use, load_child, start_folder};
+use crate::use_children::{collect_use_refs, follow_use, load_child, start};
 use electricity_value::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -111,7 +111,7 @@ pub fn detect_cycles(
         Some(path) => document_path(path).to_string_lossy().into_owned(),
         None => "<root>".to_string(),
     };
-    let folder = start_folder(entry_path);
+    let (folder, came_in) = start(entry_path, came_in, runtime);
     let mut search = Search {
         registry: Registry::from_runtime(runtime).map_err(CompileError)?,
         runtime,
@@ -119,7 +119,12 @@ pub fn detect_cycles(
         parent_chain: Vec::new(),
         cache: HashMap::new(),
     };
-    if let Some(cycle) = search.visit(document, &root_identity, folder.as_deref(), came_in) {
+    if let Some(cycle) = search.visit(
+        document,
+        &root_identity,
+        folder.as_deref(),
+        came_in.as_deref(),
+    ) {
         return Err(CompileError(format!("Cycle: {}", cycle.join(" → "))));
     }
     Ok(())

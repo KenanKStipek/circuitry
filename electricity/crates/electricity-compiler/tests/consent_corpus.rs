@@ -1,0 +1,131 @@
+//! What a yes to a library's document covers, over random trees of documents
+//! recorded from Circuitry (`scripts/generate_consent_corpus.py`): the same
+//! digests, of the same files, for the same capabilities. A yes given to `cof`
+//! holds on electricity only if they are.
+
+use electricity_compiler::library::{approval_for, entries_used, needed_by};
+use electricity_compiler::load_document;
+use electricity_value::{Dict, Value};
+use std::path::{Path, PathBuf};
+
+const RECORDED: &str = include_str!("golden/consent.json");
+
+/// The tree of one case on the disk, removed with it.
+struct Tree(PathBuf);
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn get<'a>(value: &'a Value, key: &str) -> &'a Value {
+    &value.as_dict().unwrap()[&Value::from(key)]
+}
+
+fn pairs(value: &Value) -> impl Iterator<Item = (&str, &str)> {
+    let entries = value.as_dict().unwrap().iter();
+    entries.map(|(key, value)| (key.as_str().unwrap(), value.as_str().unwrap()))
+}
+
+fn plant(case: &Value, number: usize) -> Tree {
+    let temp = std::env::temp_dir().canonicalize().unwrap();
+    let root = temp.join(format!(
+        "electricity-consent-{}-{number}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let place = |name: &str| {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        path
+    };
+    for (name, text) in pairs(get(case, "files")) {
+        std::fs::write(place(name), text).unwrap();
+    }
+    for (name, target) in pairs(get(case, "links")) {
+        std::os::unix::fs::symlink(target, place(name)).unwrap();
+    }
+    Tree(root)
+}
+
+/// *value* with `<root>` in its texts as *root*.
+fn placed(value: &Value, root: &Path) -> Value {
+    let root = root.display().to_string();
+    let text = |text: &str| Value::Str(text.replace("<root>", &root));
+    match value {
+        Value::Str(value) => text(value),
+        Value::List(items) => {
+            let placed = |item| placed(item, Path::new(&root));
+            Value::List(items.iter().map(placed).collect())
+        }
+        Value::Dict(entries) => {
+            let placed = |(key, item): (&Value, &Value)| {
+                (text(key.as_str().unwrap()), placed(item, Path::new(&root)))
+            };
+            Value::Dict(entries.iter().map(placed).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// As `core/cycle_check.py::load_orch`: a document that can't be read has
+/// nothing in it.
+fn load(path: &Path) -> Value {
+    load_document(path).unwrap_or_else(|_| Value::Dict(Dict::new()))
+}
+
+fn list(texts: impl IntoIterator<Item = String>) -> Value {
+    Value::List(texts.into_iter().map(Value::Str).collect())
+}
+
+fn found(path: &Path, runtime: &Value) -> Value {
+    let (document, runtime) = (load(path), Some(runtime));
+    let approval = approval_for(path, &document, runtime).unwrap();
+    let files = approval.files.into_iter();
+    let entries = entries_used(path, &document, runtime).into_iter();
+    let entries = entries.map(|(file, entry)| {
+        let digest = approval_for(&file, &entry, runtime).unwrap().digest;
+        Value::List(vec![
+            Value::Str(file.display().to_string()),
+            Value::Str(digest),
+            list(needed_by(&file, &entry, runtime)),
+        ])
+    });
+    let found = [
+        ("path", Value::Str(path.display().to_string())),
+        ("digest", Value::Str(approval.digest)),
+        ("as_root", Value::Str(approval.as_root)),
+        (
+            "files",
+            Value::Dict(files.map(|(k, v)| (Value::Str(k), Value::Str(v))).collect()),
+        ),
+        ("needs", list(needed_by(path, &document, runtime))),
+        ("entries", Value::List(entries.collect())),
+    ];
+    Value::Dict(found.map(|(key, value)| (Value::from(key), value)).into())
+}
+
+#[test]
+fn a_yes_covers_what_it_covers_in_cof() {
+    let others =
+        std::env::var_os("CONSENT_CORPUS").map(|path| std::fs::read_to_string(path).unwrap());
+    let recorded = electricity_json::loads(others.as_deref().unwrap_or(RECORDED)).unwrap();
+    let mut documents = 0;
+    for (number, case) in recorded.as_list().unwrap().iter().enumerate() {
+        let tree = plant(case, number);
+        let runtime = placed(get(case, "runtime"), &tree.0);
+        for expected in get(case, "documents").as_list().unwrap() {
+            let expected = placed(expected, &tree.0);
+            let path = PathBuf::from(get(&expected, "path").as_str().unwrap());
+            assert_eq!(
+                found(&path, &runtime),
+                expected,
+                "case {number}: {}",
+                path.display()
+            );
+            documents += 1;
+        }
+    }
+    assert!(documents > 300, "{documents}");
+}

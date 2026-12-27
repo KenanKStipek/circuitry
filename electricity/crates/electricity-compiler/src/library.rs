@@ -403,23 +403,15 @@ pub fn limits_of(
     })
 }
 
-/// The gate for one library document before a run
-/// (`cli/document_consent.py::enforce_consent`): [`limits_of`] it with all it
-/// and its statically reachable `use` children need. A `use: path:` to a file
-/// outside the folder it came in, or an entry that is a link to one, reads one
-/// of the user's, `fs-read`. So does a path to a file that isn't there: a document that ran only then would know that.
-/// *is_root*: it is the document that is run, so a profile can apply to it.
-fn gate(
-    path: &Path,
-    document: &Value,
-    runtime: Option<&Value>,
-    allowed: &BTreeSet<String>,
-    is_root: bool,
-) -> Result<Limits, String> {
+/// `cli/document_consent.py::required_capabilities`, for the library document at
+/// *path*: what it and its statically reachable `use` children need. A `use:
+/// path:` to a file outside the folder it came in, or an entry that is a link to
+/// one, reads one of the user's, `fs-read`. So does a path to a file that isn't
+/// there: a document that ran only then would know that.
+pub fn needed_by(path: &Path, document: &Value, runtime: Option<&Value>) -> BTreeSet<String> {
     let came_in = library_root(path, runtime);
     let mut required = required_capabilities(document);
-    let folder = folder_of(path);
-    let mut reads = names_a_missing_file(document, Some(&folder), Some(&came_in));
+    let mut reads = names_a_missing_file(document, Some(&folder_of(path)), Some(&came_in));
     for child in iter_use_children(document, Some(path), Some(&came_in), runtime, true) {
         required.extend(required_capabilities(&child.document));
         reads |= child.outside;
@@ -432,11 +424,26 @@ fn gate(
     if reads {
         required.insert(electricity_config::FS_READ.to_string());
     }
+    required
+}
+
+/// The gate for one library document before a run
+/// (`cli/document_consent.py::enforce_consent`): [`limits_of`] it, with all that is
+/// [`needed_by`] it. *is_root*: it is the document that is run, so a profile
+/// can apply to it.
+fn gate(
+    path: &Path,
+    document: &Value,
+    runtime: Option<&Value>,
+    allowed: &BTreeSet<String>,
+    is_root: bool,
+) -> Result<Limits, String> {
+    let required = needed_by(path, document, runtime);
     if required.is_empty() {
         return Ok(Limits {
             ceiling: allowed.clone(),
             approved_files: BTreeMap::new(),
-            came_in,
+            came_in: library_root(path, runtime),
         });
     }
     // A document that can't be read again matches no record (fails closed).
@@ -447,6 +454,26 @@ fn gate(
     };
     let (label, files) = (path.display().to_string(), approval.files);
     limits_of(&label, path, digest, files, &required, runtime, allowed)
+}
+
+/// `cli/document_consent.py::ref_child_requirements`: every library entry that
+/// the user's own *document* at *path* uses, each to be asked about on its own.
+/// What it uses in turn is part of it.
+pub fn entries_used(
+    path: &Path,
+    document: &Value,
+    runtime: Option<&Value>,
+) -> Vec<(PathBuf, Value)> {
+    let children = iter_use_children(document, Some(path), None, runtime, false).into_iter();
+    children
+        .filter(|child| child.is_entry)
+        .filter_map(|child| {
+            // One that the run can't read either is the run's to report.
+            let file = child.named?;
+            let entry = crate::load_document(&file).ok()?;
+            Some((file, entry))
+        })
+        .collect()
 }
 
 /// `cli/document_consent.py::enforce_consent`, called once before a run of
@@ -465,14 +492,8 @@ pub fn enforce_consent(
     if is_cached(path, runtime) {
         return gate(path, document, runtime, allowed, true).map(Some);
     }
-    for child in iter_use_children(document, Some(path), None, runtime, false) {
-        let Some(file) = child.named.filter(|_| child.is_entry) else {
-            continue;
-        };
-        // One that the run can't read either is the run's to report.
-        if let Ok(entry) = crate::load_document(&file) {
-            gate(&file, &entry, runtime, allowed, false)?;
-        }
+    for (file, entry) in entries_used(path, document, runtime) {
+        gate(&file, &entry, runtime, allowed, false)?;
     }
     Ok(None)
 }
