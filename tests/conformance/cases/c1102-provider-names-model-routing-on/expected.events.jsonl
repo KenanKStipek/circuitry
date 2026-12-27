@@ -1,0 +1,18 @@
+{"v":1,"seq":0,"ts":"2026-12-27T09:43:15.676Z","ev":"run_start","run_id":"52dd1943-c583-486c-ae1b-10d98f42296a","orchestration":"orchestration.yml","label":"c1102-provider-names-model-routing-on","config":"config.json","engine":"cof 0.3.0","pid":60727}
+{"v":1,"seq":1,"ts":"2026-12-27T09:43:15.679Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-27T09:43:15.682Z","ev":"start","id":1,"path":"prime.both"}
+{"v":1,"seq":3,"ts":"2026-12-27T09:43:15.691Z","ev":"end","id":1,"path":"prime.both","ok":true,"ms":9}
+{"v":1,"seq":4,"ts":"2026-12-27T09:43:15.691Z","ev":"start","id":2,"path":"prime.named"}
+{"v":1,"seq":5,"ts":"2026-12-27T09:43:15.693Z","ev":"end","id":2,"path":"prime.named","ok":true,"ms":2}
+{"v":1,"seq":6,"ts":"2026-12-27T09:43:15.693Z","ev":"start","id":3,"path":"prime.plain"}
+{"v":1,"seq":7,"ts":"2026-12-27T09:43:15.695Z","ev":"end","id":3,"path":"prime.plain","ok":true,"ms":1}
+{"v":1,"seq":8,"ts":"2026-12-27T09:43:15.695Z","ev":"start","id":4,"path":"prime.adapter_only"}
+{"v":1,"seq":9,"ts":"2026-12-27T09:43:15.699Z","ev":"end","id":4,"path":"prime.adapter_only","ok":true,"ms":3}
+{"v":1,"seq":10,"ts":"2026-12-27T09:43:15.699Z","ev":"start","id":5,"path":"prime.both_fail"}
+{"v":1,"seq":11,"ts":"2026-12-27T09:43:15.705Z","ev":"end","id":5,"path":"prime.both_fail","ok":false,"ms":5,"error":"All adapter attempts failed: [{'adapter': 'scripted', 'model': 'other-model', 'status': 'failed', 'error': 'no answer', 'tokens_sent': None, 'tokens_received': None, 'http_status': 400}, {'adapter': 'scripted', 'model': 'model-small', 'status': 'failed', 'error': 'no answer', 'tokens_sent': None, 'tokens_received': None, 'http_status': 400}]"}
+{"v":1,"seq":12,"ts":"2026-12-27T09:43:15.706Z","ev":"start","id":6,"path":"prime.chain_answers"}
+{"v":1,"seq":13,"ts":"2026-12-27T09:43:15.711Z","ev":"end","id":6,"path":"prime.chain_answers","ok":true,"ms":5}
+{"v":1,"seq":14,"ts":"2026-12-27T09:43:15.712Z","ev":"start","id":7,"path":"prime.fallback_answers"}
+{"v":1,"seq":15,"ts":"2026-12-27T09:43:15.714Z","ev":"end","id":7,"path":"prime.fallback_answers","ok":true,"ms":2}
+{"v":1,"seq":16,"ts":"2026-12-27T09:43:15.714Z","ev":"end","id":0,"path":"prime","ok":true,"ms":35}
+{"v":1,"seq":17,"ts":"2026-12-27T09:43:15.714Z","ev":"run_end","ok":true}

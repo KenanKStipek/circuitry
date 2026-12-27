@@ -735,9 +735,9 @@ class PromptRuntime:
     see the adapter docs).
 
     ``model`` is the resolved model and ``model_reason`` says who chose it:
-    ``"explicit"`` when the definition names its own ``model:`` (which is also
-    how a profile effect override arrives — it is overlaid onto the
-    definition), ``"router"`` when the complexity router substituted a band's
+    ``"explicit"`` when the definition names its own, in ``model:`` or in
+    ``provider: "adapter:model"`` (which is also how a profile effect override
+    arrives — it is overlaid onto the definition), ``"router"`` when the complexity router substituted a band's
     model for the run default, and ``"default"`` when the effect simply
     inherited the run's model.
 
@@ -892,16 +892,25 @@ class PromptRuntime:
                 default_model=resolved_model, unchosen=unchosen
             )[0]
 
+        # A model that ``provider: "adapter:model"`` names (#1102) is the first
+        # attempt's alone: the rest of the chain has *resolved_model*, and
+        # *chain_reason* says who chose that one.
+        provider_adapter, provider_model = self._parse_provider_token(
+            self.defn.provider or ""
+        )
+        chain_reason = "explicit" if self.defn.model else "default"
+
         # Record metadata
         meta["created_at"] = _now_iso()
         meta["completed_at"] = None
-        meta["adapter"] = recorded_adapter
-        meta["model"] = resolved_model
+        meta["adapter"] = provider_adapter if provider_model else recorded_adapter
+        meta["model"] = provider_model or resolved_model
         # "explicit" when this effect names its own model (a per-effect
-        # ``model:`` or a profile override overlaid onto the definition),
-        # "default" when it inherits the run's. Overwritten with "router"
-        # below if the router substitutes a band's model for the default.
-        meta["model_reason"] = "explicit" if self.defn.model else "default"
+        # ``model:``, a ``provider:`` with one, or a profile override overlaid
+        # onto the definition), "default" when it inherits the run's.
+        # Overwritten with "router" below if the router substitutes a band's
+        # model for the default.
+        meta["model_reason"] = "explicit" if provider_model else chain_reason
         meta["prompt_type"] = self.defn.prompt_type
         # What ``runtime.state.prompt_sent`` leaves of the text, plus the two
         # fields that describe all of it (#577). Only this record is shaped:
@@ -970,10 +979,12 @@ class PromptRuntime:
         # a routed model behaves exactly like one the effect had named itself.
         if routed_model is not None:
             unchosen = None
-            meta["adapter"] = getattr(self.adapter, "name", "unknown")
             resolved_model = routed_model
-            meta["model"] = resolved_model
-            meta["model_reason"] = "router"
+            chain_reason = "router"
+            if not provider_model:
+                meta["adapter"] = getattr(self.adapter, "name", "unknown")
+                meta["model"] = resolved_model
+                meta["model_reason"] = chain_reason
 
         # An optional label (#861), rendered against the same context the
         # prompt's own template did, right before start fires -- the same
@@ -1281,6 +1292,8 @@ class PromptRuntime:
                         last = attempts_meta[-1]
                         meta["adapter"] = last["adapter"]
                         meta["model"] = last["model"]
+                        if len(attempts_meta) > 1:
+                            meta["model_reason"] = chain_reason
                     if _attempt > 0:
                         meta["retries_used"] = _attempt
 

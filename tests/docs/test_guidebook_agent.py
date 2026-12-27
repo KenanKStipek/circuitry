@@ -583,7 +583,7 @@ def test_a_model_named_with_its_provider_beats_the_band(tmp_path: Path) -> None:
     replies.write_text("prime.a: [{text: hello}]\n", "utf-8")
     text = (GUIDEBOOK / "13-complexity.md").read_text("utf-8")
     (said,) = re.findall(
-        r"`meta\.model_reason` says `(\w+)` or `(\w+)`, and not `explicit`", text
+        r"uses that model whatever the band is, and `meta\.model_reason` is `(\w+)`", text
     )
 
     reasons = []
@@ -598,7 +598,7 @@ def test_a_model_named_with_its_provider_beats_the_band(tmp_path: Path) -> None:
         meta = result.state["prime"]["a"]["meta"]
         assert meta["model"] == "mine"
         reasons.append(meta["model_reason"])
-    assert tuple(reasons) == said
+    assert reasons == [said, said]
 
 
 def test_the_scores_that_the_chapter_gives_without_a_run() -> None:
