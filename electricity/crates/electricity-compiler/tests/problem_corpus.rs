@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use support::corpus::{TempCase, materialize};
+use support::corpus::{TempCase, has_a_unix_path, materialize};
 use support::reference::{Case, FileContent};
 
 const REPOSITORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
@@ -138,6 +138,10 @@ fn both_engines_find_the_same_problems() {
                     found.entry.clone(),
                 ),
             };
+            // (Nor has Windows a file that its owner can't read by its mode.)
+            if cfg!(windows) && (has_a_unix_path(&files) || name == "prompts_file_unreadable") {
+                continue;
+            }
             folder = materialize("problems", &files);
             (name, folder.entry_path(&entry), &folder.root)
         };
