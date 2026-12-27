@@ -67,6 +67,11 @@ pub fn is_whole(path: &Path) -> bool {
     path.is_absolute()
 }
 
+/// `Path(folder) / path`: *path* as it is seen from *folder*.
+pub fn seen_from_folder(folder: &Path, path: &Path) -> PathBuf {
+    folder.join(path)
+}
+
 /// Whether to look at *path* would mean to ask another computer or a device,
 /// one that *root* isn't on. Here every path is one of the file system's.
 pub fn is_elsewhere(_path: &Path, _root: &Path) -> bool {

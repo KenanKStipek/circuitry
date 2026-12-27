@@ -1379,10 +1379,10 @@ Some things need consent that are no tool effect:
   there, as the run looks for it where you are, too. That folder is the tree a remote source fetched, or a
   `cof run-library` asset's own directory. An entry of a `folder` source is on
   your disk already: it may name any file in that source's folder, or in the
-  project around it. A library document's own folder is also where it is looked
-  for first, ahead of the folder you run it from. A library entry that is a link
-  to a file in none of your libraries is such a file, too: without `fs-read` it
-  isn't there.
+  project around it. A file of the document's own, beside it or else from the
+  folder you run it from, is taken before any of yours. A library entry that is
+  a link to a file in none of your libraries is such a file, too: without
+  `fs-read` it isn't there.
 - **What steps written at run time may use**, the `allow_tools` of a
   `reflector` or a `use: inline:`, is asked about up front with the rest.
 
@@ -2035,7 +2035,7 @@ Config inheritance: the child executes with the exact same resolved `runtime.*` 
 - **`ref`** — library lookup across every source configured in [`runtime.library.sources`](./library-sources.md). With the default configuration (curation only) a slash-delimited name resolves under `src/circuitry/curation/`: `ref: utilities/critique` → `src/circuitry/curation/utilities/critique.yml`. With more sources configured, refs come in two forms:
   - **Bare** — `ref: utilities/critique` searches sources in precedence order and takes the first match. If more than one source matches, the run logs a warning naming the others.
   - **Source-qualified** — `ref: hub:utilities/critique` resolves in exactly the source named `hub` and never falls through to another source. A colon only qualifies when the prefix names a configured source, so a value like `C:/tmp/orch.yml` is never mistaken for one.
-- **`path`** — filesystem path. Use this for orchestrations that aren't in the curation library (e.g. project-local helpers). An absolute path is taken as it is. A relative one is looked for in the folder of the document that names it, and only if there is no such file, in the working directory. So a document runs the same files wherever you start it, as long as they are beside it. A child's own `path` leads from the child's folder. If there are two different files, `cof check` and the run warn about it: ``use 'tests': 'tests.yml' is beside agent/bug.yml and in the working directory. The run takes agent/tests.yml.`` To get the other one, write a path that leads to it from the document (`../tests.yml`). `meta.resolved_path` says which file it was. The older `orchestration` looks for a file in the same order, and then in the library.
+- **`path`** — filesystem path. Use this for orchestrations that aren't in the curation library (e.g. project-local helpers). An absolute path is taken as it is. A relative one is looked for in the folder of the document that names it, and only if there is no such file, in the working directory. (A library document takes a file of its own from either place before any of yours.) So a document runs the same files wherever you start it, as long as they are beside it. A child's own `path` leads from the child's folder. If there are two different files, `cof check` and the run warn about it: ``use 'tests': 'tests.yml' is beside agent/bug.yml and in the working directory. The run takes agent/tests.yml.`` (About a `path` in the text of an `inline:` child, only the run does.) To get the other one, write a path that leads to it from the document (`../tests.yml`). `meta.resolved_path` says which file it was. The older `orchestration` looks for a file in the same order, and then in the library.
 - **`inline`** — Mustache template that renders to YAML at runtime. The template typically references a prior prompt's structured output (`{{prime.plan.value}}`) and is fully validated against the schema before execution unless `validate: false`. Its tags that name a step of the child are filled in while the child runs, see [The tags of an `inline:` child](#the-tags-of-an-inline-child).
 - **`orchestration`** — **deprecated**. Functionally a hybrid of `path` and `ref` with a fallback chain. Existing files still work but emit a deprecation warning at compile time. Migrate to `ref` (for library entries) or `path` (for filesystem references).
 

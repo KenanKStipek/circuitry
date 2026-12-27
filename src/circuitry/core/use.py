@@ -689,7 +689,8 @@ def resolve_filesystem_use_path(
     directory of the document carrying the use effect), then cwd-relative. So
     what a document runs doesn't depend on where it is started from, as long as
     the file is beside it (#1123). A library's document (*came_in*: the folder
-    it came in) finds what it brought along ahead of both.
+    it came in) finds what it brought along, in either place, ahead of any other
+    file.
 
     The chain `UseRuntime._resolve_orchestration` tries before any library
     fallback, for either field -- shared so a static walk of these children
@@ -708,13 +709,18 @@ def resolve_filesystem_use_path(
 
 
 def _own_file(value: str, document_dir: Path | None, came_in: Path | None) -> Path | None:
-    """The file that a library's document names and that it brought along."""
-    if came_in is None or document_dir is None:
+    """The file that a library's document names and that it brought along: beside
+    it, or else from the working directory. Both go before any file of the
+    user's, or what runs would tell the document whether they have that one."""
+    if came_in is None:
         return None
-    # (`os.path.isfile`: a folder that the user can't enter has no files, where
-    # `Path.is_file` would tell that it is there.)
-    own = document_dir / value
-    return own if os.path.isfile(own) and leads_into(own, came_in) else None
+    beside = [document_dir / value] if document_dir is not None else []
+    for own in (*beside, Path(value)):
+        # (`os.path.isfile`: a folder that the user can't enter has no files,
+        # where `Path.is_file` would tell that it is there.)
+        if os.path.isfile(own) and leads_into(own, came_in):
+            return own
+    return None
 
 
 def _is_working_directory(folder: Path) -> bool:
@@ -739,11 +745,12 @@ def two_files_warning(
     be told about."""
     if document_dir is None or _own_file(value, document_dir, came_in) is not None:
         return None
-    beside = document_dir / value
-    if not (os.path.isfile(beside) and os.path.isfile(value)):
+    # (As the lookup has them: a `/` at the end of *value* says nothing.)
+    beside, here = document_dir / value, Path(value)
+    if not (os.path.isfile(beside) and os.path.isfile(here)):
         return None
     try:
-        if os.path.samefile(beside, value):
+        if os.path.samefile(beside, here):
             return None
     except OSError:
         return None

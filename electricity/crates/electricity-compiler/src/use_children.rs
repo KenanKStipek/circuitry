@@ -26,7 +26,7 @@ use crate::library;
 use crate::library_sources::Registry;
 use crate::project_root::child_confinement_root;
 use crate::prompt_files::{document_path, followed, in_its_folder, leads_into};
-use electricity_platform::paths::{file_id, is_whole, stays_here};
+use electricity_platform::paths::{file_id, is_whole, seen_from_folder, stays_here};
 use electricity_platform::run_place;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
@@ -217,8 +217,8 @@ fn format_of(named: &Path) -> String {
 /// `path:`/`orchestration:` value names -- by an absolute path, from the
 /// parent document's own directory, then from the working directory (#1123).
 /// A library's document (*came_in*: the folder it came in) finds what it
-/// brought along ahead of all that. The name it has here, not where a link
-/// leads.
+/// brought along, in either place, ahead of any other file. The name it has
+/// here, not where a link leads.
 pub fn find_file(
     value: &str,
     parent_dir: Option<&Path>,
@@ -235,7 +235,7 @@ pub fn find_file_of_run(
     came_in: Option<&Path>,
     working_dir: Option<&Path>,
 ) -> Option<PathBuf> {
-    own_file(value, parent_dir, came_in).or_else(|| {
+    own_file_of_run(value, parent_dir, came_in, working_dir).or_else(|| {
         let named = python_path(value);
         if came_in.is_some_and(|root| !stays_here(&named, root)) {
             return None;
@@ -248,7 +248,7 @@ pub fn find_file_of_run(
             parent_dir.filter(|dir| !working_dir.is_some_and(|here| is_same(dir, &here.join("."))));
         let folders = [beside, working_dir].into_iter().flatten();
         folders
-            .map(|folder| folder.join(&named))
+            .map(|folder| seen_from_folder(folder, &named))
             .find(|file| bundled::is_file(file))
     })
 }
@@ -278,13 +278,17 @@ pub fn two_files_warning(
     came_in: Option<&Path>,
 ) -> Option<String> {
     let (folder, named) = (parent_dir?, python_path(value));
-    if own_file(value, parent_dir, came_in).is_some()
+    let working_dir = working_dir();
+    if own_file_of_run(value, parent_dir, came_in, Some(&working_dir)).is_some()
         || came_in.is_some_and(|root| !stays_here(&named, root))
         || bundled::is_bundled(&named)
     {
         return None;
     }
-    let (beside, here) = (folder.join(&named), working_dir().join(&named));
+    let (beside, here) = (
+        seen_from_folder(folder, &named),
+        seen_from_folder(&working_dir, &named),
+    );
     if !bundled::is_file(&beside) || !bundled::is_file(&here) || is_same(&beside, &here) {
         return None;
     }
@@ -303,11 +307,24 @@ fn seen_from_working_dir(file: &Path) -> String {
     shown.display().to_string()
 }
 
+/// `core/use.py::_own_file`: the file that a library's document names and that
+/// it brought along: beside it, or else from the working directory. Both go
+/// before any file of the user's, or what runs would tell the document whether
+/// they have that one.
+fn own_file_of_run(
+    value: &str,
+    parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
+    working_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    own_file(value, parent_dir, came_in).or_else(|| own_file(value, working_dir, came_in))
+}
+
 /// The file *value* names in the folder that a library's document came in
-/// (*came_in*), seen from the document's own *dir*. Never one that the system
-/// would take for something else than a file here, which is not even looked at.
+/// (*came_in*), seen from *dir*. Never one that the system would take for
+/// something else than a file here, which is not even looked at.
 pub fn own_file(value: &str, dir: Option<&Path>, came_in: Option<&Path>) -> Option<PathBuf> {
-    let (own, came_in) = (dir?.join(python_path(value)), came_in?);
+    let (own, came_in) = (seen_from_folder(dir?, &python_path(value)), came_in?);
     let is_own = stays_here(Path::new(value), came_in) && bundled::is_file(&own);
     (is_own && leads_into(&own, came_in)).then_some(own)
 }

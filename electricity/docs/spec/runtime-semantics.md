@@ -1213,7 +1213,8 @@ orchestration's own directory*, which is rewritten per-child as composition
 descends — so a nested `use: {path:}` inside a child resolves against *that
 child's* directory, not the root document's — then cwd-relative; when the last
 two are different files, one warning a run for each `use` names them, and the
-parent's is taken), `orchestration` (deprecated, tries filesystem in the same
+parent's is taken; a library's document takes a file that came with it, in
+either place, before any other), `orchestration` (deprecated, tries filesystem in the same
 order, then library), or `inline` (a Mustache template
 that must render to YAML text). A `ref`/`path`/`orchestration`-loaded child
 gets the **same** `structural_errors()` check (§1.3) the root document got

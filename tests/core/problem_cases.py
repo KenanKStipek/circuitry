@@ -473,6 +473,10 @@ USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
         "flows/b.yml": "effects:\n" + STEP, "b.yml": NO_TOOL},
         "flows/a.yml",
     ),
+    "two files of a name, with a slash at its end": (
+        {"flows/a.yml": using("./b.yml/"), "flows/b.yml": "effects:\n" + STEP, "b.yml": NO_TOOL},
+        "flows/a.yml",
+    ),
     "documents that use each other from the folder that the run starts in": (
         {"flows/a.yml": using("flows/b.yml"), "flows/b.yml": using("flows/a.yml")}, "flows/a.yml",
     ),

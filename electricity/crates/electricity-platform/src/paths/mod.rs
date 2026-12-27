@@ -14,8 +14,8 @@ mod system;
 mod system;
 
 pub use system::{
-    FileId, canonical, file_id, follow, home, is_elsewhere, is_whole, located, stays_here,
-    written_by_python,
+    FileId, canonical, file_id, follow, home, is_elsewhere, is_whole, located, seen_from_folder,
+    stays_here, written_by_python,
 };
 
 /// [`follow`] didn't get to the end. What `so_far` leads to isn't known, so

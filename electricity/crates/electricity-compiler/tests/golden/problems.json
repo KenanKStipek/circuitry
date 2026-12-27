@@ -8182,6 +8182,25 @@
     ]
   },
   {
+    "name": "two files of a name, with a slash at its end",
+    "entry": "flows/a.yml",
+    "files": {
+      "flows/a.yml": "effects:\n  - {type: use, name: u, path: ./b.yml/}\n",
+      "flows/b.yml": "effects:\n  - {type: yield, name: look, template: x}\n",
+      "b.yml": "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n"
+    },
+    "problems": [
+      {
+        "code": "ambiguous-path",
+        "severity": "warning",
+        "message": "use 'u': './b.yml/' is beside flows/a.yml and in the working directory. The run takes flows/b.yml.",
+        "document_path": "effects[0].path",
+        "span": "1:25@34-1:29@38",
+        "fix": null
+      }
+    ]
+  },
+  {
     "name": "documents that use each other from the folder that the run starts in",
     "entry": "flows/a.yml",
     "files": {
