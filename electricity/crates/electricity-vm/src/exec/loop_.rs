@@ -8,6 +8,7 @@
 //! -- every pass here always starts at index 0.
 
 use super::condition_model::Judgement;
+use super::unnamed::{RecordPlace, RecordRegion};
 use super::{
     CtxChain, CtxSource, cel_decision_inputs, decision_payload, execute_op, key, normalize_labels,
     store_err, wrap_effect_error,
@@ -46,6 +47,9 @@ struct RunState {
     termination_reason: String,
     unvisited: Option<u32>,
     termination_detail: Option<String>,
+    /// Where an unnamed loop keeps its record, and that record (#1116).
+    place: Option<RecordPlace>,
+    record: Option<NodeRef>,
 }
 
 impl RunState {
@@ -53,6 +57,39 @@ impl RunState {
         RunState {
             termination_reason: "max_iterations_reached".to_string(),
             ..Default::default()
+        }
+    }
+
+    fn pass_completed(&mut self, store: &Store, index: u32) {
+        self.completed_indices.push(index);
+        if let Some(record) = &self.record {
+            let passes = self.completed_indices.len() as i64;
+            store.set_leaf(record, key("passes"), Value::from(passes));
+        }
+    }
+
+    /// The loop's own error, in its `meta` or, without a name, its record.
+    fn set_error(&self, store: &Store, meta: Option<&NodeRef>, text: String) {
+        if let Some(node) = meta.or(self.record.as_ref()) {
+            store.set_leaf(node, key("error"), Value::Str(text));
+        }
+    }
+
+    /// Where the unnamed effects of pass *index* keep their records: under
+    /// `iter_<N>` in a named loop's own node, whose passes have no `meta`.
+    fn records_of_pass(
+        &self,
+        write_parent: &NodeRef,
+        is_named: bool,
+        index: u32,
+    ) -> Option<RecordRegion> {
+        if is_named {
+            Some(RecordRegion::of_part(
+                write_parent,
+                &format!("iter_{index}"),
+            ))
+        } else {
+            self.place.as_ref().map(|place| place.region("body"))
         }
     }
 }
@@ -88,6 +125,7 @@ pub(crate) async fn execute_loop(
     // this flag (this crate's own `resume_from`/`resume_pass`
     // computation below).
     resume_active: bool,
+    place: Option<RecordPlace>,
     token: &CancellationToken,
 ) -> Result<(), VmError> {
     let loop_name = op.name.as_deref();
@@ -111,6 +149,9 @@ pub(crate) async fn execute_loop(
             op.labels.as_ref(),
             spec,
         );
+        if !resume_active {
+            super::unnamed::forget_records(store, &node, None);
+        }
         (Some(node), Some(meta))
     } else {
         (None, None)
@@ -234,6 +275,11 @@ pub(crate) async fn execute_loop(
 
     let t0 = Instant::now();
     let mut state = RunState::new();
+    if let Some(place) = place {
+        let outcome = ("passes", Value::from(0i64));
+        state.record = Some(super::unnamed::start_record(store, &place, op, outcome)?);
+        state.place = Some(place);
+    }
     for record in resume_prefix_records {
         state.iterations_effects.push(record);
     }
@@ -354,6 +400,12 @@ pub(crate) async fn execute_loop(
             store.set_leaf(node, key("collected"), Value::Dict(collected_map));
         }
         link_last(store, node, state.last_completed);
+    }
+    if let Some(record) = &state.record {
+        if let Some(text) = error_text {
+            store.set_leaf(record, key("error"), Value::Str(text));
+        }
+        store.set_leaf(record, key("completed_at"), Value::Str(now_iso()));
     }
 
     if is_named {
@@ -582,9 +634,7 @@ fn handle_loop_bounds_error(
             );
             state.termination_reason = "error".to_string();
             state.termination_detail = Some(bounds_text.clone());
-            if let Some(m) = meta {
-                store.set_leaf(m, key("error"), Value::Str(bounds_text));
-            }
+            state.set_error(store, meta, bounds_text);
             // An interrupt is never lost just because on_error degraded
             // this loop's own bounds error (#799).
             if token.is_set() {
@@ -1241,9 +1291,15 @@ async fn execute_body<'a>(
     // its event lines only").
     meta: Option<&'a NodeRef>,
     loop_name: Option<&'a str>,
+    // Where this pass's unnamed `if`s and loops keep their records; `None`
+    // for a pass of an unnamed tree loop, whose passes share one node.
+    records: Option<RecordRegion>,
 ) -> Result<(Value, IndexMap<Value, Slot>), VmError> {
     if token.is_set() {
         return Err(VmError::Cancelled);
+    }
+    if let (Some(_), Some(records), false) = (loop_name, &records, resume_active) {
+        records.forget(store);
     }
     if label.is_some() {
         let pass_ctx = super::live_ctx(pass_chain, store);
@@ -1282,7 +1338,7 @@ async fn execute_body<'a>(
         pass_chain
     };
     let mut step_chain: CtxChain = pass_chain.clone();
-    for child_op in body_ops {
+    for (index, child_op) in body_ops.iter().enumerate() {
         if token.is_set() {
             return Err(VmError::Cancelled);
         }
@@ -1297,6 +1353,7 @@ async fn execute_body<'a>(
             token,
             resume_active,
             true,
+            records.as_ref().and_then(|r| r.place(child_op, index)),
         )
         .await
         {
@@ -1440,6 +1497,7 @@ async fn run_each_chain<'a>(
             &frame.effect_path(&op.path),
             meta,
             loop_name,
+            state.records_of_pass(write_parent, is_named, idx),
         )
         .await
         {
@@ -1447,7 +1505,7 @@ async fn run_each_chain<'a>(
                 state.iterations_effects.push(record);
                 state.iteration_count += 1;
                 state.last_completed = Some(idx);
-                state.completed_indices.push(idx);
+                state.pass_completed(store, idx);
                 prev_writes = Some(writes);
                 if let Some(m) = meta {
                     store.set_leaf(
@@ -1638,6 +1696,7 @@ async fn run_each_tree<'a>(
                     &frame.effect_path(&op.path),
                     meta,
                     loop_name,
+                    is_named.then(|| RecordRegion::of_part(write_parent, &format!("iter_{idx}"))),
                 )
                 .await;
                 observer.write();
@@ -1710,7 +1769,7 @@ async fn run_each_tree<'a>(
             state.iterations_effects.push(record.clone());
             state.iteration_count += 1;
             state.last_completed = Some(idx);
-            state.completed_indices.push(idx);
+            state.pass_completed(store, idx);
         }
     }
 
@@ -1914,9 +1973,7 @@ async fn run_while<'a>(
                                     on_error_str(on_error)
                                 );
                                 state.termination_reason = "condition_error".to_string();
-                                if let Some(m) = meta {
-                                    store.set_leaf(m, key("error"), Value::Str(e.to_string()));
-                                }
+                                state.set_error(store, meta, e.to_string());
                                 if observer.wants_decisions() {
                                     observer.decision(
                                         &effect_path,
@@ -2057,9 +2114,7 @@ async fn run_while<'a>(
                                         on_error_str(on_error)
                                     );
                                     state.termination_reason = "condition_error".to_string();
-                                    if let Some(m) = meta {
-                                        store.set_leaf(m, key("error"), Value::Str(e.to_string()));
-                                    }
+                                    state.set_error(store, meta, e.to_string());
                                     if observer.wants_decisions() {
                                         observer.decision(
                                             &effect_path,
@@ -2147,13 +2202,14 @@ async fn run_while<'a>(
             &frame.effect_path(&op.path),
             meta,
             loop_name,
+            state.records_of_pass(write_parent, is_named, iteration_count),
         )
         .await
         {
             Ok((record, writes)) => {
                 state.iterations_effects.push(record);
                 state.last_completed = Some(iteration_count);
-                state.completed_indices.push(iteration_count);
+                state.pass_completed(store, iteration_count);
                 iteration_count += 1;
                 prev_writes = Some(writes.clone());
                 last_writes = writes;

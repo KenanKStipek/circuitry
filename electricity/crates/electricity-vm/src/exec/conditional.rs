@@ -10,6 +10,7 @@
 
 use super::condition_model::Judgement;
 use super::dynamic::now_iso;
+use super::unnamed::{self, RecordPlace, RecordRegion};
 use super::{
     BoxExecFuture, CtxChain, CtxSource, cel_decision_inputs, decision_payload, execute_op,
     interrupted_text, key, normalize_labels, store_err, wrap_effect_error,
@@ -50,6 +51,7 @@ pub(crate) fn execute_conditional<'a>(
     // itself took (`decide_and_run`'s own `saved_branch`/`resume_active`
     // computation) -- `core/conditional.py::ConditionalRuntime.resume`.
     resume_active: bool,
+    place: Option<RecordPlace>,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
         let NodeKind::Control(Region::If {
@@ -74,10 +76,7 @@ pub(crate) fn execute_conditional<'a>(
                 // own `saved_child_run` already use.
                 let saved_branch: Option<String> = if resume_active {
                     match store.peek(&node, &key("meta")) {
-                        Some(crate::Slot::Node(meta)) => match store.peek(&meta, &key("branch")) {
-                            Some(crate::Slot::Value(Value::Str(ref s))) => Some(s.clone()),
-                            _ => None,
-                        },
+                        Some(crate::Slot::Node(meta)) => branch_of(store, &meta),
                         _ => None,
                     }
                 } else {
@@ -120,6 +119,7 @@ pub(crate) fn execute_conditional<'a>(
                     observer,
                     token,
                     saved_branch,
+                    None,
                 )
                 .await;
                 // `cli/events.py::EventLog.on_complete` reads the node's
@@ -146,14 +146,55 @@ pub(crate) fn execute_conditional<'a>(
                 result
             }
             None => {
-                decide_and_run(
-                    op, cond, then_, else_, store, parent, None, ctx_chain, frame, run_ctx,
-                    observer, token, None,
+                let mut saved_branch = None;
+                let mut record = None;
+                if let Some(place) = &place {
+                    if resume_active {
+                        saved_branch = unnamed::saved_record(store, place, op)
+                            .and_then(|saved| branch_of(store, &saved));
+                    }
+                    let outcome = ("branch", Value::None);
+                    record = Some(unnamed::start_record(store, place, op, outcome)?);
+                }
+                let result = decide_and_run(
+                    op,
+                    cond,
+                    then_,
+                    else_,
+                    store,
+                    parent,
+                    None,
+                    ctx_chain,
+                    frame,
+                    run_ctx,
+                    observer,
+                    token,
+                    saved_branch,
+                    place.as_ref().zip(record.as_ref()),
                 )
-                .await
+                .await;
+                if let Some(record) = &record {
+                    if let Err(err) = &result {
+                        let text = match err {
+                            VmError::Cancelled => interrupted_text(token),
+                            other => other.to_string(),
+                        };
+                        store.set_leaf(record, key("error"), Value::Str(text));
+                    }
+                    store.set_leaf(record, key("completed_at"), Value::Str(now_iso()));
+                }
+                result
             }
         }
     })
+}
+
+/// The branch that a node's `meta`, or a record, says was taken.
+fn branch_of(store: &Store, record: &NodeRef) -> Option<String> {
+    match store.peek(record, &key("branch")) {
+        Some(Slot::Value(Value::Str(ref branch))) => Some(branch.clone()),
+        _ => None,
+    }
 }
 
 /// *meta*'s own current `error` value, if it is a string -- what
@@ -263,6 +304,8 @@ async fn decide_and_run<'a>(
     // first/non-resumed run. Compared against the branch this call
     // actually selects, below, once the condition is (re-)evaluated.
     saved_branch: Option<String>,
+    // An unnamed `if`'s own record, and where it is (#1116).
+    recorded: Option<(&'a RecordPlace, &'a NodeRef)>,
 ) -> Result<(), VmError> {
     // Set only by a *successful* evaluation by a model below --
     // its own `answer`/`adapter`/`model`/`tokens_*` write happens after
@@ -306,6 +349,9 @@ async fn decide_and_run<'a>(
                 }
                 Err(e) => {
                     let text = e.to_string();
+                    if let Some((_, record)) = recorded {
+                        store.set_leaf(record, key("error"), Value::Str(text.clone()));
+                    }
                     if let Some((_, meta)) = named {
                         store.set_leaf(meta, key("error"), Value::Str(text.clone()));
                         store.set_leaf(meta, key("completed_at"), Value::Str(now_iso()));
@@ -439,6 +485,9 @@ async fn decide_and_run<'a>(
                 }
                 Err(failure) => {
                     let text = failure.message;
+                    if let Some((_, record)) = recorded {
+                        store.set_leaf(record, key("error"), Value::Str(text.clone()));
+                    }
                     if let Some((_, meta)) = named {
                         store.set_leaf(meta, key("error"), Value::Str(text.clone()));
                         store.set_leaf(meta, key("completed_at"), Value::Str(now_iso()));
@@ -536,6 +585,17 @@ async fn decide_and_run<'a>(
         store.set_leaf(meta, key("condition_result"), Value::Bool(result));
         store.set_leaf(meta, key("branch"), Value::Str(branch_label.to_string()));
     }
+    if let Some((_, record)) = recorded {
+        store.set_leaf(record, key("branch"), Value::Str(branch_label.to_string()));
+    }
+    if let (Some((node, _)), false) = (named, resume_active) {
+        unnamed::forget_records(store, node, None);
+    }
+    let records = match (named, recorded) {
+        (Some((node, _)), _) => Some(RecordRegion::of_part(node, branch_label)),
+        (None, Some((place, _))) => Some(place.region(branch_label)),
+        (None, None) => None,
+    };
     if let Some(judgement) = model_reply_after {
         if let Some((_, meta)) = named {
             write_model_condition_reply(store, meta, run_ctx, &judgement);
@@ -586,6 +646,7 @@ async fn decide_and_run<'a>(
             token,
             resume_active,
             true,
+            records.as_ref().and_then(|r| r.place(child_op, index)),
         )
         .await
         {

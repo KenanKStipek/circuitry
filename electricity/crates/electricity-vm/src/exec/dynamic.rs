@@ -65,44 +65,55 @@ pub(super) fn region_effect_names(
     body: &Region,
     finally: Option<&Region>,
 ) -> std::collections::BTreeSet<String> {
-    // Ports `core/dynamic.py::_region_effect_names` (#778): the names
-    // that write straight into the enclosing container's own namespace
-    // -- every named op in *region*, plus -- because it has no
-    // namespace of its own to write into instead -- the names an
-    // unnamed `if`'s own branches or an unnamed loop's own body write
-    // there too, at any depth through further unnamed `if`/loop
-    // nesting. A named `if`/loop, like a nested `dynamic`/`use`/
-    // `reflector`, owns its own node and its children's names stay out
-    // of this set.
-    fn names_of(region: &Region, out: &mut std::collections::BTreeSet<String>) {
-        let ops: &[Op] = match region {
-            Region::Block { ops, .. } => ops,
-            Region::Parallel { branches, .. } => branches,
-            Region::If { .. } | Region::Loop { .. } | Region::TryFinally { .. } => &[],
-        };
-        for op in ops {
-            if let Some(name) = &op.name {
-                out.insert(name.clone());
-                continue;
-            }
-            match &op.kind {
-                NodeKind::Control(Region::If { then_, else_, .. }) => {
-                    names_of(then_, out);
-                    if let Some(else_) = else_ {
-                        names_of(else_, out);
-                    }
-                }
-                NodeKind::Control(Region::Loop { body, .. }) => {
-                    names_of(body, out);
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut names = std::collections::BTreeSet::new();
-    names_of(body, &mut names);
+    let mut names = names_of_ops(region_ops(body));
     if let Some(finally) = finally {
-        names_of(finally, &mut names);
+        names.extend(names_of_ops(region_ops(finally)));
+    }
+    names
+}
+
+/// The names that *op* itself writes: its own, or for an unnamed `if` or loop
+/// the ones in it.
+pub(super) fn op_effect_names(op: &Op) -> std::collections::BTreeSet<String> {
+    names_of_ops(std::slice::from_ref(op))
+}
+
+fn region_ops(region: &Region) -> &[Op] {
+    match region {
+        Region::Block { ops, .. } => ops,
+        Region::Parallel { branches, .. } => branches,
+        Region::If { .. } | Region::Loop { .. } | Region::TryFinally { .. } => &[],
+    }
+}
+
+/// Ports `core/dynamic.py::_region_effect_names` (#778): the names
+/// that write straight into the enclosing container's own namespace
+/// -- every named op in *region*, plus -- because it has no
+/// namespace of its own to write into instead -- the names an
+/// unnamed `if`'s own branches or an unnamed loop's own body write
+/// there too, at any depth through further unnamed `if`/loop
+/// nesting. A named `if`/loop, like a nested `dynamic`/`use`/
+/// `reflector`, owns its own node and its children's names stay out
+/// of this set.
+fn names_of_ops(ops: &[Op]) -> std::collections::BTreeSet<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for op in ops {
+        if let Some(name) = &op.name {
+            names.insert(name.clone());
+            continue;
+        }
+        match &op.kind {
+            NodeKind::Control(Region::If { then_, else_, .. }) => {
+                names.extend(names_of_ops(region_ops(then_)));
+                if let Some(else_) = else_ {
+                    names.extend(names_of_ops(region_ops(else_)));
+                }
+            }
+            NodeKind::Control(Region::Loop { body, .. }) => {
+                names.extend(names_of_ops(region_ops(body)));
+            }
+            _ => {}
+        }
     }
     names
 }
@@ -214,6 +225,9 @@ pub(crate) fn execute_dynamic<'a>(
         let meta_node = store
             .ensure_dict(&dyn_node, key("meta"))
             .map_err(store_err)?;
+        if !resume_active {
+            super::unnamed::forget_records(store, &dyn_node, None);
+        }
         write_dynamic_meta_start(store, &meta_node, run_ctx, flow, op.labels.as_ref());
 
         // *ctx_chain* for this dynamic's own children always extends the
@@ -295,6 +309,7 @@ pub(crate) fn execute_dynamic<'a>(
                     observer,
                     token,
                     resume_active,
+                    true,
                 )
                 .await
             }
@@ -372,6 +387,7 @@ pub(crate) fn execute_dynamic<'a>(
                         run_ctx,
                         observer,
                         &finally_token,
+                        false,
                         false,
                     )
                     .await,
@@ -587,10 +603,14 @@ fn execute_chain<'a>(
     // DynamicRuntime.execute`'s own `resume_active` local, chain-flow
     // branch: "positional, not per-effect").
     resume_active: bool,
+    // Whether its unnamed `if`s and loops leave a record (#1116): not in a
+    // `finally:`, which always runs.
+    keeps_records: bool,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
         let mut resume_active = resume_active;
-        for child_op in ops {
+        let records = super::unnamed::RecordRegion::of_group(write_node);
+        for (index, child_op) in ops.iter().enumerate() {
             if token.is_set() {
                 return Err(VmError::Cancelled);
             }
@@ -605,6 +625,7 @@ fn execute_chain<'a>(
                 token,
                 resume_active,
                 true,
+                records.place(child_op, index).filter(|_| keeps_records),
             )
             .await;
             // `core/dynamic.py`'s own chain loop calls `store.on_write`
@@ -686,6 +707,7 @@ fn execute_tree<'a>(
         // into until the merge below).
         let tree_chain: CtxChain = vec![CtxSource::Frozen(super::live_ctx(ctx_chain, store))];
         let branches = store.parallel_branches(dyn_node, n).map_err(store_err)?;
+        let records = super::unnamed::RecordRegion::of_group(dyn_node);
         // `cof run --resume` (#356 follow-up's own tree-seed comment in
         // `core/dynamic.py`): a branch store starts life empty, so
         // without this, `execute_op`'s own skip check could never see a
@@ -696,6 +718,23 @@ fn execute_tree<'a>(
         if resume_active {
             for (idx, branch_op) in branch_ops.iter().enumerate() {
                 let Some(branch_name) = &branch_op.name else {
+                    let Some(place) = records.place(branch_op, idx) else {
+                        continue;
+                    };
+                    if super::unnamed::saved_record(store, &place, branch_op)
+                        .is_some_and(|r| super::unnamed::record_completed_ok(store, &r))
+                    {
+                        for name in op_effect_names(branch_op) {
+                            let saved = dyn_node.borrow().get(&key(&name)).cloned();
+                            if let Some(saved) = saved {
+                                branches[idx].borrow_mut().insert(key(&name), saved);
+                            }
+                        }
+                    } else {
+                        // It starts without the nodes of its steps, so what
+                        // it recorded about unnamed ones in it goes, too.
+                        super::unnamed::forget_records(store, dyn_node, Some(&idx.to_string()));
+                    }
                     continue;
                 };
                 if let Some(existing) = dyn_node.borrow().get(&key(branch_name)).cloned() {
@@ -732,6 +771,7 @@ fn execute_tree<'a>(
                 let branch_op = &branch_ops[idx];
                 let branch_node = &branches[idx];
                 let tree_chain = &tree_chain;
+                let records = &records;
                 async move {
                     if token.is_set() {
                         return (idx, Err(VmError::Cancelled));
@@ -747,6 +787,7 @@ fn execute_tree<'a>(
                         token,
                         resume_active,
                         false,
+                        records.place(branch_op, idx),
                     )
                     .await;
                     // `core/dynamic.py::DynamicRuntime._execute_branch`'s

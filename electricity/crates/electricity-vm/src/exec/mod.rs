@@ -21,6 +21,7 @@ pub mod reflector;
 pub mod report;
 pub(crate) mod scope;
 pub mod tool;
+pub(crate) mod unnamed;
 pub mod use_;
 pub mod yield_;
 
@@ -241,19 +242,7 @@ pub(crate) fn effect_completed_ok(store: &Store, node: &NodeRef) -> bool {
     let Ok(Some(meta)) = store.child(node, &key("meta")) else {
         return false;
     };
-    let completed_at = match store.peek(&meta, &key("completed_at")) {
-        Some(crate::Slot::Value(v)) => is_truthy(Some(&v)),
-        Some(crate::Slot::Node(n)) => !n.borrow().is_empty(),
-        None => false,
-    };
-    if !completed_at {
-        return false;
-    }
-    match store.peek(&meta, &key("error")) {
-        Some(crate::Slot::Value(v)) => !is_truthy(Some(&v)),
-        Some(crate::Slot::Node(n)) => n.borrow().is_empty(),
-        None => true,
-    }
+    unnamed::record_completed_ok(store, &meta)
 }
 
 /// *meta*'s own `completed_at`, Python-truthy -- `cli/runtime_shim.py::
@@ -631,6 +620,9 @@ pub(crate) fn execute_op<'a>(
     // `core/dynamic.py::DynamicRuntime._execute_effect`'s own
     // `check_use_input_change` parameter.
     check_use_input_change: bool,
+    // Where an unnamed `if` or loop keeps its record (#1116); nothing for
+    // every other effect, and in a `finally:`, which no resume ever skips.
+    place: Option<unnamed::RecordPlace>,
 ) -> BoxExecOutcomeFuture<'a> {
     Box::pin(async move {
         // Wired now (`core/
@@ -679,6 +671,13 @@ pub(crate) fn execute_op<'a>(
         // disabled, resume or not (Python's own `is_enabled` check comes
         // first too).
         if resume_active {
+            if let Some(place) = &place {
+                if unnamed::saved_record(store, place, op)
+                    .is_some_and(|record| unnamed::record_completed_ok(store, &record))
+                {
+                    return Ok(ExecOutcome::NotRan);
+                }
+            }
             if let Some(name) = &op.name {
                 if let Ok(Some(existing)) = store.child(parent, &Value::Str(name.clone())) {
                     if effect_completed_ok(store, &existing) {
@@ -787,6 +786,7 @@ pub(crate) fn execute_op<'a>(
                     observer,
                     token,
                     resume_active,
+                    place,
                 )
                 .await
                 .map(|()| ExecOutcome::Ran),
@@ -846,6 +846,7 @@ pub(crate) fn execute_op<'a>(
                     run_ctx,
                     observer,
                     resume_active,
+                    place,
                     token,
                 )
                 .await

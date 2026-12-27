@@ -361,8 +361,6 @@ class ConditionalRuntime:
             meta["condition_result"] = result
             meta["branch"] = branch
             self._record_answer(meta)
-        if record is not None:
-            record["branch"] = branch
 
         # Written right after the evaluation above and before the chosen
         # branch's effects run -- the exception branches above (fail,
@@ -379,6 +377,9 @@ class ConditionalRuntime:
             ),
             error=condition_error,
         )
+        # After the event: its values are the state that the condition read.
+        if record is not None:
+            record["branch"] = branch
 
         branch_indent = "  " * (self.depth + 1)
         if self.verbose:

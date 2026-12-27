@@ -598,6 +598,10 @@ class DynamicRuntime:
                                             isolated_stores[idx].state[region_name] = (
                                                 child_store.state[region_name]
                                             )
+                                else:
+                                    # It starts without the nodes of its steps, so what
+                                    # it recorded about unnamed ones in it goes, too.
+                                    forget_unnamed_records(dyn, under=str(idx))
                                 continue
                             existing = child_store.state.get(branch_name)
                             if effect_completed_ok(existing):
