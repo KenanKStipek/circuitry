@@ -214,6 +214,8 @@ mod python_type_name_tests {
                 allow_tools: std::collections::BTreeSet::new(),
                 force_generated: false,
                 generating_effect_path_override: None,
+                model: None,
+                provider: None,
             }))))
             .python_type_name(),
             "UseDefinition"

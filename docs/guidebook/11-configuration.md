@@ -110,7 +110,17 @@ jq .runtime.effective_settings.sources.model run.json
 
 The first is the model that answered. The second is who chose the model of the run: `cli`, `profile`, `orchestration` (the document), `config` or `default`.
 
-**The documents that a document calls** run with the settings of the run. A `model` at the top of `agent/bug.yml` counts when you run that file, and not when `triage.yml` calls it. A profile can't reach into it either: it knows the steps of the document that you run, and those only. That is why `laptop.yml` names the large model for the run and the small one for the exceptions. All the hard steps are in the documents that are called.
+**The documents that a document calls** run with the settings of the run. A `model` at the top of `agent/bug.yml` counts when you run that file, and not when `triage.yml` calls it. A profile can't name a step in there: it knows the steps of the document that you run, and those only. What it can do is name a model for the call:
+
+```yaml
+effects:
+  repair:
+    model: qwen4
+```
+
+`repair` is a `use`, so every prompt in `repair.yml` runs with `qwen4`, and in the documents that it calls, too. A step that names its own model keeps it. This beats `--model`, and `meta.model_reason` of those prompts is `profile`. It works for `provider` in the same way.
+
+`laptop.yml` does it the other way round. It names the large model for the run and the small one for the exceptions, because nearly all the hard steps are in the documents that are called.
 
 ## What else a profile can do
 

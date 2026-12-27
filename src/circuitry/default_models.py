@@ -52,6 +52,10 @@ UNCHOSEN_MODEL_KEY = "_unchosen_model"
 #: the prompts, but a step that names another adapter still gets the config's.
 CONFIG_DEFAULT_MODEL_KEY = "_config_default_model"
 
+#: ``runtime_config`` key, ``True`` inside a document whose ``use`` step a
+#: profile gave a model: its prompts say ``meta.model_reason: profile``.
+PROFILE_MODEL_KEY = "_profile_model"
+
 
 class UnchosenModel(NamedTuple):
     """What a call to one adapter uses when nobody chose a model."""

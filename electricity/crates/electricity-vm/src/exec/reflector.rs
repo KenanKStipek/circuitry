@@ -404,6 +404,8 @@ async fn run_iteration(
         // reflector's own run-absolute path, not the synthetic use's
         // (#811; see `Frame::effect_path`'s own doc comment).
         generating_effect_path_override: Some(frame.effect_path(&op.path).to_string()),
+        model: None,
+        provider: None,
     };
     let use_path = op
         .path

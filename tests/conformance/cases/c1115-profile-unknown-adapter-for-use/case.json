@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #1115",
+  "description": "A profile's `provider` for a `use` step that no adapter has: the step fails with the message that a prompt gets, before anything in the called document runs.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "failure",
+  "profile": "profiles/large.yml"
+}

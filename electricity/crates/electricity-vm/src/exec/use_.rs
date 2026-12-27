@@ -75,7 +75,9 @@
 //! the CLI `-e` text-only one `build_input_namespace`'s own preamble
 //! builds) -- a minimal, additive visibility change, not a reshape of its behaviour.
 
+use crate::adapter::Adapter;
 use crate::exec::live_scope::LiveRoot;
+use crate::exec::prompt::{allowed_adapters, is_unbuildable};
 use crate::exec::{CtxChain, store_err};
 use crate::observer::{InstanceId, ProgressData};
 use crate::params::ParamsCtx;
@@ -88,11 +90,13 @@ use electricity_compiler::library_sources::{Entry, Registry};
 use electricity_compiler::prompt_files::leads_into;
 use electricity_compiler::use_children::{NamedUse, find_file};
 use electricity_compiler::{bundled, library};
-use electricity_value::pycompat::PyExc;
+use electricity_config::default_models;
+use electricity_value::pycompat::{PyExc, py_strip};
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// `core/use.py`'s own `_CHILD_ROOT`.
 const CHILD_ROOT: &str = "prime";
@@ -1241,6 +1245,89 @@ enum AttemptProblem {
     },
 }
 
+/// The adapter and the model that a called document runs with.
+struct ChildModel {
+    adapter_name: String,
+    adapter: Rc<dyn Adapter>,
+    model: String,
+    model_locked: bool,
+    timeout_seconds: u32,
+    /// The child's `runtime_config`, when a profile chose its model.
+    runtime_config: Option<Value>,
+}
+
+/// `UseRuntime._model_for_child` (#1115): the run's own adapter and model, or
+/// what a profile says for this step. A model chosen there is one the user
+/// chose, as one for the whole run is; the child's `runtime_config` says so.
+fn model_for_child(
+    op: &Op,
+    use_op: &UseOp,
+    run_ctx: &RunContext<'_>,
+    child_config: &Value,
+) -> Result<ChildModel, AttemptProblem> {
+    let mut child = ChildModel {
+        adapter_name: run_ctx.adapter.to_string(),
+        adapter: Rc::clone(&run_ctx.default_adapter),
+        model: run_ctx.model.to_string(),
+        model_locked: run_ctx.model_locked,
+        timeout_seconds: run_ctx.adapter_timeout_seconds,
+        runtime_config: None,
+    };
+    let provider = use_op.provider.as_deref().unwrap_or_default();
+    let (adapter_name, named_model) = provider.split_once(':').unwrap_or((provider, ""));
+    let adapter_name = py_strip(adapter_name);
+    if !adapter_name.is_empty() && adapter_name != run_ctx.default_adapter.name() {
+        let normalized = adapter_name.to_lowercase();
+        let resolved =
+            crate::adapter::alias_target(&normalized, child_config).unwrap_or(normalized);
+        if is_unbuildable(&resolved, run_ctx) {
+            return Err(AttemptProblem::Fatal(VmError::Refused {
+                refusal: electricity_bytecode::Refusal {
+                    path: op.path.clone(),
+                    reason: electricity_bytecode::RefusalReason::UnsupportedAdapter(resolved),
+                },
+                child_label: None,
+            }));
+        }
+        electricity_config::require_adapter(
+            adapter_name,
+            allowed_adapters(child_config).as_deref(),
+        )
+        .map_err(not_retried)?;
+        child.adapter = run_ctx
+            .adapters
+            .build(adapter_name, child_config)
+            .map_err(|err| not_retried(err.message))?
+            .into();
+        child.adapter_name = child.adapter.name().to_string();
+        child.timeout_seconds =
+            electricity_config::configured_timeout_seconds(adapter_name, Some(child_config))
+                .and_then(|seconds| u32::try_from(seconds).ok())
+                .unwrap_or(120);
+        if let Some(global_default) = default_models::global_default_if_unchosen(child_config) {
+            child.model =
+                default_models::unchosen_model(adapter_name, Some(child_config), global_default)
+                    .model;
+        }
+    }
+    let chosen = match py_strip(named_model) {
+        "" => use_op.model.as_deref().unwrap_or_default(),
+        named => named,
+    };
+    if !chosen.is_empty() {
+        let mut config = child_config.as_dict().cloned().unwrap_or_default();
+        config.shift_remove(&Value::from(default_models::UNCHOSEN_MODEL_KEY));
+        config.insert(
+            Value::from(default_models::PROFILE_MODEL_KEY),
+            Value::Bool(true),
+        );
+        child.runtime_config = Some(Value::Dict(config));
+        child.model = chosen.to_string();
+        child.model_locked = true;
+    }
+    Ok(child)
+}
+
 fn not_retried(message: String) -> AttemptProblem {
     AttemptProblem::NotRetried {
         message,
@@ -1738,6 +1825,13 @@ async fn attempt_once<R: ParamsCtx>(
         }));
     }
 
+    let child_model = model_for_child(
+        op,
+        use_op,
+        run_ctx,
+        child_limits.as_ref().unwrap_or(run_ctx.runtime_config),
+    )?;
+
     // `cof run --resume` (#567, #590): taken off *effect_node* only now
     // that the inputs rendered and the interface check above both
     // succeeded (`core/use.py::execute`'s own ordering) -- unconditionally,
@@ -1769,15 +1863,19 @@ async fn attempt_once<R: ParamsCtx>(
     let child_run_ctx = RunContext {
         registry: run_ctx.registry,
         limiter: run_ctx.limiter,
-        model: run_ctx.model,
-        adapter: run_ctx.adapter,
-        runtime_config: child_limits.as_ref().unwrap_or(run_ctx.runtime_config),
+        model: &child_model.model,
+        adapter: &child_model.adapter_name,
+        runtime_config: child_model
+            .runtime_config
+            .as_ref()
+            .or(child_limits.as_ref())
+            .unwrap_or(run_ctx.runtime_config),
         dry_run: run_ctx.dry_run,
         armed: run_ctx.armed,
         adapters: run_ctx.adapters,
-        default_adapter: std::rc::Rc::clone(&run_ctx.default_adapter),
-        model_locked: run_ctx.model_locked,
-        adapter_timeout_seconds: run_ctx.adapter_timeout_seconds,
+        default_adapter: child_model.adapter,
+        model_locked: child_model.model_locked,
+        adapter_timeout_seconds: child_model.timeout_seconds,
         complexity: run_ctx.complexity,
         // `core/use.py::_run_isolated_child`'s child `RunConfig` copies
         // `_decomposition_depth` unchanged (`use.py:877-879`) -- only
@@ -2863,6 +2961,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3002,6 +3102,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3210,6 +3312,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3324,6 +3428,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3441,6 +3547,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3627,6 +3735,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3889,6 +3999,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3991,6 +4103,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
