@@ -1,0 +1,12 @@
+prime.from_a_file:
+  - text: "read"
+    tokens_sent: 4
+    tokens_received: 1
+prime.not_too_large:
+  - text: "read"
+    tokens_sent: 4
+    tokens_received: 1
+prime.from_a_value:
+  - text: "read"
+    tokens_sent: 4
+    tokens_received: 1

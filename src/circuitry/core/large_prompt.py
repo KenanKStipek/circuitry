@@ -17,7 +17,7 @@ LARGE_PROMPT_BYTES = 1024 * 1024
 
 #: A tag that puts a value into the text: ``{{path}}``, ``{{{path}}}``,
 #: ``{{&path}}``, ``{{#path}}`` or ``{{> name}}``.
-_VALUE_TAG = re.compile(r"\{\{([{&#>]?)[ \t]*([A-Za-z0-9_.-]+)[ \t]*\}")
+_VALUE_TAG = re.compile(r"\{\{([{&#>]?)[ \t]*([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*\}")
 
 
 def _tags(template: str, declared: Mapping[str, str], seen: set[str]) -> Iterable[tuple[str, str]]:
@@ -48,11 +48,12 @@ def large_prompt_warning(
 ) -> str | None:
     """The warning for *prompt*, or ``None`` when it isn't too large.
     *templates* are the texts it was rendered from; *files* are the
-    ``(path, text)`` pairs of the ones sent as they are."""
+    ``(path, text)`` pairs of the ones sent as they are, by the path that
+    names the file."""
     size = _size(prompt)
     if size <= LARGE_PROMPT_BYTES:
         return None
-    named = [(path, _size(text)) for path, text in files]
+    named = [(f"the file that {path} names", _size(text)) for path, text in files]
     seen: set[str] = set()
     for template in templates:
         for path, tag in _tags(template, declared, seen):

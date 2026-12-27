@@ -1,0 +1,22 @@
+{"v":1,"seq":0,"ts":"2026-12-27T05:20:20.254Z","ev":"run_start","run_id":"418a2ce1-2c76-4e0f-a397-8d5d68c5c4ec","orchestration":"orchestration.yml","label":"c1093-output-limit-http","config":null,"engine":"cof 0.3.0","pid":23224}
+{"v":1,"seq":1,"ts":"2026-12-27T05:20:20.256Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-27T05:20:20.257Z","ev":"start","id":1,"path":"prime.declared_over"}
+{"v":1,"seq":3,"ts":"2026-12-27T05:20:20.261Z","ev":"end","id":1,"path":"prime.declared_over","ok":false,"ms":4,"error":"the response body has 105 bytes, more than 0.0001 MB, the limit for one step. Bring back less, or raise the limit with params.max_output_mb."}
+{"v":1,"seq":4,"ts":"2026-12-27T05:20:20.261Z","ev":"start","id":2,"path":"prime.declared_at_the_limit"}
+{"v":1,"seq":5,"ts":"2026-12-27T05:20:20.263Z","ev":"end","id":2,"path":"prime.declared_at_the_limit","ok":true,"ms":2}
+{"v":1,"seq":6,"ts":"2026-12-27T05:20:20.263Z","ev":"start","id":3,"path":"prime.chunked_over"}
+{"v":1,"seq":7,"ts":"2026-12-27T05:20:20.265Z","ev":"end","id":3,"path":"prime.chunked_over","ok":false,"ms":2,"error":"the response body has more than 0.0001 MB, the limit for one step. Bring back less, or raise the limit with params.max_output_mb."}
+{"v":1,"seq":8,"ts":"2026-12-27T05:20:20.265Z","ev":"start","id":4,"path":"prime.chunked_at_the_limit"}
+{"v":1,"seq":9,"ts":"2026-12-27T05:20:20.267Z","ev":"end","id":4,"path":"prime.chunked_at_the_limit","ok":true,"ms":2}
+{"v":1,"seq":10,"ts":"2026-12-27T05:20:20.267Z","ev":"start","id":5,"path":"prime.until_closed_over"}
+{"v":1,"seq":11,"ts":"2026-12-27T05:20:20.269Z","ev":"end","id":5,"path":"prime.until_closed_over","ok":false,"ms":2,"error":"the response body has more than 0.0001 MB, the limit for one step. Bring back less, or raise the limit with params.max_output_mb."}
+{"v":1,"seq":12,"ts":"2026-12-27T05:20:20.270Z","ev":"start","id":6,"path":"prime.until_closed_at_the_limit"}
+{"v":1,"seq":13,"ts":"2026-12-27T05:20:20.272Z","ev":"end","id":6,"path":"prime.until_closed_at_the_limit","ok":true,"ms":2}
+{"v":1,"seq":14,"ts":"2026-12-27T05:20:20.273Z","ev":"start","id":7,"path":"prime.head"}
+{"v":1,"seq":15,"ts":"2026-12-27T05:20:20.275Z","ev":"end","id":7,"path":"prime.head","ok":true,"ms":2}
+{"v":1,"seq":16,"ts":"2026-12-27T05:20:20.275Z","ev":"start","id":8,"path":"prime.error_over"}
+{"v":1,"seq":17,"ts":"2026-12-27T05:20:20.277Z","ev":"end","id":8,"path":"prime.error_over","ok":false,"ms":2,"error":"HTTP 503: the response body has 105 bytes, more than 0.0001 MB, the limit for one step. Bring back less, or raise the limit with params.max_output_mb."}
+{"v":1,"seq":18,"ts":"2026-12-27T05:20:20.277Z","ev":"start","id":9,"path":"prime.packed"}
+{"v":1,"seq":19,"ts":"2026-12-27T05:20:20.279Z","ev":"end","id":9,"path":"prime.packed","ok":true,"ms":2}
+{"v":1,"seq":20,"ts":"2026-12-27T05:20:20.279Z","ev":"end","id":0,"path":"prime","ok":true,"ms":22}
+{"v":1,"seq":21,"ts":"2026-12-27T05:20:20.279Z","ev":"run_end","ok":true}

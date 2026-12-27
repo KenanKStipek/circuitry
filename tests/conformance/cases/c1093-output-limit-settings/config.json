@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "plugins": {
+      "max_output_mb": 0.001,
+      "shell": {
+        "max_output_mb": 0.0001
+      }
+    }
+  }
+}

@@ -1134,10 +1134,18 @@ class PromptRuntime:
                     if self.defn.template
                     else [m.content for m in self.defn.messages or () if m.file is None]
                 ),
-                files=[
-                    (record["path"], text)
-                    for record, text in zip(file_records, file_texts.values(), strict=True)
-                ],
+                files=zip(
+                    [
+                        source.path_from
+                        for source in (
+                            self.defn.template_file,
+                            *(m.file for m in self.defn.messages or ()),
+                        )
+                        if source is not None
+                    ],
+                    file_texts.values(),
+                    strict=False,
+                ),
                 ctx=effective_ctx,
                 declared=declared_prompts(self.runtime_config),
                 known_effect_names=known_effect_names(self.runtime_config),
