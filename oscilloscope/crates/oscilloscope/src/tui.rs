@@ -11841,7 +11841,7 @@ finally:
         // same `--events` `report` line a real engine would also
         // emit for it is what `RunModel::observe` falls back to
         // instead (the "no plan" rule), exactly as `osi watch` or a
-        // `use: inline:`/`ref:` child would have to rely on it too.
+        // `use: inline:` child would have to rely on it too.
         model.observe_event(&Event::Report {
             ts: "t0".to_string(),
             path: "prime.status".to_string(),

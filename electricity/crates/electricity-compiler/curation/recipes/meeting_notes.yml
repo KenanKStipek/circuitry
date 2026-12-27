@@ -1,0 +1,100 @@
+# Recipe: meeting_notes
+# Turns a meeting transcript into structured notes: summary, attendees,
+# decisions and action items. Composes utilities/summarize for the headline
+# TL;DR and, in parallel with it, runs one structured-output pass for the
+# attendees, decisions and action items.
+#
+# Inputs:
+#   transcript (string, required) — meeting transcript text
+#
+# Outputs:
+#   prime.parse.summary.value.summary  — one-line TL;DR
+#   prime.parse.notes.value            — {attendees: [...], decisions: [...], action_items: [...]}
+
+name: meeting_notes
+description: Turns a meeting transcript into a one-sentence TL;DR, the attendee list, the decisions reached and the action items with their owners, from two model calls run in parallel.
+
+interface:
+  inputs:
+    transcript:
+      type: string
+      required: true
+      description: Meeting transcript. Speaker labels welcome but not required.
+  outputs:
+    summary:
+      type: string
+      path: prime.parse.summary.value.summary
+      description: One-sentence TL;DR.
+    attendees:
+      type: array
+      path: prime.parse.notes.value.attendees
+      description: Names of the people who appear in the transcript.
+    decisions:
+      type: array
+      path: prime.parse.notes.value.decisions
+      description: Each {topic, outcome}.
+    action_items:
+      type: array
+      path: prime.parse.notes.value.action_items
+      description: Each {owner, task, due}.
+
+effects:
+  # The summary and the structured notes don't depend on each other, so they run in parallel.
+  - type: dynamic
+    name: parse
+    flow: tree
+    effects:
+      - type: use
+        name: summary
+        ref: utilities/summarize
+        inputs:
+          text: "{{input.transcript}}"
+          max_words: 25
+        outputs:
+          summary: {path: prime.summarize.value}
+
+      # Attendees, decisions and action items in one structured pass.
+      - type: prompt
+        name: notes
+        prompt_type: json
+        schema:
+          type: object
+          required: [attendees, decisions, action_items]
+          properties:
+            attendees:
+              type: array
+              items: { type: string }
+              description: Each person's name, once.
+            decisions:
+              type: array
+              items:
+                type: object
+                required: [topic, outcome]
+                properties:
+                  topic: { type: string }
+                  outcome: { type: string }
+            action_items:
+              type: array
+              items:
+                type: object
+                required: [owner, task]
+                properties:
+                  owner:
+                    type: string
+                    description: Name of the assignee (use "unassigned" if unclear).
+                  task:
+                    type: string
+                  due:
+                    type: string
+                    description: Due date or relative timeframe; empty string if not stated.
+        template: |
+          Read the transcript and extract three arrays:
+            - attendees: the name of every person who speaks or is addressed, once each.
+            - decisions: each {topic, outcome} where outcome is the resolution reached.
+            - action_items: each {owner, task, due}. Owner must be a person's name from the transcript or "unassigned".
+
+          Skip casual side-chatter. Only include items that are actually decided or assigned.
+          Return an empty array for any of the three that has no entries.
+
+          Transcript:
+          {{input.transcript}}

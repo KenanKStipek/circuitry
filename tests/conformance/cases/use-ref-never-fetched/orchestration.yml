@@ -1,0 +1,4 @@
+name: use-ref-never-fetched
+effects:
+  - {type: yield, name: before, template: ran}
+  - {type: use, name: u, ref: "hub:greet"}

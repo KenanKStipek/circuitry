@@ -1266,7 +1266,7 @@
   {
     "case": [
       "compile",
-      "use_ref_rejected_as_electricity_divergence"
+      "use_ref"
     ],
     "problems": []
   },
@@ -6513,6 +6513,39 @@
         "document_path": "effects[0]",
         "span": "1:4@13-1:48@57",
         "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a name in the library beside a path",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: use, name: a, ref: utilities/critique, path: a.yml}\n",
+    "problems": [
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: value is valid under each of {'required': ['path']}, {'required': ['ref']}",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:62@71",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a mistake beside a name in the library",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: use, name: a, ref: utilities/critique, input: {}}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'input' on a 'use' effect — did you mean 'inputs'? As written it is ignored.",
+        "document_path": "effects[0].input",
+        "span": "1:50@59-1:55@64",
+        "fix": [
+          "1:50@59-1:55@64",
+          "inputs"
+        ]
       }
     ]
   },

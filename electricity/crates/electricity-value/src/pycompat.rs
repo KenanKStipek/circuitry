@@ -312,6 +312,11 @@ pub fn py_int(value: &Value) -> Result<i64, PyIntError> {
     }
 }
 
+/// Python's `str.isalnum()` for one character.
+pub fn is_py_alnum(ch: char) -> bool {
+    crate::generated::is_py_alnum(ch)
+}
+
 /// `True` for every codepoint Python's `str.isspace()` (and so a
 /// bare `str.strip()`) treats as whitespace: every Unicode codepoint
 /// Rust's own `char::is_whitespace` already agrees is whitespace,

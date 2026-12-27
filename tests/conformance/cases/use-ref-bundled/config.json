@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "adapters": {
+      "scripted": {
+        "replies_file": "replies.yaml"
+      }
+    }
+  }
+}

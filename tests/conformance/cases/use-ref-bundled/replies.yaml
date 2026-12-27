@@ -1,0 +1,4 @@
+prime.look.critique:
+  - text: '{"score": 4, "issues": ["Say more"], "strengths": ["short"]}'
+prime.mend.refine:
+  - text: A better draft.

@@ -59,8 +59,8 @@ pub struct InspectOptions {
     pub format: Format,
     /// The file the text is, or will be, saved as. Some sentences name it.
     pub path: Option<PathBuf>,
-    /// Whether the prompt files and the `use: path:` children beside `path`
-    /// may be read. Without it, or without a path, what only they could tell
+    /// Whether the prompt files and the documents that a `use` names may be
+    /// read. Without it, or without a path, what only they could tell
     /// (a file that isn't there, a cycle) is no problem here.
     pub read_files: bool,
     /// The `runtime:` of the config file the document would run with.
@@ -339,12 +339,6 @@ fn unsupported(
             .and_then(|at| at.value.get("persistence"));
         let message = format_config_refusal("runtime.persistence");
         field("runtime.persistence", message, own.as_ref());
-    }
-    for step in &tree.steps {
-        if let Some(message) = step.ref_refusal() {
-            let at = step.at.get("ref");
-            field("ref", message, at.as_ref());
-        }
     }
 
     let adapter = root.get("adapter").map(|at| at.value);

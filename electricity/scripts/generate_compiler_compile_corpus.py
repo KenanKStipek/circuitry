@@ -675,7 +675,7 @@ add(doc(text=(
 CASES[-1]["name"] = "use_multiple_reference_fields"
 
 add(doc(text="effects:\n  - type: use\n    name: x\n    ref: some/library\n"))
-CASES[-1]["name"] = "use_ref_rejected_as_electricity_divergence"
+CASES[-1]["name"] = "use_ref"
 
 
 # --- Compile errors: yield -------------------------------------------------

@@ -62,7 +62,7 @@ fn runtime_block(document: &Value) -> Option<&Value> {
 /// this reduces to the document's own `runtime:` block verbatim for
 /// every golden case -- the config-file merge is exercised by the CLI
 /// alone.
-pub(crate) fn merged_runtime_block(options: &CheckOptions, document: &Value) -> Option<Value> {
+pub fn merged_runtime_block(options: &CheckOptions, document: &Value) -> Option<Value> {
     let document_runtime = runtime_block(document);
     electricity_config::merge_runtime(options.config_runtime.as_ref(), document_runtime)
 }

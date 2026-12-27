@@ -1,0 +1,13 @@
+name: use-ref-folder-and-fetched
+effects:
+  - type: use
+    name: plain
+    ref: greet
+    inputs: {who: World}
+  - type: use
+    name: named
+    ref: hub:greet
+  - type: use
+    name: fetched
+    ref: hub:team/work
+    outputs: {part: prime.beside.y.value, other: prime.other.value.said}

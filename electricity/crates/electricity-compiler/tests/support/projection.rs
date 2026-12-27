@@ -479,11 +479,13 @@ fn project_leaf(op: &Op, leaf: &LeafKind) -> Json {
             "prompt_file": project_dispatch_file(tool.prompt_file.as_ref()),
         }),
         LeafKind::Use(use_op) => {
-            let (path, orchestration, inline) = match &use_op.source {
-                UseSource::Path(p) => (Json::String(p.clone()), Json::Null, Json::Null),
-                UseSource::Orchestration(o) => (Json::Null, Json::String(o.clone()), Json::Null),
-                UseSource::Inline(text) => {
-                    (Json::Null, Json::Null, Json::String(text.source.clone()))
+            let text = |text: &String| Json::String(text.clone());
+            let (reference, path, orchestration, inline) = match &use_op.source {
+                UseSource::Ref(r) => (text(r), Json::Null, Json::Null, Json::Null),
+                UseSource::Path(p) => (Json::Null, text(p), Json::Null, Json::Null),
+                UseSource::Orchestration(o) => (Json::Null, Json::Null, text(o), Json::Null),
+                UseSource::Inline(inline) => {
+                    (Json::Null, Json::Null, Json::Null, text(&inline.source))
                 }
                 // Only ever built by `exec::reflector`'s own synthetic
                 // `use`, at run time -- never part of a statically
@@ -494,7 +496,7 @@ fn project_leaf(op: &Op, leaf: &LeafKind) -> Json {
             };
             json!({
                 "name": op.name,
-                "ref": Json::Null,
+                "ref": reference,
                 "path": path,
                 "orchestration": orchestration,
                 "inline": inline,

@@ -29,4 +29,3 @@ dynamic parse 44:11-44:16 [effects[0]] 43:5-100:31
           field template 90:9-90:17 = 90:19-100:31
           reads input.transcript 100:13-100:29 in effects[0].effects[1].template -> -
 input transcript string required 19:5-19:15
-unsupported Field "ref" [effects[0].effects[0].ref] 49:9-49:12 Use effect 'summary' at 'prime.effects[0].effects[0]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.
