@@ -1709,8 +1709,8 @@ fn install_secret_safe_panic_hook() {
 
 /// `electricity`'s own non-TTY stdout contract (issue #431's "CLI
 /// output" decision, "Same as `cof` when stdout is not a terminal"):
-/// success with `--out` prints nothing; success without `--out` prints
-/// the state JSON; a failure prints `{"ok": false, ...}` regardless of
+/// success with `--out` prints `{"ok": true, ...}` (#1113); success without
+/// `--out` prints the state JSON; a failure prints `{"ok": false, ...}` regardless of
 /// `--out`. `--pretty` governs only the success-without-`--out` case --
 /// `--out`'s own file is `electricity::out::write_out`'s job, not this
 /// function's. A config error ([`run_action`]'s own early exit) never
@@ -1739,20 +1739,24 @@ fn print_stdout_contract(
         // (PR #441), so this is `None` whenever
         // `result.state` is, regardless of what the caller asked for.
         let state_out = out_path.filter(|_| result.state.is_some());
-        write_stdout(&electricity::out::failure_payload(
-            result.error.as_deref().unwrap_or(""),
+        write_stdout(&electricity::out::result_payload(
+            Some(result.error.as_deref().unwrap_or("")),
             &result.warnings,
             state_out,
         ));
         return Ok(());
     }
-    if out_path.is_none() {
-        if let Some(state) = &result.state {
-            let rendered = electricity::out::render_state_for_stdout(state, pretty)
-                .map_err(|err| err.to_string())?;
-            write_stdout(&rendered);
-            write_stdout("\n");
-        }
+    if out_path.is_some() {
+        write_stdout(&electricity::out::result_payload(
+            None,
+            &result.warnings,
+            out_path,
+        ));
+    } else if let Some(state) = &result.state {
+        let rendered = electricity::out::render_state_for_stdout(state, pretty)
+            .map_err(|err| err.to_string())?;
+        write_stdout(&rendered);
+        write_stdout("\n");
     }
     Ok(())
 }

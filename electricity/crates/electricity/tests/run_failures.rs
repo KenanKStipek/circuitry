@@ -123,8 +123,8 @@ async fn run_case(case: &CorpusCase) -> Ran {
     let state_json = normalize(None, &state_json, root);
     let state_json = strip_invocation_shape_fields(&state_json);
 
-    let stdout_text = electricity::out::failure_payload(
-        result.error.as_deref().unwrap_or(""),
+    let stdout_text = electricity::out::result_payload(
+        Some(result.error.as_deref().unwrap_or("")),
         &result.warnings,
         Some(&out_path),
     );

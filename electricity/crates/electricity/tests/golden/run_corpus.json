@@ -4,7 +4,7 @@
     "inputs": {},
     "result": {
       "returncode": 0,
-      "stdout": "",
+      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
       "stderr": "",
       "state": {
         "input": {},
@@ -421,7 +421,7 @@
     },
     "result": {
       "returncode": 0,
-      "stdout": "",
+      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
       "stderr": "",
       "state": {
         "input": {
@@ -795,7 +795,7 @@
     "inputs": {},
     "result": {
       "returncode": 0,
-      "stdout": "",
+      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
       "stderr": "",
       "state": {
         "input": {},

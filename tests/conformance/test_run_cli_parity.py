@@ -827,6 +827,25 @@ def test_last_replays_the_same_run_regardless_of_which_engine_wrote_or_reads_the
     assert state["input"]["topic"] == "widgets"
 
 
+def test_a_success_with_out_prints_the_same_object_on_both_engines(
+    tmp_path: Path, electricity_binary: Path,
+) -> None:
+    """#1113: it printed nothing, and only a failure said what became of the run."""
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    case_dir = tmp_path / "case"
+    _write_last_stash_case(case_dir, LAST_STASH_ORCHESTRATION)
+    args = ["orchestration.yml", "--config", "config.json", "--out", "out.json", "-e", "topic=a"]
+    printed = {
+        engine: _run(engine, electricity_binary, case_dir, home_dir, args).stdout
+        for engine in ENGINES
+    }
+    assert printed["cof"] == printed["electricity"]
+    assert json.loads(printed["cof"]) == {
+        "ok": True, "error": None, "warnings": [], "state_out": "out.json",
+    }
+
+
 @pytest.mark.parametrize("engine", ENGINES)
 def test_last_counts_an_option_that_says_where_the_run_is_saved(
     tmp_path: Path, electricity_binary: Path, engine: str,
