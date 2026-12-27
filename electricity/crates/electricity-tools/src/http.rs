@@ -1512,8 +1512,8 @@ fn body_of(status: u16) -> String {
 /// `_SAVE_CHUNK_BYTES` loop. `RawResponse::body` is always empty in
 /// that case; the caller reads the temp file back itself for a
 /// non-2xx error excerpt (bounded the same way -- a documented,
-/// narrow divergence from `cof run`'s own unbounded `exc.read()` on
-/// that path, DESIGN.md §13).
+/// narrow divergence from `cof run`, which holds that body to the
+/// step's output limit alone, DESIGN.md §13).
 async fn send_hop(
     client: &http_client::HttpClient,
     connect_target: &http_client::ConnectTarget,
