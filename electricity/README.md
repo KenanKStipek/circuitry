@@ -227,6 +227,7 @@ so in its own `case.json` (`windows_skip`):
 <!-- windows-skips -->
 - `c-ffmpeg-failure`: the command in its message has no quotes, which a path with `\` gets.
 - `c-shell-background-survives-normal-exit`: its fake asks by a signal whether a process is there; `windows.rs` tests the same.
+- `c1045-command-tool-params`: its command is a shell script, which Windows doesn't start.
 - `c1045-command-tools-not-installed`: its path, /nonexistent/mediainfo, names no drive, so it is no absolute path.
 - `c1081-missing-tool-every-step-may-fail`: its path, /does/not/exist/awk, names no drive, so it is no absolute path.
 - `c1081-missing-tool-two-steps-need-it`: its path, /does/not/exist/awk, names no drive, so it is no absolute path.
