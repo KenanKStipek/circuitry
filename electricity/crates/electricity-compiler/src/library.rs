@@ -16,6 +16,7 @@ use crate::project_root::default_project_root;
 use crate::prompt_files::{document_path, path_is_inside, resolve_prompt_file_path};
 use crate::use_children::{iter_use_children, load_child, names_a_missing_file, uses};
 use electricity_config::required_capabilities;
+use electricity_platform::environment::variable_name;
 use electricity_value::{Dict, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -36,14 +37,23 @@ pub fn came_in(runtime_config: &Value) -> Option<&Path> {
 
 pub(crate) fn env_vars() -> HashMap<String, String> {
     std::env::vars_os()
-        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .filter_map(|(key, value)| {
+            let key = variable_name(key.into_string().ok()?);
+            Some((key, value.into_string().ok()?))
+        })
         .collect()
 }
 
 /// Whether *path* is inside the library cache. *runtime* is a config's own
 /// `runtime:` block, whose sources can keep a cache elsewhere.
 pub fn is_cached(path: &Path, runtime: Option<&Value>) -> bool {
-    electricity_config::is_cache_path(path, &env_vars(), std::env::home_dir().as_deref(), runtime)
+    !bundled::owns(path)
+        && electricity_config::is_cache_path(
+            path,
+            &env_vars(),
+            std::env::home_dir().as_deref(),
+            runtime,
+        )
 }
 
 /// [`electricity_config::cached_tree_root`]: the tree that one source fetched
@@ -313,6 +323,9 @@ fn folder_of(path: &Path) -> PathBuf {
 /// `cli/profiles.py::profiles_beside`: every profile that came with a document
 /// in *folder*, in the folder next to it, by name.
 fn profiles_beside(folder: &Path) -> Vec<PathBuf> {
+    if bundled::owns(folder) {
+        return Vec::new();
+    }
     let Ok(entries) = std::fs::read_dir(folder.join("profiles")) else {
         return Vec::new();
     };

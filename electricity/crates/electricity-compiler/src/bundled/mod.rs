@@ -7,6 +7,7 @@
 
 mod files;
 
+use electricity_platform::paths::{NotFollowed, is_around, through_another_folder};
 use electricity_value::Value;
 use std::collections::BTreeSet;
 use std::io;
@@ -18,15 +19,49 @@ use std::sync::OnceLock;
 const PROGRAM: &str = "(circuitry)";
 const LIBRARY: &str = "curation";
 
-/// Where the bundled library is (`cli/registry.py::_curation_dir`).
+/// Where the bundled library is (`cli/registry.py::_curation_dir`). On Windows
+/// it is on no drive, and so nothing that the system finds can be there.
 pub fn root() -> PathBuf {
-    Path::new("/").join(PROGRAM).join(LIBRARY)
+    [std::path::MAIN_SEPARATOR_STR, PROGRAM, LIBRARY]
+        .iter()
+        .collect()
+}
+
+/// The path of *file* in it.
+fn path_of(file: &str) -> PathBuf {
+    root().join(crate::use_children::python_path(file))
 }
 
 /// Whether *path* is one that only this program has, whether or not there is
 /// anything. Never look for it on the disk.
 pub(crate) fn owns(path: &Path) -> bool {
-    path.is_absolute() && path.components().nth(1) == Some(Component::Normal(PROGRAM.as_ref()))
+    let mut parts = path.components();
+    parts.next() == Some(Component::RootDir)
+        && parts.next() == Some(Component::Normal(PROGRAM.as_ref()))
+}
+
+/// `electricity_platform::paths::follow`, for a *path* that this program
+/// [`owns`]: it has no links in it. What leads out again is not followed on the
+/// disk.
+pub(crate) fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
+    let mut so_far = PathBuf::from(std::path::MAIN_SEPARATOR_STR);
+    let mut parts = path.components();
+    while let Some(part) = parts.next() {
+        match part {
+            Component::Normal(name) => so_far.push(name),
+            Component::ParentDir if only_in.is_empty() || is_around(&so_far, only_in) => {
+                so_far.pop();
+            }
+            Component::ParentDir => {
+                so_far.push(part);
+                so_far.extend(parts);
+                let why = through_another_folder();
+                return Err(NotFollowed { so_far, why });
+            }
+            _ => {}
+        }
+    }
+    Ok(so_far)
 }
 
 /// `cli/document_consent.py::is_bundled`: whether the file at *path*, resolved,
@@ -123,19 +158,20 @@ fn index() -> &'static [Entry] {
 /// document can name anything here.
 pub(crate) fn resolve(name: &str) -> Option<PathBuf> {
     let in_manifest = index().iter().find_map(|entry| {
-        let file = root().join(&entry.file);
+        let file = path_of(&entry.file);
         let is_named = name_matches(name, &entry.name, &python_stem(&entry.file));
-        (is_named && is_file(&file)).then_some(file)
+        (is_named && read(&file).is_some()).then_some(file)
     });
     in_manifest.or_else(|| {
         if !name.contains(['/', '_', '-']) {
             return None;
         }
         let slashed = name.replace('-', "_");
+        // (For a whole path, `join` gives one that is on the disk.)
         [".yml", ".yaml"]
-            .map(|suffix| root().join(format!("{slashed}{suffix}")))
+            .map(|suffix| path_of(&format!("{slashed}{suffix}")))
             .into_iter()
-            .find(|file| is_file(file))
+            .find(|file| read(file).is_some())
     })
 }
 
@@ -208,6 +244,13 @@ mod tests {
         ] {
             assert_eq!(found(name), None, "{name}");
         }
+        // Nor does one find a file that is on the disk.
+        let file = std::env::temp_dir().join(format!("e_bundled_{}.yml", std::process::id()));
+        std::fs::write(&file, "effects: []").unwrap();
+        let name = file.with_extension("").to_str().unwrap().to_string();
+        let result = resolve(&name);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(result, None);
     }
 
     #[test]

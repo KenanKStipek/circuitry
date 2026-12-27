@@ -5,6 +5,8 @@
 
 use electricity_compiler::library::{approval_for, entries_used, needed_by};
 use electricity_compiler::load_document;
+use electricity_platform::paths::canonical;
+use electricity_platform::test_support::{symlink, with_slashes};
 use electricity_value::{Dict, Value};
 use std::path::{Path, PathBuf};
 
@@ -29,7 +31,7 @@ fn pairs(value: &Value) -> impl Iterator<Item = (&str, &str)> {
 }
 
 fn plant(case: &Value, number: usize) -> Tree {
-    let temp = std::env::temp_dir().canonicalize().unwrap();
+    let temp = canonical(&std::env::temp_dir()).unwrap();
     let root = temp.join(format!(
         "electricity-consent-{}-{number}",
         std::process::id()
@@ -44,14 +46,14 @@ fn plant(case: &Value, number: usize) -> Tree {
         std::fs::write(place(name), text).unwrap();
     }
     for (name, target) in pairs(get(case, "links")) {
-        std::os::unix::fs::symlink(target, place(name)).unwrap();
+        symlink(Path::new(target), &place(name));
     }
     Tree(root)
 }
 
-/// *value* with `<root>` in its texts as *root*.
+/// *value* with `<root>` in its texts as *root*, with the separators of a Unix.
 fn placed(value: &Value, root: &Path) -> Value {
-    let root = root.display().to_string();
+    let root = with_slashes(&root.display().to_string());
     let text = |text: &str| Value::Str(text.replace("<root>", &root));
     match value {
         Value::Str(value) => text(value),
@@ -80,6 +82,7 @@ fn list(texts: impl IntoIterator<Item = String>) -> Value {
 }
 
 fn found(path: &Path, runtime: &Value) -> Value {
+    let shown = |path: &str| Value::Str(with_slashes(path));
     let (document, runtime) = (load(path), Some(runtime));
     let approval = approval_for(path, &document, runtime).unwrap();
     let files = approval.files.into_iter();
@@ -87,18 +90,18 @@ fn found(path: &Path, runtime: &Value) -> Value {
     let entries = entries.map(|(file, entry)| {
         let digest = approval_for(&file, &entry, runtime).unwrap().digest;
         Value::List(vec![
-            Value::Str(file.display().to_string()),
+            shown(&file.display().to_string()),
             Value::Str(digest),
             list(needed_by(&file, &entry, runtime)),
         ])
     });
     let found = [
-        ("path", Value::Str(path.display().to_string())),
+        ("path", shown(&path.display().to_string())),
         ("digest", Value::Str(approval.digest)),
         ("as_root", Value::Str(approval.as_root)),
         (
             "files",
-            Value::Dict(files.map(|(k, v)| (Value::Str(k), Value::Str(v))).collect()),
+            Value::Dict(files.map(|(k, v)| (shown(&k), Value::Str(v))).collect()),
         ),
         ("needs", list(needed_by(path, &document, runtime))),
         ("entries", Value::List(entries.collect())),

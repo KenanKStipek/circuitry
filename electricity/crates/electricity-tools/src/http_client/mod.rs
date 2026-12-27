@@ -47,6 +47,7 @@ mod proxy;
 pub use proxy::{environment, resolve_proxy_checked, resolve_proxy_checked_with_port};
 
 use bytes::Bytes;
+use electricity_platform::errors::{errno, strerror};
 use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::Incoming;
 use hyper::client::conn::http1;
@@ -263,29 +264,14 @@ impl std::fmt::Display for SendError {
     }
 }
 
-/// `os.strerror(code)` -- the same C `strerror` urllib's own `OSError`
-/// text is built from, via the `libc` crate already in this
-/// workspace's dependency tree (shared with `fs.rs`'s own OS-error
-/// formatter, which this function deliberately mirrors rather than
-/// reusing directly: `fs.rs`'s own copy is private to that module).
-fn os_strerror(code: i32) -> String {
-    // Safety: `strerror` always returns a valid, null-terminated
-    // pointer into a statically-owned (or thread-local, platform-
-    // dependent) buffer for any `code` -- never null, per POSIX.
-    unsafe {
-        let ptr = libc::strerror(code);
-        std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned()
-    }
-}
-
 /// `[Errno N] <strerror>` -- CPython's own `OSError.__str__` for an
 /// error that carries an `errno` (`io::Error::raw_os_error`); anything
 /// else (no OS errno at all -- a `rustls`/protocol-level failure) just
 /// keeps Rust's own `Display` text, compared by location,
 /// never exactly, same as an OS error's own `strerror` text already is.
 fn format_connect_error(err: &std::io::Error) -> String {
-    match err.raw_os_error() {
-        Some(code) => format!("[Errno {code}] {}", os_strerror(code)),
+    match errno(err) {
+        Some(code) => format!("[Errno {code}] {}", strerror(err)),
         None => err.to_string(),
     }
 }

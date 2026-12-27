@@ -1,10 +1,9 @@
 """The README and the guidebook share one running example: an issue-to-fix agent.
 
 These tests hold the pieces that span files together: the README's first
-orchestration and the chapter 14 capstone validate as the files a reader would
+orchestration and the last chapter's documents validate as the files a reader would
 save, the book build lists every chapter, and every relative link and anchor in
-the README, the docs index and the guidebook resolves (chapter 14 was renamed,
-and a stale link fails silently on GitHub).
+the README and in `docs/` resolves (a stale one fails silently on GitHub).
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ from circuitry import validate_orchestration
 
 README = Path("README.md")
 GUIDEBOOK = Path("docs/guidebook")
-CAPSTONE = GUIDEBOOK / "14-issue-to-pull-request.md"
+CAPSTONE = GUIDEBOOK / "20-issue-to-pull-request.md"
 FENCE = re.compile(r"^```yaml[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 ANY_FENCE = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
 LINK = re.compile(r"\]\(([^)\s]+)\)")
@@ -63,12 +62,43 @@ def _build_script_parts() -> list[str]:
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return [name for _, chapters in module.PARTS for name in chapters]
+    return module.chapters()
 
 
 def test_book_build_lists_every_chapter_in_order() -> None:
     chapters = sorted(p.name for p in GUIDEBOOK.glob("[0-9][0-9]-*.md"))
     assert _build_script_parts() == chapters
+
+
+# The chapters that each file names by number without a link, in the order of the
+# text: a link says where it goes, a plain "chapter 9" has only its number.
+NAMED_BY_NUMBER = {
+    "01-first-run.md": ["state"],
+    "02-prompt.md": ["decomposition", "complexity", "decomposition"],
+    "03-dynamic.md": ["errors", "resuming"],
+    "05-tools.md": ["errors", "testing"],
+    "10-composition.md": ["errors", "testing", "resuming"],
+    "11-configuration.md": ["complexity"],
+    "14-decomposition.md": ["reflector", "dynamic", "composition", "state"],
+}
+MENTION = re.compile(r"\bchapters? (\d+(?:(?:, | and |, and )\d+)*)", re.IGNORECASE)
+
+
+def test_a_chapter_named_by_number_is_the_one_that_is_meant() -> None:
+    number = {p.stem[3:]: int(p.name[:2]) for p in GUIDEBOOK.glob("[0-9][0-9]-*.md")}
+    found = {
+        p.name: [
+            int(n)
+            for mention in MENTION.findall(p.read_text(encoding="utf-8"))
+            for n in re.findall(r"\d+", mention)
+        ]
+        for p in sorted(GUIDEBOOK.glob("*.md"))
+    }
+    meant = {
+        name: [number[chapter] for chapter in chapters]
+        for name, chapters in NAMED_BY_NUMBER.items()
+    }
+    assert {name: numbers for name, numbers in found.items() if numbers} == meant
 
 
 def _slug(text: str) -> str:
@@ -80,7 +110,7 @@ def _slug(text: str) -> str:
 def _anchors(path: Path) -> set[str]:
     text = ANY_FENCE.sub("", path.read_text(encoding="utf-8"))
     seen: dict[str, int] = {}
-    anchors: set[str] = set()
+    anchors: set[str] = set(re.findall(r'<a (?:id|name)="([^"]+)"', text))
     for heading in HEADING.findall(text):
         slug = _slug(heading)
         count = seen.get(slug, 0)
@@ -89,7 +119,7 @@ def _anchors(path: Path) -> set[str]:
     return anchors
 
 
-_LINKED_DOCS = [README, Path("docs/index.md"), *sorted(GUIDEBOOK.glob("*.md"))]
+_LINKED_DOCS = [README, *sorted(Path("docs").rglob("*.md"))]
 
 
 @pytest.mark.parametrize("doc", _LINKED_DOCS, ids=[str(p) for p in _LINKED_DOCS])

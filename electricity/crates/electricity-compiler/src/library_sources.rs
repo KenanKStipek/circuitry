@@ -83,7 +83,10 @@ impl Folder {
                 None if name.is_empty() => stem(),
                 None => name.to_string(),
             };
-            (name, self.path.join(&file))
+            (
+                name,
+                self.path.join(crate::use_children::python_path(&file)),
+            )
         };
         files.into_iter().map(entry).collect()
     }
@@ -457,7 +460,8 @@ impl<'a> Registry<'a> {
     /// no links.)
     fn leads_out(&self, path: &Path) -> bool {
         let roots = self.roots();
-        let Ok(file) = real_path_in(&in_its_folder(path), &roots) else {
+        let only_in: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+        let Ok(file) = real_path_in(&in_its_folder(path), &only_in) else {
             return true;
         };
         let is_in_one = roots.iter().any(|root| path_is_inside(&file, root))
@@ -484,6 +488,7 @@ fn refresh_message(reference: &str, unfetched: &[(&str, String)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_platform::test_support::{symlink, with_slashes};
 
     /// A folder with *files*, gone at the end.
     struct Folders(PathBuf);
@@ -514,7 +519,8 @@ mod tests {
             let registry = Registry::from_runtime(Some(runtime)).unwrap();
             let entry = registry.resolve(reference).unwrap()?;
             let file = entry.path.strip_prefix(&self.0).unwrap_or(&entry.path);
-            Some((entry.source, file.display().to_string(), entry.also_in))
+            let file = with_slashes(&file.display().to_string());
+            Some((entry.source, file, entry.also_in))
         }
     }
 
@@ -622,7 +628,6 @@ mod tests {
         assert_eq!(registry.resolve("hub:before"), Ok(None));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_link_out_of_the_library_is_known_and_can_be_hidden() {
         let folders = Folders::with(
@@ -634,7 +639,7 @@ mod tests {
             ("gone", "../gone.yml"),
             ("own", "real.yml"),
         ] {
-            std::os::unix::fs::symlink(to, folders.0.join(format!("s/{link}.yml"))).unwrap();
+            symlink(Path::new(to), &folders.0.join(format!("s/{link}.yml")));
         }
         let runtime = folders.runtime("{type: folder, path: ROOT/s}, {type: folder, path: ROOT/t}");
         let registry = || Registry::from_runtime(Some(&runtime)).unwrap();

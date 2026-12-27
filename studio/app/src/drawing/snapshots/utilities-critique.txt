@@ -1,0 +1,2 @@
+930x86
+step effects[0] at 10,14 194x62 "critique" "prompt"

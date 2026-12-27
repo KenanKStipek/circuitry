@@ -26,6 +26,7 @@ use crate::library;
 use crate::library_sources::Registry;
 use crate::project_root::child_confinement_root;
 use crate::prompt_files::{document_path, leads_into};
+use electricity_platform::paths::{is_whole, stays_here};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::HashSet;
@@ -171,7 +172,10 @@ impl Found {
     fn at(named: &Path) -> Self {
         Found {
             path: document_path(named),
-            named: std::path::absolute(named).unwrap_or_else(|_| named.to_path_buf()),
+            named: match bundled::owns(named) {
+                true => named.to_path_buf(),
+                false => std::path::absolute(named).unwrap_or_else(|_| named.to_path_buf()),
+            },
         }
     }
 
@@ -201,6 +205,9 @@ pub fn find_file(
 ) -> Option<PathBuf> {
     own_file(value, parent_dir, came_in).or_else(|| {
         let candidate = python_path(value);
+        if came_in.is_some_and(|root| !stays_here(&candidate, root)) {
+            return None;
+        }
         let relative = parent_dir.map(|dir| dir.join(&candidate));
         std::iter::once(candidate)
             .chain(relative)
@@ -209,11 +216,12 @@ pub fn find_file(
 }
 
 /// The file *value* names in the folder that a library's document came in
-/// (*came_in*), seen from the document's own *dir*.
-fn own_file(value: &str, dir: Option<&Path>, came_in: Option<&Path>) -> Option<PathBuf> {
-    let own = dir?.join(python_path(value));
-    let is_own = bundled::is_file(&own) && leads_into(&own, came_in?);
-    is_own.then_some(own)
+/// (*came_in*), seen from the document's own *dir*. Never one that the system
+/// would take for something else than a file here, which is not even looked at.
+pub fn own_file(value: &str, dir: Option<&Path>, came_in: Option<&Path>) -> Option<PathBuf> {
+    let (own, came_in) = (dir?.join(python_path(value)), came_in?);
+    let is_own = stays_here(Path::new(value), came_in) && bundled::is_file(&own);
+    (is_own && leads_into(&own, came_in)).then_some(own)
 }
 
 /// *value* as `pathlib.Path` takes it: a doubled or trailing `/` and a `.`
@@ -531,7 +539,7 @@ pub(crate) fn names_a_missing_file(
     let is_surely_a_path = |value: &str| {
         let path = Path::new(value);
         matches!(format_of(path).as_str(), "yml" | "yaml" | "json" | "toon")
-            || path.is_absolute()
+            || is_whole(path)
             || path.components().any(|part| part == Component::ParentDir)
     };
     let is_missing = |effect: &Dict| {
@@ -795,6 +803,7 @@ mod tests {
         allowlist_denials, first_refused_child, iter_use_children, iter_use_file_children,
     };
     use electricity_bytecode::Supported;
+    use electricity_platform::test_support::with_slashes;
     use electricity_value::{Dict, Value};
     use std::fs;
     use std::path::PathBuf;
@@ -1029,7 +1038,8 @@ mod tests {
             use_effect("b", "b/part.yaml"),
         ]);
         let children = iter_use_children(&document, Some(&dir.join("root.yaml")), None, None, true);
-        let labels: Vec<_> = children.iter().map(|child| child.label.as_str()).collect();
+        let label = |child: &super::Child| with_slashes(&child.label);
+        let labels: Vec<_> = children.iter().map(label).collect();
         assert!(labels.iter().any(|label| label.ends_with("a/helper.yaml")));
         assert!(
             labels.iter().any(|label| label.ends_with("b/helper.yaml")),

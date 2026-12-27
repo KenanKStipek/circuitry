@@ -367,6 +367,10 @@ def test_a_name_that_no_library_has(world: World) -> None:
     assert "first" in said.state["prime"]
     said = world.run(uses(orchestration="nowhere"))
     assert "orchestration 'nowhere' not found" in said.error
+    # A `ref:` is no path, whole or not, to a file that is there.
+    world.write(world.case / "my_own.yml", says("x"))
+    for name in (world.case / "my_own", "../case/my_own", "./my_own"):
+        assert "did not resolve" in world.run(uses(ref=str(name))).error, name
     absorbed = world.run(uses(ref="nowhere", on_error="continue"), says("after", "last"))
     assert absorbed.ok
 

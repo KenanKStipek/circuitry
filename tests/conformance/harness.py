@@ -272,6 +272,7 @@ _CASE_JSON_KEYS = frozenset(
         "fake_credentials",
         "third_party_text",
         "python_runner_versions",
+        "windows_skip",
     }
 )
 
@@ -364,6 +365,7 @@ def load_case(case_dir: Path) -> dict[str, Any]:
     metadata.setdefault("fake_credentials", {})
     metadata.setdefault("third_party_text", [])
     metadata.setdefault("python_runner_versions", None)
+    metadata.setdefault("windows_skip", None)
 
     env = metadata["env"]
     if env is not None and (
@@ -392,6 +394,9 @@ def load_case(case_dir: Path) -> dict[str, Any]:
                 "a case subprocess must never be routed through a real proxy"
             )
 
+    windows_skip = metadata["windows_skip"]
+    if windows_skip is not None and not (isinstance(windows_skip, str) and windows_skip.strip()):
+        raise ValueError(f"{case_dir.name}: case.json 'windows_skip' must be a reason, as text")
     if not isinstance(metadata["electricity_preview_ok"], bool):
         raise ValueError(f"{case_dir.name}: case.json 'electricity_preview_ok' must be a bool")
     if not isinstance(metadata["sort_http_requests"], bool):
@@ -624,9 +629,22 @@ def resolve_electricity_binary() -> tuple[Path | None, str | None]:
             "cargo build -p electricity-cli failed (if rustup reports no toolchain, set "
             f"RUSTUP_HOME/CARGO_HOME):\n{proc.stdout}\n{proc.stderr}"
         )
-    binary = ELECTRICITY_DIR / "target" / "debug" / "electricity"
+    binary = ELECTRICITY_DIR / "target" / "debug" / f"electricity{'.exe' if os.name == 'nt' else ''}"
     assert binary.exists(), f"cargo build succeeded but {binary} is missing"
     return binary, None
+
+
+def make_windows_fakes(fakes_dir: Path) -> None:
+    """Windows starts no script by its first line: an `.exe` beside each fake,
+    which runs it with this Python, as pip makes one for a package's command."""
+    from pip._vendor.distlib.scripts import ScriptMaker  # type: ignore[import-untyped]
+
+    maker = ScriptMaker(str(fakes_dir), str(fakes_dir))
+    maker.clobber = maker.force = True
+    maker.variants = {""}
+    for script in sorted(fakes_dir.iterdir()):
+        if not script.suffix and not script.with_suffix(".exe").exists():
+            maker.make(script.name)
 
 
 def _sandboxed_env(
@@ -645,6 +663,9 @@ def _sandboxed_env(
         and not k.startswith("CIRCUITRY_")
     }
     env["HOME"] = str(home_dir)
+    if os.name == "nt":
+        env["USERPROFILE"] = str(home_dir)
+        env["PYTHONUTF8"] = "1"  # For the fakes, which write UTF-8 elsewhere anyway.
     # Bypass every proxy explicitly, rather than merely clearing the
     # variables above -- a case subprocess's own loopback request to the
     # mock HTTP server must never depend on, or be routed through, a
@@ -654,6 +675,8 @@ def _sandboxed_env(
     fakes_dir = case_dir / "fakes"
     if fakes_dir.is_dir():
         env["PATH"] = f"{fakes_dir}{os.pathsep}{env.get('PATH', '')}"
+        if os.name == "nt":
+            make_windows_fakes(fakes_dir)
     # A case's own `case.json` 'env' key (issue #460's own test plan: "if a
     # case needs a controlled variable, add an env key to case.json in the
     # harness") -- applied after every filter above, so a case can set a
@@ -798,7 +821,16 @@ def materialize_config(
     directory, reaches either engine.
     """
     text = (case_dir / config_name).read_text(encoding="utf-8")
-    materialized = text.replace(CASE_DIR_PLACEHOLDER, str(case_dir))
+    if os.name == "nt":
+        for name in re.findall(rf'{CASE_DIR_PLACEHOLDER}/([\w/-]+)(?=")', text):
+            script = case_dir / name
+            if script.is_file():
+                make_windows_fakes(script.parent)
+                text = text.replace(f'/{name}"', f'/{name}.exe"')
+        # (It is JSON.)
+        materialized = text.replace(CASE_DIR_PLACEHOLDER, str(case_dir).replace("\\", "\\\\"))
+    else:
+        materialized = text.replace(CASE_DIR_PLACEHOLDER, str(case_dir))
     if mock_http_port is not None:
         materialized = materialized.replace(MOCK_HTTP_PORT_PLACEHOLDER, str(mock_http_port))
     target = tmp_dir / f"materialized-{config_name}"
@@ -807,7 +839,22 @@ def materialize_config(
 
 
 #: Where the library that comes with Circuitry is on each engine.
-BUNDLED_LIBRARY = {"cof": str(_curation_dir()), "electricity": "/(circuitry)/curation"}
+BUNDLED_LIBRARY = {
+    "cof": str(_curation_dir()),
+    "electricity": os.path.join(os.sep, "(circuitry)", "curation"),
+}
+
+
+def _spellings(path: Path, placeholder: str) -> list[tuple[str, str]]:
+    """*path* as a run can write it: on Windows also in a `repr()`, and with
+    `/` where a document or a config joined something to it."""
+    if os.name != "nt":
+        return [(str(path), placeholder)]
+    text = str(path)
+    spellings = [text.replace("\\", "\\\\"), text, path.as_posix()]
+    if path.name == "fakes":
+        spellings.append(f"{path.parent}/fakes")
+    return [(spelling, placeholder) for spelling in spellings]
 
 
 def case_redaction_replacements(
@@ -830,9 +877,10 @@ def case_redaction_replacements(
     replacements: list[tuple[str, str]] = []
     fakes_dir = case_dir / "fakes"
     if fakes_dir.is_dir():
-        replacements.append((str(fakes_dir), "<FAKES_DIR>"))
-    replacements.append((str(case_dir), "<CASE_DIR>"))
-    replacements += [(library, "<CURATION>") for library in BUNDLED_LIBRARY.values()]
+        replacements += _spellings(fakes_dir, "<FAKES_DIR>")
+    replacements += _spellings(case_dir, "<CASE_DIR>")
+    for library in BUNDLED_LIBRARY.values():
+        replacements += _spellings(Path(library), "<CURATION>")
     if mock_http_port is not None:
         port = str(mock_http_port)
         replacements.append((f"127.0.0.1:{port}", "127.0.0.1:<MOCK_PORT>"))

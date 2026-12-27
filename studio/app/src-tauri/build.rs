@@ -6,6 +6,7 @@ const COMMANDS: &[&str] = &[
     "save_settings",
     "app_info",
     "choose_folder",
+    "inspect",
     "set_menu",
     "page_ready",
 ];

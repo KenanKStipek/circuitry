@@ -24,6 +24,7 @@
 use crate::allowlist::{effects_or_steps, type_of};
 use crate::config_trust;
 use crate::util::{get, is_truthy};
+use electricity_platform::paths::{FileId, after_home, file_id, located};
 use electricity_value::pycompat::{is_py_alnum, py_strip};
 use electricity_value::{Dict, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -551,13 +552,9 @@ fn add_effect(effect: &Dict, needed: &mut BTreeSet<String>) {
 
 /// `Path(raw).expanduser()`, for a `~` of the user's own.
 pub fn expand_user(raw: &str, home: Option<&Path>) -> PathBuf {
-    match raw.strip_prefix('~') {
-        Some("") => home
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from(raw)),
-        Some(rest) if rest.starts_with('/') => home
-            .map(|h| h.join(rest.trim_start_matches('/')))
-            .unwrap_or_else(|| PathBuf::from(raw)),
+    match (after_home(raw), home) {
+        (Some(""), Some(home)) => home.to_path_buf(),
+        (Some(rest), Some(home)) => home.join(rest.trim_start_matches(std::path::is_separator)),
         _ => PathBuf::from(raw),
     }
 }
@@ -578,17 +575,6 @@ pub fn cache_root(env: &HashMap<String, String>, home: Option<&Path>) -> Option<
         None => home?.join(".cache"),
     };
     Some(base.join("circuitry").join("library"))
-}
-
-#[cfg(unix)]
-fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    a.dev() == b.dev() && a.ino() == b.ino()
-}
-
-#[cfg(not(unix))]
-fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
-    a.file_type() == b.file_type() && a.len() == b.len()
 }
 
 /// One `github` source of a config's `library.sources`.
@@ -664,11 +650,11 @@ pub fn cached_tree_root(
     home: Option<&Path>,
     runtime: Option<&Value>,
 ) -> Option<PathBuf> {
-    let resolved = crate::located(path).ok()?;
+    let resolved = located(path).ok()?;
     let shared = cache_root(env, home);
     let tree = |source: GithubSource| {
         let dir = source.cache_dir.or(shared.clone())?.join(source.folder);
-        crate::located(&fetched_tree(&dir)?.folder).ok()
+        located(&fetched_tree(&dir)?.folder).ok()
     };
     github_sources(runtime, home)
         .into_iter()
@@ -715,7 +701,7 @@ pub fn safe_dir_name(name: &str) -> String {
 /// `library_sources.py::LibraryRegistry.is_cache_path`: whether *path*,
 /// resolved (symlinks followed), lies inside [`cache_root`] or the cache
 /// directory of a source in *runtime*, the config's own `runtime:` block.
-/// Compares directory *identity* (`dev`/`ino`), not path strings, for the
+/// Compares directory *identity* ([`FileId`]), not path strings, for the
 /// same reason the reference does: a case-altered or firmlinked path to
 /// the exact same cache directory must not skip the gate on a
 /// case-insensitive filesystem.
@@ -725,25 +711,19 @@ pub fn is_cache_path(
     home: Option<&Path>,
     runtime: Option<&Value>,
 ) -> bool {
-    let Ok(resolved) = crate::located(path) else {
+    let Ok(resolved) = located(path) else {
         return false;
     };
-    let mut ancestor_stats = Vec::new();
-    let mut current = Some(resolved.as_path());
-    while let Some(p) = current {
-        if let Ok(meta) = std::fs::metadata(p) {
-            ancestor_stats.push(meta);
-        }
-        current = p.parent();
-    }
-    if ancestor_stats.is_empty() {
-        return false;
-    }
+    let ancestors: Vec<FileId> = resolved.ancestors().filter_map(file_id).collect();
+    let holds_it = |cache_dir: PathBuf| {
+        file_id(&cache_dir).is_some_and(|cache| ancestors.contains(&cache))
+            // Its name says the same, where a file system gives no such ids.
+            || located(&cache_dir).is_ok_and(|cache| resolved.starts_with(cache))
+    };
     source_cache_dirs(runtime, home)
         .into_iter()
         .chain(cache_root(env, home))
-        .filter_map(|cache_dir| std::fs::metadata(cache_dir).ok())
-        .any(|cache| ancestor_stats.iter().any(|dir| same_file(dir, &cache)))
+        .any(holds_it)
 }
 
 /// `cli/document_consent.py::_read_entries`, narrowed to one digest's

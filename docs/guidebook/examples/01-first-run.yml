@@ -1,0 +1,18 @@
+effects:
+  - type: prompt
+    name: kind
+    template: |
+      Is this issue a bug, a feature or a question?
+      Answer with the one word, nothing else.
+
+      Issue: {{input.issue}}
+
+  - type: prompt
+    name: reply
+    template: |
+      Reply as the maintainer to whoever filed this issue
+      (it is a {{prime.kind.value}}).
+      Thank them, and say that somebody will look at it this week.
+      Promise nothing else. Two plain sentences.
+
+      Issue: {{input.issue}}

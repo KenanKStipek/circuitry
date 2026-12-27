@@ -3,5 +3,6 @@
   "description": "A nonzero ffmpeg exit fails with the multi-line text: the exit code, a `cmd:` line with the quoted argv (binary already resolved to the fake), and `stderr:`.",
   "engines": ["python", "electricity"],
   "expect": "failure",
-  "error_compare": "exact"
+  "error_compare": "exact",
+  "windows_skip": "the command in its message has no quotes, which a path with `\\` gets"
 }

@@ -28,10 +28,13 @@ electricity = { path = "../electricity" }
 # dependency of the plain binary.
 electricity-adapters = { path = "../electricity-adapters", optional = true }
 electricity-config = { path = "../electricity-config" }
+electricity-platform = { path = "../electricity-platform" }
 electricity-value = { path = "../electricity-value" }
-libc = "0.2"
 log = "0.4"
 tokio = { version = "1", features = ["rt", "macros", "signal", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
