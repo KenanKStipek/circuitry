@@ -35,12 +35,9 @@ from circuitry import validate_orchestration
 GUIDEBOOK = Path("docs/guidebook")
 # The running example as it stands after a chapter, NN-name.yml, and the documents
 # that it uses.
-PROFILES = sorted((GUIDEBOOK / "examples" / "profiles").glob("*.yml"))
+PROFILES = sorted((GUIDEBOOK / "examples").rglob("profiles/*.yml"))
 EXAMPLES = sorted({*(GUIDEBOOK / "examples").rglob("*.yml")} - {*PROFILES})
-# Chapters whose code fits a printed page.
-FITTING_CHAPTERS = [
-    path.name for path in sorted(GUIDEBOOK.glob("[01][0-9]-*.md")) if path.name < "15"
-]
+CHAPTERS = [path.name for path in sorted(GUIDEBOOK.glob("[0-9][0-9]-*.md"))]
 PAGE_WIDTH = 68
 CODE_BLOCK = re.compile(r"^```[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 FENCE = re.compile(r"^```yaml[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
@@ -184,7 +181,7 @@ def test_the_first_example_is_what_its_chapter_arrives_at() -> None:
 def test_code_fits_a_printed_page() -> None:
     blocks = {
         name: "\n".join(CODE_BLOCK.findall((GUIDEBOOK / name).read_text("utf-8")))
-        for name in FITTING_CHAPTERS
+        for name in CHAPTERS
     }
     blocks |= {str(path): path.read_text("utf-8") for path in [*EXAMPLES, *PROFILES]}
     long = [

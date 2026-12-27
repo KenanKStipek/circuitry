@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="315" viewBox="0 0 480 315" role="img" aria-labelledby="t d">
+<title id="t">What --resume keeps, and what it runs</title>
+<desc id="d">The steps of the agent from top to bottom, twice. In the first run, facts, drafts and known are done, and inside look and bug also context, bench and reasons. The step plan is stopped by Ctrl-C, and nothing after it has run. With --resume, the results of the steps that were done are kept, and plan and everything after it run: hit and file, the plan of look, repair, and summary.</desc>
+<rect width="480" height="315" fill="#ffffff"/>
+<rect x="150" y="36" width="150" height="17" fill="#d9d9d9" stroke="#1a1a1a"/>
+<rect x="320" y="36" width="150" height="17" fill="#ffffff" stroke="#1a1a1a" stroke-dasharray="3 2"/>
+<rect x="150" y="57" width="150" height="17" fill="#d9d9d9" stroke="#1a1a1a"/>
+<rect x="320" y="57" width="150" height="17" fill="#ffffff" stroke="#1a1a1a" stroke-dasharray="3 2"/>
+<rect x="150" y="78" width="150" height="17" fill="#d9d9d9" stroke="#1a1a1a"/>
+<rect x="320" y="78" width="150" height="17" fill="#ffffff" stroke="#1a1a1a" stroke-dasharray="3 2"/>
+<rect x="150" y="141" width="150" height="17" fill="#d9d9d9" stroke="#1a1a1a"/>
+<rect x="320" y="141" width="150" height="17" fill="#ffffff" stroke="#1a1a1a" stroke-dasharray="3 2"/>
+<rect x="150" y="162" width="150" height="17" fill="#d9d9d9" stroke="#1a1a1a"/>
+<rect x="320" y="162" width="150" height="17" fill="#ffffff" stroke="#1a1a1a" stroke-dasharray="3 2"/>
+<rect x="150" y="183" width="150" height="17" fill="#d9d9d9" stroke="#1a1a1a"/>
+<rect x="320" y="183" width="150" height="17" fill="#ffffff" stroke="#1a1a1a" stroke-dasharray="3 2"/>
+<rect x="150" y="204" width="70" height="17" fill="#d9d9d9" stroke="#1a1a1a"/>
+<path d="M220 199V226" stroke="#1a1a1a" stroke-width="2.5"/>
+<rect x="320" y="204" width="150" height="17" fill="#d9d9d9" stroke="#1a1a1a"/>
+<rect x="320" y="225" width="150" height="17" fill="#d9d9d9" stroke="#1a1a1a"/>
+<rect x="320" y="246" width="150" height="17" fill="#d9d9d9" stroke="#1a1a1a"/>
+<rect x="320" y="267" width="150" height="17" fill="#d9d9d9" stroke="#1a1a1a"/>
+<rect x="320" y="288" width="150" height="17" fill="#d9d9d9" stroke="#1a1a1a"/>
+<g font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#1a1a1a">
+  <text x="150" y="20" font-weight="bold">The first run</text>
+  <text x="320" y="20" font-weight="bold">With --resume</text>
+  <text x="158" y="48.5">done</text>
+  <text x="328" y="48.5">result kept</text>
+  <text x="158" y="69.5">done</text>
+  <text x="328" y="69.5">result kept</text>
+  <text x="158" y="90.5">done</text>
+  <text x="328" y="90.5">result kept</text>
+  <text x="158" y="153.5">done</text>
+  <text x="328" y="153.5">result kept</text>
+  <text x="158" y="174.5">done</text>
+  <text x="328" y="174.5">result kept</text>
+  <text x="158" y="195.5">done</text>
+  <text x="328" y="195.5">result kept</text>
+  <text x="230" y="216.5">Ctrl-C</text>
+  <text x="328" y="216.5">runs</text>
+  <text x="328" y="237.5">runs</text>
+  <text x="328" y="258.5">runs</text>
+  <text x="328" y="279.5">runs</text>
+  <text x="328" y="300.5">runs</text>
+</g>
+<g font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10.5" fill="#1a1a1a">
+  <text x="6" y="48">facts</text>
+  <text x="6" y="69">drafts</text>
+  <text x="6" y="90">known</text>
+  <text x="6" y="111">look</text>
+  <text x="20" y="132">bug</text>
+  <text x="34" y="153">context</text>
+  <text x="34" y="174">bench</text>
+  <text x="34" y="195">reasons</text>
+  <text x="34" y="216">plan</text>
+  <text x="34" y="237">hit, file</text>
+  <text x="20" y="258">plan</text>
+  <text x="6" y="279">repair</text>
+  <text x="6" y="300">summary</text>
+</g>
+</svg>

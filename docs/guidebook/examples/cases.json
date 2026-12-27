@@ -1,0 +1,14 @@
+[
+  {"kind": "bug", "issue": "1h30m is refused. parse_duration fails on it with ValueError: invalid duration. 90m works."},
+  {"kind": "bug", "issue": "parse_duration('5M') says invalid duration, but the README says that upper case is fine."},
+  {"kind": "bug", "issue": "Since the last update, 0s gives None instead of 0."},
+  {"kind": "bug", "issue": "How can this be? 2h gives 120."},
+  {"kind": "feature", "issue": "Weeks as a unit, please: 5w."},
+  {"kind": "feature", "issue": "It would be great if parse_duration could return a timedelta."},
+  {"kind": "feature", "issue": "I always have to write my own function that turns seconds back into 1h30m. Everybody needs that."},
+  {"kind": "feature", "issue": "The error message only says invalid duration. It should say which part it did not understand."},
+  {"kind": "question", "issue": "How do I get minutes instead of seconds?"},
+  {"kind": "question", "issue": "Does this work with Python 3.8?"},
+  {"kind": "question", "issue": "I am not sure what happens with spaces around the text. Are they ignored?"},
+  {"kind": "question", "issue": "Is there a reason why days are missing?"}
+]

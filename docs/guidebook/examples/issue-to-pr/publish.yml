@@ -1,0 +1,85 @@
+interface:
+  inputs:
+    number:
+      type: integer
+      required: true
+    title:
+      type: string
+      required: true
+    issue:
+      type: string
+      required: true
+    change:
+      type: string
+      required: true
+    repo:
+      type: string
+      required: true
+    branch:
+      type: string
+      required: true
+    target:
+      type: string
+      required: true
+      description: The repository on GitHub, as owner/name.
+    account:
+      type: string
+      required: true
+      description: The account that has the fork.
+  outputs:
+    url:
+      type: string
+      path: prime.pull_request.value
+
+effects:
+  - type: prompt
+    name: description
+    template: |
+      Describe this change for the maintainer who will read it.
+      Say what was wrong and what is different now. At most four
+      sentences, no headings.
+
+      The issue: {{input.issue}}
+
+      The change:
+      {{input.change}}
+
+  - type: tool
+    name: push
+    provider: git
+    params:
+      args:
+        - -c
+        - core.hooksPath=/dev/null
+        - push
+        - origin
+        - {from: input.branch}
+      cwd: {from: input.repo}
+
+  - type: yield
+    name: body
+    template: |
+      Refs #{{input.number}}
+
+      {{prime.description.value}}
+
+      An agent wrote this change and this text. The tests pass
+      with it. Nobody has read either of them yet.
+
+  - type: tool
+    name: pull_request
+    provider: gh
+    params:
+      args:
+        - pr
+        - create
+        - --draft
+        - --repo
+        - {from: input.target}
+        - --head
+        - "{{{input.account}}}:{{{input.branch}}}"
+        - --title
+        - {from: input.title}
+        - --body
+        - {from: prime.body.value}
+      cwd: {from: input.repo}

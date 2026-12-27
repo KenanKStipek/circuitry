@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "adapters": {
+      "scripted": {"replies_file": "tests/1h30m.replies.json"}
+    }
+  }
+}

@@ -1,0 +1,7 @@
+adapter: ollama
+model: qwen4
+effects:
+  facts:
+    model: molmo3:8b
+  title:
+    model: molmo3:8b

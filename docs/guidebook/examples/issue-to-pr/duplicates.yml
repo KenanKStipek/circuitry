@@ -1,0 +1,35 @@
+interface:
+  inputs:
+    issue:
+      type: string
+      required: true
+    open:
+      type: array
+      required: true
+      description: The open issues, each with its number first.
+  outputs:
+    same:
+      type: array
+      path: prime.same.value
+      description: The numbers of the issues that report the same.
+
+effects:
+  - type: prompt
+    name: same
+    prompt_type: array
+    schema:
+      type: array
+      items: {type: integer}
+    split:
+      budget_tokens: 500
+    template: |
+      A new issue has come in. Which issues of the list below
+      report the same problem? Return ONLY a JSON array with
+      their numbers, or [] if there is none.
+
+      The new issue: {{input.issue}}
+
+      The list:
+      {{#input.open}}
+      {{.}}
+      {{/input.open}}

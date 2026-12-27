@@ -1,0 +1,20 @@
+{
+  "issue": "1h30m is refused\n\nparse_duration fails on 1h30m with ValueError: invalid duration. 90m works.",
+  "labels": [
+    "parser"
+  ],
+  "open": [
+    "103: Hours with minutes don't work, 5h30m gives 'invalid duration'",
+    "107: Weeks as a unit, please: 5w",
+    "108: The import takes 400 ms on my machine",
+    "111: A space between number and unit is refused: '40 m'",
+    "113: The tests fail on Windows",
+    "114: The docs do not say what 0s gives",
+    "117: Add type hints to the tests",
+    "121: My program stops with 'invalid duration' when timeout is 4m45s",
+    "122: Weeks as a unit, please: 10w",
+    "125: Add type hints to the tests",
+    "129: Add type hints to the tests",
+    "133: Upper case units: 30M is refused"
+  ]
+}

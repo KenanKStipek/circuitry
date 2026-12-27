@@ -216,11 +216,17 @@ def _ask_for_room(out: list[str], start: int, lines: int) -> None:
 
 def _table_lines(rows: list[str]) -> int:
     """About as many lines as the table *rows* takes in the PDF. If one of them
-    is longer than pandoc's 72 columns, all columns have the same width, and
-    what doesn't fit into them wraps."""
+    is longer than pandoc's 72 columns, the dashes of the second row say how
+    wide each column is, and what doesn't fit into it wraps."""
     cells = [re.split(r"(?<!\\)\|", row.strip()[1:-1]) for row in rows]
-    width = LINE // len(cells[0]) if max(map(len, rows)) > 72 else LINE
-    return 2 + sum(max(-(-len(cell.strip()) // width) for cell in row) for row in cells)
+    dashes = [cell.count("-") for cell in cells[1]]
+    share = [LINE * count // sum(dashes) for count in dashes]
+    widths = share if max(map(len, rows)) > 72 else [LINE] * len(dashes)
+
+    def lines(row: list[str]) -> int:
+        return max(-(-len(cell.strip()) // width) for cell, width in zip(row, widths, strict=True))
+
+    return 2 + sum(map(lines, cells))
 
 
 def room_for_blocks(md: str) -> str:

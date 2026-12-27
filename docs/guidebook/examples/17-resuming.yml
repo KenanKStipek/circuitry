@@ -1,0 +1,205 @@
+name: "{{input.issue}}"
+
+runtime:
+  state:
+    record_children: true
+
+interface:
+  inputs:
+    issue:
+      type: string
+      required: true
+      description: The text of the issue.
+    repo:
+      type: string
+      required: true
+      description: The folder of the repository.
+    labels:
+      type: array
+      default: []
+      description: The labels that the issue has already.
+    open:
+      type: array
+      default: []
+      description: The open issues, each with its number first.
+  outputs:
+    summary:
+      type: string
+      path: prime.summary.value
+
+prompts:
+  voice:
+    file: agent/voice.md
+
+effects:
+  - type: prompt
+    name: facts
+    prompt_type: json
+    schema:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [bug, feature, question]
+        error:
+          type: string
+      required: [kind, error]
+    template: |
+      Read this issue. Return ONLY a JSON object with two fields:
+      "kind" is bug, feature or question.
+      "error" is the error message that the program printed, or ""
+      if there is none. Copy it without the name of the exception
+      and without a final period.
+
+      Issue: {{input.issue}}
+      {{#input.labels}}
+      Somebody gave it the label "{{.}}".
+      {{/input.labels}}
+
+  - type: report
+    message: "It is a {{prime.facts.value.kind}}."
+    data:
+      error: {from: prime.facts.value.error}
+
+  - type: dynamic
+    name: drafts
+    flow: tree
+    effects:
+      - type: prompt
+        name: title
+        template: |
+          {{> voice}}
+
+          Write a title for this issue, at most eight words.
+          Reply with the title only.
+
+          Issue: {{input.issue}}
+
+      - type: prompt
+        name: reply
+        template: |
+          {{> voice}}
+
+          Reply as the maintainer to whoever filed this issue
+          (it is a {{prime.facts.value.kind}}).
+          Thank them, and say that somebody will look at it this
+          week. Two sentences.
+
+          Issue: {{input.issue}}
+
+  - type: if
+    name: known
+    if:
+      mode: cel
+      expr: "size(state.input.open) > 0"
+    then:
+      - type: use
+        name: duplicates
+        path: agent/duplicates.yml
+        inputs:
+          issue: {from: input.issue}
+          open: {from: input.open}
+
+  - type: if
+    name: look
+    if:
+      mode: cel
+      expr: >-
+        state.prime.facts.value.kind == 'bug'
+        && state.prime.facts.value.error != ''
+    then:
+      - type: use
+        name: bug
+        path: agent/bug.yml
+        inputs:
+          issue: {from: input.issue}
+          error: {from: prime.facts.value.error}
+          repo: {from: input.repo}
+
+      - type: yield
+        name: plan
+        template: "{{prime.look.bug.value.plan}}"
+    else:
+      - type: if
+        if:
+          mode: cel
+          expr: "state.prime.facts.value.kind == 'question'"
+        then:
+          - type: use
+            name: research
+            path: agent/research.yml
+            inputs:
+              question: {from: input.issue}
+              repo: {from: input.repo}
+
+          - type: yield
+            name: plan
+            template: "{{prime.look.research.value.answer}}"
+        else:
+          - type: prompt
+            name: plan
+            template: |
+              This issue is a {{prime.facts.value.kind}}. Nobody has
+              looked at the code. Say in two sentences what the
+              maintainer has to decide or to ask for.
+
+              Issue: {{input.issue}}
+
+  - type: if
+    if:
+      mode: cel
+      expr: >-
+        size(state.prime.look.bug.value.failures) > 0
+        && size(state.prime.look.bug.value.file) > 0
+    then:
+      - type: report
+        message: "Some tests fail. Trying to repair the code."
+        data:
+          failures: {from: prime.look.bug.value.failures}
+
+      - type: use
+        name: repair
+        path: agent/repair.yml
+        resume: restart
+        inputs:
+          repo: {from: input.repo}
+          file: {from: prime.look.bug.value.file}
+          plan: {from: prime.look.bug.value.plan}
+          report: {from: prime.look.bug.value.report}
+
+      - type: if
+        if:
+          mode: cel
+          expr: "state.prime.repair.value.passed == true"
+        then:
+          - type: report
+            message: "The tests pass now."
+        else:
+          - type: report
+            level: warning
+            message: >-
+              The tests still fail after three attempts:
+              {{prime.drafts.title.value}}
+
+  - type: yield
+    name: summary
+    template: |
+      {{prime.drafts.title.value}}
+      Kind: {{prime.facts.value.kind}}
+      {{#prime.facts.value.error}}
+      Error: {{prime.facts.value.error}}
+      {{/prime.facts.value.error}}
+      {{#prime.known.duplicates.value.same}}
+      Reported before: {{.}}
+      {{/prime.known.duplicates.value.same}}
+
+      {{prime.drafts.reply.value}}
+
+      Next:
+      {{prime.look.plan.value}}
+      {{#prime.repair.value.change}}
+
+      The change, and what the tests say about it:
+      {{prime.repair.value.change}}
+      {{prime.repair.value.report}}
+      {{/prime.repair.value.change}}

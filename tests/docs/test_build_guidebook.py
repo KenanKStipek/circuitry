@@ -167,6 +167,9 @@ def test_a_table_stays_on_one_page(script: ModuleType) -> None:
     # Its last cell takes three lines of half the page's width.
     wide = f"| a | b |\n| --- | --- |\n| 1 | {'x' * 100} |\n"
     assert _asked(script, f"One.\n\n{wide}") == ["8"]
+    # In a column that is nine times as wide as the other, only two.
+    wider = wide.replace("| --- | --- |", f"| --- | {'-' * 27} |")
+    assert _asked(script, f"One.\n\n{wider}") == ["7"]
     assert _asked(script, "| a |\n| --- |\n" + "| x |\n" * 40) == ["9"]
     assert _asked(script, f"```\n{table}```\n") == ["4"]
     book = script.room_for_blocks(f"### The shape\n\n{table}")
