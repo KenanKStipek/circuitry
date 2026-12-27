@@ -74,6 +74,8 @@ export const commands = {
 	startRun: (document: string, inputs: RunInput[], options: RunOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<string>("start_run", { document, inputs, options }, _options),
 	/** Asks a run that the Studio started to stop. The second time it ends at once. */
 	stopRun: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("stop_run", { id }, options),
+	/** The runs that the Studio started and that go. */
+	goingRuns: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("going_runs", undefined, options),
 	/** While the list of runs is shown, `RunNews` tells it, and then what changes in it. */
 	showRuns: (shown: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_runs", { shown }, options),
 	/**
@@ -241,8 +243,13 @@ export type BeforeRun = BeforeRun_Serialize | BeforeRun_Deserialize;
 
 export type BeforeRun_Deserialize = {
 	needs: Need[],
-	/**  Nobody has said yes to these needs yet. */
-	asks: boolean,
+	/**
+	 *  The documents that it uses and that aren't found before it runs, as they are written. What
+	 *  they need isn't known.
+	 */
+	not_found: string[],
+	/**  What nobody has said yes to yet, for `RunOptions::allow`. Empty when there is nothing to ask. */
+	asks: string[],
 	/**  Why electricity can't run it. */
 	unsupported: string[],
 	inputs: Input_Deserialize[],
@@ -252,8 +259,13 @@ export type BeforeRun_Deserialize = {
 
 export type BeforeRun_Serialize = {
 	needs: Need[],
-	/**  Nobody has said yes to these needs yet. */
-	asks: boolean,
+	/**
+	 *  The documents that it uses and that aren't found before it runs, as they are written. What
+	 *  they need isn't known.
+	 */
+	not_found: string[],
+	/**  What nobody has said yes to yet, for `RunOptions::allow`. Empty when there is nothing to ask. */
+	asks: string[],
 	/**  Why electricity can't run it. */
 	unsupported: string[],
 	inputs: Input_Serialize[],
@@ -726,7 +738,7 @@ export type Need = {
 	word: string,
 	/**  `writes or deletes files` */
 	about: string,
-	/**  Which steps need it: `tests · shell`. */
+	/**  Which steps need it: `tests · shell`, or `plan · reflector · shell` where a model may use it. */
 	by: string[],
 };
 
@@ -1269,10 +1281,10 @@ export type RunOptions_Deserialize = {
 	/**  electricity, if nothing is said. */
 	engine?: EngineName | null,
 	/**
-	 *  The person was told what the document needs besides a model, and said yes. The answer holds
-	 *  until it needs something else.
+	 *  What the person was told and said yes to: the `asks` of `BeforeRun`. The answer holds until
+	 *  the document needs something else.
 	 */
-	allow?: boolean,
+	allow?: string[],
 };
 
 /**  What the page says of a run it wants. */
@@ -1282,10 +1294,10 @@ export type RunOptions_Serialize = {
 	/**  electricity, if nothing is said. */
 	engine: EngineName | null,
 	/**
-	 *  The person was told what the document needs besides a model, and said yes. The answer holds
-	 *  until it needs something else.
+	 *  What the person was told and said yes to: the `asks` of `BeforeRun`. The answer holds until
+	 *  the document needs something else.
 	 */
-	allow: boolean,
+	allow: string[],
 };
 
 export type RunStatus = 

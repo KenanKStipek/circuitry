@@ -11,7 +11,7 @@ export function RunState(props: { run: RunView["run"] }) {
   return (
     <>
       <span class="faint">·</span>
-      <span class={["run-state", status().look]} title={props.run.error ?? props.run.engine}>
+      <span class={["run-state", status().look]} title={[props.run.engine, props.run.error].filter(Boolean).join(" · ")}>
         <b>
           {status().sign} {status().word}
         </b>{" "}

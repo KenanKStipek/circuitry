@@ -4,11 +4,25 @@ import { Button } from "./button";
 /** So many are shown at first, and with each press on "more". */
 const PAGE = 100;
 
+/** Before the digits of a whole number that JavaScript would round. */
+const EXACT = "\u0000";
+
+/** JSON, with whole numbers that JavaScript would round as `EXACT` texts. */
+export function readJson(text: string): unknown {
+  const value: unknown = JSON.parse(text);
+  if (!/\d{16}/.test(text)) return value;
+  // A text is stepped over whole, and so are the digits in it.
+  const exact = text.replace(/"(?:[^"\\]+|\\.)*"|-?\d[\d.eE+-]*/g, (token) =>
+    /^-?\d+$/.test(token) && !Number.isSafeInteger(Number(token)) ? `"\\u0000${token}"` : token,
+  );
+  return JSON.parse(exact);
+}
+
 /** A value of JSON that can be folded, the outermost two levels open. */
 export function JsonTree(props: { text: string }) {
   const parsed = createMemo((): { value: unknown } | null => {
     try {
-      return { value: JSON.parse(props.text) as unknown };
+      return { value: readJson(props.text) };
     } catch {
       return null;
     }
@@ -32,6 +46,8 @@ function Value(props: { name?: string; value: unknown; depth: number }) {
   });
   const [open, setOpen] = createSignal(() => props.depth < 2);
   const [shown, setShown] = createSignal(PAGE);
+  const exact = () => (typeof props.value === "string" && props.value.startsWith(EXACT) ? props.value.slice(EXACT.length) : null);
+  const kind = () => (props.value === null ? "null" : exact() === null ? typeof props.value : "number");
   const name = () => (
     <Show when={props.name !== undefined}>
       <span class="json-name">{props.name}: </span>
@@ -45,7 +61,7 @@ function Value(props: { name?: string; value: unknown; depth: number }) {
       fallback={
         <div class="json-line">
           {name()}
-          <span class={[`json-${props.value === null ? "null" : typeof props.value}`]}>{JSON.stringify(props.value)}</span>
+          <span class={[`json-${kind()}`]}>{exact() ?? JSON.stringify(props.value)}</span>
         </div>
       }
     >

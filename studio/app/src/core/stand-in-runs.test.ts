@@ -23,7 +23,7 @@ async function page(address = "") {
 
 it("plays a run that is started, from its first view to its last", async () => {
   const { runs, view } = await page();
-  const id = await runs.startRun("issue.yml", [], { label: null, engine: null, allow: false });
+  const id = await runs.startRun("issue.yml", [], { label: null, engine: null, allow: [] });
   await runs.openRun(id);
   expect(view()?.run.status).toBe("running");
   await vi.advanceTimersByTimeAsync(36_000);
@@ -34,7 +34,7 @@ it("plays a run that is started, from its first view to its last", async () => {
 
 it("stops a run once, and then it is over", async () => {
   const { runs, view } = await page();
-  const id = await runs.startRun("issue.yml", [], { label: null, engine: null, allow: false });
+  const id = await runs.startRun("issue.yml", [], { label: null, engine: null, allow: [] });
   await runs.openRun(id);
   await vi.advanceTimersByTimeAsync(20_000);
   await runs.stopRun(id);
@@ -48,7 +48,7 @@ it("stops a run once, and then it is over", async () => {
 it("tells the list while it is shown, with the run that goes at the top", async () => {
   const { runs, heard } = await page();
   await runs.showRuns(true);
-  await runs.startRun("issue.yml", [], { label: null, engine: null, allow: false });
+  await runs.startRun("issue.yml", [], { label: null, engine: null, allow: [] });
   const lists = heard.map((news) => news.runs?.lines.map((line) => line.group));
   expect(lists[0]).not.toContain("running");
   expect(lists[1]?.[0]).toBe("running");
@@ -68,11 +68,11 @@ it("looks into the open run only", async () => {
 
 it("runs a document that needs more than a model once somebody said yes, and then without asking", async () => {
   const { runs } = await page("?needs=yes");
-  const options = { label: null, engine: null, allow: false };
-  expect((await runs.beforeRun("issue.yml")).asks).toBe(true);
+  const options = { label: null, engine: null, allow: [] };
+  expect((await runs.beforeRun("issue.yml")).asks).toEqual(["shell", "network"]);
   await expect(runs.startRun("issue.yml", [], options)).rejects.toThrow("allowed");
-  await runs.startRun("issue.yml", [{ name: "issue", value: "a bug" }], { ...options, allow: true });
-  expect(await runs.beforeRun("issue.yml")).toMatchObject({ asks: false, last: { issue: "a bug" } });
+  await runs.startRun("issue.yml", [{ name: "issue", value: "a bug" }], { ...options, allow: ["shell", "network"] });
+  expect(await runs.beforeRun("issue.yml")).toMatchObject({ asks: [], last: { issue: "a bug" } });
 });
 
 it("takes a run that is over out of the list, and not one that goes", async () => {
@@ -82,6 +82,6 @@ it("takes a run that is over out of the list, and not one that goes", async () =
   expect(lines()).toContain("failed");
   await runs.dismissRun("failed");
   expect(lines()).not.toContain("failed");
-  const id = await runs.startRun("issue.yml", [], { label: null, engine: null, allow: false });
+  const id = await runs.startRun("issue.yml", [], { label: null, engine: null, allow: [] });
   await expect(runs.dismissRun(id)).rejects.toThrow("hasn't ended");
 });

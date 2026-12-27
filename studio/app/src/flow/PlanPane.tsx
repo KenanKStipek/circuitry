@@ -31,6 +31,7 @@ export function PlanPane(props: PlanPaneProps) {
     const bar = asked?.findLast(({ end }) => end !== null && end <= (at ?? 0) + SOON);
     return bar?.end ? timeText(bar.end - bar.start) : null;
   };
+  const by = () => [plan().name, plan().by, plan().model, took()].filter(Boolean).join(" · ");
   const most = () => props.about.step.limits.find(({ name }) => name === "max_effects" || name === "max_steps")?.value;
   const steps = () => `${several(plan().steps.length, "step")}${most() === undefined ? "" : ` of ${most()} allowed`}`;
   const written = () => {
@@ -62,7 +63,7 @@ export function PlanPane(props: PlanPaneProps) {
       </Show>
       <dl class="facts">
         <dt>By</dt>
-        <dd>{[plan().name, plan().by, plan().model, took()].filter(Boolean).join(" · ")}</dd>
+        <dd title={by()}>{by()}</dd>
         <dt>Written</dt>
         <dd>{written()}</dd>
         <dt>Checked</dt>

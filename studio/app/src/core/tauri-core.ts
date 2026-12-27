@@ -57,6 +57,7 @@ export const tauriCore: Core = {
   async stopRun(id) {
     await commands.stopRun(id);
   },
+  goingRuns: () => commands.goingRuns(),
   async dismissRun(id) {
     await commands.dismissRun(id);
   },

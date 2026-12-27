@@ -16,6 +16,7 @@ import type {
 } from "../core/core";
 import { applyRunChange, applyRunListChange } from "../core/run-changes";
 import type { StepId } from "../drawing/overlay";
+import { wordsOf } from "../kit/words-of";
 import { createAsking } from "./asking";
 import { isGoing, loopOf, placeOfWork, type Place } from "./on-document";
 
@@ -26,7 +27,12 @@ export const TICK_MS = 100;
 const TOLD = ["decision", "loop", "plan", "failed", "handled", "warning", "report", "end"];
 
 /** A document that is about to run, and what there is to ask before. */
-export type Asked = { document: string; before: BeforeRun };
+export type Asked = {
+  document: string;
+  before: BeforeRun;
+  /** Why it is asked once more. */
+  problem: string | null;
+};
 
 export type WatchingStart = { core: Core; failed: (error: unknown) => void };
 
@@ -182,7 +188,7 @@ export function createWatching({ core, failed }: WatchingStart) {
         isFollowing = true;
         setFollowing(true);
       }
-      follow();
+      if (isFollowing) follow();
       if (storeShown) askForStore();
     } else if (news.run_change && view?.run.id === news.run_change.id) {
       const before = view;
@@ -302,17 +308,36 @@ export function createWatching({ core, failed }: WatchingStart) {
     async beginRun(path: string): Promise<boolean> {
       try {
         const before = await core.beforeRun(path);
-        if (before.asks || before.inputs.length > 0 || before.unsupported.length > 0) {
-          setAsked({ document: path, before });
+        if (before.asks.length > 0 || before.inputs.length > 0 || before.unsupported.length > 0) {
+          setAsked({ document: path, before, problem: null });
           return false;
         }
-        return await start(path, [], { label: null, engine: null, allow: false });
+        return await start(path, [], { label: null, engine: null, allow: [] });
       } catch (error) {
         failed(error);
         return false;
       }
     },
     start,
+    /**
+     * Runs what was asked about, with a yes to what was shown of it and nothing else. If it needs something
+     * else by now, that is asked, with the inputs as they were given. Answers whether a run was started.
+     */
+    async startAsked(inputs: RunInput[], engine: "cof" | null): Promise<boolean> {
+      const about = asked();
+      if (!about) return false;
+      const { document, before } = about;
+      try {
+        return await start(document, inputs, { label: null, engine, allow: before.asks });
+      } catch (error) {
+        const now = await core.beforeRun(document).catch(() => null);
+        if (!now?.asks.some((need) => !before.asks.includes(need))) throw error;
+        const given = [...before.inputs.map(({ name }) => ({ name, value: "" })), ...inputs];
+        const last = { ...now.last, ...Object.fromEntries(given.map(({ name, value }) => [name, value])) };
+        setAsked({ document, before: { ...now, last }, problem: wordsOf(error) });
+        return false;
+      }
+    },
     dontRun: () => setAsked(null),
     async stop() {
       if (!view) return;

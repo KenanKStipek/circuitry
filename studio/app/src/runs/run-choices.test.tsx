@@ -54,7 +54,8 @@ async function open(address = "", core: Partial<Core> = {}) {
 
 const before = (more: Partial<BeforeRun>): BeforeRun => ({
   needs: [],
-  asks: false,
+  not_found: [],
+  asks: [],
   unsupported: [],
   inputs: [],
   last: {},
@@ -63,7 +64,9 @@ const before = (more: Partial<BeforeRun>): BeforeRun => ({
 
 it("says what a document needs, and runs it once that is allowed", async () => {
   const needs = [{ word: "shell", about: "runs programs on this computer", by: ["tests · shell"] }];
-  const { startRun, press, key, studio, openFolder } = await open("", { beforeRun: async () => before({ needs, asks: true }) });
+  const { startRun, press, key, studio, openFolder } = await open("", {
+    beforeRun: async () => before({ needs, asks: ["shell:shell"] }),
+  });
   await openFolder();
   await key("Enter", { ctrlKey: true });
   expect((await screen.findByRole("dialog")).textContent).toContain("runs programs on this computer · tests · shell");
@@ -72,7 +75,7 @@ it("says what a document needs, and runs it once that is allowed", async () => {
   expect(startRun).not.toHaveBeenCalled();
   await key("Enter", { ctrlKey: true });
   await press("Allow and Run");
-  expect(startRun).toHaveBeenCalledWith("issue.yml", [], { label: null, engine: null, allow: true });
+  expect(startRun).toHaveBeenCalledWith("issue.yml", [], { label: null, engine: null, allow: ["shell:shell"] });
   await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
 });
 
@@ -101,7 +104,40 @@ it("asks for the inputs, with those of the last time, and not without one that i
     { name: "issue", value: "another" },
     { name: "tone", value: "kind" },
   ];
-  expect(startRun).toHaveBeenCalledWith("issue.yml", given, { label: null, engine: null, allow: true });
+  expect(startRun).toHaveBeenCalledWith("issue.yml", given, { label: null, engine: null, allow: [] });
+});
+
+it("asks once more when the document needs something else than was shown, with the inputs as they were given", async () => {
+  const span = { start: { line: 0, column: 0, offset: 0 }, end: { line: 0, column: 0, offset: 0 } };
+  const input = { declared: true, type: "string", default: null, description: null, document_path: "", span };
+  const inputs = [{ ...input, name: "issue", required: true }];
+  const needs = [{ word: "shell", about: "runs programs on this computer", by: ["tests · shell"] }];
+  const beforeRun = vi.fn<Core["beforeRun"]>(async () => before({ inputs, needs, asks: ["shell:shell"] }));
+  beforeRun.mockResolvedValueOnce(before({ inputs }));
+  const refused = async () => Promise.reject(new Error("Nobody has allowed it yet to use shell"));
+  const startRun = vi.fn<Core["startRun"]>(async () => "issue").mockImplementationOnce(refused);
+  const { press, openFolder } = await open("", { beforeRun, startRun });
+  await openFolder();
+  await press("▶ Run");
+  fireEvent.input(await screen.findByRole("textbox", { name: "issue string" }), { target: { value: "a bug" } });
+  await press("Run");
+  expect(await screen.findByText("Nobody has allowed it yet to use shell")).toBeTruthy();
+  expect(screen.getByRole("dialog").textContent).toContain("It uses: shell");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "issue string" }).value).toBe("a bug");
+  await press("Allow and Run");
+  expect(startRun.mock.calls.map(([, , { allow }]) => allow)).toEqual([[], ["shell:shell"]]);
+});
+
+it("names the documents that aren't found before the run", async () => {
+  const { press, openFolder } = await open("", {
+    beforeRun: async () => before({ not_found: ["lib/child.yml"], asks: ["use:lib/child.yml"] }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Not found from here: lib/child.yml");
+  expect(dialog.textContent).not.toContain("It uses");
+  expect(screen.getByRole("button", { name: "Allow and Run" })).toBeTruthy();
 });
 
 it("offers cof for what electricity can't run", async () => {
@@ -112,7 +148,7 @@ it("offers cof for what electricity can't run", async () => {
   await press("▶ Run");
   expect((await screen.findByRole("dialog")).textContent).toContain("The tool `git` isn't in electricity yet");
   await press("Run with cof");
-  expect(startRun.mock.calls[0]?.[2]).toEqual({ label: null, engine: "cof", allow: true });
+  expect(startRun.mock.calls[0]?.[2]).toEqual({ label: null, engine: "cof", allow: [] });
 });
 
 it("asks about the runs that go before it quits", async () => {
@@ -134,6 +170,63 @@ it("asks about the runs that go before it quits", async () => {
   // Closing the window leaves them going, and doesn't ask.
   await quit([]);
   expect(leave).toHaveBeenCalledTimes(3);
+});
+
+it("stays when a run can't be stopped, and asks about that one again", async () => {
+  const leave = vi.fn(async () => {});
+  const refused = async () => Promise.reject(new Error("Can't stop the run. Stop it once more to end it at once"));
+  const stopRun = vi.fn<Core["stopRun"]>(async (id) => (id === "one" ? undefined : refused()));
+  const goingRuns = vi.fn(async () => ["one", "two"]);
+  const { quit, press } = await open("", { leave, stopRun, goingRuns });
+  // The third one has ended by itself.
+  await quit(["one", "two", "three"]);
+  await press("Stop Them");
+  expect((await screen.findByRole("dialog")).textContent).toContain("Stop it once more");
+  expect(leave).not.toHaveBeenCalled();
+  stopRun.mockImplementation(async () => {});
+  await press("Stop It");
+  expect(stopRun.mock.calls.map(([id]) => id)).toEqual(["one", "two", "three", "two"]);
+  expect(leave).toHaveBeenCalledTimes(1);
+
+  stopRun.mockImplementation(refused);
+  goingRuns.mockResolvedValue([]);
+  await quit(["two"]);
+  await press("Stop It");
+  expect(leave).toHaveBeenCalledTimes(2);
+});
+
+it("shows each dialog once, not again and again, also when a button comes to the page with it", async () => {
+  // Showing it sets this attribute. An error is what ends a loop: nothing else gets its turn.
+  let shown = 0;
+  const setAttribute = Object.getOwnPropertyDescriptor(Element.prototype, "setAttribute")!.value as Element["setAttribute"];
+  const spy = vi.spyOn(Element.prototype, "setAttribute").mockImplementation(function (this: Element, name, value) {
+    if (name === "popover" && this.matches(".kit-dialog") && ++shown > 5) throw new Error("the dialog is shown without end");
+    setAttribute.call(this, name, value);
+  });
+  try {
+    const stopRun = () => Promise.reject(new Error("Can't stop the run"));
+    const { studio, quit, press, openFolder } = await open("&needs=yes", { stopRun, goingRuns: async () => ["issue"] });
+    await openFolder();
+    studio.show("runs");
+    await settle();
+    // The Write screen comes with its Run button.
+    studio.newDocument();
+    await settle();
+    expect(screen.getByRole("dialog", { name: "New Document" })).toBeTruthy();
+    expect(shown).toBe(1);
+    studio.setNewDocumentOpen(false);
+    await settle();
+    await press("▶ Run");
+    await screen.findByText(/It uses/);
+    expect(shown).toBe(2);
+    await press("Cancel");
+    await quit(["issue"]);
+    await press("Stop It");
+    await screen.findByText("Can't stop the run");
+    expect(shown).toBe(4);
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 it("lists the runs, selects one with the arrow keys and dismisses it", async () => {

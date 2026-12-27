@@ -186,7 +186,7 @@ impl Page {
 
     fn start(&self, document: &Path) -> String {
         let options = RunOptions {
-            allow: true,
+            allow: self.runs.before_run(document, None).unwrap().asks,
             ..RunOptions::default()
         };
         self.runs.start(document, None, &[], &options).unwrap()
@@ -304,19 +304,71 @@ fn a_document_that_needs_more_than_a_model_runs_only_after_a_yes() {
     let text = "effects:\n  - {type: tool, name: files, provider: shell, params: {command: ls}}\n";
     let document = desk.document("list.yml", text);
     let page = desk.open();
-    let before = page.runs.before_run(&document).unwrap();
-    assert!(before.asks);
+    let before = page.runs.before_run(&document, None).unwrap();
+    assert_eq!(before.asks, ["shell:shell"]);
     assert_eq!(before.needs[0].word, "shell");
     assert_eq!(before.needs[0].by, ["files · shell"]);
     let options = RunOptions::default();
     let error = page.runs.start(&document, None, &[], &options);
     let error = error.unwrap_err();
-    assert!(
-        error.contains("allowed") || error.contains("installed"),
-        "{error}"
-    );
+    assert_eq!(error, "Nobody has allowed it yet to use shell");
     let plain = desk.document("plain.yml", QUICK);
-    assert!(!page.runs.before_run(&plain).unwrap().asks);
+    let before = page.runs.before_run(&plain, None).unwrap();
+    assert!(before.asks.is_empty());
+}
+
+#[test]
+fn a_yes_is_only_to_what_was_told() {
+    let desk = Desk::new();
+    let step = |provider: &str| format!("  - {{type: tool, name: a, provider: {provider}}}\n");
+    let page = desk.open();
+    let start = |document: &Path, allow: &[String]| {
+        let allow = allow.to_vec();
+        let options = RunOptions {
+            allow,
+            ..RunOptions::default()
+        };
+        let error = page.runs.start(document, None, &[], &options);
+        error.unwrap_err()
+    };
+    // Nothing was asked, and then the document gets a step that runs programs.
+    let document = desk.document("list.yml", QUICK);
+    let told = page.runs.before_run(&document, None).unwrap().asks;
+    desk.document("list.yml", &format!("effects:\n{}", step("shell")));
+    let error = start(&document, &told);
+    assert_eq!(error, "Nobody has allowed it yet to use shell");
+    // One need was told, and then there is another one.
+    let told = page.runs.before_run(&document, None).unwrap().asks;
+    let both = step("shell") + &step("http");
+    desk.document("list.yml", &format!("effects:\n{both}"));
+    let error = start(&document, &told);
+    assert_eq!(error, "Nobody has allowed it yet to use network");
+    // Neither is a yes to remember.
+    let asks = page.runs.before_run(&document, None).unwrap().asks;
+    assert_eq!(asks, ["network:http", "shell:shell"]);
+}
+
+#[test]
+fn what_a_used_document_needs_is_read_where_the_run_starts() {
+    let desk = Desk::new();
+    let child = "effects: [{type: tool, name: ls, provider: shell, params: {command: ls}}]";
+    let project = desk.document("child.yml", child);
+    let project = project.parent().unwrap();
+    std::fs::create_dir_all(project.join("lib")).unwrap();
+    std::fs::create_dir_all(project.join("flows")).unwrap();
+    std::fs::rename(project.join("child.yml"), project.join("lib/child.yml")).unwrap();
+    let uses = "effects: [{type: use, name: child, path: lib/child.yml}]";
+    let document = desk.document("flows/a.yml", uses);
+    let page = desk.open();
+    let before = page.runs.before_run(&document, Some(project)).unwrap();
+    assert_eq!(before.asks, ["shell:shell"]);
+    let options = RunOptions::default();
+    let error = page.runs.start(&document, Some(project), &[], &options);
+    assert_eq!(error.unwrap_err(), "Nobody has allowed it yet to use shell");
+    // Beside the document it isn't, and that is said.
+    let before = page.runs.before_run(&document, None).unwrap();
+    assert_eq!(before.not_found, ["lib/child.yml"]);
+    assert_eq!(before.asks, ["use:lib/child.yml"]);
 }
 
 #[test]

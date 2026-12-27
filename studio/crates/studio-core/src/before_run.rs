@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use electricity_compiler::load_document;
-use electricity_compiler::use_children::iter_use_children;
+use electricity_compiler::use_children::reached_from;
 use electricity_config::{
-    ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, SHELL, redacted_env_pairs, required_capabilities,
+    ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, SHELL, capabilities_of, redacted_env_pairs,
+    required_capabilities,
 };
 use electricity_value::{Dict, Value};
 use serde::{Deserialize, Serialize};
@@ -34,15 +35,18 @@ pub struct Need {
     pub word: String,
     /// `writes or deletes files`
     pub about: String,
-    /// Which steps need it: `tests · shell`.
+    /// Which steps need it: `tests · shell`, or `plan · reflector · shell` where a model may use it.
     pub by: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct BeforeRun {
     pub needs: Vec<Need>,
-    /// Nobody has said yes to these needs yet.
-    pub asks: bool,
+    /// The documents that it uses and that aren't found before it runs, as they are written. What
+    /// they need isn't known.
+    pub not_found: Vec<String>,
+    /// What nobody has said yes to yet, for `RunOptions::allow`. Empty when there is nothing to ask.
+    pub asks: Vec<String>,
     /// Why electricity can't run it.
     pub unsupported: Vec<String>,
     pub inputs: Vec<Input>,
@@ -54,7 +58,7 @@ pub struct BeforeRun {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Known {
-    /// What it needed when somebody said yes: `shell:git`.
+    /// What it needed when somebody said yes: `shell:git`, `use:lib/child.yml`.
     allowed: BTreeSet<String>,
     inputs: BTreeMap<String, String>,
 }
@@ -65,6 +69,7 @@ type AllKnown = BTreeMap<PathBuf, Known>;
 #[derive(Debug, Default)]
 pub struct Needed {
     by: BTreeMap<String, Vec<String>>,
+    not_found: BTreeSet<String>,
     keys: BTreeSet<String>,
 }
 
@@ -89,6 +94,15 @@ fn change_known(
     all.retain(|path, _| path.exists());
     let written = write_private(&file(places), &all);
     written.map_err(|error| format!("Can't note the answer: {error}"))
+}
+
+/// What a need as it is remembered is of: `shell`, or the document that isn't found.
+pub fn word_of(key: &str) -> &str {
+    match key.split_once(':') {
+        Some(("use", name)) => name,
+        Some((word, _)) => word,
+        None => key,
+    }
 }
 
 /// The inputs of the last time.
@@ -116,28 +130,38 @@ pub fn keep_inputs(
 }
 
 impl Needed {
-    /// Reads the document at *path* and the ones that it uses, and runs nothing.
-    pub fn of(path: &Path) -> Result<Self, String> {
+    /// Reads the document at *path* and the ones that a run in *started_in* finds, and runs nothing.
+    pub fn of(path: &Path, started_in: &Path) -> Result<Self, String> {
         let document = load_document(path).map_err(|error| error.to_string())?;
         let mut needed = Needed::default();
         needed.read(&document, "");
-        for child in iter_use_children(&document, Some(path), None, None, true) {
+        let reached = reached_from(&document, path, started_in);
+        for child in reached.children {
             let name = child.path.as_deref().and_then(Path::file_name);
             let name = name.map(|name| name.to_string_lossy().into_owned());
             needed.read(&child.document, &name.unwrap_or(child.label));
         }
+        let unknown = reached.not_found.iter();
+        needed
+            .keys
+            .extend(unknown.map(|name| format!("use:{name}")));
+        needed.not_found = reached.not_found;
         Ok(needed)
     }
 
-    /// Whether somebody has said yes to all of it.
-    pub fn is_allowed(&self, places: &Places, document: &Path) -> bool {
+    /// What nobody has said yes to yet.
+    pub fn asks(&self, places: &Places, document: &Path) -> Vec<String> {
         let known = all_known(places).remove(document).unwrap_or_default();
-        self.keys.is_subset(&known.allowed)
+        self.keys.difference(&known.allowed).cloned().collect()
     }
 
     pub fn allow(&self, places: &Places, document: &Path) -> Result<(), String> {
         let keys = self.keys.clone();
         change_known(places, document, |known| known.allowed = keys)
+    }
+
+    pub fn not_found(&self) -> Vec<String> {
+        self.not_found.iter().cloned().collect()
     }
 
     pub fn needs(&self) -> Vec<Need> {
@@ -170,10 +194,22 @@ impl Needed {
             let text = |name: &str| step.get(&Value::from(name)).and_then(Value::as_str);
             let kind = text("type").unwrap_or_default();
             let with = text("provider").unwrap_or(kind);
-            for word in needs_of(step) {
-                self.add(&word, text("name").unwrap_or_default(), with, file);
-                of_steps.insert(word);
+            let name = text("name").unwrap_or_default();
+            let needs = needs_of(step);
+            let mut of_tools = BTreeSet::new();
+            // Each tool that a model may use there is a need of its own.
+            let tools = step.get(&Value::from("allow_tools"));
+            let tools = tools.and_then(Value::as_list).unwrap_or(&[]).iter();
+            for tool in tools.filter_map(Value::as_str) {
+                for word in capabilities_of(tool).intersection(&needs) {
+                    self.add(word, name, &format!("{kind} · {tool}"), file);
+                    of_tools.insert(word.clone());
+                }
             }
+            for word in needs.difference(&of_tools) {
+                self.add(word, name, with, file);
+            }
+            of_steps.extend(needs);
         }
         // The document's own model can need the network.
         for word in all.difference(&of_steps) {
@@ -246,7 +282,7 @@ effects:
         let path = folder.path().join("a.yml");
         std::fs::write(&path, DOCUMENT).unwrap();
         std::fs::write(folder.path().join("child.yml"), CHILD).unwrap();
-        let needed = Needed::of(&path).unwrap();
+        let needed = Needed::of(&path, folder.path()).unwrap();
         let is = |word: &str, by: &str| (word.to_string(), vec![by.to_string()]);
         let all = words(&needed);
         assert!(all.contains(&is("shell", "tests · shell")), "{all:?}");
@@ -255,7 +291,72 @@ effects:
         assert!(all.contains(&child), "{all:?}");
         assert_eq!(all[0].0, "shell");
         std::fs::write(&path, "effects: [{type: prompt, name: a, template: b}]").unwrap();
-        assert_eq!(Needed::of(&path).unwrap().needs(), []);
+        let needed = Needed::of(&path, folder.path()).unwrap();
+        assert_eq!(needed.needs(), []);
+        assert!(needed.keys.is_empty());
+    }
+
+    #[test]
+    fn a_used_document_is_the_one_that_the_run_finds() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |path: &str| folder.path().join(path);
+        std::fs::create_dir_all(at("flows/lib")).unwrap();
+        std::fs::create_dir_all(at("lib")).unwrap();
+        let uses = "effects: [{type: use, name: child, path: lib/child.yml}]";
+        std::fs::write(at("flows/a.yml"), uses).unwrap();
+        let shell = "effects: [{type: tool, name: ls, provider: shell, params: {command: ls}}]";
+        std::fs::write(at("lib/child.yml"), shell).unwrap();
+        let of = |started_in: &Path| Needed::of(&at("flows/a.yml"), started_in).unwrap();
+        let shell = [("shell".to_string(), vec!["ls · shell in child.yml".into()])];
+        assert_eq!(words(&of(folder.path())), shell);
+        // The one beside the document is another one, and only the second choice.
+        std::fs::write(at("flows/lib/child.yml"), CHILD).unwrap();
+        assert_eq!(words(&of(folder.path())), shell);
+        assert_eq!(words(&of(&at("flows")))[0].0, "fs-write");
+    }
+
+    #[test]
+    fn a_used_document_that_is_not_found_is_asked_about() {
+        let home = tempfile::tempdir().unwrap();
+        let places = Places::new(home.path(), |_| None);
+        let path = home.path().join("a.yml");
+        let uses = "effects:
+  - {type: use, name: one, path: gone.yml}
+  - {type: use, name: two, path: '{{input.which}}'}
+";
+        std::fs::write(&path, uses).unwrap();
+        let needed = Needed::of(&path, home.path()).unwrap();
+        assert_eq!(needed.not_found(), ["gone.yml", "{{input.which}}"]);
+        assert_eq!(needed.asks(&places, &path).len(), 2);
+        needed.allow(&places, &path).unwrap();
+        assert!(needed.asks(&places, &path).is_empty());
+        // Once it is there, what it needs is known, and nobody has said yes to that.
+        std::fs::write(home.path().join("gone.yml"), CHILD).unwrap();
+        let needed = Needed::of(&path, home.path()).unwrap();
+        assert_eq!(needed.asks(&places, &path), ["fs-write:fs"]);
+    }
+
+    #[test]
+    fn another_tool_for_a_model_is_another_need() {
+        let home = tempfile::tempdir().unwrap();
+        let places = Places::new(home.path(), |_| None);
+        let path = home.path().join("a.yml");
+        for kind in ["reflector", "use"] {
+            let write = |tools: &str| {
+                let step = format!("{{type: {kind}, name: next, allow_tools: [{tools}]}}");
+                std::fs::write(&path, format!("effects:\n  - {step}\n")).unwrap();
+                Needed::of(&path, home.path()).unwrap()
+            };
+            let one = write("ripgrep");
+            let by = |tool: &str| format!("next · {kind} · {tool}");
+            assert_eq!(words(&one)[0], ("shell".to_string(), vec![by("ripgrep")]));
+            one.allow(&places, &path).unwrap();
+            assert!(one.asks(&places, &path).is_empty());
+            let both = write("ripgrep, shell");
+            assert_eq!(words(&both)[0].1, [by("ripgrep"), by("shell")]);
+            let asks = both.asks(&places, &path);
+            assert_eq!(asks, [format!("shell:{kind} · shell")]);
+        }
     }
 
     #[test]
@@ -266,16 +367,16 @@ effects:
         let write = |provider: &str, name: &str| {
             let step = format!("{{type: tool, name: {name}, provider: {provider}, params: {{}}}}");
             std::fs::write(&path, format!("effects:\n  - {step}\n")).unwrap();
-            Needed::of(&path).unwrap()
+            Needed::of(&path, home.path()).unwrap()
         };
         let shell = write("shell", "one");
-        assert!(!shell.is_allowed(&places, &path));
+        assert!(!shell.asks(&places, &path).is_empty());
         shell.allow(&places, &path).unwrap();
         keep_inputs(&places, &path, &[("topic".into(), "bees".into())]).unwrap();
-        assert!(shell.is_allowed(&places, &path));
+        assert!(shell.asks(&places, &path).is_empty());
         // Another name is no other need, and another tool is.
-        assert!(write("shell", "two").is_allowed(&places, &path));
-        assert!(!write("git", "two").is_allowed(&places, &path));
+        assert!(write("shell", "two").asks(&places, &path).is_empty());
+        assert!(!write("git", "two").asks(&places, &path).is_empty());
         assert_eq!(last_inputs(&places, &path)["topic"], "bees");
         #[cfg(unix)]
         {

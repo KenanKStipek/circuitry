@@ -57,6 +57,7 @@ type Runs = Pick<
   | "beforeRun"
   | "startRun"
   | "stopRun"
+  | "goingRuns"
   | "dismissRun"
   | "lastRun"
   | "showRuns"
@@ -155,16 +156,16 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
         : [];
       return {
         needs,
-        asks: needs.length > 0 && !allowed.has(document),
+        not_found: [],
+        asks: allowed.has(document) ? [] : needs.map(({ word }) => word),
         unsupported: address.has("unsupported") ? ["The tool `git` isn't in electricity yet"] : [],
         inputs: await inputsOf(document),
         last: lastInputs.get(document) ?? {},
       };
     },
     async startRun(document, inputs, options) {
-      if (address.has("needs") && !allowed.has(document) && !options.allow) {
-        throw new Error("Nobody has allowed it yet to use shell, network");
-      }
+      const untold = (await this.beforeRun(document)).asks.filter((need) => !options.allow.includes(need));
+      if (untold.length > 0) throw new Error(`Nobody has allowed it yet to use ${untold.join(", ")}`);
       allowed.add(document);
       lastInputs.set(document, Object.fromEntries(inputs.map(({ name, value }) => [name, value])));
       const { runs } = await recordedRuns();
@@ -195,6 +196,7 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
       change(id, { id, run: stopped, steps: cancelled(steps), timeline: cancelled(timeline), ...others });
       await tellList();
     },
+    goingRuns: async () => [...started.keys()].filter(isGoing),
     async dismissRun(id) {
       if (isGoing(id)) throw new Error("This run hasn't ended");
       dismissed.add(id);

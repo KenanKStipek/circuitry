@@ -1,9 +1,10 @@
-import { createContext, createSignal, useContext, type Accessor } from "solid-js";
+import { createContext, createSignal, flush, useContext, type Accessor } from "solid-js";
 import type { AppInfo, Core, OpenedFolder, RecentDocument, RunInput, Settings, Theme, Themes } from "./core/core";
 import type { DrawingControls } from "./drawing/Drawing";
 import type { StepId } from "./drawing/overlay";
 import { nextNumbers, type Numbers } from "./flow/outline-rows";
 import { toast } from "./kit/toast";
+import { wordsOf } from "./kit/words-of";
 import type { StoreControls } from "./store/ValuesPane";
 import { isGoing } from "./runs/on-document";
 import { createWatching } from "./runs/watching";
@@ -28,6 +29,9 @@ export const SCREEN_NAMES: Record<Screen, string> = {
 /** What the person is about to leave while these files, or a theme, have changes that aren't saved. */
 export type Leaving = { files: string[]; theme: string | null; go: () => void };
 
+/** The runs that go while the app quits, and why they couldn't be stopped, if that was tried. */
+export type LeavingRuns = { runs: string[]; problem: string | null };
+
 export type StudioStart = { core: Core; themes: Themes; settings: Settings; info: AppInfo; systemDark: Accessor<boolean> };
 
 /** What is on screen, and what a person can do to it. */
@@ -48,7 +52,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const [drawing, setDrawing] = createSignal<DrawingControls | null>(null, { ownedWrite: true });
   const [storeControls, setStoreControls] = createSignal<StoreControls | null>(null, { ownedWrite: true });
 
-  const failed = (error: unknown) => toast.error(String(error instanceof Error ? error.message : error));
+  const failed = (error: unknown) => toast.error(wordsOf(error));
   // One save after the other, so that the last change is the one that stays.
   let saving: Promise<unknown> = Promise.resolve();
   const change = (next: Settings) => {
@@ -58,7 +62,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
 
   const watching = createWatching({ core, failed });
   const writing = createWriting({ core, failed, lastRun: watching.lastRun });
-  const [leavingRuns, setLeavingRuns] = createSignal<string[] | null>(null);
+  const [leavingRuns, setLeavingRuns] = createSignal<LeavingRuns | null>(null);
   const [leaving, setLeaving] = createSignal<Leaving | null>(null);
   const [newDocumentOpen, setNewDocumentOpen] = createSignal(false);
   const [differenceOpen, setDifferenceOpen] = createSignal(false);
@@ -186,9 +190,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     },
     /** Runs what was asked about. Fails with the core's words. */
     async startAsked(inputs: RunInput[], engine: "cof" | null) {
-      const asked = watching.asked();
-      if (!asked) return;
-      if (await watching.start(asked.document, inputs, { label: null, engine, allow: true })) showTab("flow");
+      if (await watching.startAsked(inputs, engine)) showTab("flow");
     },
     openRun,
     /** What the numbers in the Flow's outline are. */
@@ -236,10 +238,21 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     /** The runs that go while the app quits. */
     leavingRuns,
     stayWithRuns: () => setLeavingRuns(null),
+    /** Quits. A run that couldn't be stopped is asked about again: the second time it ends at once. */
     async leaveRuns(how: "going" | "stop") {
-      const runs = leavingRuns() ?? [];
+      const runs = leavingRuns()?.runs ?? [];
       setLeavingRuns(null);
-      if (how === "stop") await Promise.all(runs.map((id) => core.stopRun(id).catch(failed)));
+      if (how === "stop") {
+        const problems = new Map<string, string>();
+        await Promise.all(runs.map((id) => core.stopRun(id).catch((error: unknown) => problems.set(id, wordsOf(error)))));
+        // One that ended meanwhile can't be stopped either.
+        const going = problems.size === 0 ? [] : await core.goingRuns().catch(() => runs);
+        const left = going.filter((id) => problems.has(id));
+        if (left.length > 0) {
+          const problem = [...new Set(left.map((id) => problems.get(id)))].join("\n");
+          return void setLeavingRuns({ runs: left, problem });
+        }
+      }
       leaveApp();
     },
     /** What is asked before unsaved changes are left. */
@@ -261,13 +274,17 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       if (asked?.theme) own.discard();
       asked?.go();
     },
-    leaveWindow: (runs: string[]) => leave(allFiles(), own.edited(), () => (runs.length > 0 ? setLeavingRuns(runs) : leaveApp())),
+    leaveWindow: (runs: string[]) =>
+      leave(allFiles(), own.edited(), () => (runs.length > 0 ? setLeavingRuns({ runs, problem: null }) : leaveApp())),
     closeFile: (path: string) => leave([path], null, () => writing.close(path)),
     newDocumentOpen,
     setNewDocumentOpen,
     newDocument: () =>
       leaveTheme(() => {
         showTab("write");
+        // The screen first, with its Run button: a dialog that opens in the same update as a button is put
+        // on the page can be shown again and again, without end (UI SDK 0.1.0-beta.20).
+        flush();
         setNewDocumentOpen(true);
       }),
     differenceOpen,

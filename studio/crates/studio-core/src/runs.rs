@@ -2,6 +2,7 @@
 //! their files, ten times a second while a run goes that somebody looks at, and sleeps when there is
 //! nothing to read. What it finds goes to the page through one function, in order.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -54,10 +55,10 @@ pub struct RunOptions {
     pub label: Option<String>,
     /// electricity, if nothing is said.
     pub engine: Option<EngineName>,
-    /// The person was told what the document needs besides a model, and said yes. The answer holds
-    /// until it needs something else.
+    /// What the person was told and said yes to: the `asks` of `BeforeRun`. The answer holds until
+    /// the document needs something else.
     #[serde(default)]
-    pub allow: bool,
+    pub allow: Vec<String>,
 }
 
 /// An input's name and its value, as text.
@@ -253,15 +254,17 @@ impl Runs {
         Ok(self.engines())
     }
 
-    /// What there is to say and to ask before *document* runs. Nothing of it is run.
-    pub fn before_run(&self, document: &Path) -> Result<BeforeRun, String> {
+    /// What there is to say and to ask before *document* runs, which is in the open *folder* or
+    /// somewhere else. Nothing of it is run.
+    pub fn before_run(&self, document: &Path, folder: Option<&Path>) -> Result<BeforeRun, String> {
         let (document, text) = read_whole(document)?;
-        let needed = Needed::of(&document)?;
+        let needed = Needed::of(&document, &starts_in(&document, folder))?;
         let places = &self.computer.places;
         let (folder, name) = folder_and_name(&document);
         Ok(BeforeRun {
-            asks: !needed.is_allowed(places, &document),
+            asks: needed.asks(places, &document),
             needs: needed.needs(),
+            not_found: needed.not_found(),
             unsupported: unsupported(&text, &document),
             inputs: document::inspect(folder, &name, &text, None).inputs,
             last: before_run::last_inputs(places, &document),
@@ -285,14 +288,18 @@ impl Runs {
                 return Err(reasons.join("\n"));
             }
         }
-        let needed = Needed::of(&document)?;
+        let started_in = starts_in(&document, folder);
+        let needed = Needed::of(&document, &started_in)?;
         let places = &self.computer.places;
-        if !needed.is_allowed(places, &document) {
-            if !options.allow {
-                let needs = needed.needs().into_iter().map(|need| need.word);
-                let needs = needs.collect::<Vec<_>>().join(", ");
-                return Err(format!("Nobody has allowed it yet to use {needs}"));
-            }
+        let asks = needed.asks(places, &document);
+        // It can have changed since the person was told.
+        let untold = asks.iter().filter(|need| !options.allow.contains(need));
+        let untold: BTreeSet<&str> = untold.map(|need| before_run::word_of(need)).collect();
+        if !untold.is_empty() {
+            let untold = Vec::from_iter(untold).join(", ");
+            return Err(format!("Nobody has allowed it yet to use {untold}"));
+        }
+        if !asks.is_empty() {
             needed.allow(places, &document)?;
         }
         let word = name.as_str();
@@ -305,10 +312,6 @@ impl Runs {
                 short_path(&engine.path, &self.computer.places.home)
             ));
         }
-        // Where a terminal would be: the project's own config is looked for there.
-        let folder = folder.and_then(|folder| whole_path(folder).ok());
-        let folder = folder.filter(|folder| document.starts_with(folder));
-        let beside = document.parent().unwrap_or(&document);
         let inputs = inputs.iter();
         let inputs = inputs.map(|input| (input.name.clone(), input.value.clone()));
         let inputs: Vec<(String, String)> = inputs.collect();
@@ -318,7 +321,7 @@ impl Runs {
         let launch = Launch {
             document: &document,
             text: &text,
-            started_in: folder.as_deref().unwrap_or(beside),
+            started_in: &started_in,
             inputs: &inputs,
             label: label.filter(|label| !label.is_empty()),
             engine: &engine,
@@ -784,6 +787,14 @@ fn whole_path(path: &Path) -> std::io::Result<PathBuf> {
     } else {
         path.canonicalize()
     }
+}
+
+/// Where a run of *document* starts: in the open *folder*, as in a terminal there, for the project's
+/// own config is looked for there; or beside the document, if that is somewhere else.
+fn starts_in(document: &Path, folder: Option<&Path>) -> PathBuf {
+    let folder = folder.and_then(|folder| whole_path(folder).ok());
+    let folder = folder.filter(|folder| document.starts_with(folder));
+    folder.unwrap_or_else(|| document.parent().unwrap_or(document).to_path_buf())
 }
 
 /// Where the document is, and its text.

@@ -49,7 +49,7 @@ use crate::prompt_files::{document_path, leads_into};
 use electricity_platform::paths::{is_whole, stays_here};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -154,6 +154,12 @@ pub(crate) fn collect_use_paths(document: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Every `ref:` value named by a `use` effect anywhere in *document*.
+fn collect_use_refs(document: &Value) -> impl Iterator<Item = String> {
+    let effects = use_effect_dicts(document).into_iter();
+    effects.filter_map(|effect| trimmed_str_field(effect, "ref").map(str::to_string))
+}
+
 /// `(effect name or "use", unrendered inline text)` for every `use`
 /// effect anywhere in *document* carrying a non-blank `inline:` --
 /// `core/cycle_check.py::iter_use_children`'s own inline loop, which
@@ -209,13 +215,28 @@ pub(crate) fn resolve_reference(
     parent_dir: Option<&Path>,
     came_in: Option<&Path>,
 ) -> Option<Found> {
+    resolve_reference_from(None, value, parent_dir, came_in)
+}
+
+/// [`resolve_reference`] for a run in *working_dir*; `None` is this process's
+/// own.
+fn resolve_reference_from(
+    working_dir: Option<&Path>,
+    value: &str,
+    parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
+) -> Option<Found> {
     let named = own_file(value, parent_dir, came_in).or_else(|| {
         let candidate = python_path(value);
         if came_in.is_some_and(|root| !stays_here(&candidate, root)) {
             return None;
         }
         let relative = parent_dir.map(|dir| dir.join(&candidate));
-        std::iter::once(candidate)
+        let here = match working_dir {
+            Some(dir) => dir.join(candidate),
+            None => candidate,
+        };
+        std::iter::once(here)
             .chain(relative)
             .find(|candidate| candidate.is_file())
     })?;
@@ -263,7 +284,18 @@ pub(crate) fn follow_use(
     came_in: Option<&Path>,
     runtime: Option<&Value>,
 ) -> Option<Followed> {
-    let file = resolve_reference(value, folder, came_in)?;
+    follow_use_from(None, value, folder, came_in, runtime)
+}
+
+/// [`follow_use`] for a run in *working_dir*; `None` is this process's own.
+fn follow_use_from(
+    working_dir: Option<&Path>,
+    value: &str,
+    folder: Option<&Path>,
+    came_in: Option<&Path>,
+    runtime: Option<&Value>,
+) -> Option<Followed> {
+    let file = resolve_reference_from(working_dir, value, folder, came_in)?;
     let outside = came_in.is_some_and(|root| !leads_into(&file.named, root));
     let is_entry = came_in.is_none() && library::is_cached(&file.path, runtime);
     let came_in = match is_entry {
@@ -351,8 +383,10 @@ pub fn iter_use_path_children(
         runtime,
         inline: false,
         into_entries: true,
+        working_dir: None,
     };
-    let children = walk.children(document, entry_path, came_in).into_iter();
+    let reached = walk.reached(document, entry_path, came_in);
+    let children = reached.children.into_iter();
     children
         .map(|child| (child.label, child.document))
         .collect()
@@ -383,15 +417,26 @@ struct Walk<'a> {
     inline: bool,
     /// Whether to go on into what a library's document uses.
     into_entries: bool,
+    /// Where the run is; `None` is this process's own working directory.
+    working_dir: Option<&'a Path>,
+}
+
+/// What a walk finds, and what it doesn't.
+#[derive(Debug, Default)]
+pub struct Reached {
+    pub children: Vec<Child>,
+    /// What the documents name that isn't known before the run: a library
+    /// entry (`ref:`), a path with a template in it, a file that isn't there.
+    pub not_found: BTreeSet<String>,
 }
 
 impl Walk<'_> {
-    fn children(
+    fn reached(
         &self,
         document: &Value,
         entry_path: Option<&Path>,
         came_in: Option<&Path>,
-    ) -> Vec<Child> {
+    ) -> Reached {
         let root = entry_path.map(|path| Seen::File {
             path: document_path(path),
             format: format_of(path),
@@ -399,7 +444,7 @@ impl Walk<'_> {
             is_entry: false,
         });
         let mut seen: HashSet<Seen> = root.into_iter().collect();
-        let mut out = Vec::new();
+        let mut out = Reached::default();
         let folder = start_folder(entry_path);
         self.visit(document, folder.as_deref(), came_in, &mut seen, &mut out);
         out
@@ -411,10 +456,13 @@ impl Walk<'_> {
         folder: Option<&Path>,
         came_in: Option<&Path>,
         seen: &mut HashSet<Seen>,
-        out: &mut Vec<Child>,
+        out: &mut Reached,
     ) {
+        out.not_found.extend(collect_use_refs(document));
         for value in collect_use_paths(document) {
-            let Some(found) = follow_use(&value, folder, came_in, self.runtime) else {
+            let found = follow_use_from(self.working_dir, &value, folder, came_in, self.runtime);
+            let Some(found) = found else {
+                out.not_found.insert(value);
                 continue;
             };
             let is_new = seen.insert(Seen::File {
@@ -428,7 +476,7 @@ impl Walk<'_> {
             }
             let child = load_child(&found.file.named);
             let (folder, came_in) = (found.file.path.parent().map(PathBuf::from), found.came_in);
-            out.push(Child {
+            out.children.push(Child {
                 label: found.file.path.to_string_lossy().into_owned(),
                 document: child.clone(),
                 path: Some(found.file.path),
@@ -456,7 +504,7 @@ impl Walk<'_> {
             let Some(child) = parse_inline(&text) else {
                 continue;
             };
-            out.push(Child {
+            out.children.push(Child {
                 label: format!("inline '{name}'"),
                 document: child.clone(),
                 path: None,
@@ -695,8 +743,22 @@ pub fn iter_use_children(
         runtime,
         inline: true,
         into_entries,
+        working_dir: None,
     };
-    walk.children(document, entry_path, came_in)
+    walk.reached(document, entry_path, came_in).children
+}
+
+/// [`iter_use_children`] of the user's own document at *entry_path*, for a run
+/// that another program starts in *working_dir*, and what can't be found from
+/// there.
+pub fn reached_from(document: &Value, entry_path: &Path, working_dir: &Path) -> Reached {
+    let walk = Walk {
+        runtime: None,
+        inline: true,
+        into_entries: true,
+        working_dir: Some(working_dir),
+    };
+    walk.reached(document, Some(entry_path), None)
 }
 
 /// The up-front refusal walk's own composed check (issue #448,
@@ -792,6 +854,7 @@ pub fn allowlist_denials(
 mod tests {
     use super::{
         allowlist_denials, first_refused_child, iter_use_children, iter_use_path_children,
+        reached_from,
     };
     use electricity_bytecode::Supported;
     use electricity_platform::test_support::with_slashes;
@@ -1062,6 +1125,32 @@ mod tests {
         assert_eq!(children.len(), 2);
         assert_eq!(children[0].label, "inline 'sub'");
         assert!(children[1].label.ends_with("nested.yaml"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_that_starts_elsewhere_finds_what_is_there_first_and_tells_what_is_not() {
+        let dir = tmp_dir("reached-from");
+        fs::create_dir_all(dir.join("flows/lib")).unwrap();
+        fs::create_dir_all(dir.join("lib")).unwrap();
+        fs::write(dir.join("flows/lib/child.yaml"), "effects: []\n").unwrap();
+        fs::write(dir.join("flows/beside.yaml"), "effects: []\n").unwrap();
+        let nested = "effects: [{type: use, name: deep, path: gone.yaml}]\n";
+        fs::write(dir.join("lib/child.yaml"), nested).unwrap();
+        let document = doc_with_effects(vec![
+            use_effect("a", "lib/child.yaml"),
+            use_effect("b", "beside.yaml"),
+            use_effect("c", "{{input.which}}"),
+            use_effect_with_ref("d", "review-loop", "beside.yaml"),
+        ]);
+        let reached = reached_from(&document, &dir.join("flows/root.yaml"), &dir);
+        let labels = reached.children.iter();
+        let labels: Vec<_> = labels.map(|child| with_slashes(&child.label)).collect();
+        assert_eq!(labels.len(), 2, "{labels:?}");
+        assert!(!labels[0].ends_with("flows/lib/child.yaml"), "{labels:?}");
+        assert!(labels[1].ends_with("flows/beside.yaml"), "{labels:?}");
+        let not_found: Vec<_> = reached.not_found.into_iter().collect();
+        assert_eq!(not_found, ["gone.yaml", "review-loop", "{{input.which}}"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

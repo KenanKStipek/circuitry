@@ -157,11 +157,13 @@ export interface Core {
   beforeRun(document: string): Promise<BeforeRun>;
   /**
    * Starts a run of a document of the open folder, by its path in it. Answers with the run's id. One
-   * that needs more than a model is refused until somebody said yes (`allow`) to what `beforeRun` told.
+   * that needs more than a model is refused until somebody said yes (`allow`) to what `beforeRun` told (`asks`).
    */
   startRun(document: string, inputs: RunInput[], options: RunOptions): Promise<string>;
   /** Asks a run that the Studio started to stop. The second time it ends at once. */
   stopRun(id: string): Promise<void>;
+  /** The runs that the Studio started and that go. */
+  goingRuns(): Promise<string[]>;
   /** Takes a finished run out of the list. */
   dismissRun(id: string): Promise<void>;
   /** What each step of a document of the open folder did in the latest run of it. */

@@ -2,6 +2,7 @@ import { createSignal, For, onSettled, Show } from "solid-js";
 import type { Engines } from "../core/core";
 import { Button } from "../kit/button";
 import { Dialog } from "../kit/dialog";
+import { wordsOf } from "../kit/words-of";
 import { useStudio } from "../studio";
 import type { Asked } from "./watching";
 
@@ -23,7 +24,8 @@ function RunForm(props: { asked: Asked }) {
   const studio = useStudio();
   const before = () => props.asked.before;
   const [engines, setEngines] = createSignal<Engines | null>(null);
-  const [error, setError] = createSignal<string | null>(null);
+  const [error, setError] = createSignal<string | null>(() => props.asked.problem);
+  const asks = () => before().asks.length > 0;
   let form!: HTMLFormElement;
   const isUnsupported = () => before().unsupported.length > 0;
   const cof = () => engines()?.cof;
@@ -31,7 +33,7 @@ function RunForm(props: { asked: Asked }) {
 
   onSettled(() => {
     form.querySelector<HTMLElement>("textarea, button[type=submit]")?.focus();
-    if (isUnsupported()) studio.engines().then(setEngines, (problem: unknown) => setError(String(problem)));
+    if (isUnsupported()) studio.engines().then(setEngines, (problem: unknown) => setError(wordsOf(problem)));
   });
 
   /** A text is shown as it is, and anything else as JSON. */
@@ -58,7 +60,7 @@ function RunForm(props: { asked: Asked }) {
     try {
       await studio.startAsked(inputs, isUnsupported() ? "cof" : null);
     } catch (problem) {
-      setError(String(problem instanceof Error ? problem.message : problem));
+      setError(wordsOf(problem));
     }
   };
   return (
@@ -83,14 +85,16 @@ function RunForm(props: { asked: Asked }) {
           </Show>
         </section>
       </Show>
-      <Show when={before().asks}>
+      <Show when={asks()}>
         <section aria-label="What it needs">
-          <h3 class="sub">
-            It uses:{" "}
-            {before()
-              .needs.map(({ word }) => word)
-              .join(", ")}
-          </h3>
+          <Show when={before().needs.length > 0}>
+            <h3 class="sub">
+              It uses:{" "}
+              {before()
+                .needs.map(({ word }) => word)
+                .join(", ")}
+            </h3>
+          </Show>
           <dl class="run-needs">
             <For each={before().needs}>
               {(need) => (
@@ -103,6 +107,11 @@ function RunForm(props: { asked: Asked }) {
               )}
             </For>
           </dl>
+          <Show when={before().not_found.length > 0}>
+            <p>
+              Not found from here: <b>{before().not_found.join(", ")}</b>. What that needs isn’t known before it runs.
+            </p>
+          </Show>
           <p class="muted">Allow it? The Studio asks again when the document needs something else.</p>
         </section>
       </Show>
@@ -144,7 +153,7 @@ function RunForm(props: { asked: Asked }) {
       </Show>
       <div class="pane-actions">
         <Button class="btn btn-primary" type="submit" data-press="off" disabled={!canRun()}>
-          {isUnsupported() ? "Run with cof" : before().asks ? "Allow and Run" : "Run"}
+          {isUnsupported() ? "Run with cof" : asks() ? "Allow and Run" : "Run"}
         </Button>
         <Button class="btn btn-ghost" onClick={() => studio.watching.dontRun()}>
           Cancel

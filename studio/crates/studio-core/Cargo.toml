@@ -7,8 +7,8 @@ publish.workspace = true
 description = "Circuitry Studio without its window: documents, runs, themes and settings"
 
 [dependencies]
-# The local clock.
 base64 = "0.22"
+# The local clock.
 chrono = "0.4"
 electricity-compiler = { path = "../../../electricity/crates/electricity-compiler" }
 electricity-config = { path = "../../../electricity/crates/electricity-config" }

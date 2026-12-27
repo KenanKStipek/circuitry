@@ -25,7 +25,7 @@ async function watch(address = "", core: Partial<Core> = {}) {
     flush();
   };
   const start = async () => {
-    await watching.start("issue.yml", [], { label: null, engine: null, allow: true });
+    await watching.start("issue.yml", [], { label: null, engine: null, allow: [] });
     await pass(0);
   };
   return { watching, failed, pass, start };
@@ -85,7 +85,7 @@ it("tells a decision, and not every token", async () => {
 });
 
 it("asks before a run that needs something or takes an input, and else starts it", async () => {
-  const none = { needs: [], asks: false, unsupported: [], inputs: [], last: {} };
+  const none = { needs: [], not_found: [], asks: [], unsupported: [], inputs: [], last: {} };
   const { watching, pass } = await watch("", { beforeRun: async () => none });
   expect(await watching.beginRun("issue.yml")).toBe(true);
 
@@ -120,6 +120,37 @@ it("drops the answer about a step that isn't selected any more", async () => {
   await pass(0);
   // The one in between was never asked for.
   expect(runStep.mock.calls.map(([, row]) => row)).toEqual(["prime.triage.follow_up.inner.propose_steps", "prime.triage"]);
+});
+
+it("shows an answer about the selected step while newer news come", async () => {
+  const { runs } = await recordedRuns();
+  const step = runs["issue"]!.steps["prime.goal"]!;
+  const runStep: Core["runStep"] = (_run, id) =>
+    new Promise((done) => setTimeout(() => done(id === "prime.goal" ? step : null), 300));
+  let hear: Parameters<Core["onRunNews"]>[0] = () => {};
+  const { watching, pass } = await watch("", { runStep, onRunNews: async (it) => void (hear = it), openRun: async () => {} });
+  const view = structuredClone(runs["issue"]!.last);
+  const row = view.steps.find(({ id }) => id === "prime.goal")!;
+  hear({ run: { ...view, run: { ...view.run, status: "running" } } });
+  watching.select("effects[0]");
+  for (let at = 0; at < 10; at++) {
+    const nothing = { passes: null, decisions: null, written: null, story: null, timeline: null };
+    const item = { ...row, status: "running" as const, tokens: `${at}` };
+    hear({ run_change: { id: view.run.id, run: null, steps: { gone: [], put: [{ after: null, item }] }, ...nothing } });
+    await pass(100);
+  }
+  expect(watching.detail()?.names).toEqual(["goal"]);
+});
+
+it("leaves the selection where it is when the same run is opened again", async () => {
+  const { watching, pass, start } = await watch();
+  await start();
+  await pass(20_000);
+  watching.select("effects[0]");
+  await watching.open("issue");
+  await pass(0);
+  expect(watching.following()).toBe(false);
+  expect(watching.selected()?.row).toBe("prime.goal");
 });
 
 it("shows the value written last in the Store, until somebody selects one", async () => {

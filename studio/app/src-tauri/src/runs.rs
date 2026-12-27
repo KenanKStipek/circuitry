@@ -122,6 +122,12 @@ pub fn stop_run(app: AppHandle, runs: State<'_, StudioRuns>, id: String) -> Resu
     runs.get(&app).stop(&id)
 }
 
+/// The runs that the Studio started and that go.
+#[tauri::command(async)]
+pub fn going_runs(runs: State<'_, StudioRuns>) -> Vec<String> {
+    runs.going()
+}
+
 /// While the list of runs is shown, `RunNews` tells it, and then what changes in it.
 #[tauri::command(async)]
 pub fn show_runs(app: AppHandle, runs: State<'_, StudioRuns>, shown: bool) {
@@ -212,8 +218,8 @@ pub fn before_run(
     runs: State<'_, StudioRuns>,
     document: String,
 ) -> Result<BeforeRun, String> {
-    let (document, _) = self::document(&studio, &document)?;
-    runs.get(&app).before_run(&document)
+    let (document, folder) = self::document(&studio, &document)?;
+    runs.get(&app).before_run(&document, Some(&folder))
 }
 
 /// Takes a finished run out of the list. It is among the earlier ones from then on.
