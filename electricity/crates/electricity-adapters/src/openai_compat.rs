@@ -3,7 +3,7 @@
 //! family (`ai21`, `azure-openai`, `cloudflare-workers-ai`, `cohere`,
 //! `databricks`, `deepseek`, `fireworks`, `gemini`, `groq`,
 //! `huggingface-inference`, `llamacpp`, `lmstudio`, `mistral`,
-//! `nvidia-nim`, `openrouter`, `perplexity`, `qwen-dashscope`, `tgi`,
+//! `nvidia-nim`, `openrouter`, `qwen-dashscope`, `tgi`,
 //! `together`, `vllm`, `xai`) shares, over [`crate::transport`].
 
 use crate::config::{
@@ -83,7 +83,7 @@ fn attribute_error(value: &Value, attribute: &str) -> AdapterError {
     }
 }
 
-fn transport_failure_error(failure: TransportFailure) -> AdapterError {
+pub(crate) fn transport_failure_error(failure: TransportFailure) -> AdapterError {
     match failure {
         TransportFailure::Validation(message) => AdapterError {
             message,
@@ -320,7 +320,7 @@ pub struct OpenAiCompatibleConfig {
 }
 
 impl OpenAiCompatibleConfig {
-    fn new(
+    pub(crate) fn new(
         base_url: impl Into<Value>,
         api_key_env: impl Into<String>,
         default_model: DefaultModel,
@@ -333,6 +333,25 @@ impl OpenAiCompatibleConfig {
             streams: true,
             extra_key_env: String::new(),
         }
+    }
+
+    /// The key from the environment; empty for an endpoint that takes none.
+    pub(crate) fn api_key(&self) -> Result<String, AdapterError> {
+        if self.api_key_env.is_empty() {
+            return Ok(String::new());
+        }
+        let api_key = std::env::var(&self.api_key_env).unwrap_or_default();
+        if api_key.is_empty() {
+            return Err(AdapterError {
+                message: format!(
+                    "API key not found for {0}. Export {0}=... in the environment.",
+                    self.api_key_env
+                ),
+                retry: RetryInfo::not_retryable(),
+                py_class: PyExc::RuntimeError,
+            });
+        }
+        Ok(api_key)
     }
 
     fn with_path(mut self, path: impl Into<String>) -> Self {
@@ -362,21 +381,7 @@ pub async fn chat_completion(
     let asked_for = model;
     let model = cfg.default_model.or(asked_for);
     let (options, option_warnings) = without_refused_temperature(adapter_name, model, options);
-    let api_key = if cfg.api_key_env.is_empty() {
-        String::new()
-    } else {
-        std::env::var(&cfg.api_key_env).unwrap_or_default()
-    };
-    if !cfg.api_key_env.is_empty() && api_key.is_empty() {
-        return Err(AdapterError {
-            message: format!(
-                "API key not found for {0}. Export {0}=... in the environment.",
-                cfg.api_key_env
-            ),
-            retry: RetryInfo::not_retryable(),
-            py_class: PyExc::RuntimeError,
-        });
-    }
+    let api_key = cfg.api_key()?;
 
     if matches!(model, "." | "..") && cfg.chat_completions_path.contains("{model}") {
         return Err(AdapterError {
@@ -730,6 +735,7 @@ pub fn interpret_streaming_outcome(
             finish_reason,
             warnings: Vec::new(),
             cost_usd: None,
+            citations: None,
         });
     }
 
@@ -810,6 +816,7 @@ pub fn interpret_streaming_outcome(
             vec![warning]
         },
         cost_usd: None,
+        citations: None,
     })
 }
 
@@ -898,6 +905,7 @@ pub fn interpret_outcome(
         finish_reason,
         warnings: Vec::new(),
         cost_usd: None,
+        citations: None,
     })
 }
 
@@ -1228,18 +1236,6 @@ pub fn build_openrouter(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, Ada
             cfg_value_or(cfg, "base_url", "https://openrouter.ai/api/v1"),
             resolve_api_key_env(cfg, "OPENROUTER_API_KEY", name)?,
             default_model(cfg, "openrouter"),
-        ),
-        cfg,
-    )
-}
-
-pub fn build_perplexity(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, AdapterError> {
-    simple_adapter(
-        name,
-        OpenAiCompatibleConfig::new(
-            cfg_value_or(cfg, "base_url", "https://api.perplexity.ai"),
-            resolve_api_key_env(cfg, "PERPLEXITY_API_KEY", name)?,
-            default_model(cfg, "perplexity"),
         ),
         cfg,
     )

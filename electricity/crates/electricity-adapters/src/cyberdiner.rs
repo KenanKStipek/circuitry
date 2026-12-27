@@ -809,6 +809,7 @@ impl CyberdinerAdapter {
             finish_reason: None,
             warnings: crate::ignored_options_warning(&self.name, &GenerateOptions::default(), &[]),
             cost_usd: None,
+            citations: None,
         })
     }
 }

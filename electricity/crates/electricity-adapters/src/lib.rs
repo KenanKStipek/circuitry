@@ -17,6 +17,8 @@
 //!   [`replicate`], [`watsonx`], [`curl_text`]:
 //!   (#503/#504) real network-backed providers and the shared curl
 //!   failure-text helper.
+//! - [`perplexity`]: Perplexity's Agent API, which searches the web and
+//!   names its sources (#1064).
 //! - [`cyberdiner`]: the vendor-broker adapter (issue #515, merged in
 //!   #523).
 //! - [`claude_code`], [`pi`], and their shared `agent_cli` half: the
@@ -47,6 +49,7 @@ pub mod host_claude;
 pub mod ollama;
 pub mod openai;
 pub mod openai_compat;
+pub mod perplexity;
 pub mod pi;
 pub mod replicate;
 pub mod scripted;
@@ -116,7 +119,7 @@ pub fn build_registry() -> AdapterRegistry {
     registry.register("mistral", Box::new(openai_compat::build_mistral));
     registry.register("nvidia-nim", Box::new(openai_compat::build_nvidia_nim));
     registry.register("openrouter", Box::new(openai_compat::build_openrouter));
-    registry.register("perplexity", Box::new(openai_compat::build_perplexity));
+    registry.register("perplexity", Box::new(perplexity::build_perplexity));
     registry.register(
         "qwen-dashscope",
         Box::new(openai_compat::build_qwen_dashscope),

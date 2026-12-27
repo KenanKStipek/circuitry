@@ -2267,6 +2267,10 @@ differs): `x-api-key` header, not `Authorization: Bearer`; system turns joined i
 (the opposite order from the OpenAI family); `ANTHROPIC_API_KEY` env var
 (tools-adapters-plugins §3.5).
 
+`perplexity` is separate for the same reason (issue #1064): Perplexity's Agent API takes typed input
+items and answers with typed output items, among them the results of its web searches
+(tools-adapters-plugins §3.4).
+
 ### 9.4 The `cyberdiner` adapter
 
 A third adapter is required for v1 beyond OpenAI-compatible and Anthropic, because one of the

@@ -648,13 +648,17 @@ class GenerateResult:
     raw: dict[str, Any]
     tokens_sent: int | None = None
     tokens_received: int | None = None
+    tokens_cached_in: int | None = None
+    tokens_cache_write: int | None = None
     finish_reason: str | None = None
     warnings: tuple[str, ...] = ()
+    cost_usd: float | None = None
+    citations: tuple[dict[str, Any], ...] | None = None
 ```
 
 `finish_reason` is the provider's own stop reason, unnormalized (`"stop"`, `"length"`,
-`"end_turn"`, `"max_tokens"`, ...); `TRUNCATED_FINISH_REASONS = {"length", "max_tokens"}`
-(`:20`) is the set `core/prompt.py` checks to append a "cut off by the length limit" warning.
+`"end_turn"`, `"max_tokens"`, ...); `TRUNCATED_FINISH_REASONS = {"length", "max_tokens",
+"max_output_tokens"}` (`:20`) is the set `core/prompt.py` checks to append a "cut off by the length limit" warning.
 
 ### 3.3 `GenerateOptions`
 
@@ -727,7 +731,6 @@ the `Authorization` header entirely; a non-self-hosted member sending `""` is a 
 |---|---|---|
 | `groq` | `GROQ_API_KEY` | `https://api.groq.com/openai/v1` |
 | `openrouter` | `OPENROUTER_API_KEY` | `https://openrouter.ai/api/v1` |
-| `perplexity` | `PERPLEXITY_API_KEY` | `https://api.perplexity.ai` |
 | `xai` | `XAI_API_KEY` | `https://api.x.ai/v1` |
 | `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/v1` |
 | `together` | `TOGETHER_API_KEY` | `https://api.together.xyz/v1` |
@@ -746,6 +749,12 @@ the `Authorization` header entirely; a non-self-hosted member sending `""` is a 
 | `gemini` | `GOOGLE_API_KEY` | `https://generativelanguage.googleapis.com/v1beta/openai` |
 | `azure-openai` | `AZURE_OPENAI_API_KEY` (not `""`: always sends one, via the `api-key` header, never Bearer) | `AZURE_OPENAI_ENDPOINT` env or `endpoint` cfg |
 | `databricks` | `DATABRICKS_TOKEN` | `DATABRICKS_HOST` env (no static default — per-workspace) or `base_url` cfg |
+
+`perplexity` (`PERPLEXITY_API_KEY`, `https://api.perplexity.ai`) left the family with issue #1064.
+`adapters/perplexity.py` speaks Perplexity's Agent API (`POST {base_url}/v1/agent`, typed `input` and
+`output` items) and shares only `chat_messages`, the key and `check()` with it. Its sources land in
+`meta.citations`, by their `id`; an error inside a 200 reply is classified by its `code`, else its
+`type`. `docs/orchestration-reference.md`, "Perplexity: an answer with its sources", has the mapping.
 
 electricity (M1-F2, issue #503) builds every row in this table plus `openai`/`anthropic`/`ollama`
 (native, not through this family)/`replicate`/`watsonx`, and (issue #515's follow-up) `cyberdiner`

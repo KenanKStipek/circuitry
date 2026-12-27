@@ -184,7 +184,7 @@ The last column is the model that is asked for [when nobody chooses one](11-conf
 | `mistral` | Mistral | `mistral-large-latest` |
 | `nvidia-nim` | NVIDIA NIM | `qwen/qwen4-35b-a3b` |
 | `openai` | OpenAI | `gpt-6-luna` |
-| `perplexity` | Perplexity | `sonar` |
+| `perplexity` | Perplexity | `perplexity/sonar` |
 | `qwen-dashscope` | Qwen, on Alibaba's DashScope | `qwen3.7-plus` |
 | `replicate` | Replicate | `meta/meta-llama-3-70b-instruct` |
 | `together` | Together AI | `zai-org/GLM-5.3-Flash` |
