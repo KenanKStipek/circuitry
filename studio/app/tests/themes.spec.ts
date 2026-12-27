@@ -207,6 +207,58 @@ test("a copy gets a name of its own, which can be changed, and goes when one say
   await expect(page.getByRole("option", { name: "Catppuccin Latte" })).toHaveAttribute("aria-selected", "true");
 });
 
+test("one is asked before a theme of one's own is made while another one has changes", async ({ page }) => {
+  await open(page, "&theme=nord");
+  // A copy of a theme that isn't in use is only shown.
+  await page.getByRole("listbox", { name: "Themes" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("d");
+  await dialog(page, "Make a Copy").getByLabel("Name").fill("paper");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option", { name: "paper" })).toHaveAttribute("aria-selected", "false");
+  await field(page, "Text").fill("#ffffff");
+
+  const makeOwn = page.getByRole("button", { name: "Make Your Own…" });
+  const question = dialog(page, "Save Your Changes?");
+  await makeOwn.click();
+  await expect(question).toContainText("paper has changes that aren’t saved.");
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(question).toHaveCount(0);
+  expect(await color(page, "text")).toBe("#ffffff");
+
+  await makeOwn.click();
+  await question.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog(page, "Make Your Own Theme").getByLabel("Name").fill("ink");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option", { name: "ink" })).toHaveAttribute("aria-selected", "true");
+  expect(await file(page, "ink")).toBe('base = "nord"\n\n[colors]\n');
+  await field(page, "Text").fill("#eeeeee");
+  await expect.poll(() => color(page, "text")).toBe("#eeeeee");
+  expect(await file(page, "paper")).toContain('text = "#ffffff"');
+});
+
+test("a theme that is being changed stays on show when the system turns light", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await open(page, "&theme=nord");
+  await page.getByRole("button", { name: /Follow the System/ }).click();
+  await makeYourOwn(page, "ink");
+  // It is in use, and no longer only shown as the new one.
+  await page.keyboard.press("0");
+  await page.keyboard.press("Control+,");
+  await field(page, "Text").fill("#ffffff");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.getByText("The system is light")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Colors" })).toHaveText("Colors · ink, edited");
+  await field(page, "Labels").fill("#aabbcc");
+  await page.keyboard.press("Control+s");
+  await expect.poll(() => file(page, "ink")).toBe('base = "nord"\n\n[colors]\ntext = "#ffffff"\nfg_muted = "#aabbcc"\n');
+  await expect(page.getByRole("heading", { name: "Colors" })).toHaveText("Colors · ink");
+  // Once it is left, the window follows the system.
+  await page.getByRole("listbox", { name: "Themes" }).focus();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => color(page, "background")).toBe("#eff1f5");
+});
+
 test("one is asked before changes to a theme are left", async ({ page }) => {
   await open(page);
   await makeYourOwn(page, "ink");

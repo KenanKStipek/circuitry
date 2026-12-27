@@ -64,11 +64,12 @@ impl Studio {
 
     /// The themes for the page, and whether it has others.
     fn send_themes(&self) -> (Themes, bool) {
-        let now = self.themes.load();
+        // The disk is read while this is held, so that what was read before never comes after.
         let mut sent = self
             .sent_themes
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let now = self.themes.load();
         let is_new = sent.as_ref() != Some(&now);
         *sent = Some(now.clone());
         (now, is_new)

@@ -85,12 +85,13 @@ export function standInThemes(): ThemesCore {
     for (const [name, text] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
       const read = parse(name, text);
       const version = text as Version;
+      const has_comments = /(^|[^"])#/m.test(text);
       if ("sentence" in read) {
-        all.problems.push({ name, place: `${FOLDER}/${name}.toml:${read.line}`, sentence: read.sentence, version });
+        const place = `${FOLDER}/${name}.toml:${read.line}`;
+        all.problems.push({ name, place, sentence: read.sentence, has_comments, version });
         continue;
       }
       const { dark, colors, roles } = drawLikeOsi(read);
-      const has_comments = /(^|[^"])#/m.test(text);
       all.themes.push({ name, title: name, dark, colors, own: { base: read.base, roles, has_comments, version } });
     }
     return all;

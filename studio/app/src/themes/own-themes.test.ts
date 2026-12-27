@@ -111,6 +111,50 @@ describe("a theme that is being changed", () => {
     expect(then).toHaveBeenCalledTimes(1);
   });
 
+  it("asks for them too when the file has a mistake now", async () => {
+    const { own, files, set } = await start();
+    await set("text", "#ffffff");
+    const theirs = '# for the evening\nbase = "nord"\naccnt = "#ffffff"\n';
+    files.set("ink", theirs);
+    await own.look();
+    await settle();
+    expect(own.onDisk()).toBe("changed");
+    await own.keepMine();
+    await settle();
+    expect(own.asked()).toEqual({ kind: "comments", name: "ink" });
+    expect(files.get("ink")).toBe(theirs);
+    await own.saveAnyway();
+    expect(files.get("ink")).toBe('base = "nord"\n\n[colors]\ntext = "#ffffff"\n');
+  });
+
+  it("isn't lost from the list by a look that began before it was made", async () => {
+    const looks: (() => void)[] = [];
+    const { own, files } = await start((folder) => ({
+      lookAtThemes: async () => {
+        files.set("other", 'base = "nord"\n');
+        const now = await folder.lookAtThemes();
+        await new Promise<void>((resolve) => looks.push(resolve));
+        return now;
+      },
+    }));
+    const looked = own.look();
+    await settle();
+    own.askCopy("Make a Copy", own.find("ink")!, () => {});
+    await settle();
+    const question = own.asked();
+    const made = question?.kind === "name" ? question.act("paper") : undefined;
+    await settle();
+    looks[0]!();
+    await Promise.all([looked, made]);
+    await settle();
+    expect(
+      own
+        .all()
+        .themes.map(({ name }) => name)
+        .slice(10),
+    ).toEqual(["ink", "other", "paper"]);
+  });
+
   it("tells when something fails, and keeps the changes", async () => {
     const saveTheme = () => Promise.reject(new Error("it can't be written"));
     const { own, failed, set } = await start({ saveTheme });

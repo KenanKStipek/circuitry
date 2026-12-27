@@ -121,8 +121,8 @@ function CommentsForm(props: { question: Asked<"comments"> }) {
   return (
     <>
       <p>
-        Somebody wrote comments in the file of <b>{props.question.theme.name}</b>. They are lost when it is saved here. A copy
-        leaves the file as it is.
+        Somebody wrote comments in the file of <b>{props.question.name}</b>. They are lost when it is saved here. A copy leaves
+        the file as it is.
       </p>
       <div class="pane-actions">
         <Button class="btn btn-primary" autofocus onClick={() => studio.copyTheme()}>

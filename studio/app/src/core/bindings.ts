@@ -1497,6 +1497,8 @@ export type ThemeProblem_Deserialize = {
 	/**  The file and the line: `~/.config/circuitry/themes/ink.toml:5`. */
 	place: string,
 	sentence: string,
+	/**  Whether there are comments in the file, as in [`OwnTheme`]. */
+	has_comments: boolean,
 	version?: Version | null,
 };
 
@@ -1507,6 +1509,8 @@ export type ThemeProblem_Serialize = {
 	/**  The file and the line: `~/.config/circuitry/themes/ink.toml:5`. */
 	place: string,
 	sentence: string,
+	/**  Whether there are comments in the file, as in [`OwnTheme`]. */
+	has_comments: boolean,
 	version: Version | null,
 };
 

@@ -6,7 +6,7 @@ export type ThemeQuestion =
   | { kind: "name"; title: string; button: string; first: string; act: (name: string) => Promise<void> }
   | { kind: "delete"; theme: Theme }
   /** Saving would lose the comments in the theme's file. */
-  | { kind: "comments"; theme: Theme };
+  | { kind: "comments"; name: string };
 
 /** Whether the disk still has the file that is being changed here. */
 export type OnDisk = "same" | "changed" | "gone";
@@ -40,6 +40,8 @@ export function createOwnThemes({ core, themes: first, failed }: OwnThemesStart)
   const lastRight = new Map<string, Theme>();
   let asks = 0;
   let answered = 0;
+  /** The last thing that the core was asked about the files. */
+  let lastTurn: Promise<unknown> = Promise.resolve();
   /** What goes on once the draft is saved. */
   let next: (() => void) | undefined;
 
@@ -57,6 +59,13 @@ export function createOwnThemes({ core, themes: first, failed }: OwnThemesStart)
     publish();
   };
   take(themes);
+
+  /** Asks for the themes one after the other, so that an older list never takes the place of a newer one. */
+  const inTurn = <T>(ask: () => Promise<T>): Promise<T> => {
+    const answer = lastTurn.then(ask);
+    lastTurn = answer.catch(() => {});
+    return answer;
+  };
 
   const find = (name: string) => themes.themes.find((theme) => theme.name === name);
   const problemOf = (now: Themes, name: string) => now.problems.find((problem) => problem.name === name);
@@ -95,7 +104,7 @@ export function createOwnThemes({ core, themes: first, failed }: OwnThemesStart)
     next = undefined;
     if (!sent) return;
     try {
-      const { saved, themes: now } = await core.saveTheme(asDraft(sent), sent.seen);
+      const { saved, themes: now } = await inTurn(() => core.saveTheme(asDraft(sent), sent.seen));
       if (saved && draft?.name === sent.name) {
         // Changed again meanwhile, it stays open.
         draft = isSame(draft.given, sent.given) ? null : { ...draft, seen: versionIn(now, sent.name) };
@@ -115,8 +124,9 @@ export function createOwnThemes({ core, themes: first, failed }: OwnThemesStart)
       then?.();
       return;
     }
-    const onDisk = find(draft.name);
-    if (onDisk?.own?.has_comments) setAsked({ kind: "comments", theme: onDisk });
+    const { name } = draft;
+    const onDisk = find(name)?.own ?? problemOf(themes, name);
+    if (onDisk?.has_comments) setAsked({ kind: "comments", name });
     else await write();
   };
 
@@ -184,7 +194,7 @@ export function createOwnThemes({ core, themes: first, failed }: OwnThemesStart)
     /** Reads the disk again. Another program can change a theme too. */
     async look() {
       try {
-        const now = await core.lookAtThemes();
+        const now = await inTurn(() => core.lookAtThemes());
         if (now) take(now);
       } catch (error) {
         failed(error);
@@ -196,7 +206,7 @@ export function createOwnThemes({ core, themes: first, failed }: OwnThemesStart)
       const isDraft = draft?.name === from.name;
       const given = isDraft ? draft!.given : givenIn(from);
       const act = async (name: string) => {
-        take(await core.createTheme({ name, base: from.own?.base ?? from.name, colors: given }));
+        take(await inTurn(() => core.createTheme({ name, base: from.own?.base ?? from.name, colors: given })));
         if (isDraft) drop();
         setAsked(null);
         made(find(name)!);
@@ -207,7 +217,7 @@ export function createOwnThemes({ core, themes: first, failed }: OwnThemesStart)
     askRename({ name }: Theme, renamed: (to: string) => void) {
       const act = async (to: string) => {
         if (to !== name) {
-          const now = await core.renameTheme(name, to);
+          const now = await inTurn(() => core.renameTheme(name, to));
           if (draft?.name === name) draft = { ...draft, name: to, theme: { ...draft.theme, name: to, title: to } };
           take(now);
           renamed(to);
@@ -218,7 +228,7 @@ export function createOwnThemes({ core, themes: first, failed }: OwnThemesStart)
     },
     askDelete: (theme: Theme) => setAsked({ kind: "delete", theme }),
     async delete({ name }: Theme) {
-      const now = await core.deleteTheme(name);
+      const now = await inTurn(() => core.deleteTheme(name));
       if (draft?.name === name) drop();
       lastRight.delete(name);
       take(now);

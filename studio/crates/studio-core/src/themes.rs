@@ -90,6 +90,8 @@ pub struct ThemeProblem {
     /// The file and the line: `~/.config/circuitry/themes/ink.toml:5`.
     pub place: String,
     pub sentence: String,
+    /// Whether there are comments in the file, as in [`OwnTheme`].
+    pub has_comments: bool,
     pub version: Option<Version>,
 }
 
@@ -202,6 +204,9 @@ impl ThemesFolder {
                     None => place,
                 },
                 sentence: problem.message.clone(),
+                has_comments: bytes
+                    .as_deref()
+                    .is_some_and(|bytes| has_comments(&String::from_utf8_lossy(bytes))),
                 version: bytes.map(|bytes| files::version(&bytes)),
             }
         });
@@ -348,20 +353,26 @@ fn roles(
     Ok(Role::ALL.iter().map(of).collect())
 }
 
-/// Whether a theme file has a comment: a `#` outside the quotes of a name or a colour.
+/// Whether a theme file has a comment: a `#` outside the quotes of a name or a colour. A file with a
+/// mistake can lack a quote, so each line is read by itself.
 fn has_comments(text: &str) -> bool {
+    text.lines().any(has_comment)
+}
+
+fn has_comment(line: &str) -> bool {
     let mut quote = None;
-    let mut letters = text.chars();
+    let mut letters = line.chars();
     while let Some(letter) = letters.next() {
         match (quote, letter) {
             (None, '#') => return true,
-            (None, '"' | '\'') => quote = Some(letter),
-            (Some('"'), '\\') => _ = letters.next(),
-            (Some(open), _) if open == letter => quote = None,
+            (None, '"' | '\'') => quote = Some((letter, letters.as_str())),
+            (Some(('"', _)), '\\') => _ = letters.next(),
+            (Some((open, _)), _) if open == letter => quote = None,
             _ => {}
         }
     }
-    false
+    // After a quote that nothing closes, only the first `#` can be a colour's.
+    quote.is_some_and(|(_, rest)| rest.chars().skip(1).any(|letter| letter == '#'))
 }
 
 impl From<&Palette> for Colors {
@@ -502,6 +513,7 @@ mod tests {
         let (_home, folder) = folder(&[
             ("ink", INK),
             ("bad", "base = \"nord\"\n[colors]\naccnt = \"#ffffff\"\n"),
+            ("worse", "# mine\nbase = \"nord\n"),
             ("my paper", "# mine\nbase = \"solarized-light\"\n"),
         ]);
         let all = folder.load();
@@ -512,9 +524,11 @@ mod tests {
         let has_comments = |at: usize| all.themes[at].own.as_ref().unwrap().has_comments;
         assert!(!has_comments(10));
         assert!(has_comments(11));
-        let [problem] = &all.problems[..] else {
+        let [problem, worse] = &all.problems[..] else {
             panic!("{:?}", all.problems);
         };
+        assert!(!problem.has_comments);
+        assert!(worse.has_comments);
         assert_eq!(problem.name.as_deref(), Some("bad"));
         assert_eq!(problem.sentence, "there is no role \"accnt\"");
         let place = Path::new("~/.config/circuitry/themes").join("bad.toml:3");
@@ -652,6 +666,10 @@ mod tests {
         assert!(!has_comments("base = \"a\\\"#b\"\n"));
         assert!(has_comments("base = \"nord\" # cold\n"));
         assert!(has_comments("# mine\nbase = 'nord'\n"));
+        // In a file that lacks a quote too.
+        assert!(has_comments("base = \"nord\n# mine\n"));
+        assert!(has_comments("text = \"#ffffff # white\n"));
+        assert!(!has_comments("text = \"#ffffff\ndim = \"#808080\"\n"));
     }
 
     #[derive(Serialize)]

@@ -85,9 +85,10 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   };
 
   const used = () => themeInUse(settings(), systemDark());
-  const shownName = () => previewed() ?? used();
+  /** A theme with changes that aren't saved is always the one shown, so that they can't be lost out of sight. */
+  const shownName = () => own.edited() ?? previewed() ?? used();
   const allThemes = () => own.all().themes;
-  /** The theme that the window has now: the previewed one, or the one in use. */
+  /** The theme that the window has now: the one being changed, the previewed one, or the one in use. */
   const shownTheme = () => own.find(shownName()) ?? themeNamed(allThemes(), shownName());
   const use = (theme: Theme) => change(withTheme(settings(), theme));
   const copy = (title: string, from: Theme) => {
@@ -208,8 +209,20 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       leaveTheme(go);
     },
     /** Makes a theme of one's own from the one in use, or from the one that is shown. */
-    makeOwnTheme: () => copy("Make Your Own Theme", own.find(used()) ?? themeNamed(allThemes(), used())),
+    makeOwnTheme() {
+      const make = () => copy("Make Your Own Theme", own.find(used()) ?? themeNamed(allThemes(), used()));
+      // The changes to the one in use go into the new one.
+      if (own.edited() === used()) make();
+      else leaveTheme(make);
+    },
     copyTheme: () => copy("Make a Copy", shownTheme()),
+    /** Gives a role of the theme that is shown a color of its own, or with null lets it go again. */
+    setColor(role: string, color: string | null) {
+      const theme = shownTheme();
+      // It stays on show once it is as saved, whatever the system turns to meanwhile.
+      setPreviewed(theme.name);
+      return own.setColor(theme, role, color);
+    },
     renameTheme() {
       const from = shownName();
       const renamed = (to: string) => {

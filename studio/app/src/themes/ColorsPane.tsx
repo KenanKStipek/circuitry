@@ -117,7 +117,7 @@ function RoleRow(props: { role: string; weak: Weak | undefined }) {
   const chosen = () => studio.own.given(props.role) ?? now().color;
   const isOwn = () => now().own;
   const base = () => studio.themes().find(({ name }) => name === theme().own!.base)?.title ?? theme().own!.base;
-  const change = (color: string | null) => void studio.own.setColor(theme(), props.role, color);
+  const change = (color: string | null) => void studio.setColor(props.role, color);
   return (
     <div class="role-row">
       <span class="role-name">
