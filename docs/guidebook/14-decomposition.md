@@ -333,7 +333,7 @@ With this document, the small model wrote all four texts in 12 seconds, and ther
 
 ## When a plan fails
 
-A plan may not be valid, or one of its steps may fail. Then the prompt is sent as it was, to the model of the highest band if there are bands, and the run goes on. So switching this on doesn't make a run fail that would have worked. With `on_failure: fail` it does, if you want to know. A failed plan is written into the folder of `--decompose-out` as well, with the reason at its top.
+A plan may not be valid, or one of its steps may fail. Then the prompt is sent as it was, to the model of the highest band if there are bands, and the run goes on. So switching this on doesn't make a run fail that would have worked. With `on_failure: fail` it does, if you want to know. A plan that failed is written into the folder of `--decompose-out` as well, with the reason at its top, unless it couldn't be read at all.
 
 `max_depth` says how often a part may be taken apart again. We set it to 1, because with the usual 2 the step `merge` had a score of 27 and was itself given to the planner. That made two plans and nine prompts, and the run took six minutes. The reply then began with "Understood. We will investigate the issue further". Each time a task is handed on, a little of it gets lost.
 
