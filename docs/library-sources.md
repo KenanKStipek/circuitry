@@ -237,10 +237,11 @@ library alone:
   later run reproduces the identical tree offline — nothing but
   `cof library refresh` ever touches the network. Local sources pin the resolved
   path with a `null` sha.
-- **An unfetched source fails early.** A `ref:` into a source whose cache is
-  empty fails at validate / preflight time — before any effect runs — naming the
-  exact `cof library refresh <source>` command, including for refs reached
-  transitively through other orchestrations. Static cycle detection also follows
+- **A ref that can't be found fails early.** A `ref:` that no source has, or
+  into a source whose cache is empty, fails at validate / preflight time —
+  before any effect runs — naming the exact `cof library refresh <source>`
+  command where that is what it needs, including for refs reached transitively
+  through other orchestrations. Static cycle detection also follows
   cross-source refs into their cache paths.
 
 ## Listing

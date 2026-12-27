@@ -473,7 +473,7 @@ _ABSORBING_ON_ERROR = {
 }
 
 
-def _use_effects_by_tolerance(
+def uses_by_tolerance(
     orch: dict[str, Any], *, tolerant: bool = False
 ) -> list[tuple[dict[str, Any], bool]]:
     """Every `use` effect anywhere in *orch*, paired with whether a failure
@@ -516,13 +516,13 @@ def _use_effects_by_tolerance(
 def _use_path_effects(
     orch: dict[str, Any], *, tolerant: bool = False
 ) -> list[tuple[dict[str, Any], bool]]:
-    """Those of :func:`_use_effects_by_tolerance` that name a `path:`/legacy
+    """Those of :func:`uses_by_tolerance` that name a `path:`/legacy
     `orchestration:` child -- never a `ref:` or `inline:` one, each its own
     document (a library entry, or generated at run time) rather than a
     child of this one."""
     return [
         (effect, effect_tolerant)
-        for effect, effect_tolerant in _use_effects_by_tolerance(orch, tolerant=tolerant)
+        for effect, effect_tolerant in uses_by_tolerance(orch, tolerant=tolerant)
         if not _text_in(effect, "ref")
         and not _text_in(effect, "inline")
         and (_text_in(effect, "path") or _text_in(effect, "orchestration"))
@@ -534,7 +534,7 @@ def uses_that_must_resolve(orch: dict[str, Any]) -> Iterator[dict[str, Any]]:
     fails the run when the document it names isn't there: not one whose
     failure an `on_error` on the way down to it absorbs, which `cof check`
     only warns about, nor one whose name still has a Mustache tag in it."""
-    for effect, tolerant in _use_effects_by_tolerance(orch):
+    for effect, tolerant in uses_by_tolerance(orch):
         if tolerant:
             continue
         inline = _text_in(effect, "inline")

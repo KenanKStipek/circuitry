@@ -14,9 +14,9 @@ the cache path it resolved to. Pins land in the run state at
 with the network unplugged.
 
 A ref whose source has never been refreshed is a *configuration* failure, not a
-runtime one: :func:`check_use_refs` walks the static `use` graph at
-validate/preflight time and reports the exact ``cof library refresh <source>``
-command needed, so a run never dies half-way through for a missing cache.
+runtime one, and one that no source has is a mistake in the document:
+:func:`check_use_refs` walks the static `use` graph at validate/preflight time
+and reports both, so a run never dies half-way through for either.
 """
 
 from __future__ import annotations
@@ -168,45 +168,59 @@ def check_use_refs(
     root_path: Path | None = None,
     runtime: dict[str, Any] | None = None,
     came_in: Path | None = None,
-) -> list[tuple[str, str]]:
-    """Walk the static `use` graph, reporting refs that need a refresh.
+) -> list[tuple[str, str, bool]]:
+    """Every `ref:` in the static `use` graph that the run could not resolve,
+    as ``(ref, message, absorbed)``: a library that was never fetched, with the
+    command that fetches it, or an entry that is in none of them, in the words
+    of the step itself. Nothing is fetched, and no pin is recorded.
 
-    Returns ``(ref, message)`` pairs — empty when every reachable `ref:` can be
-    served from what is on disk right now. Unresolvable refs are *not* reported
-    here: only a never-fetched source is, because that is the failure a command
-    can fix. Traversal follows resolved children across sources (cache paths
-    included) so a ref buried three orchestrations deep still fails early.
-    *came_in* as in :func:`~circuitry.core.cycle_check.iter_use_children`.
+    *absorbed* is whether every `use` of it is under an `on_error` that
+    absorbs its failure (:func:`~circuitry.core.cycle_check.uses_by_tolerance`).
+    A ref with a Mustache tag in it is left to the run. Traversal follows
+    resolved children across sources (cache paths included) so a ref buried
+    three orchestrations deep still fails early. *came_in* as in
+    :func:`~circuitry.core.cycle_check.iter_use_children`.
     """
-    from .cycle_check import _start, collect_use_refs, follow_use, load_orch
+    from .cycle_check import _start, _text_in, follow_use, load_orch, uses_by_tolerance
+    from .use import ref_not_found_message
 
+    if not uses_by_tolerance(orch):
+        return []
     registry = build_registry(runtime)
-    problems: list[tuple[str, str]] = []
-    seen_refs: set[str] = set()
-    visited: set[str] = set()
+    problems: dict[tuple[str, str], bool] = {}
+    visited: set[tuple[Path, Path | None, bool]] = set()
 
-    def walk(node: dict[str, Any], folder: Path | None, came_in: Path | None) -> None:
-        for kind, value in collect_use_refs(node):
-            if kind == "ref":
-                if value in seen_refs:
-                    continue
-                seen_refs.add(value)
+    def walk(
+        node: dict[str, Any], folder: Path | None, came_in: Path | None, absorbed: bool
+    ) -> None:
+        for effect, tolerant in uses_by_tolerance(node, tolerant=absorbed):
+            ref = _text_in(effect, "ref")
+            value = ref or _text_in(effect, "path") or _text_in(effect, "orchestration")
+            if not value or "{{" in ref:
+                continue
+            if ref:
                 try:
-                    resolve_ref(value, registry=registry)
+                    missing = resolve_ref(ref, registry=registry) is None
+                    message = ref_not_found_message(
+                        _text_in(effect, "name") or "use", ref, registry=registry, came_in=came_in
+                    )
                 except LibraryRefError as exc:
-                    problems.append((value, str(exc)))
+                    missing, message = True, str(exc)
+                if missing:
+                    key = (ref, message)
+                    problems[key] = tolerant and problems.get(key, True)
                     continue
             found = follow_use(
-                kind, value, parent_dir=folder, came_in=came_in, registry=registry,
-                runtime=runtime,
+                "ref" if ref else "path", value, parent_dir=folder, came_in=came_in,
+                registry=registry, runtime=runtime,
             )  # fmt: skip
-            if found is None or str(found.path) in visited:
+            if found is None or (found.path, found.came_in, tolerant) in visited:
                 continue
-            visited.add(str(found.path))
-            walk(load_orch(found.named), found.path.parent, found.came_in)
+            visited.add((found.path, found.came_in, tolerant))
+            walk(load_orch(found.named), found.path.parent, found.came_in, tolerant)
 
-    walk(orch, *_start(root_path, came_in, registry=registry, runtime=runtime))
-    return problems
+    walk(orch, *_start(root_path, came_in, registry=registry, runtime=runtime), False)
+    return [(ref, message, absorbed) for (ref, message), absorbed in problems.items()]
 
 
 # ── internals ────────────────────────────────────────────────────────────────

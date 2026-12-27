@@ -2019,16 +2019,8 @@ def validate(
             for name, labels in child_secret_labels.items()
         }
 
-        orch_runtime_raw = orch.get("runtime")
-        orch_runtime = orch_runtime_raw if isinstance(orch_runtime_raw, dict) else {}
-        accepted_orch_runtime = _split_orchestration_runtime(
-            orch_runtime,
-            trusted=trusted,
-            enabled_adapters=config.enabled_adapters if config is not None else None,
-            document_name=orchestration_path.name,
-        )[0]
-        merged_runtime = _merge_runtime(
-            (config.runtime if config is not None else {}) or {}, accepted_orch_runtime
+        accepted_orch_runtime, merged_runtime = document_runtime(
+            orch, config=config, trusted=trusted, document_name=orchestration_path.name
         )
         from ..core.lint import splitting_merge_warnings
 
@@ -2181,11 +2173,31 @@ def validate(
         return {"ok": False, "errors": [str(e)], "warnings": lint_warnings}
 
 
+def document_runtime(
+    orch: dict[str, Any],
+    *,
+    config: CircuitryConfig | None,
+    trusted: bool,
+    document_name: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """What a run takes of *orch*'s own ``runtime:`` block, and that merged
+    over the config's."""
+    own = orch.get("runtime")
+    accepted = _split_orchestration_runtime(
+        own if isinstance(own, dict) else {},
+        trusted=trusted,
+        enabled_adapters=config.enabled_adapters if config is not None else None,
+        document_name=document_name,
+    )[0]
+    return accepted, _merge_runtime((config.runtime if config else {}) or {}, accepted)
+
+
 def with_document_aliases(
     config_runtime: dict[str, Any] | None, run_runtime: dict[str, Any] | None
 ) -> dict[str, Any]:
-    """*config_runtime* plus the adapter aliases *run_runtime* defines, and its
-    settings for ``web_search``, which say the engine that has to be set up.
+    """*config_runtime* plus the adapter aliases *run_runtime* defines, its
+    settings for ``web_search``, which say the engine that has to be set up,
+    and its ``library``, where the run looks for a ``ref:``.
 
     Preflight builds adapters from the config alone, not from the run's merge
     of config and a trusted document's ``runtime:``. An alias that only the
@@ -2198,6 +2210,8 @@ def with_document_aliases(
     aliases = {name: adapters[name] for name in alias_names(run_runtime)}
     if aliases:
         base["adapters"] = {**(base.get("adapters") or {}), **aliases}
+    if "library" in (run_runtime or {}):
+        base["library"] = (run_runtime or {})["library"]
     web_search = _web_search_settings(run_runtime)
     if web_search:
         base["plugins"] = {**(base.get("plugins") or {}), "web_search": web_search}
@@ -2256,16 +2270,17 @@ def preflight(
     runtime_cfg = (config.runtime if runtime is None else runtime) or {}
     results: list[tuple[str, CheckResult]] = []
 
-    # `use ref:` entries served by a source that was never refreshed fail here,
-    # before any effect runs, carrying the `cof library refresh` command that
-    # fixes them. Resolvable-but-missing refs are left to the run's own error.
+    # A `use ref:` that no library has, or whose library was never fetched,
+    # fails here, before any effect runs. One whose failure an `on_error`
+    # absorbs doesn't: it is ok, with a message that
+    # `classify_preflight_results` makes a warning.
     from ..core.library_ref import check_use_refs
 
-    for ref, message in check_use_refs(
+    for ref, message, absorbed in check_use_refs(
         orch, root_path=orchestration_path, runtime=runtime_cfg, came_in=came_in
     ):
         results.append(
-            (f"library_ref:{ref}", CheckResult(ok=False, missing=[], message=message))
+            (f"library_ref:{ref}", CheckResult(ok=absorbed, missing=[], message=message))
         )
 
     for adapter_name in sorted(checked_adapter_refs):
@@ -2436,8 +2451,9 @@ def classify_preflight_results(
     A failing ``adapter:<name>`` result is soft — downgraded to a warning —
     when every effect referencing that adapter tolerates failure
     (``on_error: skip``/``continue``): the run degrades gracefully without
-    it, so it shouldn't hard-fail the whole orchestration. Everything else
-    (already-ok results, tool/runtime_plugin/library_ref results, an unknown
+    it, so it shouldn't hard-fail the whole orchestration. So is a
+    ``library_ref:<ref>`` whose failure is absorbed. Everything else
+    (already-ok results, any other tool/runtime_plugin/library_ref one, an unknown
     adapter name, and adapters with at least one non-tolerant usage) stays
     hard: an adapter that doesn't exist is a configuration mistake, not a
     missing credential the run can degrade past. An alias
@@ -2467,6 +2483,9 @@ def classify_preflight_results(
     hard: list[tuple[str, CheckResult]] = []
     soft: list[tuple[str, CheckResult]] = []
     for label, result in results:
+        if result.ok and label.startswith("library_ref:"):
+            soft.append((label, result))
+            continue
         if result.ok or not label.startswith("adapter:"):
             hard.append((label, result))
             continue

@@ -549,7 +549,14 @@ def validate_report(
         skipped.append("preflight")
     else:
         try:
-            results = runtime_shim.preflight(path, config)
+            _accepted, merged_runtime = runtime_shim.document_runtime(
+                orch,
+                config=config,
+                trusted=trust_document or config.trust_orchestration_runtime,
+                document_name=path.name,
+            )
+            preflight_runtime = runtime_shim.with_document_aliases(config.runtime, merged_runtime)
+            results = runtime_shim.preflight(path, config, runtime=preflight_runtime)
         except Exception as exc:
             issues.append(ValidationIssue("preflight", str(exc)))
         else:
@@ -557,7 +564,7 @@ def validate_report(
             hard_results, soft_results = runtime_shim.classify_preflight_results(
                 path,
                 results,
-                config.runtime,
+                preflight_runtime,
                 run_adapter=(
                     document_adapter.strip()
                     if isinstance(document_adapter, str) and document_adapter.strip()

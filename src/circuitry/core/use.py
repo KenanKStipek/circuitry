@@ -48,6 +48,7 @@ from .store.store import replace_node
 from .yaml_load import load_yaml
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from ..cli.library_sources import LibraryRegistry
     from .library_ref import ResolvedRef
 
 logger = logging.getLogger(__name__)
@@ -738,6 +739,22 @@ def path_not_found_message(name: str, value: str) -> str:
     )
 
 
+def ref_not_found_message(
+    name: str, ref: str, *, registry: LibraryRegistry, came_in: Path | None
+) -> str:
+    """The run's own message when a `use: ref:` is in none of the *registry*'s
+    libraries -- shared with `core.library_ref.check_use_refs` (#1056). Which
+    libraries the user has is not for a library's document (*came_in*: the
+    folder it came in).
+    """
+    names = f" ({', '.join(registry.source_names) or 'none'})" if came_in is None else ""
+    return (
+        f"Use effect '{name}': ref '{ref}' did not resolve "
+        f"in any configured library source{names}. "
+        "Run `cof list` to see available entries."
+    )
+
+
 def orchestration_not_found_message(name: str, value: str) -> str:
     """The run's own message when the deprecated `use: orchestration:`
     field resolves neither on disk nor in the library -- shared with
@@ -905,12 +922,15 @@ class UseRuntime:
             entry = self._find_library_entry(self.defn.ref)
             if entry is not None:
                 return entry
-            # Which libraries the user has is not for a library's document.
-            names = f" ({self._source_names()})" if self._came_in() is None else ""
+            from .library_ref import build_registry
+
             raise ValueError(
-                f"Use effect '{self.defn.name}': ref '{self.defn.ref}' did not resolve "
-                f"in any configured library source{names}. "
-                "Run `cof list` to see available entries."
+                ref_not_found_message(
+                    self.defn.name,
+                    self.defn.ref,
+                    registry=build_registry(self.runtime_config),
+                    came_in=self._came_in(),
+                )
             )
 
         if self.defn.path:
@@ -1054,11 +1074,6 @@ class UseRuntime:
                 errors.append(str(exc))
         if errors:
             raise ValueError("; ".join(errors))
-
-    def _source_names(self) -> str:
-        from .library_ref import build_registry
-
-        return ", ".join(build_registry(self.runtime_config).source_names) or "none"
 
     def _confinement_root_for(self, document_dir: Path) -> Path:
         """The project a `{file: ...}` prompt source in this child must stay
