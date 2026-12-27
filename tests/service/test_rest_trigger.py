@@ -508,6 +508,20 @@ def test_rest_trigger_says_when_the_state_could_not_be_written(tmp_path: Path) -
     assert "could not be written" in response.body["error"]
 
 
+def test_rest_trigger_says_both_when_the_run_failed_and_the_state_was_not_written(
+    tmp_path: Path,
+) -> None:
+    _write_shell_document(tmp_path / "doc.yml", command="'false'")
+
+    failed = _trigger(tmp_path, orchestration_path="doc.yml")
+    both = _trigger(tmp_path, orchestration_path="doc.yml", out_path="doc.yml/out.json")
+
+    assert both.status_code == 500
+    run_error, write_error = both.body["error"].rsplit("\n", 1)
+    assert run_error == failed.body["error"]
+    assert "could not be written" in write_error
+
+
 def test_rest_trigger_never_follows_a_link_that_the_run_put_at_out_path(tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()

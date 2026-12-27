@@ -174,7 +174,7 @@ class RestTriggerService:
                 "ok": False,
                 "status": "failed",
                 "run_id": run_id,
-                "error": result.error or write_error,
+                "error": "\n".join(filter(None, [result.error, write_error])),
                 "runtime": {
                     "trigger": trigger,
                     "last_run": runtime.get("last_run"),

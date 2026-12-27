@@ -157,7 +157,8 @@ request is a JSON object: `orchestration_path`, and optionally `state`, `dry_run
 - **`out_path`** writes the state there, as `cof run --out` does: after a failed
   run too, over a file that is already there, and with the folders it needs. It
   has to be below the service's `orchestration_root`, or the request is refused
-  with a 400. A state that can't be written is a 500 with `ok: false`.
+  with a 400. A state that can't be written is a 500 with `ok: false`. If the run
+  failed as well, `error` has both: the run's, and this one on the last line.
 - **The answer** has `ok`, `status`, `run_id` (the run's, or `null` when it ended
   before it had one), `error` after a failure, and `runtime` with the request's and
   the run's own record. `outputs` has the values of the document's
