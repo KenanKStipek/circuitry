@@ -254,7 +254,7 @@ One run is no comparison, though. Chapter 13 goes a step further, and lets Circu
 
 **The model of one provider goes to another.** A step says `provider: openai`, and your `default_model` is `molmo3:8b`. The default is for every adapter, so OpenAI is asked for a model that it has never heard of. Name both: `provider: "openai:gpt-6-luna"` is the adapter and its model in one.
 
-**`--model` seems to do nothing.** The step names its own model, or a profile does it for the step. `meta.model_reason` is `explicit` then. Change it in the profile.
+**`--model` seems to do nothing.** The step names its own model, or a profile does it for the step. `meta.model_reason` is `explicit` then. A profile's model for a step that calls another document beats `--model`, too, for the prompts in that document, and the reason is `profile`. Change it in the profile.
 
 **The document is tied to your computer.** With `adapter: ollama` and `model: molmo3:8b` at the top, nobody else can run it as it is, and `runtime.adapters` with your addresses in it makes it worse. All of this belongs in your configuration or in a profile.
 
