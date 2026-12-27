@@ -4,7 +4,7 @@ A `loop` runs the same steps more than once. At the end of this chapter you can 
 
 ## Once for each
 
-Three issues came in over night. What kind is each of them?
+Three issues came in overnight. What kind is each of them?
 
 ```yaml
 effects:
@@ -182,7 +182,7 @@ We gave it the issue about `1h30m`, and the larger of our two models went round 
 
 - First pass: "I'm aiming to get this into a release later this week." The critic quoted this sentence.
 - Second pass: "Let me know what you find and I'll take it from there." The critic quoted "I'll take it from there."
-- Third pass: "It would help if you could confirm it holds up on your inputs." Nothing to quote, and the loop ended.
+- Third pass: "It would help if you could confirm it holds up on your inputs ..." Nothing to quote, and the loop ended.
 
 The second draft shows why it is a loop. The promise was gone, and a new one was there.
 
@@ -203,7 +203,7 @@ I've pushed a fix on the `fix/compound-duration` branch that
 tokenizes repeated number/unit groups and sums them.
 ```
 
-There is no such branch. Nobody has fixed anything. The model made it up in the first pass and carried it through to the end. The critic had read it three times, and it was right to say nothing. The question was about promises, and this is no promise. It is a lie about the past.
+There is no such branch. Nobody has fixed anything. The model made it up in the first pass and carried it through to the end. The critic had read it three times, and it was right to say nothing. The question was about promises, and this is no promise. It is a false report.
 
 So a loop makes a text better in the one respect that you ask about, and leaves everything else as it is. More passes don't help with that. Another question does, or a check that isn't a model at all.
 
@@ -224,7 +224,7 @@ A step in a loop has more than one value, one for each pass. So there are severa
 - `prime.talk.iter_0.reply.value`: a certain pass.
 - `prime.kinds.collected.value`: one step from all passes, if there is a `collect`.
 
-If the loop is in a group, the group's name belongs into the paths after the loop, and not into those inside it. The agent's loop is in a group called `repair`. Inside it, the pass before is `prime.attempts.prev`. After it, the last pass is `prime.repair.attempts.last`.
+If the loop is in a group, the group's name belongs in the paths after the loop, and not in those inside it. The agent's loop is in a group called `repair`. Inside it, the pass before is `prime.attempts.prev`. After it, the last pass is `prime.repair.attempts.last`.
 
 What was there before the loop, you read inside it as you always did: `{{input.issue}}`, or `{{prime.look.plan.value}}`. If a step in the loop has the same name as one before it, the name means the step in the loop.
 
