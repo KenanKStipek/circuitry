@@ -6,11 +6,13 @@ use std::sync::OnceLock;
 
 use serde::Serialize;
 use specta::Type;
+use studio_core::document::Outline;
+use studio_core::files;
 use studio_core::places::Places;
 use studio_core::run_detail::{StepDetail, ValueDetail, Values};
 use studio_core::run_reader::Computer;
 use studio_core::run_view::LocalZone;
-use studio_core::runs::{Engines, News, RunInput, RunOptions, Runs};
+use studio_core::runs::{BeforeRun, Engines, LastRun, News, RunInput, RunOptions, Runs};
 use studio_core::settings::SettingsFile;
 use studio_core::shell;
 use tauri::{AppHandle, State, WebviewWindow};
@@ -36,6 +38,12 @@ impl StudioRuns {
         }
     }
 
+    /// The runs that the Studio started and that go. At its start nothing is known of any, until
+    /// somebody asks for them.
+    pub fn going(&self) -> Vec<String> {
+        self.runs.get().map(Runs::going).unwrap_or_default()
+    }
+
     /// The first time it asks the person's shell for its environment, which takes a moment: not from
     /// the window's own thread.
     fn get(&self, app: &AppHandle) -> &Runs {
@@ -55,16 +63,19 @@ impl StudioRuns {
     }
 }
 
-/// The file that the page means with *name*, in the open *folder*.
-fn document(folder: &Path, name: &str) -> Result<PathBuf, String> {
-    let refused = || format!("“{name}” isn’t a document in this folder");
-    let folder = folder.canonicalize().map_err(|_| refused())?;
-    let path = folder.join(name);
-    // A link may lead out of the folder: where it leads has to be inside.
-    let is_inside = path
-        .canonicalize()
-        .is_ok_and(|path| path.starts_with(&folder) && path.is_file());
-    if is_inside { Ok(path) } else { Err(refused()) }
+/// The file that the page means with *name*, in the open folder, and that folder.
+fn document(studio: &Studio, name: &str) -> Result<(PathBuf, PathBuf), String> {
+    let folder = studio.file.folder().ok_or("No folder is open")?;
+    Ok((files::locate(&folder, name)?, folder))
+}
+
+/// What the page calls the file at *path*, if it is in the open *folder*.
+fn name_in(folder: &Path, path: &Path) -> Option<String> {
+    let folder = folder.canonicalize().ok()?;
+    let path = path.canonicalize().ok()?;
+    let parts = path.strip_prefix(folder).ok()?.components();
+    let parts = parts.map(|part| part.as_os_str().to_string_lossy());
+    Some(parts.collect::<Vec<_>>().join("/"))
 }
 
 /// Which engines there are. It takes a moment: each one is asked for its version.
@@ -100,8 +111,7 @@ pub fn start_run(
     inputs: Vec<RunInput>,
     options: RunOptions,
 ) -> Result<String, String> {
-    let folder = studio.file.folder().ok_or("No folder is open")?;
-    let document = self::document(&folder, &document)?;
+    let (document, folder) = self::document(&studio, &document)?;
     runs.get(&app)
         .start(&document, Some(&folder), &inputs, &options)
 }
@@ -180,35 +190,77 @@ pub fn run_value(
     runs.get(&app).value(&run, &id)
 }
 
+/// What there is to say and to ask before a document of the open folder runs.
+#[tauri::command(async)]
+pub fn before_run(
+    app: AppHandle,
+    studio: State<'_, Studio>,
+    runs: State<'_, StudioRuns>,
+    document: String,
+) -> Result<BeforeRun, String> {
+    let (document, _) = self::document(&studio, &document)?;
+    runs.get(&app).before_run(&document)
+}
+
+/// Takes a finished run out of the list. It is among the earlier ones from then on.
+#[tauri::command(async)]
+pub fn dismiss_run(app: AppHandle, runs: State<'_, StudioRuns>, id: String) -> Result<(), String> {
+    runs.get(&app).dismiss(&id)
+}
+
+/// The document that a run is of, as it was when the run began.
+#[derive(Serialize, Type)]
+pub struct RunDocument {
+    outline: Outline,
+    /// Its path in the open folder, if it is there: what runs it again.
+    file: Option<String>,
+}
+
+#[tauri::command(async)]
+pub fn run_document(
+    app: AppHandle,
+    studio: State<'_, Studio>,
+    runs: State<'_, StudioRuns>,
+    run: String,
+) -> Result<Option<RunDocument>, String> {
+    let document = runs.get(&app).document(&run)?;
+    Ok(document.map(|document| {
+        let folder = studio.file.folder();
+        let file = folder.zip(document.path);
+        RunDocument {
+            outline: document.outline,
+            file: file.and_then(|(folder, path)| name_in(&folder, &path)),
+        }
+    }))
+}
+
+/// What each step of a document of the open folder did in the latest run of it.
+#[tauri::command(async)]
+pub fn last_run(
+    app: AppHandle,
+    studio: State<'_, Studio>,
+    runs: State<'_, StudioRuns>,
+    document: String,
+) -> Result<Option<LastRun>, String> {
+    let (document, _) = self::document(&studio, &document)?;
+    Ok(runs.get(&app).last_run(&document))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_document_is_a_file_in_the_open_folder() {
+    fn a_file_of_a_run_has_a_name_only_in_the_open_folder() {
         let outside = tempfile::tempdir().unwrap();
         let folder = outside.path().join("project");
         std::fs::create_dir_all(folder.join("flows")).unwrap();
-        for file in ["secret.yml", "project/a.yml", "project/flows/b.yml"] {
+        for file in ["a.yml", "project/flows/b.yml"] {
             std::fs::write(outside.path().join(file), "effects: []").unwrap();
         }
-        let whole = folder.canonicalize().unwrap();
-        assert_eq!(document(&folder, "a.yml"), Ok(whole.join("a.yml")));
-        assert!(document(&folder, "flows/b.yml").is_ok());
-        let secret = outside.path().join("secret.yml");
-        for name in [
-            "../secret.yml",
-            "flows",
-            "c.yml",
-            "",
-            secret.to_str().unwrap(),
-        ] {
-            assert!(document(&folder, name).is_err(), "{name}");
-        }
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&secret, folder.join("link.yml")).unwrap();
-            assert!(document(&folder, "link.yml").is_err());
-        }
+        let name = |path: &str| name_in(&folder, &outside.path().join(path));
+        assert_eq!(name("project/flows/b.yml").unwrap(), "flows/b.yml");
+        assert_eq!(name("a.yml"), None);
+        assert_eq!(name("project/gone.yml"), None);
     }
 }

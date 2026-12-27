@@ -77,6 +77,13 @@ export const commands = {
 	runValues: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<Values_Serialize>("run_values", { run }, options),
 	/** One of the values of the open run, whole. */
 	runValue: (run: string, id: string, options?: InvokeOptions) => __TAURI_INVOKE<ValueDetail_Serialize | null>("run_value", { run, id }, options),
+	/** What there is to say and to ask before a document of the open folder runs. */
+	beforeRun: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<BeforeRun_Serialize>("before_run", { document }, options),
+	/** Takes a finished run out of the list. It is among the earlier ones from then on. */
+	dismissRun: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_run", { id }, options),
+	runDocument: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<RunDocument_Serialize | null>("run_document", { run }, options),
+	/** What each step of a document of the open folder did in the latest run of it. */
+	lastRun: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<LastRun_Serialize | null>("last_run", { document }, options),
 };
 
 /** Events */
@@ -207,6 +214,30 @@ export type Bar_Serialize = {
 	/**  Not there while it runs. */
 	end: number | null,
 	status: StepStatus,
+};
+
+export type BeforeRun = BeforeRun_Serialize | BeforeRun_Deserialize;
+
+export type BeforeRun_Deserialize = {
+	needs: Need[],
+	/**  Nobody has said yes to these needs yet. */
+	asks: boolean,
+	/**  Why electricity can't run it. */
+	unsupported: string[],
+	inputs: Input_Deserialize[],
+	/**  What the inputs were the last time, but for keys and passwords. */
+	last: { [key in string]: string },
+};
+
+export type BeforeRun_Serialize = {
+	needs: Need[],
+	/**  Nobody has said yes to these needs yet. */
+	asks: boolean,
+	/**  Why electricity can't run it. */
+	unsupported: string[],
+	inputs: Input_Serialize[],
+	/**  What the inputs were the last time, but for keys and passwords. */
+	last: { [key in string]: string },
 };
 
 /**  Which list of the step around it (or of the document) a step is in. */
@@ -525,11 +556,61 @@ export type Key_Serialize = {
 	list: boolean,
 };
 
+/**  The latest run of a document. */
+export type LastRun = LastRun_Serialize | LastRun_Deserialize;
+
+/**  The latest run of a document. */
+export type LastRun_Deserialize = {
+	id: string,
+	is_going: boolean,
+	steps: LastStep_Deserialize[],
+};
+
+/**  The latest run of a document. */
+export type LastRun_Serialize = {
+	id: string,
+	is_going: boolean,
+	steps: LastStep_Serialize[],
+};
+
+/**  What a step of the document did in the latest run of it. */
+export type LastStep = LastStep_Serialize | LastStep_Deserialize;
+
+/**  What a step of the document did in the latest run of it. */
+export type LastStep_Deserialize = {
+	/**  Its place in the document as it was then: its `document_path`. */
+	step: string,
+	name: string,
+	kind: string,
+	/**  `3 passes · 21.1s`, and `13.4 kt · $0.05`. */
+	lines: string[],
+	/**  What it wrote last, in one line, and cut. */
+	value?: string | null,
+};
+
+/**  What a step of the document did in the latest run of it. */
+export type LastStep_Serialize = {
+	/**  Its place in the document as it was then: its `document_path`. */
+	step: string,
+	name: string,
+	kind: string,
+	/**  `3 passes · 21.1s`, and `13.4 kt · $0.05`. */
+	lines: string[],
+	/**  What it wrote last, in one line, and cut. */
+	value: string | null,
+};
+
 /**
- *  The window should close, or the app quit, while the page has changes that aren't saved. The page
- *  asks the person, and calls `leave`.
+ *  The window should close, or the app quit, while the page has changes that aren't saved or a run
+ *  goes. The page asks the person, and calls `leave`.
  */
-export type LeaveAsked = null;
+export type LeaveAsked = {
+	/**
+	 *  The runs that the Studio started and that go, when the app quits. A window that is closed
+	 *  leaves them going, and doesn't say so.
+	 */
+	runs: string[],
+};
 
 export type Limit = {
 	/**  The key, `max_iterations`. */
@@ -592,6 +673,16 @@ export type MenuCommand_Serialize = {
 export type MenuPlace = 
 /**  The app's own menu on macOS, and File elsewhere. */
 "app" | "file" | "view" | "help";
+
+/**  Something that a document needs besides a model. */
+export type Need = {
+	/**  The word that `cof trust` has for it, `fs-write`. */
+	word: string,
+	/**  `writes or deletes files` */
+	about: string,
+	/**  Which steps need it: `tests · shell`. */
+	by: string[],
+};
 
 /**  What the page is told, in this order: something whole, then its changes. */
 export type News = News_Serialize | News_Deserialize;
@@ -854,6 +945,23 @@ export type RunChange_Serialize = {
 	timeline: Changes_Serialize<Bar_Serialize> | null,
 };
 
+/**  The document that a run is of, as it was when the run began. */
+export type RunDocument = RunDocument_Serialize | RunDocument_Deserialize;
+
+/**  The document that a run is of, as it was when the run began. */
+export type RunDocument_Deserialize = {
+	outline: Outline_Deserialize,
+	/**  Its path in the open folder, if it is there: what runs it again. */
+	file?: string | null,
+};
+
+/**  The document that a run is of, as it was when the run began. */
+export type RunDocument_Serialize = {
+	outline: Outline_Serialize,
+	/**  Its path in the open folder, if it is there: what runs it again. */
+	file: string | null,
+};
+
 export type RunGroup = "running" | 
 /**  Ended, and nobody has dismissed it in osi. */
 "finished" | 
@@ -1055,6 +1163,11 @@ export type RunOptions_Deserialize = {
 	label?: string | null,
 	/**  electricity, if nothing is said. */
 	engine?: EngineName | null,
+	/**
+	 *  The person was told what the document needs besides a model, and said yes. The answer holds
+	 *  until it needs something else.
+	 */
+	allow?: boolean,
 };
 
 /**  What the page says of a run it wants. */
@@ -1063,6 +1176,11 @@ export type RunOptions_Serialize = {
 	label: string | null,
 	/**  electricity, if nothing is said. */
 	engine: EngineName | null,
+	/**
+	 *  The person was told what the document needs besides a model, and said yes. The answer holds
+	 *  until it needs something else.
+	 */
+	allow: boolean,
 };
 
 export type RunStatus = 

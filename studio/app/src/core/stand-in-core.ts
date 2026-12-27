@@ -91,6 +91,6 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
     async pageReady() {
       document.documentElement.dataset.ready = "true";
     },
-    ...standInRuns(address),
+    ...standInRuns(address, async (path) => (await inspectLikeRecorded((await folder.readFile(path)).text)).inputs),
   };
 }

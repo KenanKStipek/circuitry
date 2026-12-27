@@ -44,6 +44,10 @@ fn page_interface() -> Builder<tauri::Wry> {
             runs::run_step,
             runs::run_values,
             runs::run_value,
+            runs::before_run,
+            runs::dismiss_run,
+            runs::run_document,
+            runs::last_run,
         ])
         .events(collect_events![
             menu::MenuChosen,

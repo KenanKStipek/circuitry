@@ -6,6 +6,7 @@ mod playback;
 use oscilloscope_core::format;
 use playback::{Player, Recording};
 use serde_json::{Value, json};
+use studio_core::document;
 use studio_core::run_list::{RunLine, RunList, RunListTotals};
 
 /// When a page is told: at most ten times a second, and never faster than something happens.
@@ -39,11 +40,18 @@ fn recorded(name: &str) -> Value {
     let steps = shown.steps.iter();
     let steps = steps.filter_map(|step| Some((step.id.clone(), json!(end.detail(&step.id)?))));
     let steps = steps.collect::<serde_json::Map<_, _>>();
+    let did = end.last_steps(now);
     let values = end.values(now);
     let ids = values.rows.iter().filter_map(|row| row.id.as_ref());
     let each = ids.filter_map(|id| Some((id.clone(), json!(end.value(id, now)?))));
     let each = each.collect::<serde_json::Map<_, _>>();
+    let document = player.recording.document();
+    let text = std::fs::read_to_string(&document).unwrap();
+    let file = document.file_name().unwrap().to_string_lossy();
+    let folder = document.parent().unwrap();
+    let outline = document::check(folder, &file, &text, None).outline;
     json!({
+        "outline": outline, "did": did,
         "first": first, "changes": changes, "last": shown,
         "steps": steps, "values": values, "value": each,
     })

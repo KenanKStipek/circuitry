@@ -29,7 +29,7 @@ export const tauriCore: Core = {
     await commands.setUnsaved(unsaved);
   },
   async onLeave(asked) {
-    await events.leaveAsked.listen(() => asked());
+    await events.leaveAsked.listen((event) => asked(event.payload.runs));
   },
   async leave() {
     await commands.leave();
@@ -39,10 +39,15 @@ export const tauriCore: Core = {
   },
   engines: () => commands.engines(),
   chooseElectricity: () => commands.chooseElectricity(),
+  beforeRun: (document) => commands.beforeRun(document),
   startRun: (document, inputs, options) => commands.startRun(document, inputs, options),
   async stopRun(id) {
     await commands.stopRun(id);
   },
+  async dismissRun(id) {
+    await commands.dismissRun(id);
+  },
+  lastRun: (document) => commands.lastRun(document),
   async showRuns(shown) {
     await commands.showRuns(shown);
   },
@@ -53,6 +58,7 @@ export const tauriCore: Core = {
     await commands.closeRun();
   },
   chooseRun: () => commands.chooseRun(),
+  runDocument: (run) => commands.runDocument(run),
   runStep: (run, id) => commands.runStep(run, id),
   runValues: (run) => commands.runValues(run),
   runValue: (run, id) => commands.runValue(run, id),

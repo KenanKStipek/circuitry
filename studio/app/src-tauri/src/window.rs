@@ -12,6 +12,7 @@ use tauri_plugin_window_state::{StateFlags, WindowExt};
 use tauri_specta::Event;
 
 use crate::commands::Studio;
+use crate::runs::StudioRuns;
 
 /// Opens the window that `tauri.conf.json` describes. macOS draws its buttons over the page's top
 /// bar, which leaves room for them. Windows and Linux keep the system's own title bar: people
@@ -61,18 +62,25 @@ fn is_the_page(url: &Url) -> bool {
         || (cfg!(debug_assertions) && url.host_str() == Some("localhost"))
 }
 
-/// The window should close, or the app quit, while the page has changes that aren't saved. The page
-/// asks the person, and calls `leave`.
+/// The window should close, or the app quit, while the page has changes that aren't saved or a run
+/// goes. The page asks the person, and calls `leave`.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
-pub struct LeaveAsked;
+pub struct LeaveAsked {
+    /// The runs that the Studio started and that go, when the app quits. A window that is closed
+    /// leaves them going, and doesn't say so.
+    runs: Vec<String>,
+}
 
 /// Asks the page before its unsaved changes are lost. Without any, nothing is asked.
 pub fn asks_the_page(app: &AppHandle) -> bool {
-    app.state::<Studio>().has_unsaved() && LeaveAsked.emit(app).is_ok()
+    app.state::<Studio>().has_unsaved() && (LeaveAsked { runs: Vec::new() }).emit(app).is_ok()
 }
 
+/// Quitting asks for the runs that go, too.
 pub fn quit(app: &AppHandle) {
-    if !asks_the_page(app) {
+    let runs = app.state::<StudioRuns>().going();
+    let asks = app.state::<Studio>().has_unsaved() || !runs.is_empty();
+    if !asks || (LeaveAsked { runs }).emit(app).is_err() {
         app.exit(0);
     }
 }

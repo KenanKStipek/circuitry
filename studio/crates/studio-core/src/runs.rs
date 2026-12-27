@@ -16,12 +16,15 @@ use oscilloscope_core::system;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::before_run::{self, Needed};
+pub use crate::before_run::{BeforeRun, Need};
+use crate::document::{self, Outline};
 use crate::engine::{self, Engine, EngineName};
 use crate::run_detail::{StepDetail, ValueDetail, Values};
 use crate::run_folder::{self, Launch, RunFolder};
 use crate::run_list::{self, Listing, RunList, RunListChange};
 use crate::run_reader::Computer;
-use crate::run_view::{RunChange, RunView};
+use crate::run_view::{LastStep, LocalZone, RunChange, RunView};
 use crate::run_watch::{self, Process, Source, Watched};
 use crate::settings::{SettingsFile, short_path};
 
@@ -51,6 +54,10 @@ pub struct RunOptions {
     pub label: Option<String>,
     /// electricity, if nothing is said.
     pub engine: Option<EngineName>,
+    /// The person was told what the document needs besides a model, and said yes. The answer holds
+    /// until it needs something else.
+    #[serde(default)]
+    pub allow: bool,
 }
 
 /// An input's name and its value, as text.
@@ -75,6 +82,22 @@ pub struct EngineInfo {
     pub new_enough: bool,
     /// Where it is, with `~` for the home folder.
     pub place: String,
+}
+
+/// The document that a run was of, as it was then.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RanDocument {
+    /// Where it is, or was.
+    pub path: Option<PathBuf>,
+    pub outline: Outline,
+}
+
+/// The latest run of a document.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct LastRun {
+    pub id: String,
+    pub is_going: bool,
+    pub steps: Vec<LastStep>,
 }
 
 /// A run that the Studio started and looks after until its engine is gone.
@@ -230,6 +253,21 @@ impl Runs {
         Ok(self.engines())
     }
 
+    /// What there is to say and to ask before *document* runs. Nothing of it is run.
+    pub fn before_run(&self, document: &Path) -> Result<BeforeRun, String> {
+        let (document, text) = read_whole(document)?;
+        let needed = Needed::of(&document)?;
+        let places = &self.computer.places;
+        let (folder, name) = folder_and_name(&document);
+        Ok(BeforeRun {
+            asks: !needed.is_allowed(places, &document),
+            needs: needed.needs(),
+            unsupported: unsupported(&text, &document),
+            inputs: document::inspect(folder, &name, &text, None).inputs,
+            last: before_run::last_inputs(places, &document),
+        })
+    }
+
     /// Starts a run of *document*, which is in the open *folder* or somewhere else. Answers with the
     /// run's id.
     pub fn start(
@@ -239,14 +277,23 @@ impl Runs {
         inputs: &[RunInput],
         options: &RunOptions,
     ) -> Result<String, String> {
-        let shown = document.file_name().unwrap_or(document.as_os_str());
-        let shown = shown.to_string_lossy();
-        let failed = |error: std::io::Error| format!("Can't read {shown}: {error}");
-        let document = whole_path(document).map_err(failed)?;
-        let text = std::fs::read_to_string(&document).map_err(failed)?;
+        let (document, text) = read_whole(document)?;
         let name = options.engine.unwrap_or(EngineName::Electricity);
         if name == EngineName::Electricity {
-            can_run(&text, &document)?;
+            let reasons = unsupported(&text, &document);
+            if !reasons.is_empty() {
+                return Err(reasons.join("\n"));
+            }
+        }
+        let needed = Needed::of(&document)?;
+        let places = &self.computer.places;
+        if !needed.is_allowed(places, &document) {
+            if !options.allow {
+                let needs = needed.needs().into_iter().map(|need| need.word);
+                let needs = needs.collect::<Vec<_>>().join(", ");
+                return Err(format!("Nobody has allowed it yet to use {needs}"));
+            }
+            needed.allow(places, &document)?;
         }
         let word = name.as_str();
         let engine = self.engine(name);
@@ -264,12 +311,15 @@ impl Runs {
         let beside = document.parent().unwrap_or(&document);
         let inputs = inputs.iter();
         let inputs = inputs.map(|input| (input.name.clone(), input.value.clone()));
+        let inputs: Vec<(String, String)> = inputs.collect();
+        // Without them the next form is empty, and this run goes all the same.
+        let _ = before_run::keep_inputs(places, &document, &inputs);
         let label = options.label.as_deref().map(str::trim);
         let launch = Launch {
             document: &document,
             text: &text,
             started_in: folder.as_deref().unwrap_or(beside),
-            inputs: &inputs.collect::<Vec<_>>(),
+            inputs: &inputs,
             label: label.filter(|label| !label.is_empty()),
             engine: &engine,
         };
@@ -412,6 +462,63 @@ impl Runs {
             ..Source::default()
         });
         Ok(id)
+    }
+
+    /// The document that the open run is of, if its text is still there.
+    pub fn document(&self, run: &str) -> Result<Option<RanDocument>, String> {
+        let state = self.shared.state();
+        let open = state.open.as_ref();
+        let open = open.filter(|open| open.run.source.id == run);
+        let reader = &open.ok_or("This run isn't open")?.run.reader;
+        let (text, files) = (reader.document_text(), reader.files.clone());
+        // The rest takes a moment, and the run goes on meanwhile.
+        drop(state);
+        let path = files.document.as_ref().or(files.document_copy.as_ref());
+        let Some((text, path)) = text.zip(path) else {
+            return Ok(None);
+        };
+        let (folder, name) = folder_and_name(path);
+        Ok(Some(RanDocument {
+            outline: document::check(folder, &name, &text, None).outline,
+            path: files.document,
+        }))
+    }
+
+    /// The latest run of *document* that there is something of, whoever started it.
+    pub fn last_run(&self, document: &Path) -> Option<LastRun> {
+        let document = whole_path(document).ok()?;
+        let places = &self.computer.places;
+        let own: Vec<RunFolder> = {
+            let state = self.shared.state();
+            state.own.iter().map(|own| own.folder.clone()).collect()
+        };
+        let mut listing = Listing::default();
+        listing.look(&self.computer, &own.iter().collect::<Vec<_>>());
+        let runs = listing.of_document(&document, places).into_iter();
+        let mut runs = runs.filter(|source| run_list::has_files(&source.files));
+        runs.find_map(|source| {
+            let now = now_rfc3339();
+            let mut run = Watched::new(source, &self.computer);
+            run.read(None);
+            let known = run.known(None);
+            let steps = run.moment(&known, &LocalZone, &now).last_steps(&now);
+            (!steps.is_empty()).then(|| LastRun {
+                id: run.source.id.clone(),
+                is_going: run.status.is_going(),
+                steps,
+            })
+        })
+    }
+
+    /// The runs that the Studio started and that go.
+    pub fn going(&self) -> Vec<String> {
+        let mut state = self.shared.state();
+        let own = state.own.iter_mut();
+        let own = own.filter_map(|own| {
+            let is_going = !own.is_over && own.process.is_there();
+            is_going.then(|| own.folder.name())
+        });
+        own.collect()
     }
 
     /// All of one step of the open run.
@@ -672,19 +779,31 @@ fn whole_path(path: &Path) -> std::io::Result<PathBuf> {
     }
 }
 
-/// Says why electricity can't run the document, before anything is started.
-fn can_run(text: &str, path: &Path) -> Result<(), String> {
+/// Where the document is, and its text.
+fn read_whole(document: &Path) -> Result<(PathBuf, String), String> {
+    let shown = document.file_name().unwrap_or(document.as_os_str());
+    let shown = shown.to_string_lossy();
+    let failed = |error: std::io::Error| format!("Can't read {shown}: {error}");
+    let document = whole_path(document).map_err(failed)?;
+    let text = std::fs::read_to_string(&document).map_err(failed)?;
+    Ok((document, text))
+}
+
+fn folder_and_name(document: &Path) -> (&Path, String) {
+    let name = document.file_name().unwrap_or(document.as_os_str());
+    let folder = document.parent().unwrap_or(document);
+    (folder, name.to_string_lossy().into_owned())
+}
+
+/// Why electricity can't run the document, before anything is started.
+fn unsupported(text: &str, path: &Path) -> Vec<String> {
     let options = InspectOptions {
         format: Format::of(path).unwrap_or_default(),
         path: Some(path.to_path_buf()),
         ..InspectOptions::default()
     };
     let reasons = inspect(text, &options).unsupported.into_iter();
-    let reasons: Vec<String> = reasons.map(|reason| reason.message).collect();
-    match reasons.is_empty() {
-        true => Ok(()),
-        false => Err(reasons.join("\n")),
-    }
+    reasons.map(|reason| reason.message).collect()
 }
 
 #[cfg(test)]

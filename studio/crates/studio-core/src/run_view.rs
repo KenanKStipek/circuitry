@@ -88,6 +88,19 @@ impl RunStatus {
     }
 }
 
+/// What a step of the document did in the latest run of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct LastStep {
+    /// Its place in the document as it was then: its `document_path`.
+    pub step: String,
+    pub name: String,
+    pub kind: String,
+    /// `3 passes · 21.1s`, and `13.4 kt · $0.05`.
+    pub lines: Vec<String>,
+    /// What it wrote last, in one line, and cut.
+    pub value: Option<String>,
+}
+
 /// osi's Totals line.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Type)]
 pub struct Totals {
@@ -767,8 +780,13 @@ impl<'a> Moment<'a> {
         Some(sent + received + model.kept_tokens_under(path, &self.flat))
     }
 
-    /// `≥` where a call in it has used tokens and said no price.
     fn cost(&self, path: &str) -> Option<String> {
+        let (usd, unpriced) = self.price(path);
+        (usd > 0.0).then(|| format::format_cost(usd, unpriced))
+    }
+
+    /// In dollars, and whether a call in it has used tokens and said no price.
+    fn price(&self, path: &str) -> (f64, bool) {
         let nodes = model::subtree_entries(path, &self.flat);
         let (mut usd, mut unpriced) = (0.0, false);
         for (_, node) in nodes {
@@ -778,7 +796,66 @@ impl<'a> Moment<'a> {
                 _ => unpriced |= sent + received > 0,
             }
         }
-        (usd > 0.0).then(|| format::format_cost(usd, unpriced))
+        (usd, unpriced)
+    }
+
+    /// What each step of the document did in the whole run, all its passes together.
+    pub fn last_steps(&self, now: &str) -> Vec<LastStep> {
+        #[derive(Default)]
+        struct Sum {
+            passes: u32,
+            time: u32,
+            tokens: u64,
+            usd: f64,
+            unpriced: bool,
+        }
+        let values = self.values(now).rows;
+        let mut steps: Vec<(LastStep, Sum)> = Vec::new();
+        for row in self.rows.iter().map(|row| self.step(row)) {
+            let (Some(step), Some(started)) = (&row.step, row.started) else {
+                continue;
+            };
+            let at = steps.iter().position(|(last, _)| last.step == *step);
+            let at = at.unwrap_or_else(|| {
+                let last = LastStep {
+                    step: step.clone(),
+                    name: row.name.clone(),
+                    kind: row.kind.clone(),
+                    lines: Vec::new(),
+                    value: None,
+                };
+                steps.push((last, Sum::default()));
+                steps.len() - 1
+            });
+            let (last, sum) = &mut steps[at];
+            let (usd, unpriced) = self.price(&row.id);
+            sum.passes += 1;
+            sum.time += row.ended.map_or(0, |ended| ended - started);
+            sum.tokens += self.tokens(&row.id).unwrap_or(0);
+            sum.usd += usd;
+            sum.unpriced |= unpriced;
+            let value = values.iter().find(|value| {
+                value.id.as_ref() == Some(&row.id) && !value.is_group && !value.short.is_empty()
+            });
+            // The last pass that has one.
+            last.value = value.map(|value| value.short.clone()).or(last.value.take());
+        }
+        let steps = steps.into_iter().map(|(last, sum)| {
+            let passes = (sum.passes > 1).then(|| format!("{} passes", sum.passes));
+            let tokens = (sum.tokens > 0).then(|| format::format_tokens(sum.tokens));
+            let cost = (sum.usd > 0.0).then(|| format::format_cost(sum.usd, sum.unpriced));
+            let line = |parts: [Option<String>; 2]| parts.into_iter().flatten().collect::<Vec<_>>();
+            let lines = [
+                line([passes, Some(time_text(sum.time))]),
+                line([tokens, cost]),
+            ];
+            let lines = lines.into_iter().filter(|line| !line.is_empty());
+            LastStep {
+                lines: lines.map(|line| line.join(" · ")).collect(),
+                ..last
+            }
+        });
+        steps.collect()
     }
 
     fn usual_time(&self, path: &str) -> Option<String> {

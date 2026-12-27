@@ -32,6 +32,10 @@ const COMMANDS: &[&str] = &[
     "run_step",
     "run_values",
     "run_value",
+    "before_run",
+    "dismiss_run",
+    "run_document",
+    "last_run",
 ];
 
 fn main() {

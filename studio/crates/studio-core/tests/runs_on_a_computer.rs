@@ -184,7 +184,10 @@ impl Page {
     }
 
     fn start(&self, document: &Path) -> String {
-        let options = RunOptions::default();
+        let options = RunOptions {
+            allow: true,
+            ..RunOptions::default()
+        };
         self.runs.start(document, None, &[], &options).unwrap()
     }
 }
@@ -271,6 +274,69 @@ fn files_that_somebody_chose_are_opened_as_a_run() {
 }
 
 #[test]
+fn a_document_that_needs_more_than_a_model_runs_only_after_a_yes() {
+    let desk = Desk::new();
+    let text = "effects:\n  - {type: tool, name: files, provider: shell, params: {command: ls}}\n";
+    let document = desk.document("list.yml", text);
+    let page = desk.open();
+    let before = page.runs.before_run(&document).unwrap();
+    assert!(before.asks);
+    assert_eq!(before.needs[0].word, "shell");
+    assert_eq!(before.needs[0].by, ["files · shell"]);
+    let options = RunOptions::default();
+    let error = page.runs.start(&document, None, &[], &options);
+    let error = error.unwrap_err();
+    assert!(
+        error.contains("allowed") || error.contains("installed"),
+        "{error}"
+    );
+    let plain = desk.document("plain.yml", QUICK);
+    assert!(!page.runs.before_run(&plain).unwrap().asks);
+}
+
+#[test]
+fn the_latest_run_of_a_document_tells_what_each_step_did() {
+    let desk = Desk::new();
+    let entry = desk.has_run("issue", true);
+    let page = desk.open();
+    let document = Path::new(&entry.orchestration);
+    let last = page.runs.last_run(document).unwrap();
+    assert!(!last.is_going);
+    let step = |place: &str| last.steps.iter().find(|step| step.step == place).unwrap();
+    let review = step("effects[1].then[0].body[1]");
+    assert_eq!(
+        (review.name.as_str(), review.kind.as_str()),
+        ("review", "prompt")
+    );
+    assert_eq!(review.lines, ["3 passes · 21.1s", "13.4 kt · $0.05"]);
+    assert!(
+        review.value.as_ref().unwrap().contains("Approve"),
+        "{review:?}"
+    );
+    assert_eq!(step("effects[0]").lines, ["0.0s"]);
+    // Another document has none.
+    assert_eq!(page.runs.last_run(&desk.document("quick.yml", QUICK)), None);
+}
+
+#[test]
+fn an_open_run_has_the_document_that_made_it() {
+    let desk = Desk::new();
+    let entry = desk.has_run("issue", true);
+    let mut page = desk.open();
+    page.runs.show_list(true);
+    page.wait("line", |page| !page.list.lines.is_empty());
+    let id = page.list.lines[0].id.clone();
+    assert!(page.runs.document(&id).is_err(), "it isn't open");
+    page.runs.open(&id).unwrap();
+    let document = page.runs.document(&id).unwrap().unwrap();
+    assert_eq!(document.path, Some(PathBuf::from(entry.orchestration)));
+    assert_eq!(
+        document.outline.steps[1].name.as_ref().unwrap().text,
+        "triage"
+    );
+}
+
+#[test]
 fn a_document_that_electricity_cannot_run_is_refused_with_the_reason() {
     let desk = Desk::new();
     let document = desk.document(
@@ -326,7 +392,7 @@ fn a_run_goes_from_its_start_into_osis_registry_and_history() {
     };
     let options = RunOptions {
         label: Some("Mine".to_string()),
-        engine: None,
+        ..RunOptions::default()
     };
     let folder = document.parent();
     let id = page.runs.start(&document, folder, &[input], &options);

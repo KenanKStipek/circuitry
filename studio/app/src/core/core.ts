@@ -1,5 +1,6 @@
 import type {
   AppInfo as BoundAppInfo,
+  BeforeRun_Serialize,
   Changes_Serialize,
   Condition_Serialize,
   Engines_Serialize,
@@ -7,12 +8,14 @@ import type {
   FileText,
   Inspection_Serialize,
   Key_Serialize,
+  LastRun_Serialize,
   Look_Serialize,
   MenuCommand_Deserialize,
   OpenedFolder_Serialize,
   OpenFile,
   Outline_Serialize,
   RunChange_Serialize,
+  RunDocument_Serialize,
   RunInput,
   RunLine_Serialize,
   RunList_Serialize,
@@ -60,6 +63,12 @@ export type Look = Look_Serialize;
 export type Written = Written_Serialize;
 export type Engines = Engines_Serialize;
 export type RunOptions = RunOptions_Serialize;
+/** What there is to say and to ask before a document runs. */
+export type BeforeRun = BeforeRun_Serialize;
+/** The document that a run is of, as it was then, and its path in the open folder. */
+export type RunDocument = RunDocument_Serialize;
+/** What each step did in the latest run of a document. */
+export type LastRun = LastRun_Serialize;
 export type RunNews = RunNews_Serialize;
 export type RunView = RunView_Serialize;
 export type RunChange = RunChange_Serialize;
@@ -103,8 +112,8 @@ export interface Core {
   setMenu(commands: MenuCommand[], onChosen: (id: string) => void): Promise<void>;
   /** Whether something isn't saved. While that is so, closing the window or quitting asks the page first. */
   setUnsaved(unsaved: boolean): Promise<void>;
-  /** The window should close, or the app quit, while something isn't saved. */
-  onLeave(asked: () => void): Promise<void>;
+  /** The window should close, or the app quit, while something isn't saved or, when it quits, while these runs go. */
+  onLeave(asked: (runs: string[]) => void): Promise<void>;
   /** Goes on with what `onLeave` told of, without asking again. */
   leave(): Promise<void>;
   /** The page is drawn and can be used. */
@@ -113,10 +122,19 @@ export interface Core {
   engines(): Promise<Engines>;
   /** Asks for the electricity to use, with the system's dialog. Answers with null for "never mind". */
   chooseElectricity(): Promise<Engines | null>;
-  /** Starts a run of a document of the open folder, by its path in it. Answers with the run's id. */
+  /** What a document of the open folder needs and takes. Nothing of it is run. */
+  beforeRun(document: string): Promise<BeforeRun>;
+  /**
+   * Starts a run of a document of the open folder, by its path in it. Answers with the run's id. One
+   * that needs more than a model is refused until somebody said yes (`allow`) to what `beforeRun` told.
+   */
   startRun(document: string, inputs: RunInput[], options: RunOptions): Promise<string>;
   /** Asks a run that the Studio started to stop. The second time it ends at once. */
   stopRun(id: string): Promise<void>;
+  /** Takes a finished run out of the list. */
+  dismissRun(id: string): Promise<void>;
+  /** What each step of a document of the open folder did in the latest run of it. */
+  lastRun(document: string): Promise<LastRun | null>;
   /** While the list of runs is shown, the news tell it, and then what changes in it. */
   showRuns(shown: boolean): Promise<void>;
   /** Opens a run: the news tell it, and then what changes in it, until another one is opened or it is closed. */
@@ -124,6 +142,8 @@ export interface Core {
   closeRun(): Promise<void>;
   /** Asks for the files of a run with the system's dialog. Answers with the id to open it by, or null for "never mind". */
   chooseRun(): Promise<string | null>;
+  /** The document of the open run, or null if its text is gone. */
+  runDocument(run: string): Promise<RunDocument | null>;
   /** All of one step of the open run, or null if it isn't there. */
   runStep(run: string, id: string): Promise<StepDetail | null>;
   /** Everything the open run has written, each value in a line. */

@@ -118,7 +118,7 @@ describe("leaving the window", () => {
     let ask = () => {};
     const leave = vi.fn(async () => {});
     const setUnsaved = vi.fn(async (_unsaved: boolean) => {});
-    const onLeave: Core["onLeave"] = async (asked) => void (ask = asked);
+    const onLeave: Core["onLeave"] = async (asked) => void (ask = () => asked([]));
     const { studio, press } = await open({ core: { leave, setUnsaved, onLeave } });
     await press("o", { ctrlKey: true });
     const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
