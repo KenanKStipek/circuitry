@@ -863,10 +863,17 @@ impl PlanTree {
             registry: Registry::from_runtime(runtime).ok(),
             runtime,
         };
+        // A document of the library cache is somebody else's, as in a run: it
+        // finds a file that came with it before one of the user's.
+        let given = program.document.as_ref().map(|doc| &doc.path_as_given);
+        let came_in = given
+            .map(Path::new)
+            .filter(|path| library::is_cached(path, runtime))
+            .map(|path| library::library_root(path, runtime));
         let mut ctx = WalkCtx {
             working_dir,
             base_dir: base_dir.as_deref(),
-            came_in: None,
+            came_in: came_in.as_deref(),
             libraries: &libraries,
             cycle_guard: &mut cycle_guard,
             all_paths: &mut all_paths,
@@ -3385,11 +3392,15 @@ effects:
     }
 
     fn plan_with_libraries(document: &str, files: &[(&str, &str)]) -> PlanTree {
+        let files = [files, &[("docs/main.yml", document)]].concat();
+        plan_of("docs/main.yml", &files)
+    }
+
+    /// The plan of *main*, one of *files*.
+    fn plan_of(main: &str, files: &[(&str, &str)]) -> PlanTree {
         let dir = tempfile::tempdir().unwrap();
         let config = a_project_with_libraries(dir.path(), files);
-        let main = dir.path().join("docs/main.yml");
-        std::fs::create_dir_all(main.parent().unwrap()).unwrap();
-        std::fs::write(&main, document).unwrap();
+        let main = dir.path().join(main);
         let program = compile(&main, Some(&config), &indexmap::IndexMap::new()).unwrap();
         PlanTree::from_program_with_config(&program, Some(&config), Some(dir.path()))
     }
@@ -3462,6 +3473,23 @@ effects:
             plan.leaf_paths(),
             ["prime.u", "prime.u.p", "prime.u.p.its_own"]
         );
+    }
+
+    /// So does one that is run by its own path in the library cache.
+    #[test]
+    fn a_cached_document_that_is_run_itself_uses_the_file_that_came_with_it() {
+        let yields = |name: &str| ONE_YIELD.replace("NAME", name);
+        let uses_a_part = "effects: [{type: use, name: p, path: part.yml}]\n";
+        let files = [
+            ("cache/hub/abc/main.yml", uses_a_part),
+            ("cache/hub/abc/part.yml", &yields("its_own")),
+            ("docs/main.yml", uses_a_part),
+            ("part.yml", &yields("the_users")),
+        ];
+        let plan = plan_of("cache/hub/abc/main.yml", &files);
+        assert_eq!(plan.leaf_paths(), ["prime.p", "prime.p.its_own"]);
+        let plan = plan_of("docs/main.yml", &files);
+        assert_eq!(plan.leaf_paths(), ["prime.p", "prime.p.the_users"]);
     }
 
     #[test]
