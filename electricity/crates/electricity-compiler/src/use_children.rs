@@ -1298,7 +1298,7 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             let file = dir.join("child.toon");
-            fs::set_permissions(&file, fs::Permissions::from_mode(0)).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
             // (Nothing is closed to root.)
             if fs::read(&file).is_err() {
                 let is_it = |it: &super::NotRead| it.name == "child.toon" && it.digest.is_none();

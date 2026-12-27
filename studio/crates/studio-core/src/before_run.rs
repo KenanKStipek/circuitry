@@ -753,7 +753,7 @@ effects:
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&child, PermissionsExt::from_mode(0)).unwrap();
+            std::fs::set_permissions(&child, PermissionsExt::from_mode(0o000)).unwrap();
             // (Nothing is closed to root.)
             if std::fs::read(&child).is_err() {
                 let needed = of();
