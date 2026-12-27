@@ -1034,6 +1034,8 @@ struct Observer<'a> {
     /// read, by `effect_complete`) can never carry a stale value from
     /// an unrelated effect into this one's own line.
     pending_totals_meta: std::cell::RefCell<Option<Value>>,
+    /// What the run has to say at its end, for [`run::RunResult::warnings`].
+    warnings: std::cell::RefCell<Vec<String>>,
 }
 
 impl RunObserver for Observer<'_> {
@@ -1089,6 +1091,10 @@ impl RunObserver for Observer<'_> {
         if let Some(mirror) = self.live_state {
             mirror.mark_pending();
         }
+    }
+
+    fn warning(&self, message: &str) {
+        self.warnings.borrow_mut().push(message.to_string());
     }
 
     fn register_child_graft(&self, node_path: &EffectPath, child_root: &electricity_vm::NodeRef) {
@@ -2783,6 +2789,7 @@ pub async fn run_orchestration_with_config(
         live_state: live_mirror.as_ref(),
         next_instance: std::cell::Cell::new(0),
         pending_totals_meta: std::cell::RefCell::new(None),
+        warnings: std::cell::RefCell::new(Vec::new()),
     };
 
     let model = effective.model.clone().unwrap_or_default();
@@ -2860,6 +2867,8 @@ pub async fn run_orchestration_with_config(
         }
         None => exec_fut.await,
     };
+
+    warnings.extend(observer.warnings.take());
 
     let wall_time_s = run_t0.elapsed().as_secs_f64();
     let (ok, error, signal) = match exec_result {

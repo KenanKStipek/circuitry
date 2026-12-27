@@ -230,9 +230,9 @@ def test_documents_of_every_library_give_the_same_state(world: World) -> None:
     assert prime["old_field"]["meta"]["library_ref"]["source"] == "shelf"
     pin = prime["fetched"]["meta"]["library_ref"]
     assert (pin["sha"], pin["cache_path"]) == ("abc", str(world.hub))
-    # Every one that was used, once.
+    # Every one that was used, once, and first the one of `mine.yml`.
     pins = [pin["ref"] for pin in said.state["runtime"]["library_refs"]]
-    assert pins[:3] == ["shelf:greet", "greet", "both"]
+    assert pins[:4] == ["hub:part", "shelf:greet", "greet", "both"]
     assert len(pins) == len(set(pins))
 
 
@@ -793,3 +793,54 @@ def test_a_resumed_run_keeps_what_it_used(world: World) -> None:
         world.write(second, {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "no"}})
     assert states[0] == states[1]
     assert [pin["ref"] for pin in states[0]] == ["first", "second"]
+
+
+def _fetched_again(world: World, commit: str) -> None:
+    """What `cof library refresh hub` leaves when the repository is at *commit* now."""
+    cache = world.hub.parent
+    shutil.copytree(world.hub, cache / commit)
+    (cache / "index.json").write_text(json.dumps({"sha": commit}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("moves", [False, True], ids=["same-commit", "another-commit"])
+def test_a_resumed_run_goes_on_with_the_list_of_nested_documents(world: World, moves: bool) -> None:
+    fails = {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "no"}}
+    for name in ("before", "twice"):
+        world.write(world.hub / f"{name}.yml", says(name))
+        world.write(world.case / f"uses_{name}.yml", uses(ref=f"hub:{name}"))
+    switch = world.write(world.case / "switch.yml", fails)
+    document = world.write(
+        world.case / "doc.yml",
+        uses("done", path="uses_before.yml"),
+        uses("first", path="uses_twice.yml"),
+        uses("fails", path="switch.yml"),
+        uses("second", path="uses_twice.yml"),
+        uses("third", path="uses_twice.yml"),
+    )
+    saved = []
+    for engine in ENGINES:
+        said = world.one(engine, document)
+        assert [pin["ref"] for pin in said.state["runtime"]["library_refs"]] == ["hub:before", "hub:twice"]
+        assert "_library_pins" not in said.state["runtime"]["effective_settings"]["runtime"]
+        saved.append(world.case / f"saved-{engine}.json")
+        saved[-1].write_text((world.case / f"{engine}.json").read_text(encoding="utf-8"), encoding="utf-8")
+    world.write(switch, says("mended"))
+    commit = "abc"
+    if moves:
+        commit = "def4567890"
+        _fetched_again(world, commit)
+    lists = []
+    for engine, state in zip(ENGINES, saved, strict=True):
+        said = world.one(engine, document, "--state", str(state), "--resume", "state")
+        assert said.ok, said.error
+        lists.append(_untimed(said.state["runtime"]["library_refs"]))
+        # Once, though two steps use it now, and not about the one that is done.
+        warned = (
+            "Warning: use 'hub:twice': it is at commit def4567 now; the run that is being resumed used abc."
+        )
+        told = " ".join(said.everything.split())
+        assert told.count("it is at commit") == moves, told
+        assert (warned.removeprefix("Warning: ") in told) == moves, told
+    assert lists[0] == lists[1]
+    used = [("hub:before", "abc"), ("hub:twice", "abc")]
+    assert [(pin["ref"], pin["sha"]) for pin in lists[0]] == used + [("hub:twice", commit)] * moves

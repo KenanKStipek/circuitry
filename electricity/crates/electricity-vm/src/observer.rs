@@ -93,11 +93,8 @@ pub trait RunObserver {
     /// not this trait), never a promise of one write per call.
     fn write(&self) {}
 
-    /// A run-time warning with no effect of its own to attach it to --
-    /// Circuitry's own stderr `WARNING: ...` lines (issue #442). Adding
-    /// the hook itself is issue #449's job (item 7); the
-    /// CLI's own stderr writer that turns a call here into a printed
-    /// line is #442's own PR, built on top of this seam once it lands.
+    /// A warning about the run as a whole, for the ones that its caller gets
+    /// with the result (`RunResult.warnings`).
     fn warning(&self, _message: &str) {}
 
     /// An isolated child run's own root, registered once -- a `use`

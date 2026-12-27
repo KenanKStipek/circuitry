@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -24,7 +26,12 @@ import yaml
 from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.library_sources import LibraryRegistry
 from circuitry.cli.runtime_shim import RunRequest, run, validate
-from circuitry.core.library_ref import LibraryRefError, resolve_ref
+from circuitry.core.library_ref import (
+    LibraryPins,
+    LibraryRefError,
+    ResolvedRef,
+    resolve_ref,
+)
 
 REPO = "owner/name"
 SHA = "abc1234567890abc1234567890abc1234567890a"
@@ -294,6 +301,87 @@ def test_second_run_succeeds_with_the_network_unplugged(
     second_pin = next(p for p in second.state["runtime"]["library_refs"] if p["source"] == "hub")
     assert second_pin["sha"] == first_pin["sha"] == SHA
     assert second_pin["cache_path"] == first_pin["cache_path"]
+
+
+# ── A resumed run and its list (#1057) ──────────────────────────────
+
+
+def _resolved(ref: str, sha: str | None) -> ResolvedRef:
+    return ResolvedRef(ref=ref, source="hub", path=Path(sha or "folder") / f"{ref}.yml", sha=sha)
+
+
+def test_a_resumed_run_warns_once_for_a_ref_at_another_commit() -> None:
+    saved = [_resolved(ref, sha).as_pin() for ref, sha in (("same", "a" * 40), ("moved", "a" * 40), ("local", None))]
+    pins = LibraryPins(saved)
+    for ref, sha in (("same", "a" * 40), ("moved", "b" * 40), ("moved", "b" * 40), ("local", None)):
+        pins.record(_resolved(ref, sha))
+    assert [(pin["ref"], pin["sha"]) for pin in pins.entries()] == [
+        ("same", "a" * 40), ("moved", "a" * 40), ("local", None), ("moved", "b" * 40),
+    ]  # fmt: skip
+    warned = "use 'moved': it is at commit bbbbbbb now; the run that is being resumed used aaaaaaa."
+    assert pins.take_warnings() == [warned]
+    assert pins.take_warnings() == []
+
+
+def test_what_isnt_a_list_of_entries_in_a_saved_state_is_left_out() -> None:
+    assert LibraryPins({"ref": "x"}).entries() == []
+    assert LibraryPins(["x", None, {"ref": "y"}]).entries() == [{"ref": "y"}]
+
+
+def test_branches_that_use_an_entry_at_the_same_time_record_it_once() -> None:
+    pins, together = LibraryPins(), threading.Barrier(8)
+
+    def branch() -> None:
+        together.wait(timeout=30)
+        for number in range(50):
+            pins.record(_resolved(f"doc{number}", None))
+
+    with ThreadPoolExecutor(8) as pool:
+        for done in [pool.submit(branch) for _ in range(8)]:
+            done.result()
+    refs = [pin["ref"] for pin in pins.entries()]
+    assert sorted(refs) == sorted(f"doc{number}" for number in range(50))
+
+
+def test_a_failed_run_that_was_resumed_has_the_warning_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    FakeGitHub(HUB_TREE).install(monkeypatch)
+    cfg = _config(tmp_path)
+    _refresh_hub(cfg)
+    first = _run(_chain_root(tmp_path), cfg)
+    saved = first.state["runtime"]["library_refs"]
+    for pin in saved:
+        if pin["source"] == "hub":
+            pin["sha"] = "0" * 40
+    fails = {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "no"}}
+    root = _write(
+        tmp_path / "root.yml",
+        {"effects": [{"type": "use", "name": "kid", "path": "kid.yml"}, fails]},
+    )
+    _write(
+        tmp_path / "kid.yml",
+        {"effects": [{"type": "use", "name": "hub_step", "ref": "hub:pipeline", "inputs": {"document": "A draft."}}]},
+    )
+    warned = f"use 'hub:pipeline': it is at commit {SHA[:7]} now; the run that is being resumed used 0000000."
+    for resume in (True, False):
+        result = run(
+            RunRequest(
+                orchestration_path=root,
+                state_path=None,
+                out_path=None,
+                dry_run=False,
+                validate_only=False,
+                config=cfg,
+                adapter=_mock_adapter(),
+                initial_state={"runtime": {"library_refs": saved}},
+                resume=resume,
+            )
+        )
+        assert not result.ok
+        commits = [pin["sha"] for pin in result.state["runtime"]["library_refs"] if pin["ref"] == "hub:pipeline"]
+        assert commits == (["0" * 40, SHA] if resume else [SHA])
+        assert (warned in result.warnings) == resume, result.warnings
 
 
 # ── AC 2: an unfetched source fails before anything runs ─────────────────────

@@ -48,6 +48,9 @@ from ..core.finding import Finding
 from ..core.interface_inputs import check_interface_inputs
 from ..core.label import clean_label as _clean_label
 from ..core.label import render_document_label
+from ..core.library_ref import PINS_KEY as LIBRARY_PINS_KEY
+from ..core.library_ref import STATE_KEY as LIBRARY_REFS_KEY
+from ..core.library_ref import LibraryPins
 from ..core.outputs import normalize_outputs
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.problems import finding_of, problems
@@ -769,8 +772,7 @@ def run(req: RunRequest) -> RunResult:
                 raise AllowlistError(
                     "Allowlist enforcement failed: " + "; ".join(profile_denials)
                 )
-        # One shared dict for the whole run: `use` effects append their library
-        # pins to it as they resolve, at any nesting depth.
+        # One shared dict for the whole run.
         runtime_config = effective.runtime if effective.runtime is not None else {}
         # Every internal value this function and its callees install below
         # lives on this same shared dict under an `_`-prefixed name, read
@@ -875,6 +877,11 @@ def run(req: RunRequest) -> RunResult:
                 }
                 raise RuntimeError(f"Failed to load persisted state: {e}") from e
 
+        saved_runtime = state.get("runtime") if req.resume else None
+        runtime_config[LIBRARY_PINS_KEY] = LibraryPins(
+            saved_runtime.get(LIBRARY_REFS_KEY) if isinstance(saved_runtime, dict) else None
+        )
+
         # Top-level `interface.inputs`: the same required/type contract
         # `use:` children get, enforced here once so every surface that
         # reaches `run()` (cof run, the SDK, REST, MCP, the scheduler)
@@ -974,7 +981,13 @@ def run(req: RunRequest) -> RunResult:
         _snapshot_runtime = {
             k: v
             for k, v in effective.runtime.items()
-            if k not in (_CONCURRENCY_LIMITER_KEY, APPROVED_FILES_KEY, UNCHOSEN_MODEL_KEY)
+            if k
+            not in (
+                _CONCURRENCY_LIMITER_KEY,
+                APPROVED_FILES_KEY,
+                UNCHOSEN_MODEL_KEY,
+                LIBRARY_PINS_KEY,
+            )
             and (not _hides_settings or k in ORCHESTRATION_RUNTIME_KEYS)
         }
         state["runtime"]["effective_settings"] = {
@@ -1432,7 +1445,7 @@ def run(req: RunRequest) -> RunResult:
         )
         runtime.execute(store=store)
 
-        _record_library_pins(state, runtime_config)
+        _record_library_pins(state, runtime_config, warnings)
         state["runtime"]["last_run"]["completed_at"] = _now_iso()
         state["runtime"]["last_run"]["totals"] = totals_accumulator.totals(
             wall_time_s=time.monotonic() - _run_t0
@@ -1521,7 +1534,7 @@ def run(req: RunRequest) -> RunResult:
         try:
             # Pins resolved before the failure still describe what this run
             # reached for — keep them for the post-mortem.
-            _record_library_pins(state, runtime_config)
+            _record_library_pins(state, runtime_config, warnings)
             if run_id is None:
                 run_id = str(uuid4())
             # Written before on_run_failure runs (not after, as success's
@@ -1716,20 +1729,16 @@ def _compose_progress_observers(
 
 
 def _record_library_pins(
-    state: dict[str, Any], runtime_config: dict[str, Any] | None
+    state: dict[str, Any], runtime_config: dict[str, Any] | None, warnings: list[str]
 ) -> None:
-    """Copy the run's `use ref:` pins into `runtime.library_refs`.
-
-    Each pin carries source, ref, resolved path, and — for SHA-pinned remote
-    sources — the commit and cache directory it was served from, which is what
-    a later offline re-run reproduces.
-    """
-    from ..core.library_ref import STATE_KEY, collect_pins
-
-    pins = collect_pins(runtime_config)
-    if not pins:
+    """Put the library entries that the run has used into `runtime.library_refs`,
+    and what there is to say about them into *warnings*."""
+    pins = (runtime_config or {}).get(LIBRARY_PINS_KEY)
+    if not isinstance(pins, LibraryPins):  # It failed before it had a list.
         return
-    state.setdefault("runtime", {})[STATE_KEY] = pins
+    warnings.extend(pins.take_warnings())
+    if entries := pins.entries():
+        state.setdefault("runtime", {})[LIBRARY_REFS_KEY] = entries
 
 
 def _relative_to_root(path: str, root_dir: Path) -> str:

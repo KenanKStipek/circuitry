@@ -2044,7 +2044,13 @@ Every `ref:` that resolves through a library source is recorded in the run state
 }
 ```
 
-For a `github` source, `sha` is the pinned commit the cache was fetched at and `cache_path` is the directory it was served from — which is what makes a later run reproduce the identical tree with **no network access at all** (only `cof library refresh` ever fetches). Local sources (`curation`, `folder`) have no commit to pin, so `sha` and `cache_path` are `null` and the resolved `path` is the record. Pins are recorded at every nesting depth, so a ref three orchestrations deep still shows up in the root run state.
+For a `github` source, `sha` is the commit that the cache was at and `cache_path` is the directory it was served from. Local sources (`curation`, `folder`) have no commit, so `sha` and `cache_path` are `null` and the resolved `path` is the record.
+
+There is one list for the run. It has every library document that ran, once, in the order of their first use, however deep it was used: in a child's child, a loop, a branch, a generated plan or the parts of a decomposed prompt.
+
+The list is a record, and nothing reads it to choose a commit. A `ref` always resolves to what the cache has. Only `cof library refresh` changes that, so until then every run gets the same documents, without the network.
+
+A run that is resumed goes on with the saved list, so the documents of finished steps stay on it. If a `ref` that it uses is at another commit by now, both entries are in the list, and the run warns once: ``use 'hub:utilities/critique': it is at commit def4567 now; the run that is being resumed used abc1234.``
 
 **Unfetched sources fail early:**
 
