@@ -373,6 +373,17 @@ pub(crate) struct NamedChild {
     /// go on without it.
     pub(crate) tolerant: bool,
     pub(crate) validate: bool,
+    /// Where the step is: `effects[0].then[1]`.
+    pub(crate) place: String,
+}
+
+impl NamedChild {
+    pub(crate) fn kind(&self) -> Kind {
+        match self.field {
+            "ref" => Kind::Ref,
+            _ => Kind::Path,
+        }
+    }
 }
 
 /// `core/cycle_check.py::_use_effects_by_tolerance`, of those that name a
@@ -381,17 +392,26 @@ pub(crate) fn named_children(document: &Value, tolerant: bool) -> Vec<NamedChild
     let mut out = Vec::new();
     let effects = dict_get(document, "effects").filter(|effects| is_truthy(effects));
     let effects = effects.or_else(|| dict_get(document, "steps"));
-    for effects in [effects, dict_get(document, "finally")] {
-        walk_named_children(effects, tolerant, &mut out);
+    for (key, effects) in [
+        ("effects", effects),
+        ("finally", dict_get(document, "finally")),
+    ] {
+        walk_named_children(effects, key, tolerant, &mut out);
     }
     out
 }
 
-fn walk_named_children(effects: Option<&Value>, tolerant: bool, out: &mut Vec<NamedChild>) {
+fn walk_named_children(
+    effects: Option<&Value>,
+    place: &str,
+    tolerant: bool,
+    out: &mut Vec<NamedChild>,
+) {
     let Some(Value::List(effects)) = effects else {
         return;
     };
-    for effect in effects {
+    for (index, effect) in effects.iter().enumerate() {
+        let place = format!("{place}[{index}]");
         let Some(dict) = effect.as_dict() else {
             continue;
         };
@@ -401,9 +421,11 @@ fn walk_named_children(effects: Option<&Value>, tolerant: bool, out: &mut Vec<Na
         let tolerant = tolerant || absorbs(&effect_type, &on_error);
         if effect_type != "use" {
             let own = dict_get(effect, "effects").filter(|effects| is_truthy(effects));
-            walk_named_children(own.or_else(|| dict_get(effect, "steps")), tolerant, out);
+            let own = own.or_else(|| dict_get(effect, "steps"));
+            walk_named_children(own, &format!("{place}.effects"), tolerant, out);
             for field in ["then", "else", "body", "finally"] {
-                walk_named_children(dict_get(effect, field), tolerant, out);
+                let inner = dict_get(effect, field);
+                walk_named_children(inner, &format!("{place}.{field}"), tolerant, out);
             }
             continue;
         }
@@ -419,6 +441,7 @@ fn walk_named_children(effects: Option<&Value>, tolerant: bool, out: &mut Vec<Na
                 value: value.to_string(),
                 tolerant,
                 validate: dict_get(effect, "validate").is_none_or(is_truthy),
+                place,
             });
         }
     }

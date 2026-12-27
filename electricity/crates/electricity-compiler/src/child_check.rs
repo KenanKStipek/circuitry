@@ -7,7 +7,7 @@ use crate::finding::{Code, Finding, messages};
 use crate::library_sources::{Entry, Registry};
 use crate::prompt_files::document_path;
 use crate::use_children::{
-    Kind, NamedChild, find_file, follow_use, load_child, named_children, not_found_message, start,
+    NamedChild, find_file, follow_use, load_child, named_children, not_found_message, start,
 };
 use crate::{DocumentOrigin, compile_document, groups, library, project_root, provider_names};
 use electricity_value::Value;
@@ -33,6 +33,7 @@ pub(crate) fn child_findings(
         seen: HashSet::new(),
         seen_entries: HashSet::new(),
         found: Vec::new(),
+        root_step: None,
     };
     let using = Using {
         folder: folder.clone(),
@@ -51,7 +52,7 @@ pub(crate) fn child_findings(
             Err(_) => found.label,
         };
         let sentence = format!("{shown}: {}", found.message);
-        let finding = Finding::at("", Code::ChildDocument, sentence);
+        let finding = Finding::at(found.place, Code::ChildDocument, sentence);
         match found.tolerant {
             true => warnings.push(finding),
             false => errors.push(finding),
@@ -75,6 +76,7 @@ struct Problem {
     label: String,
     message: String,
     tolerant: bool,
+    place: String,
 }
 
 struct ChildCheck<'a> {
@@ -86,6 +88,8 @@ struct ChildCheck<'a> {
     seen: HashSet<(PathBuf, bool, bool)>,
     seen_entries: HashSet<(PathBuf, bool)>,
     found: Vec<Problem>,
+    /// Where the step of the first document is that is being followed.
+    root_step: Option<String>,
 }
 
 impl ChildCheck<'_> {
@@ -102,6 +106,7 @@ impl ChildCheck<'_> {
             label: label.to_string(),
             message,
             tolerant,
+            place: self.root_step.clone().unwrap_or_default(),
         });
     }
 
@@ -121,12 +126,19 @@ impl ChildCheck<'_> {
 
     fn visit(&mut self, document: &Value, using: &Using) {
         let children = named_children(document, using.tolerant);
-        for child in children.iter().filter(|child| child.field != "ref") {
-            self.check_file(child, using);
-        }
-        for child in children.iter().filter(|child| child.field == "ref") {
-            let folder = using.folder.as_deref();
-            self.check_entry(child, folder, using.came_in.as_deref());
+        let (entries, files): (Vec<_>, Vec<_>) =
+            children.iter().partition(|child| child.field == "ref");
+        let is_root = self.root_step.is_none();
+        for child in files.into_iter().chain(entries) {
+            if is_root {
+                self.root_step = Some(child.place.clone());
+            }
+            if child.field == "ref" {
+                let folder = using.folder.as_deref();
+                self.check_entry(child, folder, using.came_in.as_deref());
+            } else {
+                self.check_file(child, using);
+            }
         }
     }
 
@@ -227,11 +239,7 @@ impl ChildCheck<'_> {
         let Ok(registry) = Registry::from_runtime(self.runtime) else {
             return;
         };
-        let kind = match child.field {
-            "ref" => Kind::Ref,
-            _ => Kind::Path,
-        };
-        let named = (kind, child.value.clone());
+        let named = (child.kind(), child.value.clone());
         let Some(found) = follow_use(&named, folder, came_in, Some(&registry), self.runtime) else {
             return;
         };

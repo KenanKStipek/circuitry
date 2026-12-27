@@ -1007,7 +1007,8 @@ def test_check_names_the_used_document_that_has_an_unknown_tool(tmp_path: Path) 
     (error,) = report["errors"]
     assert error.startswith("child.yml: Orchestration ")
     assert "  - effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'?" in error
-    assert report["problems"][0]["code"] == "child-document"
+    problem = report["problems"][0]
+    assert (problem["code"], problem["document_path"]) == ("child-document", "effects[0]")
     root.write_text(
         "effects:\n  - {type: use, name: u, path: child.yml, on_error: skip}\n", encoding="utf-8"
     )

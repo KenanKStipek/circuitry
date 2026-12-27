@@ -1848,7 +1848,7 @@ def _use_path_child_check_errors(
     *file_cache*, when given, is `cof check`'s own cache (#405), passed
     straight through to :func:`check_use_path_children`.
     """
-    from ..core.cycle_check import check_use_path_children
+    from ..core.cycle_check import ChildProblem, check_use_path_children
 
     root_dir = document_folder(orchestration_path)
     failures, soft = check_use_path_children(
@@ -1860,9 +1860,12 @@ def _use_path_child_check_errors(
         file_cache=file_cache,
     )
 
-    def render(pairs: list[tuple[str, str]]) -> list[str]:
+    def render(found: list[ChildProblem]) -> list[str]:
         return [
-            f"{_relative_to_root(label, root_dir)}: {message}" for label, message in pairs
+            Finding(
+                f"{_relative_to_root(label, root_dir)}: {message}", "child-document", place
+            )
+            for label, message, place in found
         ]
 
     return render(failures), render(soft)
@@ -2252,17 +2255,19 @@ def _validate(
         )
         lint_warnings += _coded(image_warnings, "image-not-sent")
 
-        from ..core.cycle_check import detect_cycles
-        cycle = detect_cycles(
+        from ..core.cycle_check import find_cycle
+
+        found_cycle = find_cycle(
             orch,
             root_path=orchestration_path,
             runtime=(config.runtime if config is not None else None),
             file_cache=file_cache,
         )
-        if cycle is not None:
+        if found_cycle is not None:
+            cycle, place = found_cycle
             return {
                 "ok": False,
-                "errors": [Finding(f"Cycle: {' → '.join(cycle)}", "use-cycle")],
+                "errors": [Finding(f"Cycle: {' → '.join(cycle)}", "use-cycle", place)],
                 "warnings": lint_warnings,
             }
 
@@ -2288,13 +2293,10 @@ def _validate(
         if child_check_errors:
             return {
                 "ok": False,
-                "errors": _coded(child_check_errors, "child-document"),
+                "errors": child_check_errors,
                 "warnings": lint_warnings,
             }
-        lint_warnings = [
-            *lint_warnings,
-            *_coded(child_check_warnings, "child-document"),
-        ]
+        lint_warnings = [*lint_warnings, *child_check_warnings]
 
         # Preflight gate (Story 1). Same gating policy as allowlist — only
         # runs when the caller supplied a config so programmatic callers

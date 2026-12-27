@@ -3719,8 +3719,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/a.yml → <root>/b.yml → <root>/a.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3742,8 +3742,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/a.yml → <root>/b.yml → <root>/c.yml → <root>/a.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3758,8 +3758,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/b.yml → <root>/c.yml → <root>/a.yml → <root>/b.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3774,8 +3774,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/a.yml → <root>/a.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3790,8 +3790,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/entry.yml → <root>/a.yml → <root>/entry.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3806,8 +3806,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "a.yml: <root>/a.yml: duplicate key 'path' at line 5, column 5 (first defined at line 4, column 5); YAML would silently keep only the last one",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -3822,8 +3822,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/a.yml → <root>/b.yml → <root>/a.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-3:15@50",
         "fix": null
       }
     ]
@@ -7692,8 +7692,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:40@49",
         "fix": null
       }
     ]
@@ -7709,8 +7709,8 @@
         "code": "child-document",
         "severity": "warning",
         "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:56@65",
         "fix": null
       }
     ]
@@ -7726,8 +7726,8 @@
         "code": "child-document",
         "severity": "warning",
         "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0].effects[0]",
+        "span": "5:8@83-5:44@119",
         "fix": null
       }
     ]
@@ -7743,8 +7743,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "a.yml: Use effect 'u': orchestration 'gone' not found. Provide a valid file path or a bundled orchestration name (run `cof list` to see available names).",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:45@54",
         "fix": null
       }
     ]
@@ -7761,8 +7761,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - effects[0]: unknown key 'templat' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
         "fix": null
       }
     ]
@@ -7779,8 +7779,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "b.yml: Yield effect 'a' must have 'template'.",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:54@63",
         "fix": null
       }
     ]
@@ -7797,8 +7797,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "b.yml: prime.effects[0].template: malformed Mustache template: Unexpected EOF the tag \"x\" was never closed was opened at line 1",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
         "fix": null
       }
     ]
@@ -7815,8 +7815,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "b.yml: Orchestration YAML must be a mapping/object at the root.",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
         "fix": null
       }
     ]
@@ -7833,8 +7833,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "b.yml: prime.effects[0].template: 'file' 'p.txt' does not exist.",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
         "fix": null
       }
     ]
@@ -7851,8 +7851,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
         "fix": null
       }
     ]
@@ -7869,8 +7869,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - group 'cpu' is not defined in runtime.concurrency_groups — known groups: gpu.",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "2:4@53-2:37@86",
         "fix": null
       },
       {
@@ -7897,8 +7897,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "sub/d.yml: Orchestration <root>/sub/d.yml validation failed:\n  - effects[0]: unknown key 'templat' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[1]",
+        "span": "2:4@67-2:41@104",
         "fix": null
       }
     ]
@@ -7915,8 +7915,8 @@
         "code": "child-document",
         "severity": "error",
         "message": "b.yml: Use effect 'u': path 'flows/gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:43@52",
         "fix": null
       }
     ]
@@ -7933,8 +7933,8 @@
         "code": "use-cycle",
         "severity": "error",
         "message": "Cycle: <root>/flows/a.yml → <root>/flows/b.yml → <root>/flows/a.yml",
-        "document_path": "",
-        "span": null,
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:43@52",
         "fix": null
       }
     ]
