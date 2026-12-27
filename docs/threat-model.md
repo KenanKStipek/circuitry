@@ -490,13 +490,25 @@ optionally `out_path`) to whoever can reach the endpoint.
 **Mitigation.** A falsy `auth_token` no longer means "no check": construction
 raises unless the embedder passes a token or explicitly opts out with
 `allow_unauthenticated=True`, so there is no accidental open trigger from an
-unset env var. Every request's `orchestration_path`/`out_path` is resolved
-(relative paths against `orchestration_root`, absolute paths as given) and
+unset env var. Every request's `orchestration_path` is resolved
+(a relative path against `orchestration_root`, an absolute one as given) and
 must land inside `orchestration_root` — the service's working directory at
 construction, or an explicit path — or the request is refused with a 400
-before anything runs. `out_path` is checked once more before the state is written,
-because a step of the run can have put a link there. The answer has the outputs of
-the document's interface and nothing else of the state. `config=`, when the embedder omits it, is no longer a
+before anything runs. The answer has the outputs of
+the document's interface and nothing else of the state.
+
+`out_path` is resolved and confined the same way, but in a folder of its own,
+`out_root`. Without one, a request with an `out_path` is refused. The two folders
+have to be apart: neither may be the other or lie below it, by any spelling or
+link, or construction raises. A caller decides a good part of the state that is
+written, its top-level keys included. Below `orchestration_root`, that could
+replace a document, a prompt file, a profile or the project's configuration, or
+be a new document with the caller's own `effects`, which the next request runs.
+As it is, a document only ever comes from the one folder, and a result only ever
+goes to the other. `out_path` is checked once more before the state is written,
+because a step of the run can have put a link there.
+
+`config=`, when the embedder omits it, is no longer a
 bare, allowlist-open `CircuitryConfig()`: the service resolves the host
 config the same way `cof run` would for a document under
 `orchestration_root` (global config, then a project config discovered there
@@ -509,7 +521,10 @@ has that win outright. Implementation:
 
 **Residual risk.** `orchestration_root` confines *which file* a request can
 name; the document it points to is otherwise limited the same way any
-REST/MCP-reached document is (see §6 above). A host that wires this up still
+REST/MCP-reached document is (see §6 above). Every caller writes below the same
+`out_root`, so callers can overwrite each other's results; give each its own service
+and folder if that matters. A document of the owner's that reads a file from
+`out_root` reads what callers wrote. A host that wires this up still
 needs to choose its own transport-level protections (TLS, network ACLs) —
 this class has none.
 
