@@ -116,6 +116,21 @@ test("everything of a run fits in the smallest window", async ({ page }) => {
   await expect(page.getByRole("banner")).toContainText("Running");
 });
 
+test("the answers of a decision stay inside their pane in the smallest window", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await run(page, 90_000);
+  await box(page, "effects[1].then[0].while").click();
+  const decision = pane(page, "Decision");
+  await expect(decision).toContainText("ends after 3 passes");
+  const rows = decision.locator(".answer-row");
+  await expect(rows).toHaveCount(3);
+  const edge = await decision.locator(".whole").evaluate((asked) => asked.getBoundingClientRect().right);
+  for (const row of await rows.all()) {
+    expect(await row.evaluate((row) => row.getBoundingClientRect().right)).toBeLessThanOrEqual(edge + 0.5);
+    expect(await row.evaluate((row) => row.scrollWidth - row.clientWidth)).toBe(0);
+  }
+});
+
 test.describe("pictures", () => {
   // For a picture Playwright adds a style of its own, which the page's policy refuses.
   test.use({ bypassCSP: true });
@@ -127,9 +142,13 @@ test.describe("pictures", () => {
       await pane(page, "Story")
         .getByRole("button", { name: /3 new steps/ })
         .click();
+      // A button acts on a timer of its own, and the clock stands still.
+      await page.clock.runFor(1);
+      await expect(pane(page, "Plan 1")).toBeVisible();
       await expect(page).toHaveScreenshot(`flow-plan-${theme}.png`);
       await page.clock.runFor(20_000);
       await box(page, "effects[1].then[0].while").click();
+      await expect(pane(page, "Decision")).toBeVisible();
       await expect(page).toHaveScreenshot(`flow-why-${theme}.png`);
     });
   }

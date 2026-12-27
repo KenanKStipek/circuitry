@@ -457,6 +457,7 @@
   }
   .answers {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
   .answer-row {
@@ -472,8 +473,10 @@
   }
   .answer-line {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    justify-content: flex-end;
+    gap: 0 8px;
     width: 100%;
     font: 500 14.5px/24px var(--mono);
     white-space: nowrap;
