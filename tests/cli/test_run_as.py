@@ -252,11 +252,13 @@ def test_a_text_is_your_own_wherever_it_stands(library: str) -> None:
 
 
 def test_what_a_text_uses_from_a_library_asks_as_always(library: str) -> None:
-    write("tries/changed.yml", "effects: [{type: use, name: part, path: part.yml}]\n")
-    said = cof(
-        "run", "tries/changed.yml", "--as", "fetched/hub/sha1/entry.yml", "--config", library, code=1
-    )
+    write("tries/changed.yml", "effects:\n  - {type: yield, name: first, template: hi}\n"
+          "  - {type: use, name: part, path: part.yml}\n")
+    where = ("--as", "fetched/hub/sha1/entry.yml", "--config", library, "--out", "run.json")
+    said = cof("run", "tries/changed.yml", *where, code=1)
     assert "needs capabilities nobody has consented to: shell" in said
+    # Before anything runs.
+    assert "first" not in Path("run.json").read_text(encoding="utf-8")
 
 
 def test_a_document_of_a_library_is_no_text_of_your_own(library: str) -> None:

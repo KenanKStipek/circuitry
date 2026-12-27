@@ -1026,7 +1026,8 @@ def test_a_text_run_as_another_document_does_the_same_on_both_engines(
         "tries/itself.yml": "effects: [{type: use, name: d, path: loop.yml}]\n",
         "tries/shell.yml": "runtime: {max_concurrency: 2}\neffects: [{type: tool, name: a, "
         "provider: shell, params: {command: echo, args: [hi]}}]\n",
-        "tries/uses.yml": "effects: [{type: use, name: d, path: theirs.yml}]\n",
+        "tries/uses.yml": "effects: [{type: yield, name: first, template: hi}, "
+        "{type: use, name: d, path: theirs.yml}]\n",
         f"{fetched}/entry.yml": "effects: []\n",
         f"{fetched}/theirs.yml": SHELL_ORCHESTRATION,
         f"{fetched}/profiles/p.yml": "out: theirs.json\n",
