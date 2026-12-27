@@ -176,6 +176,7 @@ impl ToolPlugin for ShellPlugin {
             call.armed,
             call.token,
             call.on_live,
+            call.output_limit,
         )
         .await?;
         if parse_json {
@@ -283,6 +284,7 @@ mod tests {
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         }
     }
 

@@ -99,6 +99,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .. import http_conventions
+from ..core.output_limit import held_to_limit
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
 
@@ -320,7 +321,7 @@ class McpPlugin:
         structured = result.structured_content
         is_error = result.is_error
         texts = [t for t in (_text_of(c) for c in result.content) if t is not None]
-        text = "\n".join(texts)
+        text = held_to_limit("\n".join(texts), f"McpPlugin: the result of {tool_name!r}")
 
         value: Any
         if parse == "json":

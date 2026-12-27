@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import base64
 import gzip as _gzip
+import io
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..core.output_limit import read_limited
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
 
@@ -80,7 +82,8 @@ class GzipPlugin:
                 raise ValueError(
                     "gzip: in-memory decompress expects base64 input."
                 ) from exc
-            value = _gzip.decompress(blob).decode(encoding)
+            with _gzip.open(io.BytesIO(blob), "rb") as unpacked:
+                value = read_limited(unpacked, "gzip: the unpacked input").decode(encoding)
             raw = {"decompressed_bytes": len(value.encode(encoding))}
         return ToolResult(
             value=value, raw=raw, stdout=None, stderr=None, exit_code=None,

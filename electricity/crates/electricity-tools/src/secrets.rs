@@ -227,6 +227,7 @@ async fn command_output(
             repr(&Value::Str(name.to_string()))
         ))),
         Err(ProcError::Cancelled) => Err(ToolError::message("cancelled")),
+        Err(ProcError::OutputLimit(error)) => Err(*error),
         Err(ProcError::Decode(_)) => Err(runtime_error(format!(
             "secret {}: {what} could not start ({}).",
             repr(&Value::Str(name.to_string())),
@@ -340,6 +341,28 @@ impl SecretValues {
         text
     }
 
+    /// [`Self::scrub_str`] for *text* that ends where it was cut (issue
+    /// #1093): the beginning of a secret the cut went through is removed too
+    /// (`secrets.py::SecretValues.scrub_cut`).
+    pub fn scrub_cut(&self, text: &str) -> String {
+        let mut scrubbed = self.scrub_str(text);
+        let longest = self
+            .replacements
+            .iter()
+            .flat_map(|(secret, _)| {
+                secret
+                    .char_indices()
+                    .skip(1)
+                    .map(move |(end, _)| &secret[..end])
+            })
+            .filter(|beginning| scrubbed.ends_with(beginning))
+            .map(str::len)
+            .max()
+            .unwrap_or(0);
+        scrubbed.truncate(scrubbed.len() - longest);
+        scrubbed
+    }
+
     /// One of a running tool's live tails (#741) with every line that
     /// contains a line of a resolved secret -- at least
     /// [`MIN_TAIL_SECRET_LINE_CHARS`] characters of it -- dropped, on top
@@ -385,6 +408,17 @@ impl SecretValues {
 mod tests {
     use super::*;
     use electricity_value::Dict;
+
+    #[test]
+    fn a_secret_the_cut_went_through_leaves_no_part_of_it() {
+        let mut secrets = SecretValues::new();
+        secrets.add("abcdef".to_string(), "[secret:key]".to_string());
+        assert_eq!(
+            secrets.scrub_cut("one abcdef two abcd"),
+            "one [secret:key] two "
+        );
+        assert_eq!(secrets.scrub_cut("nothing here"), "nothing here");
+    }
 
     #[test]
     fn a_live_tail_drops_a_line_holding_part_of_a_multi_line_secret() {

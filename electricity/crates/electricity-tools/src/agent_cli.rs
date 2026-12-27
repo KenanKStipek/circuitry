@@ -415,6 +415,7 @@ pub async fn run_agent_cli(
         env_remove: env_removal_names(unset_env),
         env_set: env.to_vec(),
         new_session: true,
+        output_limit: None,
     };
     match process::run_tracked(cmd, &opts, token, None, on_line, on_tick).await {
         Ok(completed) => Ok(completed),
@@ -433,6 +434,7 @@ pub async fn run_agent_cli(
         ))),
         Err(ProcError::Decode(message)) => Err(AgentCliRunError::Decode(message)),
         Err(ProcError::Cancelled) => Err(AgentCliRunError::Cancelled),
+        Err(ProcError::OutputLimit(error)) => Err(AgentCliRunError::StartFailed(error.message)),
     }
 }
 

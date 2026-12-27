@@ -1797,6 +1797,17 @@ pub(crate) async fn execute_prompt(
         None
     };
 
+    let too_large = crate::large_prompt::large_prompt_warning(
+        prompt,
+        &prompt_sent,
+        &messages,
+        &render_root,
+        run_ctx,
+    );
+    if let Some(warning) = too_large {
+        push_warning(store, &meta_node, name, warning, None);
+    }
+
     let option_warnings: Vec<String> = warnings_list(store, &meta_node)
         .into_iter()
         .filter_map(|v| v.as_str().map(str::to_string))

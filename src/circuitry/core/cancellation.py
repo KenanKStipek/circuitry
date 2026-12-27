@@ -46,6 +46,7 @@ add on top.
 
 from __future__ import annotations
 
+import codecs
 import contextvars
 import io
 import logging
@@ -60,8 +61,11 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import Executor, Future
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from multiprocessing.process import BaseProcess
 from typing import Any, TypeVar
+
+from .output_limit import OutputLimit, OutputLimitExceeded, step_output_limit
 
 logger = logging.getLogger(__name__)
 
@@ -1463,16 +1467,15 @@ _LIVE_READ_CHUNK_BYTES = 65536
 
 
 def _read_raw_for_live_promptly(
-    buffer: Any,
+    raw: _RawPipe,
     stream_name: str,
-    on_chunk: Callable[[str, bytes], None],
-    chunks: list[bytes],
-    done: threading.Event,
+    on_chunk: Callable[[str, bytes], None] | None,
+    max_bytes: int | None = None,
 ) -> None:
-    """Read *buffer* -- a pipe's own raw ``BufferedReader`` (``proc.stdout.
-    buffer``/``proc.stderr.buffer`` of a ``text=True`` ``Popen``) -- in
-    whatever chunks arrive, appending each raw chunk to *chunks* and
-    calling *on_chunk* with ``(stream_name, chunk)`` as it arrives (#741's
+    """Read *raw*'s own raw ``BufferedReader`` (``proc.stdout.
+    buffer``/``proc.stderr.buffer`` of a ``text=True`` ``Popen``) in
+    whatever chunks arrive, appending each raw chunk to its ``data`` and
+    calling *on_chunk*, when given, with ``(stream_name, chunk)`` as it arrives (#741's
     live tail). No decoding happens here at all: ``run_tracked`` decodes
     the full accumulated bytes once, after every reader thread has reached
     EOF, the exact same way ``Popen.communicate()``'s own internal
@@ -1482,7 +1485,13 @@ def _read_raw_for_live_promptly(
     subprocess_live.SubprocessLiveTracker`) decodes this same raw chunk a
     second time, on its own and lossily, independent of this one.
 
-    Reads *buffer*'s own raw file descriptor directly, with ``os.read``,
+    Takes the :class:`_RawPipe`, not the buffer in it: a thread left behind
+    by a timeout has to keep the pipe itself alive. Collected with
+    ``run_tracked``'s frame, it would close the descriptor under this
+    thread's ``os.read``, whose next call could then take the output of a
+    later step whose pipe has the same number (#1093).
+
+    Reads the buffer's own raw file descriptor directly, with ``os.read``,
     never ``BufferedReader.read1``: ``read1`` takes the buffer's internal
     lock for the duration of its own blocking read, and a daemon thread
     parked there when the interpreter starts shutting down aborts the
@@ -1496,7 +1505,7 @@ def _read_raw_for_live_promptly(
 
     Reads until EOF, the only bound being the process group being killed
     (a timeout or cancellation) or the pipe's write end actually closing
-    -- the same as a plain ``communicate()`` would wait for. *done* is
+    -- the same as a plain ``communicate()`` would wait for. ``raw.done`` is
     set in every case, including an ``OSError`` partway through, so a
     caller (:func:`_communicate_promptly`) waiting on it against the
     step's own deadline is never left waiting on a thread that has
@@ -1505,21 +1514,28 @@ def _read_raw_for_live_promptly(
     *on_chunk* is never allowed to stop this loop, for the same reason
     ``on_line`` isn't (see :func:`_read_lines_promptly`): a failing
     publish must not leave the child's pipe undrained.
+
+    Stops as soon as ``raw.data`` holds more than *max_bytes* (#1093), with the
+    pipe left open: a child that goes on printing waits on it until
+    ``run_tracked`` has killed it, instead of failing on a closed one.
     """
-    callback_failed = False
-    fd = buffer.fileno()
+    callback_failed = on_chunk is None
+    over = False
+    fd = raw.buffer.fileno()
     try:
-        while True:
+        while not over:
             try:
                 chunk = os.read(fd, _LIVE_READ_CHUNK_BYTES)
             except OSError:
                 break
             if not chunk:
                 break
-            chunks.append(chunk)
+            raw.data += chunk
+            over = max_bytes is not None and len(raw.data) > max_bytes
             if callback_failed:
                 continue
             try:
+                assert on_chunk is not None
                 on_chunk(stream_name, chunk)
             except Exception:
                 callback_failed = True
@@ -1527,14 +1543,15 @@ def _read_raw_for_live_promptly(
                     "run_tracked on_live_chunk callback failed; no longer calling it"
                 )
     finally:
-        try:
-            buffer.close()
-        except OSError:
-            pass
-        done.set()
+        if not over:
+            try:
+                raw.buffer.close()
+            except OSError:
+                pass
+        raw.done.set()
 
 
-def _translate_newlines(data: bytes, encoding: str, errors: str) -> str:
+def _translate_newlines(data: bytes | bytearray, encoding: str, errors: str) -> str:
     """*data* decoded with *encoding*/*errors* and CRLF/CR normalized to
     LF -- exactly CPython's own ``subprocess.Popen._translate_newlines``,
     which is what ``communicate()`` applies to a text-mode pipe's full,
@@ -1692,6 +1709,7 @@ def _communicate_promptly(
     poll_seconds: float = _SIGNAL_POLL_SECONDS,
     pgid_seen_gone: list[bool] | None = None,
     reader_done_events: Sequence[threading.Event] = (),
+    over_limit: Callable[[], OutputLimitExceeded | None] | None = None,
 ) -> tuple[Any, Any]:
     """``proc.communicate()``, but never in one single wait as long as
     *timeout* itself (#385 follow-up).
@@ -1763,15 +1781,16 @@ def _communicate_promptly(
     *reader_done_events*, when given (``run_tracked``'s own live-chunk
     readers -- #741), must also all be set before this returns: the
     step's own deadline covers process exit and EOF on every pipe, the
-    single wait a plain ``communicate()`` itself makes, rather than
-    stopping at process exit and leaving the readers joined separately
-    with no deadline at all. Once ``communicate()`` has returned, each
-    further slice instead waits on whichever of these events isn't set
-    yet, still bounded by *poll_seconds* against the same deadline and
-    still repeat-killing *pgid* on the same cadence -- a background
+    single wait a plain ``communicate()`` itself makes. Each slice waits on
+    the first of these events that isn't set yet, bounded by *poll_seconds*
+    against the same deadline and repeat-killing *pgid* on the same cadence,
+    and only then on the process itself -- a background
     child that inherited the pipe and kept its write end open is exactly
     what this keeps waiting for, and what blows the deadline and raises
     ``TimeoutExpired`` here, the same as a slow process itself would.
+
+    *over_limit*, when given, is asked before every slice and before this
+    returns: an error it gives is raised (#1093).
     """
     # getattr, not proc.stdin: a Popen-like test double that never
     # models a `stdin` attribute at all (most of this catalog's own
@@ -1829,7 +1848,6 @@ def _communicate_promptly(
         full_timeout = timeout
     first = True
     pgid_gone = False
-    result: tuple[Any, Any] | None = None
     while True:
         if deadline is None:
             slice_timeout = poll_seconds
@@ -1838,47 +1856,93 @@ def _communicate_promptly(
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(proc.args, full_timeout)
             slice_timeout = min(poll_seconds, remaining)
-        if result is None:
+        # The readers first, the process after them: a program's pipes close
+        # when it ends, and an event wakes this thread at once, where
+        # `communicate()` with no pipe of its own to watch only polls for the
+        # process's exit.
+        token = get_token()
+        pending = next((event for event in reader_done_events if not event.is_set()), None)
+        # Asked after that, not before: a reader that goes over and stops in
+        # between is seen now, or is still pending and seen in the next slice.
+        if over_limit is not None:
+            exceeded = over_limit()
+            if exceeded is not None:
+                raise exceeded
+        if pending is not None:
+            # Keep repeat-killing *pgid* on the same cadence as the
+            # process-wait phase below; the `while` above re-checks the
+            # deadline on every iteration either way. `Event.wait` is
+            # `Condition`-backed, the same #555-style exposure
+            # `acquire_promptly` wraps its own `Semaphore.acquire` in -- a
+            # first signal's handler raising between `Condition.__exit__`'s
+            # own frame being entered and the line inside it that releases
+            # the lock would otherwise leak it held forever, wedging the
+            # reader thread's own `done.set()` call against it next.
+            with deferred_signal_region():
+                pending.wait(slice_timeout)
+        else:
             try:
                 if threaded_stdin:
-                    result = proc.communicate(timeout=slice_timeout)
-                else:
-                    result = proc.communicate(
-                        input=input if first else None, timeout=slice_timeout
-                    )
+                    return proc.communicate(timeout=slice_timeout)
+                return proc.communicate(input=input if first else None, timeout=slice_timeout)
             except subprocess.TimeoutExpired:
                 first = False
-                token = get_token()
-                if pgid is not None and not pgid_gone and token.is_set() and not token.in_cleanup():
-                    pgid_gone = _repeat_group_kill(pgid)
-                    if pgid_gone and pgid_seen_gone is not None:
-                        pgid_seen_gone.append(True)
-                continue
-        if all(event.is_set() for event in reader_done_events):
-            return result
-        # The process has already exited, but a reader thread hasn't
-        # reached EOF on its own pipe yet -- the same case `communicate()`
-        # itself would still be waiting for. Keep repeat-killing *pgid*
-        # on the same cadence as the process-wait phase above, and wait
-        # for the first not-yet-done reader for this slice; the `while`
-        # above re-checks the deadline on every iteration either way.
-        token = get_token()
         if pgid is not None and not pgid_gone and token.is_set() and not token.in_cleanup():
             pgid_gone = _repeat_group_kill(pgid)
             if pgid_gone and pgid_seen_gone is not None:
                 pgid_seen_gone.append(True)
-        for event in reader_done_events:
-            if not event.is_set():
-                # `Event.wait` is `Condition`-backed, the same #555-style
-                # exposure `acquire_promptly` wraps its own `Semaphore.
-                # acquire` in -- a first signal's handler raising between
-                # `Condition.__exit__`'s own frame being entered and the
-                # line inside it that releases the lock would otherwise
-                # leak it held forever, wedging the reader thread's own
-                # `done.set()` call against it next.
-                with deferred_signal_region():
-                    event.wait(slice_timeout)
-                break
+
+
+@dataclass
+class _RawPipe:
+    """One stream of a :func:`run_tracked` child that a thread of its own
+    reads through :func:`_read_raw_for_live_promptly`."""
+
+    #: Has to live as long as the pipe is read: a text-mode one that is
+    #: collected closes the buffer inside it.
+    pipe: Any
+    data: bytearray = field(default_factory=bytearray)
+    done: threading.Event = field(default_factory=threading.Event)
+
+    @property
+    def buffer(self) -> Any:
+        """A text-mode pipe is read through its own raw buffer."""
+        return getattr(self.pipe, "buffer", self.pipe)
+
+    @property
+    def encoding(self) -> str | None:
+        """``None`` for a pipe opened with ``text=False``."""
+        return getattr(self.pipe, "encoding", None)
+
+    def text(self) -> Any:
+        """Everything read, as ``Popen.communicate()`` gives it."""
+        if self.encoding is None:
+            return bytes(self.data)
+        return _translate_newlines(self.data, self.encoding, self.pipe.errors)
+
+    def text_so_far(self, max_bytes: int) -> str:
+        """What was read before the child was stopped: the first *max_bytes*,
+        without the character the cut may have gone through."""
+        data = bytes(self.data[:max_bytes])
+        text = codecs.getincrementaldecoder(self.encoding or "utf-8")("replace").decode(data)
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _output_over(
+    binary: str, pipes: dict[str, _RawPipe], limit: OutputLimit
+) -> OutputLimitExceeded | None:
+    """The error for the first of *pipes* that holds more than *limit*."""
+    for name, pipe in pipes.items():
+        if len(pipe.data) <= limit.max_bytes:
+            continue
+        return OutputLimitExceeded(
+            f"the {name} of {binary!r} has",
+            limit,
+            ending=", and it was stopped",
+            printed={other: p.text_so_far(limit.max_bytes) for other, p in pipes.items()},
+            cut=name,
+        )
+    return None
 
 
 def run_tracked(
@@ -1948,9 +2012,16 @@ def run_tracked(
     this call's own *timeout*/cancellation, never by some shorter interval
     before truncating (#741 follow-up). Never combined with ``on_line`` —
     nothing in this catalog needs both at once.
+
+    Inside a tool step both streams are held to the step's own limit
+    (``core.output_limit``, #1093), counted while they are read: over it the
+    process and everything it started is killed, as on a timeout, and
+    :class:`OutputLimitExceeded` carries what had come. An ``on_line`` caller
+    (a coding agent's session) is not: its lines are read, not brought back.
     """
     token = get_token()
     token.check()
+    limit = None if on_line is not None else step_output_limit()
     # `None` when *timeout* is: the wait for an `on_line` reader in the
     # finally block below then has no deadline of its own.
     call_deadline = None if timeout is None else time.monotonic() + timeout
@@ -2012,14 +2083,12 @@ def run_tracked(
         # proc:`'s own `__exit__` never double-closes it.
         stdout_lines: list[str] | None = None
         decode_errors: list[BaseException] = []
-        # `on_live_chunk` steals both `proc.stdout` and `proc.stderr` the same
-        # way, but reads each one's raw `.buffer` directly rather than the
-        # `TextIOWrapper` itself -- `stdout_chunks`/`stderr_chunks` accumulate
+        # `on_live_chunk` and a step's output limit steal both `proc.stdout` and
+        # `proc.stderr` the same way, but read each one's raw `.buffer` directly
+        # rather than the `TextIOWrapper` itself -- `_RawPipe.data` accumulates
         # the untouched bytes, decoded once below, after both reader threads
-        # reach EOF, into `stdout`/`stderr` (#741).
-        stdout_chunks: list[bytes] | None = None
-        stderr_chunks: list[bytes] | None = None
-        stdout_encoding = stdout_errors = stderr_encoding = stderr_errors = ""
+        # reach EOF, into `stdout`/`stderr` (#741, #1093).
+        raw_pipes: dict[str, _RawPipe] = {}
         # Set by a live-chunk reader thread in its own `finally`, once it has
         # truly reached EOF (or stopped reading on an `OSError`) -- the step's
         # deadline, not an unbounded wait, is what `_communicate_promptly`
@@ -2051,35 +2120,24 @@ def run_tracked(
                 daemon=True,
             )
             reader_threads.append((on_line_thread, 5.0))
-        if on_live_chunk is not None:
-            if proc.stdout is not None:
-                stdout_chunks = []
-                text_stdout: Any = proc.stdout
-                stdout_encoding, stdout_errors = text_stdout.encoding, text_stdout.errors
-                raw_stdout_buffer = text_stdout.buffer
-                proc.stdout = None
-                stdout_done = threading.Event()
-                reader_done_events.append(stdout_done)
+        if on_live_chunk is not None or limit is not None:
+            for stream_name in ("stdout", "stderr"):
+                pipe: Any = getattr(proc, stream_name, None)
+                if pipe is None:
+                    continue
+                raw = _RawPipe(pipe)
+                raw_pipes[stream_name] = raw
+                setattr(proc, stream_name, None)
+                reader_done_events.append(raw.done)
                 reader_threads.append((
                     threading.Thread(
                         target=_read_raw_for_live_promptly,
-                        args=(raw_stdout_buffer, "stdout", on_live_chunk, stdout_chunks, stdout_done),
-                        daemon=True,
-                    ),
-                    _SIGNAL_POLL_SECONDS,
-                ))
-            if proc.stderr is not None:
-                stderr_chunks = []
-                text_stderr: Any = proc.stderr
-                stderr_encoding, stderr_errors = text_stderr.encoding, text_stderr.errors
-                raw_stderr_buffer = text_stderr.buffer
-                proc.stderr = None
-                stderr_done = threading.Event()
-                reader_done_events.append(stderr_done)
-                reader_threads.append((
-                    threading.Thread(
-                        target=_read_raw_for_live_promptly,
-                        args=(raw_stderr_buffer, "stderr", on_live_chunk, stderr_chunks, stderr_done),
+                        args=(
+                            raw,
+                            stream_name,
+                            on_live_chunk,
+                            None if limit is None else limit.max_bytes,
+                        ),
                         daemon=True,
                     ),
                     _SIGNAL_POLL_SECONDS,
@@ -2132,6 +2190,11 @@ def run_tracked(
                         proc, input=input, timeout=timeout, pgid=pgid,
                         pgid_seen_gone=pgid_seen_gone,
                         reader_done_events=reader_done_events,
+                        over_limit=(
+                            None
+                            if limit is None
+                            else lambda: _output_over(cmd[0], raw_pipes, limit)
+                        ),
                     )
                     success = True
                 except subprocess.TimeoutExpired:
@@ -2170,6 +2233,11 @@ def run_tracked(
                     if success and reader_thread is on_line_thread:
                         continue
                     reader_thread.join(timeout=join_timeout)
+                if limit is not None:
+                    # Left open by its reader, for a child that was still printing.
+                    for raw in raw_pipes.values():
+                        if len(raw.data) > limit.max_bytes:
+                            raw.buffer.close()
                 # Only when `_communicate_promptly` returned: the process has
                 # exited (by itself, or killed by a cancellation), and what is
                 # left of its output is whatever `on_line_thread` has not
@@ -2203,8 +2271,8 @@ def run_tracked(
     # a `UnicodeDecodeError` raised here matches a plain run's own exactly
     # (text, byte position, and which stream wins when both have one)
     # (#741).
-    if stdout_chunks is not None:
-        stdout = _translate_newlines(b"".join(stdout_chunks), stdout_encoding, stdout_errors)
-    if stderr_chunks is not None:
-        stderr = _translate_newlines(b"".join(stderr_chunks), stderr_encoding, stderr_errors)
+    if "stdout" in raw_pipes:
+        stdout = raw_pipes["stdout"].text()
+    if "stderr" in raw_pipes:
+        stderr = raw_pipes["stderr"].text()
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
