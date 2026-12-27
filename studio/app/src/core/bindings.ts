@@ -75,10 +75,15 @@ export const commands = {
 	chooseRun: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("choose_run", undefined, options),
 	/** All of one step of the open run: its prompt, its reply, what it read. */
 	runStep: (run: string, id: string, options?: InvokeOptions) => __TAURI_INVOKE<StepDetail_Serialize | null>("run_step", { run, id }, options),
-	/** Everything that the open run has written. */
-	runValues: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<Values_Serialize>("run_values", { run }, options),
+	/** Everything that the open run has written, or only what has the text `search` in it. */
+	runValues: (run: string, search: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Values_Serialize>("run_values", { run, search }, options),
 	/** One of the values of the open run, whole. */
 	runValue: (run: string, id: string, options?: InvokeOptions) => __TAURI_INVOKE<ValueDetail_Serialize | null>("run_value", { run, id }, options),
+	/**
+	 * A picture in the run's folder that one of its values names, as a `data:` address. The page says
+	 * which by its place among the value's `images`.
+	 */
+	runImage: (run: string, id: string, which: number, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("run_image", { run, id, which }, options),
 	/** What there is to say and to ask before a document of the open folder runs. */
 	beforeRun: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<BeforeRun_Serialize>("before_run", { document }, options),
 	/** Takes a finished run out of the list. It is among the earlier ones from then on. */
@@ -1626,6 +1631,8 @@ export type ValueDetail_Deserialize = {
 	/**  The step that a later one has to wait for. */
 	usable_after?: string | null,
 	value?: Shown | null,
+	/**  The pictures that it names, as `run_image` counts them. */
+	images: string[],
 	/**  The step in the state, as JSON. */
 	record?: string | null,
 };
@@ -1650,6 +1657,8 @@ export type ValueDetail_Serialize = {
 	/**  The step that a later one has to wait for. */
 	usable_after: string | null,
 	value: Shown | null,
+	/**  The pictures that it names, as `run_image` counts them. */
+	images: string[],
 	/**  The step in the state, as JSON. */
 	record: string | null,
 };

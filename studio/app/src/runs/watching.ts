@@ -10,6 +10,7 @@ import type {
   RunOptions,
   RunView,
   StepDetail,
+  StepRow,
   ValueDetail,
   Values,
 } from "../core/core";
@@ -29,6 +30,24 @@ export type Asked = { document: string; before: BeforeRun };
 
 export type WatchingStart = { core: Core; failed: (error: unknown) => void };
 
+/** The value of the step that ended last, while the run goes. */
+function writtenLast(view: RunView, { rows }: Values): string | null {
+  if (!isGoing(view.run.status)) return null;
+  const values = new Set(rows.flatMap(({ id, is_group }) => (id === null || is_group ? [] : id)));
+  const written = view.steps.filter(({ id, ended }) => ended !== null && values.has(id));
+  return written.reduce<StepRow | null>((last, row) => (last && last.ended! > row.ended! ? last : row), null)?.id ?? null;
+}
+
+/** The new values, with the rows that are as before as the same objects. */
+function sameRows(before: Values | null, now: Values): Values {
+  const known = new Map(before?.rows.map((row) => [row.id ?? row.name, row]));
+  const rows = now.rows.map((row) => {
+    const old = known.get(row.id ?? row.name);
+    return old && JSON.stringify(old) === JSON.stringify(row) ? old : row;
+  });
+  return { ...now, rows };
+}
+
 /**
  * The runs, and the one that is open: what all screens share of them. The core tells what changes, at
  * most ten times a second. What didn't change stays the same object, and so its part of the page as it is.
@@ -39,9 +58,11 @@ export function createWatching({ core, failed }: WatchingStart) {
   let runs: RunList | null = null;
   let place: Place | null = null;
   let isFollowing = true;
+  let store: Values | null = null;
   let listShown = false;
   let storeShown = false;
   let valueId: string | null = null;
+  let searched = "";
   /** The runs that the Studio started, as far as it was told. */
   const own = new Set<string>();
 
@@ -55,6 +76,7 @@ export function createWatching({ core, failed }: WatchingStart) {
   const [values, setValues] = createSignal<Values | null>(null);
   const [selectedValue, setSelectedValue] = createSignal<string | null>(null);
   const [value, setValue] = createSignal<ValueDetail | null>(null);
+  const [search, setSearch] = createSignal("");
   const [lastRun, setLastRun] = createSignal<LastRun | null>(null);
   const [asked, setAsked] = createSignal<Asked | null>(null);
   const [told, setTold] = createSignal("");
@@ -78,23 +100,41 @@ export function createWatching({ core, failed }: WatchingStart) {
   const documents = createAsking((id: string) => core.runDocument(id), setDocument, failed);
   const details = createAsking(({ run, row }: { run: string; row: string }) => core.runStep(run, row), setDetail, failed);
   const stores = createAsking(
-    (id: string) => core.runValues(id),
+    ({ run, search }: { run: string; search: string }) => core.runValues(run, search || null),
     (all: Values) => {
-      setValues(all);
-      const isThere = all.rows.some(({ id }) => id !== null && id === valueId);
-      if (!isThere) selectValue(all.rows.find(({ id, is_group }) => id !== null && !is_group)?.id ?? null);
+      store = sameRows(store, all);
+      setValues(store);
+      const newest = isFollowing && !searched && view ? writtenLast(view, all) : null;
+      const isThere = (wanted: string | null | undefined) => all.rows.some(({ id }) => id !== null && id === wanted);
+      if (newest !== null) showValue(newest);
+      else if (!isThere(valueId)) {
+        const first = all.rows.find(({ id, is_group }) => id !== null && !is_group)?.id ?? null;
+        showValue(isThere(place?.row) ? place!.row : first);
+      }
     },
     failed,
   );
   const wholeValues = createAsking(({ run, id }: { run: string; id: string }) => core.runValue(run, id), setValue, failed);
   const lastRuns = createAsking((path: string) => core.lastRun(path), setLastRun, failed);
 
-  const selectValue = (id: string | null) => {
-    if (id !== valueId) setValue(null);
+  const showValue = (id: string | null) => {
+    if (id === valueId) return;
+    setValue(null);
     valueId = id;
     setSelectedValue(id);
     if (id !== null && view) wholeValues.want({ run: view.run.id, id });
     else wholeValues.drop();
+  };
+  const askForStore = () => {
+    if (!view) return;
+    stores.want({ run: view.run.id, search: searched });
+    if (valueId !== null) wholeValues.want({ run: view.run.id, id: valueId });
+  };
+  const searchFor = (text: string) => {
+    if (text === searched) return;
+    searched = text;
+    setSearch(text);
+    askForStore();
   };
 
   const goTo = (next: Place | null) => {
@@ -106,6 +146,10 @@ export function createWatching({ core, failed }: WatchingStart) {
     }
     place = next;
     setSelected(next);
+  };
+  const stopFollowing = () => {
+    isFollowing = false;
+    setFollowing(false);
   };
   const follow = () => {
     const work = view && placeOfWork(view);
@@ -128,13 +172,17 @@ export function createWatching({ core, failed }: WatchingStart) {
       if (isAnother) {
         setDocument(null);
         documents.want(view.run.id);
+        store = null;
         setValues(null);
+        showValue(null);
+        searched = "";
+        setSearch("");
         goTo(null);
         isFollowing = true;
         setFollowing(true);
       }
       follow();
-      if (storeShown) stores.want(view.run.id);
+      if (storeShown) askForStore();
     } else if (news.run_change && view?.run.id === news.run_change.id) {
       const before = view;
       view = applyRunChange(view, news.run_change);
@@ -144,10 +192,7 @@ export function createWatching({ core, failed }: WatchingStart) {
       const [then, now] = [rowIn(before), rowIn(view)];
       // While a reply is written only its tokens grow, which the totals have.
       if (place && now && (then !== now || now.status === "running")) details.want({ run: view.run.id, row: place.row });
-      if (storeShown) {
-        stores.want(view.run.id);
-        if (valueId !== null) wholeValues.want({ run: view.run.id, id: valueId });
-      }
+      if (storeShown) askForStore();
       const happened = view.story.filter((line) => TOLD.includes(line.sign) && !before.story.some(({ id }) => id === line.id));
       if (happened.length > 0) setTold(happened.map(({ text }) => text).join(". "));
     }
@@ -192,8 +237,15 @@ export function createWatching({ core, failed }: WatchingStart) {
     following,
     values,
     selectedValue,
-    selectValue,
+    /** Selects a value by hand, which ends following. */
+    selectValue(id: string) {
+      stopFollowing();
+      showValue(id);
+    },
     value,
+    /** Only values that have this text in them are in the Store, if there is one. */
+    search,
+    searchFor,
     /** What the document in the Write screen did in its latest run. */
     lastRun,
     lookAtLastRun(path: string | null) {
@@ -222,10 +274,7 @@ export function createWatching({ core, failed }: WatchingStart) {
     },
     showStore(shown: boolean) {
       storeShown = shown;
-      if (shown && view) {
-        stores.want(view.run.id);
-        if (valueId !== null) wholeValues.want({ run: view.run.id, id: valueId });
-      }
+      if (shown) askForStore();
     },
     open,
     /** Selects a step by hand, which ends following. Without a row it is its last one. */
@@ -235,14 +284,17 @@ export function createWatching({ core, failed }: WatchingStart) {
       const its = row ?? view.steps.findLast((other) => other.step === of)?.id;
       // An `if` without a name stands at what is around it.
       const id = its ?? view.decisions.findLast((other) => other.step === of)?.row;
-      isFollowing = false;
-      setFollowing(false);
+      stopFollowing();
       if (id !== undefined) goTo({ step, row: id });
     },
     toggleFollowing() {
       isFollowing = !isFollowing;
       setFollowing(isFollowing);
-      if (isFollowing) follow();
+      if (!isFollowing) return;
+      follow();
+      // What is searched for hides the rest.
+      searchFor("");
+      if (storeShown) askForStore();
     },
     /** Runs a document, or asks first what there is to ask. Answers whether a run was started. */
     async beginRun(path: string): Promise<boolean> {

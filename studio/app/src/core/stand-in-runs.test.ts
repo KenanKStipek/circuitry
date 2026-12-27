@@ -59,10 +59,10 @@ it("tells the list while it is shown, with the run that goes at the top", async 
 
 it("looks into the open run only", async () => {
   const { runs } = await page();
-  await expect(runs.runValues("issue")).rejects.toThrow("isn't open");
+  await expect(runs.runValues("issue", null)).rejects.toThrow("isn't open");
   await runs.openRun("issue");
   expect((await runs.runStep("issue", "prime.triage.fix.iter_1.review"))?.names).toContain("pass 2");
-  expect((await runs.runValues("issue")).count).toBe(13);
+  expect((await runs.runValues("issue", null)).count).toBe(13);
   await expect(runs.openRun("gone")).rejects.toThrow("isn't there");
 });
 

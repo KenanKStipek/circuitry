@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use oscilloscope_core::registry::{self, RegistryEntry, RunEnd};
 use playback::Recording;
+use serde_json::{Value, json};
 use studio_core::places::Places;
 use studio_core::run_list::{RunGroup, RunLine, RunList};
 use studio_core::run_reader::Computer;
@@ -239,14 +240,14 @@ fn a_run_that_ended_is_told_once_and_can_be_looked_into() {
     let review = "prime.triage.fix.iter_1.review";
     let detail = page.runs.step(&entry.run_id, review).unwrap();
     assert!(detail.unwrap().prompt.is_some());
-    assert_eq!(page.runs.values(&entry.run_id).unwrap().count, 13);
+    assert_eq!(page.runs.values(&entry.run_id, None).unwrap().count, 13);
     let value = page.runs.value(&entry.run_id, review).unwrap();
     assert!(value.unwrap().reference.is_some());
     // Nothing happens any more, so nothing is told.
     let more = page.news.recv_timeout(Duration::from_millis(500));
     assert!(more.is_err(), "{more:?}");
     page.runs.close();
-    assert!(page.runs.values(&entry.run_id).is_err());
+    assert!(page.runs.values(&entry.run_id, None).is_err());
     assert!(page.runs.open("no-such-run").is_err());
     assert!(page.runs.open("../../home").is_err());
 }
@@ -271,6 +272,30 @@ fn files_that_somebody_chose_are_opened_as_a_run() {
     std::fs::write(&other, "{}").unwrap();
     let error = page.runs.choose_files(&other).unwrap_err();
     assert_eq!(error, "other.json isn't a run");
+}
+
+#[test]
+fn a_picture_that_a_value_names_can_be_looked_at() {
+    let desk = Desk::new();
+    let folder = desk.folder.path().join("pictures");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("cat.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let recorded = playback::recordings().join("failed/state.json");
+    let mut state: Value = serde_json::from_slice(&std::fs::read(recorded).unwrap()).unwrap();
+    state["prime"]["intake"]["value"] = json!("cat.png");
+    state["runtime"]["last_run"]["orchestration_path"] = json!(folder.join("draw.yml"));
+    std::fs::write(folder.join("state.json"), state.to_string()).unwrap();
+    let mut page = desk.open();
+    let run = page.runs.choose_files(&folder).unwrap();
+    page.runs.open(&run).unwrap();
+    page.wait("run", |page| page.view.is_some());
+    let value = page.runs.value(&run, "prime.intake").unwrap().unwrap();
+    assert_eq!(value.images, ["cat.png"]);
+    let image = |which| page.runs.image(&run, "prime.intake", which);
+    let address = image(0).unwrap().unwrap();
+    assert!(address.starts_with("data:image/png;base64,iVBOR"));
+    assert_eq!(image(1), Ok(None));
+    assert!(page.runs.image("another", "prime.intake", 0).is_err());
 }
 
 #[test]

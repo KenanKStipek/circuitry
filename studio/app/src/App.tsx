@@ -17,6 +17,7 @@ import { RunsScreen } from "./runs/RunsScreen";
 import { RunTotals } from "./runs/RunTotals";
 import { EmptyScreen } from "./screens/EmptyScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
+import { StoreScreen } from "./store/StoreScreen";
 import { TABS, useStudio, type Tab } from "./studio";
 import { applyTheme } from "./themes/theme-vars";
 import { Difference } from "./write/Difference";
@@ -126,6 +127,7 @@ export function App(props: AppProps) {
   const screenOf = (tab: Tab): (() => JSX.Element) | null | undefined => {
     if (tab === "runs") return RunsScreen;
     if (tab === "flow") return FlowScreen;
+    if (tab === "store") return StoreScreen;
     return tab === "write" ? (props.write ?? (studio.folder() && WriteScreen)) : null;
   };
 

@@ -13,6 +13,7 @@ pub mod project;
 pub mod run_detail;
 mod run_document;
 mod run_folder;
+mod run_images;
 pub mod run_list;
 pub mod run_reader;
 pub mod run_view;

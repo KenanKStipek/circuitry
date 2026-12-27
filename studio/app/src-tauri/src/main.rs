@@ -45,6 +45,7 @@ fn page_interface() -> Builder<tauri::Wry> {
             runs::run_step,
             runs::run_values,
             runs::run_value,
+            runs::run_image,
             runs::before_run,
             runs::dismiss_run,
             runs::run_document,

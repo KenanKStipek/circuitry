@@ -8,6 +8,7 @@ description = "Circuitry Studio without its window: documents, runs, themes and 
 
 [dependencies]
 # The local clock.
+base64 = "0.22"
 chrono = "0.4"
 electricity-compiler = { path = "../../../electricity/crates/electricity-compiler" }
 electricity-config = { path = "../../../electricity/crates/electricity-config" }

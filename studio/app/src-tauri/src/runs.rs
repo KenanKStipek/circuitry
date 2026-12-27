@@ -169,14 +169,15 @@ pub fn run_step(
     runs.get(&app).step(&run, &id)
 }
 
-/// Everything that the open run has written.
+/// Everything that the open run has written, or only what has the text `search` in it.
 #[tauri::command(async)]
 pub fn run_values(
     app: AppHandle,
     runs: State<'_, StudioRuns>,
     run: String,
+    search: Option<String>,
 ) -> Result<Values, String> {
-    runs.get(&app).values(&run)
+    runs.get(&app).values(&run, search.as_deref())
 }
 
 /// One of the values of the open run, whole.
@@ -188,6 +189,19 @@ pub fn run_value(
     id: String,
 ) -> Result<Option<ValueDetail>, String> {
     runs.get(&app).value(&run, &id)
+}
+
+/// A picture in the run's folder that one of its values names, as a `data:` address. The page says
+/// which by its place among the value's `images`.
+#[tauri::command(async)]
+pub fn run_image(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    run: String,
+    id: String,
+    which: u32,
+) -> Result<Option<String>, String> {
+    runs.get(&app).image(&run, &id, which)
 }
 
 /// What there is to say and to ask before a document of the open folder runs.

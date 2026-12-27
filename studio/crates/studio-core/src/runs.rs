@@ -526,17 +526,24 @@ impl Runs {
         self.shared.state().at(run, |moment, _| moment.detail(id))
     }
 
-    /// Everything the open run has written.
-    pub fn values(&self, run: &str) -> Result<Values, String> {
+    /// Everything the open run has written, or only what has the text *search* in it.
+    pub fn values(&self, run: &str, search: Option<&str>) -> Result<Values, String> {
         self.shared
             .state()
-            .at(run, |moment, now| moment.values(now))
+            .at(run, |moment, now| moment.values(search, now))
     }
 
     pub fn value(&self, run: &str, id: &str) -> Result<Option<ValueDetail>, String> {
         self.shared
             .state()
             .at(run, |moment, now| moment.value(id, now))
+    }
+
+    /// A picture that one of them names, by its place among them, as a `data:` address.
+    pub fn image(&self, run: &str, id: &str, which: u32) -> Result<Option<String>, String> {
+        let images = self.shared.state().at(run, |moment, _| moment.images(id))?;
+        let image = images.into_iter().nth(which as usize);
+        image.map(|image| image.read()).transpose()
     }
 }
 

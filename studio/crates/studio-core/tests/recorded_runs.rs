@@ -42,7 +42,7 @@ fn recorded(name: &str) -> Value {
     let steps = steps.filter_map(|step| Some((step.id.clone(), json!(end.detail(&step.id)?))));
     let steps = steps.collect::<serde_json::Map<_, _>>();
     let did = end.last_steps(now);
-    let values = end.values(now);
+    let values = end.values(None, now);
     let ids = values.rows.iter().filter_map(|row| row.id.as_ref());
     let each = ids.filter_map(|id| Some((id.clone(), json!(end.value(id, now)?))));
     let each = each.collect::<serde_json::Map<_, _>>();

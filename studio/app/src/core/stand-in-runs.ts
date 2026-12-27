@@ -46,6 +46,10 @@ export async function recordedRuns(): Promise<Recorded> {
 /** What a step that hasn't ended doesn't have yet. */
 const UNDONE = { sent: null, received: null, cached: null, finish: null, reply: null, output: null, record: null, attempts: [] };
 
+/** A picture for `?picture=yes`: a red one, one by one. */
+const DOT =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+
 type Runs = Pick<
   Core,
   | "engines"
@@ -63,6 +67,7 @@ type Runs = Pick<
   | "runStep"
   | "runValues"
   | "runValue"
+  | "runImage"
   | "onRunNews"
 >;
 
@@ -70,7 +75,7 @@ type Runs = Pick<
  * Stands in for the app's runs. A run that is started is the recorded one of a document with that
  * name, or else `issue`, and is played at the speed it had; `?speed=10` in the address makes it ten
  * times as fast. The others are over. With `?needs=yes` a document needs commands and the network,
- * and with `?unsupported=yes` electricity can't run it.
+ * and with `?unsupported=yes` electricity can't run it. With `?picture=yes` every value names a picture.
  */
 export function standInRuns(address: URLSearchParams, inputsOf: (document: string) => Promise<BeforeRun["inputs"]>): Runs {
   const speed = Number(address.get("speed") ?? 1);
@@ -236,17 +241,26 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
         row: now,
       };
     },
-    async runValues(run) {
-      const { values } = await opened(run);
+    async runValues(run, search) {
+      const { values, value } = await opened(run);
+      const has = ({ id, name }: Values["rows"][number]) =>
+        (name + (id === null ? "" : (value[id]?.value?.text ?? ""))).toLowerCase().includes(search!.toLowerCase());
+      const isAround = (id: string | null) =>
+        values.rows.some((row) => !row.is_group && has(row) && row.id?.startsWith(`${id}.`));
+      const isWanted = (row: Values["rows"][number]) => !search || (row.is_group ? isAround(row.id) : has(row));
       const isThere = (id: string | null) => {
         const row = id === null ? undefined : rowNow(run, id);
         return !row || (row.started !== null && (row.status !== "running" || row.kind !== "prompt"));
       };
       const rows = values.rows.filter(({ id }) => isThere(id));
       const missing = values.rows.filter((row) => !row.is_group && !rows.includes(row));
-      return { ...values, count: values.count - missing.length, rows };
+      return { ...values, count: values.count - missing.length, rows: rows.filter(isWanted) };
     },
-    runValue: async (run, id) => (await opened(run)).value[id] ?? null,
+    async runValue(run, id) {
+      const value = (await opened(run)).value[id];
+      return value ? { ...value, images: address.has("picture") && !value.images.length ? ["out/dot.png"] : value.images } : null;
+    },
+    runImage: async () => DOT,
     async onRunNews(hear) {
       listeners.push(hear);
     },

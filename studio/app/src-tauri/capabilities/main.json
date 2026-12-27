@@ -36,6 +36,7 @@
     "allow-run-step",
     "allow-run-values",
     "allow-run-value",
+    "allow-run-image",
     "allow-before-run",
     "allow-dismiss-run",
     "allow-run-document",

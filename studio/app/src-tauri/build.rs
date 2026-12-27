@@ -33,6 +33,7 @@ const COMMANDS: &[&str] = &[
     "run_step",
     "run_values",
     "run_value",
+    "run_image",
     "before_run",
     "dismiss_run",
     "run_document",

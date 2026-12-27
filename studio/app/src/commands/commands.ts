@@ -105,6 +105,16 @@ export const COMMANDS: Command[] = [
   { id: "runs.files", name: "Open a Run’s Files…", menu: "file", run: (studio) => void studio.openRunFiles() },
   { id: "flow.in", name: "In", keys: "enter", screen: "flow", keyLine: "always", when: isRunOpen },
   { id: "flow.out", name: "Out", keys: "escape", screen: "flow", keyLine: "always", when: isRunOpen },
+  { id: "store.move", name: "Select", keys: "arrows", screen: "store", keyLine: "always", when: isRunOpen },
+  { id: "store.open", name: "Open", keys: "enter", screen: "store", keyLine: "always", when: isRunOpen },
+  {
+    id: "store.out",
+    name: "Back to the Values",
+    keys: "escape",
+    screen: "store",
+    when: isRunOpen,
+    run: (studio) => studio.storeControls()?.focusValues(),
+  },
   ...(["flow", "store"] as const).flatMap((screen): Command[] => [
     {
       id: `${screen}.follow`,
@@ -126,6 +136,24 @@ export const COMMANDS: Command[] = [
       run: (studio) => void studio.copyReference(),
     },
   ]),
+  {
+    id: "store.copy",
+    name: "Copy Value",
+    keys: "c",
+    screen: "store",
+    keyLine: "always",
+    when: ({ watching }) => Boolean(watching.value()?.value),
+    run: (studio) => studio.copyValue(),
+  },
+  {
+    id: "store.search",
+    name: "Search",
+    keys: "/",
+    screen: "store",
+    keyLine: "always",
+    when: isRunOpen,
+    run: (studio) => studio.storeControls()?.search(),
+  },
   {
     id: "flow.numbers",
     name: "Switch Time, Tokens and Cost",

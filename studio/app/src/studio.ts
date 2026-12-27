@@ -4,6 +4,7 @@ import type { DrawingControls } from "./drawing/Drawing";
 import type { StepId } from "./drawing/overlay";
 import { nextNumbers, type Numbers } from "./flow/outline-rows";
 import { toast } from "./kit/toast";
+import type { StoreControls } from "./store/ValuesPane";
 import { isGoing } from "./runs/on-document";
 import { createWatching } from "./runs/watching";
 import { createWriting } from "./write/writing";
@@ -43,6 +44,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const [drawerOpen, setDrawerOpen] = createSignal(false);
   // A drawing takes its controls back while it is taken off the page.
   const [drawing, setDrawing] = createSignal<DrawingControls | null>(null, { ownedWrite: true });
+  const [storeControls, setStoreControls] = createSignal<StoreControls | null>(null, { ownedWrite: true });
 
   const failed = (error: unknown) => toast.error(String(error instanceof Error ? error.message : error));
   // One save after the other, so that the last change is the one that stays.
@@ -171,6 +173,20 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       writing.select(step);
       await writing.enter(step);
     },
+    /** Goes to a step of the open run in the Flow, or to the question of a loop. */
+    showInFlow(step: StepId) {
+      watching.select(step);
+      showTab("flow");
+    },
+    /** Copies the value that is selected in the Store. */
+    copyValue() {
+      const value = watching.value();
+      if (value?.value) copy(value.value.text, value.names.join(" › "));
+    },
+    /** A picture that a value of the open run names, as a `data:` address. */
+    runImage: (run: string, id: string, which: number) => core.runImage(run, id, which),
+    storeControls,
+    setStoreControls,
     /** A link in what a model wrote, by a click on it. */
     openLink: (url: string) => void core.openLink(url).catch(failed),
     copy,

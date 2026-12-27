@@ -1,0 +1,128 @@
+/* The Store: what the run has written, and one value whole. */
+@layer components {
+  .value-line {
+    display: grid;
+    grid-template-columns: minmax(150px, 2.5fr) 86px 76px minmax(0, 6fr);
+    gap: 12px;
+    padding: 0 8px;
+    font: 450 14.2px/29px var(--mono);
+    white-space: nowrap;
+  }
+  .value-line > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .value-heads {
+    flex: none;
+    color: var(--c-dim);
+    font: 600 13.5px/24px var(--sans);
+  }
+  .value-heads > :first-child {
+    padding-left: 16px;
+  }
+  .value-heads > :is(:nth-child(2), :nth-child(3)),
+  .value-number {
+    text-align: right;
+  }
+  .values {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    outline: none;
+  }
+  .value {
+    height: 29px;
+    border-radius: 4px;
+    color: var(--c-fg-muted);
+    /* A run can write thousands of them. */
+    contain-intrinsic-height: 29px;
+    content-visibility: auto;
+  }
+  .value:hover {
+    background: color-mix(in oklab, var(--c-selection-bg) 35%, var(--c-background));
+  }
+  .value[aria-selected="true"] {
+    background: var(--c-selection-bg);
+    color: var(--c-selection-fg);
+  }
+  .values:focus-visible .value[aria-selected="true"] {
+    outline: 2px solid var(--c-border-focused);
+    outline-offset: -2px;
+  }
+  .value-key {
+    padding-left: calc(var(--level, 0) * 14px);
+    color: var(--c-text);
+  }
+  .value.is-group .value-key {
+    font-weight: 600;
+  }
+  .value-fold {
+    display: inline-block;
+    width: 16px;
+    color: var(--c-dim);
+    font-weight: 450;
+  }
+  .value.decision .value-sign {
+    color: var(--c-accent-secondary);
+  }
+  .value.running .value-sign {
+    color: var(--c-accent-primary);
+  }
+  .value.failed :is(.value-sign, .value-short) {
+    color: var(--c-error);
+  }
+  .value.handled .value-sign {
+    color: var(--c-warning);
+  }
+  .value-search {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .value-readers {
+    display: flex;
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+  .value-readers > :not(:last-child)::after {
+    white-space: pre;
+    content: " · ";
+  }
+  .value-readers .leads {
+    font: inherit;
+  }
+  .value-reference {
+    flex: none;
+    margin-top: 11px;
+  }
+  .value-reference button {
+    display: block;
+    width: 100%;
+    padding: 8px 12px;
+    border: 1.5px solid var(--c-raised);
+    border-radius: 6px;
+    background: var(--c-bg-inset);
+    color: var(--c-accent-primary);
+    font: 450 14px/22px var(--mono);
+    overflow-wrap: anywhere;
+    text-align: left;
+    user-select: text;
+  }
+  .value-reference p {
+    margin-top: 6px;
+    font-size: 14px;
+  }
+  .value-picture {
+    flex: 0 1 auto;
+    min-height: 32px;
+    overflow: auto;
+    margin-top: 11px;
+  }
+  .value-picture img {
+    max-width: 100%;
+    border-radius: 6px;
+  }
+}

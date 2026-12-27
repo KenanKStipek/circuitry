@@ -809,7 +809,7 @@ impl<'a> Moment<'a> {
             usd: f64,
             unpriced: bool,
         }
-        let values = self.values(now).rows;
+        let values = self.values(None, now).rows;
         let mut steps: Vec<(LastStep, Sum)> = Vec::new();
         for row in self.rows.iter().map(|row| self.step(row)) {
             let (Some(step), Some(started)) = (&row.step, row.started) else {

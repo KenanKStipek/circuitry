@@ -63,8 +63,9 @@ export const tauriCore: Core = {
   chooseRun: () => commands.chooseRun(),
   runDocument: (run) => commands.runDocument(run),
   runStep: (run, id) => commands.runStep(run, id),
-  runValues: (run) => commands.runValues(run),
+  runValues: (run, search) => commands.runValues(run, search),
   runValue: (run, id) => commands.runValue(run, id),
+  runImage: (run, id, which) => commands.runImage(run, id, which),
   async onRunNews(hear) {
     await events.runNews.listen((event) => hear(event.payload));
   },

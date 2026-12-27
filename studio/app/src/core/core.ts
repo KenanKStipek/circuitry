@@ -26,6 +26,7 @@ import type {
   Settings_Serialize,
   Step_Serialize,
   StepDetail_Serialize,
+  StepRow_Serialize,
   Theme,
   ValueDetail_Serialize,
   Values_Serialize,
@@ -76,7 +77,9 @@ export type RunList = RunList_Serialize;
 export type RunListChange = RunListChange_Serialize;
 export type RunLine = RunLine_Serialize;
 export type Changes<T> = Changes_Serialize<T>;
+export type StepRow = StepRow_Serialize;
 export type StepDetail = StepDetail_Serialize;
+export type ValueRow = Values["rows"][number];
 export type Values = Values_Serialize;
 export type ValueDetail = ValueDetail_Serialize;
 /** The keys of the document (`document`), of each type of step (`loop`), and of what is in them (`loop.while`). */
@@ -148,10 +151,12 @@ export interface Core {
   runDocument(run: string): Promise<RunDocument | null>;
   /** All of one step of the open run, or null if it isn't there. */
   runStep(run: string, id: string): Promise<StepDetail | null>;
-  /** Everything the open run has written, each value in a line. */
-  runValues(run: string): Promise<Values>;
+  /** Everything the open run has written, each value in a line, or only what has the text `search` in it. */
+  runValues(run: string, search: string | null): Promise<Values>;
   /** One of them, whole. */
   runValue(run: string, id: string): Promise<ValueDetail | null>;
+  /** One of the `images` that a value names, as a `data:` address, or null if it is gone. */
+  runImage(run: string, id: string, which: number): Promise<string | null>;
   /** Hears of the open run and of the list, in the order in which it happened. `run-changes.ts` applies what changed. */
   onRunNews(hear: (news: RunNews) => void): Promise<void>;
 }

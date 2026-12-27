@@ -121,3 +121,44 @@ it("drops the answer about a step that isn't selected any more", async () => {
   // The one in between was never asked for.
   expect(runStep.mock.calls.map(([, row]) => row)).toEqual(["prime.triage.follow_up.inner.propose_steps", "prime.triage"]);
 });
+
+it("shows the value written last in the Store, until somebody selects one", async () => {
+  const { watching, pass, start } = await watch();
+  await start();
+  watching.showStore(true);
+  await pass(12_000);
+  expect(watching.selectedValue()).toBe("prime.triage.fix.iter_0.patch");
+  const before = watching.values()!.rows;
+  await pass(7_000);
+  expect(watching.selectedValue()).toBe("prime.triage.fix.iter_0.review");
+  expect(watching.value()?.names.at(-1)).toBe("review");
+  // The line of a value that didn't change stays the same object.
+  expect(watching.values()!.rows.find(({ id }) => id === "prime.goal")).toBe(before.find(({ id }) => id === "prime.goal"));
+
+  watching.selectValue("prime.goal");
+  await pass(22_000);
+  expect(watching.following()).toBe(false);
+  expect(watching.value()?.names).toEqual(["goal"]);
+  watching.toggleFollowing();
+  await pass(0);
+  expect(watching.selectedValue()).toBe("prime.triage.fix.iter_1.review");
+});
+
+it("shows the value of the step that was selected in the Flow, and searches whole values", async () => {
+  const { watching, pass } = await watch();
+  await watching.open("issue");
+  await pass(0);
+  watching.select("effects[1].then[0].body[1]", "prime.triage.fix.iter_1.review");
+  watching.showStore(true);
+  await pass(0);
+  expect(watching.value()?.names).toEqual(["triage", "fix", "pass 2", "review"]);
+  watching.searchFor("arabic-indic");
+  await pass(0);
+  const found = watching.values()!.rows.filter(({ is_group }) => !is_group);
+  expect(found.map(({ id }) => id)).toEqual(["prime.triage.fix.iter_1.review"]);
+  // Another run is searched for something else.
+  await watching.open("lanes");
+  await pass(0);
+  expect(watching.search()).toBe("");
+  expect(watching.values()!.count).toBe(23);
+});
