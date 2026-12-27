@@ -54,6 +54,16 @@ export const commands = {
 	 * person changed their mind.
 	 */
 	chooseElectricity: (options?: InvokeOptions) => __TAURI_INVOKE<Engines_Serialize | null>("choose_electricity", undefined, options),
+	/**
+	 * Looks for electricity, and puts the Studio's own in place where there is none. The page asks for
+	 * it at its start.
+	 */
+	lookForElectricity: (options?: InvokeOptions) => __TAURI_INVOKE<ElectricityReport_Serialize>("look_for_electricity", undefined, options),
+	/**
+	 * What the person says when the report asks: whether the Studio's own electricity replaces the
+	 * older one that somebody else put there.
+	 */
+	replaceElectricity: (asked: OlderElectricity_Deserialize, replace: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ElectricityReport_Serialize>("replace_electricity", { asked, replace }, options),
 	/** Starts a run of a document of the open folder. Answers with the run's id. */
 	startRun: (document: string, inputs: RunInput[], options: RunOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<string>("start_run", { document, inputs, options }, _options),
 	/** Asks a run that the Studio started to stop. The second time it ends at once. */
@@ -346,6 +356,41 @@ export type Each_Serialize = {
 	as: string,
 };
 
+/**  What the Studio found when it looked for electricity, and what it did about it. */
+export type ElectricityReport = ElectricityReport_Serialize | ElectricityReport_Deserialize;
+
+/**  What the Studio found when it looked for electricity, and what it did about it. */
+export type ElectricityReport_Deserialize = {
+	/**  What there is, in one line: `electricity 0.3.0 in ~/.local/bin`. */
+	line: string,
+	/**  What the Studio has just done. */
+	news?: string | null,
+	/**  Why it couldn't. */
+	problem?: string | null,
+	/**  Somebody else's electricity is older than the Studio's. */
+	older?: OlderElectricity_Deserialize | null,
+	/**  The person hasn't said yet what becomes of it. */
+	asks: boolean,
+	/**  How a terminal finds it. It is said once. */
+	path_advice?: PathAdvice_Deserialize | null,
+};
+
+/**  What the Studio found when it looked for electricity, and what it did about it. */
+export type ElectricityReport_Serialize = {
+	/**  What there is, in one line: `electricity 0.3.0 in ~/.local/bin`. */
+	line: string,
+	/**  What the Studio has just done. */
+	news: string | null,
+	/**  Why it couldn't. */
+	problem: string | null,
+	/**  Somebody else's electricity is older than the Studio's. */
+	older: OlderElectricity_Serialize | null,
+	/**  The person hasn't said yet what becomes of it. */
+	asks: boolean,
+	/**  How a terminal finds it. It is said once. */
+	path_advice: PathAdvice_Serialize | null,
+};
+
 export type EngineInfo = EngineInfo_Serialize | EngineInfo_Deserialize;
 
 export type EngineInfo_Deserialize = {
@@ -610,6 +655,29 @@ export type News_Serialize =
 /**  The list that was asked for. */
 ({ runs: RunList_Serialize }) & { run?: never; run_change?: never; runs_change?: never } | ({ runs_change: RunListChange_Serialize }) & { run?: never; run_change?: never; runs?: never };
 
+/**  Somebody else's electricity, which the Studio's own could replace. */
+export type OlderElectricity = OlderElectricity_Serialize | OlderElectricity_Deserialize;
+
+/**  Somebody else's electricity, which the Studio's own could replace. */
+export type OlderElectricity_Deserialize = {
+	/**  The program, with `~` for the home folder. */
+	place: string,
+	/**  `None` when it doesn't say. */
+	version?: string | null,
+	/**  The version that comes with the Studio. */
+	ours: string,
+};
+
+/**  Somebody else's electricity, which the Studio's own could replace. */
+export type OlderElectricity_Serialize = {
+	/**  The program, with `~` for the home folder. */
+	place: string,
+	/**  `None` when it doesn't say. */
+	version: string | null,
+	/**  The version that comes with the Studio. */
+	ours: string,
+};
+
 /**  A file that is open in the page, as it was read or written last. */
 export type OpenFile = {
 	path: string,
@@ -677,6 +745,29 @@ export type Passes_Serialize = {
 	/**  How many there can be, if there is a limit. */
 	of: number | null,
 	word: PassWord,
+};
+
+/**  The folder isn't on the `PATH` of the person's shell. The Studio never edits a shell's files. */
+export type PathAdvice = PathAdvice_Serialize | PathAdvice_Deserialize;
+
+/**  The folder isn't on the `PATH` of the person's shell. The Studio never edits a shell's files. */
+export type PathAdvice_Deserialize = {
+	/**  The folder, with `~` for the home folder. */
+	folder: string,
+	/**  What puts it there. */
+	line: string,
+	/**  The file that the line belongs in. Without one, it is a command to run once. */
+	file?: string | null,
+};
+
+/**  The folder isn't on the `PATH` of the person's shell. The Studio never edits a shell's files. */
+export type PathAdvice_Serialize = {
+	/**  The folder, with `~` for the home folder. */
+	folder: string,
+	/**  What puts it there. */
+	line: string,
+	/**  The file that the line belongs in. Without one, it is a command to run once. */
+	file: string | null,
 };
 
 export type Phase = Phase_Serialize | Phase_Deserialize;

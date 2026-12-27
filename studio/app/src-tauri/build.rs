@@ -23,6 +23,8 @@ const COMMANDS: &[&str] = &[
     "page_ready",
     "engines",
     "choose_electricity",
+    "look_for_electricity",
+    "replace_electricity",
     "start_run",
     "stop_run",
     "show_runs",

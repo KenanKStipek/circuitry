@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 
 use serde::Serialize;
 use specta::Type;
+use studio_core::own_electricity::{self, ElectricityReport, OlderElectricity};
 use studio_core::places::Places;
 use studio_core::run_detail::{StepDetail, ValueDetail, Values};
 use studio_core::run_reader::Computer;
@@ -53,6 +54,40 @@ impl StudioRuns {
             })
         })
     }
+}
+
+/// The electricity that came with this Studio. One that wasn't installed from a package has none.
+pub fn brought() -> Option<PathBuf> {
+    own_electricity::beside(&std::env::current_exe().ok()?)
+}
+
+/// Looks for electricity, and puts the Studio's own in place where there is none. The page asks for
+/// it at its start.
+#[tauri::command(async)]
+pub fn look_for_electricity(app: AppHandle, runs: State<'_, StudioRuns>) -> ElectricityReport {
+    runs.get(&app).look_for_electricity(brought().as_deref())
+}
+
+/// Says in a terminal what the page would show.
+pub fn print(report: ElectricityReport) -> Result<(), String> {
+    println!("{}", report.line);
+    if let Some(advice) = report.path_advice {
+        println!("a terminal finds it with: {}", advice.line);
+    }
+    report.problem.map_or(Ok(()), Err)
+}
+
+/// What the person says when the report asks: whether the Studio's own electricity replaces the
+/// older one that somebody else put there.
+#[tauri::command(async)]
+pub fn replace_electricity(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    asked: OlderElectricity,
+    replace: bool,
+) -> ElectricityReport {
+    runs.get(&app)
+        .replace_electricity(brought().as_deref(), &asked, replace)
 }
 
 /// The file that the page means with *name*, in the open *folder*.

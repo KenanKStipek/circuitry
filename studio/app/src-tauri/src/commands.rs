@@ -18,6 +18,7 @@ use studio_core::vocabulary::{self, Key};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::menu::{self, MenuCommand};
+use crate::runs::{self, StudioRuns};
 use crate::window;
 
 /// The app's own state.
@@ -276,10 +277,14 @@ pub fn leave(app: AppHandle, studio: State<'_, Studio>) {
 }
 
 /// The page is drawn and can be used.
-#[tauri::command]
-pub fn page_ready(app: AppHandle) {
+#[tauri::command(async)]
+pub fn page_ready(app: AppHandle, runs: State<'_, StudioRuns>) {
     if app.state::<Studio>().smoke {
         println!("the page is ready");
-        app.exit(0);
+        let told = runs::print(runs::look_for_electricity(app.clone(), runs));
+        if let Err(problem) = &told {
+            eprintln!("{problem}");
+        }
+        app.exit(i32::from(told.is_err()));
     }
 }

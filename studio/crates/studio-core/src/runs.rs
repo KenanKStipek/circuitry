@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::engine::{self, Engine, EngineName};
+use crate::own_electricity::{Desk, ElectricityReport, OlderElectricity};
 use crate::run_detail::{StepDetail, ValueDetail, Values};
 use crate::run_folder::{self, Launch, RunFolder};
 use crate::run_list::{self, Listing, RunList, RunListChange};
@@ -24,6 +25,7 @@ use crate::run_reader::Computer;
 use crate::run_view::{RunChange, RunView};
 use crate::run_watch::{self, Process, Source, Watched};
 use crate::settings::{SettingsFile, short_path};
+use crate::shell;
 
 /// How often the files of a run are read while somebody looks at it.
 const EACH: Duration = Duration::from_millis(100);
@@ -209,6 +211,33 @@ impl Runs {
             electricity: info(EngineName::Electricity),
             cof: info(EngineName::Cof),
         }
+    }
+
+    /// Looks for electricity at the Studio's start, with the one that it *brought*, if it did.
+    pub fn look_for_electricity(&self, brought: Option<&Path>) -> ElectricityReport {
+        self.at_desk(brought, |desk| {
+            desk.look(|| shell::environment(shell::TIME_LIMIT))
+        })
+    }
+
+    /// What the person says to an [`ElectricityReport`] that asks.
+    pub fn replace_electricity(
+        &self,
+        brought: Option<&Path>,
+        asked: &OlderElectricity,
+        replace: bool,
+    ) -> ElectricityReport {
+        self.at_desk(brought, |desk| desk.answer(asked, replace))
+    }
+
+    fn at_desk<T>(&self, brought: Option<&Path>, act: impl FnOnce(&Desk<'_>) -> T) -> T {
+        let chosen = self.shared.state().settings.electricity();
+        act(&Desk {
+            places: &self.computer.places,
+            environment: &self.computer.environment,
+            chosen: chosen.as_deref(),
+            brought,
+        })
     }
 
     /// From now on the electricity at *program* is used, which somebody chose.

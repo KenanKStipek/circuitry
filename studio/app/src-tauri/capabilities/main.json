@@ -26,6 +26,8 @@
     "allow-page-ready",
     "allow-engines",
     "allow-choose-electricity",
+    "allow-look-for-electricity",
+    "allow-replace-electricity",
     "allow-start-run",
     "allow-stop-run",
     "allow-show-runs",

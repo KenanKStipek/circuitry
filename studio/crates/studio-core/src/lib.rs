@@ -6,6 +6,7 @@ pub mod document;
 pub mod engine;
 pub mod examples;
 pub mod files;
+pub mod own_electricity;
 mod palettes;
 pub mod places;
 pub mod project;
