@@ -73,6 +73,8 @@ jobs:
         with:
           workspaces: studio
           key: packages-${{ matrix.target }}
+          # Half a gigabyte each: only main's, which every other branch can use.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Read the version
         run: |
