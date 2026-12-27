@@ -298,3 +298,41 @@ def test_no_path_that_has_a_value_is_named(seed: int) -> None:
         for line in value.split("\n") if isinstance(value, str) else ():
             read, _, got = line.partition("=")
             assert not (f"{read}.".startswith(f"{path}.") and got), (where, path, line)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        # No input is declared, so any can be meant.
+        "effects: [{type: yield, name: a, template: '{{input.x}}'}]",
+        # An item can have names of its own.
+        "interface: {inputs: {cases: {type: array}}}\n"
+        "effects: [{type: yield, name: a, template: '{{#input.cases}}{{input.q}}{{state.q}}{{/input.cases}}'}]",
+        # What stands around a tag is no path, nor is a comment.
+        "effects: [{type: yield, name: a, template: 'prime.x.value {{! {{prime.x.value}} }}'}]",
+        # A quoted text and other delimiters.
+        "effects: [{type: yield, name: a, template: '{{=<% %>=}}{{prime.x.value}}<%={{ }}=%>'}]",
+        # A loop without a name has run the step before.
+        "effects: [{type: loop, each: {in: input.items}, body: ["
+        "{type: yield, name: a, template: '{{prime.b.value}}'}, {type: yield, name: b, template: x}]}]",
+        # Names that a text brings.
+        "effects: [{type: use, name: u, inline: \"{{{input.plan}}}\\n  - {type: yield, name: c, "
+        "template: '{{prime.b.value}}'}\"}]",
+        # A loop, a step or a prompt's own input can be called `state`.
+        "effects: [{type: loop, name: l, each: {in: input.items, as: state}, body: ["
+        "{type: yield, name: a, template: '{{state.x}}'}]}]",
+        "effects: [{type: prompt, name: a, inputs: {state: {x: 1}}, template: '{{state.x}}'}]",
+        # The expression of `cel` isn't rendered.
+        "effects: [{type: tool, name: a, provider: cel, params: {expr: \"'{{state.input.x}}'\"}}]",
+    ],
+)
+def test_what_can_have_a_value_gets_no_warning(document: str) -> None:
+    assert lint_orchestration(yaml.safe_load(document)) == []
+
+
+def test_each_name_is_said_once_for_a_step() -> None:
+    text = "{{prime.nope.value}} {{prime.nope.meta.error}}"
+    orch = {"effects": [{"type": "yield", "name": "a", "template": text}]}
+    assert lint_orchestration(orch) == [
+        "effects[0]: 'prime.nope' has no value — no step has this name."
+    ]

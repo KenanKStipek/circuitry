@@ -239,6 +239,43 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "sibling-reference", "effects[0].body[0].body[0].effects[1]",
         "{type: yield, name: a, template: '{{prime.t.look.value}}'}", None,
     ),
+    "an input that isn't declared": (
+        INPUT + "effects:\n  - {type: yield, name: a, template: 'ü {{input.topc}} {{input.topic}}'}\n",
+        "unknown-state-path", "effects[0].template", "'ü {{input.topc}} {{input.topic}}'", "input.topic",
+    ),
+    "an input that isn't declared, in a section": (
+        INPUT + "effects:\n  - {type: yield, name: a, template: '{{#input.topc}}x{{/input.topc}}'}\n",
+        "unknown-state-path", "effects[0].template", "'{{#input.topc}}x{{/input.topc}}'", None,
+    ),
+    "an input that isn't declared, in a from": (
+        INPUT + "effects:\n  - {type: tool, name: a, provider: json, params: {mode: stringify, input: {from: input.topc}}}\n",
+        "unknown-state-path", "effects[0].params.input.from", "input.topc", "input.topic",
+    ),
+    "an input that isn't declared, in a prompt": (
+        INPUT + "prompts: {intro: 'On {{input.topc}}'}\neffects:\n  - {type: yield, name: a, template: '{{> intro}}'}\n",
+        "unknown-state-path", "prompts.intro", "'On {{input.topc}}'", "input.topic",
+    ),
+    "a step that isn't there": (
+        "effects:\n" + STEP + "  - {type: yield, name: a, template: '{{prime.lok.value}}'}\n",
+        "unknown-state-path", "effects[1].template", "'{{prime.lok.value}}'", "prime.look",
+    ),
+    "a step that isn't there, close to two": (
+        "effects:\n  - {type: yield, name: draft_1, template: x}\n  - {type: yield, name: draft_2, template: x}\n"
+        "  - {type: yield, name: a, template: '{{prime.draft_3.value}}'}\n",
+        "unknown-state-path", "effects[2].template", "'{{prime.draft_3.value}}'", None,
+    ),
+    "a step that runs later": (
+        "effects:\n  - {type: yield, name: a, template: '{{prime.look.value}}'}\n" + STEP,
+        "unknown-state-path", "effects[0].template", "'{{prime.look.value}}'", None,
+    ),
+    "state in a template": (
+        INPUT + "effects:\n  - {type: yield, name: a, template: 'On {{state.input.topic}}'}\n",
+        "unknown-state-path", "effects[0].template", "'On {{state.input.topic}}'", "input.topic",
+    ),
+    "state in a template, and no namespace": (
+        "effects:\n  - {type: yield, name: a, template: '{{state.topic}}'}\n",
+        "unknown-state-path", "effects[0].template", "'{{state.topic}}'", None,
+    ),
     "Windows line endings and text beyond ASCII": (
         "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",
         "unknown-key", "effects[0].labl", "labl", "label",

@@ -24,7 +24,7 @@ from __future__ import annotations
 import difflib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
@@ -34,6 +34,7 @@ from .interface_inputs import _TYPE_NAMES, _matches_type
 from .templates import template_syntax_error
 
 __all__ = [
+    "close_names",
     "group_field_errors",
     "interface_default_type_errors",
     "interface_unknown_type_errors",
@@ -272,6 +273,16 @@ def near_miss(key: str, known: frozenset[str]) -> str | None:
         return mistaken_for
     matches = difflib.get_close_matches(normalized, sorted(known), n=1, cutoff=0.8)
     return matches[0] if matches else None
+
+
+def close_names(name: str, known: Iterable[str]) -> list[str]:
+    """Those of *known* that *name* may be a misspelling of, the closest first
+    and three at most, by the rule of :func:`near_miss`."""
+    known = sorted(known)
+    normalized = name.strip().lower().replace("-", "_")
+    if normalized in known:
+        return [normalized]
+    return difflib.get_close_matches(normalized, known, n=3, cutoff=0.8)
 
 
 def _unknown_keys(orch: Any) -> tuple[list[str], list[str]]:
