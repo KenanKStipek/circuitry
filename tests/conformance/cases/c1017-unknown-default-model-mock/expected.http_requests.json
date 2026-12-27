@@ -210,7 +210,7 @@
       ],
       [
         "content-length",
-        "102"
+        "103"
       ],
       [
         "content-type",
@@ -225,7 +225,7 @@
         "circuitry-test-fake-anthropic-key"
       ]
     ],
-    "body": "{\"model\": \"claude-sonnet-5-6\", \"max_tokens\": 4096, \"messages\": [{\"role\": \"user\", \"content\": \"seven\"}]}"
+    "body": "{\"model\": \"claude-sonnet-5-6\", \"max_tokens\": 64000, \"messages\": [{\"role\": \"user\", \"content\": \"seven\"}]}"
   },
   {
     "method": "POST",

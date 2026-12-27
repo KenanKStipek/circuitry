@@ -29,6 +29,10 @@ from .base import (
     last_user_index,
 )
 
+#: How much a reply may be, thinking included, when neither the config nor the
+#: prompt says it: what every model that the Claude API serves accepts.
+DEFAULT_MAX_TOKENS = 64_000
+
 #: Anthropic's own ``error.type`` values, mapped to the HTTP status the
 #: non-streaming API would have answered with for the same failure — so a
 #: stream-level ``error`` event classifies for retry exactly like an HTTP
@@ -332,7 +336,7 @@ class AnthropicAdapter:
       - base_url: API base URL (defaults to https://api.anthropic.com)
       - default_model: Default model if not specified (defaults to its entry in
         circuitry.default_models)
-      - max_tokens: Maximum tokens to generate (defaults to 4096)
+      - max_tokens: Maximum tokens to generate (defaults to 64000)
       - api_key_env: Name of the environment variable to read the key from
         (defaults to ANTHROPIC_API_KEY)
     """
@@ -355,7 +359,7 @@ class AnthropicAdapter:
     name: str = "anthropic"
     base_url: str = "https://api.anthropic.com"
     default_model: str = DEFAULT_MODELS["anthropic"]
-    max_tokens: int = 4096
+    max_tokens: int = DEFAULT_MAX_TOKENS
     api_key_env: str = "ANTHROPIC_API_KEY"
     #: Whether this instance sends ``stream: true``; the instance-level
     #: override for ``runtime.adapters.<name>.stream: false``.

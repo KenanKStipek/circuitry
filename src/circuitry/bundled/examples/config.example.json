@@ -18,7 +18,7 @@
       "anthropic": {
         "base_url": "https://api.anthropic.com",
         "default_model": "claude-sonnet-5-6",
-        "max_tokens": 4096,
+        "max_tokens": 64000,
         "timeout_seconds": 120
       },
       "claude_alt": {

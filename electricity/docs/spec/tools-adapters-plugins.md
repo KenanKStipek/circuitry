@@ -764,7 +764,7 @@ further here since it's an implementation detail, not a wire-format one.
 `src/circuitry/adapters/anthropic.py`. `ANTHROPIC_API_KEY` env var (`:121-127`), overridable via
 `api_key_env` (issue #669; `""` is a config error — this adapter always sends one). Config
 (`runtime.adapters.anthropic`): `base_url` (default `https://api.anthropic.com`),
-`default_model` (default: its entry in `default_models.py`), `max_tokens` (default 4096), `api_key_env`.
+`default_model` (default: its entry in `default_models.py`), `max_tokens` (default 64000), `api_key_env`.
 `accepts_images = True`. `KNOWN_MODELS` (`:96-100`, for `list_models()` — no network call, no API key needed):
 the four current models, then the built-in default.
 

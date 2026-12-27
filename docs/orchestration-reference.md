@@ -168,7 +168,7 @@ behaviour and failure semantics.
 |---|---|---|---|
 | `params.temperature` | `options.temperature` | `temperature` | `temperature` |
 | `deterministic: true` temperature | `options.temperature: 0` | `temperature: 0`, left out for a model that refuses it | `temperature: 0`, left out for a model that refuses it |
-| `params.max_tokens` | `options.num_predict` | `max_tokens` (`openai`: `max_completion_tokens`) | `max_tokens` (else the adapter's configured `max_tokens`) |
+| `params.max_tokens` | `options.num_predict` | `max_tokens` (`openai`: `max_completion_tokens`) | `max_tokens` (else the config's `runtime.adapters.anthropic.max_tokens`, else 64000; what a model thinks counts too) |
 | `params.stop` (string or list) | `options.stop` | `stop` | `stop_sequences` |
 | any other `params` key | `options.<key>`; `format`, `keep_alive` and `think` go top level | request body | request body |
 | `deterministic: true` seed | `options.seed: 0` | `openai` only: `seed: 0` | — |
