@@ -52,6 +52,8 @@ struct RunState {
     /// Where an unnamed loop keeps its record, and that record (#1116).
     place: Option<RecordPlace>,
     record: Option<NodeRef>,
+    /// The names whose writers a named loop's node tells about.
+    noted: super::noted::Noted,
     /// What the pass that a run starts in is told, if a step in it is named.
     placed: Option<Resume>,
     placed_tree: Option<PlacedTree>,
@@ -161,7 +163,9 @@ impl RunState {
             .collect();
         for name in later {
             node.borrow_mut().shift_remove(&name);
-            super::unnamed::forget_record(store, node, name.as_str().unwrap_or_default());
+            let pass = name.as_str().unwrap_or_default();
+            super::unnamed::forget_record(store, node, pass);
+            super::noted::forget_pass(store, node, pass);
         }
     }
 
@@ -184,6 +188,7 @@ impl RunState {
             Some(RecordRegion::of_part(
                 write_parent,
                 &format!("iter_{index}"),
+                self.noted.clone(),
             ))
         } else {
             self.place.as_ref().map(|place| place.region("body"))
@@ -406,6 +411,11 @@ pub(crate) async fn execute_loop(
             ("pass", Value::None),
         ];
         state.record = Some(super::unnamed::start_record(store, &place, op, &outcome)?);
+        if tree {
+            for name in super::dynamic::op_effect_names(op) {
+                super::noted::note(store, parent, &name, &place);
+            }
+        }
         state.place = Some(place);
     }
     if is_named {
@@ -418,6 +428,9 @@ pub(crate) async fn execute_loop(
     state.completed_indices = kept_passes;
     if !tree {
         state.failed_passes = std::mem::take(&mut kept_failed);
+    }
+    if let Some(node) = &node {
+        state.noted = super::noted::start(store, node, body_ops, &[], "", resume != Resume::No);
     }
     state.placed = placed.as_ref().map(|placed| placed.rest.clone());
     state.placed_tree = placed.filter(|_| tree).map(|placed| PlacedTree {
@@ -1477,17 +1490,10 @@ async fn execute_body<'a>(
         }
     }
     let mut region = RegionResume::new(resume);
-    let mut stop = RegionStop::new(pass_frame, |first, ended_inside| {
+    let mut stop = RegionStop::new(pass_frame, |first| {
         // A pass of a loop without a name leaves nothing that a resume reuses.
         if let (Some(_), Some(records)) = (loop_name, &records) {
-            super::unnamed::forget_effects(
-                store,
-                write_node,
-                body_ops,
-                first,
-                ended_inside,
-                records,
-            );
+            super::unnamed::forget_effects(store, write_node, body_ops, first, records);
         }
     });
     let mut executed: Vec<Value> = Vec::with_capacity(body_ops.len());
@@ -1524,7 +1530,7 @@ async fn execute_body<'a>(
             token,
             region.goes_into(index),
             true,
-            records.as_ref().and_then(|r| r.place(child_op, index)),
+            records.as_ref().map(|records| records.place(index)),
             question_only,
         )
         .await
@@ -1853,6 +1859,7 @@ async fn run_each_tree<'a>(
         let mut pending: VecDeque<u32> = (0..total).filter(|idx| !kept.contains(idx)).collect();
         let mut in_flight = FuturesUnordered::new();
 
+        let noted = &state.noted;
         let launch = |idx: u32| {
             let branch_root = &branches[idx as usize];
             let item = &capped[idx as usize];
@@ -1898,7 +1905,9 @@ async fn run_each_tree<'a>(
                     &frame.effect_path(&op.path),
                     meta,
                     loop_name,
-                    is_named.then(|| RecordRegion::of_part(write_parent, &format!("iter_{idx}"))),
+                    is_named.then(|| {
+                        RecordRegion::of_part(write_parent, &format!("iter_{idx}"), noted.clone())
+                    }),
                 )
                 .await;
                 observer.write();

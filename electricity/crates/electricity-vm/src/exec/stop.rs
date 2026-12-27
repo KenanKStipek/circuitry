@@ -84,14 +84,13 @@ pub(crate) struct RegionStop<'a> {
     asked: bool,
     /// The effect after the one that `only_asks` was called for last.
     next: usize,
-    forget: Box<dyn Fn(usize, bool) + 'a>,
+    forget: Box<dyn Fn(usize) + 'a>,
 }
 
 impl<'a> RegionStop<'a> {
     /// *forget* drops what an earlier run saved of the list's effects from an
-    /// index on. It is also told whether the run ended inside the effect before
-    /// that index.
-    pub(crate) fn new(frame: &'a Frame, forget: impl Fn(usize, bool) + 'a) -> Self {
+    /// index on.
+    pub(crate) fn new(frame: &'a Frame, forget: impl Fn(usize) + 'a) -> Self {
         RegionStop {
             stop: frame.stop_after(),
             stopping: None,
@@ -127,14 +126,14 @@ impl<'a> RegionStop<'a> {
         // After a report nothing else has to run again (see `RegionResume`), so an
         // ordinary resume still reuses the effects that come next.
         if !region.asks_nodes() {
-            (self.forget)(index, false);
+            (self.forget)(index);
         }
         VmError::Stopped
     }
 
     /// The run ended in the effect that `only_asks` was called for.
     pub(crate) fn ended_inside(&self) {
-        (self.forget)(self.next, true);
+        (self.forget)(self.next);
     }
 
     /// After an effect ended without an error. *was_set*: it is the one of `--set`.

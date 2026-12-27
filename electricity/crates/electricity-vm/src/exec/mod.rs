@@ -16,6 +16,7 @@ pub mod disabled;
 pub mod dynamic;
 pub(crate) mod live_scope;
 pub mod loop_;
+pub(crate) mod noted;
 pub mod prompt;
 pub mod reflector;
 pub mod report;
@@ -701,7 +702,10 @@ fn dispatch_op<'a>(
         // crate, which always has real work to report *between* start
         // and complete.
         if disabled::skip_disabled(op, &Value::None) {
-            if op.name.is_some() {
+            if let Some(name) = &op.name {
+                if let Some(place) = &place {
+                    noted::note(store, parent, name, place);
+                }
                 let effect_path = frame.effect_path(&op.path);
                 disabled::write_disabled_node(store, parent, op)?;
                 // A report never fires `effect_start`/`effect_complete`,
@@ -730,7 +734,7 @@ fn dispatch_op<'a>(
             return Ok(ExecOutcome::NotRan);
         }
         if resume.is_saved() {
-            if let Some(place) = &place {
+            if let (None, Some(place)) = (&op.name, &place) {
                 if unnamed::saved_record(store, place, op)
                     .is_some_and(|record| unnamed::record_completed_ok(store, &record))
                 {
@@ -738,46 +742,41 @@ fn dispatch_op<'a>(
                 }
             }
             if let Some(name) = &op.name {
-                if let Ok(Some(existing)) = store.child(parent, &Value::Str(name.clone())) {
-                    if unnamed::is_from_earlier_step(store, &existing) {
-                        resume = Resume::No;
-                    } else if effect_completed_ok(store, &existing) {
-                        let use_op = if check_use_input_change {
-                            match &op.kind {
-                                NodeKind::Leaf(leaf) => match leaf.as_ref() {
-                                    LeafKind::Use(use_op) => Some(use_op),
-                                    _ => None,
-                                },
-                                _ => None,
-                            }
-                        } else {
-                            None
-                        };
-                        let use_inputs_changed = match use_op {
-                            Some(use_op) => {
-                                let live_root = live_scope::LiveRoot::new(ctx_chain, store, frame);
-                                use_::use_rerun_for_changed_inputs(
-                                    use_op, name, &existing, store, &live_root, frame, run_ctx,
-                                )
-                                .await
-                            }
-                            None => false,
-                        };
-                        if !use_inputs_changed {
-                            return Ok(ExecOutcome::NotRan);
+                let existing = match noted::saved_step(store, parent, name, place.as_ref()) {
+                    noted::SavedStep::Nothing => None,
+                    // Its inputs aren't there any more. It had ended, and that counts.
+                    noted::SavedStep::WrittenOver => return Ok(ExecOutcome::NotRan),
+                    noted::SavedStep::Node(existing) => Some(existing),
+                };
+                if let Some(existing) = existing.filter(|node| effect_completed_ok(store, node)) {
+                    let use_op = match &op.kind {
+                        NodeKind::Leaf(leaf) if check_use_input_change => match leaf.as_ref() {
+                            LeafKind::Use(use_op) => Some(use_op),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let use_inputs_changed = match use_op {
+                        Some(use_op) => {
+                            let live_root = live_scope::LiveRoot::new(ctx_chain, store, frame);
+                            use_::use_rerun_for_changed_inputs(
+                                use_op, name, &existing, store, &live_root, frame, run_ctx,
+                            )
+                            .await
                         }
+                        None => false,
+                    };
+                    if !use_inputs_changed {
+                        return Ok(ExecOutcome::NotRan);
                     }
                 }
             }
         }
-        if let Some(name) = &op.name {
-            // The node is that of *op* from here on.
-            if let Ok(Some(existing)) = store.child(parent, &key(name)) {
-                if let Ok(Some(meta)) = store.child(&existing, &key("meta")) {
-                    pop_leaf(&meta, unnamed::FROM_EARLIER_STEP);
-                }
-            }
+        if let Some(place) = &place {
+            resume = noted::begin_step(store, parent, op, place, resume);
         }
+        // Only an `if` or a loop without a name keeps a record of its own.
+        let place = place.filter(|_| op.name.is_none());
         match &op.kind {
             NodeKind::Leaf(leaf) => match leaf.as_ref() {
                 LeafKind::Tool(tool_op) => {

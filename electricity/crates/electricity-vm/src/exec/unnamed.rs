@@ -10,13 +10,11 @@
 //! (`1.then.0`, `1.body.2`).
 
 use super::dynamic::{names_of_ops, op_effect_names};
+use super::noted::{self, Noted};
 use super::{is_truthy, key, store_err};
 use crate::{NodeRef, Slot, Store, VmError};
 use electricity_bytecode::{NodeKind, Op, Region};
 use electricity_value::Value;
-
-/// In a node's `meta`: see [`is_from_earlier_step`].
-pub(crate) const FROM_EARLIER_STEP: &str = "from_earlier_step";
 
 /// The node that keeps the records, and where in it the effects of one
 /// region are: `iter_2` or `1.then`, or nothing for a group's own effects.
@@ -24,33 +22,61 @@ pub(crate) const FROM_EARLIER_STEP: &str = "from_earlier_step";
 pub(crate) struct RecordRegion {
     node: NodeRef,
     prefix: Option<String>,
+    noted: Noted,
+    before: Option<NodeRef>,
 }
 
-/// Where one unnamed `if` or loop keeps its record.
+/// Where one effect stands: an unnamed `if` or loop keeps its record there, and a named
+/// step is noted by it (`exec::noted`).
 #[derive(Clone)]
 pub(crate) struct RecordPlace {
-    node: NodeRef,
-    key: String,
+    pub(crate) node: NodeRef,
+    pub(crate) key: String,
+    /// The names whose writers *node* tells about.
+    pub(crate) noted: Noted,
+    /// In a branch of a tree, whose own nodes begin empty: those of the group.
+    pub(crate) before: Option<NodeRef>,
 }
 
 impl RecordRegion {
-    pub(crate) fn of_group(node: &NodeRef) -> Self {
+    pub(crate) fn of_group(node: &NodeRef, noted: Noted) -> Self {
         RecordRegion {
             node: node.clone(),
             prefix: None,
+            noted,
+            before: None,
         }
     }
 
-    pub(crate) fn of_part(node: &NodeRef, part: &str) -> Self {
+    pub(crate) fn of_part(node: &NodeRef, part: &str, noted: Noted) -> Self {
         RecordRegion {
-            node: node.clone(),
             prefix: Some(part.to_string()),
+            ..RecordRegion::of_group(node, noted)
         }
     }
 
-    /// Drops what an earlier run recorded here.
+    /// Where the steps of a group's `finally:` stand, all of them.
+    pub(crate) fn finally(&self) -> RecordPlace {
+        RecordPlace {
+            key: "finally".to_string(),
+            ..self.place(0)
+        }
+    }
+
+    /// The same for the branches of a tree.
+    pub(crate) fn of_branches(self) -> Self {
+        RecordRegion {
+            before: Some(self.node.clone()),
+            ..self
+        }
+    }
+
+    /// Drops what an earlier run recorded here, in a pass of a named loop.
     pub(crate) fn forget(&self, store: &Store) {
         forget_records(store, &self.node, self.prefix.as_deref());
+        if let Some(pass) = &self.prefix {
+            noted::forget_pass(store, &self.node, pass);
+        }
     }
 
     fn key_of(&self, index: usize) -> String {
@@ -60,16 +86,14 @@ impl RecordRegion {
         }
     }
 
-    /// Where *op*, the effect at *index* of this region, keeps its record;
-    /// nothing for an effect that has a node, or never keeps anything.
-    pub(crate) fn place(&self, op: &Op, index: usize) -> Option<RecordPlace> {
-        if op.name.is_some() || kind_of(op).is_none() {
-            return None;
-        }
-        Some(RecordPlace {
+    /// Where the effect at *index* of this region stands.
+    pub(crate) fn place(&self, index: usize) -> RecordPlace {
+        RecordPlace {
             node: self.node.clone(),
             key: self.key_of(index),
-        })
+            noted: self.noted.clone(),
+            before: self.before.clone(),
+        }
     }
 }
 
@@ -77,7 +101,12 @@ impl RecordPlace {
     /// `core/resume.py::nested_record_key`: the region (`then`, `else`,
     /// `body`) of the effect whose own record is here.
     pub(crate) fn region(&self, region: &str) -> RecordRegion {
-        RecordRegion::of_part(&self.node, &format!("{}.{region}", self.key))
+        RecordRegion {
+            node: self.node.clone(),
+            prefix: Some(format!("{}.{region}", self.key)),
+            noted: self.noted.clone(),
+            before: self.before.clone(),
+        }
     }
 }
 
@@ -172,50 +201,25 @@ pub(crate) fn forget_record(store: &Store, node: &NodeRef, record_key: &str) {
 
 /// `core/resume.py::forget_effects`: drops what an earlier run saved of *ops*
 /// from the one at *first* on. *nodes* has their nodes, and is that of a group,
-/// a named `if` or a pass of a named loop.
-///
-/// A name that a step in an unnamed `if` or loop before *first* writes, too,
-/// stays, because its value can still be read. If an op from *first* on has that
-/// name itself, the node says that it isn't from that one
-/// ([`is_from_earlier_step`]).
-/// *ended_inside*: the run ended in the op before *first*, which has to go on in
-/// its own steps, so their nodes stay as they are.
+/// a named `if` or a pass of a named loop. What an op before *first* wrote stays.
 pub(crate) fn forget_effects(
     store: &Store,
     nodes: &NodeRef,
     ops: &[Op],
     first: usize,
-    ended_inside: bool,
     records: &RecordRegion,
 ) {
     let kept = names_of_ops(&ops[..first]);
-    for stale in names_of_ops(&ops[first..]).difference(&kept) {
-        nodes.borrow_mut().shift_remove(&key(stale));
-    }
-    let own = ops[first..].iter().filter_map(|op| op.name.as_ref());
-    for name in own.filter(|name| !ended_inside && kept.contains(*name)) {
-        let Ok(Some(node)) = store.child(nodes, &key(name)) else {
-            continue;
-        };
-        if let Ok(Some(meta)) = store.child(&node, &key("meta")) {
-            store.set_leaf(&meta, key(FROM_EARLIER_STEP), Value::Bool(true));
+    let place = records.key_of(first);
+    for name in names_of_ops(&ops[first..]) {
+        let noted = noted::take_back_from(store, &records.node, nodes, &place, &name);
+        if !noted && !kept.contains(&name) {
+            nodes.borrow_mut().shift_remove(&key(&name));
         }
     }
     for index in first..ops.len() {
         forget_record(store, &records.node, &records.key_of(index));
     }
-}
-
-/// `core/resume.py::is_from_earlier_step`: *node* is what a step in an unnamed
-/// `if` or loop left, and the later op with the same name hasn't begun.
-pub(crate) fn is_from_earlier_step(store: &Store, node: &NodeRef) -> bool {
-    let Ok(Some(meta)) = store.child(node, &key("meta")) else {
-        return false;
-    };
-    matches!(
-        store.peek(&meta, &key(FROM_EARLIER_STEP)),
-        Some(Slot::Value(Value::Bool(true)))
-    )
 }
 
 /// `core/resume.py::effect_completed_ok` for a record, or a node's `meta`:

@@ -667,11 +667,6 @@ async fn decide_and_run<'a>(
     if let (Some((node, _)), false) = (named, continues) {
         unnamed::forget_records(store, node, None);
     }
-    let records = match (named, recorded) {
-        (Some((node, _)), _) => Some(RecordRegion::of_part(node, branch_label)),
-        (None, Some((place, _))) => Some(place.region(branch_label)),
-        (None, None) => None,
-    };
     if let Some(judgement) = model_reply_after {
         if let Some((_, meta)) = named {
             write_model_condition_reply(store, meta, run_ctx, &judgement);
@@ -685,16 +680,11 @@ async fn decide_and_run<'a>(
     if question_only {
         match (named, saved_next) {
             (Some((node, _)), _) if !continues => {
+                let records = RecordRegion::of_group(node, Default::default());
                 for ops in [region_ops(then_), else_.as_deref().map_or(&[], region_ops)] {
-                    unnamed::forget_effects(
-                        store,
-                        node,
-                        ops,
-                        0,
-                        false,
-                        &RecordRegion::of_group(node),
-                    );
+                    unnamed::forget_effects(store, node, ops, 0, &records);
                 }
+                super::noted::restart(store, node);
             }
             (None, Some(next)) => runs_before(next as usize),
             (None, None) if !continues => runs_before(0),
@@ -702,7 +692,15 @@ async fn decide_and_run<'a>(
         }
         return Err(VmError::Stopped);
     }
-
+    let records = match (named, recorded) {
+        (Some((node, _)), _) => {
+            let prefix = format!("{branch_label}.");
+            let noted = super::noted::start(store, node, branch_ops, &[], &prefix, continues);
+            Some(RecordRegion::of_part(node, branch_label, noted))
+        }
+        (None, Some((place, _))) => Some(place.region(branch_label)),
+        (None, None) => None,
+    };
     let branch = if result {
         Some(then_)
     } else {
@@ -734,13 +732,11 @@ async fn decide_and_run<'a>(
             frame.display_depth(),
         ))
         .for_a_body();
-    let mut stop = RegionStop::new(&branch_frame, |first, ended_inside| {
-        match (named, &records) {
-            (Some((node, _)), Some(records)) => {
-                unnamed::forget_effects(store, node, branch_ops, first, ended_inside, records);
-            }
-            _ => runs_before(first),
+    let mut stop = RegionStop::new(&branch_frame, |first| match (named, &records) {
+        (Some((node, _)), Some(records)) => {
+            unnamed::forget_effects(store, node, branch_ops, first, records);
         }
+        _ => runs_before(first),
     });
 
     for (index, child_op) in branch_ops.iter().enumerate() {
@@ -759,7 +755,7 @@ async fn decide_and_run<'a>(
             token,
             region.goes_into(index),
             true,
-            records.as_ref().and_then(|r| r.place(child_op, index)),
+            records.as_ref().map(|records| records.place(index)),
             question_only,
         )
         .await

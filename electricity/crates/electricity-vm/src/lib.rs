@@ -40,6 +40,7 @@ pub mod rewind;
 pub mod split;
 pub mod store;
 pub mod totals;
+pub mod writes;
 
 /// Moved to `electricity-value` (issue #449): a `ToolCall`
 /// (`electricity-tools`) and the VM both need the same concrete token

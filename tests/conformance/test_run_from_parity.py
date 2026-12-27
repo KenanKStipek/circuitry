@@ -9,8 +9,10 @@ resume what they left then. Compared are the steps of the state at the end, what
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import random
 import subprocess
 import sys
 import threading
@@ -20,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from circuitry.cli.config import resolve_config
 from circuitry.cli.runtime_shim import RunRequest, run
@@ -29,6 +32,7 @@ from . import harness
 from .normalize import normalize
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
+from random_run_from_documents import INPUT, document, prompts
 from run_from_cases import (
     DOCUMENTS,
     SHARED_NAMES,
@@ -49,16 +53,24 @@ RUNS = {
 
 
 class _Ollama(BaseHTTPRequestHandler):
+    #: How the prompt begins that it doesn't answer.
+    fails_at: str | None = None
+
     def do_GET(self) -> None:
         self._answer(200, {"models": [{"name": "m"}]})
 
     def do_POST(self) -> None:
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        prompt = asked["prompt"]
         try:
-            text = Replies().generate(prompt=asked["prompt"]).text
+            if self.fails_at is not None and prompt.startswith(self.fails_at):
+                raise RuntimeError("no reply")
+            text = Replies().generate(prompt=prompt).text
         except RuntimeError as e:
             self._answer(400, {"error": str(e)})
             return
+        if len(text) > 200:  # An answer that has the ones before in it grows with each.
+            text = hashlib.sha1(text.encode()).hexdigest()
         counts = {"prompt_eval_count": 10, "eval_count": 1}
         self._answer(200, {"response": text, "done": True, **counts})
 
@@ -293,6 +305,56 @@ def test_two_steps_with_one_name_after_a_run_that_got_to_the_first(
         for end in ends:
             assert end["error"] is None
             assert end["state"]["prime"]["z"]["value"] == "<z <outer>>"
+
+
+def _random_runs(folder: Path, binary: Path, url: str, seed: int) -> None:
+    """Both engines run a random document, let it break somewhere, and go on from what is
+    left: from steps in it, up to one, and after that with ``--resume`` or from another."""
+    rng = random.Random(seed)
+    text = yaml.safe_dump(document(rng), sort_keys=False)
+    folder.mkdir(exist_ok=True)
+    engines = Engines(folder, binary, url, text)
+    whole = engines.both({"input": INPUT})
+    assert whole["error"] is None, whole["error"]
+    there = sorted(prompts(whole["state"]["prime"]))
+    if not there:
+        return
+    # A prompt begins with its own number and that of the pass.
+    _Ollama.fails_at = f"P{rng.randint(1, 8)} i{rng.choice(['', '0', '1'])}"
+    try:
+        broken = engines.both({"input": INPUT})["state"]
+    finally:
+        _Ollama.fails_at = None
+    engines.both(broken, "--resume", "x", resume=True)
+    left = [whole["state"], broken]
+    part = engines.both(broken if rng.random() < 0.3 else {"input": INPUT}, until_path=rng.choice(there))
+    if part["error"] is None:
+        engines.both(part["state"], "--resume", "x", resume=True)
+        left.append(part["state"])
+    for state in left:
+        for step in rng.sample(there, min(3, len(there))):
+            told = engines.both(state, from_path=step, until_path=step)
+            if told["error"] is None:
+                engines.both(told["state"], from_path=rng.choice(there))
+            engines.both(state, from_path=step)
+            engines.both(state, set_values=((step, "mine"),))
+
+
+@pytest.mark.parametrize("seeds", [range(n, n + 5) for n in range(0, 25, 5)], ids=str)
+def test_random_documents(
+    tmp_path: Path,
+    electricity_binary: Path,
+    ollama: str,
+    seeds: range,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for seed in seeds:
+        (tmp_path / str(seed)).mkdir()
+        monkeypatch.chdir(tmp_path / str(seed))
+        try:
+            _random_runs(tmp_path / str(seed), electricity_binary, ollama, seed)
+        except AssertionError as e:
+            raise AssertionError(f"seed {seed}: {e}") from e
 
 
 def _library_refs(told: Any) -> list[str]:

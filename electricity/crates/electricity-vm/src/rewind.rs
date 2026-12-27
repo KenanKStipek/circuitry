@@ -11,15 +11,16 @@ use crate::Level;
 use crate::exec::dynamic::{names_of_ops, region_ops};
 use crate::exec::is_truthy;
 use crate::exec::reflector::{plan_ended, plan_use_op};
-use crate::exec::unnamed::FROM_EARLIER_STEP;
 use crate::frame::same_entry;
 use crate::totals::effect_totals_fields;
+use crate::writes::{self, Own, TakenBack, drop_bad_writes, is_parallel};
 use electricity_bytecode::{
-    LeafKind, LoopFlow, LoopSpec, NodeKind, OnError, Op, ReflectorOp, Region, ResumeMode, UseOp,
+    LeafKind, NodeKind, OnError, Op, ReflectorOp, Region, ResumeMode, UseOp,
 };
 use electricity_value::{Dict, IntValue, Value};
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 /// The document that a `use` ran, compiled, and what loads its own.
 pub struct Child {
@@ -89,10 +90,30 @@ const SPENT: [&str; 9] = [
 struct List<'a> {
     holder: &'a mut Dict,
     pass: Option<&'a str>,
-    /// They are the steps of an `if` or a loop without a name.
-    in_unnamed: bool,
+    names: &'a mut Names,
     /// What the keys of the records begin with.
     prefix: String,
+}
+
+/// `core/rewind.py::_Names`: the steps of a group, with those in its `if`s and loops
+/// without a name, write into the same nodes. What is known of them on the way.
+#[derive(Default)]
+struct Names {
+    /// The group's node as it was before it began.
+    left: Dict,
+    /// Those of the steps that come after it, and aren't kept.
+    later: BTreeSet<String>,
+    /// The branches that are kept, if the group is a `flow: tree`.
+    kept_branches: Option<Vec<usize>>,
+}
+
+impl Names {
+    fn with(left: Dict) -> Self {
+        Names {
+            left,
+            ..Names::default()
+        }
+    }
 }
 
 impl List<'_> {
@@ -146,6 +167,33 @@ fn meta<'a>(node: &'a Dict, name: &str) -> Option<&'a Value> {
 
 fn remove(dict: &mut Dict, name: &str) -> Option<Value> {
     dict.shift_remove(&key(name))
+}
+
+/// What *holder* says of who wrote the nodes of its group.
+fn writes_in(holder: &Dict) -> Option<&Dict> {
+    get_dict(get_dict(holder, "meta")?, "writes")
+}
+
+fn writes_in_mut(holder: &mut Dict) -> Option<&mut Dict> {
+    let meta = holder.get_mut(&key("meta"))?.as_dict_mut()?;
+    meta.get_mut(&key("writes"))?.as_dict_mut()
+}
+
+/// `core/rewind.py::_part`.
+fn part(left: &Dict, name: &str) -> Dict {
+    get_dict(left, name).cloned().unwrap_or_default()
+}
+
+/// `core/rewind.py::_as_left`.
+fn as_left(nodes: &mut Dict, name: &str, left: &Dict) {
+    match get(left, name) {
+        Some(node) => {
+            nodes.insert(key(name), node.clone());
+        }
+        None => {
+            remove(nodes, name);
+        }
+    }
 }
 
 /// `core/resume.py::effect_completed_ok` for a node's `meta`, or a record.
@@ -216,11 +264,11 @@ fn number_list(numbers: &[u32]) -> Value {
     Value::List(numbers.iter().map(|n| Value::from(i64::from(*n))).collect())
 }
 
-/// `core/rewind.py::rewind`. *prime* is the node of *root* as an earlier run
+/// `core/rewind.py::rewind`. *saved* is the node of *root* as an earlier run
 /// saved it.
 pub fn rewind(
     root: &Op,
-    prime: &Value,
+    saved: &Value,
     from_path: Option<&str>,
     set_values: &[(String, Value)],
     load: &ChildLoader,
@@ -230,22 +278,25 @@ pub fn rewind(
         return Err("More than one --set needs --from, which says where the run begins.".into());
     }
     let root_name = root.name.as_deref().unwrap_or("prime");
-    let Some(mut prime) = prime.as_dict().cloned() else {
+    let mut prime = saved.clone();
+    drop_bad_writes(&mut prime);
+    let Some(mut prime) = prime.as_dict_mut().map(std::mem::take) else {
         return Err("The saved state has no steps in it.".into());
     };
     let mut notes = Vec::new();
     let mut decisions = Vec::new();
     let mut cursor = Vec::new();
 
-    let first_mode = if from_path.is_none() {
-        Mode::Set
-    } else {
-        Mode::Edit
+    let of_values = |mode: Mode| {
+        let values = set_values.iter();
+        values.map(move |(path, value)| ("--set", path.as_str(), mode, Some(value)))
     };
-    let starts = set_values
-        .iter()
-        .map(|(path, value)| ("--set", path.as_str(), first_mode, Some(value)))
-        .chain(from_path.map(|path| ("--from", path, Mode::From, None)));
+    let starts: Vec<(&'static str, &str, Mode, Option<&Value>)> = match from_path {
+        None => of_values(Mode::Set).collect(),
+        Some(path) => std::iter::once(("--from", path, Mode::From, None))
+            .chain(of_values(Mode::Edit))
+            .collect(),
+    };
     for (option, path, mode, value) in starts {
         let mut walk = Walk {
             option,
@@ -257,24 +308,29 @@ pub fn rewind(
             decisions: &mut decisions,
         };
         let Some(steps) = steps_below(root_name, path) else {
-            let reached = reached_names(effects_of(root), &prime);
+            let reached = reached_names(effects_of(root), &prime, &prime, "");
             return Err(walk.error(format!(
                 "A step's path begins with '{root_name}.'{}",
                 there_are(&reached, root_name)
             )));
         };
         let region = group_region(root);
-        let levels = in_group(&mut walk, region, &mut prime, &steps, root_name, load)?;
-        if mode != Mode::Edit {
-            cursor = levels;
-        }
-    }
-    if let Some(from_path) = from_path {
-        for (path, _) in set_values {
-            if !is_edited(&prime, path) {
+        let left = Dict::new();
+        let levels = in_group(&mut walk, region, &mut prime, &steps, root_name, load, left);
+        match levels {
+            Ok(levels) if mode != Mode::Edit => cursor = levels,
+            Ok(_) => {}
+            Err(sentence) if mode != Mode::Edit || sentence.contains(WRITTEN_OVER) => {
+                return Err(sentence);
+            }
+            Err(_) => {
+                // Is it a step at all, and one that the run got to?
+                let set = [(path.to_string(), value.cloned().unwrap_or(Value::None))];
+                rewind(root, saved, None, &set, load, now)?;
                 return Err(format!(
-                    "--set {path}: The run starts at {from_path}, and this step comes after it \
-                     or is it. Set a step before it."
+                    "--set {path}: The run starts at {}, and this step comes after it or is \
+                     it. Set a step before it.",
+                    from_path.unwrap_or_default()
                 ));
             }
         }
@@ -307,25 +363,62 @@ fn meta_at<'a>(prime: &'a Dict, path: &str) -> Option<&'a Dict> {
     get_dict(node, "meta")
 }
 
-fn is_edited(prime: &Dict, path: &str) -> bool {
-    meta_at(prime, path).and_then(|meta| get(meta, "edited")) == Some(&Value::Bool(true))
+/// A `finally:` wrote it, so the step's value isn't there any more.
+const WRITTEN_OVER: &str = ": A step in the 'finally:' of ";
+
+/// `core/rewind.py::_has_all_writes`: an error if the steps of the group at *path* can
+/// write a node again, and its *node* doesn't say what was there before.
+fn has_all_writes(
+    walk: &Walk<'_>,
+    node: &mut Dict,
+    effects: &[Op],
+    cleanup: &[Op],
+    prefix: &str,
+    path: &str,
+) -> Result<(), String> {
+    if writes_in(node).is_some_and(|writes| writes::fits(writes, effects, cleanup, prefix)) {
+        return Ok(());
+    }
+    if writes_in(node).is_some() {
+        remove(meta_mut(node), "writes");
+    }
+    let again = writes::written_again(effects, cleanup);
+    if again.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = again.iter().map(|name| format!("{path}.{name}")).collect();
+    let what_to_do = match path.contains('.') {
+        true => format!("Start at {path}"),
+        false => "Run the document again".to_string(),
+    };
+    Err(walk.error(format!(
+        "The run can have written these more than once: {}. The state doesn't say what was \
+         there before, as it is from an older version or for another document. {what_to_do}.",
+        names.join(", ")
+    )))
 }
 
-/// A container on the way to the step hasn't finished yet.
-fn reopen(node: &mut Dict) {
+/// A container on the way to the step hasn't finished yet. (*left*: see [`Names`].)
+fn reopen(node: &mut Dict, left: &Dict) {
     meta_mut(node);
-    node.insert(key("value"), Value::None);
+    let value = get(left, "value").cloned().unwrap_or(Value::None);
+    node.insert(key("value"), value);
     let meta = meta_mut(node);
     meta.insert(key("completed_at"), Value::None);
     meta.insert(key("error"), Value::None);
     remove(meta, "finally_error");
 }
 
-fn reached_names(effects: &[Op], nodes: &Dict) -> Vec<String> {
+/// The steps that the run got to, since the group began if its *holder* tells.
+fn reached_names(effects: &[Op], nodes: &Dict, holder: &Dict, prefix: &str) -> Vec<String> {
+    let place = format!("{prefix}0");
+    let has_begun = |name: &str| {
+        writes_in(holder).is_none_or(|writes| writes::last_write(writes, &place, name).is_some())
+    };
     let mut found: Vec<String> = Vec::new();
     for effect in effects {
         for name in names(effect) {
-            if was_reached(get(nodes, &name)) && !found.contains(&name) {
+            if was_reached(get(nodes, &name)) && has_begun(&name) && !found.contains(&name) {
                 found.push(name);
             }
         }
@@ -339,13 +432,6 @@ fn was_reached(node: Option<&Value>) -> bool {
         .and_then(|node| get_dict(node, "meta"));
     // A reflector has no `created_at`.
     meta.is_some_and(|meta| is_truthy(get(meta, "created_at")) || get(meta, "iterations").is_some())
-}
-
-/// `core/resume.py::is_from_earlier_step`.
-fn is_from_earlier_step(node: Option<&Value>) -> bool {
-    node.and_then(Value::as_dict)
-        .and_then(|node| meta(node, FROM_EARLIER_STEP))
-        == Some(&Value::Bool(true))
 }
 
 fn there_are(names: &[String], place: &str) -> String {
@@ -367,21 +453,29 @@ fn in_group(
     steps: &[&str],
     path: &str,
     load: &ChildLoader,
+    left: Dict,
 ) -> Result<Vec<Level>, String> {
     let finished = finished_ok(get_dict(node, "meta"));
     let effects = group_effects(region);
     let cleanup = cleanup_of(region);
+    let mut names = Names::with(left);
+    has_all_writes(walk, node, effects, cleanup, "", path)?;
     if walk.mode != Mode::Edit {
-        reopen(node);
-        let kept = names_of_ops(effects);
-        for name in names_of_ops(cleanup).difference(&kept) {
-            remove(node, name);
+        reopen(node, &names.left);
+        for name in names_of_ops(cleanup) {
+            if writes_in(node).is_none() {
+                as_left(node, &name, &names.left);
+                continue;
+            }
+            let taken = writes_in_mut(node)
+                .map(|writes| writes::take_back(writes, "", &name, &|by, _| by == "finally", None));
+            put_back(node, &name, taken);
         }
     }
     let list = List {
         holder: node,
         pass: None,
-        in_unnamed: false,
+        names: &mut names,
         prefix: String::new(),
     };
     let tree_finished = is_tree(region).then_some(finished);
@@ -410,40 +504,32 @@ fn in_effects(
     cleanup: &[Op],
 ) -> Result<Vec<Level>, String> {
     let name = steps[0];
-    let index = position(walk, effects, &list, name, path, cleanup)?;
+    let is_tree = tree_finished.is_some();
+    let index = position(walk, effects, &list, name, path, cleanup, is_tree)?;
     let effect = &effects[index];
-    let record_key = format!("{}{index}", list.prefix);
+    let record_key = list.record_key(index);
     let mut keep = None;
-    if walk.mode != Mode::Edit && effect.name.is_none() {
-        for inner_name in names(effect) {
-            if is_from_earlier_step(get(list.nodes(), &inner_name)) {
-                let node = dict_mut(list.nodes_mut(), &inner_name);
-                remove(meta_mut(node), FROM_EARLIER_STEP);
-            }
-        }
-    }
 
     if walk.mode != Mode::Edit {
         let others: Vec<usize> = match tree_finished {
             None => (index + 1..effects.len()).collect(),
             Some(finished) => {
-                let kept: Vec<usize> = (0..effects.len())
-                    .filter(|i| {
-                        *i != index
-                            && (finished
-                                || finished_ok(saved(&effects[*i], &list, &list.record_key(*i))))
-                    })
-                    .collect();
+                let is_kept = |i: &usize| {
+                    *i != index && (finished || finished_ok(saved(&effects[*i], &list, *i)))
+                };
+                let kept: Vec<usize> = (0..effects.len()).filter(is_kept).collect();
                 let others = (0..effects.len())
                     .filter(|i| *i != index && !kept.contains(i))
                     .collect();
+                list.names.kept_branches = Some(kept.clone());
                 keep = Some(kept);
                 others
             }
         };
-        let kept = names_without(effects, &others);
         for i in others {
-            drop_effect(&mut list, &effects[i], i, &kept);
+            list.names.later.extend(names(&effects[i]));
+            let record_key = list.record_key(i);
+            forget_records(list.holder, &record_key);
         }
     }
     let level = |done: bool| Level::Effect {
@@ -453,17 +539,20 @@ fn in_effects(
     };
 
     if let Some(inner) = inside(walk, effect, &mut list, &record_key, steps, path, load)? {
+        if effect.name.is_some() {
+            drop_later(walk, &mut list, &record_key, name, path, &BTreeSet::new())?;
+        }
         return Ok([vec![level(false)], inner].concat());
     }
     if walk.mode == Mode::From {
-        let kept = names_without(effects, &[index]);
         let earlier = earlier_plans(effect, list.nodes());
-        drop_effect(&mut list, effect, index, &kept);
-        if !earlier.is_empty() {
+        drop_later(walk, &mut list, &record_key, name, path, &names(effect))?;
+        if !earlier.is_empty() && get(list.nodes(), name).is_none() {
             let node = dict_mut(list.nodes_mut(), name);
             node.insert(key("value"), Value::None);
             meta_mut(node).insert(key("iterations"), Value::List(earlier));
         }
+        forget_records(list.holder, &record_key);
         return Ok(vec![level(false)]);
     }
     let is_group = match &effect.kind {
@@ -475,6 +564,7 @@ fn in_effects(
             "{path}.{name} is a group of steps. Only the value of a step can be set."
         )));
     }
+    drop_later(walk, &mut list, &record_key, name, path, &BTreeSet::new())?;
     let step = dict_mut(list.nodes_mut(), name);
     meta_mut(step);
     step.insert(key("value"), walk.value.cloned().unwrap_or(Value::None));
@@ -487,23 +577,70 @@ fn in_effects(
     Ok(vec![level(true)])
 }
 
-/// The names that all of *effects* but those at *left_out* write.
-fn names_without(effects: &[Op], left_out: &[usize]) -> BTreeSet<String> {
-    let mut all = BTreeSet::new();
-    for (i, effect) in effects.iter().enumerate() {
-        if !left_out.contains(&i) {
-            all.extend(names(effect));
+/// `core/rewind.py::_drop_later`: takes back what was written after the step *name* at
+/// *place* had begun, and what is its *own*, if it runs again.
+fn drop_later(
+    walk: &Walk<'_>,
+    list: &mut List<'_>,
+    place: &str,
+    name: &str,
+    path: &str,
+    own: &BTreeSet<String>,
+) -> Result<(), String> {
+    if walk.mode == Mode::Edit {
+        return Ok(());
+    }
+    let noted = writes_in(list.holder)
+        .map(|writes| writes::names_at(writes, place))
+        .unwrap_or_default();
+    let begun = writes_in(list.holder).and_then(|writes| {
+        let own = own.iter().map(String::as_str).chain([name]);
+        let entries = own.filter_map(|own| writes::last_write(writes, place, own));
+        entries.map(writes::n).min()
+    });
+    let branch_of = |place: &str| writes::place_order(place).first().copied();
+    let kept = list.names.kept_branches.clone();
+    let is_later = |by: &str, n: i64| {
+        if let (Some(kept), true) = (&kept, branch_of(by) != branch_of(place)) {
+            return !branch_of(by).is_some_and(|by| kept.contains(&(by as usize)));
+        }
+        begun.is_some_and(|begun| n >= begun)
+    };
+    let start = begun.filter(|_| kept.is_none());
+    let mut others: BTreeSet<&String> = list.names.later.iter().chain(own).collect();
+    others.extend(&noted);
+    let others: Vec<String> = others.into_iter().cloned().collect();
+    for other in &others {
+        if !noted.contains(other) {
+            let left = std::mem::take(&mut list.names.left);
+            as_left(list.nodes_mut(), other, &left);
+            list.names.left = left;
+        } else if other != name || !own.is_empty() {
+            let taken = writes_in_mut(list.holder)
+                .map(|writes| writes::take_back(writes, place, other, &is_later, start));
+            if matches!(taken, Some(TakenBack::Gone)) {
+                return Err(walk.error(format!(
+                    "What {path}.{other} was when {path}.{name} began isn't in the state any \
+                     more. Start at a step after it, or run the document again."
+                )));
+            }
+            put_back(list.nodes_mut(), other, taken);
         }
     }
-    all
+    Ok(())
 }
 
-fn drop_effect(list: &mut List<'_>, effect: &Op, index: usize, kept: &BTreeSet<String>) {
-    for dropped in names(effect).difference(kept) {
-        remove(list.nodes_mut(), dropped);
+/// What [`writes::take_back`] found is the node of *name* again.
+fn put_back(nodes: &mut Dict, name: &str, taken: Option<TakenBack>) {
+    match taken {
+        Some(TakenBack::Node(Some(node))) => {
+            nodes.insert(key(name), node);
+        }
+        Some(TakenBack::Node(None)) => {
+            remove(nodes, name);
+        }
+        _ => {}
     }
-    let record_key = list.record_key(index);
-    forget_records(list.holder, &record_key);
 }
 
 impl List<'_> {
@@ -519,12 +656,14 @@ fn position(
     name: &str,
     path: &str,
     cleanup: &[Op],
+    is_tree: bool,
 ) -> Result<usize, String> {
     let places: Vec<usize> = (0..effects.len())
         .filter(|i| names(&effects[*i]).contains(name))
         .collect();
     let nodes = list.nodes();
-    let reached = there_are(&reached_names(effects, nodes), path);
+    let reached = reached_names(effects, nodes, list.holder, &list.prefix);
+    let reached = there_are(&reached, path);
     if places.is_empty() {
         if names_of_ops(cleanup).contains(name) {
             return Err(walk.error(format!(
@@ -537,44 +676,83 @@ fn position(
             repr(name)
         )));
     }
-    // An earlier step has the same name, and the run got only to that one.
-    let is_of_earlier = |index: usize| {
-        (!list.in_unnamed && is_from_earlier_step(get(nodes, name)))
-            || places.iter().take_while(|i| **i < index).any(|i| {
-                let record = record(&effects[*i], list.holder, &list.record_key(*i));
-                record.is_some_and(|record| run_ended_in(&effects[*i], record))
-            })
-    };
-    let found = places.iter().rev().find(|index| {
-        let effect = &effects[**index];
-        effect.enabled
-            && (effect.name.is_none() || !is_of_earlier(**index))
-            && was_reached(get(nodes, name))
-            && ran_it(effect, list, &list.record_key(**index), name)
-    });
-    if let Some(index) = found {
-        return Ok(*index);
-    }
-    if !places.iter().any(|i| effects[*i].enabled) {
+    let places: Vec<usize> = places.into_iter().filter(|i| effects[*i].enabled).collect();
+    let Some(first) = places.first() else {
         return Err(walk.error(format!("{path}.{name} is disabled, so it never runs.")));
+    };
+    let never = || walk.error(format!("The run never got to {path}.{name}.{reached}"));
+    if !was_reached(get(nodes, name)) {
+        return Err(never());
     }
-    Err(walk.error(format!("The run never got to {path}.{name}.{reached}")))
+    let writes = writes_in(list.holder);
+    let entry = writes.and_then(|writes| writes::last_write(writes, &list.record_key(0), name));
+    let writer = entry.and_then(writes::by);
+    if writer == Some("finally") {
+        return Err(format!(
+            "{} {}{WRITTEN_OVER}{path} wrote over it.",
+            walk.option, walk.path
+        ));
+    }
+    // One in the other branch is from an earlier pass.
+    let place = writer.and_then(|by| by.strip_prefix(&list.prefix));
+    let index = place.and_then(|place| place.split('.').next()?.parse().ok());
+    let entry = entry.filter(|_| index.is_some());
+    let index: usize = index.unwrap_or(*first);
+    if !is_tree {
+        went_on_to(walk, &effects[..index], list, name, path, entry)?;
+    }
+    if !places.contains(&index) || (entry.is_none() && writes.is_some()) {
+        return Err(never());
+    }
+    Ok(index)
 }
 
-/// False if *effect* is an unnamed `if` that is known to have taken another
-/// branch than the one that *name* is in, or to have ended before it.
-fn ran_it(effect: &Op, list: &List<'_>, record_key: &str, name: &str) -> bool {
-    let NodeKind::Control(region @ Region::If { .. }) = &effect.kind else {
-        return true;
-    };
-    if effect.name.is_some() {
-        return true;
+/// `core/rewind.py::_went_on_to`: an error if the run didn't go on from each effect
+/// *before* the step, or has begun one of them again since it got to *name*.
+fn went_on_to(
+    walk: &Walk<'_>,
+    before: &[Op],
+    list: &List<'_>,
+    name: &str,
+    path: &str,
+    entry: Option<&Dict>,
+) -> Result<(), String> {
+    for (i, effect) in before.iter().enumerate() {
+        if !effect.enabled {
+            continue;
+        }
+        let place = list.record_key(i);
+        let step = match &effect.name {
+            Some(own) => format!("{path}.{own}"),
+            None => match &effect.kind {
+                NodeKind::Control(Region::If { .. }) => "the if before it".to_string(),
+                _ => "the loop before it".to_string(),
+            },
+        };
+        let of = |own: &String| writes::last_write(writes_in(list.holder)?, &place, own);
+        if let (Some(entry), Some(other)) = (entry, effect.name.as_ref().and_then(of)) {
+            let order = |entry: &Dict| writes::by(entry).map(writes::place_order);
+            if writes::n(other) > writes::n(entry) && order(other) < order(entry) {
+                return Err(walk.error(format!(
+                    "The run didn't get to {path}.{name} again after {step}. Start there."
+                )));
+            }
+        }
+        let saved = saved(effect, list, i);
+        if effect.name.is_none() && saved.is_none() {
+            continue; // A report, or the state of an older version.
+        }
+        let ended = saved.is_some_and(|meta| {
+            let failed = is_truthy(get(meta, "error")) && effect.on_error == OnError::Fail;
+            is_truthy(get(meta, "completed_at")) && !failed
+        });
+        if !ended {
+            return Err(walk.error(format!(
+                "The run never got to {path}.{name}, because {step} didn't finish. Start there."
+            )));
+        }
     }
-    let Some(record) = record(effect, list.holder, record_key) else {
-        return true;
-    };
-    taken_branch(record)
-        .is_some_and(|then| names_of_ops(reached(branch(region, then), record)).contains(name))
+    Ok(())
 }
 
 /// The branch that the `if` with this `meta` or record took, as `then` or not.
@@ -618,22 +796,35 @@ fn record<'a>(effect: &Op, holder: &'a Dict, record_key: &str) -> Option<&'a Dic
         .then_some(record)
 }
 
-/// `core/rewind.py::_run_ended_in`: *effect* is an unnamed `if` or loop with this
-/// *record*. It may have passed over an error if its `on_error` says so.
-fn run_ended_in(effect: &Op, record: &Dict) -> bool {
-    let failed = is_truthy(get(record, "error")) && effect.on_error == OnError::Fail;
-    failed || !is_truthy(get(record, "completed_at"))
+/// The `meta` of what an earlier run saved of *effect*, which stands at *index*, or its
+/// record.
+fn saved<'a>(effect: &Op, list: &'a List<'_>, index: usize) -> Option<&'a Dict> {
+    saved_at(effect, list.holder, list.nodes(), &list.record_key(index))
 }
 
-/// The `meta` of what an earlier run saved of *effect*, or its record.
-fn saved<'a>(effect: &Op, list: &'a List<'_>, record_key: &str) -> Option<&'a Dict> {
-    match &effect.name {
-        Some(name) => get_dict(get_dict(list.nodes(), name)?, "meta"),
-        None => record(effect, list.holder, record_key),
-    }
+fn saved_at<'a>(effect: &Op, holder: &'a Dict, nodes: &'a Dict, place: &str) -> Option<&'a Dict> {
+    let Some(name) = &effect.name else {
+        return record(effect, holder, place);
+    };
+    let node = match writes_in(holder).map(|writes| writes::own(writes, place, name)) {
+        None | Some(Own::There) => get_dict(nodes, name)?,
+        Some(Own::Before(node)) => node,
+        Some(Own::WrittenOver) => return Some(&ENDED),
+        Some(Own::Nothing) => return None,
+    };
+    get_dict(node, "meta")
 }
+
+/// The `meta` of `core/resume.py::WRITTEN_OVER`.
+static ENDED: LazyLock<Dict> =
+    LazyLock::new(|| Dict::from([(key("completed_at"), Value::Bool(true))]));
 
 fn forget_records(holder: &mut Dict, record_key: &str) {
+    if record_key.starts_with("iter_") && !record_key.contains('.') {
+        if let Some(writes) = writes_in_mut(holder) {
+            writes::forget_pass(writes, &format!("{record_key}."));
+        }
+    }
     let Some(meta) = holder.get_mut(&key("meta")).and_then(Value::as_dict_mut) else {
         return;
     };
@@ -683,18 +874,29 @@ fn inside(
         starts_again(walk, &own, "it has 'resume: restart'")?;
         return Ok(None);
     }
+    let left = left_before(list, record_key, steps[0]);
     let node = dict_mut(list.nodes_mut(), steps[0]);
     let levels = match &effect.kind {
-        NodeKind::Control(region) => in_group(walk, region, node, rest, &own, load)?,
+        NodeKind::Control(region) => in_group(walk, region, node, rest, &own, load, left)?,
         NodeKind::Leaf(leaf) => match leaf.as_ref() {
             LeafKind::Use(use_op) => in_use(walk, use_op, steps[0], node, rest, &own, load)?,
             LeafKind::Reflector(reflector) => {
-                in_reflector(walk, reflector, node, rest, &own, load)?
+                in_reflector(walk, reflector, node, rest, &own, load, &left)?
             }
             _ => return Err(walk.error(format!("{own} is one step, with no steps in it."))),
         },
     };
     Ok(Some(levels))
+}
+
+/// `core/rewind.py::_left_before`: the node of the group *name* at *place* as it was
+/// before the group began.
+fn left_before(list: &List<'_>, place: &str, name: &str) -> Dict {
+    let entry = writes_in(list.holder).and_then(|writes| writes::last_write(writes, place, name));
+    match entry {
+        None => part(&list.names.left, name),
+        Some(entry) => writes::node_before(entry).cloned().unwrap_or_default(),
+    }
 }
 
 fn starts_again(walk: &mut Walk<'_>, own: &str, because: &str) -> Result<(), String> {
@@ -745,24 +947,34 @@ fn in_if(
     };
     let effects = branch(region, then);
     if !in_branch(then) && in_branch(!then) {
-        let nodes = match &effect.name {
-            Some(own_name) => dict_mut(list.nodes_mut(), own_name),
-            None => list.nodes_mut(),
+        let of_branch = branch_name(then);
+        let reached = match &effect.name {
+            Some(own_name) => {
+                let node = dict_mut(list.nodes_mut(), own_name);
+                reached_names(effects, node, node, &format!("{of_branch}."))
+            }
+            None => {
+                let prefix = format!("{record_key}.{of_branch}.");
+                reached_names(effects, list.nodes(), list.holder, &prefix)
+            }
         };
         return Err(walk.error(format!(
             "The run took the '{}' branch of {own}, and {} is in '{}'.{}",
             branch_name(then),
             repr(name),
             branch_name(!then),
-            there_are(&reached_names(effects, nodes), own)
+            there_are(&reached, own)
         )));
     }
     let of_branch = branch_name(then);
+    let mut own_names = Names::default();
     let list = match &effect.name {
         Some(own_name) => {
+            own_names.left = left_before(list, record_key, own_name);
             let node = dict_mut(list.nodes_mut(), own_name);
+            has_all_writes(walk, node, effects, &[], &format!("{of_branch}."), own)?;
             if walk.mode != Mode::Edit {
-                reopen(node);
+                reopen(node, &own_names.left);
                 let meta = meta_mut(node);
                 let asked = SPENT
                     .iter()
@@ -773,7 +985,7 @@ fn in_if(
             List {
                 holder: node,
                 pass: None,
-                in_unnamed: false,
+                names: &mut own_names,
                 prefix: format!("{of_branch}."),
             }
         }
@@ -784,7 +996,7 @@ fn in_if(
             List {
                 holder: &mut *list.holder,
                 pass: list.pass,
-                in_unnamed: true,
+                names: &mut *list.names,
                 prefix: format!("{record_key}.{of_branch}."),
             }
         }
@@ -811,20 +1023,14 @@ fn in_loop(
     own: &str,
     load: &ChildLoader,
 ) -> Result<Option<Vec<Level>>, String> {
-    let NodeKind::Control(Region::Loop {
-        spec,
-        flow,
-        body,
-        collect,
-        ..
-    }) = &effect.kind
-    else {
+    let NodeKind::Control(Region::Loop { body, collect, .. }) = &effect.kind else {
         unreachable!("only a loop is given to in_loop");
     };
-    let tree = *flow == LoopFlow::Tree && matches!(spec, LoopSpec::Each { .. });
+    let tree = is_parallel(effect);
     let Some(own_name) = &effect.name else {
         return in_unnamed_loop(walk, effect, tree, list, record_key, steps, own, load);
     };
+    let loop_left = left_before(list, record_key, own_name);
     let node = dict_mut(list.nodes_mut(), own_name);
     let mut passes: Vec<u32> = node
         .iter()
@@ -841,6 +1047,16 @@ fn in_loop(
             there_are(&there, own)
         )));
     };
+    let ok = numbers(meta(node, "completed_passes"));
+    let failed = numbers(meta(node, "failed_passes"));
+    let has_ended =
+        |i: &u32| ok.contains(i) || (effect.on_error == OnError::Continue && failed.contains(i));
+    if let (false, Some(behind)) = (tree, (0..n).find(|i| !has_ended(i))) {
+        return Err(walk.error(format!(
+            "The run never got to {own}.iter_{n}, because {own}.iter_{behind} didn't finish. \
+             Start there."
+        )));
+    }
     let whole_pass = steps.len() == 1;
     if whole_pass && walk.mode != Mode::From {
         return Err(walk.error(format!(
@@ -851,8 +1067,6 @@ fn in_loop(
     let mut level_keep = None;
     if walk.mode != Mode::Edit {
         let finished = finished_ok(get_dict(node, "meta"));
-        let ok = numbers(meta(node, "completed_passes"));
-        let failed = numbers(meta(node, "failed_passes"));
         let keep: Vec<u32> = passes
             .iter()
             .copied()
@@ -863,7 +1077,7 @@ fn in_loop(
             .collect();
         for i in &passes {
             if *i != n && !keep.contains(i) {
-                remove(node, &iter(i));
+                as_left(node, &iter(i), &loop_left);
                 forget_records(node, &iter(i));
             }
         }
@@ -884,9 +1098,9 @@ fn in_loop(
         for spent in SPENT {
             remove(meta, spent);
         }
-        remove(node, "last");
-        remove(node, "collected");
-        reopen(node);
+        as_left(node, "last", &loop_left);
+        as_left(node, "collected", &loop_left);
+        reopen(node, &loop_left);
         level_keep = tree.then_some(keep);
     } else if collect.is_some() {
         walk.notes.push(format!(
@@ -897,8 +1111,9 @@ fn in_loop(
         pass: n,
         keep: level_keep,
     };
+    let left = part(&loop_left, steps[0]);
     if whole_pass {
-        node.insert(key(steps[0]), Value::Dict(Dict::new()));
+        node.insert(key(steps[0]), Value::Dict(left));
         forget_records(node, steps[0]);
         let first = Level::Effect {
             at: 0,
@@ -907,14 +1122,15 @@ fn in_loop(
         };
         return Ok(Some(vec![level, first]));
     }
+    let path = format!("{own}.{}", steps[0]);
+    let body = region_ops(body);
+    has_all_writes(walk, node, body, &[], "", &path)?;
     let list = List {
         holder: node,
         pass: Some(steps[0]),
-        in_unnamed: false,
+        names: &mut Names::with(left),
         prefix: format!("{}.", steps[0]),
     };
-    let path = format!("{own}.{}", steps[0]);
-    let body = region_ops(body);
     let inner = in_effects(walk, body, list, &steps[1..], &path, load, None, &[])?;
     Ok(Some([vec![level], inner].concat()))
 }
@@ -958,7 +1174,7 @@ fn in_unnamed_loop(
     let list = List {
         holder: &mut *list.holder,
         pass: list.pass,
-        in_unnamed: true,
+        names: &mut *list.names,
         prefix: format!("{record_key}.body."),
     };
     let inner = in_effects(walk, region_ops(body), list, steps, own, load, None, &[])?;
@@ -1001,7 +1217,8 @@ fn in_use(
         ));
     }
     let region = group_region(&child.root);
-    let inner = in_group(walk, region, node, steps, own, child.load.as_ref())?;
+    let load = child.load.as_ref();
+    let inner = in_group(walk, region, node, steps, own, load, Dict::new())?;
     let level = Level::Child {
         sha256: child.sha256,
     };
@@ -1098,10 +1315,12 @@ fn in_reflector(
     steps: &[&str],
     own: &str,
     load: &ChildLoader,
+    left: &Dict,
 ) -> Result<Vec<Level>, String> {
     meta_mut(node);
     let begun = Planning::last_of(reflector, node);
     let generated_key = reflector.generated_key.as_str();
+    let left_plans = part(left, generated_key);
     let mut iterations: Vec<u32> = get_dict(node, generated_key)
         .into_iter()
         .flat_map(Dict::keys)
@@ -1121,10 +1340,19 @@ fn in_reflector(
             if walk.mode != Mode::From {
                 return Err(only_a_step(walk, &path));
             }
-            remove(node, INNER);
+            as_left(node, INNER, left);
             Vec::new()
         } else {
-            in_group(walk, &reflector.inner, inner_node, &steps[1..], &path, load)?
+            let left = part(left, INNER);
+            in_group(
+                walk,
+                &reflector.inner,
+                inner_node,
+                &steps[1..],
+                &path,
+                load,
+                left,
+            )?
         };
         (begun.iteration as u32, true, begun.records, inner)
     } else if steps[0] == generated_key && steps.len() > 1 {
@@ -1160,7 +1388,7 @@ fn in_reflector(
             if walk.mode != Mode::From {
                 return Err(only_a_step(walk, &path));
             }
-            remove(generated, steps[1]);
+            as_left(generated, steps[1], &left_plans);
             Vec::new()
         } else {
             let use_op = plan_use_op(reflector, plan, None);
@@ -1195,11 +1423,11 @@ fn in_reflector(
         {
             for n in iterations {
                 if n > k || (planning && n == k) {
-                    remove(generated, &format!("iter_{n}"));
+                    as_left(generated, &format!("iter_{n}"), &left_plans);
                 }
             }
         }
-        reopen(node);
+        reopen(node, left);
     }
     let level = Level::Iteration {
         iteration: k,
@@ -1485,29 +1713,28 @@ fn resume_keeps(
     load: &ChildLoader,
     tree: bool,
 ) -> bool {
+    let holds = |effect: &Op| names(effect).contains(steps[0]);
+    let mut kept = false;
     for (index, effect) in effects.iter().enumerate() {
-        let holds = names(effect).contains(steps[0]);
-        if !effect.enabled || (tree && !holds) {
+        if !effect.enabled || (tree && !holds(effect)) {
             continue;
         }
         let record_key = format!("{}{index}", list.prefix);
-        let saved = match &effect.name {
-            Some(name) => get_dict(list.nodes, name).and_then(|node| get_dict(node, "meta")),
-            None => record(effect, list.holder, &record_key),
-        };
+        let saved = saved_at(effect, list.holder, list.nodes, &record_key);
         let is_report = matches!(&effect.kind, NodeKind::Leaf(leaf) if matches!(leaf.as_ref(), LeafKind::Report(_)));
-        match (finished_ok(saved), holds) {
-            (true, true) => return true,
-            (false, true) => {
-                return saved.is_some_and(|meta| {
-                    resume_keeps_inside(effect, meta, list, &record_key, steps, load)
-                });
-            }
-            (false, false) if !is_report => return false,
-            _ => {}
+        if finished_ok(saved) {
+            kept |= holds(effect);
+        } else if holds(effect) {
+            return saved.is_some_and(|meta| {
+                resume_keeps_inside(effect, meta, list, &record_key, steps, load)
+            });
+        } else if !is_report {
+            // What comes after it runs again, also another step of that name.
+            let mut after = effects[index..].iter().filter(|effect| effect.enabled);
+            return kept && !after.any(holds);
         }
     }
-    false
+    kept
 }
 
 fn resume_keeps_inside(
@@ -1548,10 +1775,8 @@ fn resume_keeps_inside(
             let effects = reached(branch(region, then), meta);
             list.is_some_and(|list| resume_keeps(effects, &list, rest, load, false))
         }
-        NodeKind::Control(Region::Loop {
-            flow, spec, body, ..
-        }) => {
-            let tree = *flow == LoopFlow::Tree && matches!(spec, LoopSpec::Each { .. });
+        NodeKind::Control(Region::Loop { body, .. }) => {
+            let tree = is_parallel(effect);
             let (Some(node), Some(n), false) = (node, pass_number(rest[0]), tree) else {
                 return false;
             };

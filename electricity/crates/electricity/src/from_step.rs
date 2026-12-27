@@ -8,6 +8,7 @@ use electricity_platform::paths::file_id;
 use electricity_value::{Dict, Value};
 use electricity_vm::exec::use_::child_loader;
 use electricity_vm::rewind::{Start, kept_library_refs, rewind, still_runs, until_error};
+use electricity_vm::writes::drop_bad_writes;
 use electricity_vm::{Cursor, Level, Resume, StopAfter, Store, hydrate_resumed_state};
 use indexmap::IndexMap;
 use std::path::Path;
@@ -163,10 +164,18 @@ pub(crate) fn prepare(
         begun: None,
         cursor: Vec::new(),
     };
+    let root_key = Value::from(program.root.name.as_deref().unwrap_or("prime"));
+    if resume {
+        let prime = store.child(&store.root, &root_key).ok().flatten();
+        let mut prime = prime.map_or(Value::None, |prime| store.saved(&prime));
+        if drop_bad_writes(&mut prime) {
+            let slot = electricity_vm::Slot::Node(hydrate_resumed_state(prime));
+            store.root.borrow_mut().insert(root_key.clone(), slot);
+        }
+    }
     if !steps.starts_at_a_step() && steps.until.is_none() {
         return Ok(prepared);
     }
-    let root_key = Value::from(program.root.name.as_deref().unwrap_or("prime"));
     let state = Rc::new(store.snapshot(&store.root));
     let load = child_loader(runtime_config, orchestration_dir, program, state);
     if steps.starts_at_a_step() {
