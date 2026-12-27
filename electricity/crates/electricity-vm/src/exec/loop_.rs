@@ -75,7 +75,7 @@ struct PlacedTree {
     kept_failed: Vec<u32>,
 }
 
-pub(super) fn small_int(value: Option<Value>) -> Option<u32> {
+pub(crate) fn small_int(value: Option<Value>) -> Option<u32> {
     match &value {
         Some(Value::Int(electricity_value::IntValue::Small(n))) => u32::try_from(*n).ok(),
         _ => None,
@@ -457,6 +457,7 @@ pub(crate) async fn execute_loop(
                 write_passes(store, meta, "failed_passes", &state.failed_passes);
             }
             link_last(store, node, state.last_completed);
+            observer.record_totals(&store.snapshot(meta));
             observer.effect_complete(&effect_path, instance, None, false);
         }
         return outcome;

@@ -36,8 +36,10 @@ pub mod limiter;
 pub mod observer;
 pub mod params;
 pub mod retry;
+pub mod rewind;
 pub mod split;
 pub mod store;
+pub mod totals;
 
 /// Moved to `electricity-value` (issue #449): a `ToolCall`
 /// (`electricity-tools`) and the VM both need the same concrete token

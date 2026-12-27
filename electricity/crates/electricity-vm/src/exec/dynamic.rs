@@ -80,7 +80,7 @@ pub(super) fn op_effect_names(op: &Op) -> std::collections::BTreeSet<String> {
     names_of_ops(std::slice::from_ref(op))
 }
 
-fn region_ops(region: &Region) -> &[Op] {
+pub(crate) fn region_ops(region: &Region) -> &[Op] {
     match region {
         Region::Block { ops, .. } => ops,
         Region::Parallel { branches, .. } => branches,
@@ -97,7 +97,7 @@ fn region_ops(region: &Region) -> &[Op] {
 /// nesting. A named `if`/loop, like a nested `dynamic`/`use`/
 /// `reflector`, owns its own node and its children's names stay out
 /// of this set.
-fn names_of_ops(ops: &[Op]) -> std::collections::BTreeSet<String> {
+pub(crate) fn names_of_ops(ops: &[Op]) -> std::collections::BTreeSet<String> {
     let mut names = std::collections::BTreeSet::new();
     for op in ops {
         if let Some(name) = &op.name {

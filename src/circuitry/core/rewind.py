@@ -820,6 +820,8 @@ def _what_is_reused(
             visit(node, f"{root_name}.{key}")
     for spent in decisions:
         fields = _merge_totals_fields(fields, _effect_totals_fields(dict(spent)))
+    if "cost_usd" in fields:
+        fields["cost_usd"] = float(fields["cost_usd"])
     totals = {
         "effects": effects,
         "ms": ms,
@@ -864,7 +866,9 @@ def until_error(
         problem is None
         and resume
         and isinstance(prime, dict)
-        and _resume_keeps(root.effects, prime, prime, "", steps[1:], load_child)
+        and _resume_keeps(
+            root.effects, prime, prime, "", steps[1:], load_child, tree=root.flow == "tree"
+        )
     ):
         problem = (
             "This step is finished in the saved state, and --resume doesn't run it "
@@ -953,7 +957,10 @@ def _resume_keeps_inside(
         child = load(effect, saved)
         if isinstance(child, str) or child.sha256 != meta.get("orchestration_sha256"):
             return False
-        return _resume_keeps(child.root.effects, saved, saved, "", rest, child.load)
+        tree = child.root.flow == "tree"
+        return _resume_keeps(
+            child.root.effects, saved, saved, "", rest, child.load, tree=tree
+        )
     return False
 
 

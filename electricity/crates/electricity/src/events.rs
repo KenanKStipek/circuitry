@@ -425,7 +425,7 @@ impl EventLog {
             );
         }
         if let Some(meta) = meta.and_then(Value::as_dict) {
-            for (key, value) in crate::effect_totals_fields(meta) {
+            for (key, value) in effect_totals_fields(meta) {
                 payload.insert(Value::Str(key.to_string()), value);
             }
         }
@@ -1302,10 +1302,10 @@ mod tests {
     }
 
     #[test]
-    fn on_complete_omits_token_keys_without_completed_at() {
-        // #855: the same presence rule the run's own totals use
-        // (`Totals::observe_meta`) -- a meta with token keys but no
-        // truthy `completed_at` gains none of them on its own end line.
+    fn on_complete_has_token_keys_without_completed_at() {
+        // As in the run's own totals (`Totals::observe_meta`): an `if` that
+        // `--until` ended the run at has asked its question and has no
+        // `completed_at` (#1106).
         let path = temp_path("end-tokens-no-completed-at");
         let log = EventLog::open(&path);
         let id = log.on_start("prime.ask", None);
@@ -1319,7 +1319,7 @@ mod tests {
         let lines = read_lines(&path);
         let end = lines[1].as_dict().unwrap();
         for key in ["tokens_sent", "tokens_received", "cost_usd"] {
-            assert!(!end.contains_key(&Value::Str(key.to_string())));
+            assert!(end.contains_key(&Value::Str(key.to_string())));
         }
         fs::remove_file(&path).unwrap();
     }

@@ -84,6 +84,7 @@ use crate::exec::prompt::{allowed_adapters, is_unbuildable};
 use crate::exec::{CtxChain, store_err};
 use crate::observer::{InstanceId, ProgressData};
 use crate::params::ParamsCtx;
+use crate::rewind::{Child, ChildLoader};
 use crate::store::{Slot, node_from_entries};
 use crate::{CancellationToken, Frame, NodeRef, RunContext, RunObserver, Store, VmError};
 use electricity_bytecode::{
@@ -909,6 +910,25 @@ fn limits_of_child(
     Ok(Some(Value::Dict(config)))
 }
 
+/// The document that a `use` stands in, as far as loading its child needs it.
+struct Surroundings<'a> {
+    runtime_config: &'a Value,
+    orchestration_dir: &'a Path,
+    declared_prompts: &'a IndexMap<String, String>,
+    effect_names: &'a BTreeSet<String>,
+}
+
+impl<'a> Surroundings<'a> {
+    fn of(run_ctx: &RunContext<'a>) -> Self {
+        Surroundings {
+            runtime_config: run_ctx.runtime_config,
+            orchestration_dir: run_ctx.orchestration_dir,
+            declared_prompts: run_ctx.declared_prompts,
+            effect_names: run_ctx.effect_names,
+        }
+    }
+}
+
 /// `core/use.py::UseRuntime._load_child_orch`, *validate*'s own
 /// structural check included (Python's own `if self.defn.validate:
 /// errors = structural_errors(...)` sits inside the same function for
@@ -917,14 +937,14 @@ fn limits_of_child(
 /// *is_retry*: for a later attempt of a step, which was warned about already.
 /// (`cof` looks a child up once for all of them.)
 #[allow(clippy::too_many_arguments)]
-async fn load_child<R: ParamsCtx>(
+fn load_child<R: ParamsCtx>(
     name: &str,
     source: &UseSource,
     validate: bool,
     parent_trusted: bool,
     ctx: &R,
     frame: &Frame,
-    run_ctx: &RunContext<'_>,
+    around: &Surroundings<'_>,
     is_retry: bool,
 ) -> Result<LoadedChild, String> {
     let compile = |document: &Value, origin: &electricity_compiler::DocumentOrigin| {
@@ -932,14 +952,14 @@ async fn load_child<R: ParamsCtx>(
     };
     match source {
         UseSource::Inline(text) => {
-            let around = Around {
+            let here = Around {
                 ctx,
-                declared_prompts: run_ctx.declared_prompts,
-                effect_names: run_ctx.effect_names,
+                declared_prompts: around.declared_prompts,
+                effect_names: around.effect_names,
                 escape: matches!(text.escape, electricity_bytecode::Escape::Html),
             };
             let mut clashes = Vec::new();
-            let child = render_child_text(&text.source, &around, &mut clashes)?;
+            let child = render_child_text(&text.source, &here, &mut clashes)?;
             let cleaned = child.text;
             let document = if validate {
                 // A calendar-invalid timestamp's bare `ValueError`
@@ -994,7 +1014,7 @@ async fn load_child<R: ParamsCtx>(
             // source is refused outright for `DocumentOrigin::
             // Generated` regardless, so no confinement root is ever
             // actually consulted for this origin.
-            let document_dir = run_ctx.orchestration_dir.to_path_buf();
+            let document_dir = around.orchestration_dir.to_path_buf();
             let origin = electricity_compiler::DocumentOrigin::Generated;
             Ok(LoadedChild {
                 clashes,
@@ -1017,14 +1037,14 @@ async fn load_child<R: ParamsCtx>(
             // ordinary 'inline:' field's own text does -- the parsed
             // document is new (#778), but the plan's own effects still
             // see the reflector's enclosing scope the same way.
-            let around = Around {
+            let here = Around {
                 ctx,
-                declared_prompts: run_ctx.declared_prompts,
-                effect_names: run_ctx.effect_names,
+                declared_prompts: around.declared_prompts,
+                effect_names: around.effect_names,
                 escape: true,
             };
             let mut clashes = Vec::new();
-            let rendered = render_child_document(doc, &around, &mut clashes)?;
+            let rendered = render_child_document(doc, &here, &mut clashes)?;
             let document = if validate {
                 if let Err(errors) = validate_inline_yaml(&rendered) {
                     return Err(format!(
@@ -1048,7 +1068,7 @@ async fn load_child<R: ParamsCtx>(
             };
             let digest = canonical_json_digest(&document)?;
             let identity = format!("inline:{}", &digest[..16]);
-            let document_dir = run_ctx.orchestration_dir.to_path_buf();
+            let document_dir = around.orchestration_dir.to_path_buf();
             let origin = electricity_compiler::DocumentOrigin::Generated;
             Ok(LoadedChild {
                 clashes,
@@ -1067,9 +1087,8 @@ async fn load_child<R: ParamsCtx>(
             })
         }
         UseSource::Ref(_) | UseSource::Path(_) | UseSource::Orchestration(_) => {
-            let runtime_config = run_ctx.runtime_config;
-            let found =
-                find_orchestration(name, source, run_ctx.orchestration_dir, runtime_config)?;
+            let runtime_config = around.runtime_config;
+            let found = find_orchestration(name, source, around.orchestration_dir, runtime_config)?;
             let (resolved, entry) = match found {
                 Found::File(file) => (file, None),
                 Found::Entry(entry) => (entry.path.clone(), Some(entry)),
@@ -1118,8 +1137,7 @@ async fn load_child<R: ParamsCtx>(
                 is_entry.then(|| library::library_root(&resolved, Some(runtime_config)));
             // One on-disk read per file for this child's own
             // load/digest/compile cycle (#405): dropped at this match arm's
-            // own closing brace, well before `load_child`'s caller ever
-            // `.await`s it, so nothing here crosses a suspension point
+            // own closing brace, so nothing here crosses a suspension point
             // -- see `electricity_compiler::file_cache::enter`'s own doc
             // comment.
             let _use_child_file_cache = electricity_compiler::file_cache::enter();
@@ -1359,10 +1377,9 @@ async fn resolved_inputs_now<R: ParamsCtx>(
         use_op.parent_trusted,
         ctx,
         frame,
-        run_ctx,
+        &Surroundings::of(run_ctx),
         false,
     )
-    .await
     .ok()?;
     let child_program = loaded.program.ok()?;
 
@@ -1424,6 +1441,59 @@ async fn resolved_inputs_now<R: ParamsCtx>(
     }
 
     Some(rendered_inputs)
+}
+
+/// `core/use.py::child_loader`: what [`crate::rewind::rewind`] asks for the
+/// document that a `use` ran. It is loaded as a run would, with what *state* has
+/// for the values in it, and nothing of it runs.
+pub fn child_loader(
+    runtime_config: &Value,
+    orchestration_dir: &Path,
+    program: &Program,
+    state: Rc<Value>,
+) -> Rc<ChildLoader> {
+    let runtime_config = runtime_config.clone();
+    let orchestration_dir = orchestration_dir.to_path_buf();
+    let declared_prompts = program.prompts.clone();
+    let effect_names = program.effect_names.clone();
+    Rc::new(move |use_op, name| {
+        let around = Surroundings {
+            runtime_config: &runtime_config,
+            orchestration_dir: &orchestration_dir,
+            declared_prompts: &declared_prompts,
+            effect_names: &effect_names,
+        };
+        let unreadable = |error: String| {
+            let name = Value::from(name).py_repr();
+            format!("What {name} runs can't be read: {error}")
+        };
+        let loaded = load_child(
+            name,
+            &use_op.source,
+            use_op.validate,
+            use_op.parent_trusted,
+            state.as_ref(),
+            &Frame::root(),
+            &around,
+            true,
+        )
+        .map_err(unreadable)?;
+        let limits = limits_of_child(name, &loaded, &runtime_config).map_err(unreadable)?;
+        let program = loaded.program.map_err(unreadable)?;
+        let load = child_loader(
+            limits.as_ref().unwrap_or(&runtime_config),
+            &loaded.document_dir,
+            &program,
+            Rc::clone(&state),
+        );
+        // A plan comes from the state itself, and only its values can differ.
+        let is_plan = matches!(use_op.source, UseSource::InlineDocument(_));
+        Ok(Child {
+            root: program.root,
+            sha256: (!is_plan).then_some(loaded.digest),
+            load,
+        })
+    })
 }
 
 /// Whether a finished `use` *op*'s inputs, resolved now against *ctx*,
@@ -1498,10 +1568,9 @@ async fn attempt_once<R: ParamsCtx>(
         use_op.parent_trusted,
         ctx,
         frame,
-        run_ctx,
+        &Surroundings::of(run_ctx),
         is_retry,
     )
-    .await
     .map_err(not_retried)?;
     let child_limits =
         limits_of_child(name, &loaded, run_ctx.runtime_config).map_err(not_retried)?;
@@ -2386,6 +2455,9 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
     let base_backoff_ms = use_op.retries.backoff_ms;
     let mut next_delay_ms = base_backoff_ms;
     let mut attempts: Vec<Value> = Vec::new();
+    // `--until`'s step ended in an attempt that failed. The next attempt runs all
+    // the same, and the list around this effect stops after it.
+    let mut ended = false;
 
     for attempt_index in 0..max_attempts {
         if attempt_index > 0 {
@@ -2502,6 +2574,9 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
 
         let (message, py_class, child_record) = match attempt_result {
             Ok(()) => {
+                if let Some(stop) = frame.stop_after().filter(|_| ended) {
+                    stop.hand_on();
+                }
                 if attempt_index > 0 {
                     set_leaf(
                         store,
@@ -2587,7 +2662,7 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
         // class -- `RecursionError` itself is a `RuntimeError`
         // subclass, checked separately.
         let retryable = !(py_class.is_value_error_class() || py_class == PyExc::RecursionError);
-        let ended = frame.stop_after().and_then(StopAfter::take);
+        ended |= frame.stop_after().and_then(StopAfter::take).is_some();
         if !is_last_attempt && retryable {
             // The finished attempts, readable (and on --live-state)
             // before the next one starts (issue #659).
@@ -2639,7 +2714,7 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
         if super::condition_model::attempts_report_expect_tokens(&attempts) {
             observer.record_totals(&store.snapshot(&meta_node));
         }
-        if let (Some(_), Some(stop)) = (ended, frame.stop_after()) {
+        if let Some(stop) = frame.stop_after().filter(|_| ended) {
             stop.hand_on();
         }
         return match op.on_error {
@@ -3911,11 +3986,9 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
             &ctx,
             &Frame::root(),
-            &run_ctx,
+            &Surroundings::of(&run_ctx),
             false,
-        )
-        .await
-        {
+        ) {
             Ok(loaded) => loaded,
             Err(e) => panic!("expected load_child to succeed, got: {e}"),
         };
@@ -3953,11 +4026,9 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
             &ctx,
             &Frame::root(),
-            &run_ctx,
+            &Surroundings::of(&run_ctx),
             false,
-        )
-        .await
-        {
+        ) {
             Err(e) => e,
             Ok(_) => panic!("expected load_child to fail"),
         };
@@ -4282,11 +4353,9 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             parent_trusted,
             &ctx,
             &Frame::root(),
-            &run_ctx,
+            &Surroundings::of(&run_ctx),
             false,
-        )
-        .await
-        {
+        ) {
             Ok(loaded) => loaded.origin,
             Err(e) => panic!("expected load_child to succeed, got: {e}"),
         }
@@ -4398,11 +4467,9 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             true,
             &ctx,
             &Frame::root(),
-            &run_ctx,
+            &Surroundings::of(&run_ctx),
             false,
-        )
-        .await
-        {
+        ) {
             Ok(loaded) => loaded,
             Err(e) => panic!("expected load_child to succeed, got: {e}"),
         };

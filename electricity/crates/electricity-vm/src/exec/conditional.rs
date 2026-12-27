@@ -143,7 +143,7 @@ pub(crate) fn execute_conditional<'a>(
                 // (CEL adds 0, since it carries no `tokens_*`), but
                 // only once `meta.completed_at` is actually set --
                 // never for a cancellation, which leaves it `None`.
-                if super::completed_at_is_truthy(store, &meta) {
+                if super::completed_at_is_truthy(store, &meta) || result == Err(VmError::Stopped) {
                     observer.record_totals(&store.snapshot(&meta));
                 }
                 observer.effect_complete(

@@ -2419,6 +2419,8 @@ def child_loader(runtime_config: dict[str, Any], ctx: dict[str, Any]) -> ChildLo
     loaded as a run would, with what the state has for the values in it, and
     nothing of it runs."""
     from .compiler import compile_orchestration
+    from .prompt_compose import EFFECT_NAMES_RUNTIME_KEY
+    from .prompt_compose import RUNTIME_CONFIG_KEY as PROMPTS_KEY
     from .rewind import Child
 
     def load(effect: UseDefinition, node: Mapping[str, Any]) -> Child | str:
@@ -2451,6 +2453,8 @@ def child_loader(runtime_config: dict[str, Any], ctx: dict[str, Any]) -> ChildLo
                 trusted=effect.parent_trusted and not inline and LIBRARY_ROOT_KEY not in config,
                 file_cache=file_cache,
             )
+            config[PROMPTS_KEY] = root.prompts
+            config[EFFECT_NAMES_RUNTIME_KEY] = root.effect_names
         except Exception as e:
             return f"What {effect.name!r} runs can't be read: {e}"
         # A plan comes from the state itself, and only its values can differ.

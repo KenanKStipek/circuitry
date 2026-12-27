@@ -53,7 +53,6 @@
 
 use super::live_scope::LiveRoot;
 use super::resume::{Level, Resume};
-use super::stop::StopAfter;
 use super::use_::{clean_yaml_fences, execute_use_with_ctx};
 use super::{CtxChain, CtxSource, key, store_err};
 use crate::exec::dynamic::{execute_dynamic, now_iso};
@@ -141,7 +140,6 @@ pub(crate) async fn execute_reflector(
 
     let iterations = std::cmp::max(1, reflector.max_iterations);
     let stop = frame.stop_after();
-    let mut until = None;
 
     for i in start.as_ref().map_or(0, |start| start.iteration)..iterations {
         // No cancellation check of this loop's own -- the issue's own
@@ -187,9 +185,15 @@ pub(crate) async fn execute_reflector(
 
         put_iteration_record(store, &meta_node, &rec);
         observer.write();
-        // `--until`'s step ended in the plan, or is the plan.
-        until = until.or(stop.and_then(StopAfter::take));
-        if let (Some(_), Some(stop)) = (until, stop) {
+        // `--until`: the step was in this plan. Without an error or a next
+        // iteration the reflector ends as always, and what is around it stops.
+        if let Some(stop) = stop.filter(|stop| stop.take().is_some()) {
+            if rec.error.is_none() && !rec.stop && i + 1 < iterations {
+                store.set_leaf(&node, key("value"), Value::None);
+                observer.effect_complete(&effect_path, instance, None, false);
+                observer.write();
+                return Err(VmError::Stopped);
+            }
             stop.hand_on();
         }
 
@@ -471,6 +475,35 @@ async fn run_iteration(
     .await
 }
 
+/// The step that a plan runs as. *generating_path* is the reflector's own.
+pub(crate) fn plan_use_op(
+    reflector: &ReflectorOp,
+    plan: Value,
+    generating_path: Option<String>,
+) -> UseOp {
+    UseOp {
+        resume_mode: electricity_bytecode::ResumeMode::Continue,
+        parent_trusted: false,
+        source: UseSource::InlineDocument(plan),
+        inputs: None,
+        outputs: None,
+        validate: true,
+        retries: RetryPolicy::default(),
+        expect: None,
+        description: None,
+        allow_tools: reflector.allow_tools.clone(),
+        // A reflector's plan has no author template of its own to
+        // compare against -- it is unconditionally generated (#772).
+        force_generated: true,
+        // Named in a refusal as the effect to add allow_tools to -- the
+        // reflector's own run-absolute path, not the synthetic use's
+        // (#811; see `Frame::effect_path`'s own doc comment).
+        generating_effect_path_override: generating_path,
+        model: None,
+        provider: None,
+    }
+}
+
 /// `core/reflector.py::ReflectorRuntime._run_plan`: validates, compiles and runs
 /// *plan* as an inline `use`.
 #[allow(clippy::too_many_arguments)]
@@ -492,27 +525,11 @@ async fn run_plan(
         .ensure_dict(node, key(&reflector.generated_key))
         .map_err(store_err)?;
     let iter_name = format!("iter_{}", rec.i);
-    let use_op = UseOp {
-        resume_mode: electricity_bytecode::ResumeMode::Continue,
-        parent_trusted: false,
-        source: UseSource::InlineDocument(parsed_plan),
-        inputs: None,
-        outputs: None,
-        validate: true,
-        retries: RetryPolicy::default(),
-        expect: None,
-        description: None,
-        allow_tools: reflector.allow_tools.clone(),
-        // A reflector's plan has no author template of its own to
-        // compare against -- it is unconditionally generated (#772).
-        force_generated: true,
-        // Named in a refusal as the effect to add allow_tools to -- the
-        // reflector's own run-absolute path, not the synthetic use's
-        // (#811; see `Frame::effect_path`'s own doc comment).
-        generating_effect_path_override: Some(frame.effect_path(&op.path).to_string()),
-        model: None,
-        provider: None,
-    };
+    let use_op = plan_use_op(
+        reflector,
+        parsed_plan,
+        Some(frame.effect_path(&op.path).to_string()),
+    );
     let use_path = op
         .path
         .push_name(reflector.generated_key.clone())
