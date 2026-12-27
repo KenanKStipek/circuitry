@@ -778,7 +778,6 @@ def _in_loop(
             del meta["failed_passes"]
         for spent in _SPENT:
             meta.pop(spent, None)
-        _as_left(node, "last", names.left)
         _as_left(node, "collected", names.left)
         _reopen(node, names.left)
     elif effect.collect:
@@ -786,6 +785,13 @@ def _in_loop(
     left = _part(names.left, f"iter_{n}")
     if whole_pass:
         node[f"iter_{n}"] = copy.deepcopy(dict(left))
+    if walk.mode != "edit":
+        _as_left(node, "last", names.left)
+        last = names.left.get("last")
+        for i in passes:
+            if last is not None and names.left.get(f"iter_{i}") is last:
+                node["last"] = node[f"iter_{i}"]
+    if whole_pass:
         forget_unnamed_record(node, f"iter_{n}")
         return [level, {"at": 0}]
     _has_all_writes(walk, node, effect.body, path=f"{own}.iter_{n}")

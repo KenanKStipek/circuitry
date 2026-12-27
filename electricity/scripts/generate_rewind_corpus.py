@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import sys
 import tempfile
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -28,9 +30,23 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "core"))
 
+import yaml
 from _compiler_corpus import write_or_check
-from run_from_cases import DOCUMENTS, SHARED_NAMES, saved, start, steps
+from random_run_from_documents import INPUT
+from random_run_from_documents import document as random_document
+from run_from_cases import (
+    BAD_WRITES,
+    DOCUMENTS,
+    LOOP_IN_A_LOOP,
+    REPAIR,
+    SHARED_NAMES,
+    Replies,
+    saved,
+    start,
+    steps,
+)
 
+from circuitry.adapters.base import GenerateResult
 from circuitry.core.compiler import compile_orchestration
 from circuitry.core.dynamic import DynamicDefinition
 from circuitry.core.rewind import RewindError, Rewound, rewind, until_error
@@ -121,6 +137,7 @@ effects:
       effects: [{type: prompt, name: one, template: "one"}]
   - {type: prompt, name: z, template: "z"}
 """,
+    "a loop with a name in one without": LOOP_IN_A_LOOP,
     "a planning that fails": """
 effects:
   - type: reflector
@@ -131,6 +148,8 @@ effects:
       - {type: prompt, name: propose, template: "FAIL"}
 """,
 }
+#: The random documents, by their seeds. The states of the others are long.
+RANDOM = (0, 2, 3, 4)
 #: Not in any state.
 NOWHERE = ["a", "prime", "prime.", "prime.nope", "prime.nope.x"]
 
@@ -273,6 +292,47 @@ def stopped(name: str, document: str, folder: Path) -> dict[str, Any]:
     }
 
 
+def told_from(name: str, document: str, state: Any, **how: Any) -> dict[str, Any]:
+    """Only where a run starts from each of its steps."""
+    state = {"prime": state["prime"], "input": state["input"]}
+    settle(state["prime"], seconds())
+    this = Case(document, state)
+    paths = list(steps(this.state["prime"]))
+    return {
+        "name": name,
+        "document": document,
+        "saved": state,
+        "from": {path: this.told(this.rewound(from_path=path)) for path in paths},
+        "set": {},
+        "both": {},
+        "until": {},
+    }
+
+
+def about_writes(folder: Path) -> Iterator[dict[str, Any]]:
+    """States whose ``meta.writes`` isn't there, or can't be right, and those of
+    random documents (``RANDOM``), whose steps write over each other."""
+    broken, _ = start(folder, REPAIR, {"input": {"files": ["p", "FAIL", "r"]}})
+    for writes in [None, *BAD_WRITES]:
+        state = saved(broken)
+        state["prime"]["meta"]["writes"] = writes
+        if writes is None:
+            del state["prime"]["meta"]["writes"]
+        yield told_from(f"writes: {json.dumps(writes)}", REPAIR, state)
+    for seed in RANDOM:
+        text = yaml.safe_dump(random_document(random.Random(seed)), sort_keys=False)
+        result, _ = start(folder, text, {"input": INPUT}, adapter=Short())
+        yield told_from(f"random document {seed}", text, saved(result))
+
+
+class Short(Replies):
+    """An answer that has the ones before in it grows with each."""
+
+    def generate(self, *, prompt: str, **how: Any) -> GenerateResult:
+        result = super().generate(prompt=prompt, **how)
+        return replace(result, text=f"{prompt.split()[0]}, {len(self.asked)}")
+
+
 def main() -> int:
     logging.disable(logging.CRITICAL)
     cases = []
@@ -280,6 +340,7 @@ def main() -> int:
         for name, document in {**DOCUMENTS, **SHARED_NAMES, **MORE}.items():
             cases.append(case(name, document, Path(tmp)))
             cases.append(stopped(name, document, Path(tmp)))
+        cases += about_writes(Path(tmp))
     lines = [f" {json.dumps(case, ensure_ascii=False)}" for case in cases]
     text = f'{{"now": "{NOW}", "cases": [\n' + ",\n".join(lines) + "\n]}\n"
     if tempfile.gettempdir() in text:

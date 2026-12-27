@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 import yaml
 from random_run_from_documents import INPUT, document, prompts
-from run_from_cases import saved, start
+from run_from_cases import BAD_WRITES, LOOP_IN_A_LOOP, REPAIR, saved, start
 
 from circuitry.adapters.base import GenerateResult
 
@@ -46,16 +46,6 @@ effects:
       - {type: prompt, name: y, template: "y {{s.value}}"}
       - {type: prompt, name: s, template: "inner"}
   - {type: prompt, name: z, template: "z {{s.value}}"}
-"""
-REPAIR = """
-effects:
-  - type: loop
-    max_iterations: 3
-    each: {in: input.files, as: file}
-    body:
-      - {type: prompt, name: patch, template: "patch {{file}} after {{review.value}}"}
-      - {type: prompt, name: review, template: "review {{file}}"}
-  - {type: prompt, name: z, template: "z {{review.value}}"}
 """
 EACH_PASS_OVER_THE_LAST = """
 effects:
@@ -180,6 +170,10 @@ AFTER_A_WHOLE_RUN = [
     (EACH_PASS_OVER_THE_LAST, "prime.a", ["r <q <p <a>>>", "z <r <q <p <a>>>>"]),
     (GROUP_IN_A_LOOP, "prime.g.a", ["a r <b q>", "b r", "z"]),
     (GROUP_IN_A_LOOP, "prime.g", ["a r <b q>", "b r", "z"]),
+    (LOOP_IN_A_LOOP, "prime.l", ["x q 0 ", "y q 0", "x q 1 ", "y q 1", "z <y q 1>"]),
+    (LOOP_IN_A_LOOP, "prime.l.iter_0", ["x q 0 ", "y q 0", "x q 1 ", "y q 1", "z <y q 1>"]),
+    (LOOP_IN_A_LOOP, "prime.l.iter_0.y", ["y q 0", "x q 1 ", "y q 1", "z <y q 1>"]),
+    (LOOP_IN_A_LOOP, "prime.l.iter_1.x", ["x q 1 ", "y q 1", "z <y q 1>"]),
     (FINALLY, "prime.g.x", ["x <s>", "clean <s>", "z <clean <s>>"]),
     (FINALLY, "prime.g.s", ["s", "x <s>", "clean <s>", "z <clean <s>>"]),
     (LOOP_THEN_FINALLY, "prime.g.s", ["r <q <p >>", "clean <r <q <p >>>", "z"]),
@@ -453,38 +447,6 @@ def test_a_state_that_does_not_say_who_wrote_a_node_resumes_as_before(tmp_path: 
     assert now.asked[0] == "good check <draft>"
     # Half of the notes would be wrong ones.
     assert "writes" not in again.state["prime"]["meta"]
-
-
-def _entry(**change: Any) -> dict[str, Any]:
-    return {"by": "0.body.0", "n": 5, **change}
-
-
-BAD_WRITES = [
-    [],
-    "patch",
-    {"patch": 5},
-    {"patch": _entry(by=0)},
-    {"patch": _entry(by="there")},
-    {"patch": _entry(by="0.body.²")},
-    {"patch": _entry(by=None)},
-    {"patch": _entry(n="5")},
-    {"patch": _entry(n=True)},
-    {"patch": _entry(n=0)},
-    {"patch": _entry(n=2**60)},
-    {"patch": _entry(before={})},
-    {"patch": _entry(before=[[]])},
-    {"patch": _entry(before=[_entry(n=3)])},
-    {"patch": _entry(before=[_entry(n=3, to=6)])},
-    {"patch": _entry(before=[_entry(n=3, to=3)])},
-    {"patch": _entry(before=[_entry(n=3, to=4, node="p")])},
-    {"patch": _entry(before=[_entry(n=5, to=5, node={})])},
-    {"patch": _entry(before=[{"by": None, "n": 0, "to": 2}, _entry(n=1, to=2, node={})])},
-    # Of another document: `patch` isn't there, and there is no such step.
-    {"patch": _entry(by="0.body.1")},
-    {"patch": _entry(by="7")},
-    {"nope": _entry()},
-    {"iter_0.patch": _entry(by="iter_0.0")},
-]
 
 
 @pytest.mark.parametrize("writes", BAD_WRITES, ids=lambda w: json.dumps(w)[:60])

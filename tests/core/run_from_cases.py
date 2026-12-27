@@ -554,6 +554,67 @@ effects:
   - {type: prompt, name: s, template: "outer"}
   - {type: prompt, name: z, template: "z {{s.value}}"}
 """
+#: A named loop begins again on the passes that it had in the pass before.
+LOOP_IN_A_LOOP = """
+effects:
+  - type: loop
+    max_iterations: 2
+    each: {in: input.files, as: file, truncate: true}
+    body:
+      - type: loop
+        name: l
+        max_iterations: 2
+        while: {mode: cel, expr: "true"}
+        collect: x
+        body:
+          - {type: prompt, name: x, template: "x {{file}} {{iter.index}} {{x.value}}"}
+          - {type: prompt, name: y, template: "y {{file}} {{iter.index}}"}
+  - {type: prompt, name: z, template: "z {{prime.l.last.y.value}}"}
+"""
+#: Each pass writes over what the one before left, and reads it before.
+REPAIR = """
+effects:
+  - type: loop
+    max_iterations: 3
+    each: {in: input.files, as: file}
+    body:
+      - {type: prompt, name: patch, template: "patch {{file}} after {{review.value}}"}
+      - {type: prompt, name: review, template: "review {{file}}"}
+  - {type: prompt, name: z, template: "z {{review.value}}"}
+"""
+
+
+def _entry(**change: Any) -> dict[str, Any]:
+    return {"by": "0.body.0", "n": 5, **change}
+
+
+#: ``meta.writes`` for ``REPAIR`` that no run has left.
+BAD_WRITES: list[Any] = [
+    [],
+    "patch",
+    {"patch": 5},
+    {"patch": _entry(by=0)},
+    {"patch": _entry(by="there")},
+    {"patch": _entry(by="0.body.²")},
+    {"patch": _entry(by=None)},
+    {"patch": _entry(n="5")},
+    {"patch": _entry(n=True)},
+    {"patch": _entry(n=0)},
+    {"patch": _entry(n=2**60)},
+    {"patch": _entry(before={})},
+    {"patch": _entry(before=[[]])},
+    {"patch": _entry(before=[_entry(n=3)])},
+    {"patch": _entry(before=[_entry(n=3, to=6)])},
+    {"patch": _entry(before=[_entry(n=3, to=3)])},
+    {"patch": _entry(before=[_entry(n=3, to=4, node="p")])},
+    {"patch": _entry(before=[_entry(n=5, to=5, node={})])},
+    {"patch": _entry(before=[{"by": None, "n": 0, "to": 2}, _entry(n=1, to=2, node={})])},
+    # Of another document: `patch` isn't there, and there is no such step.
+    {"patch": _entry(by="0.body.1")},
+    {"patch": _entry(by="7")},
+    {"nope": _entry()},
+    {"iter_0.patch": _entry(by="iter_0.0")},
+]
 
 
 class Replies:
