@@ -342,6 +342,9 @@ class CancellationToken:
         self._mp_processes: dict[BaseProcess, bool] = {}
         self._signum: int | None = None
         self._armed = False
+        #: Set once a second signal is about to end this process; what
+        #: :meth:`_wait_for_the_end` waits for, which only :meth:`reset` sets.
+        self._ending: threading.Event | None = None
 
     def reset(self) -> None:
         """Clear cancellation state for a fresh run.
@@ -377,6 +380,9 @@ class CancellationToken:
             self._processes.clear()
             self._mp_processes.clear()
         self._signum = None
+        ending, self._ending = self._ending, None
+        if ending is not None:
+            ending.set()
 
     def request(self, signum: int | None = None) -> bool:
         """Request cancellation, killing every tracked process group now --
@@ -449,10 +455,9 @@ class CancellationToken:
         `finally:` started it -- called only by ``cli.interrupts``'s own
         handler, only for a genuine *second* SIGINT/SIGTERM (#796).
 
-        With *then_exit* the caller ends this process next, and
-        :attr:`_lock` is not given back: another thread whose step's
-        process dies here waits for it (:meth:`track`, on its way out), so
-        nothing records that step's end, or goes on after it.
+        With *then_exit* the caller ends this process next. A step on
+        another thread whose process dies here gets no further than
+        :meth:`track`, so nothing records its end, or goes on after it.
 
         Deliberately a separate method, not another call to
         :meth:`request`: that call's own docstring explains why
@@ -466,7 +471,7 @@ class CancellationToken:
         first one already set it.
         """
         if then_exit:
-            self._lock.acquire()
+            self._ending = threading.Event()
         with self._lock:
             procs = [p for p, in_cleanup in self._processes.items() if in_cleanup]
             mp_procs = [p for p, in_cleanup in self._mp_processes.items() if in_cleanup]
@@ -670,6 +675,7 @@ class CancellationToken:
         finally:
             with self._lock:
                 self._processes.pop(proc, None)
+            self._wait_for_the_end()
 
     @contextmanager
     def track_process(self, proc: BaseProcess) -> Iterator[None]:
@@ -695,6 +701,14 @@ class CancellationToken:
         finally:
             with self._lock:
                 self._mp_processes.pop(proc, None)
+            self._wait_for_the_end()
+
+    def _wait_for_the_end(self) -> None:
+        """Go no further once a second signal is ending this process. (The
+        main thread is the one that ends it, in the signal's handler.)"""
+        ending = self._ending
+        if ending is not None and threading.current_thread() is not threading.main_thread():
+            ending.wait()
 
 
 _token = CancellationToken()
