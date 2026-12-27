@@ -108,4 +108,6 @@
 
 **Tree.** A group whose steps all start together. None can read what another one leaves.
 
+**Webhook.** A message that a service such as GitHub sends to a server of yours as soon as something happens.
+
 **Worktree.** A second copy of a Git repository's files, made by Git beside the first.

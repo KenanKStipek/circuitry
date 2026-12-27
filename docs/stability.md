@@ -51,7 +51,7 @@ From [`src/circuitry/adapters/__init__.py`](../src/circuitry/adapters/__init__.p
 - `AnthropicAdapter`
 - `LiteLLMAdapter`
 - `CyberdinerAdapter`
-- `HostClaudeAdapter`, `HostPromptRequest`, `RunCancelled` — the MCP-only adapter (the host Claude session generates each prompt; see [`circuitry-mcp`](guidebook/19-embedding.md#the-mcp-server-a-claude-session-as-the-model)) and its request/cancellation types
+- `HostClaudeAdapter`, `HostPromptRequest`, `RunCancelled` — the MCP-only adapter (the host Claude session generates each prompt; see [`circuitry-mcp`](guidebook/19-embedding.md#from-a-chat-with-claude)) and its request/cancellation types
 - …one `<Provider>Adapter` class per entry in `ADAPTER_REGISTRY` (`cof list --extensions`) — every compiled-in adapter, not a curated subset
 - `ModelLister`, `call_list_models`, `list_adapter_models` — model-listing helpers (`cof list --models`)
 - `validate_generate_result`

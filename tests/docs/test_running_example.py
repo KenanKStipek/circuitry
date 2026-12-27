@@ -91,6 +91,7 @@ NAMED_BY_NUMBER = {
     "16-watching.md": ["running"],
     "17-resuming.md": ["decomposition", "watching", "composition", "errors", "running", "watching", "watching"],
     "18-testing.md": ["errors", "prompt", "decomposition", "configuration"],
+    "19-embedding.md": ["resuming", "trust", "tools", "trust", "testing"],
 }
 MENTION = re.compile(r"\bchapters? (\d+(?:(?:, | and |, and )\d+)*)", re.IGNORECASE)
 

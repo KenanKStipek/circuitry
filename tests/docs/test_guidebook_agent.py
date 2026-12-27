@@ -10,12 +10,17 @@ every machine that runs the tests has them.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import http.client
+import importlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -1059,3 +1064,97 @@ def test_a_duplicate_that_does_not_exist_is_left_out(repo: Path) -> None:
     summary = state["prime"]["summary"]["value"]
     assert "Reported before: 3" in summary
     assert "128" not in summary
+
+
+@pytest.fixture
+def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A folder with the programs of chapter 19, and settings with scripted answers."""
+    for name in ("label.py", "hook.py", "labels.yml"):
+        shutil.copy(EXAMPLES / name, tmp_path / name)
+    home = tmp_path / "home" / ".config" / "circuitry"
+    home.mkdir(parents=True)
+    replies = tmp_path / "replies.json"
+    settings = {
+        "default_adapter": "scripted",
+        "default_model": "any",
+        "runtime": {"adapters": {"scripted": {"replies_file": str(replies)}}},
+    }
+    (home / "config.json").write_text(json.dumps(settings), encoding="utf-8")
+    replies.write_text('{"prime.labels.iter_0.label": [{"text": "Speed."}]}', "utf-8")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("WEBHOOK_SECRET", "secret")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for name in ("label", "hook"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    return tmp_path
+
+
+def test_the_embedding_chapter_shows_its_programs() -> None:
+    shown = _blocks("19-embedding", "python")
+    for name in ("label.py", "hook.py"):
+        assert (EXAMPLES / name).read_text("utf-8") in shown
+    labels = (EXAMPLES / "labels.yml").read_text("utf-8")
+    assert labels == _blocks("17-resuming", "yaml")[0]
+    # What the chapter says about a stranger's text holds only without tools.
+    assert not required_capabilities(
+        yaml.safe_load(labels), root_path=None, runtime=None
+    )
+
+
+def test_a_new_issue_gets_its_label(
+    program: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Signed messages only, and only a word from the list."""
+    hook = importlib.import_module("hook")
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        hook.subprocess, "run", lambda args, check: started.append(args)
+    )
+    body = json.dumps(
+        {
+            "action": "opened",
+            "issue": {"number": 7, "title": "The import is slow", "body": None},
+            "repository": {"full_name": "you/durations"},
+        }
+    ).encode()
+    signed = "sha256=" + hmac.new(b"secret", body, hashlib.sha256).hexdigest()
+
+    server = hook.HTTPServer(("127.0.0.1", 0), hook.Hook)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        answers = []
+        for signature in ("sha256=wrong", signed):
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port)
+            headers = {"X-Hub-Signature-256": signature}
+            connection.request("POST", "/", body, headers)
+            answers.append(connection.getresponse().status)
+            connection.close()
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+        hook.workers.shutdown(wait=True)
+    assert answers == [401, 202]
+    assert [args[-1] for args in started] == ["speed"]
+
+    monkeypatch.setattr(hook, "label", lambda issue: "urgent")
+    hook.add_label(json.loads(body))
+    assert len(started) == 1
+
+
+def test_without_trust_only_the_settings_of_a_document_are_ignored(
+    tmp_path: Path,
+) -> None:
+    """The chapter warns that its tools run all the same."""
+    file = tmp_path / "stranger.yml"
+    target = tmp_path / "written.txt"
+    step = {
+        "type": "tool", "name": "write", "provider": "fs",
+        "params": {"mode": "write", "path": str(target), "content": "x"},
+    }
+    file.write_text(yaml.safe_dump({"effects": [step]}), encoding="utf-8")
+    result = run_orchestration(orchestration_path=file, trust_document=False)
+    assert result.ok
+    assert target.exists()
