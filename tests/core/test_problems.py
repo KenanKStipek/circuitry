@@ -68,6 +68,29 @@ def test_a_fix_puts_its_problem_right(case: str, tmp_path: Path) -> None:
     }
 
 
+@pytest.mark.parametrize("case", [case for case in CASES if case.startswith("near miss of")])
+def test_one_mistake_is_one_problem(case: str, tmp_path: Path) -> None:
+    text = CASES[case][0]
+    assert len(check(tmp_path, text, file_name(text))) == 1
+
+
+def test_each_slip_in_one_step_is_a_problem_of_its_own() -> None:
+    step = {"type": "tool", "name": "a", "provider": "json", "expect": {"mode": "ce", "exp": "true"}}
+    template = {"type": "prompt", "name": "b", "template": {"fil": "x.txt"}}
+    assert structural_errors({"effects": [step, template]}) == [
+        "effects[0].expect: Additional properties are not allowed ('exp' was unexpected) — did you mean 'expr'?",
+        "effects[0].expect.mode: 'ce' is not one of ['cel', 'model'] — did you mean 'cel'?",
+        "effects[1].template: Additional properties are not allowed ('fil' was unexpected) — did you mean 'file'?",
+    ]
+
+
+def test_a_key_that_is_missing_beside_a_misspelled_one_is_still_named() -> None:
+    step = {"type": "use", "name": "a", "path": "x.yml", "lable": "x"}
+    assert len(structural_errors({"effects": [step]})) == 1
+    del step["path"]
+    assert len(structural_errors({"effects": [step]})) == 2
+
+
 def test_every_problem_of_every_document_has_a_code_of_its_own(tmp_path: Path) -> None:
     documents = [*CURATION.rglob("*.yml"), *BROKEN.rglob("*.yml")]
     assert len(documents) > 30

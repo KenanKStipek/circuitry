@@ -75,6 +75,10 @@ def lint_orchestration(orch: Any) -> list[str]:
     paths = StatePaths(orch, effects)
     _walk(effects, path="effects", warnings=warnings, paths=paths)
     _walk(orch.get("finally"), path="finally", warnings=warnings, paths=paths)
+    prompts = orch.get("prompts")
+    for name, text in prompts.items() if isinstance(prompts, Mapping) else ():
+        if isinstance(text, str):
+            warnings.extend(paths.prompt_warnings(text, f"prompts.{name}"))
 
     return warnings
 

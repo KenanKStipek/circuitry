@@ -4,7 +4,7 @@ question effects[1] at 10,132 444x66 "Would you say that this question goes…" 
 step effects[1].else[0] at 526,134 240x62 "WideWideWideWideWi…" "prompt"
 frame effects[1].then[0] at 10,254 870x166 "WideWideWideWideWideWideWide…" "up to 5 passes" passes 5
 question effects[1].then[0].while in effects[1].then[0] at 38,286 444x66 "a_name_of_eighty_c…& iter.count < 100" "while"
-step effects[1].then[0].body[0] in effects[1].then[0] at 534,288 284x62 "MMMMMMMMMMMMMMM…" "tool · a_tool_with_a_long_name…"
+step effects[1].then[0].body[0] in effects[1].then[0] at 534,288 284x62 "MMMMMMMMMMMMMMM…" "tool · validate_yaml"
 frame effects[2] at 10,476 910x122 "items" "each an_item_with_a_long_name in prime.a_…"
 step effects[2].body[0] in effects[2] at 38,508 194x62 "x" "prompt"
 wire effects[0] next effects[1]: 152,76 152,129

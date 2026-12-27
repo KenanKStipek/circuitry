@@ -7,5 +7,5 @@
   ],
   "config": "config.json",
   "expect": "success",
-  "windows_skip": "Windows says `Not a directory` of a missing one too, so its last step has another error"
+  "windows_skip": "its command is a shell script, which Windows doesn't start"
 }

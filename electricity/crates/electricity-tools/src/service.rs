@@ -2921,6 +2921,18 @@ mod imp {
         #[cfg(unix)]
         #[tokio::test]
         async fn a_start_cancelled_before_its_record_leaves_no_process() {
+            // What the record needs is read on threads beside. On a busy machine they
+            // can be done before the start is asked again, and it is over at once.
+            for _ in 0..100 {
+                if is_cancelled_before_its_record().await {
+                    return;
+                }
+            }
+            panic!("each start was over before it could be cancelled");
+        }
+
+        #[cfg(unix)]
+        async fn is_cancelled_before_its_record() -> bool {
             let dir = tempdir();
             let token = CancellationToken::new();
             let plugin = plugin(dir.path());
@@ -2942,7 +2954,12 @@ mod imp {
             while !log.exists() {
                 tokio::select! {
                     biased;
-                    _ = &mut start => panic!("it waits for its start time first"),
+                    done = &mut start => {
+                        assert!(done.unwrap().ok);
+                        let stop = vec![("action", Value::from("stop")), ("name", Value::from("early"))];
+                        plugin.execute(params(stop), &the_call).await.unwrap();
+                        return false;
+                    }
                     () = tokio::task::yield_now() => {}
                 }
             }
@@ -2954,6 +2971,7 @@ mod imp {
                 .output()
                 .unwrap();
             assert_eq!(String::from_utf8_lossy(&found.stdout), "");
+            true
         }
 
         /// Two `start`s, then two `stop`s, run in parallel on one

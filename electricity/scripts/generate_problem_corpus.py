@@ -4,7 +4,8 @@
 
 The documents: the bundled ones, `tests/inspect/documents`, those of the
 compile, compose and load corpora (named here, written out there), and one for
-each kind of problem from `tests/core/problem_cases.py`. A place is
+each kind of problem from `tests/core/problem_cases.py`, and some there that use
+others. A place is
 `line:column@byte` of its start and end, from 0. `codes` is the one list of
 codes and what they mean, which electricity's own list and its documentation
 are compared with too.
@@ -27,7 +28,7 @@ import generate_compiler_compile_corpus
 import generate_compiler_compose_corpus
 import generate_compiler_load_corpus
 from _compiler_corpus import _IsolatedRun, _materialize, render_corpus, write_or_check
-from problem_cases import CASES, file_name
+from problem_cases import CASES, USED_DOCUMENTS, file_name
 
 from circuitry.cli.runtime_shim import validate
 from circuitry.core.finding import PROBLEM_CODES
@@ -93,6 +94,10 @@ def main() -> int:
         found = in_a_folder({entry: text}, entry)
         assert found is not None, name
         documents.append({"name": name, "entry": entry, "text": text, **found})
+    for name, (files, entry) in USED_DOCUMENTS.items():
+        found = in_a_folder(files, entry)
+        assert found is not None and found["problems"], name
+        documents.append({"name": name, "entry": entry, "files": files, **found})
     codes = {"codes": PROBLEM_CODES, "_root": str(ROOT)}
     text = render_corpus([codes, *documents])
     return write_or_check(OUTPUT, text, check="--check" in sys.argv[1:])

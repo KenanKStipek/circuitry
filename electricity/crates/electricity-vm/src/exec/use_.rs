@@ -92,7 +92,7 @@ use electricity_bytecode::{
 };
 use electricity_compiler::library_sources::{Entry, Registry};
 use electricity_compiler::prompt_files::leads_into;
-use electricity_compiler::use_children::{NamedUse, find_file};
+use electricity_compiler::use_children::{NamedUse, find_file, not_found_message};
 use electricity_compiler::{bundled, library};
 use electricity_config::default_models;
 use electricity_value::pycompat::{PyExc, py_strip};
@@ -697,12 +697,8 @@ fn find_orchestration(
         UseSource::Path(value) => {
             let file = find_file(value);
             check_file_reach(name, value, file.as_deref(), runtime_config)?;
-            file.map(Found::File).ok_or_else(|| {
-                format!(
-                    "Use effect '{name}': path '{value}' not found (checked absolute, \
-                     cwd-relative, and parent-orchestration-relative)."
-                )
-            })
+            file.map(Found::File)
+                .ok_or_else(|| not_found_message("path", name, value))
         }
         UseSource::Orchestration(value) => {
             let file = find_file(value);
@@ -717,12 +713,8 @@ fn find_orchestration(
                 }
             }
             check_file_reach(name, value, file.as_deref(), runtime_config)?;
-            file.map(Found::File).ok_or_else(|| {
-                format!(
-                    "Use effect '{name}': orchestration '{value}' not found. Provide a valid file \
-                     path or a bundled orchestration name (run `cof list` to see available names)."
-                )
-            })
+            file.map(Found::File)
+                .ok_or_else(|| not_found_message("orchestration", name, value))
         }
         UseSource::Inline(_) | UseSource::InlineDocument(_) => {
             unreachable!("an inline child is no document of its own")
@@ -1621,7 +1613,14 @@ async fn attempt_once<R: ParamsCtx>(
         UseSource::Inline(_) | UseSource::InlineDocument(_)
     ) {
         // Before the first step, not in the middle (#1096).
-        let unknown = crate::generated_doc::unknown_tool_errors(&loaded.document);
+        // Also what only the tests of this workspace build.
+        let is_known = |name: &str| {
+            electricity_tools::supported_names()
+                .iter()
+                .any(|it| it == name)
+        };
+        let unknown =
+            electricity_compiler::provider_names::unknown_tool_errors(&loaded.document, &is_known);
         if !unknown.is_empty() {
             return Err(not_retried(unknown.join("; ")));
         }
@@ -3404,7 +3403,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
     /// Issue #513: the outer `execute_use_with_ctx`
     /// retry check, not just `attempt_once`'s own `Raised`
     /// classification, must not retry a `TemplateError` -- a render
-    /// failure in the expect template itself (subscripting an `int`
+    /// failure in the expect template itself (subscripting a `bool`
     /// like a list, the same trigger `exec::prompt`'s own render-
     /// failure tests use), with `retries.max_attempts: 2` so a retry
     /// would be observable as a second attempt (`meta.retries_used`
@@ -3429,7 +3428,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             },
             expect: Some(ExpectCondition::Model {
                 template: electricity_bytecode::TemplateText::new(
-                    "{{value.0}} ok?",
+                    "{{meta.inline.0}} ok?",
                     false,
                     electricity_bytecode::Escape::Html,
                 ),

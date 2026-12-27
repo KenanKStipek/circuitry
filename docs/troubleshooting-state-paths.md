@@ -70,6 +70,10 @@ is read, and the path that has it.
 | `'prime.talk.reply' never resolves` | The path into a loop lacks the pass | After the loop `{{prime.talk.last.reply.value}}`; in its body `{{prime.reply.value}}` |
 | `'prime.talk.prev' has no value outside the loop` | `prev` is for the steps of the body | `{{prime.talk.last.<step>.value}}` |
 | `... in another branch of the 'flow: tree' dynamic 'drafts'` | The branches run at the same time and don't see each other | Read it after the tree, or use `flow: chain` |
+| `'prime.titel' has no value — no step has this name` | A misspelled name, or a step that is gone | The name of the step |
+| `'prime.title' has no value yet in this run — 'title' runs after this step` | The steps stand in the wrong order | Move the step that reads behind the other |
+| `'input.isue' is none of the inputs that this document declares` | A misspelled input, or one that isn't declared | The name of the input, or a line for it under `interface.inputs` |
+| `'state.input.issue' has no value in a template` | Only expressions have `state` | `{{input.issue}}` |
 
 In a reflector's plan and in an `inline:` child, a tag that names one of its own
 steps reads that step. If the document around it has a step of that name too, a

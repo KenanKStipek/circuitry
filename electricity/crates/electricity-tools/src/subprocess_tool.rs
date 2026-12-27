@@ -387,6 +387,18 @@ pub(crate) async fn run_binary(
     cmd.push(binary.to_string());
     cmd.extend(validated_args.iter().cloned());
 
+    if let Some(cwd) = cwd.filter(|cwd| !Path::new(cwd).exists()) {
+        // Otherwise the system reports it as if the program were missing.
+        return Err(ToolError {
+            py_class: PyExc::RuntimeError,
+            message: format!(
+                "cwd not found: {} (create the folder, or set params.cwd to one that exists).",
+                Value::Str(cwd.to_string()).py_repr()
+            ),
+            cause: ErrorCause::None,
+        });
+    }
+
     let opts = RunOpts {
         timeout: Some(Duration::from_secs(u64::from(timeout_seconds))),
         input: stdin.map(|s| s.as_bytes().to_vec()),
@@ -1304,16 +1316,9 @@ mod tests {
         }
     }
 
-    #[cfg(unix)] // Windows says "Not a directory" of a missing one, too.
     #[tokio::test]
-    async fn run_binary_reports_not_found_for_a_missing_cwd() {
-        // `plugins/_subprocess.py::run_binary`'s own "a FileNotFoundError
-        // from spawning (missing binary **or a missing cwd**) gives
-        // `binary not found: ...`" bullet (issue #459) -- a missing
-        // `cwd` is `ENOENT`, the same `FileNotFoundError` a missing
-        // binary itself raises, unlike `cwd` naming a *file*
-        // (`ENOTDIR`, its own distinct
-        // `NotADirectoryError` test elsewhere in this module).
+    async fn run_binary_names_a_cwd_that_is_missing() {
+        // To the system it is the same `ENOENT` as a missing binary (#1097).
         let token = CancellationToken::new();
         let missing_dir = std::env::temp_dir().join(format!(
             "electricity-tools-missing-cwd-test-{}",
@@ -1336,9 +1341,12 @@ mod tests {
         )
         .await
         .unwrap_err();
+        let cwd = Value::Str(cwd).py_repr();
         assert_eq!(
             err.message,
-            "binary not found: 'echo' (install it or set runtime.plugins.awk.binary)."
+            format!(
+                "cwd not found: {cwd} (create the folder, or set params.cwd to one that exists)."
+            )
         );
     }
 

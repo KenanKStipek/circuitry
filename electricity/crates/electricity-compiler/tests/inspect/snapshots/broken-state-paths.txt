@@ -61,14 +61,15 @@ dynamic gather 8:11-8:17 [effects[0]] 7:5-23:129
           reads prime.gather.rows.last.read.value 23:22-23:55 in effects[0].effects[2].template -> effects[0].effects[1].body[0]
           reads prime.gather.rows.read.value 23:60-23:88 in effects[0].effects[2].template -> effects[0].effects[1]
           reads prime.gather.rows.prev.read.value 23:93-23:126 in effects[0].effects[2].template -> effects[0].effects[1].body[0]
-yield outside 24:25-24:32 [effects[1]] 24:5-24:128
+yield outside 24:25-24:32 [effects[1]] 24:5-24:149
     state prime.outside
     field type 24:6-24:10 = 24:12-24:17
     field name 24:19-24:23 = 24:25-24:32
-    field template 24:34-24:42 = 24:44-24:127
-    reads prime.read.value 24:47-24:63 in effects[1].template -> -
-    reads prime.rows.last 24:68-24:83 in effects[1].template -> -
-    reads prime.gather.rows.iter_0.score.value 24:88-24:124 in effects[1].template -> effects[0].effects[1].body[1].then[0]
+    field template 24:34-24:42 = 24:44-24:148
+    reads prime.meta.model 24:47-24:63 in effects[1].template -> -
+    reads prime.read.value 24:68-24:84 in effects[1].template -> -
+    reads prime.rows.last 24:89-24:104 in effects[1].template -> -
+    reads prime.gather.rows.iter_0.score.value 24:109-24:145 in effects[1].template -> effects[0].effects[1].body[1].then[0]
 dynamic views 26:11-26:16 [effects[2]] 25:5-36:91
     state prime.views
     field type 25:5-25:9 = 25:11-25:18
@@ -163,8 +164,8 @@ Warning LoopReference [effects[0].effects[1].body[1].then[1]] 20:17-20:158 effec
 Warning LoopReference [effects[0].effects[1].body[1].then[1]] 20:17-20:158 effects[0].effects[1].body[1].then[1]: 'prime.gather.rows.score' never resolves — 'prime.gather.rows' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{prime.score.value}}' for the current pass, or 'prime.gather.rows.collected.value' after the loop.
 Warning LoopReference [effects[0].effects[2]] 21:9-23:129 effects[0].effects[2]: 'prime.gather.rows.read' never resolves — 'prime.gather.rows' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use 'prime.gather.rows.last.read.value' for the last pass, or 'collect: read' on the loop and 'prime.gather.rows.collected.value' for all of them.
 Warning LoopReference [effects[0].effects[2]] 21:9-23:129 effects[0].effects[2]: 'prime.gather.rows.prev' has no value outside the loop — 'prev' is the pass before, for the steps of its body. Use 'prime.gather.rows.last.<step>.value' for the last pass.
-Warning UnknownStatePath [effects[1]] 24:5-24:128 effects[1]: 'prime.read' has no value here — 'read' is a step in 'rows', and that is part of its path. From here it is 'prime.gather.rows.last.read'.
-Warning UnknownStatePath [effects[1]] 24:5-24:128 effects[1]: 'prime.rows' has no value here — 'rows' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.rows'.
+Warning UnknownStatePath [effects[1]] 24:5-24:149 effects[1]: 'prime.read' has no value here — 'read' is a step in 'rows', and that is part of its path. From here it is 'prime.gather.rows.last.read'.
+Warning UnknownStatePath [effects[1]] 24:5-24:149 effects[1]: 'prime.rows' has no value here — 'rows' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.rows'.
 Warning SiblingReference [effects[2].effects[1].body[0]] 35:13-35:143 effects[2].effects[1].body[0]: 'prime.views.left' has no value here — it is in another branch of the 'flow: tree' dynamic 'views' ('effects[2]'), and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.
 Warning LoopReference [effects[2].effects[1].body[0]] 35:13-35:143 effects[2].effects[1].body[0]: 'prime.views.right.prev' has no value in a loop with 'flow: tree' — its passes run at the same time, so there is none before. Use 'flow: chain' if the body needs the pass before.
 Warning SiblingReference [effects[2].effects[1].body[1]] 36:13-36:91 effects[2].effects[1].body[1]: 'prime.left' has no value here — 'left' is a step in 'views', and that is part of its path. 'prime.views.left' has no value here — it is in another branch of the 'flow: tree' dynamic 'views' ('effects[2]'), and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.

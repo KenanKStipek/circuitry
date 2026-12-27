@@ -170,6 +170,8 @@ def _get_key(
         current = outer_scope
         try:
             for child in key.split("."):
+                if current is None:
+                    raise KeyError(child)
                 try:
                     current = current[child]
                 except (TypeError, AttributeError):

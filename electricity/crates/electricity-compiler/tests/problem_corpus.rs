@@ -19,8 +19,7 @@ const REPOSITORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 
 /// What only `cof check` looks for (`docs/inspect.md`), and a file whose name
 /// says it is no document, which a text can't.
-const ONLY_COF: [&str; 4] = [
-    "child-document",
+const ONLY_COF: [&str; 3] = [
     "missing-merge-template",
     "image-not-sent",
     "unsupported-format",
@@ -37,6 +36,9 @@ struct Found {
     entry: String,
     #[serde(default)]
     text: String,
+    /// The files of a document that uses others.
+    #[serde(default)]
+    files: BTreeMap<String, FileContent>,
     problems: Vec<Value>,
 }
 
@@ -83,6 +85,7 @@ fn problems(path: &Path, root: &Path) -> Vec<Value> {
         path: Some(path.to_path_buf()),
         read_files: true,
         config_runtime: None,
+        working_dir: Some(root.to_path_buf()),
     };
     let found = inspect(&text, &options).problems.into_iter();
     found
@@ -90,13 +93,22 @@ fn problems(path: &Path, root: &Path) -> Vec<Value> {
             json!({
                 "code": problem.code,
                 "severity": problem.severity,
-                "message": support::reference::normalize(&problem.message, root),
+                "message": with_slashes_in_its_label(&support::reference::normalize(&problem.message, root)),
                 "document_path": problem.document_path,
                 "span": place(problem.span),
                 "fix": problem.fix.map(|fix| (place(Some(fix.span)), fix.text)),
             })
         })
         .collect()
+}
+
+/// A problem of a used document begins with that document's path, as the system
+/// writes it: `sub\d.yml: ...` on Windows, where the corpus has `sub/d.yml: ...`.
+fn with_slashes_in_its_label(message: &str) -> String {
+    match message.split_once(": ") {
+        Some((label, rest)) if cfg!(windows) => format!("{}: {rest}", label.replace('\\', "/")),
+        _ => message.to_string(),
+    }
 }
 
 /// Whether the sentence has the words of a parser, which each engine has its
@@ -131,6 +143,9 @@ fn both_engines_find_the_same_problems() {
                 Some(key) => {
                     let case = &cases[key];
                     (key.1.clone(), case.files.clone(), case.entry.clone())
+                }
+                None if !found.files.is_empty() => {
+                    (found.name.clone(), found.files.clone(), found.entry.clone())
                 }
                 None => (
                     found.name.clone(),

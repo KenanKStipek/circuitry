@@ -3463,7 +3463,7 @@
       },
       "expected": {
         "meta": {
-          "score": 7.204608,
+          "score": 3.604608,
           "max_score": 100.0,
           "mode": "static",
           "estimated": true,
@@ -3475,6 +3475,78 @@
               "weight": 0.28,
               "contribution": 0.104608,
               "note": "~3 tokens of template (estimate)"
+            },
+            "state_references": {
+              "raw": 0.0,
+              "normalized": 0.0,
+              "weight": 0.18,
+              "contribution": 0.0,
+              "note": "0 distinct reference(s)"
+            },
+            "prompt_type": {
+              "raw": 0.25,
+              "normalized": 0.25,
+              "weight": 0.14,
+              "contribution": 3.5,
+              "note": "prompt_type=text"
+            },
+            "output_schema": {
+              "raw": 0.0,
+              "normalized": 0.0,
+              "weight": 0.16,
+              "contribution": 0.0,
+              "note": "no schema declared"
+            },
+            "output_size": {
+              "raw": 0.0,
+              "normalized": 0.0,
+              "weight": 0.1,
+              "contribution": 0.0,
+              "note": "no declared output limit"
+            },
+            "structural_position": {
+              "raw": 0.0,
+              "normalized": 0.0,
+              "weight": 0.08,
+              "contribution": 0.0,
+              "note": "depth 0"
+            },
+            "keywords": {
+              "raw": 0.0,
+              "normalized": 0.0,
+              "weight": 0.06,
+              "contribution": 0.0,
+              "note": "no keyword matches"
+            }
+          },
+          "warnings": []
+        },
+        "estimated_signals": [
+          "prompt_size"
+        ]
+      }
+    },
+    {
+      "description": "state_references template '{{=<% %>=}}Say <%={{ }}=%>what {{this}} is.'",
+      "input": {
+        "definition": {
+          "template": "{{=<% %>=}}Say <%={{ }}=%>what {{this}} is."
+        }
+      },
+      "expected": {
+        "meta": {
+          "score": 7.479792,
+          "max_score": 100.0,
+          "mode": "static",
+          "estimated": true,
+          "weight_total": 1.0,
+          "signals": {
+            "prompt_size": {
+              "raw": 11.0,
+              "normalized": 0.013564,
+              "weight": 0.28,
+              "contribution": 0.379792,
+              "note": "~11 tokens of template (estimate)"
             },
             "state_references": {
               "raw": 1.0,

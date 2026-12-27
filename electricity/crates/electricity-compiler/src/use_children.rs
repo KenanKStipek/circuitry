@@ -352,6 +352,116 @@ fn read_leniently(path: &Path) -> Value {
     }
 }
 
+/// `core/cycle_check.py::_ABSORBING_ON_ERROR`: whether a step lets the run go
+/// on when anything in it fails.
+fn absorbs(effect_type: &str, on_error: &str) -> bool {
+    match effect_type {
+        "use" | "dynamic" => matches!(on_error, "skip" | "continue"),
+        "loop" => matches!(on_error, "break" | "continue"),
+        _ => false,
+    }
+}
+
+/// One `use` that names another document, not in an `inline:`.
+pub(crate) struct NamedChild {
+    /// What its messages call it.
+    pub(crate) name: String,
+    /// `ref`, `path` or `orchestration`.
+    pub(crate) field: &'static str,
+    pub(crate) value: String,
+    /// Whether an `on_error` on the way to it, its own included, lets the run
+    /// go on without it.
+    pub(crate) tolerant: bool,
+    pub(crate) validate: bool,
+    /// Where the step is: `effects[0].then[1]`.
+    pub(crate) place: String,
+}
+
+impl NamedChild {
+    pub(crate) fn kind(&self) -> Kind {
+        match self.field {
+            "ref" => Kind::Ref,
+            _ => Kind::Path,
+        }
+    }
+}
+
+/// `core/cycle_check.py::_use_effects_by_tolerance`, of those that name a
+/// document. *tolerant*: whether the way to *document* is.
+pub(crate) fn named_children(document: &Value, tolerant: bool) -> Vec<NamedChild> {
+    let mut out = Vec::new();
+    let effects = dict_get(document, "effects").filter(|effects| is_truthy(effects));
+    let effects = effects.or_else(|| dict_get(document, "steps"));
+    for (key, effects) in [
+        ("effects", effects),
+        ("finally", dict_get(document, "finally")),
+    ] {
+        walk_named_children(effects, key, tolerant, &mut out);
+    }
+    out
+}
+
+fn walk_named_children(
+    effects: Option<&Value>,
+    place: &str,
+    tolerant: bool,
+    out: &mut Vec<NamedChild>,
+) {
+    let Some(Value::List(effects)) = effects else {
+        return;
+    };
+    for (index, effect) in effects.iter().enumerate() {
+        let place = format!("{place}[{index}]");
+        let Some(dict) = effect.as_dict() else {
+            continue;
+        };
+        let text = |field| trimmed_str_field(dict, field);
+        let effect_type = text("type").unwrap_or_default().to_lowercase();
+        let on_error = text("on_error").unwrap_or_default().to_lowercase();
+        let tolerant = tolerant || absorbs(&effect_type, &on_error);
+        if effect_type != "use" {
+            let own = dict_get(effect, "effects").filter(|effects| is_truthy(effects));
+            let own = own.or_else(|| dict_get(effect, "steps"));
+            walk_named_children(own, &format!("{place}.effects"), tolerant, out);
+            for field in ["then", "else", "body", "finally"] {
+                let inner = dict_get(effect, field);
+                walk_named_children(inner, &format!("{place}.{field}"), tolerant, out);
+            }
+            continue;
+        }
+        let named = ["ref", "path", "orchestration"]
+            .into_iter()
+            .find_map(|field| Some((field, text(field)?)));
+        if let Some((field, value)) =
+            named.filter(|(field, _)| *field == "ref" || text("inline").is_none())
+        {
+            out.push(NamedChild {
+                name: text("name").unwrap_or("use").to_string(),
+                field,
+                value: value.to_string(),
+                tolerant,
+                validate: dict_get(effect, "validate").is_none_or(is_truthy),
+                place,
+            });
+        }
+    }
+}
+
+/// `core/use.py::path_not_found_message` and `orchestration_not_found_message`:
+/// what a run says when nothing is there for a `path:` or an `orchestration:`.
+pub fn not_found_message(field: &str, name: &str, value: &str) -> String {
+    if field == "path" {
+        return format!(
+            "Use effect '{name}': path '{value}' not found (checked absolute, \
+             cwd-relative, and parent-orchestration-relative)."
+        );
+    }
+    format!(
+        "Use effect '{name}': orchestration '{value}' not found. Provide a valid file \
+         path or a bundled orchestration name (run `cof list` to see available names)."
+    )
+}
+
 /// `core/cycle_check.py::Child`: one document that another one uses.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Child {
@@ -718,13 +828,7 @@ fn walk_uses_that_must_resolve(effects: Option<&Value>, out: &mut Vec<NamedUse>)
         let text = |field| trimmed_str_field(dict, field);
         let effect_type = text("type").unwrap_or_default().to_lowercase();
         let on_error = text("on_error").unwrap_or_default().to_lowercase();
-        // `core/cycle_check.py::_ABSORBING_ON_ERROR`.
-        let absorbs = match effect_type.as_str() {
-            "use" | "dynamic" => matches!(on_error.as_str(), "skip" | "continue"),
-            "loop" => matches!(on_error.as_str(), "break" | "continue"),
-            _ => false,
-        };
-        if absorbs {
+        if absorbs(&effect_type, &on_error) {
             continue;
         }
         if effect_type != "use" {

@@ -179,6 +179,18 @@ def inline_children(orch: dict[str, Any]) -> Iterator[tuple[dict[str, Any], str,
             yield effect, text, child
 
 
+def _use_places(orch: dict[str, Any]) -> dict[int, str]:
+    """Where each `use` step of *orch* is (``effects[0].then[1]``), by the
+    identity of its mapping."""
+    from .provider_names import placed_effects
+
+    places: dict[int, str] = {}
+    for placed in placed_effects(orch):
+        if placed.inline_in is None:
+            places.setdefault(id(placed.effect), placed.place)
+    return places
+
+
 def _parse_inline(text: str) -> dict[str, Any] | None:
     """The document in an ``inline:`` child's unrendered *text*, if it parses
     as one."""
@@ -548,6 +560,14 @@ def uses_that_must_resolve(orch: dict[str, Any]) -> Iterator[dict[str, Any]]:
             yield effect
 
 
+class ChildProblem(NamedTuple):
+    #: The document that it is in.
+    label: str
+    message: str
+    #: Where the root's `use` step is that leads to it.
+    place: str
+
+
 def check_use_path_children(
     root_orch: dict[str, Any],
     *,
@@ -556,7 +576,7 @@ def check_use_path_children(
     runtime: dict[str, Any] | None = None,
     known_groups: frozenset[str] = frozenset(),
     file_cache: dict[Path, bytes] | None = None,
-) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+) -> tuple[list[ChildProblem], list[ChildProblem]]:
     """Every `use: path:`/legacy `orchestration:` child of *root_orch*,
     recursively, compiled the way a run of the root would compile it --
     the same resolution chain (`core.use.resolve_filesystem_use_path`),
@@ -565,8 +585,8 @@ def check_use_path_children(
     and trust `core.compiler.compile_orchestration` enforces for a run's
     own child, and the same ambient `runtime.concurrency_groups` table
     (`core.compiler.unknown_concurrency_group_errors`) -- as
-    ``(failures, warnings)``, each a list of ``(label, message)`` pairs,
-    in discovery order. Both empty when every reachable child resolves,
+    ``(failures, warnings)``, each a list of :class:`ChildProblem`, in
+    discovery order. Both empty when every reachable child resolves,
     parses, validates and compiles; `cof check` fails the root on
     anything in *failures*, the same way the run itself would fail on
     reaching that child. A failure absorbed by any effect on the path
@@ -599,7 +619,8 @@ def check_use_path_children(
     A failure here is this function's whole point (#832): resolving,
     parsing, validating and compiling a child are exactly what the real
     run does before running it, so skipping any of them silently would
-    let `cof check` pass a root whose run fails. A legacy
+    let `cof check` pass a root whose run fails. So does a tool that no
+    computer has, which is looked for in a `ref:` child, too (#1110). A legacy
     `orchestration:` child the filesystem can't resolve is still followed
     through the library, same as the run's own fallback, but checked
     limited (``trusted=False``) rather than inheriting the root's, since
@@ -632,6 +653,7 @@ def check_use_path_children(
     from .compiler import compile_orchestration, unknown_concurrency_group_errors
     from .document_check import structural_errors
     from .library_ref import LibraryRefError, build_registry, resolve_ref
+    from .provider_names import unknown_tool_findings
     from .use import (
         orchestration_not_found_message,
         path_not_found_message,
@@ -640,13 +662,17 @@ def check_use_path_children(
 
     root_identity = str(document_path(root_path)) if root_path is not None else None
     seen: set[tuple[str, bool, bool]] = set()
-    failures: list[tuple[str, str]] = []
-    warnings: list[tuple[str, str]] = []
+    seen_entries: set[tuple[str, bool]] = set()
+    failures: list[ChildProblem] = []
+    warnings: list[ChildProblem] = []
+    places = _use_places(root_orch)
     #: (label, message) -> whether it is currently reported as an error --
     #: the same underlying failure, reached again through a stricter or
     #: looser `use` on another path to it, is reported exactly once, as an
     #: error if any reference to it is itself not tolerant (#832).
     reported: dict[tuple[str, str], bool] = {}
+    #: The root's own step that is being followed.
+    root_step: list[str] = [""]
     registry_box: list[LibraryRegistry] = []
 
     def get_registry() -> LibraryRegistry:
@@ -667,15 +693,15 @@ def check_use_path_children(
             return
         if already_error is False:
             if not tolerant:
-                warnings.remove((label, message))
-                failures.append((label, message))
+                warnings[:] = [known for known in warnings if known[:2] != rkey]
+                failures.append(ChildProblem(label, message, root_step[0]))
                 reported[rkey] = True
             return
         if tolerant:
-            warnings.append((label, message))
+            warnings.append(ChildProblem(label, message, root_step[0]))
             reported[rkey] = False
         else:
-            failures.append((label, message))
+            failures.append(ChildProblem(label, message, root_step[0]))
             reported[rkey] = True
 
     def visit(
@@ -687,6 +713,8 @@ def check_use_path_children(
         came_in: Path | None,
     ) -> None:
         for effect, effect_tolerant in _use_path_effects(orch, tolerant=tolerant):
+            if orch is root_orch:
+                root_step[0] = places.get(id(effect), "")
             name = effect.get("name") or "use"
 
             path_field = effect.get("path")
@@ -812,6 +840,7 @@ def check_use_path_children(
                     )
                     continue
 
+            report_unknown_tools(child_orch, resolved, effect_tolerant)
             visit(
                 child_orch,
                 child_document_dir,
@@ -820,6 +849,49 @@ def check_use_path_children(
                 effect_tolerant,
                 child_came_in,
             )
+
+        for effect, effect_tolerant in _use_effects_by_tolerance(orch, tolerant=tolerant):
+            if orch is root_orch:
+                root_step[0] = places.get(id(effect), "")
+            if ref := _text_in(effect, "ref"):
+                visit_entry("ref", ref, document_dir, effect_tolerant, came_in)
+
+    def report_unknown_tools(orch: dict[str, Any], path: Path, tolerant: bool) -> None:
+        if errors := unknown_tool_findings(orch):
+            report(
+                tolerant,
+                str(path),
+                f"Orchestration {path} validation failed:\n"
+                + "\n".join(f"  - {error}" for error in errors),
+            )
+
+    def visit_entry(
+        kind: str, value: str, folder: Path | None, tolerant: bool, came_in: Path | None
+    ) -> None:
+        """A library's document, and what it uses in turn, belongs to somebody
+        else: only a tool that no computer has is looked for in it (#1110).
+        One that isn't there is preflight's to report."""
+        try:
+            registry = get_registry()
+        except LibrarySourceError:
+            return
+        found = follow_use(
+            kind, value, parent_dir=folder, came_in=came_in, registry=registry,
+            runtime=runtime,
+        )  # fmt: skip
+        if found is None or (str(found.path), tolerant) in seen_entries:
+            return
+        seen_entries.add((str(found.path), tolerant))
+        entry = load_orch(found.named, file_cache=file_cache)
+        report_unknown_tools(entry, found.path, tolerant)
+        for effect, effect_tolerant in _use_effects_by_tolerance(entry, tolerant=tolerant):
+            ref = _text_in(effect, "ref")
+            path = _text_in(effect, "path") or _text_in(effect, "orchestration")
+            if ref or path:
+                kind = "ref" if ref else "path"
+                visit_entry(
+                    kind, ref or path, found.path.parent, effect_tolerant, found.came_in
+                )
 
     root_came_in = None
     if root_path is not None and is_cached(root_path):
@@ -857,9 +929,26 @@ def detect_cycles(
     a `path:` child this walk reads shares it with the other reads of the
     same cycle, rather than reading it again.
     """
+    found = find_cycle(
+        root_orch, root_path=root_path, runtime=runtime, came_in=came_in, file_cache=file_cache
+    )
+    return found[0] if found is not None else None
+
+
+def find_cycle(
+    root_orch: dict[str, Any],
+    *,
+    root_path: Path | None = None,
+    runtime: dict[str, Any] | None = None,
+    came_in: Path | None = None,
+    file_cache: dict[Path, bytes] | None = None,
+) -> tuple[list[str], str] | None:
+    """:func:`detect_cycles`, with the place of the step of *root_orch* that
+    leads into the cycle."""
     from .library_ref import build_registry
 
     registry = build_registry(runtime)
+    leads_there: list[tuple[str, str]] = []
     cache: dict[str, dict[str, Any]] = {}
 
     def load(found: Followed) -> dict[str, Any]:
@@ -900,6 +989,8 @@ def detect_cycles(
                 child = load(found)
                 cycle = visit(child, str(found.path), found.path.parent, found.came_in)
                 if cycle is not None:
+                    if len(parent_chain) == 1:
+                        leads_there.append((kind, value))
                     return cycle
         finally:
             parent_chain.pop()
@@ -909,4 +1000,12 @@ def detect_cycles(
 
     root_identity = str(document_path(root_path)) if root_path is not None else "<root>"
     start = _start(root_path, came_in, registry=registry, runtime=runtime)
-    return visit(root_orch, root_identity, *start)
+    cycle = visit(root_orch, root_identity, *start)
+    if cycle is None:
+        return None
+    for effect in _use_effects(root_orch) if leads_there else ():
+        kind, value = leads_there[0]
+        fields = ("ref",) if kind == "ref" else ("path", "orchestration")
+        if any(_text_in(effect, field) == value for field in fields):
+            return cycle, _use_places(root_orch).get(id(effect), "")
+    return cycle, ""

@@ -64,15 +64,18 @@ def _split_leading_token(text: str) -> tuple[str, str]:
     """``(leading token, remainder)`` after normalising *text*.
 
     The token has its wrapping quotes/emphasis and trailing punctuation
-    removed; the remainder is whatever whitespace-separated content follows
+    removed, whichever is inside the other (``**Yes**.``, ``**Yes.**``); the
+    remainder is whatever whitespace-separated content follows
     it, unprocessed.
     """
     text = _strip_wrapping(text)
     if not text:
         return "", ""
     parts = text.split(None, 1)
-    token = parts[0].rstrip(_TRAILING_PUNCT)
-    token = _strip_wrapping(token)
+    token, before = parts[0], ""
+    while token != before:
+        before = token
+        token = _strip_wrapping(token.rstrip(_TRAILING_PUNCT))
     remainder = parts[1] if len(parts) > 1 else ""
     return token, remainder
 

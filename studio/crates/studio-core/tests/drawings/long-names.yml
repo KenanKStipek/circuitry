@@ -10,7 +10,7 @@ effects:
         max_iterations: 5
         while: {mode: cel, expr: "state.prime.a_name_of_eighty_characters_that_goes_on_and_on_until_nobody_can_read_all_of_itx.value != 'done' && state.iter.count < 100"}
         body:
-          - {type: tool, name: MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM, provider: a_tool_with_a_long_name_too}
+          - {type: tool, name: MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM, provider: validate_yaml}
     else:
       - {type: prompt, name: WideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWideWide, template: "Hello."}
   - type: loop

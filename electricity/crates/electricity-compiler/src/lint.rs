@@ -66,6 +66,12 @@ pub(crate) fn lint_findings(document: &Value) -> Vec<Finding> {
     let paths = StatePaths::new(document, effects);
     walk(effects, "effects", &mut found, &paths);
     walk(dict_get(dict, "finally"), "finally", &mut found, &paths);
+    let prompts = dict_get(dict, "prompts").and_then(Value::as_dict);
+    for (name, text) in prompts.into_iter().flatten() {
+        if let Value::Str(text) = text {
+            found.extend(paths.prompt_warnings(text, &format!("prompts.{}", name.py_str())));
+        }
+    }
 
     found
 }

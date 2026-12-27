@@ -1,0 +1,4 @@
+prime.ready:
+  - text: "**Yes.** because the message says so"
+prime.late:
+  - text: "_\"No!\"_, it is not"

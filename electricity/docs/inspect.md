@@ -21,8 +21,9 @@ let json = serde_json::to_string(&found)?;
 |---|---|
 | `format` | `Yaml` (the default), `Json` or `Toon`; `Format::of(path)` tells from a file's name |
 | `path` | the file the text is, or will be, saved as; some sentences name it |
-| `read_files` | whether prompt files and the documents that a `use` names may be read. Without it, a file that isn't there and a cycle of documents are not reported |
+| `read_files` | whether prompt files and the documents that a `use` names may be read. Without it, a file that isn't there, a cycle of documents and a mistake in a used document are not reported |
 | `config_runtime` | the `runtime:` of the config file the document would run with |
+| `working_dir` | the folder that a run would start in, a whole path. A `use: {path: ...}` is looked up from there first, then from the document's own folder. Without it, that is the working directory of your program |
 
 A text of 1,000 lines takes less than 10 ms in an optimized build, after the
 first call in a process, which prepares the schema and takes about 15 ms
@@ -334,15 +335,18 @@ which gives the same code, place and fix for the same mistake. Later versions
 may have more: treat a code you don't know like `other`.
 
 A `fix` is there only if one edit clearly puts the problem right: the known key
-for a misspelled one, the new name for an old one, or a missing `state.` or
+or value for a misspelled one, the new name for an old one, or a missing `state.` or
 `input.`. A name that could mean two things, or that is in the text twice, has
 none, and neither has a mistake in something that is used through an alias.
 
+A mistake in a document that a `use` runs has the place of the step that leads
+there, and its sentence names the file.
+
 The list is what `electricity check` says of the file. `cof check` knows a few
-things more: a mistake in a document that a `use: path:` runs, a `name:` with a
-malformed template, a split prompt without a template that merges its parts, a
-picture for an adapter that takes none, an `allow_tools` with a tool that isn't
-there, what your configuration allows, and what a run needs on this machine.
+things more: a `name:` with a malformed template, a split prompt without a
+template that merges its parts, a picture for an adapter that takes none, an
+`allow_tools` with a tool that isn't there, what your configuration allows, and
+what a run needs on this machine.
 
 ## `unsupported`
 

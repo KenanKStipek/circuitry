@@ -47,7 +47,8 @@ fn strip_wrapping(text: &str) -> String {
 
 /// `_split_leading_token`: `(leading token, remainder)` after stripping
 /// wrapping. The token has its own wrapping quotes/emphasis and
-/// trailing punctuation removed; the remainder is whatever
+/// trailing punctuation removed, whichever is inside the other
+/// (`**Yes**.`, `**Yes.**`); the remainder is whatever
 /// whitespace-separated content follows it, unprocessed.
 fn split_leading_token(text: &str) -> (String, String) {
     let stripped = strip_wrapping(text);
@@ -66,9 +67,14 @@ fn split_leading_token(text: &str) -> (String, String) {
         .next()
         .map(electricity_value::pycompat::py_strip)
         .unwrap_or("");
-    let token = first.trim_end_matches(TRAILING_PUNCT);
-    let token = strip_wrapping(token);
-    (token, remainder.to_string())
+    let mut token = first.to_string();
+    loop {
+        let inside = strip_wrapping(token.trim_end_matches(TRAILING_PUNCT));
+        if inside == token {
+            return (token, remainder.to_string());
+        }
+        token = inside;
+    }
 }
 
 /// `parse_boolean_answer`. `Err` carries the message text

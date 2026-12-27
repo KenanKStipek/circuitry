@@ -28,7 +28,7 @@ use crate::CompileError;
 use crate::finding::Code;
 use crate::library_sources::{Registry, wrong_source};
 use crate::prompt_files::document_path;
-use crate::use_children::{collect_use_refs, follow_use, load_child, start};
+use crate::use_children::{Kind, collect_use_refs, follow_use, load_child, named_children, start};
 use electricity_value::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -42,6 +42,8 @@ struct Search<'a> {
     color: HashMap<String, u8>,
     parent_chain: Vec<String>,
     cache: HashMap<String, Value>,
+    /// What the root's own step names that leads into the cycle.
+    leads_there: Option<(Kind, String)>,
 }
 
 impl Search<'_> {
@@ -66,6 +68,7 @@ impl Search<'_> {
 
         self.color.insert(identity.to_string(), 1);
         self.parent_chain.push(identity.to_string());
+        let is_root = self.parent_chain.len() == 1;
         let cycle = collect_use_refs(document).iter().find_map(|named| {
             let registry = Some(&self.registry);
             let found = follow_use(named, folder, came_in, registry, self.runtime)?;
@@ -76,7 +79,11 @@ impl Search<'_> {
                 .or_insert_with(|| load_child(&found.file.named))
                 .clone();
             let (folder, came_in) = (found.file.path.parent(), found.came_in.as_deref());
-            self.visit(&child, &identity, folder, came_in)
+            let cycle = self.visit(&child, &identity, folder, came_in)?;
+            if is_root {
+                self.leads_there = Some(named.clone());
+            }
+            Some(cycle)
         });
         self.parent_chain.pop();
         self.color.insert(identity.to_string(), 2);
@@ -119,6 +126,7 @@ pub fn detect_cycles(
         color: HashMap::new(),
         parent_chain: Vec::new(),
         cache: HashMap::new(),
+        leads_there: None,
     };
     if let Some(cycle) = search.visit(
         document,
@@ -126,11 +134,17 @@ pub fn detect_cycles(
         folder.as_deref(),
         came_in.as_deref(),
     ) {
-        return Err(CompileError::new(
-            Code::UseCycle,
-            "",
-            format!("Cycle: {}", cycle.join(" → ")),
-        ));
+        let steps = named_children(document, false).into_iter();
+        let step = search.leads_there.and_then(|(kind, value)| {
+            let mut steps = steps.filter(|step| step.kind() == kind && step.value == value);
+            steps.next()
+        });
+        let message = format!("Cycle: {}", cycle.join(" → "));
+        let error = CompileError::new(Code::UseCycle, "", message);
+        return Err(match step {
+            Some(step) => error.in_step(&step.place),
+            None => error,
+        });
     }
     Ok(())
 }

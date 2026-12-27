@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.runtime_shim import validate
 
 _CREDENTIAL_ENV_VARS = ("OPENAI_API_KEY", "CYBERDINER_TOKEN", "CYBERDINER_EXPO_URL")
@@ -994,3 +995,37 @@ effects:
     payload = json.loads(_cof(tmp_path, "check", str(root), "--json").stdout)
     assert payload["ok"] is False
     assert payload["errors"] == report["errors"]
+
+
+UNKNOWN_TOOL = "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n"
+
+
+def test_check_names_the_used_document_that_has_an_unknown_tool(tmp_path: Path) -> None:
+    _write(tmp_path, "child.yml", UNKNOWN_TOOL)
+    root = _write(tmp_path, "parent.yml", "effects:\n  - {type: use, name: u, path: child.yml}\n")
+    report = validate(root, skip_preflight=True)
+    (error,) = report["errors"]
+    assert error.startswith("child.yml: Orchestration ")
+    assert "  - effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'?" in error
+    problem = report["problems"][0]
+    assert (problem["code"], problem["document_path"]) == ("child-document", "effects[0]")
+    root.write_text(
+        "effects:\n  - {type: use, name: u, path: child.yml, on_error: skip}\n", encoding="utf-8"
+    )
+    report = validate(root, skip_preflight=True)
+    assert report["ok"] and "'rigrep'" in report["warnings"][0]
+
+
+def test_check_looks_for_unknown_tools_in_what_a_library_uses(tmp_path: Path) -> None:
+    """Also two documents down, where nothing else of it is checked."""
+    entry = "effects:\n  - {type: use, name: u, path: inner.yml%s}\n"
+    _write(tmp_path, "shelf/steps/inner.yml", UNKNOWN_TOOL)
+    _write(tmp_path, "shelf/steps/outer.yml", entry % "")
+    root = _write(tmp_path, "parent.yml", "effects:\n  - {type: use, name: u, ref: steps/outer}\n")
+    source = {"type": "folder", "name": "mine", "path": str(tmp_path / "shelf")}
+    config = CircuitryConfig(runtime={"library": {"sources": [source]}})
+    (error,) = validate(root, config=config, skip_preflight=True)["errors"]
+    assert "inner.yml" in error and "Unknown plugin: 'rigrep'" in error
+    _write(tmp_path, "shelf/steps/outer.yml", entry % ", on_error: skip")
+    report = validate(root, config=config, skip_preflight=True)
+    assert report["ok"] and "'rigrep'" in report["warnings"][0]
