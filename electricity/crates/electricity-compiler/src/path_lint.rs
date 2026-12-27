@@ -244,8 +244,8 @@ impl StatePaths {
             let step = &self.steps[index];
             let path = names[..=at].join(".");
             if running && partial.is_none() {
-                if let Some(tree) = self.tree_between(&place.position, &step.position) {
-                    let message = neighbor_message(&path, tree);
+                if let Some((tree, has_pass_before)) = self.tree_between(place, step) {
+                    let message = neighbor_message(&path, tree, has_pass_before);
                     return Some((path, Code::SiblingReference, message));
                 }
             }
@@ -307,13 +307,36 @@ impl StatePaths {
     }
 
     /// `core/path_lint.py::StatePaths._tree_between`: what to call the tree
-    /// that has the two in different branches.
-    fn tree_between(&self, reader: &Position, step: &Position) -> Option<&str> {
-        let (one, other) = reader.iter().zip(step).find(|(one, other)| one != other)?;
-        if one.0 != other.0 {
+    /// that has the two in different branches, and whether a pass before this
+    /// one has run it.
+    fn tree_between(&self, place: &Place, step: &Step) -> Option<(&str, bool)> {
+        let mut both = place.position.iter().zip(&step.position);
+        let depth = both.position(|(one, other)| one != other)?;
+        let list = place.position[depth].0;
+        if list != step.position[depth].0 {
             return None;
         }
-        self.lists[one.0].as_deref()
+        let tree = self.lists[list].as_deref()?;
+        Some((tree, self.runs_again(place, depth)))
+    }
+
+    /// `core/path_lint.py::StatePaths._runs_again`: whether a loop without a
+    /// name runs the container at *depth* above *place* again where its last
+    /// run has written. What runs next to others, a branch of a tree or a pass
+    /// of a loop that is one, starts with nothing.
+    fn runs_again(&self, place: &Place, depth: usize) -> bool {
+        for up in (1..=depth).rev() {
+            let mut loops = place.loops.iter().map(|index| &self.steps[*index]);
+            let is_tree = match loops.find(|step| step.position.len() == up) {
+                Some(step) if step.name.is_empty() && !step.is_tree => return true,
+                Some(step) => step.is_tree,
+                None => false,
+            };
+            if is_tree || self.lists[place.position[up - 1].0].is_some() {
+                return false;
+            }
+        }
+        false
     }
 
     /// `core/path_lint.py::_the_one`: the step that a name means. A `then` and
@@ -426,9 +449,14 @@ fn reference_strings(effect: &Dict) -> Vec<(&str, BTreeSet<String>)> {
     all
 }
 
-fn neighbor_message(path: &str, tree: &str) -> String {
+fn neighbor_message(path: &str, tree: &str, has_pass_before: bool) -> String {
+    let reads = if has_pass_before {
+        "reads the pass before here, and nothing in the first one"
+    } else {
+        "has no value here"
+    };
     format!(
-        "'prime.{path}' has no value here — it is in another branch of {tree}, and the \
+        "'prime.{path}' {reads} — it is in another branch of {tree}, and the \
          branches run at the same time and don't see each other. Read it in a step after the \
          tree, or use 'flow: chain'."
     )

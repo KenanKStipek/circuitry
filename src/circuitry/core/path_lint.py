@@ -13,7 +13,8 @@ without an error, so ``cof check`` says it (#1095):
 * ``prime.<step>`` outside the group, the ``if`` or the loop that has the step:
   that is a part of its path.
 * a step in another branch of a ``flow: tree`` around: the branches run at the
-  same time and don't see each other.
+  same time and don't see each other. In a loop without a name the path has what
+  the pass before wrote.
 
 :class:`StatePaths` knows every named step of a document and where it is, and
 follows a path from where it is written. A name that it doesn't know, or that
@@ -178,9 +179,9 @@ class StatePaths:
             if step is None:
                 return None
             path = ".".join(names[: at + 1])
-            tree = self._tree_between(place.position, step.position)
+            tree = self._tree_between(place, step)
             if tree is not None and running and partial is None:
-                return path, "sibling-reference", _neighbor_message(path, tree)
+                return path, "sibling-reference", _neighbor_message(path, *tree)
             scope = step.steps
             at += 1
             if step.is_loop and at < len(names):
@@ -219,14 +220,30 @@ class StatePaths:
         path = ".".join(names)
         return name, "unknown-state-path", f"{why} From here it is 'prime.{path}'."
 
-    def _tree_between(self, reader: _Position, step: _Position) -> str | None:
-        """What to call the tree that has the two in different branches."""
-        for (path, index), (other_path, other_index) in zip(reader, step, strict=False):
+    def _tree_between(self, place: _Place, step: _Step) -> tuple[str, bool] | None:
+        """What to call the tree that has the two in different branches, and
+        whether a pass before this one has run it."""
+        both = zip(place.position, step.position, strict=False)
+        for depth, ((path, index), (other_path, other_index)) in enumerate(both):
             if path != other_path:
                 return None
             if index != other_index:
-                return self._trees.get(path)
+                label = self._trees.get(path)
+                return None if label is None else (label, self._runs_again(place, depth))
         return None
+
+    def _runs_again(self, place: _Place, depth: int) -> bool:
+        """Whether a loop without a name runs the container at *depth* above
+        *place* again where its last run has written. What runs next to others,
+        a branch of a tree or a pass of a loop that is one, starts with nothing."""
+        loops = {len(loop.position): loop for loop in place.loops}
+        for up in range(depth, 0, -1):
+            loop = loops.get(up)
+            if loop is not None and not (loop.name or loop.is_tree):
+                return True
+            if (loop is not None and loop.is_tree) or place.position[up - 1][0] in self._trees:
+                return False
+        return False
 
 
 def _the_one(steps: list[_Step], place: _Place) -> _Step | None:
@@ -288,9 +305,14 @@ def _strings(value: Any) -> Iterator[str]:
             yield from _strings(sub)
 
 
-def _neighbor_message(path: str, tree: str) -> str:
+def _neighbor_message(path: str, tree: str, has_pass_before: bool) -> str:
+    reads = (
+        "reads the pass before here, and nothing in the first one"
+        if has_pass_before
+        else "has no value here"
+    )
     return (
-        f"'prime.{path}' has no value here — it is in another branch of {tree}, "
+        f"'prime.{path}' {reads} — it is in another branch of {tree}, "
         "and the branches run at the same time and don't see each other. Read it "
         "in a step after the tree, or use 'flow: chain'."
     )

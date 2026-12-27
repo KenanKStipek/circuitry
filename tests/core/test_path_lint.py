@@ -148,6 +148,55 @@ def test_the_branches_of_a_tree() -> None:
     assert list(_looks(_run(orch))) == ["[C]", "[A]"]
 
 
+TREE = (
+    "{type: dynamic, name: t, flow: tree, effects: [{type: yield, name: a, template: A},"
+    " {type: yield, name: look, template: '[{{prime.OVER.a.value}}]'}]}"
+)
+IN = "in: input.items"
+
+
+@pytest.mark.parametrize(
+    ("around", "over", "reads"),
+    [
+        ("%s", "t", "[]"),
+        (f"{{type: loop, each: {{{IN}}}, body: [%s]}}", "t", "[A]"),
+        (f"{{type: loop, name: l, each: {{{IN}}}, body: [%s]}}", "t", "[]"),
+        (f"{{type: loop, flow: tree, each: {{{IN}}}, body: [%s]}}", "t", "[]"),
+        (
+            f"{{type: loop, each: {{{IN}}}, body: [{{type: dynamic, name: g, effects: [%s]}}]}}",
+            "g.t",
+            "[A]",
+        ),
+        (
+            f"{{type: loop, each: {{{IN}}}, body: [{{type: loop, name: l, each: {{{IN}}}, body: [%s]}}]}}",
+            "t",
+            "[A]",
+        ),
+        (
+            f"{{type: loop, each: {{{IN}}}, body: [{{type: loop, flow: tree, each: {{{IN}}}, body: [%s]}}]}}",
+            "t",
+            "[]",
+        ),
+        (
+            f"{{type: loop, each: {{{IN}}}, body: [{{type: dynamic, name: o, flow: tree, effects: [%s]}}]}}",
+            "o.t",
+            "[]",
+        ),
+    ],
+)
+def test_a_neighbor_that_a_loop_without_a_name_ran_before(
+    around: str, over: str, reads: str
+) -> None:
+    """The warning says that the path reads the pass before exactly where the
+    last pass does."""
+    orch = {"effects": [yaml.safe_load(around % TREE.replace("OVER", over))]}
+    (warning,) = lint_orchestration(orch)
+    says = "reads the pass before here, and nothing in the first one"
+    assert (says in warning) == (reads == "[A]")
+    assert ("has no value here" in warning) == (reads == "[]")
+    assert list(_looks(_run(orch)))[-1] == reads
+
+
 def test_a_neighbor_in_the_pass_before_is_done() -> None:
     orch = yaml.safe_load(
         """

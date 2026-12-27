@@ -6974,6 +6974,66 @@
     ]
   },
   {
+    "name": "a step in another branch, in a loop without a name",
+    "entry": "doc.yml",
+    "text": "effects:\n  - type: loop\n    each: {in: input.items}\n    body:\n      - type: dynamic\n        name: t\n        flow: tree\n        effects:\n        - {type: yield, name: look, template: x}\n        - {type: yield, name: a, template: '{{prime.t.look.value}}'}\n",
+    "problems": [
+      {
+        "code": "sibling-reference",
+        "severity": "warning",
+        "message": "effects[0].body[0].effects[1]: 'prime.t.look' reads the pass before here, and nothing in the first one — it is in another branch of the 'flow: tree' dynamic 't' ('effects[0].body[0]'), and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.",
+        "document_path": "effects[0].body[0].effects[1]",
+        "span": "9:10@195-9:68@253",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step in another branch, in a loop with a name",
+    "entry": "doc.yml",
+    "text": "effects:\n  - type: loop\n    name: l\n    each: {in: input.items}\n    body:\n      - type: dynamic\n        name: t\n        flow: tree\n        effects:\n        - {type: yield, name: look, template: x}\n        - {type: yield, name: a, template: '{{prime.t.look.value}}'}\n",
+    "problems": [
+      {
+        "code": "sibling-reference",
+        "severity": "warning",
+        "message": "effects[0].body[0].effects[1]: 'prime.t.look' has no value here — it is in another branch of the 'flow: tree' dynamic 't' ('effects[0].body[0]'), and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.",
+        "document_path": "effects[0].body[0].effects[1]",
+        "span": "10:10@207-10:68@265",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step in another branch, in two loops",
+    "entry": "doc.yml",
+    "text": "effects:\n  - type: loop\n    each: {in: input.items}\n    body:\n    - type: loop\n      name: l\n      each: {in: input.items}\n      body:\n      - type: dynamic\n        name: t\n        flow: tree\n        effects:\n        - {type: yield, name: look, template: x}\n        - {type: yield, name: a, template: '{{prime.t.look.value}}'}\n",
+    "problems": [
+      {
+        "code": "sibling-reference",
+        "severity": "warning",
+        "message": "effects[0].body[0].body[0].effects[1]: 'prime.t.look' reads the pass before here, and nothing in the first one — it is in another branch of the 'flow: tree' dynamic 't' ('effects[0].body[0].body[0]'), and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.",
+        "document_path": "effects[0].body[0].body[0].effects[1]",
+        "span": "13:10@268-13:68@326",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step in another branch, in a loop with branches",
+    "entry": "doc.yml",
+    "text": "effects:\n  - type: loop\n    each: {in: input.items}\n    body:\n    - type: loop\n      flow: tree\n      each: {in: input.items}\n      body:\n      - type: dynamic\n        name: t\n        flow: tree\n        effects:\n        - {type: yield, name: look, template: x}\n        - {type: yield, name: a, template: '{{prime.t.look.value}}'}\n",
+    "problems": [
+      {
+        "code": "sibling-reference",
+        "severity": "warning",
+        "message": "effects[0].body[0].body[0].effects[1]: 'prime.t.look' has no value here — it is in another branch of the 'flow: tree' dynamic 't' ('effects[0].body[0].body[0]'), and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.",
+        "document_path": "effects[0].body[0].body[0].effects[1]",
+        "span": "13:10@271-13:68@329",
+        "fix": null
+      }
+    ]
+  },
+  {
     "name": "Windows line endings and text beyond ASCII",
     "entry": "doc.yml",
     "text": "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",
