@@ -2,11 +2,15 @@
 
 **Adapter.** The part of Circuitry that talks to one source of models, such as `ollama` or `openai`.
 
+**Alias.** A second name for an adapter, with an address, a key or limits of its own.
+
 **Attempt.** One try at a step. With `retries` or `provider_fallbacks` a step can have several.
 
 **CEL.** The language of conditions in a document, such as `state.prime.facts.value.kind == 'bug'`. It reads the state, and answers yes or no, or computes a value.
 
 **Chain.** A group whose steps run one after the other. Each can read what the ones before it left.
+
+**Configuration.** The files that say who does the work: which models and tools there are, where, and with which limits.
 
 **Condition.** The question that an `if` or a `while` asks: a rule in CEL, a question to a model, or one to a decision model.
 
@@ -41,6 +45,8 @@
 **Path.** Where a value is in the state: the names from the top down to it, such as `prime.facts.value.kind`.
 
 **Plan.** A list of steps that a model writes for a `reflector` while the document runs. It is checked and then run as a document of its own.
+
+**Profile.** A file that says how to run a document: with which models, which inputs, and which steps switched off.
 
 **Prompt.** A step that sends text to a model and keeps the answer.
 

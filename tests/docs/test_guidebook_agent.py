@@ -24,6 +24,7 @@ import yaml
 from circuitry.adapters.scripted import ScriptedAdapter
 from circuitry.api import run_orchestration
 from circuitry.cli.config import CircuitryConfig
+from circuitry.cli.runtime_shim import RunRequest, run
 from circuitry.core.tool import _HTTP_FAMILY_PROVIDERS
 
 GUIDEBOOK = Path("docs/guidebook")
@@ -418,3 +419,28 @@ def test_the_agent_in_several_documents_does_what_it_did_in_one(
 def test_the_composition_chapter_shows_the_document_it_takes_out() -> None:
     first = _blocks("10-composition", "yaml")[0]
     assert (EXAMPLES / "agent" / "tests.yml").read_text("utf-8") == first
+
+
+def test_the_profile_gives_the_easy_steps_the_small_model() -> None:
+    """In the chapter as in the file, and for every step that it names."""
+    file = EXAMPLES / "profiles" / "laptop.yml"
+    assert file.read_text("utf-8") in _blocks("11-configuration", "yaml")
+    result = run(
+        RunRequest(
+            orchestration_path=(EXAMPLES / "10-composition.yml").resolve(),
+            state_path=None,
+            out_path=None,
+            dry_run=True,
+            validate_only=False,
+            initial_state={"issue": ISSUE},
+            adapter=ScriptedAdapter(),
+            config=CircuitryConfig(),
+            profile_name="laptop",
+        )
+    )
+    assert result.ok, result.error
+    prime, settings = result.state["prime"], result.state["runtime"]["effective_settings"]
+    assert result.state["input"]["repo"] == "durations"
+    assert (settings["model"], settings["sources"]["model"]) == ("qwen4", "profile")
+    for step in (prime["facts"], prime["drafts"]["title"], prime["drafts"]["reply"]):
+        assert step["meta"]["model"] == "molmo3:8b"
