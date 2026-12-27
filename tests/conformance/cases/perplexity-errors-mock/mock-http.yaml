@@ -1,0 +1,41 @@
+- request:
+    method: POST
+    path: /v1/agent
+  response:
+    status: 429
+    reason: Too Many Requests
+    headers:
+      Content-Type: application/json
+      Retry-After: "0"
+    body: |
+      {"error": {"message": "Request rate limit exceeded, please try again later.", "type": "request_rate_limit_exceeded", "code": 429}}
+- request:
+    method: POST
+    path: /v1/agent
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: application/json
+    body: |
+      {"id": "resp_1", "object": "response", "created_at": 1790000000, "model": "perplexity/sonar", "status": "completed", "error": null, "incomplete_details": null, "output": [{"type": "message", "id": "msg_1", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "hello", "annotations": [], "logprobs": []}]}], "usage": {"input_tokens": 9, "output_tokens": 1, "total_tokens": 10, "input_tokens_details": {"cached_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}, "cost": {"currency": "USD", "input_cost": 0, "output_cost": 0, "total_cost": 0.0001}}}
+- request:
+    method: POST
+    path: /v1/agent
+  response:
+    status: 400
+    reason: Bad Request
+    headers:
+      Content-Type: application/json
+    body: |
+      {"error": {"message": "invalid request with circuitry-test-fake-perplexity-key", "type": "invalid_request", "code": 400}}
+- request:
+    method: POST
+    path: /v1/agent
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: application/json
+    body: |
+      {"id": "resp_1", "object": "response", "created_at": 1790000000, "model": "perplexity/sonar", "status": "failed", "error": {"code": "invalid_request", "message": "upstream structured output failed", "type": "invalid_request"}, "incomplete_details": null, "output": [], "usage": null}

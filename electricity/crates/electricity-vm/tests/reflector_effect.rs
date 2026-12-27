@@ -52,6 +52,7 @@ impl FakeAdapter {
             finish_reason: None,
             warnings: Vec::new(),
             cost_usd: None,
+            citations: None,
         })
     }
 }

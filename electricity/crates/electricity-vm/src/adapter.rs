@@ -156,6 +156,10 @@ pub struct GenerateResult {
     pub finish_reason: Option<String>,
     pub warnings: Vec<String>,
     pub cost_usd: Option<f64>,
+    /// The sources of the answer, `{title, url, ...}` each, in the order
+    /// the text refers to them: empty when a provider that can search
+    /// didn't, `None` for one that reports no sources.
+    pub citations: Option<Vec<Value>>,
 }
 
 /// What [`Adapter::generate`] needs beyond *model*/*prompt*/*options*
