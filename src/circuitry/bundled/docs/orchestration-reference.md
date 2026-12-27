@@ -3835,9 +3835,10 @@ step, it went to its end, and a warning says so.
 
 **To go on after `--until`**, use `--resume`. Everything after the step then runs, also what
 an earlier run had finished, if this one began with a saved state. `--resume` [follows its own
-rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name and an
-unfinished branch of a tree begin again, and so does a step that failed, with all that comes
-after it. So a step that has sent a mail can send it a second time. To go on right after the
+rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name or with
+`flow: tree`, an unfinished branch of a `flow: tree` group, and a `use` without
+[`record_children`](#complete-record-opt-in) begin again, and so does a step that failed, with
+all that comes after it. So a step that has sent a mail can send it a second time. To go on right after the
 step, give it its own value with `--set`: that is refused only in a group that [starts again as
 a whole](#starts-again-as-a-whole).
 
@@ -3881,8 +3882,9 @@ A step in a `use` can only be named if the
 state has the steps of its document
 ([`runtime.state.record_children: true`](#complete-record-opt-in)), and if
 that document hasn't changed. In a `flow: tree` group or loop, the other branches
-that finished are kept, also with a failure that `on_error` passed over. The ones that
-didn't finish run again from their start, and then what comes after the group.
+that finished are kept, also with a failure that `on_error` passed over: a step that reads
+one of them by its full path finds its value now, where it found nothing in the whole run.
+The ones that didn't finish run again from their start, and then what comes after the group.
 
 If the step is in a `use` with `retries` and fails, the next attempt runs the whole document
 again, also what comes before the step.

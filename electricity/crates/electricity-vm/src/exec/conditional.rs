@@ -747,6 +747,8 @@ async fn decide_and_run<'a>(
             region.ran();
         }
         let question_only = stop.only_asks(child_op, &region)?;
+        let resume = region.goes_into(index);
+        let reused = resume == Resume::Reused;
         match execute_op(
             child_op,
             store,
@@ -756,7 +758,7 @@ async fn decide_and_run<'a>(
             run_ctx,
             observer,
             token,
-            region.goes_into(index),
+            resume,
             true,
             records.as_ref().map(|records| records.place(index)),
             question_only,
@@ -768,7 +770,7 @@ async fn decide_and_run<'a>(
                     region.ran();
                 }
                 stop.after(region.set_at() == Some(index), &region)?;
-                executed.push(effect_record(child_op, index));
+                executed.push(effect_record(child_op, index, reused));
                 let local = local_writes(branch_parent, &baseline, &own_names);
                 // `core/scope.py::scope_ctx`'s own early return (`if not
                 // local: return ctx`): nothing has been written at this
@@ -944,8 +946,9 @@ fn select_branch_ops<'a>(
 /// `ConditionalRuntime._effect_record` -- `index`/`type`/`name`, in that
 /// order; `type` is the Python class name [`Op::python_type_name`]
 /// already reproduces. A disabled op's own record additionally carries
-/// `disabled: true` (`core/conditional.py:285-287`), always last.
-fn effect_record(op: &Op, index: usize) -> Value {
+/// `disabled: true` (`core/conditional.py:285-287`), always last --
+/// unless it is *reused* (`--from`), whatever a profile says of it now.
+fn effect_record(op: &Op, index: usize, reused: bool) -> Value {
     let mut m = IndexMap::new();
     m.insert(key("index"), Value::from(index as i64));
     m.insert(key("type"), Value::from(op.python_type_name()));
@@ -956,7 +959,7 @@ fn effect_record(op: &Op, index: usize) -> Value {
             None => Value::None,
         },
     );
-    if !op.enabled {
+    if !op.enabled && !reused {
         m.insert(key("disabled"), Value::Bool(true));
     }
     Value::Dict(m)

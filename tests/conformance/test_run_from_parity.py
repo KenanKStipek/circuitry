@@ -531,6 +531,40 @@ def test_a_profile_that_disables_a_step_that_is_reused(
         assert ("disabled" in told["prime"]["t"]["x"]["meta"]) == (step == "prime.g.b")
 
 
+#: The steps of each part, all in one place. A profile disables the first and the last one.
+_ABC = ", ".join(f"{{type: yield, name: {name}, template: {name}}}" for name in "abc")
+_THREE_STEPS = f"""
+effects:
+  - {{type: loop, name: l, each: {{in: input.files, as: file}}, max_iterations: 9, body: [{_ABC}]}}
+  - {{type: loop, name: t, flow: tree, each: {{in: input.files, as: file}}, body: [{_ABC}]}}
+  - {{type: if, name: gate, if: {{mode: cel, expr: "true"}}, then: [{_ABC}]}}
+"""
+
+
+@pytest.mark.parametrize("part", ["l", "t", "gate"])
+def test_a_reused_step_that_a_profile_disables_is_not_disabled_in_the_record(
+    tmp_path: Path, electricity_binary: Path, ollama: str, part: str
+) -> None:
+    off = "{enabled: false}"
+    profile = f"effects: {{{part}.a: {off}, {part}.c: {off}}}\n"
+    engines = Engines(
+        tmp_path, electricity_binary, ollama, _THREE_STEPS, files={"profiles/off.yml": profile}
+    )
+    first = engines.both({"input": {"files": ["p", "q"]}})
+    step = "prime.gate.b" if part == "gate" else f"prime.{part}.iter_1.b"
+    told = engines.both(
+        first["state"], "--profile", "profiles/off.yml", from_path=step, profile_name="off"
+    )
+    assert told["error"] is None, told["error"]
+
+    def record(run: Any) -> Any:
+        value = run["prime"][part]["value"]
+        return value["effects"] if part == "gate" else value["effects_by_iteration"][1]["executed_effects"]
+
+    a, b, c = record(first)
+    assert record(told) == [a, b, {**c, "disabled": True}]
+
+
 def _shell(name: str, script: str, *args: str, more: str = "") -> str:
     given = json.dumps(["-c", script, *args])
     params = f"{{command: sh, allowed_commands: [sh], args: {given}}}"

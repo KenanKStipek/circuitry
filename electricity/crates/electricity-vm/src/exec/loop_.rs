@@ -1426,9 +1426,10 @@ fn local_writes_of(
 /// _execute_body`'s own `effect_record` (no `index`, unlike a
 /// conditional branch's own effect record). A disabled op's own record
 /// additionally carries `disabled: true` (`core/loop.py:1444-1446`),
-/// always last; `count` (the caller's own `executed.len()`) includes
-/// it like every other record.
-fn body_effect_record(op: &Op) -> Value {
+/// always last -- unless it is *reused* (`--from`), like the steps of a
+/// kept pass ([`kept_body_effect_record`]). `count` (the caller's own
+/// `executed.len()`) includes it like every other record.
+fn body_effect_record(op: &Op, reused: bool) -> Value {
     let mut m = IndexMap::new();
     m.insert(key("type"), Value::from(op.python_type_name()));
     m.insert(
@@ -1438,7 +1439,7 @@ fn body_effect_record(op: &Op) -> Value {
             None => Value::None,
         },
     );
-    if !op.enabled {
+    if !op.enabled && !reused {
         m.insert(key("disabled"), Value::Bool(true));
     }
     Value::Dict(m)
@@ -1582,6 +1583,8 @@ async fn execute_body<'a>(
             return Err(VmError::Cancelled);
         }
         let question_only = stop.only_asks(child_op, &region)?;
+        let resume = region.goes_into(index);
+        let reused = resume == Resume::Reused;
         match execute_op(
             child_op,
             store,
@@ -1591,7 +1594,7 @@ async fn execute_body<'a>(
             run_ctx,
             observer,
             token,
-            region.goes_into(index),
+            resume,
             true,
             records.as_ref().map(|records| records.place(index)),
             question_only,
@@ -1603,7 +1606,7 @@ async fn execute_body<'a>(
                     region.ran();
                 }
                 stop.after(region.set_at() == Some(index), &region)?;
-                executed.push(body_effect_record(child_op));
+                executed.push(body_effect_record(child_op, reused));
                 let local = local_writes_of(write_node, baseline, own_names);
                 step_chain = chain_after_a_step(store, pass_chain, pass_frame, write_node, &local);
             }

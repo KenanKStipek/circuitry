@@ -1543,13 +1543,16 @@ fn why_not_in_plan(record: &Dict, node: &Dict, max_effects: u32) -> Option<Strin
             error.trim_end_matches('.')
         ));
     }
+    let no_steps = Some(format!("has no steps,{NEVER_RAN}"));
     if is_truthy(get(record, "stop")) {
-        return Some(match is_truthy(get(record, "done")) {
-            true => format!("said that it was done,{NEVER_RAN}"),
-            false => format!("has no steps,{NEVER_RAN}"),
-        });
+        return match is_truthy(get(record, "done")) {
+            true => Some(format!("said that it was done,{NEVER_RAN}")),
+            false => no_steps,
+        };
     }
     match get(get_dict(record, "parsed")?, "effects") {
+        // Its `steps` would run instead, however many there are.
+        effects if !is_truthy(effects) => no_steps,
         Some(Value::List(effects)) if effects.len() > max_effects as usize => {
             Some(format!("has {}{TOO_LONG}{max_effects}", effects.len()))
         }

@@ -240,6 +240,23 @@ def test_no_start_in_a_plan_with_more_steps_than_it_may_have(tmp_path: Path) -> 
     assert asked.asked == []
 
 
+@pytest.mark.parametrize("effects", [[], None, "missing"])
+def test_no_start_in_a_plan_whose_steps_are_not_its_effects(tmp_path: Path, effects: Any) -> None:
+    """They would run, and `max_effects` doesn't count them."""
+    state = _longer(saved(start(tmp_path, ONE_PLAN)[0]))
+    plan = state["prime"]["plan"]["meta"]["iterations"][0]["parsed"]
+    plan["steps"] = plan.pop("effects")
+    if effects != "missing":
+        plan["effects"] = effects
+    place = "prime.plan.generated.iter_0"
+    for path in (place, f"{place}.p2"):
+        again, asked = start(tmp_path, ONE_PLAN, state, from_path=path)
+        assert again.error == (
+            f"--from {path}: The plan of {place} has no steps, and never ran. Start at prime.plan."
+        )
+        assert asked.asked == []
+
+
 @pytest.mark.parametrize("document", [ONE_PLAN, REFLECTOR_READS_ITS_LAST_PLAN])
 def test_a_value_in_a_plan_that_the_run_makes_anew_is_not_sent_back_to_where_it_starts(
     tmp_path: Path, document: str

@@ -326,8 +326,8 @@ def resumed_reflector(folder: Path) -> dict[str, Any]:
 
 
 def second_plans(folder: Path) -> Iterator[dict[str, Any]]:
-    """States in which a plan that never ran is on record, and one with a plan that has been
-    made longer than it may be."""
+    """States in which a plan that never ran is on record, one with a plan that has been made
+    longer than it may be, and those with a plan whose steps are under ``steps``."""
     for what in PLANS:
         document = SECOND_PLAN.replace("WHAT", what)
         result, _ = start(folder, document)
@@ -336,6 +336,11 @@ def second_plans(folder: Path) -> Iterator[dict[str, Any]]:
     effects = state["prime"]["plan"]["meta"]["iterations"][1]["parsed"]["effects"]
     effects += [{"type": "prompt", "name": f"q{n}", "template": "q"} for n in range(7)]
     yield told_from("a plan that is too long", REFLECTOR_READS_ITS_LAST_PLAN, state)
+    for name, effects in {"empty": {"effects": []}, "missing": {}}.items():
+        state = saved(start(folder, REFLECTOR_READS_ITS_LAST_PLAN)[0])
+        plan = state["prime"]["plan"]["meta"]["iterations"][1]["parsed"]
+        state["prime"]["plan"]["meta"]["iterations"][1]["parsed"] = {**effects, "steps": plan["effects"]}
+        yield told_from(f"a plan with steps, effects {name}", REFLECTOR_READS_ITS_LAST_PLAN, state)
 
 
 def failed_passes(folder: Path) -> Iterator[dict[str, Any]]:

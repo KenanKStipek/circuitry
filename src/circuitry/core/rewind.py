@@ -1099,6 +1099,9 @@ def _why_not_in_plan(record: Any, node: Mapping[str, Any], max_effects: int) -> 
         return f"{what}, and never ran"
     plan = record.get("parsed")
     effects = plan.get("effects") if isinstance(plan, dict) else None
+    if isinstance(plan, dict) and not effects:
+        # Its `steps` would run instead, however many there are.
+        return "has no steps, and never ran"
     if isinstance(effects, list) and len(effects) > max_effects:
         return f"has {len(effects)} steps, and max_effects is {max_effects}"
     return None
