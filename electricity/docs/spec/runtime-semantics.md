@@ -1208,11 +1208,13 @@ redaction only protects what lands in state/`--out`/`--live-state`.
 **path/inline/ref resolution** (`core/use.py:346` `_resolve_orchestration`,
 `core/use.py:491` `_load_child_orch`): exactly one of `ref` (library lookup
 across configured sources, records a pin for reproducibility),
-`path` (filesystem — tried absolute, then cwd-relative, then relative to the
-*parent orchestration's own directory*, which is rewritten per-child as
-composition descends — so a nested `use: {path:}` inside a child resolves
-against *that child's* directory, not the root document's), `orchestration`
-(deprecated, tries filesystem then library), or `inline` (a Mustache template
+`path` (filesystem — tried absolute, then relative to the *parent
+orchestration's own directory*, which is rewritten per-child as composition
+descends — so a nested `use: {path:}` inside a child resolves against *that
+child's* directory, not the root document's — then cwd-relative; when the last
+two are different files, one warning a run for each `use` names them, and the
+parent's is taken), `orchestration` (deprecated, tries filesystem in the same
+order, then library), or `inline` (a Mustache template
 that must render to YAML text). A `ref`/`path`/`orchestration`-loaded child
 gets the **same** `structural_errors()` check (§1.3) the root document got
 from `cof check` — a `use` child is never exempt. An `inline` child gets the

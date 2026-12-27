@@ -254,6 +254,81 @@ def test_a_name_in_two_libraries_is_warned_about(world: World) -> None:
         assert " ".join(said.stderr.split()).count(warned) == 1, (engine, said.stderr)
 
 
+TWO_FILES = "is beside"
+
+
+@pytest.mark.parametrize("field", ["path", "orchestration"])
+def test_a_library_document_takes_its_own_file_before_any_other(world: World, field: str) -> None:
+    """Without a question or a warning, whatever the working directory holds."""
+    world.write(world.hub / "part.yml", says("its own"))
+    world.write(world.hub / "sub" / "part.yml", says("its own, beside it"))
+    world.write(world.case / "part.yml", says("the user's"))
+    entries = {"top": "part.yml", "sub/near": "part.yml", "sub/up": "../part.yml"}
+    for name, path in entries.items():
+        world.write(world.hub / f"{name}.yml", uses("kid", **{field: path}))
+    said = world.run(*(uses(name.split("/")[-1], ref=f"hub:{name}") for name in entries))
+    assert said.ok, said.error
+    values = [said.state["prime"][name]["kid"]["y"]["value"] for name in ("top", "near", "up")]
+    assert values == ["its own", "its own, beside it", "its own"]
+    assert TWO_FILES not in said.stderr
+
+
+def test_a_library_document_asks_for_a_file_of_the_users_wherever_it_is_found(world: World) -> None:
+    """In the working directory, or behind a link that is beside it: neither is
+    its own, and the order of the two opens none of them."""
+    document = world.write(world.hub / "doc.yml", uses("kid", path="part.yml"))
+    beside, here = document.with_name("part.yml"), world.case / "part.yml"
+    elsewhere = world.write(world.home / "elsewhere.yml", says("behind the link"))
+    mine = uses("mine", ref="hub:doc")
+    allowed = ("--allow-capabilities", "fs-read")
+    nowhere = world.run(mine)
+    assert not nowhere.ok and "fs-read" in nowhere.error
+
+    world.write(here, says("in the working directory"))
+    assert world.run(mine).error == nowhere.error
+    said = world.run(mine, args=allowed)
+    assert said.state["prime"]["mine"]["kid"]["y"]["value"] == "in the working directory"
+    assert TWO_FILES not in said.stderr
+    world.trust(document)
+    assert world.run(mine).ok
+
+    # The yes was about the other file.
+    beside.symlink_to(elsewhere)
+    assert world.run(mine).error == nowhere.error
+    said = world.run(mine, args=allowed)
+    assert said.state["prime"]["mine"]["kid"]["y"]["value"] == "behind the link"
+    warned = f"use 'kid': 'part.yml' {TWO_FILES} {document} and in the working directory."
+    assert warned in " ".join(said.stderr.split())
+    here.unlink()
+    assert world.run(mine).error == nowhere.error
+    world.trust(document)
+    assert world.run(mine).ok
+
+
+def test_both_engines_warn_about_two_files_in_the_same_words(world: World) -> None:
+    world.write(world.case / "flows" / "part.yml", says("beside"))
+    world.write(world.case / "part.yml", says("in the working directory"))
+    nested = json.dumps({"effects": [uses("deep", path="part.yml")]})
+    document = world.write(
+        world.case / "flows" / "doc.yml", uses(path="part.yml"), uses("in_text", inline=nested)
+    )
+    warnings = [
+        f"WARNING: use '{name}': 'part.yml' is beside flows/doc.yml and in the working directory. "
+        "The run takes flows/part.yml."
+        for name in ("u", "deep")
+    ]
+    assert world.both(document).ok
+    for engine in ENGINES:
+        said = world.one(engine, document, "--quiet")
+        assert harness.warning_lines(said.stderr) == warnings, engine
+        assert said.state["prime"]["u"]["y"]["value"] == "beside"
+    # One file behind both names is no choice.
+    (world.case / "part.yml").unlink()
+    (world.case / "part.yml").symlink_to(world.case / "flows" / "part.yml")
+    for engine in ENGINES:
+        assert harness.warning_lines(world.one(engine, document, "--quiet").stderr) == [], engine
+
+
 def _critique(score: int, *issues: str) -> dict[str, str]:
     return {"text": json.dumps({"score": score, "issues": issues, "strengths": ["short"]})}
 

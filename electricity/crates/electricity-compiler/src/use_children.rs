@@ -25,8 +25,8 @@ use crate::bundled;
 use crate::library;
 use crate::library_sources::Registry;
 use crate::project_root::child_confinement_root;
-use crate::prompt_files::{document_path, leads_into};
-use electricity_platform::paths::{is_whole, stays_here};
+use crate::prompt_files::{document_path, followed, in_its_folder, leads_into};
+use electricity_platform::paths::{file_id, is_whole, stays_here};
 use electricity_platform::run_place;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
@@ -215,29 +215,92 @@ fn format_of(named: &Path) -> String {
 
 /// `core/use.py::resolve_filesystem_use_path`: the file that a
 /// `path:`/`orchestration:` value names -- by an absolute path, from the
-/// working directory, then from the parent document's own directory. A
-/// library's document (*came_in*: the folder it came in) finds what it brought
-/// along ahead of all that, whatever the working directory happens to hold.
-/// The name it has here, not where a link leads.
+/// parent document's own directory, then from the working directory (#1123).
+/// A library's document (*came_in*: the folder it came in) finds what it
+/// brought along ahead of all that. The name it has here, not where a link
+/// leads.
 pub fn find_file(
     value: &str,
     parent_dir: Option<&Path>,
     came_in: Option<&Path>,
 ) -> Option<PathBuf> {
+    find_file_of_run(value, parent_dir, came_in, Some(&working_dir()))
+}
+
+/// [`find_file`] for a run that starts in *working_dir*, `None` where that
+/// isn't known.
+pub fn find_file_of_run(
+    value: &str,
+    parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
+    working_dir: Option<&Path>,
+) -> Option<PathBuf> {
     own_file(value, parent_dir, came_in).or_else(|| {
-        let candidate = python_path(value);
-        if came_in.is_some_and(|root| !stays_here(&candidate, root)) {
+        let named = python_path(value);
+        if came_in.is_some_and(|root| !stays_here(&named, root)) {
             return None;
         }
-        let relative = parent_dir.map(|dir| dir.join(&candidate));
-        let here = match bundled::is_bundled(&candidate) {
-            true => candidate,
-            false => run_place::from_working_dir(&candidate),
-        };
-        std::iter::once(here)
-            .chain(relative)
-            .find(|candidate| bundled::is_file(candidate))
+        if bundled::is_bundled(&named) {
+            return bundled::is_file(&named).then_some(named);
+        }
+        // Where both are one folder, the file keeps the name that it was given.
+        let beside =
+            parent_dir.filter(|dir| !working_dir.is_some_and(|here| is_same(dir, &here.join("."))));
+        let folders = [beside, working_dir].into_iter().flatten();
+        folders
+            .map(|folder| folder.join(&named))
+            .find(|file| bundled::is_file(file))
     })
+}
+
+/// Nothing for this process's own, so that what is found there keeps the name
+/// that it was given.
+fn working_dir() -> PathBuf {
+    run_place::from_working_dir(Path::new(""))
+}
+
+/// Whether two paths lead to one file or folder of the disk.
+fn is_same(one: &Path, other: &Path) -> bool {
+    let id = file_id(one);
+    id.is_some() && id == file_id(other)
+}
+
+/// `core/use.py::two_files_warning`: what a check and a run say when *value* is
+/// one file beside the document and another in the working directory; `None`
+/// when it isn't. *document* is the path of the document that names it, links
+/// followed. A library's document that takes its own file has no choice to be
+/// told about.
+pub fn two_files_warning(
+    name: &str,
+    value: &str,
+    document: Option<&Path>,
+    parent_dir: Option<&Path>,
+    came_in: Option<&Path>,
+) -> Option<String> {
+    let (folder, named) = (parent_dir?, python_path(value));
+    if own_file(value, parent_dir, came_in).is_some()
+        || came_in.is_some_and(|root| !stays_here(&named, root))
+        || bundled::is_bundled(&named)
+    {
+        return None;
+    }
+    let (beside, here) = (folder.join(&named), working_dir().join(&named));
+    if !bundled::is_file(&beside) || !bundled::is_file(&here) || is_same(&beside, &here) {
+        return None;
+    }
+    let document = document.map_or_else(|| "the document".to_string(), seen_from_working_dir);
+    Some(format!(
+        "use '{name}': {} is beside {document} and in the working directory. The run takes {}.",
+        Value::Str(value.to_string()).py_repr(),
+        seen_from_working_dir(&beside)
+    ))
+}
+
+/// *file* as a path from the working directory, if it is in there.
+fn seen_from_working_dir(file: &Path) -> String {
+    let (file, here) = (in_its_folder(file), followed(&working_dir().join(".")));
+    let shown = file.strip_prefix(&here).unwrap_or(&file);
+    shown.display().to_string()
 }
 
 /// The file *value* names in the folder that a library's document came in
@@ -453,7 +516,7 @@ pub fn not_found_message(field: &str, name: &str, value: &str) -> String {
     if field == "path" {
         return format!(
             "Use effect '{name}': path '{value}' not found (checked absolute, \
-             cwd-relative, and parent-orchestration-relative)."
+             parent-orchestration-relative, and cwd-relative)."
         );
     }
     format!(
@@ -1288,7 +1351,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_starts_elsewhere_finds_what_is_there_first_and_tells_what_is_not() {
+    fn a_run_that_starts_elsewhere_finds_what_is_there_last_and_tells_what_is_not() {
         let dir = crate::prompt_files::document_path(&tmp_dir("elsewhere"));
         for folder in ["flows/lib", "lib", "shelf"] {
             fs::create_dir_all(dir.join(folder)).unwrap();

@@ -57,6 +57,7 @@ codes! {
     InvalidConfig,
     UseCycle,
     ChildDocument,
+    AmbiguousPath,
     NotAllowed,
     NotReady,
     Deprecated,

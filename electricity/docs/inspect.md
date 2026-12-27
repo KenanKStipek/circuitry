@@ -23,7 +23,7 @@ let json = serde_json::to_string(&found)?;
 | `path` | the file the text is, or will be, saved as; some sentences name it |
 | `read_files` | whether prompt files and the documents that a `use` names may be read. Without it, a file that isn't there, a cycle of documents and a mistake in a used document are not reported |
 | `config_runtime` | the `runtime:` of the config file the document would run with |
-| `working_dir` | the folder that a run would start in, a whole path. A `use: {path: ...}` is looked up from there first, then from the document's own folder. Without it, that is the working directory of your program |
+| `working_dir` | the folder that a run would start in, a whole path. A `use: {path: ...}` is looked up from the document's own folder first, then from there. Without it, that is the working directory of your program |
 
 A text of 1,000 lines takes less than 10 ms in an optimized build, after the
 first call in a process, which prepares the schema and takes about 15 ms
@@ -316,6 +316,7 @@ document with a syntax error has that one problem.
 | `invalid-config` | a setting is wrong, or the file it is in isn't used |
 | `use-cycle` | documents use each other in a circle |
 | `child-document` | a document that a `use` step runs has a problem |
+| `ambiguous-path` | a `use` step's path leads to two files: beside the document, and where the run starts |
 | `not-allowed` | the configuration doesn't allow a tool or an adapter |
 | `not-ready` | something a run needs isn't there on this machine |
 | `deprecated` | an old spelling that still works |

@@ -673,6 +673,7 @@ def check_use_path_children(
     seen_entries: set[tuple[str, bool]] = set()
     failures: list[ChildProblem] = []
     warnings: list[ChildProblem] = []
+    two_files_warnings: list[ChildProblem] = []
     places = _use_places(root_orch)
     #: (label, message) -> whether it is currently reported as an error --
     #: the same underlying failure, reached again through a stricter or
@@ -736,20 +737,20 @@ def check_use_path_children(
             resolved = resolve_filesystem_use_path(
                 value, document_dir=document_dir, came_in=came_in
             )
-            two_files = two_files_warning(
+            message = two_files_warning(
                 name,
                 value,
                 document=document_label,
                 document_dir=document_dir,
                 came_in=came_in,
             )
-            if two_files is not None:
+            if message is not None:
                 key = None
                 if orch is root_orch:
                     key = "path" if is_path else "orchestration"
-                problem = ChildProblem("", two_files, root_step[0], True, key)
-                if problem not in warnings:
-                    warnings.append(problem)
+                problem = ChildProblem("", message, root_step[0], True, key)
+                if problem not in two_files_warnings:
+                    two_files_warnings.append(problem)
             child_trusted = doc_trusted
             is_entry = False
             confinement_override: Path | None = None
@@ -926,7 +927,7 @@ def check_use_path_children(
         False,
         root_came_in,
     )
-    return failures, warnings
+    return failures, [*two_files_warnings, *warnings]
 
 def detect_cycles(
     root_orch: dict[str, Any],

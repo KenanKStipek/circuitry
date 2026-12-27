@@ -31,6 +31,7 @@
       "invalid-config": "a setting is wrong, or the file it is in isn't used",
       "use-cycle": "documents use each other in a circle",
       "child-document": "a document that a `use` step runs has a problem",
+      "ambiguous-path": "a `use` step's path leads to two files: beside the document, and where the run starts",
       "not-allowed": "the configuration doesn't allow a tool or an adapter",
       "not-ready": "something a run needs isn't there on this machine",
       "deprecated": "an old spelling that still works",
@@ -7853,7 +7854,7 @@
       {
         "code": "child-document",
         "severity": "error",
-        "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+        "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, parent-orchestration-relative, and cwd-relative).",
         "document_path": "effects[0]",
         "span": "1:4@13-1:40@49",
         "fix": null
@@ -7870,7 +7871,7 @@
       {
         "code": "child-document",
         "severity": "warning",
-        "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+        "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, parent-orchestration-relative, and cwd-relative).",
         "document_path": "effects[0]",
         "span": "1:4@13-1:56@65",
         "fix": null
@@ -7887,7 +7888,7 @@
       {
         "code": "child-document",
         "severity": "warning",
-        "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+        "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, parent-orchestration-relative, and cwd-relative).",
         "document_path": "effects[0].effects[0]",
         "span": "5:8@83-5:44@119",
         "fix": null
@@ -8097,9 +8098,85 @@
       {
         "code": "child-document",
         "severity": "error",
-        "message": "b.yml: Use effect 'u': path 'flows/gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+        "message": "b.yml: Use effect 'u': path 'flows/gone.yml' not found (checked absolute, parent-orchestration-relative, and cwd-relative).",
         "document_path": "effects[0]",
         "span": "1:4@13-1:43@52",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "two files of a name, in a document that is used by two others",
+    "entry": "flows/a.yml",
+    "files": {
+      "flows/a.yml": "effects:\n  - {type: use, name: u, path: b.yml}\n  - {type: use, name: v, path: ../c.yml}\n",
+      "flows/b.yml": "effects:\n  - {type: use, name: u, path: sub/d.yml}\n",
+      "flows/sub/d.yml": "effects:\n  - {type: yield, name: look, template: x}\n",
+      "b.yml": "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n",
+      "sub/d.yml": "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n",
+      "c.yml": "effects:\n  - {type: use, name: u, path: flows/b.yml}\n"
+    },
+    "problems": [
+      {
+        "code": "ambiguous-path",
+        "severity": "warning",
+        "message": "use 'u': 'b.yml' is beside flows/a.yml and in the working directory. The run takes flows/b.yml.",
+        "document_path": "effects[0].path",
+        "span": "1:25@34-1:29@38",
+        "fix": null
+      },
+      {
+        "code": "ambiguous-path",
+        "severity": "warning",
+        "message": "use 'u': 'sub/d.yml' is beside flows/b.yml and in the working directory. The run takes flows/sub/d.yml.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "two files of a name, and a mistake in the one that is taken",
+    "entry": "flows/a.yml",
+    "files": {
+      "flows/a.yml": "effects:\n  - {type: use, name: u, path: b.yml, on_error: skip}\n",
+      "flows/b.yml": "effects:\n  - {type: yield, name: a, templat: x}\n",
+      "b.yml": "effects:\n  - {type: yield, name: look, template: x}\n"
+    },
+    "problems": [
+      {
+        "code": "ambiguous-path",
+        "severity": "warning",
+        "message": "use 'u': 'b.yml' is beside flows/a.yml and in the working directory. The run takes flows/b.yml.",
+        "document_path": "effects[0].path",
+        "span": "1:25@34-1:29@38",
+        "fix": null
+      },
+      {
+        "code": "child-document",
+        "severity": "warning",
+        "message": "b.yml: Orchestration <root>/flows/b.yml validation failed:\n  - effects[0]: unknown key 'templat' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:53@62",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "two files of a name, for the older field",
+    "entry": "flows/a.yml",
+    "files": {
+      "flows/a.yml": "effects:\n  - {type: use, name: u, orchestration: b.yml}\n",
+      "flows/b.yml": "effects:\n  - {type: yield, name: look, template: x}\n",
+      "b.yml": "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n"
+    },
+    "problems": [
+      {
+        "code": "ambiguous-path",
+        "severity": "warning",
+        "message": "use 'u': 'b.yml' is beside flows/a.yml and in the working directory. The run takes flows/b.yml.",
+        "document_path": "effects[0].orchestration",
+        "span": "1:25@34-1:38@47",
         "fix": null
       }
     ]

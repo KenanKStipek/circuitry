@@ -6,8 +6,8 @@
 {"v": 1, "seq": 5, "ts": "2026-12-27T01:21:36.410Z", "ev": "end", "id": 3, "path": "prime.texts.inner.propose_steps", "ok": true, "ms": 0, "tokens_sent": 120, "tokens_received": 24}
 {"v": 1, "seq": 6, "ts": "2026-12-27T01:21:36.410Z", "ev": "end", "id": 2, "path": "prime.texts.inner", "ok": true, "ms": 0}
 {"v": 1, "seq": 7, "ts": "2026-12-27T01:21:36.410Z", "ev": "start", "id": 4, "path": "prime.texts.generated.iter_0"}
-{"v": 1, "seq": 8, "ts": "2026-12-27T01:21:36.413Z", "ev": "end", "id": 4, "path": "prime.texts.generated.iter_0", "ok": false, "ms": 2, "error": "Use effect 'notes': path 'notes.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative)."}
-{"v": 1, "seq": 9, "ts": "2026-12-27T01:21:36.413Z", "ev": "end", "id": 1, "path": "prime.texts", "ok": false, "ms": 3, "error": "generated_exec_failed: use 'iter_0' -> inline: Use effect 'notes': path 'notes.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative)."}
+{"v": 1, "seq": 8, "ts": "2026-12-27T01:21:36.413Z", "ev": "end", "id": 4, "path": "prime.texts.generated.iter_0", "ok": false, "ms": 2, "error": "Use effect 'notes': path 'notes.yml' not found (checked absolute, parent-orchestration-relative, and cwd-relative)."}
+{"v": 1, "seq": 9, "ts": "2026-12-27T01:21:36.413Z", "ev": "end", "id": 1, "path": "prime.texts", "ok": false, "ms": 3, "error": "generated_exec_failed: use 'iter_0' -> inline: Use effect 'notes': path 'notes.yml' not found (checked absolute, parent-orchestration-relative, and cwd-relative)."}
 {"v": 1, "seq": 10, "ts": "2026-12-27T01:21:36.413Z", "ev": "start", "id": 5, "path": "prime.texts"}
 {"v": 1, "seq": 11, "ts": "2026-12-27T01:21:36.413Z", "ev": "start", "id": 6, "path": "prime.texts.inner"}
 {"v": 1, "seq": 12, "ts": "2026-12-27T01:21:36.413Z", "ev": "start", "id": 7, "path": "prime.texts.inner.propose_steps"}

@@ -688,7 +688,7 @@ def test_a_document_finds_its_own_file_whatever_the_current_folder_holds(
     result = _run(_write(cache / "doc.yml", kid))
     assert result.ok, result.error
     assert result.state["prime"]["kid"]["value"] == {"y": "the document's"}
-    # Their own document looks where it always did.
+    # Their own document finds it, for there is none beside that.
     mine = _run(_write(tmp_path / "elsewhere" / "mine.yml", kid))
     assert mine.state["prime"]["kid"]["value"] == {"y": "the user's"}
 

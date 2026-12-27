@@ -480,6 +480,15 @@ supplied or skipped — never a value. Implementation:
 [`src/circuitry/cli/config.py`](../src/circuitry/cli/config.py) (`load_user_env`).
 (#348)
 
+**A document in the working directory.** A relative `use: path:` leads to the
+file beside the document that names it. A file of the same name in the working
+directory can't take its place, and `cof check` and the run warn that there are
+two (`core.use.two_files_warning`). Only where there is none beside the document
+does the run take the one in the working directory, with the trust of the
+document that names it. So in a folder where others can write, whoever puts a
+file there can still stand in for one that is missing: run documents whose files
+are all beside them, or name the others by an absolute path.
+
 ### 8. The REST trigger service
 
 `circuitry.service.RestTriggerService` is a building block for embedding a

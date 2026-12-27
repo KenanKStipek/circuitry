@@ -35,7 +35,8 @@
 use electricity_bytecode::{EffectPath, LoopId};
 use electricity_value::Value;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 /// Per-call context threaded alongside [`crate::exec::CtxChain`] --
@@ -203,7 +204,8 @@ pub struct Frame {
 }
 
 /// `core/library_ref.py::LibraryPins`: every library entry that a run has used,
-/// each once, in the order of their first use. All frames of a run share it.
+/// each once, in the order of their first use, and what the run has said about
+/// the files it takes instead. All frames of a run share it.
 #[derive(Clone, Default)]
 pub(crate) struct LibraryPins(Rc<RefCell<Pins>>);
 
@@ -213,6 +215,9 @@ struct Pins {
     /// The commit that the run which is being resumed used last, by ref and source.
     saved_commits: HashMap<[String; 2], String>,
     warnings: Vec<String>,
+    said: HashSet<String>,
+    /// The path of the run's own document, links followed.
+    document: Option<PathBuf>,
 }
 
 fn pin_field<'a>(pin: &'a Value, key: &str) -> Option<&'a Value> {
@@ -234,7 +239,8 @@ fn commit_of(pin: &Value) -> Option<([String; 2], String)> {
 
 impl LibraryPins {
     /// With what the run that is being resumed had on its list (*saved*).
-    pub(crate) fn going_on_from(saved: Option<&Value>) -> Self {
+    /// *document* is the path of the run's own, links followed.
+    pub(crate) fn going_on_from(saved: Option<&Value>, document: Option<PathBuf>) -> Self {
         let entries: Vec<Value> = match saved {
             Some(Value::List(saved)) => saved
                 .iter()
@@ -247,7 +253,14 @@ impl LibraryPins {
             saved_commits: entries.iter().filter_map(commit_of).collect(),
             entries,
             warnings: Vec::new(),
+            said: HashSet::new(),
+            document,
         })))
+    }
+
+    /// Whether nobody has asked this about *message* before.
+    pub(crate) fn is_first_time(&self, message: &str) -> bool {
+        self.0.borrow_mut().said.insert(message.to_string())
     }
 
     /// Adds *pin* ([`electricity_compiler::library_sources::Entry::as_pin`]).
@@ -649,6 +662,15 @@ impl Frame {
         &self.use_call_stack
     }
 
+    /// The path of the document whose steps run, links followed: that of the
+    /// enclosing one for an inline `use` or a plan.
+    pub(crate) fn document(&self) -> Option<PathBuf> {
+        let mut used = self.use_call_stack.iter().rev();
+        let file = used.find(|identity| !identity.starts_with("inline:"));
+        file.map(PathBuf::from)
+            .or_else(|| self.library_pins.0.borrow().document.clone())
+    }
+
     /// `core/templates.py::push_bare_effect_scope`, ported: one more
     /// enclosing effect container pushed onto [`Frame::bare_effect_
     /// chain`]. *own_name* is this container's own name (a dynamic's
@@ -804,7 +826,7 @@ mod tests {
         let moved = pin("moved", Some("1111111111"), "1");
         let folder = pin("folder", None, "1");
         let saved = Value::List(vec![same.clone(), moved.clone(), folder.clone()]);
-        let pins = LibraryPins::going_on_from(Some(&saved));
+        let pins = LibraryPins::going_on_from(Some(&saved), None);
         let moved_now = pin("moved", Some("2222222222"), "2");
         for used in [
             &pin("same", Some("1111111111"), "2"),
