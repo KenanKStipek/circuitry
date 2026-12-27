@@ -1,0 +1,23 @@
+name: c1045-command-tools-not-installed
+effects:
+  - {type: tool, name: run_7z, provider: 7z, params: {args: [--version]}}
+  - {type: tool, name: run_awk, provider: awk, params: {args: [--version]}}
+  - {type: tool, name: run_docker, provider: docker, params: {args: [--version]}}
+  - {type: tool, name: run_exiftool, provider: exiftool, params: {args: [--version]}}
+  - {type: tool, name: run_gh, provider: gh, params: {args: [--version]}}
+  - {type: tool, name: run_git, provider: git, params: {args: [--version]}}
+  - {type: tool, name: run_imagemagick, provider: imagemagick, params: {args: [--version]}}
+  - {type: tool, name: run_kubectl, provider: kubectl, params: {args: [--version]}}
+  - {type: tool, name: run_linter, provider: linter, params: {args: [--version]}}
+  - {type: tool, name: run_mediainfo, provider: mediainfo, params: {args: [--version]}}
+  - {type: tool, name: run_ocr, provider: ocr, params: {args: [--version]}}
+  - {type: tool, name: run_pandoc, provider: pandoc, params: {args: [--version]}}
+  - {type: tool, name: run_ping, provider: ping, params: {args: [--version]}}
+  - {type: tool, name: run_pytest, provider: pytest, params: {args: [--version]}}
+  - {type: tool, name: run_ripgrep, provider: ripgrep, params: {args: [--version]}}
+  - {type: tool, name: run_sed, provider: sed, params: {args: [--version]}}
+  - {type: tool, name: run_traceroute, provider: traceroute, params: {args: [--version]}}
+  - {type: tool, name: run_yt_dlp, provider: yt_dlp, params: {args: [--version]}}
+  - {type: tool, name: run_gpg, provider: gpg, params: {mode: decrypt, input: x}}
+  - {type: tool, name: run_patch, provider: diff_patch, params: {mode: patch, patch: x, target: y}}
+  - {type: tool, name: run_pdf, provider: pdf_render, params: {input: x, output: y.pdf}}

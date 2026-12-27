@@ -60,11 +60,14 @@ pub enum PyExc {
     LookupError,
     PermissionError,
     FileNotFoundError,
+    FileExistsError,
     IsADirectoryError,
     NotADirectoryError,
     OSError,
     ConnectionError,
     TimeoutError,
+    /// `subprocess.TimeoutExpired`, from a plugin that lets it through.
+    TimeoutExpired,
     UnicodeDecodeError,
     /// `int(float("inf"))`/`int(float("nan"))`'s own exception class
     /// (PR #454) -- CPython raises this, not
@@ -165,11 +168,13 @@ impl PyExc {
             PyExc::LookupError => "LookupError",
             PyExc::PermissionError => "PermissionError",
             PyExc::FileNotFoundError => "FileNotFoundError",
+            PyExc::FileExistsError => "FileExistsError",
             PyExc::IsADirectoryError => "IsADirectoryError",
             PyExc::NotADirectoryError => "NotADirectoryError",
             PyExc::OSError => "OSError",
             PyExc::ConnectionError => "ConnectionError",
             PyExc::TimeoutError => "TimeoutError",
+            PyExc::TimeoutExpired => "TimeoutExpired",
             PyExc::UnicodeDecodeError => "UnicodeDecodeError",
             PyExc::OverflowError => "OverflowError",
             PyExc::RecursionError => "RecursionError",
@@ -355,26 +360,33 @@ fn is_py_line_boundary(ch: char) -> bool {
 /// and no trailing empty line for text that ends in a boundary (`"a\n"
 /// .splitlines() == ["a"]`, unlike `"a\n".split("\n") == ["a", ""]`).
 pub fn py_splitlines(s: &str) -> Vec<String> {
-    let chars: Vec<char> = s.chars().collect();
-    let n = chars.len();
+    let kept = py_splitlines_keepends(s);
+    let content = |line: &String| match line.strip_suffix("\r\n") {
+        Some(content) => content.to_string(),
+        None => line
+            .strip_suffix(is_py_line_boundary)
+            .unwrap_or(line)
+            .to_string(),
+    };
+    kept.iter().map(content).collect()
+}
+
+/// `str.splitlines(keepends=True)`: [`py_splitlines`]' lines, each with the
+/// boundary that ended it.
+pub fn py_splitlines_keepends(s: &str) -> Vec<String> {
     let mut lines = Vec::new();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    while i < n {
-        if is_py_line_boundary(chars[i]) {
-            lines.push(chars[start..i].iter().collect());
-            i += if chars[i] == '\r' && i + 1 < n && chars[i + 1] == '\n' {
-                2
-            } else {
-                1
-            };
-            start = i;
-        } else {
-            i += 1;
-        }
+    let mut rest = s;
+    while let Some(at) = rest.find(is_py_line_boundary) {
+        let boundary = match &rest[at..] {
+            tail if tail.starts_with("\r\n") => 2,
+            tail => tail.chars().next().map_or(0, char::len_utf8),
+        };
+        let (line, tail) = rest.split_at(at + boundary);
+        lines.push(line.to_string());
+        rest = tail;
     }
-    if start < n {
-        lines.push(chars[start..n].iter().collect());
+    if !rest.is_empty() {
+        lines.push(rest.to_string());
     }
     lines
 }

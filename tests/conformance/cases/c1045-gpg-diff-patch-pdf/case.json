@@ -1,0 +1,12 @@
+{
+  "spec_case": "issue #1045 (gpg, diff_patch and pdf_render)",
+  "description": "`gpg`, `patch` and `weasyprint` are small scripts in `fakes/`. The `gpg` one fails without the right passphrase and repeats it on stderr: the passphrase is a fake-credential marker, so the harness's own check proves that it reaches no state, event or output, also not in the error of a step that failed.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "env": {
+    "PASS_1045": "circuitry-test-fake-passphrase-1045"
+  }
+}

@@ -658,6 +658,36 @@ def test_gpg_passphrase_masked_in_error(monkeypatch: pytest.MonkeyPatch) -> None
     assert secret not in str(exc.value)
 
 
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"mode": "decrypt", "input": "x"},
+        {"mode": "sign", "input": "x"},
+        {"mode": "verify", "input": "x", "signature": "s"},
+    ],
+)
+def test_gpg_passphrase_is_not_in_what_a_success_records(
+    monkeypatch: pytest.MonkeyPatch, params: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda n: f"/bin/{n}" if n == "gpg" else None)
+    secret = "hunter2-super-secret"
+    ran: list[str] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        ran.extend(cmd)
+        return FakeProc(returncode=0, stdout="ok", stderr=f"used {secret}")
+
+    monkeypatch.setattr(subprocess, "Popen", fake_run)
+
+    result = GpgPlugin().execute(params={**params, "passphrase": secret})
+
+    assert ran[ran.index("--passphrase") + 1] == secret
+    args = result.raw["args"]
+    assert args[args.index("--passphrase") + 1] == "***"
+    assert result.stderr == "used ***"
+    assert secret not in repr(result)
+
+
 def test_gpg_unknown_mode_raises() -> None:
     with pytest.raises(ValueError, match="mode must be one of"):
         GpgPlugin().execute(params={"mode": "explode", "input": "x"})

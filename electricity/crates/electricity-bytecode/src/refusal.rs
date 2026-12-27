@@ -9,7 +9,7 @@
 //! here `true`, so this walker's own tool-provider allow-list
 //! ([`Supported::allows_provider`]) is the only check that can still
 //! fire against an ordinary, hand-written document -- a `tool` effect
-//! naming a provider outside the 13 native ones this build builds.
+//! naming a provider this build has no builder for.
 //! A document's own top-level `adapter:` is no longer refused by this
 //! walker at all: real preflight (#448, #495/#497) checks it the way
 //! `cof run` does instead (runtime-semantics.md §8.2);
@@ -52,6 +52,7 @@
 //! per run, same as every other check-failure surface in this
 //! workspace).
 
+use crate::command_tools::is_command_tool;
 use crate::op::{LeafKind, NodeKind, Op};
 use crate::param::ParamNode;
 use crate::path::EffectPath;
@@ -59,12 +60,10 @@ use crate::program::Program;
 use crate::region::{Condition, ExpectCondition, LoopSpec, Region};
 use electricity_value::Value;
 
-/// The process-backed native providers (#448) -- they share one
-/// capability flag ([`Supported::tools_process`]) rather than a flag
-/// each, the way `supported_providers()` in `electricity` (lib)'s own
-/// `src/lib.rs` used to be one shared slice that adding any of them
-/// would otherwise have had to edit.
-const TOOLS_PROCESS_PROVIDERS: &[&str] = &["shell", "awk", "imagemagick", "ffmpeg"];
+/// The providers that run a process, apart from the command tools
+/// ([`crate::command_tools`]) -- both share one capability flag
+/// ([`Supported::tools_process`]).
+const TOOLS_PROCESS_PROVIDERS: &[&str] = &["shell", "ffmpeg", "gpg", "diff_patch", "pdf_render"];
 /// The Python-stdlib-backed native providers (#448) -- pure Rust/
 /// stdlib, no subprocess.
 const TOOLS_STDLIB_PROVIDERS: &[&str] = &["fs", "env_vars", "hash", "uuid", "clock"];
@@ -87,10 +86,6 @@ const TOOL_VALIDATE_YAML_PROVIDERS: &[&str] = &["validate_yaml"];
 /// own does (#448) rather than joining one of the four process/
 /// stdlib/regex/http sets above.
 const TOOL_CEL_PROVIDERS: &[&str] = &["cel"];
-/// The `gh` provider (#722): a pass-through to the `gh` binary, built
-/// on the same subprocess machinery as [`TOOLS_PROCESS_PROVIDERS`] but
-/// with its own flag, since it was added after that set (#719).
-const TOOL_GH_PROVIDERS: &[&str] = &["gh"];
 /// The `systemone` provider (#724): `POST <base_url>/v1/systemone`,
 /// built on the shared HTTP client ([`TOOL_HTTP_PROVIDERS`]'s own
 /// stack) but with its own flag, since it was added after that set.
@@ -231,9 +226,9 @@ pub struct Supported<'a> {
     /// regardless of every other flag here, standing in for the
     /// preflight check M0-H never ran (#451).
     pub preflight: bool,
-    /// Whether the process-backed providers (`shell`, `awk`,
-    /// `imagemagick`, `ffmpeg` -- [`TOOLS_PROCESS_PROVIDERS`]) are
-    /// supported (#448).
+    /// Whether the providers that run a process
+    /// ([`TOOLS_PROCESS_PROVIDERS`] and [`crate::command_tools`]) are
+    /// supported (#448, #1045).
     pub tools_process: bool,
     /// Whether the Python-stdlib-backed providers (`fs`,
     /// `env_vars`, `hash`, `uuid`, `clock` -- [`TOOLS_STDLIB_PROVIDERS`])
@@ -248,8 +243,6 @@ pub struct Supported<'a> {
     pub tool_validate_yaml: bool,
     /// Issue #723: `cel` ([`TOOL_CEL_PROVIDERS`]).
     pub tool_cel: bool,
-    /// Issue #722: `gh` ([`TOOL_GH_PROVIDERS`]).
-    pub tool_gh: bool,
     /// Issue #724: `systemone` ([`TOOL_SYSTEMONE_PROVIDERS`]).
     pub tool_systemone: bool,
     /// Issue #721: `service` ([`TOOL_SERVICE_PROVIDERS`]).
@@ -317,7 +310,6 @@ impl<'a> Supported<'a> {
             tool_http: false,
             tool_validate_yaml: false,
             tool_cel: false,
-            tool_gh: false,
             tool_systemone: false,
             tool_service: false,
             tool_agent: false,
@@ -370,7 +362,7 @@ impl<'a> Supported<'a> {
             declared_prompts: true,
             // issue #448, #495
             preflight: true,
-            // issue #448
+            // issue #448, #1045
             tools_process: true,
             // issue #460
             tools_stdlib: true,
@@ -382,8 +374,6 @@ impl<'a> Supported<'a> {
             tool_validate_yaml: true,
             // issue #723
             tool_cel: true,
-            // issue #722
-            tool_gh: true,
             // issue #724
             tool_systemone: true,
             // issue #721
@@ -412,12 +402,12 @@ impl<'a> Supported<'a> {
         name == "json"
             || self.providers.contains(&name)
             || (self.tools_process && TOOLS_PROCESS_PROVIDERS.contains(&name))
+            || (self.tools_process && is_command_tool(name))
             || (self.tools_stdlib && TOOLS_STDLIB_PROVIDERS.contains(&name))
             || (self.tool_regex && TOOL_REGEX_PROVIDERS.contains(&name))
             || (self.tool_http && TOOL_HTTP_PROVIDERS.contains(&name))
             || (self.tool_validate_yaml && TOOL_VALIDATE_YAML_PROVIDERS.contains(&name))
             || (self.tool_cel && TOOL_CEL_PROVIDERS.contains(&name))
-            || (self.tool_gh && TOOL_GH_PROVIDERS.contains(&name))
             || (self.tool_systemone && TOOL_SYSTEMONE_PROVIDERS.contains(&name))
             || (self.tool_service && TOOL_SERVICE_PROVIDERS.contains(&name))
             || (self.tool_agent && TOOL_AGENT_PROVIDERS.contains(&name))
@@ -797,11 +787,6 @@ mod tests {
         // this asserts directly rather than against it, the same
         // convention as `tool_http` above.
         assert!(current.tool_validate_yaml);
-        // issue #722: `tool_gh` is `true` now -- asserted directly
-        // rather than against `m0.tool_gh` (always `false`), the one
-        // field this change flips.
-        assert!(current.tool_gh);
-        assert!(!m0.tool_gh);
         // issue #721: `tool_service` is `true` now -- asserted directly
         // rather than against `m0.tool_service` (always `false`), the
         // one field this change flips.
@@ -964,8 +949,6 @@ mod tests {
 
     #[test]
     fn a_shell_provider_is_accepted_once_tools_process_is_set() {
-        // `shell`/`awk`/`imagemagick`/`ffmpeg` share the
-        // `tools_process` flag, not an individual entry in `providers`.
         let tool = leaf_op(
             EffectPath::root().push_name("run"),
             LeafKind::Tool(tool_op_with_provider(
@@ -981,75 +964,37 @@ mod tests {
         assert!(first_unsupported(&program, false, &supported).is_none());
     }
 
+    fn process_tools() -> impl Iterator<Item = &'static str> {
+        let commands = crate::command_tools::COMMAND_TOOLS;
+        let by_hand = TOOLS_PROCESS_PROVIDERS.iter().copied();
+        commands.iter().map(|(name, _)| *name).chain(by_hand)
+    }
+
     #[test]
-    fn awk_imagemagick_and_ffmpeg_are_all_accepted_once_tools_process_is_set() {
-        let supported = Supported {
+    fn every_process_and_command_tool_follows_the_tools_process_flag() {
+        let on = Supported {
             tools_process: true,
             ..m0()
         };
-        for provider in ["awk", "imagemagick", "ffmpeg"] {
-            let tool = leaf_op(
-                EffectPath::root().push_name("run"),
-                LeafKind::Tool(tool_op_with_provider(
-                    provider,
-                    ParamNode::Map(IndexMap::new()),
-                )),
-            );
-            let program = program_with_root(root_block(vec![tool]));
-            assert!(
-                first_unsupported(&program, false, &supported).is_none(),
-                "{provider} should be accepted once tools_process is set"
-            );
+        for provider in process_tools() {
+            let path = EffectPath::root().push_name("run");
+            let tool = tool_op_with_provider(provider, ParamNode::Map(IndexMap::new()));
+            let op = leaf_op(path.clone(), LeafKind::Tool(tool));
+            let program = program_with_root(root_block(vec![op]));
+            assert_eq!(first_unsupported(&program, false, &on), None, "{provider}");
+            let refused = Refusal {
+                path,
+                reason: RefusalReason::UnsupportedToolProvider(provider.to_string()),
+            };
+            assert_eq!(first_unsupported(&program, false, &m0()), Some(refused));
         }
     }
 
     #[test]
-    fn tools_process_providers_are_still_refused_while_the_flag_is_off() {
-        for provider in ["shell", "awk", "imagemagick", "ffmpeg"] {
-            let tool = leaf_op(
-                EffectPath::root().push_name("run"),
-                LeafKind::Tool(tool_op_with_provider(
-                    provider,
-                    ParamNode::Map(IndexMap::new()),
-                )),
-            );
-            let program = program_with_root(root_block(vec![tool]));
-            let refusal = first_unsupported(&program, false, &m0()).unwrap();
-            assert_eq!(
-                refusal.reason,
-                RefusalReason::UnsupportedToolProvider(provider.to_string())
-            );
+    fn every_command_tool_is_a_circuitry_plugin() {
+        for provider in process_tools() {
+            assert!(crate::plugin_names::PLUGIN_NAMES.contains(&provider));
         }
-    }
-
-    #[test]
-    fn a_gh_provider_is_refused_while_tool_gh_is_off() {
-        let tool_path = EffectPath::root().push_name("run");
-        let tool = leaf_op(
-            tool_path.clone(),
-            LeafKind::Tool(tool_op_with_provider("gh", ParamNode::Map(IndexMap::new()))),
-        );
-        let program = program_with_root(root_block(vec![tool]));
-        let refusal = first_unsupported(&program, false, &m0()).unwrap();
-        assert_eq!(
-            refusal.reason,
-            RefusalReason::UnsupportedToolProvider("gh".to_string())
-        );
-        assert_eq!(refusal.path, tool_path);
-    }
-
-    #[test]
-    fn a_gh_provider_is_accepted_once_tool_gh_is_set() {
-        let tool = leaf_op(
-            EffectPath::root().push_name("run"),
-            LeafKind::Tool(tool_op_with_provider("gh", ParamNode::Map(IndexMap::new()))),
-        );
-        let program = program_with_root(root_block(vec![tool]));
-        let supported = Supported {
-            tool_gh: true,
-            ..m0()
-        };
-        assert!(first_unsupported(&program, false, &supported).is_none());
     }
 
     #[test]
@@ -1605,7 +1550,7 @@ mod tests {
 
     #[test]
     fn an_extra_allowed_provider_is_accepted_only_when_listed() {
-        // `ripgrep` (not `sleep`): a real cof plugin this build has no
+        // `web_fetch` (not `sleep`): a real cof plugin this build has no
         // builder for, so it's still refused with the preview marker while absent
         // from *providers* -- unlike `sleep`, which issue #511's own
         // fix no longer refuses at all once it isn't the test-tools
@@ -1616,7 +1561,7 @@ mod tests {
         let tool = leaf_op(
             tool_path.clone(),
             LeafKind::Tool(tool_op_with_provider(
-                "ripgrep",
+                "web_fetch",
                 ParamNode::Map(IndexMap::new()),
             )),
         );
@@ -1625,7 +1570,9 @@ mod tests {
             first_unsupported(&program, false, &m0()).unwrap().path,
             tool_path
         );
-        assert!(first_unsupported(&program, false, &Supported::m0(&["json", "ripgrep"])).is_none());
+        assert!(
+            first_unsupported(&program, false, &Supported::m0(&["json", "web_fetch"])).is_none()
+        );
     }
 
     #[test]

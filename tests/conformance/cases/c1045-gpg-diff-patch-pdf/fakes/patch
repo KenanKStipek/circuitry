@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stands in for patch: shows the patch it was given, and what for.
+echo "$1 $2 $4"
+cat "$3"
+case "$4" in
+  *missing*) echo "can't find file to patch" >&2; exit 1 ;;
+esac

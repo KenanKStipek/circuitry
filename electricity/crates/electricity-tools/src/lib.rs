@@ -1,16 +1,11 @@
 //! electricity-tools: the `ToolPlugin` trait, the per-attempt plugin
-//! builder, the process API, and electricity's 16 native tool
-//! providers (DESIGN.md §8.1) -- [`ToolPlugin`] v2, [`ToolCall`],
-//! [`ToolError`], [`PyExc`], [`ErrorCause`], [`ToolResult::validate`],
-//! [`registry::build_plugin`], and one module per provider: [`shell`],
-//! [`awk`], [`imagemagick`], [`ffmpeg`] (#459/#467); [`fs`],
-//! [`env_vars`], [`hash`], [`uuid`], [`clock`] (#460/#464);
-//! [`regex`] (#479/#480); [`http`]/[`http_client`] (#485/#486);
-//! [`validate_yaml`] (#521/#524); [`gh`] (issue
-//! #722); [`cel`] (issue #723); [`systemone`] (issue #724); plus [`json`]
-//! (issue #449) and [`agent_cli`],
-//! the shared half `electricity-adapters`' `claude_code`/`pi` build on
-//! (issue #520).
+//! builder, the process API, and electricity's native tool providers
+//! (DESIGN.md §8.1) -- [`ToolPlugin`] v2, [`ToolCall`], [`ToolError`],
+//! [`PyExc`], [`ErrorCause`], [`ToolResult::validate`],
+//! [`registry::build_plugin`], one module per provider, and
+//! [`subprocess_tool`] for every command tool in
+//! [`electricity_bytecode::command_tools`]; plus [`agent_cli`], the shared half
+//! `electricity-adapters`' `claude_code`/`pi` build on (issue #520).
 //!
 //! `#[async_trait]` (not a native `async fn` in a public trait) makes
 //! [`ToolPlugin`] object-safe: a provider is looked up by name at run
@@ -25,19 +20,19 @@ use std::fmt;
 pub mod agent;
 pub mod agent_cli;
 pub mod agent_live;
-pub mod awk;
 pub mod cel;
 pub mod clock;
+pub mod diff_patch;
+mod difflib;
 pub mod env_vars;
 pub mod ffmpeg;
 pub mod fs;
 mod generated;
-pub mod gh;
+pub mod gpg;
 pub mod hash;
 pub mod http;
 pub mod http_client;
 pub mod http_conventions;
-pub mod imagemagick;
 pub mod json;
 // `PLUGIN_NAMES` itself lives in `electricity-bytecode` (issue #511): the
 // refusal walker there needs it to tell a known-but-unbuilt cof plugin
@@ -46,6 +41,7 @@ pub mod json;
 // the same path so every existing `electricity_tools::plugin_names::
 // PLUGIN_NAMES` reference keeps working unchanged.
 pub use electricity_bytecode::plugin_names;
+pub mod pdf_render;
 pub mod process;
 pub mod regex;
 pub mod registry;
@@ -133,6 +129,16 @@ impl ToolResult {
             tokens_cached_in: None,
             tokens_cache_write: None,
             cost_usd: None,
+        }
+    }
+
+    /// The result of a process that ran to its end.
+    pub(crate) fn of_process(value: Value, raw: Value, done: process::Completed) -> Self {
+        ToolResult {
+            stdout: Some(done.stdout),
+            stderr: Some(done.stderr),
+            exit_code: Some(done.exit_code),
+            ..ToolResult::new(value, raw)
         }
     }
 
