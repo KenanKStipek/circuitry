@@ -494,7 +494,7 @@ impl LiveStateMirror {
     /// Writes the current state if, and only if, both a change is
     /// pending ([`Self::mark_pending`] was called at least once since
     /// the last write) and at least [`Self::interval`] has passed since
-    /// then -- *snapshot* (`Store::saved`) is computed lazily, only
+    /// that one ended -- *snapshot* (`Store::saved`) is computed lazily, only
     /// when a write is actually about to happen, so a caller that
     /// polls this far more often than the interval itself (as
     /// `run_orchestration`'s own select loop does, to stay responsive)
@@ -509,13 +509,11 @@ impl LiveStateMirror {
         if !self.pending.get() {
             return;
         }
-        let now = Instant::now();
-        let due = self.next_due.get().is_none_or(|due| now >= due);
+        let due = self.next_due.get().is_none_or(|due| Instant::now() >= due);
         if !due {
             return;
         }
         self.pending.set(false);
-        self.next_due.set(Some(now + self.interval));
         let state = self.apply_grafts(store, snapshot());
         // A state `render_state` still can't serialize even with its own
         // `default=str` fallback (issue #512) is skipped, same as
@@ -541,6 +539,9 @@ impl LiveStateMirror {
                 );
             }
         }
+        // From here on, and not from where it began: a slow disk gets its pause,
+        // too, and the run, which waits for each write, gets on.
+        self.next_due.set(Some(Instant::now() + self.interval));
     }
 
     /// The final write (issue #431's run-wiring step 19): unconditional
@@ -1007,6 +1008,22 @@ mod tests {
         // Still the initial (empty) snapshot: the pending write landed
         // well inside the interval and was skipped.
         assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n");
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn the_pause_begins_when_a_write_has_ended() {
+        let path = temp_path("pause");
+        let interval = Duration::from_secs(60);
+        let mirror = LiveStateMirror::with_interval(path.clone(), interval);
+        mirror.mark_pending();
+        let mut writing_since = None;
+        mirror.flush_if_due(&Store::new(), || {
+            std::thread::sleep(Duration::from_millis(20));
+            writing_since = Some(Instant::now());
+            Value::Dict(Dict::new())
+        });
+        assert!(mirror.next_due.get().unwrap() >= writing_since.unwrap() + interval);
         fs::remove_file(&path).unwrap();
     }
 
