@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="250" viewBox="0 0 480 250" role="img" aria-labelledby="t d">
+<title id="t">Which model runs</title>
+<desc id="d">A table with nine rows, from the strongest voice to the weakest, and two columns for two steps of the agent. For the step facts, the first row, a profile for this step, says molmo3:8b, and that is the model that runs. For the step plan, the first three rows are empty, and the fourth, a profile for the run, says qwen4, which runs. What the rows below say is struck out in both columns: your configuration says molmo3:8b, and the default of the adapter is llama3.1:8b.</desc>
+<rect width="480" height="250" fill="#ffffff"/>
+<rect x="214" y="46" width="126" height="18" fill="#e4e4e4" stroke="#1a1a1a" stroke-width="1.4"/>
+<rect x="348" y="46" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="214" y="68" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="348" y="68" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="214" y="90" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="348" y="90" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="214" y="112" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="348" y="112" width="126" height="18" fill="#e4e4e4" stroke="#1a1a1a" stroke-width="1.4"/>
+<rect x="214" y="134" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="348" y="134" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="214" y="156" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="348" y="156" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="214" y="178" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="348" y="178" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="214" y="200" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="348" y="200" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="214" y="222" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<rect x="348" y="222" width="126" height="18" fill="#ffffff" stroke="#b0b0b0" stroke-width="0.8"/>
+<g fill="#1a1a1a">
+  <text x="10" y="32" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold">who names a model</text>
+  <text x="214" y="32" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold">for facts</text>
+  <text x="348" y="32" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold">for plan</text>
+  <text x="28" y="59" font-family="Helvetica, Arial, sans-serif" font-size="10.5">a profile, for this step</text>
+  <text x="10" y="59" font-family="Helvetica, Arial, sans-serif" font-size="10.5">1</text>
+  <text x="28" y="81" font-family="Helvetica, Arial, sans-serif" font-size="10.5">the step’s own model</text>
+  <text x="10" y="81" font-family="Helvetica, Arial, sans-serif" font-size="10.5">2</text>
+  <text x="28" y="103" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10">--model</text>
+  <text x="10" y="103" font-family="Helvetica, Arial, sans-serif" font-size="10.5">3</text>
+  <text x="28" y="125" font-family="Helvetica, Arial, sans-serif" font-size="10.5">a profile, for the run</text>
+  <text x="10" y="125" font-family="Helvetica, Arial, sans-serif" font-size="10.5">4</text>
+  <text x="28" y="147" font-family="Helvetica, Arial, sans-serif" font-size="10.5">the document’s model</text>
+  <text x="10" y="147" font-family="Helvetica, Arial, sans-serif" font-size="10.5">5</text>
+  <text x="28" y="169" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10">CIRCUITRY_MODEL</text>
+  <text x="10" y="169" font-family="Helvetica, Arial, sans-serif" font-size="10.5">6</text>
+  <text x="28" y="191" font-family="Helvetica, Arial, sans-serif" font-size="10.5">the project’s configuration</text>
+  <text x="10" y="191" font-family="Helvetica, Arial, sans-serif" font-size="10.5">7</text>
+  <text x="28" y="213" font-family="Helvetica, Arial, sans-serif" font-size="10.5">your configuration</text>
+  <text x="10" y="213" font-family="Helvetica, Arial, sans-serif" font-size="10.5">8</text>
+  <text x="28" y="235" font-family="Helvetica, Arial, sans-serif" font-size="10.5">the default of the adapter</text>
+  <text x="10" y="235" font-family="Helvetica, Arial, sans-serif" font-size="10.5">9</text>
+</g>
+<g font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10" fill="#1a1a1a">
+  <text x="222" y="59" font-weight="bold">molmo3:8b</text>
+  <text x="222" y="125" font-weight="normal">qwen4</text>
+  <text x="356" y="125" font-weight="bold">qwen4</text>
+  <text x="222" y="213" font-weight="normal">molmo3:8b</text>
+  <text x="356" y="213" font-weight="normal">molmo3:8b</text>
+  <text x="222" y="235" font-weight="normal">llama3.1:8b</text>
+  <text x="356" y="235" font-weight="normal">llama3.1:8b</text>
+</g>
+<g stroke="#1a1a1a" stroke-width="0.8" fill="none">
+  <path d="M220 121.5H254.25"/>
+  <path d="M220 209.5H278.45"/>
+  <path d="M354 209.5H412.45"/>
+  <path d="M220 231.5H290.55"/>
+  <path d="M354 231.5H424.55"/>
+</g>
+</svg>

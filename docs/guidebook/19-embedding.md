@@ -1,6 +1,6 @@
 # Embedding
 
-A document can run inside something else: your own program, a chat with Claude, or a service that others call. This chapter shows the Python SDK, the MCP server and the REST trigger. [Trust](12-trust.md#from-the-tui-python-mcp-and-rest) says what a document may do in each of them.
+A document can run inside something else: your own program, a chat with Claude, or a service that others call. This chapter shows the Python SDK, the MCP server and the REST trigger. [Trust](12-trust.md) says what a document may do, and the [threat model](../threat-model.md#9-capability-consent-for-a-document-that-is-not-the-users-own) how each of them keeps to it.
 
 ## The SDK
 

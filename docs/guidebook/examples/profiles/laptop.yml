@@ -1,0 +1,11 @@
+adapter: ollama
+model: qwen4
+inputs:
+  repo: durations
+effects:
+  facts:
+    model: molmo3:8b
+  drafts.title:
+    model: molmo3:8b
+  drafts.reply:
+    model: molmo3:8b

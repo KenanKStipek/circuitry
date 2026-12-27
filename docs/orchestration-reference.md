@@ -25,7 +25,7 @@ Top-level fields of an orchestration YAML file:
 |-------|------|----------|---------|-------------|
 | `effects` | array | **yes** | — | Ordered list of top-level effects to execute |
 | `adapter` | string | no | from config.json | Adapter: e.g. `ollama`, `openai`, `anthropic`, `litellm`, `cyberdiner` (job queue; `model:` is a tier), `pi` / `claude_code` (a coding-agent CLI through its own login — see [below](#coding-agent-cli-adapters-pi-and-claude_code)), `host_claude` (MCP-only — see below), `scripted` (deterministic, no-network replies for testing — see below). Full compiled-in list: `cof list --extensions` |
-| `model` | string | no | from config.json | Model identifier (e.g. `llama3.1:8b`, `gpt-6-luna`, `claude-sonnet-5-6`). With none here, in config or on the command line, each adapter uses [its own default](./guidebook/11-configuration.md#when-nobody-chooses-a-model) |
+| `model` | string | no | from config.json | Model identifier (e.g. `llama3.1:8b`, `gpt-6-luna`, `claude-sonnet-5-6`). With none here, in config or on the command line, each adapter uses [its own default](./guidebook/11-configuration.md#when-nobody-chooses) |
 | `flow` | string | no | `chain` | Top-level flow for the implicit root dynamic. `chain` or `tree` |
 | `version` | string | no | — | Free-form version string for **this document**, e.g. `"1.2.0"` |
 | `interface` | object | no | — | Declared `inputs` / `outputs` — see [Interface](#interface) |
@@ -51,7 +51,7 @@ Warning: Applied host settings from my.yml: runtime.adapters.openai.base_url, pl
 
 **A document that arrives any other way is limited** to `runtime.complexity` and `runtime.state`: `cof run <library name>` (bundled, folder and github sources), `cof run-library` and `run_shared_orchestration`, the MCP `run_orchestration` / `validate_orchestration` tools, the REST trigger, and plans a model generates. The TUI's Library view's "run this entry" is limited the same way whatever the source, and its Chat view's "run it now" is limited too — saving a model-generated draft to disk does not make it a file you named by path. Run that saved file with `cof run f.yml`, or pick it from the Run view's own local-file list, to trust it like any other local file. Every limited document's host settings are ignored, with a warning from `cof run` (on stderr) and `cof check` naming each key, and an unlisted `plugins:` entry is skipped. `use:` children never contribute their own `runtime:` or `plugins:` — they run on the parent's settings.
 
-This is the trust boundary for someone else's orchestration: the document decides what the run does, never where an adapter sends prompts and credentials, which binaries a tool runs, or where state is stored. `cof fetch` followed by `cof run ./fetched.yml` is running the file by path, so read a fetched file before you run it that way — unless the saved copy's path itself lands inside a configured library source's cache directory, which stays limited for the reason above. A host that only ever runs its own documents can trust every document with `trust_orchestration_runtime: true` in config.json (or `CIRCUITRY_TRUST_ORCHESTRATION_RUNTIME=1`) — see [Trust](./guidebook/12-trust.md#what-a-document-can-set) for what that exposes. See the [threat model](./threat-model.md) for the risk.
+This is the trust boundary for someone else's orchestration: the document decides what the run does, never where an adapter sends prompts and credentials, which binaries a tool runs, or where state is stored. `cof fetch` followed by `cof run ./fetched.yml` is running the file by path, so read a fetched file before you run it that way — unless the saved copy's path itself lands inside a configured library source's cache directory, which stays limited for the reason above. A host that only ever runs its own documents can trust every document with `trust_orchestration_runtime: true` in config.json (or `CIRCUITRY_TRUST_ORCHESTRATION_RUNTIME=1`) — see the [threat model](./threat-model.md#6-host-settings-versus-orchestration-documents) for what that exposes.
 
 **About `version`.** It is the author's own version string for the file — a changelog handle, nothing more. It is **not** a schema version and **not** a feature gate: the runtime reads it and ignores it, and no behaviour anywhere keys off its value. Numbers are still accepted for back-compat with files written before this was pinned down, but a string is canonical. Omit the field entirely unless you are actually versioning the document.
 
@@ -1249,7 +1249,7 @@ Tool providers reference a *tool plugin*, not an *adapter*, so the `prompt`-effe
 <a id="tool-expect"></a>
 **`expect`.** An output check run once an attempt otherwise succeeds. Either a CEL expression — a bare string is shorthand for `{mode: cel, expr: <string>}` — evaluated over this effect's own `value` and `meta` (bound directly, not under `state.`) plus `state` (bound the usual way), e.g. `expect: "has(value.prompt_id)"`; or `{mode: model, template: ...}`, which asks yes/no the same way a model-mode `if` does, on the run's own adapter/model, and records its tokens. A false or unreadable expectation fails the attempt with `expect failed: <expr or template summary>`, after which `retries` and `on_error` apply exactly like any other failure — an expect failure is always worth retrying, since (unlike an HTTP status) it carries no classification of its own. The outcome lands at `meta.expect` (`{mode, result, expr|template, error?, tokens_sent?, tokens_received?, tokens_cached_in?, tokens_cache_write?, cost_usd?}`, the last three present only when the reply carried them).
 
-**Timeout:** `timeout_ms` on the effect wins, rounded up to the next whole second — a sub-second budget (e.g. `250`) never floors to a 0-second timeout, which some plugins would treat as "fail instantly" and others (curl-based ones) as "no limit at all". Unset, the tool's own default comes from `runtime.tools.timeout_seconds` in config (300s if that's unset too) — independent of `runtime.adapters.<name>.timeout_seconds`, the LLM adapter's socket timeout; a tool-only run, or one on the no-op adapter, still gets a real budget. See [Timeouts](./guidebook/11-configuration.md#timeouts).
+**Timeout:** `timeout_ms` on the effect wins, rounded up to the next whole second — a sub-second budget (e.g. `250`) never floors to a 0-second timeout, which some plugins would treat as "fail instantly" and others (curl-based ones) as "no limit at all". Unset, the tool's own default comes from `runtime.tools.timeout_seconds` in config (300s if that's unset too) — independent of `runtime.adapters.<name>.timeout_seconds`, the LLM adapter's socket timeout; a tool-only run, or one on the no-op adapter, still gets a real budget. See [Timeouts](./guidebook/11-configuration.md#more-time).
 
 Not every plugin can actually be bounded by it:
 
@@ -1305,11 +1305,10 @@ for the parallel rule on host settings), only about what it uses from a
 library: a `use: ref:` child, or a file inside a refreshable source's cache
 directory, which is fetched content regardless of what string names it, a
 `use: path:` or the command line. The gate is the same on every surface — CLI, TUI, SDK, MCP, REST (#334) — see
-[Trust](./guidebook/12-trust.md#from-the-tui-python-mcp-and-rest) for how each one reaches it, and a
+[Threat Model §9](./threat-model.md#9-capability-consent-for-a-document-that-is-not-the-users-own) for how each one reaches it and for the full gate, and
+[Trust](./guidebook/12-trust.md#when-you-are-asked) for what you see on the command line. A
 `cof run-library` run replayed via `cof run --last` or the TUI Runs view
-carries the same classification into the replay (#337). See [Threat Model §9](./threat-model.md#9-capability-consent-for-a-document-that-is-not-the-users-own)
-for the full gate and [Trust](./guidebook/12-trust.md#capability-consent-for-a-fetched-or-referenced-document)
-for the CLI walkthrough. Each provider's capability tag
+carries the same classification into the replay (#337). Each provider's capability tag
 (`circuitry.plugins.capabilities.PLUGIN_CAPABILITIES`):
 
 | Capability | Providers |
@@ -1976,8 +1975,8 @@ because `params_json` is runtime-built and can carry model-generated content
 (an LLM's own output feeding back into what commands it is allowed to run).
 The same key is also rejected in `params:` itself when any of its string
 entries is still a Mustache tag (e.g. `allowed_commands: ["{{cmd}}"]`)
-rather than a plain, written-down value — only a literal list counts. See
-[Trust](guidebook/12-trust.md#what-a-tool-may-run).
+rather than a plain, written-down value — only a literal list counts. See the
+[threat model](./threat-model.md#2-tool-plugin-shell-out).
 
 ---
 

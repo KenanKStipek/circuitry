@@ -82,9 +82,11 @@ NAMED_BY_NUMBER = {
     "07-if.md": ["state", "errors", "tools", "state", "tools", "composition"],
     "08-loop.md": ["state", "dynamic", "if", "composition", "errors", "if", "if", "tools", "trust"],
     "09-reflector.md": ["if", "loop", "trust", "loop", "configuration"],
-    "10-composition.md": ["errors", "testing", "resuming"],
-    "11-configuration.md": ["complexity"],
-    "14-decomposition.md": ["reflector", "dynamic", "composition", "state"],
+    "10-composition.md": ["reflector", "state", "prompt", "trust", "reflector", "reflector", "trust", "tools"],
+    "11-configuration.md": ["first-run", "tools", "composition", "trust", "tools", "tools", "tools", "complexity", "errors"],
+    "12-trust.md": ["embedding", "state", "reflector", "reflector", "reflector", "errors", "testing", "reflector", "tools", "configuration", "configuration", "tools"],
+    "13-complexity.md": ["configuration", "configuration", "configuration", "state", "configuration"],
+    "14-decomposition.md": ["loop", "complexity", "reflector", "complexity", "dynamic", "complexity", "configuration", "complexity"],
 }
 MENTION = re.compile(r"\bchapters? (\d+(?:(?:, | and |, and )\d+)*)", re.IGNORECASE)
 
