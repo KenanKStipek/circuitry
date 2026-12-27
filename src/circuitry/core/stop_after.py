@@ -1,0 +1,107 @@
+"""``cof run --until``: the run ends after one step, as a success (#1106).
+
+The step is recognised by the path that its ``effect_complete`` is fired with,
+which is absolute everywhere (in a tree's branch, in a ``use``'s child, in a
+reflector's plan). The list of effects that the step stands in notices it right
+after the step, on the same thread, and raises ``RunStopped``: every container
+around it is left unfinished and without an error, so an ordinary ``--resume``
+goes on from there, and every ``finally:`` runs.
+
+Before that, the decision that comes next in the same list is made: the
+``while`` of the loop whose pass ends with the step, or the question of an
+``if`` that follows it. Branches of a tree that run at the same time finish.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Mapping
+from typing import Any
+
+from .cancellation import get_token
+from .disabled import is_enabled
+
+__all__ = ["RUNTIME_CONFIG_KEY", "RegionStop", "RunStopped", "StopAfter", "stop_after"]
+
+RUNTIME_CONFIG_KEY = "_stop_after"
+
+
+class RunStopped(BaseException):
+    """The run has reached its ``--until``. A ``BaseException``, because no
+    ``on_error`` and no ``retries`` may take it for a failure."""
+
+
+class StopAfter:
+    def __init__(self, path: str, *, already_set: bool = False) -> None:
+        self.path = path
+        #: The step's value was given with ``--set``: it never runs, and the
+        #: list that it stands in stops right after it.
+        self.already_set = already_set
+        #: Whether the step ended in this run.
+        self.reached = already_set
+        self._thread: int | None = None
+        self._question_next = True
+
+    def observe(self, effect_path: str, _node: Mapping[str, Any]) -> None:
+        """An ``effect_complete`` observer. A ``finally:`` step never counts."""
+        if effect_path == self.path and not get_token().in_cleanup():
+            self.reached = True
+            self._thread = threading.get_ident()
+            self._question_next = True
+
+    def hand_on(self) -> None:
+        """What this thread is running ended although the step was in it: the
+        list around it stops, and asks nothing more."""
+        self._thread = threading.get_ident()
+        self._question_next = False
+
+    def take(self) -> bool:
+        """True once, on the thread that the step ended on."""
+        if self._thread != threading.get_ident():
+            return False
+        self._thread = None
+        return True
+
+    @property
+    def question_next(self) -> bool:
+        return self._question_next
+
+
+def stop_after(runtime_config: Mapping[str, Any]) -> StopAfter | None:
+    found = runtime_config.get(RUNTIME_CONFIG_KEY)
+    return found if isinstance(found, StopAfter) else None
+
+
+class RegionStop:
+    """Watches one list of effects for the step that the run stops after."""
+
+    def __init__(self, runtime_config: Mapping[str, Any]) -> None:
+        self._stop = stop_after(runtime_config)
+        self.stopping = False
+        self._asked = False
+
+    def only_asks(self, effect: Any) -> bool:
+        """Called before *effect*: raises if the run ends here, True if
+        *effect* is an ``if`` that is asked and goes no further."""
+        if not self.stopping or not is_enabled(effect):
+            return False
+        from .conditional import ConditionalDefinition
+
+        assert self._stop is not None
+        if self._stop.question_next and isinstance(effect, ConditionalDefinition):
+            self._asked = True
+            return True
+        raise RunStopped
+
+    def after(self, *, was_set: bool = False) -> None:
+        """Called after each effect; *was_set* if it is the one of ``--set``."""
+        if self._asked:
+            raise RunStopped
+        if self._stop is None:
+            return
+        if self._stop.take() or (was_set and self._stop.already_set):
+            self.stopping = True
+
+    def at_the_end(self) -> None:
+        if self.stopping:
+            raise RunStopped

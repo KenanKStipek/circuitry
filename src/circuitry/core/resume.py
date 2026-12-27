@@ -35,12 +35,16 @@ from what the pass before it left.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 __all__ = [
     "RESUME_MODES",
+    "Cursor",
+    "RegionResume",
+    "Resume",
     "ResumeMode",
     "effect_completed_ok",
     "forget_unnamed_records",
@@ -55,6 +59,70 @@ __all__ = [
 #: above; ``restart`` runs it from its first effect in a fresh state.
 ResumeMode = Literal["continue", "restart"]
 RESUME_MODES: tuple[ResumeMode, ...] = ("continue", "restart")
+
+
+@dataclass(frozen=True)
+class Cursor:
+    """Where a run begins that starts from a step of an earlier one (#1106):
+    one level for each container on the way, outermost first, as
+    ``core.rewind.rewind`` made them. An empty one means that there is nothing
+    to go into: the effect it was handed to runs from its start."""
+
+    levels: Sequence[Mapping[str, Any]]
+
+    def __bool__(self) -> bool:
+        return bool(self.levels)
+
+    @property
+    def level(self) -> Mapping[str, Any]:
+        return self.levels[0]
+
+    @property
+    def rest(self) -> Cursor:
+        return Cursor(self.levels[1:])
+
+
+#: What a container is told about the state it finds: False, it runs from its
+#: start; True, ``--resume``, each node says whether it finished; a cursor,
+#: ``--from``, the place says what is reused.
+Resume = bool | Cursor
+
+
+class RegionResume:
+    """Which effects of one list are reused: the ``effects`` of a chain, a
+    branch or the body of a pass. The one place that says it for all three."""
+
+    def __init__(self, resume: Resume) -> None:
+        self._cursor = resume if isinstance(resume, Cursor) and resume else None
+        self._active = resume is True
+
+    @property
+    def set_at(self) -> int | None:
+        """The effect whose value was set, which counts as finished."""
+        if self._cursor is None or not self._cursor.level.get("done"):
+            return None
+        return int(self._cursor.level["at"])
+
+    @property
+    def asks_nodes(self) -> bool:
+        """Whether each node is still asked if it finished."""
+        return self._active
+
+    def reuses(self, index: int, node: Any) -> bool:
+        if self._cursor is None:
+            return self._active and effect_completed_ok(node)
+        at = self._cursor.level["at"]
+        return bool(index < at or index == self.set_at)
+
+    def goes_into(self, index: int) -> Resume:
+        """What effect *index*, which isn't reused, is told."""
+        if self._cursor is None:
+            return self._active
+        return self._cursor.rest or False if index == self._cursor.level["at"] else False
+
+    def ran(self) -> None:
+        """An effect ran, so what is saved of the later ones is stale."""
+        self._active = False
 
 
 def _legacy_document_sha256(

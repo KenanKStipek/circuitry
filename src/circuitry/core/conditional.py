@@ -24,6 +24,9 @@ from .disabled import is_enabled
 from .effect_identity import model_call
 from .label import render_effect_label
 from .resume import (
+    Cursor,
+    RegionResume,
+    Resume,
     effect_completed_ok,
     forget_unnamed_records,
     nested_record_key,
@@ -31,6 +34,7 @@ from .resume import (
     start_unnamed_record,
 )
 from .scope import enter_container, local_writes, step_ctx
+from .stop_after import RegionStop, RunStopped
 from .store import Store
 from .templates import render_template
 
@@ -134,10 +138,13 @@ class ConditionalRuntime:
         progress_display: bool = False,
         depth: int = 0,
         ancestors: list | None = None,
-        resume: bool = False,
+        resume: Resume = False,
         # Where an unnamed conditional keeps its record in the enclosing
         # node (``core.resume.start_unnamed_record``); None keeps none.
         record_key: str | None = None,
+        # `cof run --until`: the step before this `if` was the last one. The
+        # question is asked and recorded, and the run stops there.
+        question_only: bool = False,
     ):
         self.defn = definition
         self.adapter = adapter
@@ -158,6 +165,7 @@ class ConditionalRuntime:
         # branch when its condition, evaluated again, selects it again.
         self.resume = resume
         self.record_key = None if definition.name else record_key
+        self.question_only = question_only
         # Raw reply from the last `mode: model` evaluation, success or
         # failure — set inside _evaluate_model and read back in execute()
         # to record meta["answer"] alongside the parsed result. Token counts
@@ -252,12 +260,15 @@ class ConditionalRuntime:
                     saved_branch=saved.get("branch") if self.resume and saved else None,
                     record=record,
                 )
+            except RunStopped:
+                raise
             except BaseException as e:
                 from .dynamic import _error_text
 
                 record["error"] = _error_text(e)
+                record["completed_at"] = _now_iso()
                 raise
-            finally:
+            else:
                 record["completed_at"] = _now_iso()
 
     def _decide_and_run(
@@ -300,8 +311,15 @@ class ConditionalRuntime:
         # ends ``ok=False`` — the same shape a failing tool effect has.
         # Falling to the else branch is only ever an explicit opt-in via
         # ``on_error: continue``.
+        # `cof run --from` a step in here: the decision is taken as it was
+        # recorded, and nothing is asked.
+        placed = self.resume if isinstance(self.resume, Cursor) else None
         try:
-            result = self._evaluate_condition(store=child_store, ctx=ctx)
+            result = (
+                placed.level["branch"] == "then"
+                if placed
+                else self._evaluate_condition(store=child_store, ctx=ctx)
+            )
         except Exception as e:
             if meta:
                 meta["error"] = str(e)
@@ -360,26 +378,31 @@ class ConditionalRuntime:
         if meta:
             meta["condition_result"] = result
             meta["branch"] = branch
-            self._record_answer(meta)
+            if not placed:
+                self._record_answer(meta)
 
         # Written right after the evaluation above and before the chosen
         # branch's effects run -- the exception branches above (fail,
         # skip) already wrote their own, since neither reaches this line.
-        child_store.fire_decision(
-            None,
-            kind="if",
-            mode=self.defn.condition.mode,
-            outcome={"branch": branch},
-            inputs=(
-                self._decision_inputs(ctx=ctx)
-                if child_store.decision is not None
-                else {}
-            ),
-            error=condition_error,
-        )
+        if not placed:
+            child_store.fire_decision(
+                None,
+                kind="if",
+                mode=self.defn.condition.mode,
+                outcome={"branch": branch},
+                inputs=(
+                    self._decision_inputs(ctx=ctx)
+                    if child_store.decision is not None
+                    else {}
+                ),
+                error=condition_error,
+            )
         # After the event: its values are the state that the condition read.
         if record is not None:
             record["branch"] = branch
+
+        if self.question_only:
+            raise RunStopped
 
         branch_indent = "  " * (self.depth + 1)
         if self.verbose:
@@ -391,8 +414,13 @@ class ConditionalRuntime:
         # never from the previous overlay — see loop.py's _execute_body for
         # why layering copies on copies is the wrong move.
         base_ctx = ctx
-        resume_active = saved_branch is not None and saved_branch == branch
-        if node is not None and not resume_active:
+        region = RegionResume(
+            placed.rest
+            if placed
+            else saved_branch is not None and saved_branch == branch
+        )
+        stop = RegionStop(self.runtime_config)
+        if node is not None and not placed and not region.looks_at_nodes():
             forget_unnamed_records(node)
 
         try:
@@ -405,6 +433,7 @@ class ConditionalRuntime:
             )
 
             for idx, effect in enumerate(effects_to_run):
+                question_only = stop.only_asks(effect)
                 effect_record = self._effect_record(effect=effect, index=idx)
                 type_label = _effect_type_label(effect)
                 icon, color = _EFFECT_STYLE.get(type_label, ("·", "white"))
@@ -444,7 +473,11 @@ class ConditionalRuntime:
                     effect, store=child_store, record_key=effect_key
                 )
                 use_inputs_changed = False
-                if is_use and resume_active and effect_completed_ok(existing_node):
+                if (
+                    is_use
+                    and region.looks_at_nodes()
+                    and effect_completed_ok(existing_node)
+                ):
                     from .use import use_rerun_for_changed_inputs
 
                     use_inputs_changed = use_rerun_for_changed_inputs(
@@ -459,11 +492,7 @@ class ConditionalRuntime:
                         timeout_seconds=self.timeout_seconds,
                     )
 
-                if (
-                    resume_active
-                    and effect_completed_ok(existing_node)
-                    and not use_inputs_changed
-                ):
+                if region.reuses(idx, existing_node) and not use_inputs_changed:
                     if self.verbose and not is_prompt and not is_report:
                         _console.print(
                             f"{branch_indent}[ok]↻[/ok] [{color}]{icon}[/{color}]"
@@ -477,6 +506,7 @@ class ConditionalRuntime:
                             child_store.state, branch_baseline, branch_names
                         ),
                     )
+                    stop.after(was_set=idx == region.set_at)
                     continue
                 # The first branch effect that isn't reused continues inside
                 # itself when it can; every effect after it runs whole. An
@@ -486,9 +516,9 @@ class ConditionalRuntime:
                 # effect either — it fires no effect_start/effect_complete,
                 # so treating it as the pivot would re-run every
                 # already-completed sibling after it.
-                effect_resume = resume_active
+                effect_resume = region.goes_into(idx)
                 if not is_report:
-                    resume_active = False
+                    region.ran()
 
                 if self.verbose and not is_prompt and not is_report:
                     _console.print(
@@ -543,6 +573,7 @@ class ConditionalRuntime:
                             ancestors=self._ancestors,
                             resume=effect_resume,
                             record_key=effect_key,
+                            question_only=question_only,
                         ).execute(store=child_store, ctx=ctx, in_body=True)
 
                     elif isinstance(effect, LoopDefinition):
@@ -664,7 +695,9 @@ class ConditionalRuntime:
                         child_store.state, branch_baseline, branch_names
                     ),
                 )
+                stop.after()
 
+            stop.at_the_end()
             if node:
                 node["value"] = {
                     "result": result,
@@ -674,6 +707,11 @@ class ConditionalRuntime:
                 if meta:
                     meta["completed_at"] = _now_iso()
 
+        except RunStopped:
+            # `--until`: unfinished, without an error (see `core.stop_after`).
+            if node is not None:
+                node["value"] = None
+            raise
         except Exception as e:
             if node:
                 node["value"] = {
