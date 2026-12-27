@@ -835,12 +835,9 @@ def test_a_resumed_run_goes_on_with_the_list_of_nested_documents(world: World, m
         assert said.ok, said.error
         lists.append(_untimed(said.state["runtime"]["library_refs"]))
         # Once, though two steps use it now, and not about the one that is done.
-        warned = (
-            "Warning: use 'hub:twice': it is at commit def4567 now; the run that is being resumed used abc."
-        )
-        told = " ".join(said.everything.split())
-        assert told.count("it is at commit") == moves, told
-        assert (warned.removeprefix("Warning: ") in told) == moves, told
+        warned = "use 'hub:twice': it is at commit def4567 now; the run that is being resumed used abc."
+        told = [line for line in said.stderr.splitlines() if "it is at commit" in line]
+        assert told == [f"Warning: {warned}"] * moves
     assert lists[0] == lists[1]
     used = [("hub:before", "abc"), ("hub:twice", "abc")]
     assert [(pin["ref"], pin["sha"]) for pin in lists[0]] == used + [("hub:twice", commit)] * moves
