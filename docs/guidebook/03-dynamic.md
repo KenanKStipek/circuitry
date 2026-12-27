@@ -101,7 +101,7 @@ Of course! Please provide the title of the issue you'd like me
 to reply to.
 ```
 
-If one step needs another one's answer, they belong into a chain. That is the only question to ask when you choose a flow: does this step read what that one writes?
+If one step needs another one's answer, they belong in a chain. That is the only question to ask when you choose a flow: does this step read what that one writes?
 
 ## Groups in groups
 

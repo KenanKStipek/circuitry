@@ -167,7 +167,7 @@ effects:
       Issue: {{input.issue}}
 ```
 
-The text goes in as if you had written it there, and it can have braces of its own. A name that doesn't exist is an error of `cof check`. That is the difference to `{{input.isue}}`, which nobody will warn you about (chapter 4 says why).
+The text goes in as if you had written it there, and it can have braces of its own. A name that doesn't exist is an error of `cof check`. About `{{input.isue}}`, on the other hand, nobody will warn you (chapter 4 says why).
 
 Long texts are easier to edit in files of their own. Write a path instead of the text, as seen from the document's folder:
 
@@ -231,7 +231,7 @@ ValueError: invalid duration
 
 You may have noticed that no document so far says which model it wants. That is on purpose. Your configuration knows your models, and the same document runs on a laptop today and at a provider tomorrow. Chapter 11 is about this. When one step needs a certain model whatever the run uses, give that step a `model`, and if it is at another provider, a `provider`.
 
-What does belong into a document is how the model should answer:
+What does belong in a document is how the model should answer:
 
 ```yaml
 - type: prompt
@@ -298,4 +298,4 @@ Names are made of letters, digits and underscores, and don't start with a digit.
 - The schema is for Circuitry. Tell the model the form as well, in words.
 - A type says nothing about whether the answer is true.
 - `prompts:` holds text that several steps share, `{{> name}}` puts it in.
-- The model belongs into your configuration, the question into the document.
+- The model belongs in your configuration, the question in the document.

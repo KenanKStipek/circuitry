@@ -97,7 +97,7 @@ Not everything is tried again. It depends on whether it could help:
 | `http` and other web tools | busy (429), broken (500 and above), no answer | every other status, such as 404 |
 | tools that run a program | every failure | |
 
-`meta.retries_used` says how often it took, and `meta.attempts` has every attempt with its error. All attempts count for the tokens of the run.
+`meta.retries_used` says how many more attempts it took, and `meta.attempts` has every attempt with its error. The tokens of all attempts count.
 
 Be careful with steps that change something. If a step opens an issue, and the connection drops after GitHub has opened it and before the answer arrives, a second attempt opens a second one.
 
@@ -166,7 +166,7 @@ If the limit depends on the task, it can come from the state: `timeout_ms: {from
 
 So far the agent has only read. Now it should run the tests, and later it will change code. Neither should happen in the folder where you are working. Git can put a second copy of a repository beside the first, a *worktree*. The agent makes one, works there, and removes it.
 
-Removes it always, that is. If the tests can't run, or you lose patience and press Ctrl-C, the copy must go as well. That is what `finally` is for:
+It has to remove it every time. If the tests can't run, or you lose patience and press Ctrl-C, the copy must go as well. That is what `finally` is for:
 
 ```yaml
 - type: dynamic
@@ -254,13 +254,20 @@ The `pytest` that runs is the first one on your `PATH`. If your project's tests 
 }
 ```
 
-The agent has eyes now, and it survives what goes wrong. But it does the same things in the same order for every issue, whether it is a bug, a wish or a question. That ends in the next chapter.
+The agent can look around now, and it survives what goes wrong. But it does the same things in the same order for every issue, whether it is a bug, a wish or a question. That ends in the next chapter.
 
 ## What goes wrong
 
 **`skip` on everything.** A run in which every step may fail is always green, and tells you nothing. Skip what the rest can do without, and let the rest fail.
 
-**A question about a skipped step.** The value is empty, and as in chapter 4, a condition that depends on something empty is a no. `state.prime.context.related.value == null` is a no, even right after a skip. Ask for what you need, with `size(state.prime.context.related.value) > 0`. If you want to know whether it failed, ask for the error, with `state.prime.context.related.meta.error != null`.
+**A question about a skipped step.** The value is empty, and as in chapter 4, a condition that depends on something empty is a no. So `value == null` is a no, even right after a skip. Ask for the value that you need, or for the error:
+
+```
+size(state.prime.context.related.value) > 0
+state.prime.context.related.meta.error != null
+```
+
+The first is a yes if there are related issues, the second if the step has failed.
 
 **`on_error` in the place of `finally`.** This works, and is still wrong:
 

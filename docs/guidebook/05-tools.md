@@ -137,7 +137,7 @@ What about the lonely `--` in the example? The error message was written by a st
 
 ## When a program says no
 
-Programs end with a number, the *exit code*. 0 means that all went well, and every other number fails the step. That is what you want, mostly. But some programs use the number to say something. `rg` ends with 1 when it found nothing, and `pytest` when a test failed. Neither is a breakdown. The answer is simply no.
+Programs end with a number, the *exit code*. 0 means that all went well, and every other number fails the step. That is what you want, mostly. But some programs use the number to say something. `rg` ends with 1 when it found nothing, and `pytest` when a test failed. Neither is a breakdown. The answer is no.
 
 `allow_nonzero: true` lets the step succeed whatever the number is. The value is what the program printed, and the number is in `meta.exit_code`, where a later step can ask for it. Next to it are `meta.stdout` and `meta.stderr`, the two places where programs print.
 
@@ -292,11 +292,11 @@ A prompt is one question and one answer. Some work isn't like that: read the cod
       required: [summary, tests_pass]
 ```
 
-For Circuitry, half an hour of work is one step. `timeout_ms` is the longest it may take, here 30 minutes. With `result_file`, the agent has to write its result as JSON into that file, in the form of the `result_schema`, and that is the value of the step. If the file is missing or wrong, the agent is told so and gets one more chance. Without a `result_file`, the value is the last thing the agent said. What the session cost, and where its transcript is, stands in `meta`.
+For Circuitry, half an hour of work is one step. `timeout_ms` is the longest it may take, here 30 minutes. With `result_file`, the agent has to write its result as JSON into that file, in the form of the `result_schema`, and that is the value of the step. If the file is missing or wrong, the agent is told so and gets one more chance. Without a `result_file`, the value is the last thing the agent said. What the session cost, and where its transcript is, is in `meta`.
 
 **The agent is not locked in.** It works with your permissions, and `cwd` is only where it starts. `tools` is what holds it back: this one can read, edit and write files, and run `pytest`, and nothing else. For Claude Code a list like this is complete, and whatever isn't on it is denied. The names are the engine's own (pi writes `read` and `edit`). The [page about this tool](../plugins/agent.md) has the rest, and is worth reading before you let one work on something that matters.
 
-When should you use an agent, and when several steps? Steps you can watch, repeat one by one, and send to different models. An agent finds its own way, and you see the end of it. This book builds its agent from steps. In chapter 8, patching the code until the tests pass takes a loop of three.
+When should you use an agent, and when several steps? You can watch steps, repeat them one by one, and send them to different models. An agent finds its own way, and you see the end of it. This book builds its agent from steps. In chapter 8, a loop will patch the code until the tests pass.
 
 ## Other people's tools
 
@@ -354,7 +354,7 @@ To find out what a server offers, use `operation: list_tools` instead of `tool`.
 
 Values go under the inner `params`, never into the text of the query. The address is in your configuration, the password in the environment.
 
-The names are used twice, which is confusing. There are also *runtime plugins* called `postgres` and `surrealdb`. Those are switched on in the configuration and write down what every run does, without any step. A tool works for the document, a runtime plugin watches it. Chapter 17 is about the second kind.
+The names are used twice, which is confusing. There are also *runtime plugins* called `postgres` and `surrealdb`. Those are switched on in the configuration and write down what every run does, without any step. A tool works for the document, a runtime plugin watches it. Chapter 16 is about the second kind.
 
 ## The agent so far
 

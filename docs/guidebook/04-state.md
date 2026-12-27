@@ -32,7 +32,7 @@ cof run triage.yml --out run.json \
   -e labels='["parser", "regression"]'
 ```
 
-If the text after the `=` is JSON, it arrives as what it is. `labels` is a list with two entries, `-e count=3` is a number, and `-e urgent=true` is a truth value. Everything else is text.
+If the text after the `=` is JSON, it arrives as what it is. `labels` is a list with two entries, `-e count=3` is a number, and `-e urgent=true` is a yes, not the word "true". Everything else is text.
 
 An issue with ten paragraphs doesn't belong on a command line. Put it into a file:
 
@@ -151,7 +151,13 @@ Now the gaps. A template can leave out what isn't there. A question can't: is `x
 
 The run goes on, with a warning on the terminal that names the path. The `cel` tool, which isn't a condition but keeps a value, keeps an empty one.
 
-Only a gap that decides the result does this. In `state.input.urgent || state.prime.related.value != ''`, an urgent issue is a yes whether `related` is there or not. And `has(...)` asks if a path is there at all, and always has an answer:
+Only a gap that decides the result does this:
+
+```
+state.input.urgent || state.prime.related.value != ''
+```
+
+An urgent issue is a yes here, whether `related` is there or not. And `has(...)` asks if a path is there at all, and always has an answer:
 
 ```yaml
 - type: tool
@@ -209,9 +215,9 @@ It makes a difference. For the issue "Durations of more than a day.", which coul
 
 ## What goes wrong
 
-**The path doesn't begin at the top.** `{{issue}}` is not `{{input.issue}}`, and `{{facts.value.kind}}` is not `{{prime.facts.value.kind}}`. Begin with `input`, `prime` or `runtime`, always. You will see shorter forms that work in some places. They stop working when you move the step.
+**The path doesn't begin at the top.** The issue is at `{{input.issue}}`, not at `{{issue}}`. The kind is at `{{prime.facts.value.kind}}`, not at `{{facts.value.kind}}`. Begin with `input`, `prime` or `runtime`, always. You will see shorter forms that work in some places. They stop working when you move the step.
 
-**The two languages get mixed up.** `state.` belongs into expressions and not into templates:
+**The two languages get mixed up.** `state.` belongs in expressions and not in templates:
 
 ```yaml
 # ✗ at run time: a template knows no state.
