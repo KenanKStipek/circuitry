@@ -19,6 +19,19 @@ Var ElectricityIsLeft
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; The uninstaller closes a Studio that is open, and is here a moment later. The window's browser takes
+  ; longer to end, and keeps the app's data until then. This is the folder that the uninstaller has just
+  ; tried to delete, if it was asked to.
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    ${For} $0 1 20
+      ${IfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\*.*"
+        ${ExitFor}
+      ${EndIf}
+      Sleep 500
+      RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
+    ${Next}
+  ${EndIf}
   ${If} $ElectricityIsLeft <> 0
   ${AndIf} $PassiveMode <> 1
     MessageBox MB_OK|MB_ICONINFORMATION "A part of electricity is left. If it is still running a document, Windows removes it when you sign in next." /SD IDOK

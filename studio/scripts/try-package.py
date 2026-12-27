@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -56,6 +57,13 @@ def expect(is_so: bool, what: str) -> None:
     if not is_so:
         sys.exit(f"Not so: {what}")
     print("ok:", what, flush=True)
+
+
+def expect_gone(paths: list[Path], what: str) -> None:
+    left = [path for path in paths if path.exists()]
+    for path in left:
+        print("left:", path, *sorted(files_in(path)), sep="\n  ")
+    expect(not left, what)
 
 
 def files_in(folder: Path) -> set[str]:
@@ -150,6 +158,19 @@ class Windows(Computer):
     def start(self, studio: object) -> str:
         return run(studio, "--smoke", env=self.env)
 
+    def wait_for_the_browser(self, data: str) -> None:
+        """Until nothing of the window's browser runs any more.
+
+        WebView2's own processes end a moment after the window, and until then Windows doesn't delete
+        their files. This would uninstall within a tenth of a second; a person needs longer to get there.
+        """
+        its = f"$_.Name -eq 'msedgewebview2.exe' -and $_.CommandLine -like '*{data}*'"
+        count = f"@(Get-CimInstance Win32_Process | Where-Object {{ {its} }}).Count"
+        end = time.monotonic() + 60
+        while (left := self.terminal(count).strip()) != "0" and time.monotonic() < end:
+            time.sleep(1)
+        expect(left == "0", "the window's browser has ended")
+
     def start_a_run(self) -> "subprocess.Popen[bytes]":
         """A run of the electricity in place that goes on until it is ended."""
         folder = Path(tempfile.mkdtemp(dir=self.scratch))
@@ -229,7 +250,7 @@ def try_dmg(package: Path, version: str, computer: Computer) -> None:
 
     run(studio, "--remove-electricity", env=computer.env)
     shutil.rmtree(app)
-    expect(not computer.own.exists(), "electricity is gone")
+    expect_gone([computer.own], "electricity is gone")
     computer.show_what_is_left()
 
 
@@ -243,7 +264,7 @@ def try_appimage(package: Path, version: str, computer: Computer) -> None:
     try_it(computer, version)
     run(studio, "--remove-electricity", env=computer.env)
     studio.unlink()
-    expect(not computer.own.exists(), "electricity is gone")
+    expect_gone([computer.own], "electricity is gone")
     computer.show_what_is_left()
 
 
@@ -267,7 +288,7 @@ def try_linux_package(package: Path, version: str, computer: Computer) -> None:
 
     ours = [path for path in installed if path.is_file()]
     run(*sudo, *remove, "circuitry-studio")
-    expect(not [path for path in ours if path.exists()], f"all {len(ours)} files are gone")
+    expect_gone(ours, f"all {len(ours)} files are gone")
     expect(not computer.has_electricity(), "a new terminal doesn't find electricity any more")
     computer.show_what_is_left()
 
@@ -308,18 +329,20 @@ def try_installer(package: Path, version: str, computer: Windows) -> None:
         command = uninstaller()
         if command is None:
             sys.exit("Windows doesn't know how to remove it")
+        computer.wait_for_the_browser(data)
         run(command.strip('"'), "/S", "/DELETEAPPDATA")
         # It goes on as a copy of itself, which can take the folder away.
+        # The app's data goes last, after Windows' list.
         end = time.monotonic() + 120
-        while (folder.exists() or uninstaller()) and time.monotonic() < end:
+        while (uninstaller() or any(path.exists() for path in gone)) and time.monotonic() < end:
             time.sleep(1)
-        expect(not [path for path in gone if path.exists()], "its files are gone")
+        expect_gone(gone, "its files are gone")
         expect(uninstaller() is None, "Windows doesn't list it any more")
         expect(computer.path() == before, "Path is what it was")
 
     uninstall()
     own_folder = computer.own.parent.parent
-    expect(not own_folder.exists(), "electricity is gone")
+    expect_gone([own_folder], "electricity is gone")
     expect(computer.at_the_next_sign_in() is None, "nothing is left to do")
 
     # Once more, while a run goes on. Not every Windows keeps a program that runs.
@@ -338,6 +361,10 @@ def try_installer(package: Path, version: str, computer: Windows) -> None:
     expect(computer.has_electricity(), "a new terminal finds electricity again")
 
     going = computer.start_a_run()
+    # A browser that is slow to end keeps the app's data for a while: the uninstaller tries again.
+    held = computer.local / data / "held.txt"
+    held.parent.mkdir(exist_ok=True)
+    threading.Timer(4, held.open("w").close).start()
     uninstall()
     expect(not computer.own.exists(), "electricity has left its place")
     expect(going.poll() is None, "the run still goes on")
@@ -347,7 +374,7 @@ def try_installer(package: Path, version: str, computer: Windows) -> None:
     going.wait()
     if command is not None:
         run_as_written(command)
-    expect(not own_folder.exists(), "then all of it is gone")
+    expect_gone([own_folder], "then all of it is gone")
 
 
 def main() -> None:
