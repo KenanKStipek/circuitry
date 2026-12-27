@@ -2836,7 +2836,11 @@ pub async fn run_orchestration_with_config(
         &run_ctx,
         &observer,
         token,
-        req.resume,
+        if req.resume {
+            electricity_vm::Resume::Saved
+        } else {
+            electricity_vm::Resume::No
+        },
     ));
     let exec_result = match &live_mirror {
         Some(mirror) => {

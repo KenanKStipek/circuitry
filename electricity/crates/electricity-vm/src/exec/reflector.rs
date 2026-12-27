@@ -293,7 +293,7 @@ async fn run_iteration(
         run_ctx,
         observer,
         token,
-        false,
+        super::resume::Resume::No,
         true,
     )
     .await;
@@ -450,7 +450,7 @@ async fn run_iteration(
         run_ctx,
         observer,
         token,
-        false,
+        super::resume::Resume::No,
     )
     .await;
     match use_result {

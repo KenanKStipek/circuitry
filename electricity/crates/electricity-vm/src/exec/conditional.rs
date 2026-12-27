@@ -10,6 +10,7 @@
 
 use super::condition_model::Judgement;
 use super::dynamic::now_iso;
+use super::resume::{RegionResume, Resume};
 use super::unnamed::{self, RecordPlace, RecordRegion};
 use super::{
     BoxExecFuture, CtxChain, CtxSource, cel_decision_inputs, decision_payload, execute_op,
@@ -50,7 +51,7 @@ pub(crate) fn execute_conditional<'a>(
     // selects again, when that matches the branch the saved node
     // itself took (`decide_and_run`'s own `saved_branch`/`resume_active`
     // computation) -- `core/conditional.py::ConditionalRuntime.resume`.
-    resume_active: bool,
+    resume: Resume,
     place: Option<RecordPlace>,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
@@ -74,7 +75,7 @@ pub(crate) fn execute_conditional<'a>(
                 // before this run's own fields overwrite it" order
                 // `loop_.rs`'s own resume_from computation and `use_.rs`'s
                 // own `saved_child_run` already use.
-                let saved_branch: Option<String> = if resume_active {
+                let saved_branch: Option<String> = if resume.is_saved() {
                     match store.peek(&node, &key("meta")) {
                         Some(crate::Slot::Node(meta)) => branch_of(store, &meta),
                         _ => None,
@@ -149,7 +150,7 @@ pub(crate) fn execute_conditional<'a>(
                 let mut saved_branch = None;
                 let mut record = None;
                 if let Some(place) = &place {
-                    if resume_active {
+                    if resume.is_saved() {
                         saved_branch = unnamed::saved_record(store, place, op)
                             .and_then(|saved| branch_of(store, &saved));
                     }
@@ -579,7 +580,8 @@ async fn decide_and_run<'a>(
     // branch` -- the condition is re-evaluated every time (above), even
     // under resume; this branch's own steps only skip via `--resume`
     // when it is the exact branch the saved node took.
-    let mut resume_active = saved_branch.as_deref() == Some(branch_label);
+    let continues = saved_branch.as_deref() == Some(branch_label);
+    let mut region = RegionResume::new(if continues { Resume::Saved } else { Resume::No });
 
     if let Some((_, meta)) = named {
         store.set_leaf(meta, key("condition_result"), Value::Bool(result));
@@ -588,7 +590,7 @@ async fn decide_and_run<'a>(
     if let Some((_, record)) = recorded {
         store.set_leaf(record, key("branch"), Value::Str(branch_label.to_string()));
     }
-    if let (Some((node, _)), false) = (named, resume_active) {
+    if let (Some((node, _)), false) = (named, continues) {
         unnamed::forget_records(store, node, None);
     }
     let records = match (named, recorded) {
@@ -644,7 +646,7 @@ async fn decide_and_run<'a>(
             run_ctx,
             observer,
             token,
-            resume_active,
+            region.goes_into(index),
             true,
             records.as_ref().and_then(|r| r.place(child_op, index)),
         )
@@ -652,7 +654,7 @@ async fn decide_and_run<'a>(
         {
             Ok(outcome) => {
                 if outcome == super::ExecOutcome::Ran {
-                    resume_active = false;
+                    region.ran();
                 }
                 executed.push(effect_record(child_op, index));
                 let local = local_writes(branch_parent, &baseline, &own_names);

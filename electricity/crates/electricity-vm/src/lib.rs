@@ -27,6 +27,7 @@ pub mod complexity;
 pub mod compose;
 pub mod decompose;
 pub mod exec;
+pub use exec::resume::Resume;
 pub mod frame;
 pub mod generated_doc;
 mod large_prompt;
@@ -413,7 +414,7 @@ pub async fn execute_root(
     // `cof run --resume` (issue #727): whether the document root's own
     // children may skip a finished saved node -- the run-wide flag
     // every call site but a genuinely resumed run passes `false`.
-    resume_active: bool,
+    resume: Resume,
 ) -> Result<(), VmError> {
     let chain: exec::CtxChain = match ctx {
         Value::None => Vec::new(),
@@ -442,7 +443,7 @@ pub async fn execute_root(
         run_ctx,
         observer,
         token,
-        resume_active,
+        resume,
         true,
     )
     .await;
@@ -538,7 +539,7 @@ mod tests {
             &run_ctx,
             &NullObserver,
             &token,
-            false,
+            Resume::No,
         )
         .await
         .unwrap();

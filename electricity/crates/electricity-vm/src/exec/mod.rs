@@ -19,6 +19,7 @@ pub mod loop_;
 pub mod prompt;
 pub mod reflector;
 pub mod report;
+pub mod resume;
 pub(crate) mod scope;
 pub mod tool;
 pub(crate) mod unnamed;
@@ -31,6 +32,7 @@ use crate::{
 use electricity_bytecode::{LeafKind, NodeKind, Op, Region};
 use electricity_value::Value;
 use indexmap::IndexMap;
+use resume::Resume;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -609,7 +611,7 @@ pub(crate) fn execute_op<'a>(
     // body, a conditional branch, `use`'s own entry), never read from
     // an ambient flag here. `false` for an ordinary (non-resumed) run,
     // and for every call this crate made before this parameter existed.
-    resume_active: bool,
+    resume: Resume,
     // `cof run --resume` (#584): a finished `use`'s inputs, resolved
     // now, are checked against its recorded `meta.inputs` -- changed,
     // it reruns (and so does everything after it in the chain)
@@ -670,7 +672,7 @@ pub(crate) fn execute_op<'a>(
         // disabled check above, never before: a disabled effect is always
         // disabled, resume or not (Python's own `is_enabled` check comes
         // first too).
-        if resume_active {
+        if resume.is_saved() {
             if let Some(place) = &place {
                 if unnamed::saved_record(store, place, op)
                     .is_some_and(|record| unnamed::record_completed_ok(store, &record))
@@ -731,16 +733,7 @@ pub(crate) fn execute_op<'a>(
                 .await
                 .map(|()| ExecOutcome::Ran),
                 LeafKind::Use(use_op) => use_::execute_use(
-                    op,
-                    use_op,
-                    store,
-                    parent,
-                    ctx_chain,
-                    frame,
-                    run_ctx,
-                    observer,
-                    token,
-                    resume_active,
+                    op, use_op, store, parent, ctx_chain, frame, run_ctx, observer, token, resume,
                 )
                 .await
                 .map(|()| ExecOutcome::Ran),
@@ -777,16 +770,7 @@ pub(crate) fn execute_op<'a>(
             },
             NodeKind::Control(region) => match region {
                 Region::If { .. } => conditional::execute_conditional(
-                    op,
-                    store,
-                    parent,
-                    ctx_chain,
-                    frame,
-                    run_ctx,
-                    observer,
-                    token,
-                    resume_active,
-                    place,
+                    op, store, parent, ctx_chain, frame, run_ctx, observer, token, resume, place,
                 )
                 .await
                 .map(|()| ExecOutcome::Ran),
@@ -812,7 +796,7 @@ pub(crate) fn execute_op<'a>(
                         run_ctx,
                         observer,
                         token,
-                        resume_active,
+                        resume,
                         false,
                     )
                     .await
@@ -845,7 +829,7 @@ pub(crate) fn execute_op<'a>(
                     frame,
                     run_ctx,
                     observer,
-                    resume_active,
+                    resume,
                     place,
                     token,
                 )

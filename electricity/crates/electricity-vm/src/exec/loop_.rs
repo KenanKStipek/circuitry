@@ -8,6 +8,7 @@
 //! -- every pass here always starts at index 0.
 
 use super::condition_model::Judgement;
+use super::resume::{RegionResume, Resume};
 use super::unnamed::{RecordPlace, RecordRegion};
 use super::{
     CtxChain, CtxSource, cel_decision_inputs, decision_payload, execute_op, key, normalize_labels,
@@ -124,7 +125,7 @@ pub(crate) async fn execute_loop(
     // beyond the one actually resumed all rerun whole regardless of
     // this flag (this crate's own `resume_from`/`resume_pass`
     // computation below).
-    resume_active: bool,
+    resume: Resume,
     place: Option<RecordPlace>,
     token: &CancellationToken,
 ) -> Result<(), VmError> {
@@ -149,7 +150,7 @@ pub(crate) async fn execute_loop(
             op.labels.as_ref(),
             spec,
         );
-        if !resume_active {
+        if resume == Resume::No {
             super::unnamed::forget_records(store, &node, None);
         }
         (Some(node), Some(meta))
@@ -178,7 +179,7 @@ pub(crate) async fn execute_loop(
     // it) already covers, contiguous from `iter_0`; `resume_pass` is
     // that same index when its own `iter_<N>` node was saved (#573) --
     // it continues inside its body instead of running fresh.
-    let resume_eligible = resume_active
+    let resume_eligible = resume.is_saved()
         && is_named
         && matches!(
             (spec, flow),
@@ -1246,6 +1247,15 @@ fn set_pass_label(store: &Store, meta: &NodeRef, index: u32, label: Option<&str>
     store.set_leaf(meta, key("pass_labels"), Value::List(labels));
 }
 
+/// `core/loop.py::LoopRuntime._pass_resume`: what the pass *index* is told.
+fn pass_resume(index: u32, resume_pass: Option<u32>) -> Resume {
+    if Some(index) == resume_pass {
+        Resume::Saved
+    } else {
+        Resume::No
+    }
+}
+
 /// `core/loop.py::LoopRuntime._execute_body` -- runs *body_ops* once,
 /// in order, against *write_node*, rebuilding the within-pass overlay
 /// after every step. Returns this pass's own `{"executed_effects": [...],
@@ -1271,7 +1281,7 @@ async fn execute_body<'a>(
     // own `resume` parameter, true for exactly the one pass
     // `resume_pass` names (its caller's own job), positional within
     // this one pass the same way a chain/branch's own skip is.
-    resume_active: bool,
+    resume: Resume,
     // This pass's own 0-based index -- #861's own `pass` line and
     // `meta.pass_labels` key every entry by it, regardless of flow.
     iteration: u32,
@@ -1298,7 +1308,7 @@ async fn execute_body<'a>(
     if token.is_set() {
         return Err(VmError::Cancelled);
     }
-    if let (Some(_), Some(records), false) = (loop_name, &records, resume_active) {
+    if let (Some(_), Some(records), false) = (loop_name, &records, resume != Resume::No) {
         records.forget(store);
     }
     if label.is_some() {
@@ -1315,7 +1325,7 @@ async fn execute_body<'a>(
             observer.pass_started(loop_effect_path, iteration as usize, pass_label);
         }
     }
-    let mut resume_active = resume_active;
+    let mut region = RegionResume::new(resume);
     let mut executed: Vec<Value> = Vec::with_capacity(body_ops.len());
     let body_frame = match loop_name {
         // In a pass, paths begin with what is in the body.
@@ -1351,7 +1361,7 @@ async fn execute_body<'a>(
             run_ctx,
             observer,
             token,
-            resume_active,
+            region.goes_into(index),
             true,
             records.as_ref().and_then(|r| r.place(child_op, index)),
         )
@@ -1359,7 +1369,7 @@ async fn execute_body<'a>(
         {
             Ok(outcome) => {
                 if outcome == super::ExecOutcome::Ran {
-                    resume_active = false;
+                    region.ran();
                 }
                 executed.push(body_effect_record(child_op));
                 let local = local_writes_of(write_node, baseline, own_names);
@@ -1491,7 +1501,7 @@ async fn run_each_chain<'a>(
             run_ctx,
             observer,
             token,
-            Some(idx) == resume_pass,
+            pass_resume(idx, resume_pass),
             idx,
             op.label.as_ref(),
             &frame.effect_path(&op.path),
@@ -1690,7 +1700,7 @@ async fn run_each_tree<'a>(
                     run_ctx,
                     observer,
                     token,
-                    false,
+                    Resume::No,
                     idx,
                     op.label.as_ref(),
                     &frame.effect_path(&op.path),
@@ -2196,7 +2206,7 @@ async fn run_while<'a>(
             run_ctx,
             observer,
             token,
-            Some(iteration_count) == resume_pass,
+            pass_resume(iteration_count, resume_pass),
             iteration_count,
             op.label.as_ref(),
             &frame.effect_path(&op.path),

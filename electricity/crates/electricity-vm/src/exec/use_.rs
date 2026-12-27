@@ -75,6 +75,7 @@
 //! the CLI `-e` text-only one `build_input_namespace`'s own preamble
 //! builds) -- a minimal, additive visibility change, not a reshape of its behaviour.
 
+use super::resume::Resume;
 use crate::adapter::Adapter;
 use crate::exec::child_templates::{Around, render_child_document, render_child_text};
 use crate::exec::live_scope::LiveRoot;
@@ -2222,20 +2223,11 @@ pub(crate) async fn execute_use(
     run_ctx: &RunContext<'_>,
     observer: &dyn RunObserver,
     token: &CancellationToken,
-    resume_active: bool,
+    resume: Resume,
 ) -> Result<(), VmError> {
     let live_root = LiveRoot::new(ctx_chain, store, frame);
     execute_use_with_ctx(
-        op,
-        use_op,
-        store,
-        parent,
-        &live_root,
-        frame,
-        run_ctx,
-        observer,
-        token,
-        resume_active,
+        op, use_op, store, parent, &live_root, frame, run_ctx, observer, token, resume,
     )
     .await
 }
@@ -2268,7 +2260,7 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
     // `meta.inputs`/`meta.orchestration_sha256`/`meta.expect` -- the
     // exact saved values `_SavedChildRun` reads off the *prior* run's
     // own node (`UseRuntime.execute`'s own read-before-reset order).
-    resume_active: bool,
+    resume: Resume,
 ) -> Result<(), VmError> {
     let name = op
         .name
@@ -2294,7 +2286,7 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
     // resolved here too, once, rather than a second time at its old
     // call site further down.
     let record_children = record_children_enabled(run_ctx.runtime_config);
-    let saved_child_run: Option<SavedChildRun> = if resume_active && record_children {
+    let saved_child_run: Option<SavedChildRun> = if resume.is_saved() && record_children {
         let saved_expect = read_key(store, &meta_node, "expect");
         let expect_failed = matches!(&saved_expect, Value::Dict(d) if !is_truthy(d.get(&Value::Str("result".to_string()))));
         Some(SavedChildRun {
@@ -2830,7 +2822,11 @@ async fn run_isolated_inner(
             child_store.set_leaf(&child_store.root, key, value);
         }
     }
-    let resume_active = resume_prime.is_some();
+    let resume = if resume_prime.is_some() {
+        Resume::Saved
+    } else {
+        Resume::No
+    };
     if let Some(prime_entries) = resume_prime {
         child_store.root.borrow_mut().insert(
             Value::Str(CHILD_ROOT.to_string()),
@@ -2857,7 +2853,7 @@ async fn run_isolated_inner(
         run_ctx,
         &wrapped,
         token,
-        resume_active,
+        resume,
         true,
     )
     .await;
@@ -3360,7 +3356,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &run_ctx,
             &observer,
             &token,
-            false,
+            Resume::No,
         )
         .await
         .expect_err("a TemplateError-class expect failure must still fail the use effect");
@@ -3608,7 +3604,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &run_ctx,
             &observer,
             &token,
-            false,
+            Resume::No,
         )
         .await
         .expect("a model expect answered 'yes' must succeed");

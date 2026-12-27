@@ -33,6 +33,7 @@
 //! a [`super::CtxSource::Live`] entry instead -- see that module's own
 //! doc comment, and `exec::mod`'s own `CtxSource` doc comment, for why.
 
+use super::resume::{RegionResume, Resume};
 use super::{
     BoxExecFuture, CtxChain, CtxSource, effect_label, execute_op, interrupted_text, key,
     normalize_labels, store_err, wrap_effect_error,
@@ -146,7 +147,7 @@ pub(crate) fn execute_dynamic<'a>(
     // may skip a child whose saved node already finished without error
     // -- `core/dynamic.py::DynamicRuntime.resume`, decided by the
     // caller.
-    resume_active: bool,
+    resume: Resume,
     // `core/dynamic.py::DynamicRuntime.execute`'s own `ctx_override is
     // None` (issue #778's `push_bare_effect_scope`): `true` for the
     // document's real root, a `use`/decomposition/split child's own
@@ -175,9 +176,9 @@ pub(crate) fn execute_dynamic<'a>(
         // loop/`if`-branch overlay -- the same invariant `ensure_dict`'s
         // own `debug_assert!` already requires of it, just below), so
         // removing a key from it directly is safe.
-        let mut resume_active = resume_active;
-        if resume_active && op.resume_mode == electricity_bytecode::ResumeMode::Restart {
-            resume_active = false;
+        let mut resume = resume;
+        if resume.is_saved() && op.resume_mode == electricity_bytecode::ResumeMode::Restart {
+            resume = Resume::No;
             parent
                 .borrow_mut()
                 .shift_remove(&Value::Str(name.to_string()));
@@ -225,7 +226,7 @@ pub(crate) fn execute_dynamic<'a>(
         let meta_node = store
             .ensure_dict(&dyn_node, key("meta"))
             .map_err(store_err)?;
-        if !resume_active {
+        if resume == Resume::No {
             super::unnamed::forget_records(store, &dyn_node, None);
         }
         write_dynamic_meta_start(store, &meta_node, run_ctx, flow, op.labels.as_ref());
@@ -308,7 +309,7 @@ pub(crate) fn execute_dynamic<'a>(
                     run_ctx,
                     observer,
                     token,
-                    resume_active,
+                    resume,
                     true,
                 )
                 .await
@@ -330,7 +331,7 @@ pub(crate) fn execute_dynamic<'a>(
                     run_ctx,
                     observer,
                     token,
-                    resume_active,
+                    resume,
                 )
                 .await
             }
@@ -387,7 +388,7 @@ pub(crate) fn execute_dynamic<'a>(
                         run_ctx,
                         observer,
                         &finally_token,
-                        false,
+                        Resume::No,
                         false,
                     )
                     .await,
@@ -602,13 +603,13 @@ fn execute_chain<'a>(
     // is an [`super::ExecOutcome::Ran`] (`core/dynamic.py::
     // DynamicRuntime.execute`'s own `resume_active` local, chain-flow
     // branch: "positional, not per-effect").
-    resume_active: bool,
+    resume: Resume,
     // Whether its unnamed `if`s and loops leave a record (#1116): not in a
     // `finally:`, which always runs.
     keeps_records: bool,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
-        let mut resume_active = resume_active;
+        let mut region = RegionResume::new(resume);
         let records = super::unnamed::RecordRegion::of_group(write_node);
         for (index, child_op) in ops.iter().enumerate() {
             if token.is_set() {
@@ -623,7 +624,7 @@ fn execute_chain<'a>(
                 run_ctx,
                 observer,
                 token,
-                resume_active,
+                region.goes_into(index),
                 true,
                 records.place(child_op, index).filter(|_| keeps_records),
             )
@@ -635,7 +636,7 @@ fn execute_chain<'a>(
             let outcome = result
                 .map_err(|e| wrap_effect_error(&effect_label(container_name, child_op), e))?;
             if outcome == super::ExecOutcome::Ran {
-                resume_active = false;
+                region.ran();
             }
         }
         Ok(())
@@ -675,7 +676,7 @@ fn execute_tree<'a>(
     // dispatch); one that didn't finish reruns whole -- a tree branch
     // has no positional record to continue inside (this crate's own
     // `execute_op` doc comment on `ExecOutcome`).
-    resume_active: bool,
+    resume: Resume,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
         let n = branch_ops.len();
@@ -715,7 +716,7 @@ fn execute_tree<'a>(
         // is actually responsible for from *dyn_node* (which, under
         // resume, still carries the earlier run's children) before
         // dispatch.
-        if resume_active {
+        if resume.is_saved() {
             for (idx, branch_op) in branch_ops.iter().enumerate() {
                 let Some(branch_name) = &branch_op.name else {
                     let Some(place) = records.place(branch_op, idx) else {
@@ -750,6 +751,7 @@ fn execute_tree<'a>(
                 }
             }
         }
+        let region = RegionResume::new(resume);
         observer.register_tree_branches(&container_path, &branches);
 
         let container_name = op
@@ -772,6 +774,7 @@ fn execute_tree<'a>(
                 let branch_node = &branches[idx];
                 let tree_chain = &tree_chain;
                 let records = &records;
+                let region = &region;
                 async move {
                     if token.is_set() {
                         return (idx, Err(VmError::Cancelled));
@@ -785,7 +788,7 @@ fn execute_tree<'a>(
                         run_ctx,
                         observer,
                         token,
-                        resume_active,
+                        region.goes_into(idx),
                         false,
                         records.place(branch_op, idx),
                     )
