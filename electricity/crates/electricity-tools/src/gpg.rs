@@ -1,7 +1,7 @@
 //! `plugins/gpg.py`, ported: encrypt, decrypt, sign and verify with `gpg`.
 //!
-//! The passphrase goes to `gpg` as an argument, as in Python. It is in no
-//! error, no recorded argument and no recorded stderr.
+//! The passphrase goes to `gpg` in a file that only the user can read, as in
+//! Python. It is in no argument, no error and no recorded stderr.
 
 use crate::agent_cli::TempDirGuard;
 use crate::fs::{as_bool, expand_user_path, get, os_error, py_truthy, value_error};
@@ -10,29 +10,53 @@ use crate::subprocess_tool::{check_binary, output_of, process_exit, run_command,
 use crate::{CheckResult, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
 use electricity_value::{Dict, Value};
+use std::io::Write;
 
 const CANDIDATES: [&str; 2] = ["gpg", "gpg2"];
 const MASK: &str = "***";
 
 pub struct GpgPlugin;
 
-/// The `gpg` command, and the passphrase in it that no record may show.
+/// The `gpg` command, and the passphrase that no record may show.
 struct Command {
     argv: Vec<String>,
     passphrase: Option<String>,
+    /// Holds the file with the passphrase: only its user can open it, and it
+    /// is gone with this command, on every way out.
+    _folder: Option<TempDirGuard>,
+}
+
+/// A file in *folder* with the passphrase, for `gpg` to read.
+fn passphrase_file(folder: &TempDirGuard, passphrase: &str) -> Result<String, ToolError> {
+    let file = folder.path().join("passphrase");
+    let path = file.to_string_lossy().into_owned();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(&file)
+        .and_then(|mut file| file.write_all(passphrase.as_bytes()))
+        .map_err(|err| os_error(&err, &path))?;
+    Ok(path)
 }
 
 impl Command {
-    fn new(binary: String, passphrase: Option<String>) -> Self {
+    fn new(binary: String, passphrase: Option<String>) -> Result<Self, ToolError> {
         let mut command = Command {
             argv: vec![binary],
-            passphrase: passphrase.clone(),
+            passphrase: None,
+            _folder: None,
         };
         command.add(&["--batch", "--yes", "--quiet"]);
         if let Some(passphrase) = passphrase {
-            command.add(&["--pinentry-mode", "loopback", "--passphrase", &passphrase]);
+            let folder = TempDirGuard::new("tmp").map_err(|err| temp_dir_error(&err))?;
+            let file = passphrase_file(&folder, &passphrase)?;
+            command.add(&["--pinentry-mode", "loopback", "--passphrase-file", &file]);
+            command.passphrase = Some(passphrase);
+            command._folder = Some(folder);
         }
-        command
+        Ok(command)
     }
 
     fn add(&mut self, args: &[&str]) {
@@ -46,11 +70,12 @@ impl Command {
         }
     }
 
-    /// The arguments as `meta.raw` records them.
+    /// The arguments as `meta.raw` records them: the file with the passphrase
+    /// is another one in every run, and gone after it.
     fn recorded_args(&self) -> Value {
         let mut args = self.argv[1..].to_vec();
         if self.passphrase.is_some() {
-            if let Some(at) = args.iter().position(|arg| arg == "--passphrase") {
+            if let Some(at) = args.iter().position(|arg| arg == "--passphrase-file") {
                 args[at + 1] = MASK.to_string();
             }
         }
@@ -98,7 +123,7 @@ impl ToolPlugin for GpgPlugin {
             .ok_or_else(|| ToolError::message("gpg: binary not found on PATH."))?;
 
         let from_path = as_bool(get(&params, "from_path"), false);
-        let mut cmd = Command::new(binary, text("passphrase").map(Value::py_str));
+        let mut cmd = Command::new(binary, text("passphrase").map(Value::py_str))?;
         if as_bool(get(&params, "armor"), true) && matches!(mode.as_str(), "encrypt" | "sign") {
             cmd.add(&["--armor"]);
         }

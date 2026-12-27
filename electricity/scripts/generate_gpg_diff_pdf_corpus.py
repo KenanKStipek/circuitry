@@ -43,7 +43,7 @@ FAKE = r"""#!/bin/sh
 for arg in "$@"; do
   printf '%s\n' "$arg"
   case "$arg" in
-    *.patch|*/sig.asc|*/data.txt|*/input.html) printf '['; /bin/cat "$arg"; printf ']\n';;
+    *.patch|*/passphrase|*/sig.asc|*/data.txt|*/input.html) printf '['; /bin/cat "$arg"; printf ']\n';;
     *stdin*) printf '['; /bin/cat; printf ']\n';;
     *slow*) exec /bin/sleep 20;;
     *mute*) exit 4;;

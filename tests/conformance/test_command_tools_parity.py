@@ -1,7 +1,7 @@
 """What the command tools do on both engines and a case directory can't
 show (#1045): the bundled `agents/agent_loop.yml`, whole, with the `scripted`
-adapter against a throwaway repository, and a run that is stopped while a
-command of theirs is running.
+adapter against a throwaway repository, a run that is stopped while a
+command of theirs is running, and where `gpg` finds its passphrase (#1063).
 """
 
 from __future__ import annotations
@@ -222,3 +222,77 @@ def test_a_stopped_run_kills_the_command_that_is_running(
 
     assert ends[0][0] == 143
     assert ends[1] == ends[0]
+
+
+#: Writes down its arguments, its environment and what it finds of the
+#: passphrase, then ends as `$ENDS` says.
+_NOSY_GPG = """#!/bin/sh
+printf '%s\\n' "$@" > "$SEEN/args"
+env > "$SEEN/env"
+while [ "$1" != --passphrase-file ]; do shift; done
+echo "$2" > "$SEEN/file"
+cat "$2" > "$SEEN/passphrase"
+ls -ld "$(dirname "$2")" "$2" | cut -c1-10 > "$SEEN/access"
+[ "$ENDS" = well ] && exit 0
+[ "$ENDS" = badly ] && exit 2
+echo $$ > "$SEEN/pid.new"
+mv "$SEEN/pid.new" "$SEEN/pid"
+exec sleep 60
+"""
+
+_GPG_MODES = {
+    "encrypt": "recipient: a@x",
+    "decrypt": "armor: true",
+    "sign": "detached: true",
+    "verify": "signature: SIG",
+}
+
+
+@pytest.mark.parametrize("ends", ["well", "badly", "too late", "stopped"])
+@pytest.mark.parametrize("mode", sorted(_GPG_MODES))
+def test_only_a_file_that_is_gone_afterwards_has_the_passphrase(
+    mode: str, ends: str, tmp_path: Path, electricity_binary: Path
+) -> None:
+    passphrase = "circuitry-test-fake-passphrase-1063"
+    _script(tmp_path / "fakes" / "gpg", _NOSY_GPG)
+    limit = ", timeout_ms: 1000" if ends == "too late" else ""
+    params = f"{{mode: {mode}, {_GPG_MODES[mode]}, input: x, passphrase: {passphrase}}}"
+    document = f"effects:\n  - {{type: tool, name: it, provider: gpg, params: {params}{limit}}}\n"
+    (tmp_path / "d.yml").write_text(document, encoding="utf-8")
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "home").mkdir()
+
+    steps = []
+    for engine in ENGINES:
+        seen, temp = tmp_path / engine / "seen", tmp_path / engine / "temp"
+        seen.mkdir(parents=True)
+        temp.mkdir()
+        out = tmp_path / engine / "out.json"
+        env = harness._sandboxed_env(tmp_path, tmp_path / "home")
+        env |= {"SEEN": str(seen), "TMPDIR": str(temp), "ENDS": ends}
+        run = subprocess.Popen(
+            _command(
+                engine, electricity_binary, "d.yml", "--config", "config.json",
+                "--out", str(out), "--quiet",
+            ),
+            cwd=tmp_path, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            if ends == "stopped":
+                _wait_until((seen / "pid").exists, f"{engine} started gpg")
+                run.send_signal(signal.SIGINT)
+            run.wait(timeout=60)
+        finally:
+            run.kill()
+            run.wait(timeout=20)
+
+        said = {file.name: file.read_text(encoding="utf-8") for file in seen.iterdir()}
+        assert said["passphrase"] == passphrase, engine
+        assert said["access"].split() == ["drwx------", "-rw-------"], engine
+        assert passphrase not in said["args"] + said["env"], engine
+        assert Path(said["file"].strip()).is_relative_to(temp), engine
+        assert list(temp.iterdir()) == [], engine
+        step = json.loads(out.read_text(encoding="utf-8"))["prime"]["it"]
+        assert passphrase not in json.dumps(step["meta"].get("raw")), engine
+        steps.append((step["value"], step["meta"]["error"], step["meta"].get("exit_code")))
+    assert steps[1] == steps[0]

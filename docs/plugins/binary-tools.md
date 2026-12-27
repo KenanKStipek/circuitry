@@ -154,6 +154,5 @@ effect:
   **`weather`** are not `GenericSubprocessTool`-based and are out of
   scope for this page. Errors, `meta.stderr` and `meta.raw` of a `gpg` step
   show `***` in place of its `passphrase` (one that came from an input is
-  still in the saved `input`). `gpg` gets it as an
-  argument, though, so while it runs, other users of the computer can see it
-  in the process list.
+  still in the saved `input`). `gpg` reads it from a file that only you can
+  open and that is gone when the step ends; only its first line counts.

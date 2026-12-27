@@ -17,13 +17,16 @@ Params:
     signature.
   - ``signature`` (verify, str|path): signature to verify against.
   - ``passphrase`` (optional): for non-interactive operations. Passed
-    via ``--passphrase``; errors, ``meta.stderr`` and the arguments in
-    ``meta.raw`` show ``***`` in its place.
+    in a file (``--passphrase-file``) that only the user can read and that
+    is gone when the step ends, since every user of the computer can see a
+    command's arguments. Errors and ``meta.stderr`` show ``***`` in its
+    place, and the arguments in ``meta.raw`` in place of that file.
   - ``from_path`` (bool, default False).
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -40,11 +43,20 @@ _VALID_MODES = ("encrypt", "decrypt", "sign", "verify")
 _MASK = "***"
 
 
+def _passphrase_file(folder: str, passphrase: Any) -> str:
+    """A file in *folder* with the passphrase, for ``gpg`` to read."""
+    path = os.path.join(folder, "passphrase")
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+        file.write(os.fsencode(str(passphrase)))
+    return path
+
+
 def _recorded_args(cmd: list[str], passphrase: Any) -> list[str]:
-    """*cmd*'s arguments as ``meta.raw`` records them, without the passphrase."""
+    """*cmd*'s arguments as ``meta.raw`` records them: the file with the
+    passphrase is another one in every run, and gone after it."""
     args = cmd[1:]
     if passphrase:
-        args[args.index("--passphrase") + 1] = _MASK
+        args[args.index("--passphrase-file") + 1] = _MASK
     return args
 
 
@@ -72,11 +84,21 @@ class GpgPlugin:
         if binary is None:
             raise RuntimeError("gpg: binary not found on PATH.")
 
-        from_path = _as_bool(params.get("from_path"))
-        passphrase = params.get("passphrase")
         cmd: list[str] = [binary, "--batch", "--yes", "--quiet"]
-        if passphrase:
-            cmd += ["--pinentry-mode", "loopback", "--passphrase", str(passphrase)]
+        passphrase = params.get("passphrase")
+        if not passphrase:
+            return self._run(cmd, mode, params, timeout_seconds)
+        # Only its user can open the folder, and it is gone on every way out.
+        with tempfile.TemporaryDirectory() as folder:
+            file = _passphrase_file(folder, passphrase)
+            cmd += ["--pinentry-mode", "loopback", "--passphrase-file", file]
+            return self._run(cmd, mode, params, timeout_seconds)
+
+    def _run(
+        self, cmd: list[str], mode: str, params: dict[str, Any], timeout_seconds: int
+    ) -> ToolResult:
+        """Runs *cmd*, a ``gpg`` that has its passphrase, in *mode*."""
+        from_path = _as_bool(params.get("from_path"))
         if _as_bool(params.get("armor"), default=True) and mode in ("encrypt", "sign"):
             cmd.append("--armor")
 
@@ -107,7 +129,7 @@ class GpgPlugin:
         try:
             if mode == "verify":
                 return _run_verify(
-                    binary=binary,
+                    binary=cmd[0],
                     base_cmd=cmd,
                     params=params,
                     from_path=from_path,
@@ -137,7 +159,7 @@ class GpgPlugin:
             ) from exc
 
         return _build_result(
-            mode=mode, params=params, cmd=cmd, proc=proc, passphrase=passphrase
+            mode=mode, params=params, cmd=cmd, proc=proc, passphrase=params.get("passphrase")
         )
 
     def check(self) -> CheckResult:

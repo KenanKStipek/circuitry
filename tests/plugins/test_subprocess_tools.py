@@ -672,18 +672,22 @@ def test_gpg_passphrase_is_not_in_what_a_success_records(
     monkeypatch.setattr(shutil, "which", lambda n: f"/bin/{n}" if n == "gpg" else None)
     secret = "hunter2-super-secret"
     ran: list[str] = []
+    files: list[Path] = []
 
     def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
         ran.extend(cmd)
+        files.append(Path(cmd[cmd.index("--passphrase-file") + 1]))
+        assert files[0].read_text(encoding="utf-8") == secret
         return FakeProc(returncode=0, stdout="ok", stderr=f"used {secret}")
 
     monkeypatch.setattr(subprocess, "Popen", fake_run)
 
     result = GpgPlugin().execute(params={**params, "passphrase": secret})
 
-    assert ran[ran.index("--passphrase") + 1] == secret
+    assert not [arg for arg in ran if secret in arg]
+    assert not files[0].parent.exists()
     args = result.raw["args"]
-    assert args[args.index("--passphrase") + 1] == "***"
+    assert args[args.index("--passphrase-file") + 1] == "***"
     assert result.stderr == "used ***"
     assert secret not in repr(result)
 

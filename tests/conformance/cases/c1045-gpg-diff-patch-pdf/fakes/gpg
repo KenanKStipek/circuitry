@@ -5,7 +5,7 @@ pass=none
 mode=none
 while [ $# -gt 0 ]; do
   case "$1" in
-    --passphrase) pass="$2"; shift ;;
+    --passphrase-file) pass="$(cat "$2")"; shift ;;
     --encrypt|--decrypt|--sign|--detach-sign) mode="$1" ;;
   esac
   shift

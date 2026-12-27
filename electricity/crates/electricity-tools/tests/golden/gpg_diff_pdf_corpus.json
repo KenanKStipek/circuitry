@@ -1,5 +1,5 @@
 {
- "fake": "#!/bin/sh\nfor arg in \"$@\"; do\n  printf '%s\\n' \"$arg\"\n  case \"$arg\" in\n    *.patch|*/sig.asc|*/data.txt|*/input.html) printf '['; /bin/cat \"$arg\"; printf ']\\n';;\n    *stdin*) printf '['; /bin/cat; printf ']\\n';;\n    *slow*) exec /bin/sleep 20;;\n    *mute*) exit 4;;\n    *fail*) printf ' no: hunter2 \\n' >&2; exit 3;;\n  esac\ndone\nprintf 'note: hunter2\\n' >&2\n",
+ "fake": "#!/bin/sh\nfor arg in \"$@\"; do\n  printf '%s\\n' \"$arg\"\n  case \"$arg\" in\n    *.patch|*/passphrase|*/sig.asc|*/data.txt|*/input.html) printf '['; /bin/cat \"$arg\"; printf ']\\n';;\n    *stdin*) printf '['; /bin/cat; printf ']\\n';;\n    *slow*) exec /bin/sleep 20;;\n    *mute*) exit 4;;\n    *fail*) printf ' no: hunter2 \\n' >&2; exit 3;;\n  esac\ndone\nprintf 'note: hunter2\\n' >&2\n",
  "folders": {
   "first": [
    "gpg",
@@ -235,7 +235,7 @@
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--armor\n--recipient\na@x\n--encrypt\n<root>/home/plain.txt\n",
+    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n<temp>/passphrase\n[hunter2]\n--armor\n--recipient\na@x\n--encrypt\n<root>/home/plain.txt\n",
     "raw": {
      "mode": "encrypt",
      "args": [
@@ -244,7 +244,7 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--armor",
       "--recipient",
@@ -253,7 +253,7 @@
       "<root>/home/plain.txt"
      ]
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--armor\n--recipient\na@x\n--encrypt\n<root>/home/plain.txt\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n<temp>/passphrase\n[hunter2]\n--armor\n--recipient\na@x\n--encrypt\n<root>/home/plain.txt\n",
     "stderr": "note: ***\n",
     "exit_code": 0
    }
@@ -312,7 +312,7 @@
    "timeout": 60,
    "answer": {
     "error": "ProcessExitError",
-    "message": "gpg failed (exit 4): --batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\n***\n--armor\n--recipient\nmute@x",
+    "message": "gpg failed (exit 4): --batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n<temp>/passphrase\n[***]\n--armor\n--recipient\nmute@x",
     "exit_code": 4
    }
   },
@@ -341,7 +341,7 @@
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--decrypt\n",
+    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n<temp>/passphrase\n[hunter2]\n--decrypt\n",
     "raw": {
      "mode": "decrypt",
      "args": [
@@ -350,12 +350,12 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--decrypt"
      ]
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--decrypt\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n<temp>/passphrase\n[hunter2]\n--decrypt\n",
     "stderr": "note: ***\n",
     "exit_code": 0
    }
@@ -381,14 +381,14 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--decrypt",
       "--output",
       "stdin.txt"
      ]
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--decrypt\n--output\nstdin.txt\n[x]\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n<temp>/passphrase\n[hunter2]\n--decrypt\n--output\nstdin.txt\n[x]\n",
     "stderr": "note: ***\n",
     "exit_code": 0
    }
@@ -403,7 +403,7 @@
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\n12\n--decrypt\n",
+    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n<temp>/passphrase\n[12]\n--decrypt\n",
     "raw": {
      "mode": "decrypt",
      "args": [
@@ -412,12 +412,12 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--decrypt"
      ]
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\n12\n--decrypt\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n<temp>/passphrase\n[12]\n--decrypt\n",
     "stderr": "note: hunter2\n",
     "exit_code": 0
    }
@@ -459,7 +459,7 @@
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--armor\n--local-user\nstdin@x\n[x]\n--detach-sign\n",
+    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n<temp>/passphrase\n[hunter2]\n--armor\n--local-user\nstdin@x\n[x]\n--detach-sign\n",
     "raw": {
      "mode": "sign",
      "args": [
@@ -468,7 +468,7 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--armor",
       "--local-user",
@@ -476,7 +476,7 @@
       "--detach-sign"
      ]
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--armor\n--local-user\nstdin@x\n[x]\n--detach-sign\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n<temp>/passphrase\n[hunter2]\n--armor\n--local-user\nstdin@x\n[x]\n--detach-sign\n",
     "stderr": "note: ***\n",
     "exit_code": 0
    }
@@ -556,7 +556,7 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--verify",
       "<temp>/sig.asc",
@@ -564,7 +564,7 @@
      ],
      "binary": "<root>/first/gpg"
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--verify\n<temp>/sig.asc\n[SIG]\n<temp>/data.txt\n[text\n]\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n<temp>/passphrase\n[hunter2]\n--verify\n<temp>/sig.asc\n[SIG]\n<temp>/data.txt\n[text\n]\n",
     "stderr": "note: ***\n",
     "exit_code": 0
    }
@@ -670,7 +670,7 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--output",
       "fail",
@@ -679,7 +679,7 @@
      ],
      "binary": "<root>/first/gpg"
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--output\nfail\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n<temp>/passphrase\n[hunter2]\n--output\nfail\n",
     "stderr": " no: *** \n",
     "exit_code": 3
    }
@@ -1700,7 +1700,7 @@
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--- a\n+++ b\n@@ -1,12 +1 @@\n-#!/bin/sh\n-for arg in \"$@\"; do\n-  printf '%s\\n' \"$arg\"\n-  case \"$arg\" in\n-    *.patch|*/sig.asc|*/data.txt|*/input.html) printf '['; /bin/cat \"$arg\"; printf ']\\n';;\n-    *stdin*) printf '['; /bin/cat; printf ']\\n';;\n-    *slow*) exec /bin/sleep 20;;\n-    *mute*) exit 4;;\n-    *fail*) printf ' no: hunter2 \\n' >&2; exit 3;;\n-  esac\n-done\n-printf 'note: hunter2\\n' >&2\n+b\n",
+    "value": "--- a\n+++ b\n@@ -1,12 +1 @@\n-#!/bin/sh\n-for arg in \"$@\"; do\n-  printf '%s\\n' \"$arg\"\n-  case \"$arg\" in\n-    *.patch|*/passphrase|*/sig.asc|*/data.txt|*/input.html) printf '['; /bin/cat \"$arg\"; printf ']\\n';;\n-    *stdin*) printf '['; /bin/cat; printf ']\\n';;\n-    *slow*) exec /bin/sleep 20;;\n-    *mute*) exit 4;;\n-    *fail*) printf ' no: hunter2 \\n' >&2; exit 3;;\n-  esac\n-done\n-printf 'note: hunter2\\n' >&2\n+b\n",
     "raw": {
      "mode": "diff",
      "context": 3
