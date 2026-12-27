@@ -196,7 +196,7 @@ class DynamicDefinition:
     # Ctrl-C/cancellation (best effort, then the cancellation still
     # propagates). Always sequential, regardless of this dynamic's own
     # ``flow``. Only legal here and on the document root (``compiler``
-    # raises on any other effect type) — see guidebook ch. 5.
+    # raises on any other effect type) — see guidebook ch. 6.
     finally_effects: Sequence[EffectDef] = ()
 
     # Tree flow only. None (default) runs every child at once, as before
@@ -212,7 +212,7 @@ class DynamicDefinition:
     # itself absorbed by a child's own on_error: 'fail' propagates to this
     # dynamic's own parent (the default); 'skip'/'continue' record the error
     # on this dynamic's own meta and let the parent carry on, the same
-    # degradation a leaf effect's on_error gives (see guidebook ch. 5).
+    # degradation a leaf effect's on_error gives (see guidebook ch. 6).
     on_error: Literal["fail", "skip", "continue"] = "fail"
 
     # `cof run --resume` (#590): 'restart' runs an unfinished saved dynamic

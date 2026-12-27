@@ -142,7 +142,7 @@ async fn run_case(case: &CorpusCase) -> Ran {
     // leaving every other occurrence (there is none in this corpus)
     // alone.
     if let Some(error) = stdout_json.get("error").and_then(Json::as_str) {
-        let stripped = error.replace("<root>/", "");
+        let stripped = error.replace("<root>/", "").replace("<root>\\", "");
         stdout_json["error"] = Json::String(stripped);
     }
 

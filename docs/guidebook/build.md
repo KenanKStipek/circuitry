@@ -11,6 +11,13 @@ python scripts/build-guidebook.py --out DIR  # somewhere else
 
 It needs [pandoc](https://pandoc.org/) 3.x. The PDF additionally needs `xelatex` with `fontspec`, `fvextra`, `newunicodechar`, and the DejaVu fonts — on Debian/Ubuntu, `texlive-xetex texlive-latex-extra texlive-fonts-recommended lmodern fonts-dejavu` covers it. The figure and the EPUB cover are rasterised from `docs/assets/shape-of-the-language.svg` with `rsvg-convert` or, failing that, a headless Chromium found on `PATH`; without either the build still succeeds, minus the picture.
 
-What the assembly does, and nothing more: shifts every chapter heading down one level so the three acts become parts and the chapters become chapters; rewrites links between chapters into in-book anchors and links into the rest of the repository into GitHub URLs; turns the index page into an unnumbered introduction; and appends the [grammar](grammar.md) as an appendix. The chapters themselves are not modified.
+What the assembly does, and nothing more: puts the dedication, the acknowledgements and the preface of [`front.md`](front.md) at the front, and the version of Circuitry on the page after the title; shifts every chapter heading down one level so that the parts are on top; begins Part II with [its opening](part-2.md); rewrites links between chapters into in-book anchors and links into the rest of the repository into GitHub URLs; and adds the appendices. The chapters themselves are not modified, and this folder's index page is not in the book.
 
-Rebuild and commit both files whenever a chapter changes. `tests/docs/test_guidebook_examples.py` checks every YAML example in the chapters, so run `pytest tests/docs -q` first.
+Two appendices are written from the code: [Commands and options](options.md) and the [Catalog](catalog.md). When a command, an option, a tool, an adapter or a runtime plugin changes, run:
+
+```bash
+python scripts/generate-guidebook-appendices.py          # write both
+python scripts/generate-guidebook-appendices.py --check  # only say what is stale
+```
+
+Rebuild and commit both files whenever a chapter changes. `tests/docs/test_guidebook_examples.py` checks every YAML example in the chapters and every file in `examples/`, the running example as it stands after a chapter. So run `pytest tests/docs -q` first.

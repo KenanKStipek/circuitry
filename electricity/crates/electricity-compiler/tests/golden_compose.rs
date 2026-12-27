@@ -355,6 +355,9 @@ fn digest_mismatch(case: &Case) -> Option<String> {
 fn every_case_digest_matches_circuitry() {
     let text = include_str!("golden/compose.json");
     let cases: Vec<Case> = serde_json::from_str(text).expect("golden/compose.json is valid JSON");
-    let failures: Vec<String> = cases.iter().filter_map(digest_mismatch).collect();
+    // (Windows has no file that its owner can't read by its mode.)
+    let is_possible = |case: &&Case| cfg!(unix) || case.name != "prompts_file_unreadable";
+    let cases = cases.iter().filter(is_possible);
+    let failures: Vec<String> = cases.filter_map(digest_mismatch).collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

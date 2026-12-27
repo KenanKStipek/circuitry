@@ -190,7 +190,7 @@ for the SQL family, `effects.raw` for SurrealDB):
 
 The raw field is the tool plugin's own `ToolResult.raw` for a tool effect —
 redacted and size-capped the same way as `meta.raw` in state (see
-[Errors](guidebook/05-errors.md) /
+[Errors](guidebook/06-errors.md) /
 [orchestration-reference.md](orchestration-reference.md#tool)). It is
 always absent for a prompt effect.
 

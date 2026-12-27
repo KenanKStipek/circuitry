@@ -20,7 +20,7 @@ use electricity_compiler::{DocumentOrigin, compile_document, cycles, groups};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-const SMALL_STACK: usize = 2 * 1024 * 1024;
+const SMALL_STACK: usize = if cfg!(windows) { 4 } else { 2 } * 1024 * 1024;
 
 fn origin() -> DocumentOrigin {
     DocumentOrigin::File {

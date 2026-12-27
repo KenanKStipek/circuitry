@@ -562,11 +562,10 @@ fn delta_from_sse_shape(delta: Option<&Value>, has_schema: bool) -> Option<Agent
     }
 }
 
-/// `os.path.basename` on POSIX: the text after the last `/`, or the
-/// whole string when there is none (issue #520's settled question 14:
-/// no Windows work, so no `\`-aware variant).
+/// `os.path.basename`: the text after the last separator, or the whole
+/// string when there is none.
 fn os_path_basename(path: &str) -> &str {
-    match path.rfind('/') {
+    match path.rfind(std::path::is_separator) {
         Some(index) => &path[index + 1..],
         None => path,
     }
@@ -1046,8 +1045,8 @@ fn strip_trailing_zeros(s: &mut String) {
 /// B, `adapters/claude_code.py:53`/`adapters/pi.py:46` --
 /// `tempfile.TemporaryDirectory(prefix=...)`), added here rather than
 /// in `electricity-adapters` itself (additive to this, part A's own
-/// file -- issue #520's own part-A/part-B seam) because `libc`, needed
-/// for [`libc::mkdtemp`], is already a dependency of this crate; part
+/// file -- issue #520's own part-A/part-B seam) because what it needs
+/// is already a dependency of this crate; part
 /// B's own crate has no dependency on it, and issue #520
 /// asks for "no new crates and no new dependencies."
 ///
@@ -1075,47 +1074,9 @@ impl TempDirGuard {
     /// random suffix (`"circuitry-claude-"`/`"circuitry-pi-""),
     /// not a directory component of its own.
     pub fn new(prefix: &str) -> std::io::Result<Self> {
-        let mut base = absolutize(std::env::temp_dir())?;
-        base.push(format!("{prefix}XXXXXX"));
-        #[cfg(unix)]
-        {
-            use std::ffi::CString;
-            use std::os::unix::ffi::OsStrExt;
-            let mut template = CString::new(base.as_os_str().as_bytes())
-                .map_err(|_| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "temp dir prefix contains a NUL byte",
-                    )
-                })?
-                .into_bytes_with_nul();
-            // SAFETY: `template` is a NUL-terminated, mutable buffer
-            // long enough for `mkdtemp` to rewrite its own trailing
-            // `XXXXXX` in place; its return value is either that same
-            // pointer (success) or NULL with `errno` set (failure).
-            let result = unsafe { libc::mkdtemp(template.as_mut_ptr() as *mut libc::c_char) };
-            if result.is_null() {
-                return Err(std::io::Error::last_os_error());
-            }
-            let len = template
-                .iter()
-                .position(|&b| b == 0)
-                .unwrap_or(template.len());
-            let path = PathBuf::from(std::ffi::OsStr::from_bytes(&template[..len]));
-            Ok(TempDirGuard { path })
-        }
-        #[cfg(not(unix))]
-        {
-            // Issue #520's settled question 14: no Windows work --
-            // electricity builds and tests on Linux/macOS only, so this
-            // branch exists only so the crate still compiles on a
-            // third platform's own `cargo check`, never runs in CI.
-            let _ = base;
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "TempDirGuard::new is only implemented on Unix",
-            ))
-        }
+        let base = absolutize(std::env::temp_dir())?.join(prefix);
+        let path = electricity_platform::private_files::temp_dir(&base)?;
+        Ok(TempDirGuard { path })
     }
 
     pub fn path(&self) -> &std::path::Path {
@@ -1146,7 +1107,7 @@ fn absolutize(base: PathBuf) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use electricity_platform::test_support::make_executable;
 
     fn completed(stdout: &str, stderr: &str, exit_code: i32) -> process::Completed {
         process::Completed {
@@ -2022,8 +1983,10 @@ mod tests {
         );
     }
 
+    #[cfg(unix)] // Nobody needs a right to execute on Windows.
     #[tokio::test]
     async fn run_agent_cli_reports_a_non_executable_file() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!(
             "electricity-agent-cli-test-not-executable-{}",
             std::process::id()
@@ -2078,7 +2041,7 @@ mod tests {
             "#!/bin/sh\nfor v in CLAUDECODE ANTHROPIC_API_KEY NEUTRAL_VAR; do\n  if printenv \"$v\" >/dev/null 2>&1; then echo \"$v=set\"; else echo \"$v=unset\"; fi\ndone\n",
         )
         .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        make_executable(&script);
         // SAFETY: this test doesn't run in parallel with another test
         // reading these specific variable names.
         unsafe {
@@ -2130,7 +2093,7 @@ mod tests {
             "#!/bin/sh\necho \"claudecode=${CLAUDECODE:-unset} key=${ANTHROPIC_API_KEY:-unset} probe=${ALIAS_PROBE:-unset}\"\n",
         )
         .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        make_executable(&script);
         // Through `sh`, not the script directly: see issue #623.
         let cmd = vec!["sh".to_string(), script.to_string_lossy().into_owned()];
         let unset: Vec<String> = DEFAULT_UNSET_ENV.iter().map(|s| s.to_string()).collect();
@@ -2160,6 +2123,7 @@ mod tests {
         assert!(std::env::var("ALIAS_PROBE").is_err());
     }
 
+    #[cfg(unix)] // Windows has a variable as Unicode.
     #[tokio::test]
     async fn run_agent_cli_env_remove_keeps_a_non_utf8_inherited_variable_byte_for_byte() {
         // `env_remove` (never an `env` map, issue #520's settled question
@@ -2180,7 +2144,7 @@ mod tests {
             "#!/bin/sh\nprintenv AGENT_CLI_TEST_BAD_UTF8 | od -An -tx1 | tr -d ' \\n'\necho\nif printenv AGENT_CLI_TEST_TO_REMOVE >/dev/null 2>&1; then echo \"removed=set\"; else echo \"removed=unset\"; fi\n",
         )
         .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        make_executable(&script);
         // SAFETY: this test doesn't run in parallel with another test
         // reading these specific variable names; both are removed on
         // teardown before any other test can observe them.
@@ -2279,11 +2243,15 @@ mod tests {
         assert!(guard.path().is_dir());
         let name = guard.path().file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("circuitry-agent-cli-test-"));
-        let mode = std::fs::metadata(guard.path())
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o700);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(guard.path())
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
     }
 
     #[test]

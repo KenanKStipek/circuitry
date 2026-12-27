@@ -1023,6 +1023,7 @@ dependencies = [
  "electricity-cel",
  "electricity-config",
  "electricity-json",
+ "electricity-platform",
  "electricity-pyre",
  "electricity-schema",
  "electricity-template",
@@ -1042,10 +1043,10 @@ version = "0.3.0"
 dependencies = [
  "electricity-bytecode",
  "electricity-json",
+ "electricity-platform",
  "electricity-redaction",
  "electricity-value",
  "indexmap 2.15.0",
- "libc",
  "log",
  "regex",
  "sha2 0.10.9",
@@ -1056,6 +1057,14 @@ name = "electricity-json"
 version = "0.3.0"
 dependencies = [
  "electricity-value",
+]
+
+[[package]]
+name = "electricity-platform"
+version = "0.3.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
