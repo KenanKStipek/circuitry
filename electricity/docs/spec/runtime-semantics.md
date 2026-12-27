@@ -1838,6 +1838,14 @@ algorithm (document bytes plus every referenced prompt file's bytes, with
 no path label or length) against a saved state that recorded one, kept as
 a private, temporary compatibility fallback.
 
+Three more fields are there only for a run with `--from`, `--set` or `--until`
+(#1106, §8.5): `from` (`{"run_id", "step", "edited"}`: the earlier run, the step
+that it starts at or whose value was set, and the paths of all steps whose value
+was set), `reused` (`effects`, `ms`, `tokens_sent`, `tokens_received`, and
+`tokens_cached_in`, `tokens_cache_write` and `cost_usd` if a reused node has them;
+`ms` is that of the steps alone, not of the groups around them), and
+`stopped_after`, the path of the step that `--until` ended the run at.
+
 `completed_at` and `totals` are filled in on **every** exit path (success or
 failure, §6.5): `totals = {"wall_time_s", "effects_run", "tokens_sent",
 "tokens_received", "cost_usd"}`, computed **live** by `_TotalsAccumulator`
@@ -2096,6 +2104,37 @@ electricity's compiler checks the key's value, but its IR does not carry
 it; once electricity has `--resume`, the IR must carry `resume`, or a
 resumed run would silently continue such a scope.
 
+**`--from`, `--set` and `--until`** (#1106). `core/rewind.py` `rewind` and
+`electricity-vm`'s `rewind.rs` are the same pure function: from a saved state and
+a path, the state as it was when the run got to the step, a *cursor* (the place in
+the document, one level for each container on the way; the module's docstring has
+its form), and what is reused. A corpus that Python writes compares the two
+(`electricity/scripts/generate_rewind_corpus.py`).
+
+- The run gets the cursor instead of the resume flag. A container on the way
+  doesn't ask its nodes whether they finished: the cursor says which of its
+  effects are reused, which one is entered, and that the rest runs. A condition
+  on the way isn't asked. The branch is the recorded one, and the fields about what
+  the question cost go from the node into `last_run.reused`.
+- What comes after the step is dropped from the state: nodes, passes,
+  `completed_passes`, `failed_passes`, `pass_labels`, `last`, `collected`,
+  records of `meta.unnamed`, plans, and in `runtime.library_refs` the entries that only
+  dropped steps have used. The containers on the way are open again:
+  value and `completed_at` null, no error.
+- A reflector is entered in its last planning or in a plan of it. A record is put into
+  `meta.iterations` as soon as the plan is there, before it runs. If the run ends in the
+  plan, the record stays; a reflector that plans anew takes it off first.
+- In a `use`, the child's document has to have the recorded
+  `orchestration_sha256`, both when the start is looked for and when the run gets there.
+- `--until` is no cancellation. When the step has ended, the list of effects around it
+  stops: it asks the question that comes next (the condition of a following
+  `if`, or the `while` after the last step of a pass) and starts nothing more.
+  Each `finally:` on the way out runs whole. A container that was left has value, `error` and
+  `completed_at` null, so an ordinary `--resume` goes on in it. If the container ends
+  through the step itself (it was the last one, or it failed and the failure was
+  absorbed), the container ends as always, and the list around it stops.
+- Preflight leaves out a tool that isn't ready if only reused steps need it.
+
 ### 8.6 Config keys that affect a run
 
 Under electricity's explicit-config-only design ("no discovery, no `cof
@@ -2163,7 +2202,8 @@ way a bare `json.dumps(payload)` call does.
 | `v` | Format version, `1`. |
 | `seq` | Strictly increasing in file order, starting at `0`. |
 | `ts` | Wall-clock UTC, millisecond precision, `isoformat(timespec="milliseconds")` with the `+00:00` suffix replaced by `Z`. |
-| `ev` | `run_start`, `dispatch`, `start`, `pass`, `end`, `progress`, `report`, `decision` or `run_end`. A reader skips an `ev` value it doesn't know, so a reader built before `report`/`progress`/`decision`/`pass` existed (#605/#674/#628/#861) still reads the rest of the stream fine. |
+| `reused` | `from` (`run_id`, `step`, `edited`), then the fields of `last_run.reused` (§8.1). Once, right after `run_start`, and only for a run with `--from` or `--set` (#1106). |
+| `ev` | `run_start`, `reused`, `dispatch`, `start`, `pass`, `end`, `progress`, `report`, `decision` or `run_end`. A reader skips an `ev` value it doesn't know, so a reader built before `report`/`progress`/`decision`/`pass`/`reused` existed (#605/#674/#628/#861/#1106) still reads the rest of the stream fine. |
 | `config` | `run_start` only, between `orchestration` and `engine` — after `label` when the run has one (#752). The `--config` file's name (its last path component), the same form `orchestration` already uses (`cof run --config some/dir/X.json` → `"X.json"`; `electricity some/dir/X.json doc.yml` → `"X.json"`) — never the full path given, never resolved or made absolute. `null` on `cof` when no `--config` was given: discovery (`CIRCUITRY_CONFIG`, project, global) can merge more than one file, so there is no single path to report. `electricity run <doc>` (issue #728) discovers a config the same way and is `null` there too; only the legacy `electricity <config.json> <doc>` form always has one, its config argument being a required positional. Always present. |
 | `label` | On `run_start`, right after `orchestration`, present only when the run has one (#752): the document's own top-level `name:` template (#908), rendered and cleaned, or `--label`'s literal text, cleaned the same way — whichever the run resolved to. On an effect's own `start`, right after `path`, present only when that effect has one (#861): its own `label:`, rendered against the same context its other templates see at that moment, cleaned the same way (`core/label.py::clean_label`/`electricity_template::clean_label`) and scrubbed the way every other text an event line or the state already carries is (`cli/redaction.py::redact`/`electricity_redaction::redact`) — a run's own label never could carry a secret (it renders before anything resolves one), an effect's can. On `pass` (below), that pass's own label, by the identical rule. Absent (never `null`) when the template was absent, or the result was empty after cleaning, so an unlabelled run or effect produces a byte-for-byte unchanged line. |
 | `id` | Present on `start`/`end` only. Unique per effect *instance* — a loop pass or a tree branch each get their own — from one counter, incremented under the same lock as every write. An unnamed loop's repeated pass, or several `flow: tree` branches sharing one path, still pair `start` with the right `end`: `EventLog` keeps a per-thread stack keyed by path (`threading.local`), since one effect instance's `start` and `end` always arrive on the same thread (including nested instances) — `on_start` pushes, `on_complete` pops. **An `end` whose `start` was not seen carries `id: null`** (and no `ms`) rather than erroring — popping from an empty per-path stack is simply treated as a double-fire or an unseen start, not a bug to raise on. None of the reference's own `fire_effect_complete` call sites double-fire for one instance today, so this cannot actually happen from `cof` itself; it is a defensive invariant for any reader, and for any other engine (or any future composed observer) that might call `on_complete` without a matching `on_start`. electricity's own `EventLog` (`electricity/src/events.rs`) has no per-thread stack — it has no threads to key one by — but gives the same observable pairing: `on_start` returns the instance id it assigned instead of pushing it onto thread-local storage, and the caller hands that same id back to `on_complete`, which removes it from wherever it sits on *path*'s own stack (by id, never by position, so two overlapping instances at the same path — an unnamed `flow: tree` loop's own concurrent passes — still pair correctly even when they finish out of start order). A completion whose id isn't found on that stack gets the same `id: null`/no-`ms` treatment as the reference's own unseen-start case. |

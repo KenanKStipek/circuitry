@@ -151,7 +151,14 @@ Circuitry can't tell which of the old results still fit the new document. You ca
 cof run triage.yml --resume last --force
 ```
 
-The three answers stayed, and the run went on with the group in which `gh` had failed. But if you have changed the template of a step that was done, `--force` keeps its old answer. Then start from the beginning.
+The three answers stayed, and the run went on with the group in which `gh` had failed. But if you have changed the template of a step that was done, `--force` keeps its old answer. Then say where to start:
+
+```bash
+cof run triage.yml --state runs/7.json --out runs/7b.json \
+  --from prime.drafts.reply --force
+```
+
+`--from` keeps what comes before that step, and runs the step and everything after it. [The reference](../orchestration-reference.md#run-from-a-step) also says how to give a step an answer of your own, and how to end a run after a step.
 
 An **input** can change, too: `--resume last -e labels='["urgent"]'`. The run then goes on, with a warning that names the old value and the new one. Whatever is done keeps the result that it got from the old value. The exception is a `use`: if it gets something else now, it runs again, with everything after it.
 

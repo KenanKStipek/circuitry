@@ -330,7 +330,7 @@ def catalog() -> str:
 
 #: Options, variables and settings (with `: true` or `: false`) in the command line's plain texts.
 _CODE = re.compile(
-    r"(?<![\w-])--[a-z][a-z-]*|CIRCUITRY_[A-Z_]*[A-Z]|(?<![\w/.])[a-z_]{3,}(?:\.(?:[a-z_]{3,}|<\w+>))+(?:: (?:true|false)\b)?"
+    r"(?<![\w-])--[a-z][a-z-]*|CIRCUITRY_[A-Z_]*[A-Z]|(?<![\w/.])[a-z_]{3,}(?:\.(?:[a-z_][a-z0-9_]{2,}|<\w+>))+(?:: (?:true|false)\b)?"
 )
 
 
