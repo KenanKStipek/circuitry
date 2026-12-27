@@ -134,7 +134,7 @@ studio/
 ## Safety
 
 - **Opening never runs anything.** Opening a folder or a document only reads.
-- **The first run of a document asks,** when it needs more than calling a model: which commands, files, network or environment it will use, in the words of `cof trust`. The answer holds until the document changes in what it needs. A document from a library has an answer of its own, for its bytes as they are: the one that `cof trust`, `cof run` and electricity share.
+- **The first run of a document asks,** when it needs more than calling a model: which commands, files, network or environment it will use, in the words of `cof trust`. It also shows what the document sets for its own run and `cof trust` would mark in a project’s config, such as the program of an adapter or the address that prompts are sent to, with the value, and it names the documents it uses that aren’t found or can’t be read. The answer holds until the document changes in any of that. A document from a library has an answer of its own, for its bytes as they are: the one that `cof trust`, `cof run` and electricity share.
 - **What a model wrote is text.** Prompts, replies and values are shown as text, or as Markdown without HTML. Nothing in them is loaded, and a link opens in the browser only when it is clicked.
 - **The page has no powers of its own:** a strict Content-Security-Policy, no remote content, and only the commands that the shell declares for this window. A command takes a file of the open folder or a known run, never any path.
 - **Secrets** are never read for display. Settings hold no keys.

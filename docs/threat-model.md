@@ -403,6 +403,20 @@ intended for a trusted document, not a leak, but it means a trusted
 document's endpoint choice can run against the host's existing credentials
 for that block.
 
+**Circuitry Studio asks where the engines don't.** There a document runs by a
+click, so before its first run the Studio says what the user's own document
+needs: the capabilities of [Section 9](#9-capability-consent-for-a-document-that-is-not-the-users-own)
+and each setting of its `runtime:` and `plugins:` that `cof trust` would mark in
+a project's config, with its value and the reason. A yes holds for what was
+shown: another tool, or another value of the same setting, is asked about again.
+A used document that isn't found, or that electricity can't read, is named too,
+since `cof` may be able to run it. A setting that is only a limit
+(`timeout_seconds`, `max_output_mb`) isn't asked about, nor what a `use:` child
+sets, which no engine reads. A library document has the one consent that
+`cof trust` and both engines share. The question protects a click, not the
+engines: `cof run` and `electricity run` in a terminal trust the same file as
+before.
+
 ### 7. Project config files
 
 `circuitry.config.json` or `config.json` in the working directory is
