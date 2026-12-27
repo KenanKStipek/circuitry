@@ -1,7 +1,8 @@
 import { createContext, createSignal, useContext, type Accessor } from "solid-js";
-import type { AppInfo, Core, Settings, Theme } from "./core/core";
+import type { AppInfo, Core, OpenedFolder, Settings, Theme } from "./core/core";
 import type { DrawingControls } from "./drawing/Drawing";
 import { toast } from "./kit/toast";
+import { createWriting } from "./write/writing";
 import { nextTheme, themeInUse, themeNamed, withFollowSystem, withTheme } from "./themes/choose-theme";
 
 /** The screens with a tab, in the order of their keys, `0` to `4`. */
@@ -18,6 +19,9 @@ export const SCREEN_NAMES: Record<Screen, string> = {
   settings: "Settings",
 };
 
+/** What the person is about to leave while these files have changes that aren't saved. */
+export type Leaving = { files: string[]; go: () => void };
+
 export type StudioStart = { core: Core; themes: Theme[]; settings: Settings; info: AppInfo; systemDark: Accessor<boolean> };
 
 /** What is on screen, and what a person can do to it. */
@@ -25,13 +29,16 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const [screen, setScreen] = createSignal<Screen>("runs");
   const [lastTab, setLastTab] = createSignal<Tab>("runs");
   const [settings, setSettings] = createSignal(saved);
-  const [folder, setFolder] = createSignal(info.folder);
+  const [folder, setFolder] = createSignal<OpenedFolder | null>(null);
+  /** The folders opened lately, the last one first. */
+  const [recent, setRecent] = createSignal<string[]>([]);
   const [previewed, setPreviewed] = createSignal<string | null>(null);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [narrow, setNarrow] = createSignal(false);
   const [drawerOpen, setDrawerOpen] = createSignal(false);
-  const [drawing, setDrawing] = createSignal<DrawingControls | null>(null);
+  // A drawing takes its controls back while it is taken off the page.
+  const [drawing, setDrawing] = createSignal<DrawingControls | null>(null, { ownedWrite: true });
 
   const failed = (error: unknown) => toast.error(String(error instanceof Error ? error.message : error));
   // One save after the other, so that the last change is the one that stays.
@@ -39,6 +46,37 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const change = (next: Settings) => {
     setSettings(next);
     saving = saving.then(() => core.saveSettings(next)).catch(failed);
+  };
+
+  const writing = createWriting({ core, failed });
+  const [leaving, setLeaving] = createSignal<Leaving | null>(null);
+  const [newDocumentOpen, setNewDocumentOpen] = createSignal(false);
+  const [differenceOpen, setDifferenceOpen] = createSignal(false);
+
+  /** Goes on at once if all is saved, and asks otherwise. */
+  const leave = (files: string[], go: () => void) => {
+    const unsaved = writing.unsaved().filter(({ path }) => files.includes(path));
+    if (unsaved.length === 0) go();
+    else setLeaving({ files: unsaved.map(({ path }) => path), go });
+  };
+  const allFiles = () => writing.open().map(({ path }) => path);
+  const showTab = (next: Tab) => {
+    setPreviewed(null);
+    setDrawerOpen(false);
+    setLastTab(next);
+    setScreen(next);
+  };
+  const showFolder = async (opening: Promise<OpenedFolder | null>, byHand: boolean) => {
+    try {
+      const opened = await opening;
+      if (opened) setFolder(opened);
+      core.recentFolders().then(setRecent, failed);
+      if (!opened) return;
+      if (byHand) showTab("write");
+      await writing.openFolder(opened);
+    } catch (error) {
+      failed(error);
+    }
   };
 
   const used = () => themeInUse(settings(), systemDark());
@@ -49,6 +87,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     themes,
     screen,
     settings,
+    /** The folder that is open. */
     folder,
     paletteOpen,
     setPaletteOpen,
@@ -58,6 +97,11 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     setNarrow,
     drawerOpen,
     setDrawerOpen,
+    /** What is in the drawer: this screen's left pane, in a window that has no room for it. */
+    drawerTitle: () => {
+      if (!narrow()) return null;
+      return screen() === "settings" ? "Themes" : screen() === "write" && folder() ? "Files" : null;
+    },
     /** The drawing on this screen, if there is one. */
     drawing,
     setDrawing,
@@ -66,12 +110,33 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     usedTheme: used,
     /** The theme that the window has now: the previewed one, or the one in use. */
     shownTheme: () => themeNamed(themes, shownName()),
-    show(next: Tab) {
-      setPreviewed(null);
-      setDrawerOpen(false);
-      setLastTab(next);
-      setScreen(next);
+    show: showTab,
+    /** The files that are open for writing. */
+    writing,
+    /** What is asked before unsaved changes are left. */
+    leaving,
+    leave,
+    stay: () => setLeaving(null),
+    /** Leaves without saving, or once everything is saved. */
+    async leaveNow(how: "save" | "discard") {
+      const asked = leaving();
+      setLeaving(null);
+      if (how === "save") {
+        for (const path of asked?.files ?? []) {
+          if (await writing.savePath(path)) continue;
+          // The question about it is in the text.
+          showTab("write");
+          return;
+        }
+      }
+      asked?.go();
     },
+    leaveWindow: () => leave(allFiles(), () => void core.leave().catch(failed)),
+    closeFile: (path: string) => leave([path], () => writing.close(path)),
+    newDocumentOpen,
+    setNewDocumentOpen,
+    differenceOpen,
+    setDifferenceOpen,
     openSettings() {
       setScreen("settings");
       // In a narrow window the list of themes is in the drawer, and it's what one comes for.
@@ -82,14 +147,13 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       setDrawerOpen(false);
       setScreen(lastTab());
     },
-    async openFolder() {
-      try {
-        const chosen = await core.chooseFolder();
-        if (chosen !== null) setFolder(chosen);
-      } catch (error) {
-        failed(error);
-      }
-    },
+    /** Opens the folder of the last time, once the page is there. */
+    openLastFolder: () => showFolder(core.openLastFolder(), false),
+    openFolder: () => leave(allFiles(), () => void showFolder(core.chooseFolder(), true)),
+    openRecentFolder: (path: string) => leave(allFiles(), () => void showFolder(core.openRecentFolder(path), true)),
+    /** The other folders that were opened lately. */
+    recentFolders: () => recent().filter((path) => path !== folder()?.path),
+    documentExamples: () => core.documentExamples(),
     /** Shows a theme without choosing it. */
     preview: (theme: Theme) => setPreviewed(theme.name),
     useTheme(theme: Theme) {

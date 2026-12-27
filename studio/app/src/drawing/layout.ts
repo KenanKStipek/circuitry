@@ -44,6 +44,7 @@ import {
   foldedNote,
   frameNote,
   isContainer,
+  isTree,
   mostPasses,
   noteOf,
   questionOf,
@@ -473,8 +474,7 @@ class Drawer {
       this.reflector(inner, step, own, room, level, stretch);
       bottom = BACK_BOTTOM;
     } else {
-      const tree = step.kind === "dynamic" && step.flow === "tree";
-      inner.put(this.stepsAndFinally(own, last, tree, id, room, level + 1, stretch), 0, 0);
+      inner.put(this.stepsAndFinally(own, last, isTree(step), id, room, level + 1, stretch), 0, 0);
     }
 
     const marks = mostPasses(step);
@@ -643,9 +643,10 @@ class Drawer {
   private leastWidth(step: Step, level: number): number {
     const isFrame = isContainer(step) && step.steps.length > 0 && !this.isFolded(step, level);
     if (!isFrame) return LEAST_STEP;
-    const isTree = step.kind === "dynamic" && step.flow === "tree";
     const own = step.steps.filter(({ branch }) => branch !== "finally");
-    const inside = isTree ? this.leastBeside(own, level + 1) : Math.max(...own.map((inner) => this.leastWidth(inner, level + 1)));
+    const inside = isTree(step)
+      ? this.leastBeside(own, level + 1)
+      : Math.max(...own.map((inner) => this.leastWidth(inner, level + 1)));
     return 2 * FRAME_PAD + Math.max(inside, LEAST_STEP);
   }
 

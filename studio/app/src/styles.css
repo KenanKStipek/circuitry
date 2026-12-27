@@ -53,13 +53,16 @@
 
 @import "./kit/kit.css";
 @import "./drawing/drawing.css";
+@import "./write/write.css";
+@import "./write/editor.css";
 
 @layer base {
   html,
   body,
   #app {
     height: 100%;
-    overflow: hidden;
+    /* Not even scrolled to something that has the focus: the window's lines stay where they are. */
+    overflow: clip;
   }
   body {
     background: var(--c-background);
@@ -120,10 +123,18 @@
     color: var(--c-accent-primary);
     font-weight: 700;
   }
+  .top h1,
   .top .about {
     overflow: hidden;
+    min-width: 40px;
     text-overflow: ellipsis;
     line-height: 1.4;
+  }
+  .top .about {
+    flex-shrink: 9;
+  }
+  .top button {
+    flex: none;
   }
   .screen-tabs {
     display: flex;
@@ -279,6 +290,23 @@
     font: 450 14.5px/1 var(--sans);
     white-space: nowrap;
   }
+  /* What has no room is left out whole. */
+  .keys-here {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    align-items: center;
+    gap: 0 24px;
+    height: 34px;
+    overflow: hidden;
+  }
+  /* Makes the first line as high as the footer. The next ones are below it. */
+  .keys-here::before {
+    height: 34px;
+    margin-right: -24px;
+    content: "";
+  }
   .keys kbd {
     margin-right: 7px;
     color: var(--c-accent-primary);
@@ -294,6 +322,14 @@
     place-items: center;
     margin: auto;
     text-align: center;
+  }
+
+  .recent {
+    display: grid;
+    gap: 6px;
+    justify-items: center;
+    margin-top: 6px;
+    font: 450 14.5px/1.4 var(--mono);
   }
 
   /* The command palette and the help sheet. */

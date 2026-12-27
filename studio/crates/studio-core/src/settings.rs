@@ -47,13 +47,12 @@ struct Stored {
     #[serde(flatten)]
     settings: Settings,
     folder: Option<PathBuf>,
+    /// The folders that were opened, the last one first.
+    folders: Vec<PathBuf>,
 }
 
-/// Circuitry's own `config.json`, for the person with this home folder. `electricity-config` has
-/// the same function, but doesn't compile on Windows yet (#1025); a test compares the two.
-fn global_config_path(home: &Path) -> PathBuf {
-    home.join(".config").join("circuitry").join("config.json")
-}
+/// So many of the folders that were opened are remembered.
+const LATELY: usize = 8;
 
 /// The settings file.
 pub struct SettingsFile {
@@ -64,7 +63,7 @@ impl SettingsFile {
     /// `studio.json`, beside the `config.json` of the person with this home folder.
     pub fn in_home(home: &Path) -> Self {
         SettingsFile {
-            path: global_config_path(home).with_file_name("studio.json"),
+            path: electricity_config::global_config_path(home).with_file_name("studio.json"),
         }
     }
 
@@ -84,11 +83,19 @@ impl SettingsFile {
         })
     }
 
+    /// The folders that were opened lately and are still there, the last one first.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        let folders = self.read().folders.into_iter();
+        folders.filter(|folder| folder.is_dir()).collect()
+    }
+
     pub fn save_folder(&self, folder: &Path) -> Result<(), String> {
-        self.write(&Stored {
-            folder: Some(folder.to_path_buf()),
-            ..self.read()
-        })
+        let mut stored = self.read();
+        stored.folders.retain(|known| known != folder);
+        stored.folders.insert(0, folder.to_path_buf());
+        stored.folders.truncate(LATELY);
+        stored.folder = Some(folder.to_path_buf());
+        self.write(&stored)
     }
 
     /// The defaults stand in for a file that is missing or can't be read.
@@ -140,14 +147,6 @@ mod tests {
         (home, file)
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn circuitrys_config_is_where_electricity_looks_for_it() {
-        let home = Path::new("home");
-        let expected = electricity_config::global_config_path(home);
-        assert_eq!(global_config_path(home), expected);
-    }
-
     #[test]
     fn a_first_start_has_the_defaults_and_writes_nothing() {
         let (home, file) = file();
@@ -178,6 +177,21 @@ mod tests {
         file.save_folder(home.path()).unwrap();
         file.save_settings(Settings::default()).unwrap();
         assert_eq!(file.folder().as_deref(), Some(home.path()));
+    }
+
+    #[test]
+    fn the_folders_opened_lately_are_kept_with_the_last_one_first() {
+        let (home, file) = file();
+        let folder = |index: usize| home.path().join(index.to_string());
+        for index in 0..=LATELY {
+            std::fs::create_dir(folder(index)).unwrap();
+            file.save_folder(&folder(index)).unwrap();
+        }
+        file.save_folder(&folder(3)).unwrap();
+        std::fs::remove_dir(folder(5)).unwrap();
+        let expected = [3, 8, 7, 6, 4, 2, 1].map(folder);
+        assert_eq!(file.folders(), expected);
+        assert_eq!(file.folder(), Some(folder(3)));
     }
 
     #[test]
