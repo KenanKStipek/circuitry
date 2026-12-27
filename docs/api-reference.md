@@ -162,8 +162,8 @@ request is a JSON object: `orchestration_path`, and optionally `state`, `dry_run
   what a document wants to give out, its interface says.
 - **To keep the runs** is up to the service's owner, with
   [`runtime.persistence`](postgres-persistence.md) in the service's configuration:
-  the state of each run is saved then, under its `run_id`. A request can't name a
-  file to write. One with an `out_path` is refused with a 400 before anything runs,
+  the state of each run that gets as far as its first step is saved then, under its
+  `run_id`. A request can't name a file to write. One with an `out_path` is refused with a 400 before anything runs,
   whatever the value is, `null` too
   ([why](threat-model.md#8-the-rest-trigger-service)).
 

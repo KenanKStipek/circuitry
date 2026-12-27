@@ -257,8 +257,10 @@ class RestTriggerService:
         # wrapped under the `input` namespace before the run sees them.
         initial_state = migrate_legacy_state(payload.get("state", {}))
         runtime = initial_state.setdefault("runtime", {})
-        # The answer's `run_id` is this run's, never one that the caller sent.
+        # What the run notes about itself is never what the caller sent: its id is
+        # in the answer, and a backend that couldn't be read gets no snapshot.
         runtime.pop("last_run", None)
+        runtime.pop("persistence", None)
         runtime["trigger"] = {
             "interface": "rest",
             "request_id": request_id,

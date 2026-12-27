@@ -512,7 +512,10 @@ has that win outright. Implementation:
 
 **Residual risk.** `orchestration_root` confines *which file* a request can
 name; the document it points to is otherwise limited the same way any
-REST/MCP-reached document is (see §6 above). A host that wires this up still
+REST/MCP-reached document is (see §6 above). With `runtime.persistence`, a
+snapshot has what the caller sent, and a `cof run` of the same file without a state
+of its own starts from the newest one: give the service a backend or a table of its
+own. A host that wires this up still
 needs to choose its own transport-level protections (TLS, network ACLs) —
 this class has none.
 

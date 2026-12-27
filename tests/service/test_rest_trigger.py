@@ -460,6 +460,33 @@ def test_rest_trigger_never_answers_with_a_run_id_of_the_caller(tmp_path: Path) 
     assert "run_id" not in response.body["runtime"]["last_run"]
 
 
+def test_rest_trigger_keeps_a_failed_run_whatever_the_caller_says(tmp_path: Path) -> None:
+    """`load_failed` is what the run itself notes when it can't read the backend,
+    and then it saves nothing there."""
+    _write_shell_document(
+        tmp_path / "doc.yml",
+        interface="interface:\n  inputs:\n    who: {type: string, required: true}",
+    )
+    kept = tmp_path / "kept.jsonl"
+    persistence = {"enabled": True, "backend": "jsonl-file", "path": str(kept)}
+    svc = RestTriggerService(
+        allow_unauthenticated=True,
+        orchestration_root=tmp_path,
+        config=CircuitryConfig(runtime={"persistence": persistence}),
+    )
+    state = {"runtime": {"persistence": {"status": "load_failed"}}}
+
+    response = svc.handle_http_request(
+        method="POST",
+        path="/v1/triggers/run",
+        headers={},
+        body=json.dumps({"orchestration_path": "doc.yml", "state": state}),
+    )
+
+    assert response.status_code == 500
+    assert [json.loads(line)["ok"] for line in kept.read_text().splitlines()] == [False]
+
+
 @pytest.mark.parametrize(
     "out_path", ["out.json", "runs/out.json", "doc.yml", "../out.json", ".", "", None, 1, {}]
 )
