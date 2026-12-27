@@ -1,0 +1,21 @@
+name: c1102-provider-names-model-routing-on
+adapter: scripted
+model: model-big
+effects:
+  - {type: prompt, name: both, provider: "scripted:other-model", template: "Hello"}
+  - {type: prompt, name: named, model: named-model, template: "Hello"}
+  - {type: prompt, name: plain, template: "Hello"}
+  - {type: prompt, name: adapter_only, provider: scripted, template: "Hello"}
+  - type: prompt
+    name: both_fail
+    provider: "scripted:other-model"
+    on_error: skip
+    template: "Hello"
+  - type: prompt
+    name: chain_answers
+    provider: "scripted:other-model"
+    template: "Hello"
+  - type: prompt
+    name: fallback_answers
+    provider_fallbacks: ["scripted:third-model"]
+    template: "Hello"

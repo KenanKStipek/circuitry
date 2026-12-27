@@ -1,0 +1,6 @@
+{"v":1,"seq":0,"ts":"2026-12-27T09:37:01.117Z","ev":"run_start","run_id":"56dc84f0-14fb-4b65-8d5a-7d6725258804","orchestration":"orchestration.yml","label":"c1082-attempts-failed-prompt-tokens","config":"config.json","engine":"cof 0.3.0","pid":45579}
+{"v":1,"seq":1,"ts":"2026-12-27T09:37:01.120Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-27T09:37:01.123Z","ev":"start","id":1,"path":"prime.v"}
+{"v":1,"seq":3,"ts":"2026-12-27T09:37:01.149Z","ev":"end","id":1,"path":"prime.v","ok":false,"ms":26,"error":"could not parse a yes/no answer from 'perhaps'","tokens_sent":50,"tokens_received":10,"tokens_cached_in":11,"tokens_cache_write":5}
+{"v":1,"seq":4,"ts":"2026-12-27T09:37:01.150Z","ev":"end","id":0,"path":"prime","ok":true,"ms":30}
+{"v":1,"seq":5,"ts":"2026-12-27T09:37:01.150Z","ev":"run_end","ok":true}

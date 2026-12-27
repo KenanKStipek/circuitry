@@ -1,4 +1,4 @@
-"""Cross-source resolution for `use ref:`, with recorded commit pins.
+"""Cross-source resolution for `use ref:`, and the record of what was used.
 
 A `use` effect's `ref:` used to be a curation-only lookup. It now resolves
 through the same :class:`~circuitry.cli.library_sources.LibraryRegistry` the
@@ -7,11 +7,13 @@ CLI uses, so an orchestration can compose across every configured source:
 * bare refs (`utilities/critique`) search sources in precedence order;
 * source-qualified refs (`hub:utilities/critique`) hit exactly that source.
 
-Remote (github) sources are served from a SHA-pinned local cache, so every
-resolution against one is recorded as a **pin** — source, ref, commit SHA, and
-the cache path it resolved to. Pins land in the run state at
-``runtime.library_refs``, which is what makes a re-run reproducible from cache
-with the network unplugged.
+Every entry that a run uses is recorded as a **pin**: source, ref, path and,
+for a remote (github) source, the commit that its cache was at. The run state
+has them at ``runtime.library_refs``, one list for the run, however deep a
+document was used. They are a record. Nothing reads them to choose a commit: a
+ref always resolves to what the cache has now, and only ``cof library refresh``
+changes that. A resumed run goes on with the saved list, and warns about a ref
+that is at another commit since.
 
 A ref whose source has never been refreshed is a *configuration* failure, not a
 runtime one: :func:`check_use_refs` walks the static `use` graph at
@@ -21,6 +23,7 @@ command needed, so a run never dies half-way through for a missing cache.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,8 +32,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..cli.library_sources import LibraryRegistry, LibrarySource
 
-#: Key under which pins accumulate on the shared mutable runtime config.
-#: Private (leading underscore) by the same convention as `_use_call_stack`.
+#: Where the runtime config has the run's :class:`LibraryPins`. A `use` hands its
+#: child a copy of that dict, which has the same object.
 PINS_KEY = "_library_pins"
 
 #: Where pins surface in the serialised run state.
@@ -132,34 +135,58 @@ def resolve_ref(
     )
 
 
+class LibraryPins:
+    """Every library entry that a run has used, each once, in the order of their
+    first use. Branches of a tree add to it at the same time.
+
+    *saved* is what the run that is being resumed had on its list."""
+
+    def __init__(self, saved: Any = None) -> None:
+        entries = saved if isinstance(saved, list) else []
+        self._pins: list[dict[str, Any]] = [dict(p) for p in entries if isinstance(p, dict)]
+        #: The commit that the resumed run used last, by ref and source.
+        self._saved_commits = {
+            (pin.get("ref"), pin.get("source")): pin["sha"]
+            for pin in self._pins
+            if isinstance(pin.get("sha"), str)
+        }
+        self._warnings: list[str] = []
+        self._lock = threading.Lock()
+
+    def record(self, resolved: ResolvedRef) -> None:
+        pin = resolved.as_pin()
+        with self._lock:
+            if not any(_same_entry(known, pin) for known in self._pins):
+                self._pins.append(pin)
+            if resolved.sha is None:
+                return
+            # Taken out, so that it is said once for each ref.
+            before = self._saved_commits.pop((resolved.ref, resolved.source), resolved.sha)
+            if before != resolved.sha:
+                self._warnings.append(
+                    f"use {resolved.ref!r}: it is at commit {resolved.sha[:7]} now; "
+                    f"the run that is being resumed used {before[:7]}."
+                )
+
+    def entries(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(pin) for pin in self._pins]
+
+    def take_warnings(self) -> list[str]:
+        """The warnings since the last call."""
+        with self._lock:
+            taken, self._warnings = self._warnings, []
+            return taken
+
+
+def _same_entry(one: dict[str, Any], other: dict[str, Any]) -> bool:
+    return all(one.get(key) == other.get(key) for key in ("ref", "source", "path", "sha"))
+
+
 def record_pin(runtime_config: dict[str, Any] | None, resolved: ResolvedRef) -> None:
-    """Append a pin to the run's shared runtime config, deduped by identity.
-
-    The runtime config dict is threaded through every nested `use`, so pins
-    recorded deep in a chain still reach the root run state.
-    """
-    if runtime_config is None:
-        return
-    pins = runtime_config.setdefault(PINS_KEY, [])
-    if not isinstance(pins, list):  # pragma: no cover - defensive
-        return
-    identity = (resolved.ref, resolved.source, str(resolved.path))
-    for existing in pins:
-        if not isinstance(existing, dict):
-            continue
-        if (existing.get("ref"), existing.get("source"), existing.get("path")) == identity:
-            return
-    pins.append(resolved.as_pin())
-
-
-def collect_pins(runtime_config: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """Every pin recorded during a run, in resolution order."""
-    if not runtime_config:
-        return []
-    pins = runtime_config.get(PINS_KEY)
-    if not isinstance(pins, list):
-        return []
-    return [dict(p) for p in pins if isinstance(p, dict)]
+    """Put *resolved* on the list of the run that *runtime_config* belongs to."""
+    if runtime_config is not None:
+        runtime_config.setdefault(PINS_KEY, LibraryPins()).record(resolved)
 
 
 def check_use_refs(
@@ -240,7 +267,9 @@ def _notice(source: LibrarySource) -> str | None:
 
 
 def _refresh_message(ref: str, unfetched: list[tuple[str, str]]) -> str:
-    commands = " ".join(f"`cof library refresh {name}`" for name, _ in unfetched)
+    from ..cli.library_sources import refresh_command
+
+    commands = " ".join(f"`{refresh_command(name)}`" for name, _ in unfetched)
     detail = " ".join(notice for _, notice in unfetched)
     return (
         f"use ref {ref!r} cannot be resolved: {detail} "

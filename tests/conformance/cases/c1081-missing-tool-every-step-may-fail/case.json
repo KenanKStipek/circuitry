@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #1081 (a missing program is a warning where every step that needs it may fail)",
+  "description": "awk is not there. Each step that needs it has on_error: skip or continue itself, or a group around it does (a dynamic, for its finally and an if inside it too, or a loop with break or continue): one warning, the run begins, and each step fails with the reason in meta.error.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "windows_skip": "its path, /does/not/exist/awk, names no drive, so it is no absolute path"
+}

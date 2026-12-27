@@ -13,8 +13,8 @@
 //! (itself mirroring `preflight.py::CheckResult`) rather than reusing
 //! it, for the same dependency-direction reason.
 
-use crate::allowlist::{format_list, walk_orchestration_refs};
-use electricity_bytecode::{ConditionMode, condition_mode};
+use crate::allowlist::{effects_or_steps, format_list, type_of, walk_orchestration_refs};
+use electricity_bytecode::{ConditionMode, condition_mode, condition_tool};
 use electricity_value::Value;
 use std::collections::HashMap;
 
@@ -453,6 +453,123 @@ pub fn classify_preflight_results(
                 message: Some(message),
             },
         ));
+    }
+    (hard, soft)
+}
+
+/// `allowlist.py::ToolUsage`: one step's use of a tool, its own or its
+/// `mode: decision` condition's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ToolUsage {
+    effect_name: String,
+    /// Whether the run goes on when the step fails: its own `on_error` says
+    /// so, or that of a group around it.
+    may_fail: bool,
+}
+
+/// `allowlist.py::collect_tool_usages`: for each tool that *document* uses,
+/// every step that needs it. Walks as [`walk_orchestration_refs`] does.
+fn collect_tool_usages(document: &Value) -> HashMap<String, Vec<ToolUsage>> {
+    let mut usages = HashMap::new();
+    if let Some(orch) = document.as_dict() {
+        walk_tool_usages(effects_or_steps(orch), false, &mut usages);
+        walk_tool_usages(get(orch, "finally"), false, &mut usages);
+    }
+    usages
+}
+
+fn walk_tool_usages(
+    effects: Option<&Value>,
+    group_may_fail: bool,
+    usages: &mut HashMap<String, Vec<ToolUsage>>,
+) {
+    let Some(Value::List(effects)) = effects else {
+        return;
+    };
+    for effect in effects.iter().filter_map(Value::as_dict) {
+        let etype = type_of(effect);
+        let goes_on = match etype.as_str() {
+            "loop" => ["break", "continue"],
+            _ => ["skip", "continue"],
+        };
+        let may_fail = group_may_fail || normalized_on_error(effect, &goes_on) != "fail";
+        let tool = match etype.as_str() {
+            "tool" => get(effect, "provider")
+                .and_then(Value::as_str)
+                .map(electricity_value::pycompat::py_strip),
+            _ => condition_tool(effect),
+        };
+        if let Some(tool) = tool.filter(|tool| !tool.is_empty()) {
+            usages.entry(tool.to_string()).or_default().push(ToolUsage {
+                effect_name: effect_name_or_unnamed(effect_name_of(effect).as_deref()),
+                may_fail,
+            });
+        }
+        // An `if`'s own `on_error` is about its condition alone: a step in a
+        // branch that fails goes past it.
+        let inside = match etype.as_str() {
+            "if" | "conditional" => group_may_fail,
+            _ => may_fail,
+        };
+        let children: &[Option<&Value>] = match etype.as_str() {
+            "dynamic" => &[effects_or_steps(effect), get(effect, "finally")],
+            "reflector" => &[effects_or_steps(effect)],
+            "if" | "conditional" => &[get(effect, "then"), get(effect, "else")],
+            "loop" => &[get(effect, "body")],
+            _ => &[],
+        };
+        for effects in children {
+            walk_tool_usages(*effects, inside, usages);
+        }
+    }
+}
+
+/// The part of `runtime_shim.py::classify_preflight_results` about tools
+/// (`_classify_missing_tool`), for what [`classify_preflight_results`] left
+/// hard: a tool that isn't ready is soft when each step that needs it may
+/// fail, or a group around it (#1081). *known_tool_names* are the tools that
+/// build: one that doesn't (no such name, wrong settings) is a mistake, and
+/// never optional.
+pub fn classify_missing_tools(
+    document: &Value,
+    results: Vec<PreflightResult>,
+    known_tool_names: &[&str],
+) -> ClassifiedPreflightResults {
+    let usages = collect_tool_usages(document);
+    let mut hard = Vec::new();
+    let mut soft = Vec::new();
+    for (label, mut result) in results {
+        let missing = label.strip_prefix("tool:").filter(|_| !result.ok);
+        let Some(tool) = missing.filter(|tool| known_tool_names.contains(tool)) else {
+            hard.push((label, result));
+            continue;
+        };
+        let names = |may_fail: bool| -> Vec<String> {
+            let steps = usages.get(tool).into_iter().flatten();
+            let steps = steps.filter(|step| step.may_fail == may_fail);
+            steps.map(|step| step.effect_name.clone()).collect()
+        };
+        let (optional, required) = (names(true), names(false));
+        if optional.is_empty() {
+            hard.push((label, result));
+            continue;
+        }
+        let decides = match required.is_empty() {
+            true => format!(
+                "effects {} will fail and the run goes on",
+                format_list(&optional)
+            ),
+            false => format!("required by effects {}", format_list(&required)),
+        };
+        let mut message = format!("tool '{tool}' unavailable; {decides}");
+        if let Some(reason) = non_empty_message(&result.message) {
+            message.push_str(&format!(" ({reason})"));
+        }
+        result.message = Some(message);
+        match required.is_empty() {
+            true => soft.push((label, result)),
+            false => hard.push((label, result)),
+        }
     }
     (hard, soft)
 }

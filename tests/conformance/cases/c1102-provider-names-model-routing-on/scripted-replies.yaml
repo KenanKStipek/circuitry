@@ -1,0 +1,13 @@
+prime.both: [{text: "Hi"}]
+prime.named: [{text: "Hi"}]
+prime.plain: [{text: "Hi"}]
+prime.adapter_only: [{text: "Hi"}]
+prime.both_fail:
+  - {error: {kind: invalid_request, message: "no answer"}}
+  - {error: {kind: invalid_request, message: "no answer"}}
+prime.chain_answers:
+  - {error: {kind: invalid_request, message: "no answer"}}
+  - {text: "Hi"}
+prime.fallback_answers:
+  - {error: {kind: invalid_request, message: "no answer"}}
+  - {text: "Hi"}

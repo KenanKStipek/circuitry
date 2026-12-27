@@ -219,6 +219,12 @@ pub fn kill_own_group(pid: u32) {
     kill_group(pid);
 }
 
+/// The same, and whether nothing is left: a job ends all at once.
+pub fn kill_own_group_and_look(pid: u32) -> bool {
+    kill_group(pid);
+    true
+}
+
 /// Whether the process *pid* or anything it started is running, for one that
 /// this run started or a service of another one.
 pub fn group_is_running(pid: u32) -> bool {

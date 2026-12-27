@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #1082 (the last attempt of a failed prompt has its token counts)",
+  "description": "A boolean prompt with retries and a fallback that no reply satisfies: every meta.attempts entry, the last one included, has the token counts of its own last call (cache reads and writes too, where the provider reports them), and the node's own tokens_sent/tokens_received stay null.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

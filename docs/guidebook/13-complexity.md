@@ -266,7 +266,7 @@ resolves to a model.
 
 **The band says one thing and the model is another.** `band heavy · model molmo3:8b · why explicit` is no contradiction. The score would have chosen the large model, but somebody has named the small one.
 
-**A step has its own provider.** The band chooses only the model. A step with `provider: openai` asks OpenAI for `molmo3:8b`, and fails. Name both, as in chapter 11: with `provider: "openai:gpt-6-luna"`, the step uses that model whatever the band is. `meta.model` has its name then, but `meta.model_reason` says `router` or `default`, and not `explicit`.
+**A step has its own provider.** The band chooses only the model. A step with `provider: openai` asks OpenAI for `molmo3:8b`, and fails. Name both, as in chapter 11: with `provider: "openai:gpt-6-luna"`, the step uses that model whatever the band is, and `meta.model_reason` is `explicit`.
 
 **A new model, and the old line.** The line depends on what your small model can do. When you change the model, look for the line again.
 

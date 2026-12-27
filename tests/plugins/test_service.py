@@ -1478,6 +1478,39 @@ def test_signal_after_popen_returns_before_started_is_recorded_still_ends_the_se
     assert not (state_dir / "untracked.json").exists(), "a record was left for a cancelled start"
 
 
+class _Ended(BaseException):
+    """In place of the end of this process."""
+
+
+def test_a_second_signal_kills_a_service_that_has_no_record_yet(
+    monkeypatch: pytest.MonkeyPatch, plugin: ServicePlugin
+) -> None:
+    """#1083: with its record it may outlive the run, since a later `stop`
+    finds it. Without one, nothing would."""
+    pids: list[int] = []
+    alive_at_the_end: list[bool] = []
+
+    def _second_signal(pid: int) -> str | None:
+        pids.append(pid)
+        get_token().end_process(130)
+        return None
+
+    def _fake_exit(code: int) -> None:
+        alive_at_the_end.append(_pid_alive(pids[0]))
+        raise _Ended
+
+    monkeypatch.setattr(service_mod, "process_start_time", _second_signal)
+    monkeypatch.setattr(os, "_exit", _fake_exit)
+    try:
+        with pytest.raises(_Ended):
+            plugin.execute(
+                params={"action": "start", "name": "early", "command": ["sleep", "60"]}
+            )
+    finally:
+        get_token().reset()
+    assert alive_at_the_end == [False]
+
+
 def test_a_start_that_fails_after_popen_still_closes_its_own_region(
     monkeypatch: pytest.MonkeyPatch,
     plugin: ServicePlugin,

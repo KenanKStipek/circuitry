@@ -75,6 +75,7 @@ from .library_sources import (
     FolderSource,
     LibraryFetchError,
     RefreshResult,
+    refresh_command,
 )
 
 GITHUB_API_BASE = "https://api.github.com"
@@ -218,7 +219,7 @@ class GitHubSource:
             return None
         return (
             f"Library source {self.name!r} ({self.repo}@{self.ref}) has not been "
-            f"fetched yet — run `cof library refresh {self.name}`."
+            f"fetched yet — run `{refresh_command(self.name)}`."
         )
 
     # -- refresh ------------------------------------------------------------

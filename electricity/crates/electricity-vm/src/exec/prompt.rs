@@ -1180,21 +1180,12 @@ fn finish_failure(
             // itself in the loop (#668): completed_at, and error -- a
             // chain-exhaustion failure's entry held only that attempt's
             // own last fallback error, not the wrapped "All adapter
-            // attempts failed: ..." text `message` wraps it in. Tokens
-            // follow meta's own null-on-failure fields, not the last
-            // fallback try's usage, still readable inside this entry's
-            // own fallback_attempts.
+            // attempts failed: ..." text `message` wraps it in. The tokens
+            // stay those of the attempt's last call (#1082); meta's own stay
+            // empty, because no reply counts as the prompt's.
             if let Some(last) = recorded_attempts.last_mut().and_then(Value::as_dict_mut) {
                 last.insert(key("completed_at"), completed_at);
                 last.insert(key("error"), Value::Str(redacted.clone()));
-                last.insert(key("tokens_sent"), Value::None);
-                last.insert(key("tokens_received"), Value::None);
-                // #627: follows meta's own absent-on-failure fields
-                // (never set outside the success branch), so any copy
-                // carried from the chain's last fallback entry is
-                // dropped here rather than resynced to a value.
-                last.shift_remove(&key("tokens_cached_in"));
-                last.shift_remove(&key("tokens_cache_write"));
             }
         } else {
             // This attempt never reached its own fallback chain (an
@@ -1362,30 +1353,31 @@ pub(crate) async fn execute_prompt(
         recorded_adapter = first.adapter;
         resolved_model = first.model;
     }
-    let mut model_reason = if explicit_model.is_some() {
+    // A model that `provider: "adapter:model"` names (#1102) is the first
+    // attempt's alone: the rest of the chain has `resolved_model`, and
+    // `chain_reason` says who chose that one.
+    let mut chain_reason = if explicit_model.is_some() {
         "explicit"
     } else if default_models::is_profile_model(run_ctx.runtime_config) {
         "profile"
     } else {
         "default"
-    }
-    .to_string();
+    };
+    let provider = prompt.provider.as_deref().unwrap_or("");
+    let from_provider = match parse_provider_token(provider, run_adapter) {
+        (_, "") => None,
+        named => Some(named),
+    };
+    let (recorded_adapter, recorded_model, model_reason) = match from_provider {
+        Some((adapter, model)) => (adapter.to_string(), model.to_string(), "explicit"),
+        None => (recorded_adapter, resolved_model.clone(), chain_reason),
+    };
 
     set_leaf(store, &meta_node, "created_at", now_iso());
     set_leaf(store, &meta_node, "completed_at", Value::None);
     set_leaf(store, &meta_node, "adapter", Value::Str(recorded_adapter));
-    set_leaf(
-        store,
-        &meta_node,
-        "model",
-        Value::Str(resolved_model.clone()),
-    );
-    set_leaf(
-        store,
-        &meta_node,
-        "model_reason",
-        Value::Str(model_reason.clone()),
-    );
+    set_leaf(store, &meta_node, "model", Value::Str(recorded_model));
+    set_leaf(store, &meta_node, "model_reason", Value::from(model_reason));
     set_leaf(
         store,
         &meta_node,
@@ -1479,26 +1471,14 @@ pub(crate) async fn execute_prompt(
     }
     if let Some(routed) = routed_model {
         unchosen = None;
-        set_leaf(
-            store,
-            &meta_node,
-            "adapter",
-            Value::Str(run_adapter.to_string()),
-        );
         resolved_model = routed;
-        model_reason = "router".to_string();
-        set_leaf(
-            store,
-            &meta_node,
-            "model",
-            Value::Str(resolved_model.clone()),
-        );
-        set_leaf(
-            store,
-            &meta_node,
-            "model_reason",
-            Value::Str(model_reason.clone()),
-        );
+        chain_reason = "router";
+        if from_provider.is_none() {
+            set_leaf(store, &meta_node, "adapter", Value::from(run_adapter));
+            let model = Value::Str(resolved_model.clone());
+            set_leaf(store, &meta_node, "model", model);
+            set_leaf(store, &meta_node, "model_reason", Value::from(chain_reason));
+        }
     }
     observer.write();
 
@@ -2067,6 +2047,9 @@ pub(crate) async fn execute_prompt(
                 set_leaf(store, &meta_node, "completed_at", completed_at.clone());
                 set_leaf(store, &meta_node, "adapter", Value::Str(winner_adapter));
                 set_leaf(store, &meta_node, "model", Value::Str(winner_model));
+                if recovered {
+                    set_leaf(store, &meta_node, "model_reason", Value::from(chain_reason));
+                }
                 if attempt_index > 0 {
                     set_leaf(
                         store,

@@ -863,6 +863,112 @@ def test_validate_fails_for_unknown_adapter_even_when_skippable(
     assert any("nosuchadapter" in e for e in result["errors"])
 
 
+# ---------- tools that every step can do without (#1081) ----------
+
+_NO_AWK = {"plugins": {"awk": {"binary": "/no-awk-here"}}}
+_AWK = "{type: tool, name: %s, provider: awk, params: {args: ['1'], stdin: x}%s}"
+
+
+def test_a_missing_tool_that_the_step_can_do_without_is_a_warning(tmp_path: Path) -> None:
+    p = _write(
+        tmp_path,
+        "orch.yml",
+        f"effects:\n  - {_AWK % ('related', ', on_error: skip')}\n"
+        "  - {type: yield, name: done, template: went on}\n",
+    )
+    config = CircuitryConfig(runtime=_NO_AWK)
+    checked = validate(p, config=config)
+    assert checked["ok"] is True
+    (warning,) = checked["warnings"]
+    assert warning.startswith(
+        "tool 'awk' unavailable; effects ['related'] will fail and the run goes on"
+    )
+    assert warning.endswith("(missing ['binary:awk'])")
+    result = run(
+        RunRequest(
+            orchestration_path=p,
+            state_path=None,
+            out_path=None,
+            dry_run=False,
+            validate_only=False,
+            initial_state={},
+            config=config,
+        )
+    )
+    assert result.ok is True
+    assert "no-awk-here" in result.state["prime"]["related"]["meta"]["error"]
+    assert result.state["prime"]["done"]["value"] == "went on"
+
+
+@pytest.mark.parametrize(
+    ("effects", "required_by"),
+    [
+        (f"- {{type: dynamic, name: g, on_error: skip, effects: [{_AWK % ('a', '')}]}}", None),
+        (
+            ("- {type: dynamic, name: g, on_error: skip, effects: [], "
+            f"finally: [{_AWK % ('a', '')}]}}"),
+            None,
+        ),
+        (
+            ("- {type: loop, name: l, on_error: break, each: {in: input.x, as: y}, "
+            f"body: [{_AWK % ('a', '')}]}}"),
+            None,
+        ),
+        (
+            ("- {type: if, name: i, on_error: skip, if: {mode: cel, expr: 'true'}, "
+            f"then: [{_AWK % ('a', '')}]}}\n- {_AWK % ('b', ', on_error: skip')}"),
+            ["a"],
+        ),
+        (f"- {_AWK % ('a', ', on_error: continue')}\n- {_AWK % ('b', '')}", ["b"]),
+        (f"- {_AWK % ('a', ', on_error: fail')}", []),
+    ],
+)
+def test_which_steps_make_a_missing_tool_required(
+    tmp_path: Path, effects: str, required_by: list[str] | None
+) -> None:
+    p = _write(tmp_path, "orch.yml", f"effects:\n{effects}\n")
+    results = preflight(p, CircuitryConfig(runtime=_NO_AWK))
+    hard, soft = classify_preflight_results(p, results, _NO_AWK)
+    if required_by is None:
+        assert (format_preflight_errors(hard), len(soft)) == ([], 1)
+        return
+    (error,) = format_preflight_errors(hard)
+    assert soft == []
+    assert (f"required by effects {required_by}" in error) is bool(required_by)
+
+
+@pytest.mark.parametrize("provider", ["no_such_tool", "rest_api"])
+def test_a_tool_that_is_a_mistake_is_never_optional(tmp_path: Path, provider: str) -> None:
+    """No such name, or settings that are wrong."""
+    runtime = {"plugins": {"rest_api": {"timeout_seconds": "soon"}}}
+    p = _write(
+        tmp_path,
+        "orch.yml",
+        f"effects:\n- {{type: tool, name: a, provider: {provider}, on_error: skip}}\n",
+    )
+    failed = [(f"tool:{provider}", CheckResult(ok=False, message="broken"))]
+    hard, soft = classify_preflight_results(p, failed, runtime)
+    assert (hard, soft) == (failed, [])
+
+
+def test_only_the_steps_that_ask_a_search_engine_need_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("BRAVE_API_KEY", raising=False)
+    p = _write(
+        tmp_path,
+        "orch.yml",
+        "effects:\n"
+        "- {type: tool, name: a, provider: web_search, on_error: skip, "
+        "params: {query: x, engine: brave}}\n"
+        "- {type: tool, name: b, provider: web_search, "
+        "params: {query: x, engine: duckduckgo}}\n",
+    )
+    hard, soft = classify_preflight_results(p, preflight(p, CircuitryConfig()))
+    assert format_preflight_errors(hard) == []
+    assert "effects ['a'] will fail" in format_preflight_warnings(soft)[0]
+
+
 def test_run_completes_ok_when_skippable_adapter_unavailable(
     tmp_path: Path,
 ) -> None:

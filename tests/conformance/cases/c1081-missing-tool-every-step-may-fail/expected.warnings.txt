@@ -1,0 +1,4 @@
+WARNING: Dynamic 'group': cleanup in 'finally' also failed (group.cleanup: awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk).) after the original failure (group.inside: awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk).)
+WARNING: Dynamic 'group': group.inside: awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk).; on_error=continue, continuing with the next effect
+WARNING: Dynamic 'outer': outer.maybe: deep: awk: configured runtime.plugins.awk.binary='/does/not/exist/awk' does not exist or is not executable (resolved: /does/not/exist/awk).; on_error=skip, continuing with the next effect
+WARNING: Loop 'twice': stopped after 2 iterations because max_iterations (2) was reached, not because the while-condition became false

@@ -4,7 +4,8 @@
 // Its step is a shell's `exec`; `windows.rs` of electricity-cli has the like.
 #![cfg(unix)]
 
-use electricity_tools::process::{RunOpts, kill_every_cleanup_process, run_tracked};
+use electricity_tools::process::{RunOpts, run_tracked};
+use electricity_tools::run_processes::kill_every_process;
 use electricity_value::CancellationToken;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
@@ -23,7 +24,7 @@ fn a_step_that_a_second_signal_kills_gets_no_further() {
             new_session: true,
             ..RunOpts::default()
         };
-        let token = CancellationToken::new_cleanup_scope();
+        let token = CancellationToken::new();
         let run = run_tracked(&command, &opts, &token, None, None, None);
         let done = runtime.block_on(run).map(|done| done.exit_code);
         went_on.send(done.ok()).unwrap();
@@ -33,7 +34,7 @@ fn a_step_that_a_second_signal_kills_gets_no_further() {
         assert!(Instant::now() < patience, "the step didn't start");
         std::thread::sleep(Duration::from_millis(10));
     }
-    kill_every_cleanup_process();
+    kill_every_process();
     let answer = step.recv_timeout(Duration::from_millis(500));
     std::fs::remove_dir_all(&folder).ok();
     assert_eq!(answer, Err(RecvTimeoutError::Timeout));

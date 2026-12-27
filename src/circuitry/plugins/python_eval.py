@@ -96,10 +96,11 @@ import math
 import multiprocessing
 import operator
 import signal
+from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from ..core.cancellation import get_token, poll_promptly
+from ..core.cancellation import deferred_signal_region, get_token, poll_promptly
 from ..preflight import CheckResult
 from .base import ToolResult
 
@@ -429,30 +430,32 @@ class PythonEvalPlugin:
             args=(code, mode, inputs, cpu_seconds, write_conn),
             daemon=True,
         )
-        try:
-            proc.start()
-        except Exception as exc:
-            read_conn.close()
+        # Registered from the start itself on, for the stretch where the
+        # parent is actually blocked waiting on it -- a cancelled run's
+        # signal handler (whichever thread holds the token; this call itself
+        # may be on a tree-flow branch's own worker thread, which a signal
+        # never reaches directly) kills this process the moment cancellation
+        # is requested rather than waiting out `wall_seconds` (#357
+        # follow-up). Killing the child closes its copy of `write_conn`,
+        # which is what unblocks `poll()`/`recv()` below -- the existing
+        # timeout/EOF handling after it covers the rest.
+        with ExitStack() as tracked:
+            try:
+                with deferred_signal_region(), get_token().starting():
+                    proc.start()
+                    tracked.enter_context(get_token().track_process(proc))
+            except Exception as exc:
+                read_conn.close()
+                write_conn.close()
+                raise RuntimeError(
+                    f"python_eval: failed to start the sandboxed process: {exc}"
+                ) from exc
+            # The child has its own copy of write_conn (forking doesn't close
+            # anything); the parent must close its copy too, or the pipe never
+            # reports EOF — and poll()/recv() below would block forever — if
+            # the child dies without ever sending a result.
             write_conn.close()
-            raise RuntimeError(
-                f"python_eval: failed to start the sandboxed process: {exc}"
-            ) from exc
-        # The child has its own copy of write_conn (forking doesn't close
-        # anything); the parent must close its copy too, or the pipe never
-        # reports EOF — and poll()/recv() below would block forever — if
-        # the child dies without ever sending a result.
-        write_conn.close()
 
-        # Registered only for the stretch where the parent is actually
-        # blocked waiting on it -- a cancelled run's signal handler
-        # (whichever thread holds the token; this call itself may be on a
-        # tree-flow branch's own worker thread, which a signal never
-        # reaches directly) kills this process the moment cancellation is
-        # requested rather than waiting out `wall_seconds` (#357 follow-up).
-        # Killing the child closes its copy of `write_conn`, which is what
-        # unblocks `poll()`/`recv()` below -- the existing timeout/EOF
-        # handling after it covers the rest.
-        with get_token().track_process(proc):
             # Poll-then-recv, not join()-then-recv: draining the pipe while
             # the child is still writing is what lets a result bigger than
             # the OS pipe buffer (tens of KiB) get through instead of

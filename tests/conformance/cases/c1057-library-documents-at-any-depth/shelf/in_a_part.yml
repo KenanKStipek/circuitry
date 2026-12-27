@@ -1,0 +1,2 @@
+effects:
+  - {type: yield, name: said, template: "in_a_part"}
