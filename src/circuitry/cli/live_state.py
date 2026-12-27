@@ -147,7 +147,6 @@ class LiveStateMirror:
                 state = self._pending
                 self._pending = None
             assert state is not None
-            self._next_due = time.monotonic() + self._interval
             # The mirror is for watchers: a failure here — expected (an
             # unencodable state, a disk error) or not (e.g. a RecursionError
             # out of the recursive compaction in saved_state.py on very deep
@@ -161,6 +160,8 @@ class LiveStateMirror:
             except Exception:
                 logger.exception("--live-state mirror write failed for %s", self._path)
                 self._had_failure = True
+            # From here on, and not from where it began: a slow disk gets its pause, too.
+            self._next_due = time.monotonic() + self._interval
 
     def _write(self, payload: str) -> None:
         try:
