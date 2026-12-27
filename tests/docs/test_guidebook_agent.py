@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +28,9 @@ from circuitry.api import run_orchestration
 from circuitry.cli.complexity_config import resolve_complexity_settings
 from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.document_consent import required_capabilities
-from circuitry.cli.runtime_shim import RunRequest, run
+from circuitry.cli.runtime_shim import RunRequest, RunResult, run
 from circuitry.cli.score import score_orchestration
+from circuitry.core.saved_state import dumps_saved_state
 from circuitry.core.tool import _HTTP_FAMILY_PROVIDERS
 from circuitry.plugins.capabilities import CAPABILITIES
 
@@ -798,3 +800,133 @@ def test_the_agent_reports_what_it_does_in_the_record_of_all_runs(
     else:
         assert last["level"] == "warning"
         assert last["message"].endswith("after three attempts: 1h30m is refused")
+
+
+def _continue(
+    document: Path,
+    replies: dict[str, str | None],
+    inputs: dict[str, Any] | None = None,
+    saved: dict[str, Any] | None = None,
+) -> RunResult:
+    """Run *document*, or go on from *saved*. A reply of None is a provider that
+    is down, and a prompt without any reply fails the run."""
+    down = {"error": {"kind": "invalid_request", "status": 400, "message": "down"}}
+    file = document.parent / "replies.json"
+    file.write_text(
+        json.dumps({p: [{"text": t} if t else down] for p, t in replies.items()}),
+        encoding="utf-8",
+    )
+    result = run(
+        RunRequest(
+            orchestration_path=document,
+            state_path=None,
+            out_path=None,
+            dry_run=False,
+            validate_only=False,
+            initial_state={"input": inputs or {}} if saved is None else saved,
+            adapter=ScriptedAdapter(replies_file=str(file)),
+            config=CircuitryConfig(),
+            resume=saved is not None,
+        )
+    )
+    # As `--out` writes it, and `--resume` reads it.
+    return replace(result, state=json.loads(dumps_saved_state(result.state)))
+
+
+@pytest.mark.parametrize("flow", ["chain", "tree"])
+def test_a_stopped_loop_goes_on_with_the_pass_that_is_missing(
+    flow: str, tmp_path: Path
+) -> None:
+    """The first document of the chapter, and what it says about `flow: tree`."""
+    document = yaml.safe_load(_blocks("17-resuming", "yaml")[0])
+    document["effects"][0]["flow"] = flow
+    file = tmp_path / "labels.yml"
+    file.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    path = "prime.labels.iter_{}.label"
+    inputs = {"open": ["1: a", "2: b", "3: c", "4: d"]}
+
+    first = _continue(
+        file, {path.format(n): "docs" if n < 2 else None for n in range(4)}, inputs
+    )
+    assert not first.ok
+    second = _continue(
+        file, {path.format(n): "speed" for n in (2, 3)}, saved=first.state
+    )
+
+    if flow == "chain":
+        assert second.ok, second.error
+        labels = second.state["prime"]["labels"]["collected"]["value"]
+        assert labels == ["docs", "docs", "speed", "speed"]
+    else:  # It asks for the first two again.
+        assert not second.ok
+        assert path.format(0) in (second.error or "")
+
+
+def _agent_of_chapter_17(repo: Path) -> Path:
+    shutil.copytree(EXAMPLES / "agent", repo.parent / "agent")
+    return Path(shutil.copy(EXAMPLES / "17-resuming.yml", repo.parent / "triage.yml"))
+
+
+def _finished(state: dict[str, Any], *path: str) -> str:
+    for name in path:
+        state = state[name]
+    return state["meta"]["completed_at"]
+
+
+def test_the_agent_goes_on_inside_the_document_that_was_stopped(repo: Path) -> None:
+    """What the figure of the chapter shows: only the plan and what follows it runs."""
+    agent = _agent_of_chapter_17(repo)
+    inputs = {"issue": ISSUE, "repo": str(repo)}
+    later = {
+        "prime.look.bug.plan": REPLIES["prime.plan"],
+        "prime.repair.attempts.iter_0.code": REPAIRED,
+    }
+    first = _continue(agent, {**REPLIES, "prime.look.bug.plan": None}, inputs)
+    assert not first.ok
+    second = _continue(agent, later, saved=first.state)
+    assert second.ok, second.error
+
+    before, after = first.state["prime"], second.state["prime"]
+    for step in (
+        ["facts"], ["drafts"], ["known"],
+        ["look", "bug", "context"], ["look", "bug", "bench"], ["look", "bug", "reasons"],
+    ):
+        assert _finished(after, *step) == _finished(before, *step), step
+    assert "4 passed" in after["summary"]["value"]
+
+
+@pytest.mark.parametrize("restart", [True, False])
+def test_a_group_whose_copy_is_gone_starts_over(restart: bool, repo: Path) -> None:
+    agent = _agent_of_chapter_17(repo)
+    bug = repo.parent / "agent" / "bug.yml"
+    document = yaml.safe_load(bug.read_text("utf-8"))
+    assert document["effects"][1] in [
+        step
+        for block in _blocks("17-resuming", "yaml")
+        if isinstance(steps := yaml.safe_load(block), list)
+        for step in steps
+    ]
+    if not restart:
+        del document["effects"][1]["resume"]
+        bug.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+    pytest_binary = repo.parent / "bin" / "pytest"
+    works = pytest_binary.read_text("utf-8")
+    pytest_binary.write_text("#!/bin/sh\nkill -9 $$\n", encoding="utf-8")
+    tests = repo.parent / "agent" / "tests.yml"
+    strict = tests.read_text("utf-8")
+    tests.write_text(strict.replace("allow_nonzero: true", "allow_nonzero: false"), "utf-8")
+    replies: dict[str, str | None] = {
+        **REPLIES, "prime.repair.attempts.iter_0.code": REPAIRED,
+    }
+    first = _continue(agent, replies, {"issue": ISSUE, "repo": str(repo)})
+    assert not first.ok
+    assert "bench.tests" in (first.error or "")
+    assert not (repo.parent / "agent-bench").exists()
+
+    pytest_binary.write_text(works, encoding="utf-8")
+    tests.write_text(strict, encoding="utf-8")
+    second = _continue(agent, replies, saved=first.state)
+    assert second.ok is restart, second.error
+    if not restart:
+        assert "bench.tests" in (second.error or "")

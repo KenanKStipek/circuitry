@@ -9,7 +9,7 @@ Start with the [README](../README.md) for install, first run, and the mental mod
   - Part I, The machine: [Prompt](./guidebook/02-prompt.md) · [Dynamic](./guidebook/03-dynamic.md) · [State](./guidebook/04-state.md) · [Tools](./guidebook/05-tools.md) · [Errors](./guidebook/06-errors.md)
   - Part II, The machine steering itself: [If](./guidebook/07-if.md) · [Loop](./guidebook/08-loop.md) · [Reflector](./guidebook/09-reflector.md)
   - Part III, Documents and models: [Composition](./guidebook/10-composition.md) · [Configuration](./guidebook/11-configuration.md) · [Trust](./guidebook/12-trust.md) · [Complexity](./guidebook/13-complexity.md) · [Decomposition](./guidebook/14-decomposition.md)
-  - Part IV, Running it: [Running](./guidebook/15-running.md) · [Watching a run](./guidebook/16-watching.md) · [Keeping and resuming runs](./guidebook/17-resuming.md) · [Testing](./guidebook/18-testing.md) · [Embedding](./guidebook/19-embedding.md) · [Issue to pull request](./guidebook/20-issue-to-pull-request.md)
+  - Part IV, Running it: [Running](./guidebook/15-running.md) · [Watching a run](./guidebook/16-watching.md) · [Resuming a run](./guidebook/17-resuming.md) · [Testing](./guidebook/18-testing.md) · [Embedding](./guidebook/19-embedding.md) · [Issue to pull request](./guidebook/20-issue-to-pull-request.md)
   - Appendices: [Commands and options](./guidebook/options.md) · [Catalog of tools, adapters and runtime plugins](./guidebook/catalog.md) · [Glossary](./guidebook/glossary.md)
 - [Orchestration Reference](./orchestration-reference.md) — every field of every effect, state path addressing, and patterns and antipatterns.
 - [Grammar](./guidebook/grammar.md) — the formal grammar, derived from `orchestration.schema.json`.

@@ -58,6 +58,8 @@
 
 **Path.** Where a value is in the state: the names from the top down to it, such as `prime.facts.value.kind`.
 
+**Persistence.** Keeping the state of every run in a database or a file, chosen in the configuration.
+
 **Plan.** A list of steps that a model writes for a `reflector` while the document runs. It is checked and then run as a document of its own.
 
 **Profile.** A file that says how to run a document: with which models, which inputs, and which steps switched off.
@@ -71,6 +73,8 @@
 **Reflector.** A step that asks a model for a plan, checks it, and runs it.
 
 **Report.** A step that says something to whoever is watching the run, and does nothing else.
+
+**Resume.** Going on with a run that stopped. The steps that were done keep their results, and the others run.
 
 **Routing.** Choosing the model for a prompt by its score.
 

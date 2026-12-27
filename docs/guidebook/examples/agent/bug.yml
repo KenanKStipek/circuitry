@@ -69,6 +69,7 @@ effects:
 
   - type: dynamic
     name: bench
+    resume: restart
     effects:
       - type: tool
         name: checkout
