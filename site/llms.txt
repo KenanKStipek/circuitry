@@ -17,6 +17,7 @@ Before you write a document, read the orchestration reference. Check every docum
 ## Tools
 
 - `cof mcp` serves Circuitry over MCP: list, check, run and watch orchestrations from an agent
+- [Circuitry Studio](https://raw.githubusercontent.com/KenanKStipek/circuitry/main/docs/studio.md): a desktop app to write, run and understand documents, a preview
 - [osi](https://raw.githubusercontent.com/KenanKStipek/circuitry/main/oscilloscope/README.md): watch a run in the terminal
 - [electricity](https://raw.githubusercontent.com/KenanKStipek/circuitry/main/electricity/README.md): a runner in Rust, without Python
 

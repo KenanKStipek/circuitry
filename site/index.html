@@ -33,7 +33,7 @@
 <div class="wrap">
   <header class="top">
     <a href="./"><img class="lockup" src="art/lockup.svg" alt="Circuitry" width="165" height="43"></a>
-    <nav aria-label="Main"><a class="v" href="#video">Video</a><a href="#guidebook">Guidebook</a><a href="https://github.com/KenanKStipek/circuitry">GitHub</a></nav>
+    <nav aria-label="Main"><a class="v" href="#video">Video</a><a href="#studio">Studio</a><a href="#guidebook">Guidebook</a><a href="https://github.com/KenanKStipek/circuitry">GitHub</a></nav>
   </header>
 
   <main id="main">
@@ -133,11 +133,15 @@
       </div>
     </section>
 
-    <section>
+    <section id="studio">
       <h2>That run, as it happened</h2>
       <figure class="shown">
+        <div class="scroll" tabindex="0" role="group" aria-label="The run in Circuitry Studio"><img class="term" src="art/studio.webp" width="1760" height="1063" loading="lazy" alt="The run in Circuitry Studio after 37 seconds: the document as a drawing, with the model’s yes to “Is this a bug?”, the loop in its second pass and the review that is being written, and a timeline of every call"></div>
+        <figcaption>The document above in Circuitry Studio, a desktop app for macOS, Windows and Linux. It draws the document, runs it, and follows every step. Select a decision to see what the model read, and what would have happened otherwise. <a href="https://github.com/KenanKStipek/circuitry/blob/main/docs/studio.md">Install the Studio</a>, a preview.</figcaption>
+      </figure>
+      <figure class="shown">
         <div class="scroll" tabindex="0" role="group" aria-label="The run in osi"><img class="term" src="art/osi.webp" width="1760" height="921" loading="lazy" alt="The run in osi: 19 of 19 effects done in 1 minute 22 seconds, with each patch, review and added step, its time, tokens and cost"></div>
-        <figcaption>The document above, run with Claude Sonnet on December 24, 2026, and shown in osi, Circuitry’s view of a run in the terminal. A step that fails can try again, and a run that stops can pick up where it left off.</figcaption>
+        <figcaption>The same run at its end in osi, which shows it in the terminal. It ran with Claude Sonnet on December 24, 2026. A step that fails can try again, and a run that stops can pick up where it left off.</figcaption>
       </figure>
     </section>
 

@@ -101,7 +101,7 @@ figcaption { color: var(--muted); font-size: 1rem; margin-top: 1rem; max-width: 
   .how { display: block; } .how > svg { display: none; } .how .part { margin-top: 3.2rem; padding: 0 !important; } .how .crop { display: block; width: 100%; max-width: 32rem; height: auto; margin: 1.2rem auto 0; }
   .two { grid-template-columns: 1fr; }
 }
-@media (max-width: 42rem) { .book { grid-template-columns: 1fr; } .book img { max-width: 13rem; } header.top .lockup { height: 2.1rem; } header.top nav a.v { display: none; } .record div { flex-direction: column; gap: 0; } .record dd { text-align: left; } .scroll { overflow-x: auto; border-radius: 12px; } .scroll .term { width: 46rem; max-width: none; } }
+@media (max-width: 42rem) { .book { grid-template-columns: 1fr; } .book img { max-width: 13rem; } header.top .lockup { height: 2.1rem; } header.top nav { gap: .85rem; } header.top nav a { font-size: .95em; } header.top nav a.v { display: none; } .record div { flex-direction: column; gap: 0; } .record dd { text-align: left; } .scroll { overflow-x: auto; border-radius: 12px; } .scroll .term { width: 46rem; max-width: none; } }
 
 /* what the page's own scripts add */
 .install button[hidden] { display: none; }
@@ -110,5 +110,5 @@ figcaption { color: var(--muted); font-size: 1rem; margin-top: 1rem; max-width: 
 .count { margin-top: 1.4rem; }
 a.film { text-decoration: none; }
 .skip { position: absolute; left: -999rem; } .skip:focus { left: 1rem; top: 1rem; z-index: 5; background: var(--panel); padding: .6rem 1rem; border-radius: 8px; }
-@media (max-width: 22rem) { header.top { flex-wrap: wrap; } header.top .lockup { height: 1.9rem; } }
+@media (max-width: 26rem) { header.top { flex-wrap: wrap; } header.top .lockup { height: 1.9rem; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

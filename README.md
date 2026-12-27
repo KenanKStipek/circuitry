@@ -33,7 +33,7 @@ Hello, World. I've been told I have a personality. …
 Totals: 2.6s  ·  2 effects  ·  ↑17 ↓79 tok
 ```
 
-The script installs the newest `main`. [Releases](https://github.com/KenanKStipek/circuitry/releases) have a wheel of each version, and two previews as single binaries: `osi`, which shows a run in the terminal, for macOS and Linux, and `electricity`, which runs many orchestrations without Python, for macOS, Linux and, after 0.3.0, Windows. On Windows, this installs the newest `electricity` in PowerShell:
+The script installs the newest `main`. [Releases](https://github.com/KenanKStipek/circuitry/releases) have a wheel of each version, packages of [Circuitry Studio](#circuitry-studio), and two more previews as single binaries: `osi`, which shows a run in the terminal, for macOS and Linux, and `electricity`, which runs many orchestrations without Python, for macOS, Linux and Windows. On Windows, this installs the newest `electricity` in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/kenankstipek/circuitry/main/scripts/install.ps1 | iex
@@ -121,6 +121,12 @@ cof run fix.yml -e repo=. -e issue="parse_duration fails on 1h30m"   # it edits 
 
 The model sees the real test output, and the loop's condition reads the latest test result from the shadow state to decide whether to go again. [Chapter 20](docs/guidebook/20-issue-to-pull-request.md) grows this into the whole agent: triage, context gathering, a plan, and a pull request.
 
+## Circuitry Studio
+
+![A run in Circuitry Studio: the document as a drawing, with a model's decision, a loop in its second pass and the reply that is being written](docs/assets/studio.webp)
+
+The Studio is a desktop app for macOS, Windows and Linux. You write a document in it, see it as a drawing, and run it. It follows every step, and shows what each one read and wrote, and why the model went where it did. The document stays a YAML file in your own folder, and the runs are the same ones that `cof`, `electricity` and `osi` see. It is a preview: [how to install it](docs/studio.md).
+
 ## The language
 
 ![Circuitry — the shape of the language](docs/assets/shape-of-the-language.svg)
@@ -155,7 +161,7 @@ print(result.ok, result.state["prime"]["reply"]["value"])
 | [docs/index.md](docs/index.md) | everything else: routing, profiles, the TUI, plugins, persistence, security |
 | [electricity](electricity/README.md) | a preview Rust runner for the same orchestrations, aiming at the same final state as `cof run` |
 | [oscilloscope](oscilloscope/README.md) | `osi`, a preview terminal UI that watches an orchestration run on either engine |
-| [studio](studio/README.md) | Circuitry Studio, a desktop app that is being built: its window and themes so far |
+| [Circuitry Studio](docs/studio.md) | the desktop app, a preview: installing it, the first start, running a document |
 
 ## Project
 

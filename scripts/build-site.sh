@@ -27,6 +27,7 @@ cp "$root/scripts/install.sh" "$out/install.sh"
 cp "$root/docs/guidebook/circuitry-guidebook.pdf" "$root/docs/guidebook/circuitry-guidebook.epub" "$out/"
 for icon in favicon.ico favicon.svg apple-touch-icon.png; do cp "$root/docs/assets/brand/favicon/$icon" "$out/"; done
 cp "$root/docs/assets/brand/social/circuitry-social-preview.png" "$out/social.png"
+cp "$root/docs/assets/studio.webp" "$out/art/"
 
 if [ "$video" = yes ]; then
   gh release download site-assets --repo KenanKStipek/circuitry --pattern "$VIDEO" --dir "$out" --clobber
