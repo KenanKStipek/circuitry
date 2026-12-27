@@ -64,7 +64,7 @@ cp <an electricity> src-tauri/binaries/electricity-$(rustc --print host-tuple)
 pnpm tauri build --config src-tauri/tauri.packages.conf.json --bundles dmg   # or nsis, or deb,rpm,appimage
 ```
 
-Every package has `electricity` beside the Studio's own program, which is where the Studio looks for the one that it brought. `../crates/studio-core/src/own_electricity.rs` puts it in place, updates it and takes it away again; the installer on Windows calls the Studio for that, with `--install-electricity` and `--remove-electricity`.
+Every package has `electricity` beside the Studio's own program, which is where the Studio looks for the one that it brought. `../crates/studio-core/src/own_electricity.rs` puts it in place, updates it once no run goes, and takes it away again; the installer on Windows calls the Studio for that, with `--install-electricity` and `--remove-electricity`.
 
 `python ../scripts/try-package.py <package> <version>` installs a package, starts it, uses its `electricity` from a new terminal, and removes it. For a `.dmg` or an `.AppImage` all of that is in a scratch folder. The others it only tries in CI, where `studio-packages.yml` builds and tries all of them for a change of what they are made of.
 

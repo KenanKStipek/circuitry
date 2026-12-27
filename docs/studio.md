@@ -6,6 +6,7 @@ It is a preview, and it is being built: [its own README](../studio/README.md) sa
 
 - [Installing it](#installing-it): [macOS](#macos) · [Windows](#windows) · [Linux](#linux)
 - [The first start](#the-first-start)
+- [Running a document](#running-a-document)
 - [`electricity` in a terminal](#electricity-in-a-terminal)
 - [Where things are](#where-things-are)
 - [Removing it](#removing-it)
@@ -87,11 +88,23 @@ If it says `Cannot mount AppImage, please check your FUSE setup.`, put `APPIMAGE
 The Studio looks for `electricity` and says at the end of its line of totals what it found, such as `electricity 0.4.0 in ~/.local/bin`:
 
 - **There is none:** it puts its own in place, in `~/.local/bin` on macOS and with the AppImage. The other packages have already done it.
-- **There is one that the Studio put there, and it is older:** it is updated.
+- **There is one that the Studio put there, and it is older:** it is updated. While a run is still going, the update waits until it has ended.
 - **There is an older one that somebody else put there:** the Studio asks, and names both versions. If you keep yours, it doesn't ask again until there is something new to ask. A click on the line brings the question back.
 - **There is a newer one:** it stays, and the Studio uses it.
 
-Then open a folder that has Circuitry documents in it, or an empty one, and make a new document from one of the examples. A document runs with the config, the keys and the models that you use in a terminal: the Studio starts `electricity` with the environment of your own shell. If you have no config yet, [Configuration](guidebook/11-configuration.md) says what goes in there.
+Then open a folder that has Circuitry documents in it, or an empty one, and make a new document from one of the examples.
+
+## Running a document
+
+Press **▶ Run**. The Studio saves the document, runs it, and shows each step while it works, what every step wrote, and what the run used. **■ Stop** ends a run, and the earlier ones stay in the list on the **Runs** screen. A run goes on when you close the window; if you quit the Studio, it asks what to do with it.
+
+Before a document runs, the Studio asks what there is to ask:
+
+- **It needs more than a model**, for example to start programs or to reach other computers. The Studio lists what it needs, and which step needs it. Nothing runs until you press **Allow and Run**. Your yes holds for this document until it needs something else.
+- **It has inputs.** There is a field for each, with what you gave the last time.
+- **`electricity` can't run it yet.** The Studio says why, and offers to run it with `cof` if you have that installed.
+
+It runs with the config, the keys and the models that you use in a terminal. If you have no config yet, [Configuration](guidebook/11-configuration.md) says what goes in there.
 
 ## `electricity` in a terminal
 

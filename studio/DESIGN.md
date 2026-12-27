@@ -108,7 +108,7 @@ The runs that osi would show, whether the Studio, osi or a terminal started them
 Runs are done by `electricity`, the Rust runner: it starts in milliseconds and needs no Python.
 
 - **It is the user's own.** The Studio starts the `electricity` command that is installed on the computer, as its own process. It can be used from a terminal just the same, and osi can watch its runs, whoever started them.
-- **Installing the Studio installs electricity.** Each installer brings the matching build along. If there is none on the computer, the Studio puts it where a terminal finds it. If there is an older one that the Studio put there, it is updated. One that somebody else put there is never replaced without asking.
+- **Installing the Studio installs electricity.** Each installer brings the matching build along. If there is none on the computer, the Studio puts it where a terminal finds it. If there is an older one that the Studio put there, it is updated, once no run goes that the Studio started. One that somebody else put there is never replaced without asking.
 - **What electricity can't run yet** is said in the Write screen before the run: "`git` isn't in electricity yet". If `cof` is installed, the main button offers to run the document with it instead. The top bar always names the engine of a run.
 - **A run is a process of its own.** A crash or a tool that hangs can't take the window down. Closing the window leaves a run going. Quitting asks when a run is going: leave it running, or stop it.
 - **A run's files** (events, live state, result) are in a folder of its own under Circuitry's state folder, readable only by the user, and the run is listed in osi's registry.
