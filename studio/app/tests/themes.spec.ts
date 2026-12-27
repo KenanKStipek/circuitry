@@ -198,6 +198,7 @@ test("a copy gets a name of its own, which can be changed, and goes when one say
   await page.getByRole("button", { name: "Delete…" }).click();
   const question = dialog(page, "Delete the Theme?");
   await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(question).toHaveCount(0);
   await expect(page.getByRole("option", { name: "sheet" })).toBeVisible();
   await page.getByRole("button", { name: "Delete…" }).click();
   await question.getByRole("button", { name: "Delete" }).click();
@@ -214,6 +215,7 @@ test("one is asked before changes to a theme are left", async ({ page }) => {
   const question = dialog(page, "Save Your Changes?");
   await expect(question).toContainText("ink has changes that aren’t saved.");
   await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(question).toHaveCount(0);
   expect(await color(page, "text")).toBe("#ffffff");
   await page.keyboard.press("Escape");
   await question.getByRole("button", { name: "Save", exact: true }).click();
