@@ -968,15 +968,10 @@ async fn a_dynamic_created_by_an_ifs_own_first_branch_step_resolves_its_qualifie
 }
 
 #[tokio::test]
-async fn a_dynamic_created_by_an_ifs_own_second_branch_step_cannot_resolve_its_qualified_path() {
-    // Probe C's own documented wrinkle: the exact same `pipeline` as
-    // above, but now the gate's *second* branch step (preceded by
-    // `warmup`) -- Python's own `scope_ctx` rebuild after `warmup`
-    // snapshots `prime` *before* `pipeline` exists, so `pipeline`'s own
-    // `ctx_override` carries a `prime` that can never gain a `pipeline`
-    // key, no matter what `pipeline` itself goes on to write. Circuitry
-    // takes the same branch cof does here: this is not a bug to fix,
-    // it is the documented shape this crate reproduces exactly.
+async fn a_group_in_the_second_step_of_a_branch_reads_itself_by_its_full_path() {
+    // The same `pipeline` as above, now after `warmup`: the `prime` that its
+    // steps read is a copy from before it existed, and has it nevertheless
+    // (#1095).
     let warmup = chain_dynamic(
         root_path().push_name("warmup"),
         "warmup",
@@ -1023,8 +1018,8 @@ async fn a_dynamic_created_by_an_ifs_own_second_branch_step_cannot_resolve_its_q
     let meta = as_dict(get(check_node, "meta").unwrap());
     assert_eq!(
         get(meta, "condition_result"),
-        Some(&Value::Bool(false)),
-        "as in cof: `prime.pipeline` is frozen absent by the overlay rebuilt after `warmup`"
+        Some(&Value::Bool(true)),
+        "`prime.pipeline` is there while `pipeline` runs"
     );
 }
 

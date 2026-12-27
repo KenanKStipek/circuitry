@@ -72,6 +72,7 @@ import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -79,6 +80,7 @@ from .effect_identity import call_path, nested_container
 from .split import NoSplitPoint, split_list, split_mapping, split_text
 from .split import estimate_tokens as _estimate_tokens
 from .store import Store
+from .template_quote import outside_quotes, without_quotes
 from .use import (
     _clean_yaml_fences,
     _grafted_snapshot,
@@ -1556,7 +1558,7 @@ def _tag_occurrences_and_extensions(
     extending: list[str] = []
     prefix = f"{reference}."
     for text in expanded_sources:
-        for sigil, name in _TAG_RE.findall(text):
+        for sigil, name in _TAG_RE.findall(without_quotes(text)):
             if sigil in ("!", ">", "/"):
                 continue
             cleaned = name.strip()
@@ -1784,7 +1786,8 @@ def _rewrite_exact(text: str, old_path: str, new_name: str) -> str:
     result = text
     for pattern_template, replacement_template in _SIGIL_TAG_FORMATS:
         pattern = re.compile(pattern_template % escaped)
-        result = pattern.sub(replacement_template % new_name, result)
+        replacement = replacement_template % new_name
+        result = outside_quotes(partial(pattern.sub, replacement), result)
     return result
 
 
@@ -1812,7 +1815,7 @@ def _rewrite_prefix(text: str, old_prefix: str, new_prefix: str) -> str:
             return "{{{" + new_name + "}}}"
         return "{{" + sigil + new_name + "}}"
 
-    return _TAG_RE.sub(_sub, text)
+    return outside_quotes(lambda part: _TAG_RE.sub(_sub, part), text)
 
 
 def _pick_parts_key(ctx: Mapping[str, Any]) -> str:

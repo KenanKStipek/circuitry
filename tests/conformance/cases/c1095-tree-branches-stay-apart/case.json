@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1095",
+  "description": "A branch of a tree reads its own steps by their full path, and nothing of its neighbors; a pass of a tree loop nothing of the other passes.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

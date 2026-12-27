@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1096",
+  "description": "A tool's param can be called from, and so can a key of a mapping in one. Only a mapping with no other keys than from, default and as is a reference, so a value that the first rendering puts into the others stays text.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

@@ -1,0 +1,6 @@
+prime.u.big.parts.iter_0.map:
+  - text: '{"k": 1}'
+prime.u.big.parts.iter_1.map:
+  - text: '{"k": 2}'
+prime.u.big.merge:
+  - text: '{"k": 3}'

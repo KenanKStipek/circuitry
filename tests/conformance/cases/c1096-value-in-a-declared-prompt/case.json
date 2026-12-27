@@ -1,0 +1,6 @@
+{
+  "spec_case": "issue #1096",
+  "description": "An inline child declares a prompt with a value in it that says ${{ github.ref }} and {{prime.a.value}}. The child runs, and in the steps that another value brings, {{> issue}} puts both in as they are written.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

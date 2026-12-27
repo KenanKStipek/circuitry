@@ -80,7 +80,7 @@ $endif$
 \renewenvironment{Shaded}{\par}{\par}
 \newcommand{\nokeys}{\let\FunctionTok\NormalTok}
 \DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\{\},
-  formatcom=\codefont\codesize\def\signfont{\codefont\upshape},frame=leftline,framerule=0.6pt,framesep=8pt,rulecolor=\color{rule}}
+  formatcom=\codefont\codesize\def\signfont{\codefont\upshape},frame=leftline,framerule=0.75bp,framesep=8pt,rulecolor=\color{rule}}
 \fvset{listparameters={\setlength{\topsep}{2.5pt}\setlength{\partopsep}{0pt}}}
 % fancyvrb would let a page end after the first line of a block, or before the last one.
 \def\FV@ListProcessLine@i#1{\hbox{\FV@ListProcessLine{#1}}\nobreak\let\FV@ProcessLine\FV@ListProcessLine@ii}
@@ -94,7 +94,8 @@ $endif$
 
 % --- Tables --------------------------------------------------------------
 \setlength{\tabcolsep}{5pt}
-\setlength{\heavyrulewidth}{0.7pt}\setlength{\lightrulewidth}{0.5pt}\setlength{\arrayrulewidth}{0.5pt}
+% A printer asks for lines of 0.75 bp or more; `press.py` has the rules.
+\setlength{\heavyrulewidth}{1bp}\setlength{\lightrulewidth}{0.75bp}\setlength{\arrayrulewidth}{0.75bp}
 \setlength{\aboverulesep}{2.5pt}\setlength{\belowrulesep}{2.5pt}
 \setlength{\LTpre}{10pt}\setlength{\LTpost}{3pt}
 % A little space tells the rows of a table apart that has some of several lines.
@@ -106,7 +107,8 @@ $endif$
 \AtBeginEnvironment{longtable}{\small\setmonofontsize}
 \newcommand{\setmonofontsize}{\renewcommand{\code}[1]{{\codefont\fontsize{8}{11.6}\selectfont ##1}}}
 
-\renewcommand{\footnoterule}{\kern-3pt\hrule width 0.4\columnwidth height 0.5pt\kern2.5pt}
+\renewcommand{\footnoterule}{\kern-3pt\hrule width 0.4\columnwidth height 0.75bp\kern\dimexpr3pt-0.75bp\relax}
+\renewcommand{\@makefnmark}{\hbox{\textsuperscript{\fontsize{7bp}{8bp}\selectfont\@thefnmark}}}
 
 % --- Figures -------------------------------------------------------------
 \usepackage{caption}
@@ -160,9 +162,6 @@ $endif$
   {\small\raggedright\setlength{\parskip}{7pt}#1\par}\clearpage}
 \newcommand{\dedicationpage}[1]{\thispagestyle{empty}\vspace*{0.25\textheight}%
   \begin{center}\itshape\large #1\end{center}\cleardoublepage}
-% A wide picture on a page of its own, turned a quarter.
-\newcommand{\sidewayspage}[1]{\clearpage\thispagestyle{empty}%
-  \vbox to\textheight{\vfil\hbox to\textwidth{\hfil\rotatebox{90}{\includegraphics[width=0.98\textheight]{#1}}\hfil}\vfil}\clearpage}
 
 % --- Running heads -------------------------------------------------------
 \newcommand{\headtext}{\plainheadfont\fontsize{8}{10}\selectfont\color{quiet}}
@@ -212,7 +211,6 @@ $if(paper)$
 \providecommand{\phantomsection}{}
 \providecommand{\hyperlink}[2]{#2}
 \providecommand{\hypertarget}[2]{#2}
-\AtBeginDocument{\special{pdf:docinfo << /Title ($title$) /Author ($author$) >>}}
 $else$
 \definecolor{link}{rgb}{0.11,0.29,0.48}
 \usepackage[unicode,colorlinks,allcolors=link,pdftitle={$title$},pdfauthor={$author$},

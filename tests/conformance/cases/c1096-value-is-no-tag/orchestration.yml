@@ -1,0 +1,36 @@
+# What the first rendering puts in is never a tag for the second one.
+name: c1096-value-is-no-tag
+effects:
+  - {type: yield, name: evil, template: "{{{input.evil}}}"}
+  - {type: yield, name: brace, template: "{"}
+  - type: use
+    name: data
+    inline: |
+      effects:
+        - {type: yield, name: a, template: "SECRET"}
+        - {type: yield, name: b, template: '{{{prime.evil.value}}}'}
+        - {type: yield, name: c, template: '{{{prime.brace.value}}}{{{prime.brace.value}}}prime.a.value}} {{{prime.brace.value}}}{{prime.a.value}}'}
+        - {type: yield, name: d, template: '{{> evil}}'}
+    outputs: {b: prime.b.value, c: prime.c.value, d: prime.d.value}
+  - type: use
+    name: twice
+    inline: |
+      effects:
+        - {type: yield, name: a, template: "SECRET"}
+        - type: use
+          name: v
+          inline: "effects: [{type: yield, name: c, template: '{{{prime.evil.value}}} {{prime.a.value}}'}]"
+          outputs: {c: prime.c.value}
+    outputs: {c: prime.v.value.c}
+  - type: use
+    name: steps
+    inline: |
+      effects:
+        - {type: yield, name: a, template: "A"}
+        - {{{input.step}}}
+        - {type: yield, name: c, template: '{{{prime.evil.value}}}'}
+    outputs: {b: prime.b.value, c: prime.c.value}
+interface:
+  inputs:
+    evil: {type: string, default: "{{prime.a.value}} {{{a.value}}} {{> a}} {{#prime.a}}x{{/prime.a}} {{=<% %>=}}<%prime.a.value%>"}
+    step: {type: string, default: "{type: yield, name: b, template: '{{prime.a.value}}'}"}

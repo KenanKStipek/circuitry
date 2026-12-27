@@ -1,0 +1,46 @@
+# The value of `a` is read by its full path from every place around and after it.
+name: c1095-one-path-three-deep
+prompts:
+  read: "{{prime.g.h.a.value}}"
+effects:
+  - type: dynamic
+    name: g
+    effects:
+      - type: dynamic
+        name: h
+        effects:
+          - {type: yield, name: a, template: "A"}
+          - {type: yield, name: sibling, template: "{{prime.g.h.a.value}}{{#prime.g.h.a}}{{value}}{{/prime.g.h.a}}{{> g.h.a}}{{> read}}"}
+          - type: if
+            if: {mode: cel, expr: "state.prime.g.h.a.value == 'A'"}
+            then:
+              - {type: yield, name: x, template: "X"}
+              - type: dynamic
+                name: k
+                effects:
+                  - {type: yield, name: deep, template: "D"}
+                  - {type: yield, name: in_branch, template: "{{prime.g.h.a.value}}{{prime.g.h.k.deep.value}}{{prime.g.h.x.value}}"}
+                  - {type: tool, name: by_from, provider: json, params: {mode: stringify, input: {a: {from: prime.g.h.a.value}, deep: {from: prime.g.h.k.deep.value}}}}
+                  - {type: tool, name: by_cel, provider: cel, params: {expr: "state.prime.g.h.a.value + state.prime.g.h.k.deep.value"}}
+          - type: loop
+            name: l
+            each: {in: input.items, as: item}
+            body:
+              - {type: yield, name: s, template: "{{item}}"}
+              - type: dynamic
+                name: m
+                effects:
+                  - {type: yield, name: t, template: "T{{item}}"}
+                  - type: yield
+                    name: in_pass
+                    template: "{{prime.g.h.a.value}} {{prime.m.t.value}} {{t.value}} before: {{prime.g.h.l.prev.s.value}} {{prime.l.prev.s.value}} {{prime.g.h.l.prev.m.t.value}}"
+              - type: if
+                name: later
+                if: {mode: cel, expr: "has(state.prime.g.h.l.prev)"}
+                then:
+                  - {type: tool, name: by_cel, provider: cel, params: {expr: "state.prime.g.h.l.prev.s.value + state.prime.m.t.value"}}
+      - {type: yield, name: after, template: "{{prime.g.h.a.value}}{{prime.g.h.k.deep.value}} {{prime.g.h.l.last.m.in_pass.value}}"}
+  - {type: yield, name: end, template: "{{prime.g.h.a.value}}{{prime.g.h.k.deep.value}} {{prime.g.h.l.last.s.value}} {{prime.g.h.l.iter_0.m.t.value}}"}
+interface:
+  inputs:
+    items: {type: array, default: ["1", "2"]}

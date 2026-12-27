@@ -1,0 +1,30 @@
+name: c1095-tree-branches-stay-apart
+effects:
+  - type: dynamic
+    name: t
+    flow: tree
+    max_concurrency: 1
+    effects:
+      - {type: yield, name: k, template: "K"}
+      - type: dynamic
+        name: g
+        effects:
+          - {type: yield, name: a, template: "A"}
+          - {type: yield, name: b, template: "own [{{prime.t.g.a.value}}] other [{{prime.t.k.value}}]"}
+      - type: if
+        if: {mode: cel, expr: "true"}
+        then:
+          - {type: yield, name: x, template: "X"}
+          - {type: yield, name: y, template: "own [{{prime.t.x.value}}] other [{{prime.t.g.a.value}}]"}
+  - type: loop
+    name: l
+    flow: tree
+    max_concurrency: 1
+    each: {in: input.items, as: item}
+    body:
+      - {type: yield, name: s, template: "{{item}}"}
+      - {type: yield, name: r, template: "own [{{prime.s.value}}] other [{{prime.l.iter_0.s.value}}]"}
+  - {type: yield, name: end, template: "{{prime.t.g.a.value}}{{prime.t.x.value}} {{prime.l.iter_0.s.value}}"}
+interface:
+  inputs:
+    items: {type: array, default: ["1", "2"]}

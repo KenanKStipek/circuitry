@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 
+from circuitry.core.lint import CANONICAL_EFFECT_TYPES
+
 sys.path.insert(0, str(Path("scripts").resolve()))
 pages = importlib.import_module("guidebook.pages")
 pictures = importlib.import_module("guidebook.pictures")
@@ -147,12 +149,31 @@ def test_pandoc_gets_the_widths_as_parts_of_the_whole_table() -> None:
     assert after["c"][1] == r"\endgroup"
 
 
-SHAPE = Path("docs/assets/shape-of-the-language.svg").read_text(encoding="utf-8")
+FIGURES = Path("docs/assets/guidebook")
 
 
-def test_the_legend_of_the_shape_says_what_the_page_shows() -> None:
-    """It is drawn on black, where the base monads are the bright ones; the file for print has no colors."""
-    screen, paper = (pictures.for_paper(SHAPE, gray=gray) for gray in (False, True))
-    assert "bright" not in screen and "green" in screen
-    assert not re.search("bright|green|purple|coral", paper)
-    assert "bounded by max_iterations" in paper
+def _numbers(name: str, svg: str) -> list[float]:
+    return [float(number) for number in re.findall(rf'{name}="([\d.]+)"', svg)]
+
+
+def test_a_figure_gets_the_lines_and_grays_that_a_printer_takes() -> None:
+    svg = '<g stroke-width="0.7" fill="#f2f2f2"/><g stroke-width="2.5" fill="#d9d9d9"/><g fill="#fff"/><g fill="#ffffff"/>'
+    assert pictures.for_paper(svg) == (
+        '<g stroke-width="1" fill="#e5e5e5"/><g stroke-width="2.5" fill="#d9d9d9"/><g fill="#fff"/><g fill="#ffffff"/>'
+    )
+
+
+@pytest.mark.parametrize("figure", sorted(FIGURES.glob("*.svg")), ids=lambda path: path.stem)
+def test_a_figure_fits_the_page_with_letters_of_seven_points(figure: Path) -> None:
+    """A pixel of a figure is 0.75 points. A wider figure would be made smaller, and its lines and letters with it."""
+    svg = figure.read_text(encoding="utf-8")
+    assert _numbers(" width", svg)[0] * 0.75 <= pages.TEXT_WIDTH
+    assert all(size * 0.75 >= 7 for size in _numbers("font-size", svg))
+
+
+def test_the_drawing_of_the_language_has_every_type_of_step() -> None:
+    svg = (FIGURES / "shape-of-the-language.svg").read_text(encoding="utf-8")
+    code = svg[svg.index("monospace") :]
+    assert set(re.findall(r'font-weight="bold">(\w+)<', code)) == CANONICAL_EFFECT_TYPES
+    assert min(_numbers("font-size", svg)) * 0.75 >= 7.5
+    assert _numbers(" height", svg)[0] <= 7 * 96

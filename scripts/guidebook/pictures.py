@@ -7,37 +7,29 @@ writes each color of a PDF anew.
 
 from __future__ import annotations
 
-import colorsys
 import re
 import subprocess
 from pathlib import Path
 
-HEX = re.compile(r"#([0-9a-fA-F]{6})\b")
+#: The finest line and the lightest gray area that a printer takes (`press.py`), as the figures say them:
+#: a pixel is 0.75 points.
+FINEST_LINE, LIGHTEST_GRAY = 1.0, 229
+WHITE = 255
+
+STROKE_WIDTH = re.compile(r'stroke-width="([\d.]+)"')
+FILL = re.compile(r'fill="#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})"')
 
 
-#: What the shape's own legend says on black, and what it has to say on white, and in gray.
-ON_WHITE = {"bright = the two base monads": "thick = the two base monads"}
-IN_GRAY = {"green ⟳ holds effects again · purple = composition · coral = the runtime loop · ": "⟳ goes round again · "}
+def for_paper(svg: str) -> str:
+    """The figure *svg* with its finest lines and its lightest areas as a printer needs them. White stays white."""
 
+    def area(match: re.Match[str]) -> str:
+        digits = match[1] if len(match[1]) == 6 else "".join(2 * digit for digit in match[1])
+        light = _luminance(*(int(digits[i : i + 2], 16) for i in (0, 2, 4)))
+        return f'fill="#{LIGHTEST_GRAY:02x}{LIGHTEST_GRAY:02x}{LIGHTEST_GRAY:02x}"' if LIGHTEST_GRAY < light < WHITE - 0.5 else match[0]
 
-def for_paper(svg: str, *, gray: bool) -> str:
-    """The *svg* of the language's shape, which is drawn on black, on white, with its light and dark changed
-    round. It stands sideways on a page of its own, so its smallest letters and lines have to be larger.
-    With *gray* its legend doesn't speak of colors."""
-
-    def turn(match: re.Match[str]) -> str:
-        red, green, blue = (int(match[1][i : i + 2], 16) / 255 for i in (0, 2, 4))
-        hue, light, strong = colorsys.rgb_to_hls(red, green, blue)
-        light = 1 - light if light < 0.35 else 0.05 + (1 - light) * 0.75
-        return "#" + "".join(f"{round(part * 255):02x}" for part in colorsys.hls_to_rgb(hue, min(1.0, light), strong))
-
-    for said, instead in (ON_WHITE | (IN_GRAY if gray else {})).items():
-        if said not in svg:
-            raise ValueError(f"the shape's legend doesn't say any more: {said}")
-        svg = svg.replace(said, instead)
-    ground = re.compile(r'<rect x="-20" y="-66"[^>]*/>\n?')
-    svg = HEX.sub(turn, ground.sub("", svg, count=1))
-    return svg.replace('font-size="13"', 'font-size="16"').replace('stroke-width="1"', 'stroke-width="1.5"')
+    svg = STROKE_WIDTH.sub(lambda match: f'stroke-width="{max(FINEST_LINE, float(match[1])):g}"', svg)
+    return FILL.sub(area, svg)
 
 
 def to_pdf(svg: Path, pdf: Path) -> None:
@@ -80,11 +72,31 @@ def to_gray(pdf: Path) -> None:
     writer.write(pdf)
 
 
+def without_metadata(source: Path, target: Path) -> None:
+    """The PDF *source* without what it says about itself: title, author, programs and dates."""
+    from pypdf import PdfReader, PdfWriter
+
+    reader = PdfReader(source)
+    writer = PdfWriter(clone_from=reader)
+    writer.pdf_header = reader.pdf_header
+    writer.metadata = None
+    writer.xmp_metadata = None
+    writer.write(target)
+
+
 def photo_to_gray(source: Path, target: Path) -> None:
-    """The picture *source* in gray, with its light ground as white and its text as dark as it can be."""
+    """The picture *source* in gray, with its light ground as white, its text as dark as it can be, and
+    no area between white and the lightest gray that a printer takes."""
     from PIL import Image
 
     with Image.open(source) as image:
         gray = image.convert("L")
-    dark, light = 45, 232
-    gray.point(lambda value: max(0, min(255, round((value - dark) * 255 / (light - dark))))).save(target)
+    # The Studio's light theme: its ground is 239, and the lightest thing on it, a block of code, 229.
+    dark, light, ground = 45, 232, 236
+
+    def tone(value: int) -> int:
+        if value >= ground:
+            return WHITE
+        return max(0, min(LIGHTEST_GRAY, round((value - dark) * WHITE / (light - dark))))
+
+    gray.point([tone(value) for value in range(256)]).save(target)

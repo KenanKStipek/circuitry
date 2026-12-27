@@ -61,7 +61,7 @@ pub(crate) fn now_iso() -> String {
 /// present) -- issue #778's own bare-sibling-reference fallback reads
 /// this as one container's own effect names, body and `finally:`
 /// together.
-fn region_effect_names(
+pub(super) fn region_effect_names(
     body: &Region,
     finally: Option<&Region>,
 ) -> std::collections::BTreeSet<String> {
@@ -195,8 +195,19 @@ pub(crate) fn execute_dynamic<'a>(
         // even starts) covers both. Shadows the *frame* parameter: every
         // later use in this function -- `effect_path` included, which
         // this field never affects -- reads the pushed frame instead.
+        let entered_chain = if isolated {
+            ctx_chain.clone()
+        } else {
+            super::scope::enter_container(store, ctx_chain, frame, name, &dyn_node)
+        };
         let scoped_frame =
             frame.with_bare_effect_scope(name, region_effect_names(body, finally), isolated);
+        // A document of its own begins its paths with its own name.
+        let scoped_frame = if isolated {
+            scoped_frame.with_scope_names(vec![name.to_string()])
+        } else {
+            scoped_frame.within(name)
+        };
         let frame = &scoped_frame;
 
         store.set_leaf(&dyn_node, key("value"), Value::None);
@@ -239,7 +250,7 @@ pub(crate) fn execute_dynamic<'a>(
         //   own live `Slot`s without copying anything -- a later write
         //   through *dyn_node* is still visible through this entry,
         //   unchanged.
-        let mut child_chain: CtxChain = ctx_chain.clone();
+        let mut child_chain: CtxChain = entered_chain;
         if isolated {
             child_chain.push(CtxSource::Live(parent.clone()));
         } else {

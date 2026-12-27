@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from .prompt_compose import render_with_composition
+from .template_quote import without_quotes
 from .templates import TemplateError
 
 LARGE_PROMPT_BYTES = 1024 * 1024
@@ -24,7 +25,7 @@ _VALUE_TAG = re.compile(r"\{\{([{&#>]?)[ \t]*([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*
 def _tags(template: str, declared: Mapping[str, str], seen: set[str]) -> Iterable[tuple[str, str]]:
     """``(path, a tag that renders to its value alone)`` for every value
     *template* names, the ones of its declared prompts in their place."""
-    for sigil, path in _VALUE_TAG.findall(template):
+    for sigil, path in _VALUE_TAG.findall(without_quotes(template)):
         if sigil != ">":
             yield path, f"{{{{{{{path}}}}}}}"
         elif path not in declared:

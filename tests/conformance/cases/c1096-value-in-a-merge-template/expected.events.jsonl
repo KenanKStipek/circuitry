@@ -1,0 +1,20 @@
+{"v":1,"seq":0,"ts":"2026-12-27T09:42:41.470Z","ev":"run_start","run_id":"baf5e1fa-ee0b-42ad-9ab5-6629a9ffb859","orchestration":"orchestration.yml","label":"c1096-value-in-a-merge-template","config":"config.json","engine":"cof 0.3.0","pid":59766}
+{"v":1,"seq":1,"ts":"2026-12-27T09:42:41.476Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-27T09:42:41.476Z","ev":"start","id":1,"path":"prime.u"}
+{"v":1,"seq":3,"ts":"2026-12-27T09:42:41.499Z","ev":"start","id":2,"path":"prime.u.a"}
+{"v":1,"seq":4,"ts":"2026-12-27T09:42:41.499Z","ev":"end","id":2,"path":"prime.u.a","ok":true,"ms":0}
+{"v":1,"seq":5,"ts":"2026-12-27T09:42:41.499Z","ev":"start","id":3,"path":"prime.u.doc"}
+{"v":1,"seq":6,"ts":"2026-12-27T09:42:41.499Z","ev":"end","id":3,"path":"prime.u.doc","ok":true,"ms":0}
+{"v":1,"seq":7,"ts":"2026-12-27T09:42:41.500Z","ev":"start","id":4,"path":"prime.u.big"}
+{"v":1,"seq":8,"ts":"2026-12-27T09:42:41.546Z","ev":"start","id":5,"path":"prime.u.big.parts"}
+{"v":1,"seq":9,"ts":"2026-12-27T09:42:41.548Z","ev":"start","id":6,"path":"prime.u.big.parts.iter_0.map"}
+{"v":1,"seq":10,"ts":"2026-12-27T09:42:41.549Z","ev":"start","id":7,"path":"prime.u.big.parts.iter_1.map"}
+{"v":1,"seq":11,"ts":"2026-12-27T09:42:41.554Z","ev":"end","id":6,"path":"prime.u.big.parts.iter_0.map","ok":true,"ms":6}
+{"v":1,"seq":12,"ts":"2026-12-27T09:42:41.556Z","ev":"end","id":7,"path":"prime.u.big.parts.iter_1.map","ok":true,"ms":7}
+{"v":1,"seq":13,"ts":"2026-12-27T09:42:41.556Z","ev":"end","id":5,"path":"prime.u.big.parts","ok":true,"ms":10}
+{"v":1,"seq":14,"ts":"2026-12-27T09:42:41.557Z","ev":"start","id":8,"path":"prime.u.big.merge"}
+{"v":1,"seq":15,"ts":"2026-12-27T09:42:41.559Z","ev":"end","id":8,"path":"prime.u.big.merge","ok":true,"ms":2}
+{"v":1,"seq":16,"ts":"2026-12-27T09:42:41.559Z","ev":"end","id":4,"path":"prime.u.big","ok":true,"ms":59}
+{"v":1,"seq":17,"ts":"2026-12-27T09:42:41.559Z","ev":"end","id":1,"path":"prime.u","ok":true,"ms":83}
+{"v":1,"seq":18,"ts":"2026-12-27T09:42:41.559Z","ev":"end","id":0,"path":"prime","ok":true,"ms":84}
+{"v":1,"seq":19,"ts":"2026-12-27T09:42:41.559Z","ev":"run_end","ok":true}

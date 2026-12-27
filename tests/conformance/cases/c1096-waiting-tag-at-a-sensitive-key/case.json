@@ -1,0 +1,6 @@
+{
+  "spec_case": "issue #1096",
+  "description": "A tag at params.shell that waits for a step of the inline child makes the child a generated document: the tag is the same text before and after the first rendering, but not what it renders to. The service is refused before any step of the child runs.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

@@ -624,7 +624,11 @@ fn best_effort_context(store: &Store) -> String {
 /// `replace(s, template=...)` (a dataclass can't carry both). Every
 /// other op (a different name, a different leaf kind, a nested
 /// container) passes through unchanged.
+///
+/// *prime_text* is rendered already. The tags that are left in it are for the
+/// planner to read, so they go through the prompt's own rendering as text.
 fn prepend_prime_to_plan_prompt(region: &Region, plan_from_step: &str, prime_text: &str) -> Region {
+    let prime = electricity_template::as_template(prime_text, false);
     let rewrite = |ops: &[Op]| -> Vec<Op> {
         ops.iter()
             .map(|op| {
@@ -639,7 +643,7 @@ fn prepend_prime_to_plan_prompt(region: &Region, plan_from_step: &str, prime_tex
                             };
                             let mut new_prompt = prompt_op.clone();
                             new_prompt.content = PromptContent::Template(TemplateText::new(
-                                format!("{prime_text}{old_source}"),
+                                format!("{prime}{old_source}"),
                                 true,
                                 Escape::None,
                             ));
@@ -854,6 +858,16 @@ HARD RULES:
   - id/action/description-only effects
 - NEVER include '*' characters outside of a YAML quoted string (single or double quotes).
 - Keep descriptions inside YAML strings only.
+- Use only plugin names that you know. One unknown plugin name stops the whole
+  plan before its first step.
+
+=== HOW A STEP READS AN EARLIER STEP ===
+- Write the path of the step in the `template`: {{prime.<name>.value}}
+- For a step in a dynamic, write both names: {{prime.<dynamic>.<name>.value}}
+- A step can read only the steps of this plan. It cannot read the goal or the
+  context. Write the necessary facts in the `template`.
+- With `flow: tree`, the steps of a dynamic run at the same time. They cannot
+  read each other.
 
 === LANGUAGE: SIMPLIFIED TECHNICAL ENGLISH ===
 Write the plan's step descriptions and every effect's `template` in
@@ -918,7 +932,7 @@ effects:
 
   - type: prompt
     name: summarize_next_actions
-    template: "Summarize the next actions. Write 5 bullets in one YAML string."
+    template: "Summarize the next actions for these milestones: {{prime.draft_plan.define_milestones.value}} Write 5 bullets in one YAML string."
 
 END. Output YAML only.
 

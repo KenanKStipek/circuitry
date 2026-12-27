@@ -1,0 +1,19 @@
+name: c1096-value-in-an-expression-and-a-key
+effects:
+  - type: use
+    name: u
+    allow_tools: [cel, json]
+    inline: |
+      effects:
+        - {type: yield, name: a, template: "A"}
+        - {type: tool, name: size, provider: cel, params: {expr: "'{{{input.text}}}'.size()"}}
+        - type: tool
+          name: keys
+          provider: json
+          params:
+            mode: stringify
+            input: {"{{prime.a.value}}": 1, "{{{input.text}}}": {"x {{{input.text}}}": 2}}
+    outputs: {size: prime.size.value, keys: prime.keys.value}
+interface:
+  inputs:
+    text: {type: string, default: "{{a.value}}"}

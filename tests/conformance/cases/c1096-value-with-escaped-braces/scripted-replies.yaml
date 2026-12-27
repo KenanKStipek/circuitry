@@ -1,0 +1,13 @@
+prime.plan_it.inner.propose_steps:
+  - text: |
+      done: false
+      effects:
+        - {type: yield, name: a, template: SECRET}
+        - {type: yield, name: b, template: "{{{escaped.value}}} {{{child.value.x}}}"}
+        - type: use
+          name: deeper_still
+          inline: |
+            effects:
+              - {type: yield, name: a, template: SECRET}
+              - {type: yield, name: c, template: "{{{escaped.value}}} {{{folded.value}}}"}
+          outputs: {c: prime.c.value}

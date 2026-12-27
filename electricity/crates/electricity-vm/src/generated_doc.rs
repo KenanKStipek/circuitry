@@ -13,6 +13,7 @@
 //! name before dispatch.
 
 use electricity_bytecode::{ConditionMode, DECISION_PROVIDER, condition_mode, condition_tool};
+use electricity_tools::plugin_names::PLUGIN_NAMES;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::BTreeSet;
@@ -196,6 +197,60 @@ pub fn static_tool_providers(orch: &Value) -> BTreeSet<String> {
         walk_tool_providers(get(dict, "finally"), &mut providers);
     }
     providers
+}
+
+/// `generated_doc.py::unknown_tool_errors` -- one sentence for each step of
+/// *orch* that names a tool provider which doesn't exist (#1096): what the
+/// step would fail with. A provider written as a template is known only when
+/// its step runs.
+pub fn unknown_tool_errors(orch: &Value) -> Vec<String> {
+    let mut errors = Vec::new();
+    if let Some(document) = orch.as_dict() {
+        unknown_tools_in(document, "prime", &mut errors);
+    }
+    errors
+}
+
+fn unknown_tools_in(document: &Dict, path: &str, errors: &mut Vec<String>) {
+    let lists = [
+        effects_of(document),
+        get(document, "body"),
+        get(document, "then"),
+        get(document, "else"),
+        get(document, "finally"),
+    ];
+    for effects in lists {
+        let Some(Value::List(effects)) = effects else {
+            continue;
+        };
+        for effect in effects.iter().filter_map(Value::as_dict) {
+            let own_path = match get(effect, "name").and_then(Value::as_str) {
+                Some(name) if !name.is_empty() => format!("{path}.{name}"),
+                _ => path.to_string(),
+            };
+            let etype = normalize_name(get(effect, "type")).unwrap_or_default();
+            if etype == "tool" {
+                if let Some(provider) = normalize_name(get(effect, "provider")) {
+                    // The second has what only the tests of this workspace build.
+                    let is_known = PLUGIN_NAMES.contains(&provider.as_str())
+                        || electricity_tools::supported_names().contains(&provider);
+                    if !is_known && !provider.contains("{{") {
+                        let reason = electricity_tools::unknown_plugin_message(&provider);
+                        errors.push(format!("{own_path}: {reason}"));
+                    }
+                }
+            }
+            match get(effect, "inline").and_then(Value::as_str) {
+                Some(inline) if etype == "use" => {
+                    if let Some(child) = best_effort_yaml(inline).as_ref().and_then(Value::as_dict)
+                    {
+                        unknown_tools_in(child, &own_path, errors);
+                    }
+                }
+                _ => unknown_tools_in(effect, &own_path, errors),
+            }
+        }
+    }
 }
 
 /// The root document's own static tool providers (#772), walked off the
@@ -668,22 +723,23 @@ pub fn resolved_shell_allowlist(
 /// unrendered template) and *b* (the rendered, final document) agree on
 /// structure at this node and below. A scalar is compatible with a
 /// scalar -- rendering a value in is exactly what "only values templated
-/// in" means -- unless *sensitive* says this position is one
+/// in" means -- unless the *key* that it stands at is one
 /// [`is_sensitive`] names (#772 rule 6): there, a rendered value that
 /// merely happens to equal what the author could have written is still
-/// generated. A dict/list is compatible only with a dict/list of the
-/// same keys/length, recursively.
-fn same_shape(a: &Value, b: &Value, sensitive: bool) -> bool {
+/// generated. So is a tag that waits for a step of the child (#1096): it is
+/// the same text in both, and what it renders to comes later. `inline` may
+/// have one, since that child is judged by itself when it loads. A dict/list
+/// is compatible only with a dict/list of the same keys/length, recursively.
+fn same_shape(a: &Value, b: &Value, key: Option<&str>) -> bool {
     match (a.as_dict(), b.as_dict()) {
         (Some(_), None) | (None, Some(_)) => return false,
         (Some(a_dict), Some(b_dict)) => {
             // Keys of any type: YAML reads an unquoted `true:` as a boolean.
             return a_dict.len() == b_dict.len()
                 && a_dict.iter().all(|(key, a_value)| {
-                    b_dict.get(key).is_some_and(|b_value| {
-                        let sensitive = key.as_str().is_some_and(|key| is_sensitive(key, b_value));
-                        same_shape(a_value, b_value, sensitive)
-                    })
+                    b_dict
+                        .get(key)
+                        .is_some_and(|b_value| same_shape(a_value, b_value, key.as_str()))
                 });
         }
         (None, None) => {}
@@ -695,9 +751,15 @@ fn same_shape(a: &Value, b: &Value, sensitive: bool) -> bool {
                 && a_list
                     .iter()
                     .zip(b_list.iter())
-                    .all(|(x, y)| same_shape(x, y, sensitive))
+                    .all(|(x, y)| same_shape(x, y, key))
         }
-        (None, None) => !(sensitive && a != b),
+        (None, None) => match key {
+            Some(key) if is_sensitive(key, b) => {
+                let has_tag = b.as_str().is_some_and(|text| text.contains("{{"));
+                a == b && (key == "inline" || !has_tag)
+            }
+            _ => true,
+        },
     }
 }
 
@@ -713,7 +775,7 @@ fn same_shape(a: &Value, b: &Value, sensitive: bool) -> bool {
 pub fn is_generated_inline(raw_template: &str, rendered: &Value) -> bool {
     match best_effort_yaml(raw_template) {
         Some(raw_parsed) if raw_parsed.as_dict().is_some() => {
-            !same_shape(&raw_parsed, rendered, false)
+            !same_shape(&raw_parsed, rendered, None)
         }
         _ => true,
     }
@@ -1241,6 +1303,36 @@ mod tests {
         let rendered =
             parse("effects:\n  - {type: tool, name: t, provider: fs, params: {mode: write}}\n");
         assert!(!is_generated_inline(raw, &rendered));
+    }
+
+    #[test]
+    fn a_tag_that_waits_for_a_step_of_the_child_is_generated_at_a_sensitive_key() {
+        let keys = [
+            ("type", true),
+            ("provider", true),
+            ("allow_tools", true),
+            ("allowed_commands", true),
+            ("shell", true),
+            ("path", true),
+            ("ref", true),
+            ("orchestration", true),
+            ("inline", false),
+            ("command", false),
+        ];
+        for (key, generated) in keys {
+            for value in ["'{{prime.a.value}}'", "['x', '{{prime.a.value}}']"] {
+                let text = format!("effects:\n  - {{name: t, params: {{{key}: {value}}}}}\n");
+                assert_eq!(
+                    is_generated_inline(&text, &parse(&text)),
+                    generated,
+                    "{text}"
+                );
+                let without_tag = text.replace("{{prime.a.value}}", "x");
+                assert!(!is_generated_inline(&without_tag, &parse(&without_tag)));
+            }
+        }
+        let reference = "effects: [{name: t, params: {shell: {from: prime.a.value}}}]";
+        assert!(!is_generated_inline(reference, &parse(reference)));
     }
 
     #[test]
