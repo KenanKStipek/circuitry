@@ -537,7 +537,7 @@ def test_a_named_if_whose_condition_raised_runs_its_branch_from_its_start(
     assert calls == [CONDITION, "a-then", "b-then", "c-then"]
 
 
-def test_an_unnamed_if_reruns_its_branch_from_its_start(tmp_path: Path) -> None:
+def test_an_unnamed_if_continues_inside_its_branch(tmp_path: Path) -> None:
     orch = _write(tmp_path, "if.yml", {"effects": [_gate(FLAG, name=None)]})
     adapter = ScriptedAdapter()
     adapter.fail_prompts = {"b-then"}
@@ -547,7 +547,7 @@ def test_an_unnamed_if_reruns_its_branch_from_its_start(tmp_path: Path) -> None:
 
     second, calls = _resume_calls(orch, adapter, first)
     assert second.ok is True, second.error
-    assert calls == ["a-then", "b-then", "c-then"]
+    assert calls == ["b-then", "c-then"]
 
 
 def test_an_unnamed_loop_reruns_whole(tmp_path: Path) -> None:

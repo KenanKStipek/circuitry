@@ -737,8 +737,8 @@ def _resolve_resume_state(
     alongside it, the file it came from (``None`` for a run-id, which has
     no single file of its own), and the file-read cache its own document-
     change check already built (``None`` when ``--force`` skipped that
-    check, or it failed to even read the document) — with both safety
-    checks (#270) already applied. The caller uses the third value as the
+    check, or it failed to even read the document) — with the safety
+    check (#270) already applied. The caller uses the third value as the
     default ``--out`` when it didn't name one itself (#270 F10), and the
     fourth as ``RunRequest.file_cache`` (#405): the document this check
     found unchanged is the exact same one the run then loads, digests and
@@ -917,33 +917,6 @@ def _resolve_resume_state(
                     "hash differs) — rerun from scratch, or pass --force to "
                     "resume anyway."
                 )
-
-    # Safety 2: refuse silently-inherited inputs when there's no args stash
-    # to fall back on. --state names its own file (as explicit as it gets)
-    # and --resume last loads the prior run's own --out, which already
-    # carries its resolved input.* — only a bare run-id has neither, so
-    # that's the one path that must see every one of the saved run's input
-    # keys named again via -e, not merely *some* -e, before reusing
-    # anything (#270 F7: a single unrelated -e used to be enough to pass).
-    recorded_input_ns = loaded.get("input")
-    if (
-        state_arg is None
-        and resume != "last"
-        and isinstance(recorded_input_ns, dict)
-        and recorded_input_ns
-    ):
-        passed_keys = {
-            pair.split("=", 1)[0]
-            for pair in (env_vars or [])
-            if isinstance(pair, str) and "=" in pair
-        }
-        missing = sorted(set(recorded_input_ns) - passed_keys)
-        if missing:
-            raise typer.BadParameter(
-                f"The saved run had explicit inputs ({', '.join(missing)}) "
-                "that this invocation didn't pass again — pass them with "
-                "-e to resume, or rerun from scratch."
-            )
 
     return loaded, replay_env_vars, resume_source_path, resume_file_cache
 

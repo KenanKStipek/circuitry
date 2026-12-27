@@ -285,6 +285,8 @@ class Store:
     #: parallel/tree branch applies to ``root_state``. None means this
     #: store's own ``root_state`` already is the true root.
     _true_root: dict[str, Any] | None = field(default=None, repr=False)
+    #: See :attr:`record_node`; None when that is this store's own state.
+    _record_node: dict[str, Any] | None = field(default=None, repr=False)
 
     @property
     def root_state(self) -> dict[str, Any]:
@@ -401,6 +403,16 @@ class Store:
             _true_root=self.true_root_state,
         )
 
+    @property
+    def record_node(self) -> dict[str, Any]:
+        """The node that keeps the records of unnamed effects run here.
+
+        A parallel branch's own state is merged into the group's node when
+        all have finished, so its records go to that node directly, each
+        under a key of its own (``core.resume.start_unnamed_record``).
+        """
+        return self.state if self._record_node is None else self._record_node
+
     def parallel_branches(self, count: int) -> list[Store]:
         """One isolated store per parallel branch of this store's node.
 
@@ -466,6 +478,7 @@ class Store:
                 ),
                 pass_started=_prefixed_pass_started_cb(self.pass_started, self._path_prefix),
                 scope_names=self.scope_names,
+                _record_node=self.record_node,
                 _lock=self._lock,
                 _true_root=self.true_root_state,
             )

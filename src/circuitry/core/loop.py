@@ -37,7 +37,12 @@ from .decision import (
 from .disabled import is_disabled_node, is_enabled
 from .effect_identity import model_call, nested_container
 from .label import render_effect_label
-from .resume import effect_completed_ok
+from .resume import (
+    effect_completed_ok,
+    forget_unnamed_records,
+    nested_record_key,
+    start_unnamed_record,
+)
 from .scope import enter_container, place_node, with_own_writes
 from .scope import local_writes as _local_writes_state
 from .scope import step_ctx as _step_ctx
@@ -247,6 +252,9 @@ class LoopRuntime:
         ancestors: list | None = None,
         label_prefix: str | None = None,
         resume: bool = False,
+        # Where an unnamed loop keeps its record in the enclosing node
+        # (``core.resume.start_unnamed_record``); None keeps none.
+        record_key: str | None = None,
     ):
         self.defn = definition
         self.adapter = adapter
@@ -277,6 +285,7 @@ class LoopRuntime:
         # passes finish out of order, so neither is "sound" to resume
         # granularly; both just rerun whole, same as today.
         self.resume = resume
+        self.record_key = None if definition.name else record_key
         # Raw reply from the last `mode: model` while-condition evaluation,
         # success or failure — set inside _evaluate_model and read back in
         # execute() to record meta["answer"] alongside the parsed result.
@@ -373,6 +382,8 @@ class LoopRuntime:
         # held when the pass started. None when there is no such pass.
         resume_pass: int | None = None
 
+        record: dict[str, Any] | None = None
+
         if is_named:
             assert self.defn.name is not None
             node = store.ensure_dict(self.defn.name)
@@ -451,6 +462,8 @@ class LoopRuntime:
             # here, before `fire_effect_start` publishes this run's live
             # state below -- cut after, the live state would show the
             # previous run's own list for the moment between the two.
+            if not self.resume:
+                forget_unnamed_records(node)
             pass_labels = meta.get("pass_labels")
             if isinstance(pass_labels, list):
                 del pass_labels[resume_from:]
@@ -467,6 +480,14 @@ class LoopRuntime:
             meta = None
             child_store = store
             iterations_effects = []
+            if self.record_key is not None:
+                record = start_unnamed_record(
+                    store.record_node,
+                    self.record_key,
+                    kind="loop",
+                    steps=self._body_names(),
+                    outcome={"passes": 0},
+                )
 
         # Keys the loop's store already carried before the first pass. An
         # unnamed (transparent) loop writes body effects straight into the
@@ -541,6 +562,8 @@ class LoopRuntime:
                     termination_detail = str(bounds_error)
                     if meta:
                         meta["error"] = str(bounds_error)
+                    if record is not None:
+                        record["error"] = str(bounds_error)
                     # An interrupt is never lost just because on_error
                     # degraded this loop's own bounds error (#799).
                     raise_if_interrupted_outside_cleanup()
@@ -831,6 +854,8 @@ class LoopRuntime:
                             iteration_count += 1
                             last_completed = idx
                             completed_indices.append(idx)
+                            if record is not None:
+                                record["passes"] = len(completed_indices)
 
                     # Truncation status is independent of whether any
                     # iteration errored — an on_error: continue run with
@@ -922,6 +947,8 @@ class LoopRuntime:
                                 iteration_count += 1
                                 last_completed = idx
                                 completed_indices.append(idx)
+                                if record is not None:
+                                    record["passes"] = len(completed_indices)
                                 prev_writes = iter_writes
                                 if meta is not None:
                                     # `idx + 1`, not `iteration_count`
@@ -1115,6 +1142,8 @@ class LoopRuntime:
                                 termination_reason = "condition_error"
                                 if meta:
                                     meta["error"] = str(exc)
+                                if record is not None:
+                                    record["error"] = str(exc)
                                 child_store.fire_decision(
                                     None,
                                     kind="while",
@@ -1160,6 +1189,8 @@ class LoopRuntime:
                             iterations_effects.append(iter_effects)
                             last_completed = iteration_count
                             completed_indices.append(iteration_count)
+                            if record is not None:
+                                record["passes"] = len(completed_indices)
                             iteration_count += 1
                             prev_writes = last_writes
                             if meta is not None:
@@ -1271,6 +1302,8 @@ class LoopRuntime:
                     }
 
                 self._link_last(node, last_completed)
+            if record is not None:
+                record["completed_at"] = _now_iso()
 
             if is_named and self.defn.name:
                 store.fire_effect_complete(self.defn.name, node or {})
@@ -1307,6 +1340,9 @@ class LoopRuntime:
                         "value": self._collect_values(node, completed_indices)
                     }
                 self._link_last(node, last_completed)
+            if record is not None:
+                record["error"] = error_text
+                record["completed_at"] = _now_iso()
             if is_named and self.defn.name:
                 # Balances the start fired before the first iteration — a
                 # loop that blew up still closes its pair.
@@ -1715,6 +1751,8 @@ Answer (yes/no):"""
             iter_store = store.child(iter_key)
             # In a pass, paths begin with what is in the body.
             iter_store.scope_names = ("prime",)
+            # The pass's node has no `meta`: the loop's own keeps its records.
+            iter_store._record_node = store.record_node
         else:
             iter_store = store
 
@@ -1723,6 +1761,7 @@ Answer (yes/no):"""
             _child_display_name,
             _elapsed_str,
             _skip_disabled_effect,
+            saved_effect_node,
         )
 
         body_indent = "  " * (self.depth + 1)
@@ -1737,7 +1776,24 @@ Answer (yes/no):"""
                 ctx, store=iter_store, local=self._local_writes(iter_store, baseline)
             )
         base_ctx = ctx
-        for effect in self.defn.body:
+        if self.defn.name:
+            body_keys: list[str | None] = [
+                f"iter_{iteration}.{i}" for i in range(len(self.defn.body))
+            ]
+            if not resume:
+                with store._lock:
+                    forget_unnamed_records(
+                        store.record_node, under=f"iter_{iteration}"
+                    )
+        else:
+            # The passes of an unnamed tree loop end in any order and share
+            # one node, so nothing in them keeps a record.
+            parent_key = None if parallel else self.record_key
+            body_keys = [
+                nested_record_key(parent_key, "body", i)
+                for i in range(len(self.defn.body))
+            ]
+        for body_idx, effect in enumerate(self.defn.body):
             # A cancelled run (#356) must not start the next
             # body effect either — the check at this method's own entry
             # only guards the first one. A body effect whose own
@@ -1779,7 +1835,10 @@ Answer (yes/no):"""
                 )
                 continue
 
-            existing_node = iter_store.state.get(name)
+            effect_key = body_keys[body_idx]
+            existing_node = saved_effect_node(
+                effect, store=iter_store, record_key=effect_key
+            )
             use_inputs_changed = False
             if is_use and resume_active and effect_completed_ok(existing_node):
                 from .use import use_rerun_for_changed_inputs
@@ -1798,7 +1857,6 @@ Answer (yes/no):"""
 
             if (
                 resume_active
-                and name != "?"
                 and effect_completed_ok(existing_node)
                 and not use_inputs_changed
             ):
@@ -1910,6 +1968,7 @@ Answer (yes/no):"""
                         depth=self.depth + 1,
                         ancestors=self._child_ancestors,
                         resume=effect_resume,
+                        record_key=effect_key,
                     ).execute(store=iter_store, ctx=ctx, in_body=True)
 
                 elif isinstance(effect, LoopDefinition):
@@ -1927,6 +1986,7 @@ Answer (yes/no):"""
                         ancestors=self._child_ancestors,
                         label_prefix=self._label_prefix,
                         resume=effect_resume,
+                        record_key=effect_key,
                     ).execute(store=iter_store, ctx=ctx, in_body=True)
 
                 elif isinstance(effect, ReflectorDefinition):

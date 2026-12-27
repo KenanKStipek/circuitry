@@ -23,7 +23,13 @@ from .decision import (
 from .disabled import is_enabled
 from .effect_identity import model_call
 from .label import render_effect_label
-from .resume import effect_completed_ok
+from .resume import (
+    effect_completed_ok,
+    forget_unnamed_records,
+    nested_record_key,
+    saved_unnamed_record,
+    start_unnamed_record,
+)
 from .scope import enter_container, local_writes, step_ctx
 from .store import Store
 from .templates import render_template
@@ -129,6 +135,9 @@ class ConditionalRuntime:
         depth: int = 0,
         ancestors: list | None = None,
         resume: bool = False,
+        # Where an unnamed conditional keeps its record in the enclosing
+        # node (``core.resume.start_unnamed_record``); None keeps none.
+        record_key: str | None = None,
     ):
         self.defn = definition
         self.adapter = adapter
@@ -148,6 +157,7 @@ class ConditionalRuntime:
         # records the branch it took (``meta.branch``) continues inside that
         # branch when its condition, evaluated again, selects it again.
         self.resume = resume
+        self.record_key = None if definition.name else record_key
         # Raw reply from the last `mode: model` evaluation, success or
         # failure — set inside _evaluate_model and read back in execute()
         # to record meta["answer"] alongside the parsed result. Token counts
@@ -217,8 +227,38 @@ class ConditionalRuntime:
                 # Balances the start on every exit: a taken branch, an
                 # on_error: skip, and a failed condition or branch alike.
                 store.fire_effect_complete(self.defn.name, node)
-        else:
+        elif self.record_key is None:
             self._decide_and_run(child_store=store, node=None, meta=None, ctx=ctx)
+        else:
+            from .dynamic import region_effect_names
+
+            steps = region_effect_names([self.defn])
+            saved = saved_unnamed_record(
+                store.record_node, self.record_key, kind="if", steps=steps
+            )
+            record = start_unnamed_record(
+                store.record_node,
+                self.record_key,
+                kind="if",
+                steps=steps,
+                outcome={"branch": None},
+            )
+            try:
+                self._decide_and_run(
+                    child_store=store,
+                    node=None,
+                    meta=None,
+                    ctx=ctx,
+                    saved_branch=saved.get("branch") if self.resume and saved else None,
+                    record=record,
+                )
+            except BaseException as e:
+                from .dynamic import _error_text
+
+                record["error"] = _error_text(e)
+                raise
+            finally:
+                record["completed_at"] = _now_iso()
 
     def _decide_and_run(
         self,
@@ -228,6 +268,7 @@ class ConditionalRuntime:
         meta: dict[str, Any] | None,
         ctx: dict[str, Any],
         saved_branch: Any = None,
+        record: dict[str, Any] | None = None,
     ) -> None:
         """Evaluate the condition and run the branch it selects.
 
@@ -266,6 +307,8 @@ class ConditionalRuntime:
                 meta["error"] = str(e)
                 meta["completed_at"] = _now_iso()
                 self._record_answer(meta)
+            if record is not None:
+                record["error"] = str(e)
             if self.defn.on_error == "fail":
                 child_store.fire_decision(
                     None,
@@ -318,6 +361,8 @@ class ConditionalRuntime:
             meta["condition_result"] = result
             meta["branch"] = branch
             self._record_answer(meta)
+        if record is not None:
+            record["branch"] = branch
 
         # Written right after the evaluation above and before the chosen
         # branch's effects run -- the exception branches above (fail,
@@ -346,6 +391,8 @@ class ConditionalRuntime:
         # why layering copies on copies is the wrong move.
         base_ctx = ctx
         resume_active = saved_branch is not None and saved_branch == branch
+        if node is not None and not resume_active:
+            forget_unnamed_records(node)
 
         try:
             from .dynamic import (
@@ -353,6 +400,7 @@ class ConditionalRuntime:
                 _effect_type_label,
                 _elapsed_str,
                 _skip_disabled_effect,
+                saved_effect_node,
             )
 
             for idx, effect in enumerate(effects_to_run):
@@ -386,7 +434,14 @@ class ConditionalRuntime:
                     )
                     continue
 
-                existing_node = child_store.state.get(name)
+                effect_key = (
+                    f"{branch}.{idx}"
+                    if node is not None
+                    else nested_record_key(self.record_key, branch, idx)
+                )
+                existing_node = saved_effect_node(
+                    effect, store=child_store, record_key=effect_key
+                )
                 use_inputs_changed = False
                 if is_use and resume_active and effect_completed_ok(existing_node):
                     from .use import use_rerun_for_changed_inputs
@@ -405,7 +460,6 @@ class ConditionalRuntime:
 
                 if (
                     resume_active
-                    and name != "?"
                     and effect_completed_ok(existing_node)
                     and not use_inputs_changed
                 ):
@@ -487,6 +541,7 @@ class ConditionalRuntime:
                             depth=self.depth + 1,
                             ancestors=self._ancestors,
                             resume=effect_resume,
+                            record_key=effect_key,
                         ).execute(store=child_store, ctx=ctx, in_body=True)
 
                     elif isinstance(effect, LoopDefinition):
@@ -503,6 +558,7 @@ class ConditionalRuntime:
                             depth=self.depth + 1,
                             ancestors=self._ancestors,
                             resume=effect_resume,
+                            record_key=effect_key,
                         ).execute(store=child_store, ctx=ctx, in_body=True)
 
                     elif isinstance(effect, ReflectorDefinition):

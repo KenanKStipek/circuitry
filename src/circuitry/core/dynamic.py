@@ -34,7 +34,12 @@ from .effect_identity import nested_container
 from .expect import expect_attempts
 from .label import render_effect_label
 from .prompt import PromptDefinition, PromptRuntime
-from .resume import ResumeMode, effect_completed_ok
+from .resume import (
+    ResumeMode,
+    effect_completed_ok,
+    forget_unnamed_records,
+    saved_unnamed_record,
+)
 from .scope import enter_container
 from .store import Store
 from .templates import pop_bare_effect_scope, push_bare_effect_scope
@@ -187,6 +192,27 @@ def region_effect_names(effects: Sequence[Any]) -> frozenset[str]:
     return frozenset(names)
 
 
+def saved_effect_node(effect: Any, *, store: Store, record_key: str | None) -> Any:
+    """What *store* holds of *effect* from an earlier run: its node or, for an
+    unnamed ``if`` or loop, its record in the shape of one. None for an
+    unnamed report, which leaves nothing behind."""
+    from .conditional import ConditionalDefinition
+    from .loop import LoopDefinition
+
+    name = getattr(effect, "name", None)
+    if isinstance(name, str) and name:
+        return store.state.get(name)
+    if isinstance(effect, (ConditionalDefinition, LoopDefinition)):
+        record = saved_unnamed_record(
+            store.record_node,
+            record_key,
+            kind="if" if isinstance(effect, ConditionalDefinition) else "loop",
+            steps=region_effect_names([effect]),
+        )
+        return {"meta": record}
+    return None
+
+
 @dataclass(frozen=True)
 class DynamicDefinition:
     name: str
@@ -329,6 +355,8 @@ class DynamicRuntime:
         if not isinstance(meta, dict):
             meta = {}
             dyn["meta"] = meta
+        if not self.resume:
+            forget_unnamed_records(dyn)
 
         meta.update(
             {
@@ -481,6 +509,7 @@ class DynamicRuntime:
                                 store=child_store,
                                 ctx=ctx,
                                 resume_active=resume_active,
+                                record_key=str(idx),
                             )
                         except Exception as e:
                             wrapped = RuntimeError(f"{effect_path}: {e}")
@@ -559,6 +588,16 @@ class DynamicRuntime:
                         for idx, effect in enumerate(self.defn.effects):
                             branch_name = getattr(effect, "name", None)
                             if not isinstance(branch_name, str):
+                                if effect_completed_ok(
+                                    saved_effect_node(
+                                        effect, store=child_store, record_key=str(idx)
+                                    )
+                                ):
+                                    for region_name in region_effect_names([effect]):
+                                        if region_name in child_store.state:
+                                            isolated_stores[idx].state[region_name] = (
+                                                child_store.state[region_name]
+                                            )
                                 continue
                             existing = child_store.state.get(branch_name)
                             if effect_completed_ok(existing):
@@ -664,6 +703,7 @@ class DynamicRuntime:
                                             effect,
                                             store=isolated_stores[idx],
                                             ctx=tree_ctx,
+                                            record_key=str(idx),
                                             stop_event=stop_event,
                                             tracker=tree_tracker,
                                         )
@@ -1038,6 +1078,7 @@ class DynamicRuntime:
         *,
         store: Store,
         ctx: dict[str, Any],
+        record_key: str | None = None,
         stop_event: threading.Event | None = None,
         tracker: _TreeStatus | None = None,
     ) -> None:
@@ -1069,6 +1110,7 @@ class DynamicRuntime:
                 ctx=ctx,
                 tracker=tracker,
                 check_use_input_change=False,
+                record_key=record_key,
             )
         except Exception:
             if stop_event is not None:
@@ -1090,6 +1132,7 @@ class DynamicRuntime:
         tracker: _TreeStatus | None = None,
         resume_active: bool | None = None,
         check_use_input_change: bool = True,
+        record_key: str | None = None,
     ) -> str:
         """Execute a single effect within the dynamic.
 
@@ -1111,6 +1154,10 @@ class DynamicRuntime:
         (the call from ``_execute_branch``): each branch is already
         checked and skipped independently, with no "later in the chain"
         to protect, and is out of scope for this check (#584).
+
+        *record_key* is where an unnamed ``if`` or loop keeps its record in
+        this dynamic's node (``core.resume.start_unnamed_record``); None for
+        a ``finally:`` effect, which no resume ever skips.
         """
         effective_resume = self.resume if resume_active is None else resume_active
         # Local imports to avoid circular imports at module load time
@@ -1157,7 +1204,7 @@ class DynamicRuntime:
             )
             return "disabled"
 
-        existing_node = store.state.get(name) if isinstance(name, str) else None
+        existing_node = saved_effect_node(effect, store=store, record_key=record_key)
         use_inputs_changed = False
         if (
             is_use
@@ -1181,8 +1228,6 @@ class DynamicRuntime:
 
         if (
             effective_resume
-            and isinstance(name, str)
-            and name != "?"
             and effect_completed_ok(existing_node)
             and not use_inputs_changed
         ):
@@ -1270,6 +1315,7 @@ class DynamicRuntime:
                     depth=self.depth,
                     ancestors=self._child_ancestors,
                     resume=effective_resume,
+                    record_key=record_key,
                 ).execute(store=store, ctx=ctx)
 
             elif isinstance(effect, LoopDefinition):
@@ -1287,6 +1333,7 @@ class DynamicRuntime:
                     ancestors=self._child_ancestors,
                     label_prefix=self._label_prefix,
                     resume=effective_resume,
+                    record_key=record_key,
                 ).execute(store=store, ctx=ctx)
 
             elif isinstance(effect, ToolDefinition):

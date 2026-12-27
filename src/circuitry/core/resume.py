@@ -23,16 +23,31 @@ continues inside its saved ``iter_<N>`` node by the same positional rule as
 a chain, and an unfinished named ``if`` continues inside the branch its
 saved node took when its condition selects it again (#573). See
 ``LoopRuntime.execute`` and ``ConditionalRuntime``.
+
+An unnamed ``if`` or loop has no node. What it decided and whether it
+finished is recorded in the enclosing group's ``meta.unnamed`` (#1116, see
+``start_unnamed_record``), and that record answers the same questions a node
+would. An unnamed loop that didn't finish still runs from its first pass: all
+its passes write the same nodes, so what an unfinished one left can't be told
+from what the pass before it left.
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
-__all__ = ["RESUME_MODES", "ResumeMode", "effect_completed_ok"]
+__all__ = [
+    "RESUME_MODES",
+    "ResumeMode",
+    "effect_completed_ok",
+    "forget_unnamed_records",
+    "nested_record_key",
+    "saved_unnamed_record",
+    "start_unnamed_record",
+]
 
 #: A ``dynamic``'s or ``use``'s ``resume:`` (#590): what ``--resume`` does
 #: with the scope when its saved node did not finish without error.
@@ -123,3 +138,84 @@ def effect_completed_ok(node: Any) -> bool:
         return False
     return bool(meta.get("completed_at")) and not meta.get("error")
 
+
+def nested_record_key(parent: str | None, region: str, index: int) -> str | None:
+    """The key of an unnamed ``if``'s or loop's own unnamed child.
+
+    *parent* is the unnamed container's own key, *region* the branch
+    (``then``/``else``) or ``body``, so ``1.then.0`` is the first effect of the
+    ``then`` branch of the second effect. A container that keeps no record
+    (``None``) has no children that keep one.
+    """
+    return None if parent is None else f"{parent}.{region}.{index}"
+
+
+def saved_unnamed_record(
+    node: Any, key: str | None, *, kind: str, steps: Iterable[str]
+) -> dict[str, Any] | None:
+    """What *node* recorded about the unnamed ``if`` or loop at *key* (#1116).
+
+    None when the record is of something else: after ``--force`` with an
+    edited document, another ``if`` or loop can stand at the same place. Its
+    *kind* (``if``/``loop``) and the names of its *steps* both have to fit.
+    """
+    if key is None or not isinstance(node, dict):
+        return None
+    meta = node.get("meta")
+    records = meta.get("unnamed") if isinstance(meta, dict) else None
+    record = records.get(key) if isinstance(records, dict) else None
+    if not isinstance(record, dict):
+        return None
+    if record.get("type") != kind or record.get("steps") != sorted(steps):
+        return None
+    return record
+
+
+def start_unnamed_record(
+    node: dict[str, Any],
+    key: str,
+    *,
+    kind: str,
+    steps: Iterable[str],
+    outcome: dict[str, Any],
+) -> dict[str, Any]:
+    """Put a fresh record at ``meta.unnamed.<key>`` of the enclosing *node*.
+
+    An unnamed ``if`` or loop has no node of its own; this is the one place
+    that says what it decided (*outcome*) and whether it finished (#1116).
+    ``completed_at`` and ``error`` mean what they mean in a node's ``meta``.
+    A pass of a named loop has no ``meta``, so its records are in the loop's,
+    under ``iter_<N>.<index>``.
+    """
+    meta = node.get("meta")
+    if not isinstance(meta, dict):
+        meta = {}
+        node["meta"] = meta
+    records = meta.get("unnamed")
+    if not isinstance(records, dict):
+        records = {}
+        meta["unnamed"] = records
+    fresh = {
+        "type": kind,
+        "steps": sorted(steps),
+        **outcome,
+        "completed_at": None,
+        "error": None,
+    }
+    records[key] = fresh
+    return fresh
+
+
+def forget_unnamed_records(node: Any, *, under: str | None = None) -> None:
+    """Drop what an earlier run recorded, before *node*'s effects run anew:
+    all of it, or only the keys that begin with *under* and a dot."""
+    meta = node.get("meta") if isinstance(node, dict) else None
+    if not isinstance(meta, dict):
+        return
+    records = meta.get("unnamed")
+    if not isinstance(records, dict):
+        return
+    for key in [k for k in records if under is None or k.startswith(f"{under}.")]:
+        del records[key]
+    if not records:
+        del meta["unnamed"]
