@@ -295,10 +295,17 @@
     flex: 1;
     display: flex;
     flex-wrap: wrap;
+    align-content: flex-start;
+    align-items: center;
     gap: 0 24px;
     height: 34px;
     overflow: hidden;
-    line-height: 34px;
+  }
+  /* Makes the first line as high as the footer. The next ones are below it. */
+  .keys-here::before {
+    height: 34px;
+    margin-right: -24px;
+    content: "";
   }
   .keys kbd {
     margin-right: 7px;
