@@ -1,16 +1,17 @@
 //! Spawning the engine (`process_group(0)`, `stdin` null, piped
 //! `stdout`/`stderr`), signal forwarding, and mapping its exit status
-//! back to `osi`'s own (DESIGN.md §4.1 and §6.1). POSIX only (design
-//! Q10).
+//! back to `osi`'s own (DESIGN.md §4.1 and §6.1). What differs between
+//! systems is in [`crate::system`].
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use crate::system;
 
 /// How long [`SupervisedChild::wait`] waits for its own tee threads to
 /// notice their pipe closed before giving up on joining them (issue
@@ -30,36 +31,12 @@ pub enum ForwardSignal {
     Hup,
 }
 
-impl ForwardSignal {
-    fn as_raw(self) -> std::ffi::c_int {
-        match self {
-            ForwardSignal::Int => libc::SIGINT,
-            ForwardSignal::Term => libc::SIGTERM,
-            ForwardSignal::Hup => libc::SIGHUP,
-        }
-    }
-
-    /// The signal osi itself just received, mapped from
-    /// `signal_hook`'s raw signal numbers.
-    pub fn from_raw(raw: std::ffi::c_int) -> Option<Self> {
-        if raw == libc::SIGINT {
-            Some(ForwardSignal::Int)
-        } else if raw == libc::SIGTERM {
-            Some(ForwardSignal::Term)
-        } else if raw == libc::SIGHUP {
-            Some(ForwardSignal::Hup)
-        } else {
-            None
-        }
-    }
-}
-
 /// The engine's own stderr lines, tailed line by line for the `--log`
 /// pane (DESIGN.md §4.1: "Each line becomes an `engine` line"). stdout
 /// is only ever captured to `stdout.txt`, never echoed.
 pub struct SupervisedChild {
     child: Child,
-    pid: i32,
+    pid: u32,
     stdout_thread: Option<thread::JoinHandle<()>>,
     stderr_thread: Option<thread::JoinHandle<()>>,
     /// One send per tee thread, right before it returns (EOF or a read
@@ -94,10 +71,10 @@ impl SupervisedChild {
         cmd.stdin(Stdio::null());
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
-        cmd.process_group(0);
+        system::in_its_own_group(&mut cmd);
 
         let mut child = cmd.spawn()?;
-        let pid = child.id() as i32;
+        let pid = child.id();
 
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
@@ -160,17 +137,13 @@ impl SupervisedChild {
     /// Forwards `sig` to the engine's whole process group — never just
     /// the engine's own pid, so a child it spawned is reached too.
     pub fn forward(&self, sig: ForwardSignal) {
-        unsafe {
-            libc::kill(-self.pid, sig.as_raw());
-        }
+        system::forward(self.pid, sig);
     }
 
     /// The last resort (DESIGN.md §4.1): still alive 10s after a second
     /// Ctrl-C.
     pub fn kill_group(&self) {
-        unsafe {
-            libc::kill(-self.pid, libc::SIGKILL);
-        }
+        system::kill_group(self.pid);
     }
 }
 
@@ -217,13 +190,7 @@ fn tee_lines(
 /// maps to the POSIX `128 + signum` convention `cof` itself uses (129
 /// SIGHUP, 130 SIGINT, 143 SIGTERM).
 pub fn exit_code(status: ExitStatus) -> i32 {
-    if let Some(code) = status.code() {
-        return code;
-    }
-    if let Some(signal) = status.signal() {
-        return 128 + signal;
-    }
-    1
+    system::exit_code(status)
 }
 
 /// The same `128 + signum` mapping as [`exit_code`], from a `--events`
@@ -249,13 +216,7 @@ pub fn exit_code_for_signal_name(signal: &str) -> Option<i32> {
 /// way it can tell a genuine abort (no `run_end`, dead process) from a
 /// run simply still going.
 pub fn process_alive(pid: i32) -> bool {
-    if unsafe { libc::kill(pid, 0) } == 0 {
-        return true;
-    }
-    // Anything other than "no such process" (most commonly `EPERM`, a
-    // pid that exists but is owned by someone else) still means it's
-    // alive — only `ESRCH` is a confirmed death.
-    std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    u32::try_from(pid).is_ok_and(system::is_running)
 }
 
 /// A signal osi just received, with the sender's pid and
@@ -270,29 +231,11 @@ pub struct SignalEvent {
     pub cause: String,
 }
 
-impl SignalEvent {
-    fn from_origin(
-        signal: ForwardSignal,
-        origin: &signal_hook::low_level::siginfo::Origin,
-    ) -> Self {
-        SignalEvent {
-            signal,
-            sender_pid: origin.process.map(|p| p.pid),
-            cause: format!("{:?}", origin.cause),
-        }
-    }
-}
-
 /// Polls pending signals without blocking — used in osi's own 100ms
 /// tick (DESIGN.md §6.1) alongside the live-state/events poll, so one
 /// loop drives everything.
 pub struct SignalWatcher {
-    // `WithOrigin`, not the plain `SignalOnly` alias (`Signals`): the
-    // sender's pid and `si_code` a `SignalEvent` needs are only ever
-    // available at the point signal-hook itself reads the real
-    // `siginfo_t`, never reconstructable from a bare signal number
-    // read back out later.
-    signals: signal_hook::iterator::SignalsInfo<signal_hook::iterator::exfiltrator::WithOrigin>,
+    signals: system::Signals,
     // Signals [`SignalWatcher::has_pending`] has already drained from
     // `signals` but [`SignalWatcher::pending`]/[`SignalWatcher::
     // pending_with_origin`] haven't been handed yet (issue #433): a
@@ -308,9 +251,7 @@ pub struct SignalWatcher {
 
 impl SignalWatcher {
     pub fn new() -> io::Result<Self> {
-        let signals = signal_hook::iterator::SignalsInfo::<
-            signal_hook::iterator::exfiltrator::WithOrigin,
-        >::new([libc::SIGINT, libc::SIGTERM, libc::SIGHUP])?;
+        let signals = system::Signals::new()?;
         Ok(SignalWatcher {
             signals,
             buffered: Vec::new(),
@@ -329,14 +270,10 @@ impl SignalWatcher {
     /// two, to every caller of `pending`/`has_pending`.
     fn drain_new(&mut self) -> Vec<SignalEvent> {
         let mut out: Vec<SignalEvent> = Vec::new();
-        for origin in self.signals.pending() {
-            let Some(signal) = ForwardSignal::from_raw(origin.signal) else {
-                continue;
-            };
-            if out.iter().any(|event: &SignalEvent| event.signal == signal) {
-                continue;
+        for event in self.signals.pending() {
+            if !out.iter().any(|seen| seen.signal == event.signal) {
+                out.push(event);
             }
-            out.push(SignalEvent::from_origin(signal, &origin));
         }
         out
     }
@@ -373,6 +310,7 @@ impl SignalWatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::ExitStatusExt;
 
     // `cargo test` runs this crate's tests concurrently in one
     // process, but `libc::kill(getpid(), ...)` below is process-wide:
@@ -469,7 +407,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (child, _rx) =
             SupervisedChild::spawn(cmd, &dir.path().join("out"), &dir.path().join("err")).unwrap();
-        let pid = child.pid;
+        let pid = child.pid as i32;
         drop(child);
         // Give the OS a moment to reap/signal; then confirm the pid is
         // no longer alive (ESRCH from a signal-0 probe).
@@ -495,7 +433,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut child, _rx) =
             SupervisedChild::spawn(cmd, &dir.path().join("out"), &dir.path().join("err")).unwrap();
-        let pid = child.pid;
+        let pid = child.pid as i32;
 
         let started = Instant::now();
         let status = child.wait().unwrap();
@@ -568,7 +506,7 @@ mod tests {
             let (child, _rx) =
                 SupervisedChild::spawn(cmd, &dir.path().join("out"), &dir.path().join("err"))
                     .unwrap();
-            let pid = child.pid;
+            let pid = child.pid as i32;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let _keep_alive = &child;
                 panic!("deliberate panic to exercise Drop during unwind");

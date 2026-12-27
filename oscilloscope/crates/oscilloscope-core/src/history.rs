@@ -33,7 +33,6 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -46,6 +45,7 @@ use crate::model::{RunModel, StepInterval, ended_outcome, run_totals};
 use crate::observe::duration_seconds;
 use crate::phase::{PhaseRecord, PhaseUsual, RunEta, phase_usuals, record_phases, run_eta};
 use crate::plan::PlanTree;
+use crate::system::{private, try_lock, unlock};
 
 /// The history record's own `v` (format version) -- a line with any
 /// other value is skipped on read, not just treated as this one.
@@ -682,14 +682,10 @@ pub fn resolve_history_dir(
 /// world-accessible, and `HistoryHandle::write` (`oscilloscope`'s own
 /// `history_io.rs`) queues that for its caller to show.
 pub fn ensure_history_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
     if dir.exists() {
         return Ok(());
     }
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(dir)
+    crate::system::create_private_dir(dir)
 }
 
 /// What to say about a history directory that already exists group- or
@@ -697,13 +693,11 @@ pub fn ensure_history_dir(dir: &Path) -> std::io::Result<()> {
 /// private. The caller decides where it goes: stderr, or the status
 /// line while the TUI is up (issue #940).
 pub fn insecure_history_dir_warning(dir: &Path) -> Option<String> {
-    let mode = std::fs::metadata(dir).ok()?.permissions().mode();
-    (mode & 0o077 != 0).then(|| {
+    crate::system::open_to_others(dir).map(|mode| {
         format!(
-            "osi: history directory {} is group- or world-accessible (mode {:o}); \
+            "osi: history directory {} is group- or world-accessible (mode {mode:o}); \
              it can hold document paths and step names",
             dir.display(),
-            mode & 0o777
         )
     })
 }
@@ -719,7 +713,6 @@ pub fn history_file_path(history_dir: &Path, document_path: &str) -> PathBuf {
 }
 
 struct FileLock {
-    #[allow(dead_code)]
     file: File,
 }
 
@@ -731,31 +724,16 @@ impl FileLock {
     /// file (or its lock) out from under a writer that's mid-append or
     /// mid-compaction.
     fn try_acquire(path: &Path) -> std::io::Result<Option<Self>> {
-        use std::os::unix::io::AsRawFd;
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(path)?;
-        let fd = file.as_raw_fd();
-        let rc = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
-        if rc != 0 {
-            let err = std::io::Error::last_os_error();
-            return match err.raw_os_error() {
-                Some(code) if code == libc::EWOULDBLOCK => Ok(None),
-                _ => Err(err),
-            };
-        }
-        Ok(Some(FileLock { file }))
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        let file = private(&mut options).open(path)?;
+        Ok(try_lock(&file)?.then_some(FileLock { file }))
     }
 }
 
 impl Drop for FileLock {
     fn drop(&mut self) {
-        use std::os::unix::io::AsRawFd;
-        unsafe {
-            libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
-        }
+        unlock(&self.file);
     }
 }
 
@@ -795,11 +773,9 @@ pub fn append_record(
     // that creates the file -- never a chmod after the fact, so
     // there's no window where a freshly created file is briefly
     // readable at the umask's own mode.
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(&file_path)?;
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    let mut file = private(&mut options).open(&file_path)?;
     let mut line = serde_json::to_string(record).map_err(std::io::Error::other)?;
     line.push('\n');
     file.write_all(line.as_bytes())?;
@@ -853,9 +829,8 @@ fn compact(file_path: &Path) -> std::io::Result<()> {
         lines.iter().collect()
     };
     let dir = file_path.parent().unwrap_or_else(|| Path::new("."));
+    // `tempfile` makes a file that is the user's alone (`0600`).
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    tmp.as_file()
-        .set_permissions(std::fs::Permissions::from_mode(0o600))?;
     for line in &kept {
         tmp.write_all(line.as_bytes())?;
         tmp.write_all(b"\n")?;
@@ -1451,6 +1426,7 @@ fn step_usual_tokens(path: &str, plan: &PlanTree, header: &crate::render::Header
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
 
     fn step(start_s: f64, end_s: f64, busy_s: f64, passes: u64, ok: bool) -> StepRecord {
         StepRecord {
