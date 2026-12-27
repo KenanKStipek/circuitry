@@ -11,22 +11,34 @@ export function allSteps(steps: Step[], around: Step[] = []): StepIn[] {
 
 export const nameOf = (step: Step) => step.name?.text || step.kind || "a step";
 
-export type Reader = { id: StepId; words: string };
+/** `box` is where the drawing has it: the step, or the question of a loop. */
+export type Reader = { id: StepId; box: StepId; words: string };
 
 /** Who reads what this step wrote: `fix › while`, `patch, next pass`. */
-export function readersOf(outline: Outline, id: StepId): Reader[] {
+export const readersOf = (outline: Outline, id: StepId) => readersWhere(outline, (read) => read.step === id);
+
+/** Who reads `input.<name>`, or something in it. */
+export const readersOfInput = (outline: Outline, name: string) =>
+  readersWhere(outline, ({ path }) => `${path}.`.startsWith(`input.${name}.`));
+
+function readersWhere(outline: Outline, isIt: (read: Read) => boolean): Reader[] {
   const readers = allSteps(outline.steps).flatMap(({ step }) =>
-    step.reads.filter((read) => read.step === id).map((read) => ({ id: step.document_path, words: readerWords(step, read) })),
+    step.reads.filter(isIt).map((read) => ({
+      id: step.document_path,
+      box: step.document_path + (asksWith(step, read) && step.kind === "loop" ? ".while" : ""),
+      words: readerWords(step, read),
+    })),
   );
-  const own = outline.reads.some((read) => read.step === id) ? [{ id: "", words: "the document" }] : [];
+  const own = outline.reads.some(isIt) ? [{ id: "", box: "", words: "the document" }] : [];
   return [...readers, ...own].filter(({ words }, index, all) => all.findIndex((other) => other.words === words) === index);
 }
 
+const asksWith = ({ condition, document_path }: Step, read: Read) =>
+  condition !== null && read.document_path.startsWith(`${document_path}.${condition.field}`);
+
 function readerWords(step: Step, read: Read): string {
-  const { condition, document_path } = step;
-  const asks = condition && read.document_path.startsWith(`${document_path}.${condition.field}`);
   const nextPass = /\.prev\./.test(read.path);
-  return nameOf(step) + (asks ? ` › ${condition.field}` : "") + (nextPass ? ", next pass" : "");
+  return nameOf(step) + (asksWith(step, read) ? ` › ${step.condition!.field}` : "") + (nextPass ? ", next pass" : "");
 }
 
 /** What a step reads, each path once. */

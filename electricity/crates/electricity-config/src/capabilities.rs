@@ -25,6 +25,7 @@ use crate::allowlist::{effects_or_steps, type_of};
 use crate::config_trust;
 use crate::util::{get, is_truthy};
 use electricity_platform::paths::{FileId, after_home, file_id, located};
+use electricity_platform::run_place::from_working_dir;
 use electricity_value::pycompat::{is_py_alnum, py_strip};
 use electricity_value::{Dict, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -351,7 +352,7 @@ fn loads_a_folder(name: &str, params: &Dict, stage: Params) -> bool {
         part.starts_with(starts) && part.chars().all(|c| starts(c) || matches!(c, '.' | '-'))
     };
     let (owner, name) = model.split_once('/').unwrap_or(("_", &model));
-    !(word(owner) && word(name)) || Path::new(&model).exists()
+    !(word(owner) && word(name)) || from_working_dir(Path::new(&model)).exists()
 }
 
 /// `plugins/capabilities.py::written_params`: what a `tool` effect gives its
@@ -653,7 +654,7 @@ pub fn cached_tree_root(
     let resolved = located(path).ok()?;
     let shared = cache_root(env, home);
     let tree = |source: GithubSource| {
-        let dir = source.cache_dir.or(shared.clone())?.join(source.folder);
+        let dir = from_working_dir(&source.cache_dir.or(shared.clone())?).join(source.folder);
         located(&fetched_tree(&dir)?.folder).ok()
     };
     github_sources(runtime, home)
@@ -716,6 +717,7 @@ pub fn is_cache_path(
     };
     let ancestors: Vec<FileId> = resolved.ancestors().filter_map(file_id).collect();
     let holds_it = |cache_dir: PathBuf| {
+        let cache_dir = from_working_dir(&cache_dir);
         file_id(&cache_dir).is_some_and(|cache| ancestors.contains(&cache))
             // Its name says the same, where a file system gives no such ids.
             || located(&cache_dir).is_ok_and(|cache| resolved.starts_with(cache))

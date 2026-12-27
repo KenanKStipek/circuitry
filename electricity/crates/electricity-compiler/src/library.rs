@@ -16,7 +16,7 @@ use crate::project_root::default_project_root;
 use crate::prompt_files::{document_path, path_is_inside, resolve_prompt_file_path};
 use crate::use_children::{iter_use_children, load_child, names_a_missing_file, uses};
 use electricity_config::required_capabilities;
-use electricity_platform::environment::variable_name;
+use electricity_platform::run_place;
 use electricity_value::{Dict, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -35,23 +35,14 @@ pub fn came_in(runtime_config: &Value) -> Option<&Path> {
     root.as_str().map(Path::new)
 }
 
-pub(crate) fn env_vars() -> HashMap<String, String> {
-    std::env::vars_os()
-        .filter_map(|(key, value)| {
-            let key = variable_name(key.into_string().ok()?);
-            Some((key, value.into_string().ok()?))
-        })
-        .collect()
-}
-
 /// Whether *path* is inside the library cache. *runtime* is a config's own
 /// `runtime:` block, whose sources can keep a cache elsewhere.
 pub fn is_cached(path: &Path, runtime: Option<&Value>) -> bool {
     !bundled::is_bundled(path)
         && electricity_config::is_cache_path(
             path,
-            &env_vars(),
-            std::env::home_dir().as_deref(),
+            &run_place::variables(),
+            run_place::home_dir().as_deref(),
             runtime,
         )
 }
@@ -61,8 +52,8 @@ pub fn is_cached(path: &Path, runtime: Option<&Value>) -> bool {
 pub(crate) fn cached_tree_root(path: &Path, runtime: Option<&Value>) -> Option<PathBuf> {
     electricity_config::cached_tree_root(
         path,
-        &env_vars(),
-        std::env::home_dir().as_deref(),
+        &run_place::variables(),
+        run_place::home_dir().as_deref(),
         runtime,
     )
 }
@@ -397,7 +388,7 @@ pub fn limits_of(
     runtime: Option<&Value>,
     allowed: &BTreeSet<String>,
 ) -> Result<Limits, String> {
-    let consented = std::env::home_dir()
+    let consented = run_place::home_dir()
         .map(|home| electricity_config::trust_store_path(&home))
         .and_then(|store| electricity_config::consented_capabilities(digest, &store))
         .unwrap_or_default();
@@ -487,6 +478,21 @@ pub fn entries_used(
             Some((file, entry))
         })
         .collect()
+}
+
+/// `cli/runtime_shim.py::run`, `consent_runtime`: a config's *runtime* with the
+/// libraries that the user's own *document* names, where the run finds what it
+/// uses.
+pub fn consent_runtime(document: &Value, runtime: Option<&Value>) -> Option<Value> {
+    let library = Value::from("library");
+    let own = document
+        .as_dict()
+        .and_then(|document| document.get(&Value::from("runtime"))?.as_dict())
+        .and_then(|runtime| Some((library.clone(), runtime.get(&library)?.clone())));
+    match own {
+        None => runtime.cloned(),
+        Some(own) => electricity_config::merge_runtime(runtime, Some(&Value::Dict([own].into()))),
+    }
 }
 
 /// `cli/document_consent.py::enforce_consent`, called once before a run of

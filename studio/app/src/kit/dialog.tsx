@@ -8,6 +8,8 @@ export type DialogProps = {
   onClose: () => void;
   /** Its title, which names it for screen readers. */
   title: JSX.Element;
+  /** What has the focus at first; nothing said, the first that can have it. */
+  initialFocus?: () => HTMLElement | null;
   /** Adds to the box's own classes. */
   class?: string;
   children?: JSX.Element;
@@ -21,7 +23,7 @@ export function Dialog(props: DialogProps) {
   return (
     <Root open={props.open} onOpenChange={(open) => !open && props.onClose()}>
       <DialogBackdrop class="kit-backdrop" />
-      <DialogContent class={props.class ? `kit-dialog ${props.class}` : "kit-dialog"}>
+      <DialogContent class={props.class ? `kit-dialog ${props.class}` : "kit-dialog"} initialFocus={props.initialFocus ?? "auto"}>
         <DialogTitle class="pane-title">{props.title}</DialogTitle>
         {props.children}
       </DialogContent>

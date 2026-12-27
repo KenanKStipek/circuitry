@@ -517,10 +517,43 @@ def test_remove_trust(tmp_path: Path) -> None:
         ("runtime.persistence.path", True),
         ("runtime.library.sources", True),
         ("runtime.runtime_plugins.s3.bucket", True),
+        ("runtime.adapters.claude_code.binary", True),
+        ("runtime.adapters.mine.adapter", True),
+        # What starts a program, or reads a secret of this computer.
+        ("runtime.secrets.token.command", True),
+        ("runtime.secrets.token.keychain.service", True),
+        ("runtime.secrets.token.env", True),
+        ("runtime.secrets.token.timeout_seconds", True),
+        # Only a limit.
+        ("runtime.adapters.ollama.timeout_seconds", False),
+        ("runtime.adapters.anthropic.max_tokens", False),
+        ("runtime.adapters.cyberdiner.max_in_flight", False),
+        ("runtime.plugins.max_output_mb", False),
+        ("runtime.plugins.git.max_output_mb", False),
+        ("runtime.plugins.postgres.statement_timeout_ms", False),
+        # The name of a limit somewhere else, and one that nobody knows.
+        ("runtime.adapters.claude_code.env.timeout_seconds", True),
+        ("runtime.adapters.timeout_seconds", True),
+        ("runtime.adapters.timeout_seconds.binary", True),
+        ("runtime.plugins.mcp.servers.fs.timeout_seconds", True),
+        ("runtime.adapters.ollama.something_new", True),
     ],
 )
 def test_host_sensitive_reason(key: str, sensitive: bool) -> None:
     assert (host_sensitive_reason(key) is not None) is sensitive
+
+
+@pytest.mark.parametrize(
+    ("key", "says"),
+    [
+        ("runtime.adapters.claude_code.binary", "what Circuitry executes"),
+        ("runtime.adapters.ollama.base_url", "where prompts and credentials are sent"),
+        ("runtime.secrets.token.command", "a command Circuitry starts"),
+        ("runtime.secrets.token.env", "what Circuitry reads from this computer"),
+    ],
+)
+def test_the_reason_says_what_the_setting_decides(key: str, says: str) -> None:
+    assert says in (host_sensitive_reason(key) or "")
 
 
 # ---------------------------------------------------------------------------

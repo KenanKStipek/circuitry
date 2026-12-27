@@ -7,6 +7,8 @@ export type PaneProps = {
   about?: string;
   /** Shown as the pane that has the attention, also while the focus isn't in it. */
   active?: boolean;
+  /** At the other end of the border: what changes how the pane shows it. */
+  aside?: JSX.Element;
   children?: JSX.Element;
 };
 
@@ -18,6 +20,9 @@ export function Pane(props: PaneProps) {
         {props.title}
         <Show when={props.about}>{(about) => <small> · {about()}</small>}</Show>
       </h2>
+      <Show when={props.aside}>
+        <aside class="pane-aside">{props.aside}</aside>
+      </Show>
       <div class="pane-inside">{props.children}</div>
     </section>
   );

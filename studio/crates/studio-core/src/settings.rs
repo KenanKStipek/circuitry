@@ -52,11 +52,20 @@ struct Stored {
     folder: Option<PathBuf>,
     /// The folders that were opened, the last one first.
     folders: Vec<PathBuf>,
+    /// The documents that were opened, the last one first.
+    documents: Vec<OpenedDocument>,
     /// The electricity to use instead of the one that is found.
     electricity: Option<PathBuf>,
 }
 
-/// So many of the folders that were opened are remembered.
+/// A document that was opened, by its path in the folder that was open.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpenedDocument {
+    pub folder: PathBuf,
+    pub path: String,
+}
+
+/// So many of the folders that were opened are remembered, and so many of the documents.
 const LATELY: usize = 8;
 
 /// The settings file.
@@ -100,6 +109,28 @@ impl SettingsFile {
         stored.folders.insert(0, folder.to_path_buf());
         stored.folders.truncate(LATELY);
         stored.folder = Some(folder.to_path_buf());
+        self.write(&stored)
+    }
+
+    /// The documents that were opened lately and are still there, in one of `folders`. The last one is first.
+    pub fn documents(&self) -> Vec<OpenedDocument> {
+        let folders = self.folders();
+        let documents = self.read().documents.into_iter();
+        let is_there = |document: &OpenedDocument| {
+            folders.contains(&document.folder) && document.folder.join(&document.path).is_file()
+        };
+        documents.filter(is_there).collect()
+    }
+
+    pub fn save_document(&self, folder: &Path, path: &str) -> Result<(), String> {
+        let mut stored = self.read();
+        let document = OpenedDocument {
+            folder: folder.to_path_buf(),
+            path: path.to_string(),
+        };
+        stored.documents.retain(|known| *known != document);
+        stored.documents.insert(0, document);
+        stored.documents.truncate(LATELY);
         self.write(&stored)
     }
 
@@ -211,6 +242,26 @@ mod tests {
         let expected = [3, 8, 7, 6, 4, 2, 1].map(folder);
         assert_eq!(file.folders(), expected);
         assert_eq!(file.folder(), Some(folder(3)));
+    }
+
+    #[test]
+    fn the_documents_opened_lately_are_those_that_are_still_there() {
+        let (home, file) = file();
+        let [one, other] = ["one", "other"].map(|name| home.path().join(name));
+        for folder in [&one, &other] {
+            std::fs::create_dir(folder).unwrap();
+            file.save_folder(folder).unwrap();
+        }
+        std::fs::write(one.join("a.yml"), "").unwrap();
+        std::fs::write(other.join("a.yml"), "").unwrap();
+        file.save_document(&one, "a.yml").unwrap();
+        file.save_document(&other, "a.yml").unwrap();
+        file.save_document(&other, "gone.yml").unwrap();
+        file.save_document(&one, "a.yml").unwrap();
+        let folders = || file.documents().into_iter().map(|known| known.folder);
+        assert_eq!(folders().collect::<Vec<_>>(), [one, other.clone()]);
+        std::fs::remove_dir_all(home.path().join("one")).unwrap();
+        assert_eq!(folders().collect::<Vec<_>>(), [other]);
     }
 
     #[test]
