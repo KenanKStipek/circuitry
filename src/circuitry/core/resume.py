@@ -64,8 +64,8 @@ __all__ = [
     "has_writes_for",
     "is_parallel",
     "last_write",
-    "loop_begins",
     "nested_record_key",
+    "next_number",
     "note_writer",
     "own_node",
     "place_order",
@@ -420,18 +420,10 @@ def _loop_n(node: Any, place: str) -> int:
     return n if type(n) is int else 0
 
 
-def loop_begins(store: Store, place: str) -> dict[str, Any]:
-    """The ``n`` that the record of a ``flow: tree`` loop without a name at *place* has,
-    if the group notes who wrote its nodes: the next one, which its first step gets."""
-    if not store.noted:
-        return {}
-    with store._lock:
-        return {"n": _next_n(store, place)}
-
-
-def _next_n(store: Store, place: str) -> int:
-    writes, head = store.record_node["meta"]["writes"], _of_pass(place)
-    return 1 + max((writes[head + o]["n"] for o in store.noted if head + o in writes), default=0)
+def next_number(store: Store, place: str) -> int:
+    """That of the next step that begins in the list that *place* is in."""
+    begun = writes_of(store.record_node, place).values()
+    return 1 + max((entry["n"] for entry in begun), default=0)
 
 
 def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> Resume:
@@ -495,7 +487,7 @@ def note_writer(store: Store, name: Any, place: str | None, *, goes_on: bool = F
             for other in store.noted
             if head + other in writes
         ]
-        n = _next_n(store, place)
+        n = next_number(store, place)
         nodes = (store.state, *store.branch_of)
         there = next((of[name] for of in nodes if of.get(name) is not None), None)
         entry: dict[str, Any] = {"by": place, "n": n}

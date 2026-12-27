@@ -49,8 +49,8 @@ from .resume import (
     forget_unnamed_record,
     forget_unnamed_records,
     is_parallel,
-    loop_begins,
     nested_record_key,
+    next_number,
     note_writer,
     saved_unnamed_record,
     start_unnamed_record,
@@ -314,6 +314,8 @@ class LoopRuntime:
         # granularly; both just rerun whole, same as today.
         self.resume = resume
         self.record_key = None if definition.name else record_key
+        # `cof run --from` a step in a loop without a name: the `n` of the pass it is in.
+        self._pass_n: int | None = None
         # Raw reply from the last `mode: model` while-condition evaluation,
         # success or failure — set inside _evaluate_model and read back in
         # execute() to record meta["answer"] alongside the parsed result.
@@ -539,17 +541,16 @@ class LoopRuntime:
                     )
                     resume_from = resume_pass = placed.level["pass"]
                     completed_indices.extend(range((saved or {}).get("passes") or 0))
+                    self._pass_n = (saved or {}).get("n")
                 record = start_unnamed_record(
                     store.record_node,
                     self.record_key,
                     kind="loop",
                     steps=steps,
-                    outcome={
-                        "passes": len(completed_indices),
-                        "pass": None,
-                        **(loop_begins(store, self.record_key) if is_parallel(self.defn) else {}),
-                    },
+                    outcome={"passes": len(completed_indices), "pass": None},
                 )
+                if is_parallel(self.defn) and store.noted:
+                    record["n"] = next_number(store, self.record_key)
 
         # Keys the loop's store already carried before the first pass. An
         # unnamed (transparent) loop writes body effects straight into the
@@ -1031,7 +1032,7 @@ class LoopRuntime:
                                 raise RunStopped
                             last_begun = idx
                             if record is not None:
-                                record["pass"] = idx
+                                self._begin_pass(store, record, idx)
                             iter_ctx = dict(ctx)
                             iter_ctx[self.defn.each_def.as_name] = item
                             iter_ctx["_loop_index"] = idx
@@ -1284,7 +1285,7 @@ class LoopRuntime:
                             raise RunStopped
                         last_begun = iteration_count
                         if record is not None:
-                            record["pass"] = iteration_count
+                            self._begin_pass(store, record, iteration_count)
                         iter_ctx = {
                             **ctx,
                             "_loop_index": iteration_count,
@@ -1799,6 +1800,16 @@ Answer (yes/no):"""
         if stopping:
             stopped.append(iteration)
         return effects
+
+    def _begin_pass(self, store: Store, record: dict[str, Any], index: int) -> None:
+        """Pass *index* of a loop without a name begins. Its record says which one, and
+        with what number, if the group notes who writes its nodes."""
+        assert self.record_key is not None
+        record["pass"] = index
+        if store.noted:
+            # What stands before the step that the run starts from is reused.
+            record["n"] = self._pass_n or next_number(store, self.record_key)
+            self._pass_n = None
 
     def _local_writes(
         self, iter_store: Store, baseline: frozenset[str]

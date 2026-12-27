@@ -298,7 +298,7 @@ def _in_group(
     """The levels in *group*, or None if it starts again as a whole."""
     because = None if walk.mode == "edit" else _tree_because(group, left or {})
     if because is not None:
-        _is_there(walk, group, node, steps, path)
+        _is_there(walk, node, steps, path, left or {})
         _starts_again(walk, path, because)
         return None
     finished = effect_completed_ok(node)
@@ -574,6 +574,13 @@ def _branch(effect: ConditionalDefinition, branch: Any) -> Sequence[Any]:
     return effect.then_effects if branch == "then" else effect.else_effects
 
 
+def _got_to(effects: Sequence[Any], meta: Mapping[str, Any] | None) -> Sequence[Any]:
+    """Those of an ``if``'s branch that the run got to, if ``--until`` ended it in there.
+    What there is of a later one is from before."""
+    first_left = (meta or {}).get("next")
+    return effects[:first_left] if type(first_left) is int and first_left >= 0 else effects
+
+
 def _record(effect: Any, holder: Any, key: str) -> dict[str, Any] | None:
     return saved_unnamed_record(
         holder,
@@ -620,7 +627,7 @@ def _inside(
         elif isinstance(effect, LoopDefinition) and is_parallel(effect) and left:
             because = _BEGAN_ON_LEFT
     if because is not None:
-        _is_there(walk, effect, nodes[steps[0]], rest, own)
+        _is_there(walk, nodes[steps[0]], rest, own, left)
         _starts_again(walk, own, because)
         return None
     if isinstance(effect, ConditionalDefinition):
@@ -671,23 +678,27 @@ def _tree_because(group: DynamicDefinition, left: Mapping[str, Any]) -> str | No
 
 
 def _is_there(
-    walk: _Walk, group: Any, node: Mapping[str, Any], steps: Sequence[str], own: str
+    walk: _Walk,
+    node: Mapping[str, Any],
+    steps: Sequence[str],
+    own: str,
+    left: Mapping[str, Any],
 ) -> None:
-    """Raises if *node*, that of *group*, has no such step. The group starts again as a
-    whole, so nothing else has to be known of the step."""
-    if isinstance(group, DynamicDefinition):  # Another one of its name can have left more.
-        node = {name: node[name] for name in region_effect_names(group.effects) if name in node}
+    """Raises if the run got to no such step since the group of *node* began on what was
+    *left*. The group starts again as a whole, so nothing else has to be known of it."""
     for step in steps:
         there = [
             name
             for name, inner in sorted(node.items())
-            if name not in ("value", "meta") and isinstance(inner, Mapping)
+            if name not in ("value", "meta")
+            and isinstance(inner, Mapping)
+            and inner != left.get(name)
         ]
         # A loop also has the last pass once more, and `collected`.
         there = [name for name in there if PASS_KEY.match(name)] or there
         if step not in there:
             raise walk.error(f"There is no step {step!r} in {own}." + _there_are(there, own))
-        node, own = node[step], f"{own}.{step}"
+        node, left, own = node[step], _part(left, step), f"{own}.{step}"
 
 
 def _starts_again(walk: _Walk, own: str, because: str) -> None:
@@ -748,6 +759,13 @@ def _in_if(
         )
     if node is not None:
         _has_all_writes(walk, node, effects, prefix=f"{branch}.", path=own)
+    else:
+        got_to = _got_to(effects, _record(effect, holder, key))
+        if name not in region_effect_names(got_to):
+            raise walk.error(
+                f"The run never got to {own}.{name}."
+                + _there_are(_reached_names(got_to, nodes, holder, f"{prefix}{branch}."), own)
+            )
     if walk.mode != "edit":
         if node is not None:
             _reopen(node, names.left)
@@ -792,21 +810,24 @@ def _in_loop(
     if not effect.name:
         return _in_unnamed_loop(walk, effect, nodes, holder, key, steps, own, load, names)
     node = nodes[effect.name]
+    meta = _meta(node)
+    ok = _numbers(meta.get("completed_passes"))
+    failed = _numbers(meta.get("failed_passes"))
     match = PASS_KEY.match(steps[0])
+    # Without those that are still there from before the loop began.
     passes = sorted(
-        int(m.group(1))
-        for m in (PASS_KEY.match(k) for k in node)
-        if m is not None and isinstance(node[m.group(0)], dict)
+        n
+        for n, name in ((int(m.group(1)), m.group(0)) for m in map(PASS_KEY.match, node) if m)
+        if isinstance(node[name], dict)
+        and (n in ok or n in failed or node[name] != names.left.get(name))
     )
     if match is None or int(match.group(1)) not in passes:
         raise walk.error(
             f"There is no pass {steps[0]!r} in {own}."
             + _there_are([f"iter_{n}" for n in passes], own)
         )
+    left_passes = [int(m.group(1)) for m in map(PASS_KEY.match, names.left) if m is not None]
     n = int(match.group(1))
-    meta = _meta(node)
-    ok = _numbers(meta.get("completed_passes"))
-    failed = _numbers(meta.get("failed_passes"))
     tree = is_parallel(effect)
     if not tree:
         ended = {*ok, *(failed if effect.on_error == "continue" else ())}
@@ -827,7 +848,8 @@ def _in_loop(
             level["keep"] = keep
         else:
             keep = [i for i in passes if i < n]
-        for i in passes:
+        # A run that ended in here has dropped the passes that were left from before.
+        for i in sorted({*passes, *left_passes}):
             if i != n and i not in keep:
                 _as_left(node, f"iter_{i}", names.left)
                 forget_unnamed_record(node, f"iter_{i}")
@@ -850,7 +872,7 @@ def _in_loop(
     if walk.mode != "edit":
         _as_left(node, "last", names.left)
         last = names.left.get("last")
-        for i in passes:
+        for i in left_passes:
             if last is not None and names.left.get(f"iter_{i}") is last:
                 node["last"] = node[f"iter_{i}"]
     if whole_pass:
@@ -886,18 +908,12 @@ def _in_unnamed_loop(
 ) -> list[dict[str, Any]] | None:
     what = f"the loop without a name in {own}"
     if is_parallel(effect):
-        _is_there(walk, effect, nodes, steps, own)
+        _is_there(walk, nodes, steps, own, {})
         _starts_again(walk, what, "its passes run at the same time")
-        writes = writes_of(holder, key)
-        if began_again(holder, writes[steps[0]]):
-            of_last = [
-                name
-                for name, entry in sorted(writes.items())
-                if entry["by"] == key and not began_again(holder, entry)
-            ]
+        if began_again(holder, writes_of(holder, key)[steps[0]]):
             raise walk.error(
-                f"The run never got to {own}.{steps[0]} when {what} ran the last time."
-                + _there_are(of_last, own)
+                f"The run didn't get to {own}.{steps[0]} again when {what} ran the last "
+                "time. Start at a step that it got to then."
             )
         return None
     record = _record(effect, holder, key)
@@ -907,6 +923,7 @@ def _in_unnamed_loop(
             f"The state doesn't say which pass of {what} was the last. Start at a "
             "step before the loop, or give the loop a name and run it again."
         )
+    entry = last_write(holder, key, steps[0])
     if walk.mode != "edit":
         _reopen_record(record)
         if record.get("passes", 0) > n:
@@ -915,20 +932,24 @@ def _in_unnamed_loop(
             f"The passes of {what} write over each other. "
             f"The run starts in the last one, pass {n}."
         )
-    return [
-        {"pass": n},
-        *_in_effects(
-            walk,
-            effect.body,
-            nodes=nodes,
-            holder=holder,
-            prefix=f"{key}.body.",
-            steps=steps,
-            path=own,
-            load=load,
-            names=names,
-        ),
-    ]
+    levels = _in_effects(
+        walk,
+        effect.body,
+        nodes=nodes,
+        holder=holder,
+        prefix=f"{key}.body.",
+        steps=steps,
+        path=own,
+        load=load,
+        names=names,
+    )
+    began = record.get("n")
+    if walk.mode != "edit" and entry and type(began) is int and entry["n"] < began:
+        raise walk.error(
+            f"The run didn't get to {own}.{steps[0]} again in the last pass of {what}, "
+            f"pass {n}. Start at a step that it got to in that pass."
+        )
+    return [{"pass": n}, *levels]
 
 
 def _in_use(
@@ -1263,9 +1284,9 @@ def until_error(
         return f"--until {path}: A step's path begins with '{root.name}.'"
     prime = state.get(root.name)
     # What isn't reused has no node any more, or one that is open again.
-    done = bool(cursor) and _completed_at(state, steps)
+    there = _There(prime, load_child, done=bool(cursor) and _completed_at(state, steps))
     problem = _until_in_effects(
-        root.effects, steps[1:], root.name, cursor, root.finally_effects, done=done
+        root.effects, steps[1:], root.name, cursor, there, root.finally_effects
     )
     if problem == _BEFORE:
         problem = (
@@ -1345,7 +1366,7 @@ def _resume_keeps_inside(
         branch = meta.get("branch")
         if branch not in ("then", "else"):
             return False
-        effects = _branch(effect, branch)[: meta.get("next")]
+        effects = _got_to(_branch(effect, branch), meta)
         if named:
             return _resume_keeps(effects, saved, saved, f"{branch}.", rest, load)
         return _resume_keeps(effects, nodes, holder, f"{key}.{branch}.", rest, load)
@@ -1379,14 +1400,27 @@ def _resume_keeps_inside(
 _BEFORE = "before"
 
 
+@dataclass(frozen=True)
+class _There:
+    """What the state that the run starts with has where ``--until`` is looked for."""
+
+    node: Any
+    load: ChildLoader
+    #: The step itself finished.
+    done: bool
+
+    def inside(self, name: str) -> _There:
+        node = self.node.get(name) if isinstance(self.node, Mapping) else None
+        return _There(node, self.load, self.done)
+
+
 def _until_in_effects(
     effects: Sequence[Any],
     steps: Sequence[str],
     path: str,
     cursor: Sequence[Mapping[str, Any]],
+    there: _There,
     cleanup: Sequence[Any] = (),
-    *,
-    done: bool,
 ) -> str | None:
     name = steps[0]
     places = [i for i, e in enumerate(effects) if name in region_effect_names([e])]
@@ -1397,11 +1431,11 @@ def _until_in_effects(
                 "Name a step before it."
             )
         names = sorted(region_effect_names(effects))
-        there = ", ".join(f"{path}.{n}" for n in names)
-        return f"There is no step {name!r} in {path}. There are: {there}."
+        listed = ", ".join(f"{path}.{n}" for n in names)
+        return f"There is no step {name!r} in {path}. There are: {listed}."
     problem: str | None = None
     for index in places:
-        problem = _until_at(effects[index], index, steps, path, cursor, done)
+        problem = _until_at(effects[index], index, steps, path, cursor, there)
         if problem is None:
             return None
     return problem
@@ -1413,7 +1447,7 @@ def _until_at(
     steps: Sequence[str],
     path: str,
     cursor: Sequence[Mapping[str, Any]],
-    done: bool,
+    there: _There,
 ) -> str | None:
     named = bool(getattr(effect, "name", None))
     own = f"{path}.{steps[0]}" if named else path
@@ -1431,20 +1465,27 @@ def _until_at(
     if named and len(steps) == 1:
         return None
     rest = steps[1:] if named else steps
+    if named:
+        there = there.inside(steps[0])
     if isinstance(effect, DynamicDefinition):
         return _until_in_effects(
-            effect.effects, rest, own, inside, effect.finally_effects, done=done
+            effect.effects, rest, own, inside, there, effect.finally_effects
         )
     if isinstance(effect, ConditionalDefinition):
         if inside:
             branch = inside[0]["branch"]
             if rest[0] not in region_effect_names(_branch(effect, branch)):
                 return f"The run is in the {branch!r} branch of {own}, without this step."
-            return _until_in_effects(_branch(effect, branch), rest, own, inside[1:], done=done)
+            return _until_in_effects(_branch(effect, branch), rest, own, inside[1:], there)
+        # Both branches can have a group of this name, and the path fits one of them.
+        problem: str | None = None
         for effects in (effect.then_effects, effect.else_effects):
             if rest[0] in region_effect_names(effects):
-                return _until_in_effects(effects, rest, own, (), done=done)
-        return _until_in_effects([*effect.then_effects, *effect.else_effects], rest, own, (), done=done)
+                problem = _until_in_effects(effects, rest, own, (), there)
+                if problem is None:
+                    return None
+        both = [*effect.then_effects, *effect.else_effects]
+        return problem or _until_in_effects(both, rest, own, (), there)
     if isinstance(effect, LoopDefinition):
         here = own
         if named:
@@ -1454,6 +1495,7 @@ def _until_at(
                     f"Name a step in a pass of the loop {own}, "
                     f"as in {own}.iter_0.{min(region_effect_names(effect.body))}."
                 )
+            there = there.inside(rest[0])
             here, rest, n = f"{own}.{rest[0]}", rest[1:], int(match.group(1))
             if inside:
                 level = inside[0]
@@ -1461,8 +1503,23 @@ def _until_at(
                     return _BEFORE
                 if n != level["pass"]:
                     inside = ()
-            return _until_in_effects(effect.body, rest, here, inside[1:], done=done)
-        return _until_in_effects(effect.body, rest, here, (), done=False)
-    if isinstance(effect, (UseDefinition, ReflectorDefinition)):
-        return _BEFORE if done else None
+            return _until_in_effects(effect.body, rest, here, inside[1:], there)
+        # It is written in each pass.
+        again = _There(there.node, there.load, done=False)
+        return _until_in_effects(effect.body, rest, here, (), again)
+    if isinstance(effect, UseDefinition):
+        # Where the run doesn't start in it, what it will run isn't known yet.
+        child = there.load(effect, there.node) if inside else None
+        if not isinstance(child, Child):
+            return None
+        return _until_in_effects(
+            child.root.effects,
+            rest,
+            own,
+            inside[1:],
+            _There(there.node, child.load, there.done),
+            child.root.finally_effects,
+        )
+    if isinstance(effect, ReflectorDefinition):
+        return _BEFORE if there.done else None
     return f"{own} is one step, with no steps in it."

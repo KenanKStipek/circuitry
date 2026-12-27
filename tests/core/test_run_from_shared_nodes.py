@@ -81,25 +81,6 @@ effects:
           - {type: prompt, name: b, template: "b {{file}}"}
   - {type: prompt, name: z, template: "z"}
 """
-TREE_IN_A_LOOP = """
-effects:
-  - type: loop
-    max_iterations: 3
-    each: {in: input.files, as: file}
-    body:
-      - type: dynamic
-        name: g
-        flow: tree
-        max_concurrency: 1
-        effects:
-          - {type: prompt, name: a, template: "a {{file}} {{a.value}}"}
-          - {type: prompt, name: b, template: "b {{file}} {{b.value}}"}
-          - type: loop
-            max_iterations: 2
-            each: {in: input.files, as: n, truncate: true}
-            body: [{type: prompt, name: c, template: "c {{n}} {{c.value}}"}]
-  - {type: prompt, name: z, template: "z {{prime.g.a.value}}"}
-"""
 FINALLY = """
 effects:
   - type: dynamic
@@ -198,25 +179,6 @@ def test_a_step_finds_what_it_found_then(
     assert now.asked == expected
     # Only the numbers of the steps that ran again can differ, and not their order.
     assert without_times(saved(again)["prime"]) == without_times(saved(whole)["prime"])
-
-
-@pytest.mark.parametrize(
-    ("step", "expected"),
-    [
-        ("prime.g.a", "a r <a q <a p >>"),
-        ("prime.g.b", "b r <b q <b p >>"),
-        ("prime.g.c", "c q <c p <c q <c p <c q <c p >>>>>"),
-    ],
-)
-def test_a_branch_finds_what_the_pass_before_left(
-    tmp_path: Path, step: str, expected: str
-) -> None:
-    whole, before = start(tmp_path, TREE_IN_A_LOOP, files())
-    assert whole.ok, whole.error
-    again, now = start(tmp_path, TREE_IN_A_LOOP, saved(whole), from_path=step)
-    assert again.ok, again.error
-    assert expected in before.asked
-    assert now.asked == [expected, "z <a r <a q <a p >>>"]
 
 
 def without_times(node: Any) -> Any:
@@ -358,7 +320,8 @@ def ask(
 
 #: Why a run may not start from a step whose node is there: an earlier pass left it.
 _ALSO_REFUSED = "took the '(then|else)' branch of"
-_REFUSED = f"{_ALSO_REFUSED}|again after|didn't finish\\. Start there\\."
+_REFUSED = f"{_ALSO_REFUSED}|again after|didn't finish\\. Start there\\.|again in the last pass"
+_REFUSED += "|There is no pass"
 
 
 @pytest.mark.parametrize("seeds", [range(n, n + 10) for n in range(0, 40, 10)], ids=str)
