@@ -45,7 +45,7 @@ prime.kind.meta     # adapter, model, model_reason, prompt_type, prompt_sent,
 
 ## Templates and messages
 
-`template` is a [Mustache](https://mustache.github.io/) string. Anything in double braces is looked up in the shadow state: `{{input.issue}}` reads a caller-supplied value, `{{prime.kind.value}}` reads an earlier effect's output. [Shadow state](03-state.md) covers the full addressing rules; the short version is that every reference starts with `input.`, `prime.`, or `runtime.`. In a prompt's `template`/`messages`, as in all prompt text, `{{…}}` does not HTML-escape: prompts are not HTML, and escaping would only corrupt the quoted text, code and JSON they carry. Triple-stache `{{{…}}}` gives the same text here. [Shadow state](03-state.md) lists the few places where `{{…}}` does escape.
+`template` is a [Mustache](https://mustache.github.io/) string. Anything in double braces is looked up in the shadow state: `{{input.issue}}` reads a caller-supplied value, `{{prime.kind.value}}` reads an earlier effect's output. [Shadow state](04-state.md) covers the full addressing rules; the short version is that every reference starts with `input.`, `prime.`, or `runtime.`. In a prompt's `template`/`messages`, as in all prompt text, `{{…}}` does not HTML-escape: prompts are not HTML, and escaping would only corrupt the quoted text, code and JSON they carry. Triple-stache `{{{…}}}` gives the same text here. [Shadow state](04-state.md) lists the few places where `{{…}}` does escape.
 
 **Composing prompts.** A top-level `prompts:` map declares named text, reused with `{{> name}}`:
 
@@ -147,7 +147,7 @@ The schema itself must be well-formed, checked when the document is checked and 
 
 ## Choosing the model — or not
 
-`model`, `provider`, and `provider_fallbacks` exist on every prompt, and the best-written orchestrations almost never set them. Capability belongs in [configuration](04-configuration.md): a document that hard-wires `model: gpt-6-luna` cannot run on a local model tomorrow without an edit, and cannot be routed by the [complexity router](10-complexity.md) today. Set `model:` on a prompt only when *that specific step* needs a specific model no matter what the run says — and know that an explicit `model:` outranks even the `--model` flag.
+`model`, `provider`, and `provider_fallbacks` exist on every prompt, and the best-written orchestrations almost never set them. Capability belongs in [configuration](11-configuration.md): a document that hard-wires `model: gpt-6-luna` cannot run on a local model tomorrow without an edit, and cannot be routed by the [complexity router](13-complexity.md) today. Set `model:` on a prompt only when *that specific step* needs a specific model no matter what the run says — and know that an explicit `model:` outranks even the `--model` flag.
 
 `deterministic: true` asks for temperature zero, plus a fixed seed where the provider takes one (ollama, openai); a `temperature` in `params` outranks it. Current Claude and OpenAI models take no temperature, so there it is left out with a warning: [which ones](../orchestration-reference.md#models-that-cant-be-made-deterministic). `params` carries generation parameters: `temperature`, `max_tokens` and `stop` mean the same thing on every adapter, which maps them to its provider's names (`max_tokens` is ollama's `num_predict` and anthropic's `max_tokens`); any other key — `top_p`, ollama's `num_ctx` — goes to the provider as written. Like `model`, set it only where one step needs it.
 
@@ -179,7 +179,7 @@ Prefer shared state for anything another effect might want; use `inputs` for gen
 
 ## Errors, retries, timeouts
 
-A prompt can fail: the adapter times out, the model returns something that will not parse as the declared type, the provider is down. `retries`, `provider_fallbacks`, `timeout_ms`, and `on_error` govern what happens next, and they are the subject of [Errors](05-errors.md). A prompt's `timeout_ms` bounds each attempt and can only shorten the timeout of whichever adapter that attempt actually dispatches to — the one named by `provider:`/`provider_fallbacks` for that attempt, not necessarily the run default — never lengthen it; it rounds up to whole seconds. The one-line preview: by default a failed prompt fails the run (`on_error: fail`), every attempt is recorded in `meta`, and nothing ever fails silently.
+A prompt can fail: the adapter times out, the model returns something that will not parse as the declared type, the provider is down. `retries`, `provider_fallbacks`, `timeout_ms`, and `on_error` govern what happens next, and they are the subject of [Errors](06-errors.md). A prompt's `timeout_ms` bounds each attempt and can only shorten the timeout of whichever adapter that attempt actually dispatches to — the one named by `provider:`/`provider_fallbacks` for that attempt, not necessarily the run default — never lengthen it; it rounds up to whole seconds. The one-line preview: by default a failed prompt fails the run (`on_error: fail`), every attempt is recorded in `meta`, and nothing ever fails silently.
 
 ## Watching it while it runs
 

@@ -115,7 +115,7 @@ effects:
 cof run fix.yml -e repo=. -e issue="parse_duration fails on 1h30m"   # it edits files: use a branch
 ```
 
-The model sees the real test output, and the loop's condition reads the latest test result from the shadow state to decide whether to go again. [Chapter 14](docs/guidebook/14-issue-to-pull-request.md) grows this into the whole agent: triage, context gathering, a plan, and a pull request.
+The model sees the real test output, and the loop's condition reads the latest test result from the shadow state to decide whether to go again. [Chapter 14](docs/guidebook/20-issue-to-pull-request.md) grows this into the whole agent: triage, context gathering, a plan, and a pull request.
 
 ## The language
 
@@ -138,7 +138,7 @@ result = run_orchestration(orchestration_path="triage.yml", state={"issue": "par
 print(result.ok, result.state["prime"]["reply"]["value"])
 ```
 
-`circuitry-mcp` serves the same runtime over MCP, so a Claude Code or Claude Desktop session can run an orchestration and act as its model. See [Surfaces](docs/guidebook/12-surfaces.md).
+`circuitry-mcp` serves the same runtime over MCP, so a Claude Code or Claude Desktop session can run an orchestration and act as its model. See [Surfaces](docs/guidebook/15-running.md).
 
 ## Read next
 

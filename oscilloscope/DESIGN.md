@@ -311,7 +311,7 @@ What the format leaves out, and why:
 - **Tests:**
   - the ordering, ID-pairing and no-torn-line rules, under a tree loop with `max_concurrency`;
   - a SIGINT test (`run_end.signal`);
-  - a doc page in `docs/guidebook/12-surfaces.md`;
+  - a doc page in `docs/guidebook/15-running.md`;
   - a `changelog.d` fragment.
 
 **What electricity's spec must then require:**

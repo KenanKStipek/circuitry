@@ -5,9 +5,9 @@ Start with the [README](../README.md) for install, first run, and the mental mod
 ## The language
 
 - [**The Guidebook**](./guidebook/README.md) — the long-form tour, fourteen chapters in three acts, one running example. Also built as [PDF](./guidebook/circuitry-guidebook.pdf) and [EPUB](./guidebook/circuitry-guidebook.epub).
-  - Part I — Basics: [Prompt](./guidebook/01-prompt.md) · [Dynamic](./guidebook/02-dynamic.md) · [Shadow state](./guidebook/03-state.md) · [Configuration](./guidebook/04-configuration.md) · [Errors](./guidebook/05-errors.md)
-  - Part II — Cybernetics: [If](./guidebook/06-if.md) · [Loop](./guidebook/07-loop.md) · [Reflector](./guidebook/08-reflector.md)
-  - Part III — The machine in the world: [Composition](./guidebook/09-composition.md) · [Complexity](./guidebook/10-complexity.md) · [Decomposition](./guidebook/11-decomposition.md) · [Surfaces](./guidebook/12-surfaces.md) · [Tools and persistence](./guidebook/13-tools-and-persistence.md) · [Issue to pull request](./guidebook/14-issue-to-pull-request.md)
+  - Part I — Basics: [Prompt](./guidebook/02-prompt.md) · [Dynamic](./guidebook/03-dynamic.md) · [Shadow state](./guidebook/04-state.md) · [Configuration](./guidebook/11-configuration.md) · [Errors](./guidebook/06-errors.md)
+  - Part II — Cybernetics: [If](./guidebook/07-if.md) · [Loop](./guidebook/08-loop.md) · [Reflector](./guidebook/09-reflector.md)
+  - Part III — The machine in the world: [Composition](./guidebook/10-composition.md) · [Complexity](./guidebook/13-complexity.md) · [Decomposition](./guidebook/14-decomposition.md) · [Surfaces](./guidebook/15-running.md) · [Tools and persistence](./guidebook/05-tools.md) · [Issue to pull request](./guidebook/20-issue-to-pull-request.md)
 - [Orchestration Reference](./orchestration-reference.md) — every field of every effect, state path addressing, and patterns and antipatterns.
 - [Grammar](./guidebook/grammar.md) — the formal grammar, derived from `orchestration.schema.json`.
 - [Troubleshooting State Paths](./troubleshooting-state-paths.md) — the workflow for a run that diverged, and the symptom table for loop paths.

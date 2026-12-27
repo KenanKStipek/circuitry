@@ -125,7 +125,7 @@ Today: the directive's `{{goal}}` and `{{context}}` slots (see above), the liter
 
 The node itself is readable, with paths relative to it. From the second cycle on, `{{{inner.propose_steps.value}}}` is the previous plan (triple-stache: it is YAML), and `{{generated.iter_0.reproduce.value}}` is what one of its effects produced. That is how a planner works "with the results in hand": name what the last cycle ran, and ask what comes next.
 
-For anything the goal and the effective settings don't already cover, write it into the planning template as plain text. That keeps a reflector honest about what it is: a planner for a situation you can describe when you write the document, not one that reads the run. When the plan must depend on what the run produced, generate the plan with an ordinary prompt, which can read state, and run it with a `use` effect's `inline:`, as [Composition](09-composition.md) shows.
+For anything the goal and the effective settings don't already cover, write it into the planning template as plain text. That keeps a reflector honest about what it is: a planner for a situation you can describe when you write the document, not one that reads the run. When the plan must depend on what the run produced, generate the plan with an ordinary prompt, which can read state, and run it with a `use` effect's `inline:`, as [Composition](10-composition.md) shows.
 
 ## Bounding the feedback
 
@@ -165,7 +165,7 @@ reflector's own text is generated too. See
 [the orchestration reference](../orchestration-reference.md#generated-documents-and-tools)
 for the full rule.
 
-And one switch outside the document: a [profile](04-configuration.md) with `effects.plan_fix.enabled: false` turns agentic planning off for a single run, writing a skip node in its place. It is the effect most worth switching off — for a cost-controlled rerun, a deterministic test, a demo where the plan should not vary.
+And one switch outside the document: a [profile](11-configuration.md) with `effects.plan_fix.enabled: false` turns agentic planning off for a single run, writing a skip node in its place. It is the effect most worth switching off — for a cost-controlled rerun, a deterministic test, a demo where the plan should not vary.
 
 ```yaml
 # profiles/no-planning.yml
@@ -190,4 +190,4 @@ effects:
 
 - [Orchestration Reference → `reflector`](../orchestration-reference.md#reflector).
 - [`learn/reflector`](../../src/circuitry/curation/learn/reflector.yml) · `REFLECTOR_PRIME_V1` in `src/circuitry/core/primes.py`.
-- [Decomposition](11-decomposition.md) — the runtime's own reflector: a planner that splits over-complex prompts.
+- [Decomposition](14-decomposition.md) — the runtime's own reflector: a planner that splits over-complex prompts.

@@ -1,6 +1,6 @@
 # Complexity — scoring and routing
 
-The system measuring itself. Every prompt in a run has a difficulty — a two-line classification is not a forty-reference audit — and a runtime that can *measure* that difficulty can act on it: send the easy prompt to a small, fast, cheap model and the hard one to a large one, and say afterwards which it chose and why. Circuitry does this with four switches, all off by default: **scoring** measures, **routing** chooses a model from the measurement, [**decomposition**](11-decomposition.md) splits what is too hard for any one model to do well, and [**splitting**](11-decomposition.md#the-other-trigger-size) cuts up input that is too long for the model.
+The system measuring itself. Every prompt in a run has a difficulty — a two-line classification is not a forty-reference audit — and a runtime that can *measure* that difficulty can act on it: send the easy prompt to a small, fast, cheap model and the hard one to a large one, and say afterwards which it chose and why. Circuitry does this with four switches, all off by default: **scoring** measures, **routing** chooses a model from the measurement, [**decomposition**](14-decomposition.md) splits what is too hard for any one model to do well, and [**splitting**](14-decomposition.md#the-other-trigger-size) cuts up input that is too long for the model.
 
 This chapter is the first two. Nothing in it requires a model call: scoring is deterministic and mechanical, and routing is a table lookup.
 
@@ -91,7 +91,7 @@ $ cof score reply.yml --config bands.json
 2 scored, 2 not scoreable, 4 effect(s) total.
 ```
 
-Here `reply.yml` is the reply-and-critique document from [Composition](09-composition.md). `cof score` compiles the document and scores each prompt's *template* with no state available — a static preview, no model calls. Five signals are identical either way; `prompt_size` and `keywords` move once real state is interpolated, usually upward. Six kinds of effect cannot be scored at all and are reported as rows with a reason rather than dropped: a `use` (its child is not compiled until it runs), a `tool`, a `yield` and a `report` (no model call, so no prompt), a reflector-generated effect (does not exist yet), and an effect a profile disabled. `--json` gives the same table as data.
+Here `reply.yml` is the reply-and-critique document from [Composition](10-composition.md). `cof score` compiles the document and scores each prompt's *template* with no state available — a static preview, no model calls. Five signals are identical either way; `prompt_size` and `keywords` move once real state is interpolated, usually upward. Six kinds of effect cannot be scored at all and are reported as rows with a reason rather than dropped: a `use` (its child is not compiled until it runs), a `tool`, a `yield` and a `report` (no model call, so no prompt), a reflector-generated effect (does not exist yet), and an effect a profile disabled. `--json` gives the same table as data.
 
 ## Routing
 
@@ -131,7 +131,7 @@ a profile's per-effect model  >  the effect's own model:  >  --model  >  a profi
 
 `respect_explicit: true` (the default) is that rule. Set it to `false` and the router decides for *every* scored prompt, including ones that name their own model and runs launched with `--model` — the knob for a cost sweep or a bulk re-run, off by default because overruling a deliberate choice is the surprising behaviour.
 
-A [profile](04-configuration.md) can adjust one effect without touching the table: `routing: false` opts the effect out (it dispatches on the model it would use with routing off entirely), and `routing: heavy` pins it to a named band, bypassing the score. A pin does not need scoring on — it names a model directly — and an explicit `model:` still beats a pin.
+A [profile](11-configuration.md) can adjust one effect without touching the table: `routing: false` opts the effect out (it dispatches on the model it would use with routing off entirely), and `routing: heavy` pins it to a named band, bypassing the score. A pin does not need scoring on — it names a model directly — and an explicit `model:` still beats a pin.
 
 ### Provenance
 

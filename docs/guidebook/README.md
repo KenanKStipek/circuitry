@@ -16,26 +16,26 @@ The arc has three acts:
 
 ### Part I — Basics: the machine
 
-1. [Prompt](01-prompt.md) — one model call, one typed value, one deterministic state path.
-2. [Dynamic](02-dynamic.md) — composition as a first-class operator: `chain` and `tree`.
-3. [Shadow state](03-state.md) — the tree with the same keys as the orchestration: its three namespaces, the two reading languages, and the addressing rules.
-4. [Configuration](04-configuration.md) — where capability lives, how it resolves, and how the choice is recorded.
-5. [Errors](05-errors.md) — `on_error`, retries, provider fallbacks, timeouts: degrading deliberately.
+1. [Prompt](02-prompt.md) — one model call, one typed value, one deterministic state path.
+2. [Dynamic](03-dynamic.md) — composition as a first-class operator: `chain` and `tree`.
+3. [Shadow state](04-state.md) — the tree with the same keys as the orchestration: its three namespaces, the two reading languages, and the addressing rules.
+4. [Configuration](11-configuration.md) — where capability lives, how it resolves, and how the choice is recorded.
+5. [Errors](06-errors.md) — `on_error`, retries, provider fallbacks, timeouts: degrading deliberately.
 
 ### Part II — Cybernetics: the machine steering itself
 
-6. [If](06-if.md) — a predicate over state, with the model as sensor or CEL as the deterministic gate.
-7. [Loop](07-loop.md) — `each` and `while`, `collect`, and the five read forms for loop state.
-8. [Reflector](08-reflector.md) — effects generated at runtime from observed state, bounded and validated.
+6. [If](07-if.md) — a predicate over state, with the model as sensor or CEL as the deterministic gate.
+7. [Loop](08-loop.md) — `each` and `while`, `collect`, and the five read forms for loop state.
+8. [Reflector](09-reflector.md) — effects generated at runtime from observed state, bounded and validated.
 
 ### Part III — The machine in the world
 
-9. [Composition](09-composition.md) — `use`, `interface`, and the library: orchestrations as organs.
-10. [Complexity](10-complexity.md) — scoring every prompt and routing it to the cheapest capable model.
-11. [Decomposition](11-decomposition.md) — over-threshold prompts that plan their own fan-out and merge.
-12. [Surfaces](12-surfaces.md) — CLI, TUI, SDK, MCP server, and observability.
-13. [Tools and persistence](13-tools-and-persistence.md) — tool plugins, adapters, runtime plugins, and durable state.
-14. [Issue to pull request](14-issue-to-pull-request.md) — the whole agent in one document.
+9. [Composition](10-composition.md) — `use`, `interface`, and the library: orchestrations as organs.
+10. [Complexity](13-complexity.md) — scoring every prompt and routing it to the cheapest capable model.
+11. [Decomposition](14-decomposition.md) — over-threshold prompts that plan their own fan-out and merge.
+12. [Surfaces](15-running.md) — CLI, TUI, SDK, MCP server, and observability.
+13. [Tools and persistence](05-tools.md) — tool plugins, adapters, runtime plugins, and durable state.
+14. [Issue to pull request](20-issue-to-pull-request.md) — the whole agent in one document.
 
 ## How to read the examples
 

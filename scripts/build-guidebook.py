@@ -35,31 +35,10 @@ TITLE = "The Circuitry Guidebook"
 SUBTITLE = "Cybernetic orchestration, one primitive at a time"
 
 PARTS: list[tuple[str, list[str]]] = [
-    (
-        "Basics — the machine",
-        [
-            "01-prompt.md",
-            "02-dynamic.md",
-            "03-state.md",
-            "04-configuration.md",
-            "05-errors.md",
-        ],
-    ),
-    (
-        "Cybernetics — the machine steering itself",
-        ["06-if.md", "07-loop.md", "08-reflector.md"],
-    ),
-    (
-        "The machine in the world",
-        [
-            "09-composition.md",
-            "10-complexity.md",
-            "11-decomposition.md",
-            "12-surfaces.md",
-            "13-tools-and-persistence.md",
-            "14-issue-to-pull-request.md",
-        ],
-    ),
+    ("The machine", ["02-prompt.md", "03-dynamic.md", "04-state.md", "05-tools.md", "06-errors.md"]),
+    ("The machine steering itself", ["07-if.md", "08-loop.md", "09-reflector.md"]),
+    ("Documents and models", ["10-composition.md", "11-configuration.md", "13-complexity.md", "14-decomposition.md"]),
+    ("Running it", ["15-running.md", "20-issue-to-pull-request.md"]),
 ]
 APPENDICES = ["grammar.md"]
 

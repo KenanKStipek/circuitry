@@ -57,7 +57,7 @@ The run goes green, the cause prompt reads "Name the most likely cause of this e
 
 ## Tree
 
-Before an agent changes anything it looks around: it searches the code for the error message, reads the recent history, and checks for related issues. These are `tool` effects: a tool calls a plugin — here `ripgrep`, `git` and `gh` — instead of a model, and composes like any other leaf ([Tools and persistence](13-tools-and-persistence.md) covers them). And none of the three needs the others:
+Before an agent changes anything it looks around: it searches the code for the error message, reads the recent history, and checks for related issues. These are `tool` effects: a tool calls a plugin — here `ripgrep`, `git` and `gh` — instead of a model, and composes like any other leaf ([Tools and persistence](05-tools.md) covers them). And none of the three needs the others:
 
 ```yaml
 - type: dynamic
@@ -133,11 +133,11 @@ effects:
 
 ## Errors inside a container
 
-A dynamic has its own `on_error`, with the same three values and the same meaning a leaf effect's does (see [Errors](05-errors.md)): a child's failure that nothing inside absorbed makes this dynamic itself fail, and `on_error` decides whether that propagates to *this dynamic's own* parent (`fail`, the default) or is recorded and swallowed there, letting the parent carry on to its next effect (`skip`/`continue` — the two are the same degradation for a dynamic, exactly as they are for a leaf effect).
+A dynamic has its own `on_error`, with the same three values and the same meaning a leaf effect's does (see [Errors](06-errors.md)): a child's failure that nothing inside absorbed makes this dynamic itself fail, and `on_error` decides whether that propagates to *this dynamic's own* parent (`fail`, the default) or is recorded and swallowed there, letting the parent carry on to its next effect (`skip`/`continue` — the two are the same degradation for a dynamic, exactly as they are for a leaf effect).
 
 `stop_on_error` is the one field the leaf effects do not have, and it is tree-only: by default a tree runs every child to completion and collects whichever failed; `stop_on_error: true` instead cancels every child that has not started yet as soon as one fails. A child already running when that happens cannot be stopped — no thread can be killed from outside — so `stop_on_error` only cuts work that `max_concurrency` was holding back from starting. Any child that was already running when the cancellation happened still finishes, but its own failure (if it has one) is not added to the dynamic's own `meta.error`, and a cancelled child leaves no node and fires no hooks at all — only the triggering failure is recorded. In a chain, a failing child already stops the ones after it (it is sequential), so `stop_on_error` does nothing there. Per-effect `on_error` on the children themselves covers the same intent one effect at a time and is usually the better tool.
 
-A child blocked acquiring a `runtime.max_concurrency`/`concurrency_groups` slot (see [Configuration](04-configuration.md)) is, from this container's own point of view, already started — the pool has dispatched it, it just hasn't passed the run-wide gate yet — so `stop_on_error` cannot cancel it either, the same as a child already running. After the triggering failure, every other child still queued on that same cap or group keeps waiting its turn and runs, one at a time, exactly as it would have without the failure.
+A child blocked acquiring a `runtime.max_concurrency`/`concurrency_groups` slot (see [Configuration](11-configuration.md)) is, from this container's own point of view, already started — the pool has dispatched it, it just hasn't passed the run-wide gate yet — so `stop_on_error` cannot cancel it either, the same as a child already running. After the triggering failure, every other child still queued on that same cap or group keeps waiting its turn and runs, one at a time, exactly as it would have without the failure.
 
 ## What lands in the shadow state
 
@@ -152,7 +152,7 @@ prime.<dynamic>.<child>.value         # each child, one segment deeper
 
 ## Anti-patterns
 
-**A dynamic that decides.** If you find yourself wanting a dynamic to run *some* of its children depending on state, you want an [`if`](06-if.md). If you want it to run its children *again*, you want a [`loop`](07-loop.md). The dynamic's whole value is that it never surprises you.
+**A dynamic that decides.** If you find yourself wanting a dynamic to run *some* of its children depending on state, you want an [`if`](07-if.md). If you want it to run its children *again*, you want a [`loop`](08-loop.md). The dynamic's whole value is that it never surprises you.
 
 **Prescribing a fixed number of children.** Let the problem dictate the decomposition. A "planning" dynamic with exactly three prompts because three felt right is a chain that will be wrong in both directions.
 

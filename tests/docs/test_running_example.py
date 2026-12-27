@@ -19,7 +19,7 @@ from circuitry import validate_orchestration
 
 README = Path("README.md")
 GUIDEBOOK = Path("docs/guidebook")
-CAPSTONE = GUIDEBOOK / "14-issue-to-pull-request.md"
+CAPSTONE = GUIDEBOOK / "20-issue-to-pull-request.md"
 FENCE = re.compile(r"^```yaml[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 ANY_FENCE = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
 LINK = re.compile(r"\]\(([^)\s]+)\)")

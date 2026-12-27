@@ -219,7 +219,7 @@ cof score issue_to_pr.yml
 cof run issue_to_pr.yml -e issue="parse_duration fails on 1h30m" -e repo=. --explain-routing --decompose-out ./plans
 ```
 
-The short prompts — `error`, `diagnose` — route to the small model; `plan`, reading across everything the agent gathered, scores higher and routes up; and if `plan` ever grows past the threshold, it decomposes into parts of its own and merges back at `prime.plan.value`, where the patch loop reads it unchanged. A patch is only as long as the plan it carries out, so it can score low; to send every `patch` to the capable model whatever it scores, pin it in a [profile](04-configuration.md): `effects: {patch: {routing: heavy}}`.
+The short prompts — `error`, `diagnose` — route to the small model; `plan`, reading across everything the agent gathered, scores higher and routes up; and if `plan` ever grows past the threshold, it decomposes into parts of its own and merges back at `prime.plan.value`, where the patch loop reads it unchanged. A patch is only as long as the plan it carries out, so it can score low; to send every `patch` to the capable model whatever it scores, pin it in a [profile](11-configuration.md): `effects: {patch: {routing: heavy}}`.
 
 ## When the model chooses the next tool
 
@@ -235,17 +235,17 @@ The transcript is the agent's only memory, every pass costs one model call whose
 
 | Chapter | In the document |
 | --- | --- |
-| [Prompt](01-prompt.md) | every prompt an instruction to the agent; triple-stache for code |
-| [Dynamic](02-dynamic.md) | `context` fans out with `flow: tree`; the document itself is a chain |
-| [Shadow state](03-state.md) | every path derived from names; `input.` / `prime.` / `runtime.` |
-| [Configuration](04-configuration.md) | no `adapter:` or `model:` anywhere in the document |
-| [Errors](05-errors.md) | `on_error: skip` on the `gh` lookup and on `apply`; a `plan` template written for an empty value |
-| [If](06-if.md) | `ready`, a `strict` CEL gate on the test result, same name `pr` in both branches |
-| [Loop](07-loop.md) | `each` with `flow: tree` and `collect`; an unnamed `while` whose body overwrites what it reads |
-| [Reflector](08-reflector.md) | a bounded planner whose template states the situation |
-| [Composition](09-composition.md) | `run_tests.yml` with an interface, called twice; typed outputs (`passed`, `failures`) feed CEL and a loop |
-| [Complexity](10-complexity.md), [Decomposition](11-decomposition.md) | switched on in config, invisible to the document |
-| [Surfaces](12-surfaces.md) | `--live-state`, `--explain-routing`, `--decompose-out` |
-| [Tools](13-tools-and-persistence.md) | `ripgrep`, `git`, `gh`, `pytest` and `regex` as effects like any other |
+| [Prompt](02-prompt.md) | every prompt an instruction to the agent; triple-stache for code |
+| [Dynamic](03-dynamic.md) | `context` fans out with `flow: tree`; the document itself is a chain |
+| [Shadow state](04-state.md) | every path derived from names; `input.` / `prime.` / `runtime.` |
+| [Configuration](11-configuration.md) | no `adapter:` or `model:` anywhere in the document |
+| [Errors](06-errors.md) | `on_error: skip` on the `gh` lookup and on `apply`; a `plan` template written for an empty value |
+| [If](07-if.md) | `ready`, a `strict` CEL gate on the test result, same name `pr` in both branches |
+| [Loop](08-loop.md) | `each` with `flow: tree` and `collect`; an unnamed `while` whose body overwrites what it reads |
+| [Reflector](09-reflector.md) | a bounded planner whose template states the situation |
+| [Composition](10-composition.md) | `run_tests.yml` with an interface, called twice; typed outputs (`passed`, `failures`) feed CEL and a loop |
+| [Complexity](13-complexity.md), [Decomposition](14-decomposition.md) | switched on in config, invisible to the document |
+| [Surfaces](15-running.md) | `--live-state`, `--explain-routing`, `--decompose-out` |
+| [Tools](05-tools.md) | `ripgrep`, `git`, `gh`, `pytest` and `regex` as effects like any other |
 
 An orchestration is a declared control mechanism which, through reflectors and decomposition, lays its own plans. The pull request is open; a maintainer reviews it.
