@@ -31,10 +31,9 @@
 //!   Python exception class the reference would have raised for the
 //!   same input: `PyExc::OverflowError` for a configured number too
 //!   large to convert to `f64` (this crate's own `as_number`), or
-//!   `PyExc::RuntimeError` for a `fancy-regex` translate/compile/match
-//!   failure the reference's own `re` module never hits for a
-//!   `re.escape` output (`keywords.rs`'s keyword-pattern path,
-//!   `tags.rs`'s state-reference scan). The reference's
+//!   `PyExc::RuntimeError` for a `fancy-regex` match failure the
+//!   reference's own `re` module never hits (`tags.rs`'s state-reference
+//!   scan). The reference's
 //!   `_score_and_route` catches *any* exception from `score()` and
 //!   logs a warning rather than letting it interrupt the prompt; K2's
 //!   own `score_and_route` must do the same with this crate's `Err`:
