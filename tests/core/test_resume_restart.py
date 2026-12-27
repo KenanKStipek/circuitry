@@ -429,8 +429,9 @@ def test_any_other_resume_value_is_rejected_naming_the_effect_and_the_key(
 ) -> None:
     result = _check(tmp_path, {**effect, "resume": value})
     assert result["ok"] is False
+    meant = " — did you mean 'restart'?" if value == "Restart" else ""
     assert result["errors"] == [
-        f"effects[0].resume: {value!r} is not one of ['continue', 'restart']"
+        f"effects[0].resume: {value!r} is not one of ['continue', 'restart']{meant}"
     ]
 
     # A document that skips the schema (a `use` child with `validate: false`)
