@@ -1,0 +1,250 @@
+"""The steps of a plan or an ``inline:`` child read each other in templates (#1096)."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+from typing import Any
+
+import pytest
+import yaml
+
+from circuitry.core.child_templates import render_child_document
+from circuitry.core.compiler import compile_orchestration
+from circuitry.core.dynamic import DynamicRuntime
+from circuitry.core.store import Store
+
+
+class _NoAdapter:
+    name = "none"
+
+    def generate(self, **_: Any) -> Any:
+        raise AssertionError("no prompt in these documents")
+
+
+def _run(effects: list[dict[str, Any]], **inputs: Any) -> dict[str, Any]:
+    store = Store({"input": inputs})
+    definition = compile_orchestration(orch={"effects": effects})
+    DynamicRuntime(definition, adapter=_NoAdapter(), model="m").execute(store=store)
+    return store.state["prime"]
+
+
+def _step(name: str, template: str) -> dict[str, Any]:
+    return {"type": "yield", "name": name, "template": template}
+
+
+def _child(inline: str, *names: str, before: tuple[dict[str, Any], ...] = (), **inputs: Any) -> Any:
+    """What the steps *names* of an ``inline:`` child wrote."""
+    outputs = {name: {"path": f"prime.{name}.value"} for name in names}
+    use = {
+        "type": "use",
+        "name": "u",
+        "inline": inline,
+        "outputs": outputs,
+        "allow_tools": ["json"],
+    }
+    value = _run([*before, use], **inputs)["u"]["value"]
+    return value[names[0]] if len(names) == 1 else value
+
+
+def _plan(plan: dict[str, Any], prime: dict[str, Any], **around: Any) -> tuple[Any, list[str]]:
+    clashes: list[str] = []
+    ctx = {"prime": prime, "input": {}, **around}
+    rendered = render_child_document(
+        plan, ctx, declared={}, known_effect_names=frozenset(), clashes=clashes
+    )
+    return rendered, clashes
+
+
+A = "- {type: yield, name: a, template: A}"
+
+
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        ("{{prime.a.value}}", "A"),
+        ("{{{prime.a.value}}}{{& prime.a.value }}{{ a.value }}", "AAA"),
+        ("{{prime.a.value}} {{prime.around.value}}", "A O"),
+        ("{{#prime.a}}{{value}}{{prime.around.value}}{{/prime.a}}", "AO"),
+        ("{{^prime.a.value}}no{{/prime.a.value}}{{^prime.b.value}}yes{{/prime.b.value}}", "yes"),
+        ("{{#input.list}}{{.}}{{prime.a.value}}{{a.value}} {{/input.list}}", "1AA 2AA "),
+        ("{{#input.list}}{{#prime.a}}{{value}}{{/prime.a}}{{/input.list}}", "AA"),
+        ("{{> a}} {{> around}}", "A O"),
+        ("{{=<% %>=}}<%prime.a.value%> <%prime.around.value%><%={{ }}=%>", "A O"),
+    ],
+)
+def test_a_tag_that_names_a_step_of_the_child_waits_for_it(template: str, expected: str) -> None:
+    inline = f"effects:\n  {A}\n  - {{type: yield, name: b, template: '{template}'}}"
+    assert _child(inline, "b", before=(_step("around", "O"),), list=[1, 2]) == expected
+
+
+def test_lines_with_only_a_section_go_as_in_any_template() -> None:
+    inline = f"""
+effects:
+  {A}
+  - type: yield
+    name: b
+    template: |
+      one
+      {{{{#prime.a}}}}
+        two {{{{value}}}}
+      {{{{/prime.a}}}}
+
+      three
+"""
+    assert _child(inline, "b") == "one\n  two A\n\nthree"
+
+
+def test_groups_loops_and_branches_of_the_child() -> None:
+    inline = """
+effects:
+  - type: dynamic
+    name: g
+    effects:
+      - {type: yield, name: c, template: "C"}
+      - {type: yield, name: d, template: "{{c.value}}{{prime.g.c.value}}"}
+  - type: loop
+    name: l
+    each: {in: input.list, as: it}
+    body:
+      - {type: yield, name: x, template: "{{it}}{{iter.index}}"}
+      - {type: yield, name: y, template: "{{prime.l.prev.x.value}}-{{x.value}}"}
+  - {type: yield, name: end, template: "{{prime.g.d.value}} {{prime.l.last.y.value}}"}
+"""
+    use = {
+        "type": "use",
+        "name": "u",
+        "inline": inline,
+        "inputs": {"list": {"from": "input.list"}},
+        "outputs": {"end": "prime.end.value"},
+    }
+    assert _run([use], list=["a", "b"])["u"]["value"]["end"] == "CC a0-b1"
+
+
+def test_the_childs_own_step_counts_and_a_warning_says_so(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    inline = f"effects:\n  {A}\n  - {{type: yield, name: b, template: '{{{{prime.a.value}}}}'}}"
+    with caplog.at_level(logging.WARNING):
+        assert _child(inline, "b", before=(_step("a", "around"),)) == "A"
+    assert "{{prime.a.value}} names a step of the child and one of the document" in caplog.text
+
+
+def test_a_step_in_a_group_of_the_child_does_not_take_a_name_around_it() -> None:
+    inline = """
+effects:
+  - {type: dynamic, name: g, effects: [{type: yield, name: a, template: "inner"}]}
+  - {type: yield, name: b, template: "{{prime.a.value}} {{prime.g.a.value}}"}
+"""
+    assert _child(inline, "b", before=(_step("a", "around"),)) == "around inner"
+
+
+#: A text that would read the child's steps if it were rendered once more.
+EVIL = "{{prime.a.value}}{{{a.value}}}{{> a}}{{#prime.a}}x{{/prime.a}}{{=<% %>=}}<%prime.a.value%>"
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "template: '{{{input.evil}}}'",
+        "template: '{{input.evil}}'",
+        "template: {{{input.evil}}}",
+        "template: '{{#input.evil}}{{{.}}}{{/input.evil}}'",
+        "template: '{{{input.open}}}{{{input.rest}}}'",
+        "template: '{{> evil}}'",
+    ],
+)
+def test_a_value_is_never_a_tag_of_the_child(field: str) -> None:
+    inline = f"effects:\n  {A}\n  - type: yield\n    name: b\n    {field}"
+    around = (_step("evil", "{{{input.evil}}}"),)
+    read = _child(inline, "b", before=around, evil=EVIL, open=EVIL[:1], rest=EVIL[1:])
+    assert read.replace("&gt;", ">").replace("&lt;", "<") == EVIL
+
+
+def test_a_value_before_a_kept_tag_does_not_change_it() -> None:
+    inline = (
+        f"effects:\n  {A}\n"
+        "  - {type: yield, name: b, template: '{{{input.brace}}}{{prime.a.value}}'}"
+    )
+    assert _child(inline, "b", brace="{") == "{A"
+
+
+def test_a_value_that_names_a_mark_stays_a_value() -> None:
+    inline = (
+        f"effects:\n  {A}\n"
+        '  - {type: yield, name: b, template: "{{{input.evil}}}{{prime.a.value}}"}'
+    )
+    assert _child(inline, "b", evil="\\ue0020\\ue002") == "0A"
+    assert _child(inline, "b", evil="0") == "0A"
+
+
+def test_a_value_is_quoted_only_where_it_is_rendered_again() -> None:
+    plan = {
+        "effects": [
+            _step("a", "A"),
+            {"type": "tool", "name": "t", "provider": "cel", "params": {"expr": "{{{prime.v.value}}}"}},
+            {"type": "if", "name": "i", "if": {"mode": "cel", "expr": "{{{prime.v.value}}}"}},
+        ]
+    }
+    rendered, _ = _plan(plan, {"v": {"value": "{{x}}"}})
+    assert rendered["effects"][1]["params"]["expr"] == "{{=<% %>=}}{{<%={{ }}=%>x}}"
+    assert rendered["effects"][2]["if"]["expr"] == "{{x}}"
+
+
+def test_a_value_passes_two_children_as_text() -> None:
+    inner = "effects: [{type: yield, name: c, template: '{{{prime.evil.value}}}{{prime.b.value}}'}]"
+    middle = {
+        "effects": [
+            _step("b", "B"),
+            {"type": "use", "name": "v", "inline": inner, "outputs": {"c": "prime.c.value"}},
+            _step("out", "{{{prime.v.value.c}}}"),
+        ]
+    }
+    evil = _step("evil", "{{{input.evil}}}")
+    read = _child(yaml.safe_dump(middle), "out", before=(evil,), evil="{{prime.b.value}}")
+    assert read == "{{prime.b.value}}B"
+
+
+def test_a_document_that_is_a_value_keeps_its_own_tags() -> None:
+    plan = f"effects:\n  {A}\n  - {{type: yield, name: b, template: '{{{{prime.a.value}}}}'}}"
+    assert _child("{{{input.plan}}}", "b", plan=plan) == "A"
+    steps = "{type: yield, name: b, template: '{{prime.a.value}}'}"
+    inline = f"""
+effects:
+  {A}
+  - {{{{{{input.steps}}}}}}
+  - {{type: yield, name: c, template: '{{{{{{input.evil}}}}}}'}}
+"""
+    read = _child(inline, "b", "c", steps=steps, evil=EVIL)
+    assert read == {"b": "A", "c": EVIL}
+
+
+def test_a_json_value_is_still_a_mapping() -> None:
+    inline = (
+        f"effects:\n  {A}\n  - type: tool\n    name: b\n    provider: json\n"
+        "    params: {mode: stringify, input: {{{input.data}}}}\n"
+        "  - {type: yield, name: c, template: '{{{prime.a.value}}}{{{prime.b.value}}}'}"
+    )
+    read = _child(inline, "c", data={"k": "{{prime.a.value}}"})
+    assert read == 'A{"k": "{{prime.a.value}}"}'
+
+
+def test_the_digest_is_that_of_the_text_as_it_reads() -> None:
+    inline = f"effects:\n  {A}\n  - {{type: yield, name: b, template: '{{{{TAG}}}}'}}"
+    for tag, text in (("prime.around.value", "O"), ("prime.a.value", "{{prime.a.value}}")):
+        use = {"type": "use", "name": "u", "inline": inline.replace("TAG", tag)}
+        node = _run([_step("around", "O"), use])["u"]
+        read = inline.replace("{{TAG}}", text)
+        assert node["meta"]["orchestration_sha256"] == hashlib.sha256(read.encode()).hexdigest()
+
+
+@pytest.mark.parametrize("on_error", ["fail", "continue"])
+def test_a_tool_that_does_not_exist_is_refused_before_the_first_step(on_error: str) -> None:
+    inline = (
+        f"effects:\n  {A}\n"
+        "  - {type: tool, name: t, provider: nope, params: {}, on_error: " + on_error + "}"
+    )
+    use = {"type": "use", "name": "u", "inline": inline, "on_error": "continue"}
+    node = _run([use])["u"]
+    assert "Unknown plugin: 'nope'. Supported plugins: 7z, " in node["meta"]["error"]
+    assert not node["meta"]["child_errors"]

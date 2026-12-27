@@ -46,11 +46,12 @@ import hashlib
 import itertools
 import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
 import chevron.tokenizer  # type: ignore[import-untyped]
+import yaml  # type: ignore[import-untyped]
 
 from .finding import Finding
 from .templates import (
@@ -59,6 +60,7 @@ from .templates import (
     splice_text,
     template_syntax_error,
 )
+from .yaml_load import load_yaml
 
 __all__ = [
     "EFFECT_NAMES_RUNTIME_KEY",
@@ -69,6 +71,8 @@ __all__ = [
     "compile_declared_prompts",
     "declared_prompts",
     "document_content_digest",
+    "expand_partials",
+    "inline_as_written",
     "iter_referenced_prompt_file_refs",
     "known_effect_names",
     "referenced_prompt_file_paths",
@@ -130,6 +134,10 @@ _NAME_SHAPE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$
 #: ``{{{>x}}}`` (which chevron tokenizes as an oddly-named "no escape"
 #: variable, not a partial — see ``core.templates._reject_partials``).
 _PARTIAL_TAG = re.compile(r"(?<!\{)\{\{>([^}]*)\}\}")
+
+#: Any tag with the usual delimiters; the group is there for one that puts in
+#: no value.
+_ANY_TAG = re.compile(r"\{\{\{[^{}]*\}\}\}|\{\{([#^/!=]?)[^{}]*\}\}")
 
 #: Effect types whose value is prose text a declared prompt/``{{> name}}``
 #: may splice in. A ``prompt`` only qualifies when its reply is actually
@@ -551,6 +559,24 @@ def partial_references(text: str) -> set[str]:
     return {m.group(1).strip() for m in _PARTIAL_TAG.finditer(text)}
 
 
+def inline_as_written(text: str) -> Any:
+    """The document of an ``inline:`` text before it is rendered, as far as it
+    is one: something stands where a value goes. Tells the names of its steps."""
+    without_tags = _ANY_TAG.sub(lambda tag: "" if tag.group(1) else "0", text)
+    try:
+        return load_yaml(without_tags)
+    except yaml.YAMLError:
+        return None
+
+
+def _names_of_child(references: set[str], inline: str) -> set[str]:
+    """Those of *references* that name a step of the ``inline:`` child they
+    are written in; they are left for its own steps (``core.child_templates``)."""
+    child = inline_as_written(inline) if references else None
+    steps = all_effect_names(child) if isinstance(child, Mapping) else frozenset()
+    return {name for name in references if name.split(".", 1)[0] in steps}
+
+
 def _declared_prompt_syntax_errors(declared: Mapping[str, str]) -> list[str]:
     """Each declared prompt validated on its own, before it is ever spliced
     anywhere (#396): a malformed fragment (an unbalanced section, say) is
@@ -744,7 +770,10 @@ def check_prompt_composition(
             for text in _iter_composable_strings(
                 effect, document_dir=document_dir, confinement_root=confinement_root
             ):
-                for name in sorted(partial_references(text)):
+                names = partial_references(text)
+                if text is effect.get("inline"):
+                    names -= _names_of_child(names, text)
+                for name in sorted(names):
                     if not _NAME_SHAPE.match(name):
                         errors.append(
                             Finding(
@@ -1325,6 +1354,7 @@ def _expand(
     counter: Iterator[int],
     extra: dict[str, str],
     budget: list[int],
+    keep: Callable[[str, str, bool], str | None] | None = None,
 ) -> str:
     """*template*, with every ``{{> name}}`` tag replaced, mutating *extra*
     in place with one entry per resolved effect reference.
@@ -1338,7 +1368,7 @@ def _expand(
     single ``extra`` dict the whole render ultimately shares. *budget* is a
     one-element running total (also shared, unchanged, across every
     recursive call) of every resolved fragment's/value's own length, capped
-    at :data:`_MAX_EXPANDED_CHARS`.
+    at :data:`_MAX_EXPANDED_CHARS`. *keep*: see :func:`expand_partials`.
     """
 
     def _charge(size: int, *, where: str) -> None:
@@ -1355,7 +1385,12 @@ def _expand(
         if not _NAME_SHAPE.match(name):
             raise TemplateError(f"{label}: '{{{{> {name}}}}}' is not a valid name.")
         head = name.split(".", 1)[0]
-        if "." not in name and head in declared:
+        is_declared = "." not in name and head in declared
+        if keep is not None:
+            kept = keep(match.group(), name, is_declared)
+            if kept is not None:
+                return kept
+        if is_declared:
             if name in seen:
                 raise TemplateError(f"{label}: cycle among declared prompts at '{name}'.")
             fragment = _expand(
@@ -1368,6 +1403,7 @@ def _expand(
                 counter=counter,
                 extra=extra,
                 budget=budget,
+                keep=keep,
             )
             fragment = _unescape_variable_tags(fragment, label=f"prompts.{name}")
             fragment = _drop_one_trailing_newline(fragment)
@@ -1381,6 +1417,34 @@ def _expand(
         return f"{{{{{{{key}}}}}}}"
 
     return _PARTIAL_TAG.sub(replace, template)
+
+
+def expand_partials(
+    template: str,
+    ctx: Mapping[str, Any],
+    *,
+    declared: Mapping[str, str],
+    known_effect_names: frozenset[str],
+    label: str,
+    keep: Callable[[str, str, bool], str | None],
+) -> tuple[str, dict[str, str]]:
+    """*template* with every ``{{> name}}`` expanded, and the variables that
+    this put into it. *keep* gets each such tag, its name and whether a
+    declared prompt has that name, and can say what to put there instead."""
+    extra: dict[str, str] = {}
+    expanded = _expand(
+        template,
+        ctx=ctx,
+        declared=declared,
+        known_names=known_effect_names,
+        label=label,
+        seen=frozenset(),
+        counter=itertools.count(),
+        extra=extra,
+        budget=[0],
+        keep=keep,
+    )
+    return expanded, extra
 
 
 def render_with_composition(

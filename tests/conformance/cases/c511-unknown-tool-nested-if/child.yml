@@ -1,0 +1,9 @@
+effects:
+  - type: if
+    name: cond
+    if: {mode: cel, expr: "true"}
+    then:
+      - type: tool
+        name: x
+        provider: nonexistent_tool
+        params: {}
