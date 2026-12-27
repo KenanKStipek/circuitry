@@ -468,7 +468,14 @@ fn a_library_document_is_asked_about_once_until_it_changes() {
     std::fs::write(&document, uses(&["shelf:list", "shelf:plain"])).unwrap();
     let page = desk.open();
     let before = page.runs.before_run(&document, None).unwrap();
-    assert_eq!(before.library, ["shelf:list"]);
+    let [library] = &before.library[..] else {
+        panic!("{:?}", before.library);
+    };
+    let place = library.place.replace('\\', "/");
+    assert_eq!(
+        (&*library.name, &*place),
+        ("shelf:list", "~/project/shelf/list.yml")
+    );
     assert_eq!(library_words(&before.asks), ["shelf:list · shell"]);
     assert_eq!(before.needs[0].by, ["shelf:list · ls · shell"]);
     assert!(before.not_found.is_empty() && before.asks.len() == 1);
@@ -519,7 +526,106 @@ fn a_yes_that_cof_has_recorded_is_not_asked_for_again() {
     let page = desk.open();
     let before = page.runs.before_run(&document, None).unwrap();
     assert!(before.asks.is_empty() && before.library.is_empty());
+    assert_eq!(before.allowed[0].name, "shelf:list");
     assert!(before.needs.is_empty());
+}
+
+/// The program of the adapter is one that only says that it was started.
+#[cfg(unix)]
+#[test]
+fn a_program_that_the_document_names_starts_only_after_a_yes_and_one_of_a_used_document_never() {
+    use std::os::unix::fs::PermissionsExt;
+    let desk = Desk::new();
+    let project = desk
+        .document("quick.yml", QUICK)
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let program = |name: &str| {
+        let file = project.join(name);
+        let said = project.join(format!("{name}-ran"));
+        std::fs::write(
+            &file,
+            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", said.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).unwrap();
+        (file, said)
+    };
+    let document = |name: &str, binary: &Path| {
+        let text = json!({
+            "adapter": "claude_code",
+            "runtime": {"adapters": {"claude_code": {"binary": binary}}},
+            "effects": [{"type": "prompt", "name": "hi", "provider": "claude_code", "template": "Hello"}],
+        });
+        std::fs::write(project.join(name), text.to_string()).unwrap();
+        project.join(name)
+    };
+    let ((own, own_ran), (other, other_ran)) = (program("own.sh"), program("other.sh"));
+    // The engine wants the one of the person's settings to be there before it starts.
+    let (configured, configured_ran) = program("configured.sh");
+    let config = desk.places.home.join(".config/circuitry/config.json");
+    let mut all: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    all["runtime"]["adapters"]["claude_code"] = json!({"binary": configured});
+    std::fs::write(&config, all.to_string()).unwrap();
+    let mut page = desk.open();
+    let own = document("own.yml", &own);
+    let before = page.runs.before_run(&own, None).unwrap();
+    assert_eq!(
+        before.settings[0].path,
+        "runtime.adapters.claude_code.binary"
+    );
+    let error = page.runs.start(&own, None, &[], &RunOptions::default());
+    let refused = "Nobody has allowed it yet to use runtime.adapters.claude_code.binary";
+    assert_eq!(error.unwrap_err(), refused);
+    // In a document that another one uses, nobody reads it.
+    document("other.yml", &other);
+    let uses = json!({
+        "runtime": {"adapters": {"claude_code": {"binary": project.join("own.sh")}}},
+        "effects": [{"type": "use", "name": "a", "path": "other.yml"}],
+    });
+    let user = project.join("user.yml");
+    std::fs::write(&user, uses.to_string()).unwrap();
+    let settings = page.runs.before_run(&user, None).unwrap().settings;
+    assert_eq!(settings.len(), 1);
+    assert!(settings[0].value.contains("own.sh"));
+    if electricity().is_none() {
+        return;
+    }
+    for document in [own, user] {
+        assert!(!own_ran.exists());
+        let id = page.start(&document);
+        page.view = None;
+        page.runs.open(&id).unwrap();
+        page.wait("end", |page| page.status() == Some(RunStatus::Failed));
+        assert!(own_ran.exists(), "{:?}", page.view.unwrap().run.error);
+        std::fs::remove_file(&own_ran).unwrap();
+        page = desk.open();
+    }
+    assert!(!other_ran.exists() && !configured_ran.exists());
+}
+
+#[test]
+fn the_settings_of_a_fetched_document_are_told_where_the_person_trusts_every_document() {
+    let desk = Desk::new();
+    desk.has_libraries();
+    let cached = desk
+        .places
+        .home
+        .join(".cache/circuitry/library/hub/abc/fetched.yml");
+    std::fs::write(
+        &cached,
+        "runtime: {adapters: {a: {binary: x}}}\neffects: []\n",
+    )
+    .unwrap();
+    let page = desk.open();
+    let settings = || page.runs.before_run(&cached, None).unwrap().settings;
+    assert_eq!(settings(), []);
+    let config = desk.places.home.join(".config/circuitry/config.json");
+    let mut all: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    all["trust_orchestration_runtime"] = json!(true);
+    std::fs::write(&config, all.to_string()).unwrap();
+    assert_eq!(settings()[0].path, "runtime.adapters.a.binary");
 }
 
 #[test]
@@ -542,7 +648,8 @@ fn a_library_document_that_is_not_there_is_named() {
     let sources = "runtime: {library: {sources: [{type: github, repo: somebody/own}]}}\n";
     let (_, own) = before("c.yml", &(sources.to_string() + &uses(&["own:part"])));
     assert!(own.not_fetched[0].contains("`cof library refresh own`"));
-    assert_eq!(own.asks, ["use:own:part"]);
+    assert_eq!(own.settings[0].path, "runtime.library.sources");
+    assert_eq!(own.asks[1..], ["use:own:part"]);
     assert!(!own.must_fetch);
 
     let config = desk.places.home.join(".config/circuitry/config.json");

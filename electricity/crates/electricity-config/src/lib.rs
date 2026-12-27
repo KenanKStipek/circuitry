@@ -80,7 +80,8 @@ pub use config::{
     resolve_config, resolve_config_for_run, strerror, trust_store_path,
 };
 pub use effective_settings::{
-    EffectiveSettings, effective_settings, effective_settings_with_profile,
+    EffectiveSettings, HostSetting, applied_host_settings, effective_settings,
+    effective_settings_with_profile,
 };
 pub use electricity_platform::paths::located;
 pub use last_run::{LastRun, last_run_path, read_last_run, redacted_env_pairs, write_last_run};

@@ -250,6 +250,23 @@ def flatten_settings(config: dict[str, Any], prefix: str = "") -> list[tuple[str
     return pairs
 
 
+#: Settings of an adapter or a tool that are only a limit: how long, how much,
+#: how often. Whatever isn't named here counts as one that reaches beyond the
+#: project.
+_LIMITS = frozenset(
+    {
+        "connect_timeout_s",
+        "max_in_flight",
+        "max_output_mb",
+        "max_tokens",
+        "poll_interval",
+        "poll_interval_ms",
+        "statement_timeout_ms",
+        "timeout_seconds",
+    }
+)
+
+
 def host_sensitive_reason(dotted_key: str) -> str | None:
     """Why a setting reaches beyond the project, or None for an ordinary one."""
     parts = dotted_key.split(".")
@@ -260,9 +277,15 @@ def host_sensitive_reason(dotted_key: str) -> str | None:
     if parts[0] != "runtime" or len(parts) < 2:
         return None
     section = parts[1]
+    if section in ("adapters", "plugins") and len(parts) == 4 and parts[3] in _LIMITS:
+        return None
     if section == "adapters":
+        if {"binary", "env", "extra_args"} & set(parts[3:]):
+            return "adapter program, its environment or arguments: what Circuitry executes"
         return "adapter setting: where prompts and credentials are sent"
     if section == "plugins":
+        if parts[2:] == ["max_output_mb"]:  # of every tool
+            return None
         if len(parts) > 2 and parts[2] == "mcp":
             return "MCP server: a command Circuitry starts"
         if parts[2:3] == ["web_search"] and parts[-1] == "base_url":
@@ -270,6 +293,10 @@ def host_sensitive_reason(dotted_key: str) -> str | None:
         if "binary" in parts[2:] or "env" in parts[2:]:
             return "tool binary or environment: what Circuitry executes"
         return "tool plugin setting"
+    if section == "secrets":
+        if "command" in parts[3:]:
+            return "secret: a command Circuitry starts to get it"
+        return "secret: what Circuitry reads from this computer and sends along"
     if section == "persistence":
         return "persistence: where run state is written"
     if section == "runtime_plugins":

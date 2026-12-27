@@ -109,6 +109,11 @@ test("a run is stopped with the button", async ({ page }) => {
 test("everything of a run fits in the smallest window", async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await run(page, 37_500);
+  // On macOS the window's buttons are in the same line.
+  await page.locator(".top").evaluate((top) => top.classList.add("with-window-buttons"));
+  // The engine with the longer name.
+  await page.locator(".run-engine").evaluate((engine) => (engine.textContent = "electricity"));
+  await expect(page.locator(".run-engine")).toBeInViewport({ ratio: 1 });
   await page.getByRole("button", { name: "Document", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Document" }).getByRole("option", { name: /review/ })).toBeVisible();
   await page.keyboard.press("Escape");

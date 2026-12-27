@@ -5,6 +5,7 @@ import type { StepId } from "./drawing/overlay";
 import { createElectricity } from "./electricity/electricity";
 import { nextNumbers, type Numbers } from "./flow/outline-rows";
 import { toast } from "./kit/toast";
+import { visible } from "./kit/quoted";
 import { wordsOf } from "./kit/words-of";
 import type { StoreControls } from "./store/ValuesPane";
 import { isGoing } from "./runs/on-document";
@@ -111,7 +112,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   };
 
   const copyText = (text: string, what: string) =>
-    void navigator.clipboard.writeText(text).then(() => toast(`Copied ${what}`), failed);
+    void navigator.clipboard.writeText(text).then(() => toast(`Copied ${visible(what)}`), failed);
   const leaveApp = () => void core.leave().catch(failed);
   /** The document that the button runs here: the one that is written, or that of the run that is open. */
   const documentToRun = () => {

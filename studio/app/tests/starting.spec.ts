@@ -47,6 +47,36 @@ test("a question about electricity waits for the one before the run, and nothing
   await expect(page.getByRole("banner")).toContainText("Stopped");
 });
 
+test("fifty needs and a very long name leave what the document uses and the buttons in sight", async ({ page }) => {
+  for (const [needs, height] of [
+    ["many", 700],
+    ["long", 600],
+  ] as const) {
+    await page.setViewportSize({ width: 960, height });
+    await page.goto(`/?platform=linux&needs=${needs}`);
+    await page.waitForSelector("html[data-ready]");
+    await page.keyboard.press("Control+o");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+    await page.keyboard.press("Control+Enter");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("It uses: shell, network")).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole("button", { name: "Allow and Run" })).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeInViewport({ ratio: 1 });
+    const body = dialog.getByRole("group", { name: "Before it runs" });
+    // It begins at its beginning, and nothing is wider than it.
+    expect(await body.evaluate((it) => [it.scrollTop, it.scrollWidth - it.clientWidth])).toEqual([0, 0]);
+    if (needs === "many") expect(await body.evaluate((it) => it.scrollHeight > it.clientHeight)).toBe(true);
+    await body.evaluate((it) => it.scrollTo(0, it.scrollHeight));
+    if (needs === "long") {
+      // The name is in the refusal, too.
+      await dialog.getByRole("button", { name: "Allow and Run" }).click();
+      await expect(dialog.getByRole("alert")).toContainText("Nobody has allowed it yet to use hub:part/");
+      await expect(dialog.getByRole("button", { name: "Allow and Run" })).toBeInViewport({ ratio: 1 });
+    }
+    await expect(dialog.getByText("It uses: shell, network")).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test("a run that electricity can't make is offered to cof, with the reason", async ({ page }) => {
   await page.goto("/?platform=linux&unsupported=yes");
   await page.waitForSelector("html[data-ready]");

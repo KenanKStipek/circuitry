@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 import { several, countSteps } from "../drawing/words";
 import { Pane } from "../frame/Pane";
 import { Button } from "../kit/button";
+import { visible } from "../kit/quoted";
 import { YamlText } from "../write/YamlText";
 import { clockText, timeText } from "../runs/clock";
 import { useStudio } from "../studio";
@@ -31,7 +32,9 @@ export function PlanPane(props: PlanPaneProps) {
     const bar = asked?.findLast(({ end }) => end !== null && end <= (at ?? 0) + SOON);
     return bar?.end ? timeText(bar.end - bar.start) : null;
   };
-  const by = () => [plan().name, plan().by, plan().model, took()].filter(Boolean).join(" · ");
+  /** The step inside that asked is on the drawing. Here it would leave no room for the rest. */
+  const by = () => [plan().name, plan().model, took()].filter(Boolean).join(" · ");
+  const byAll = () => [plan().name, plan().by, plan().model, took()].filter(Boolean).join(" · ");
   const most = () => props.about.step.limits.find(({ name }) => name === "max_effects" || name === "max_steps")?.value;
   const steps = () => `${several(plan().steps.length, "step")}${most() === undefined ? "" : ` of ${most()} allowed`}`;
   const written = () => {
@@ -63,7 +66,9 @@ export function PlanPane(props: PlanPaneProps) {
       </Show>
       <dl class="facts">
         <dt>By</dt>
-        <dd title={by()}>{by()}</dd>
+        <dd class="wraps" title={visible(byAll())}>
+          {visible(by())}
+        </dd>
         <dt>Written</dt>
         <dd>{written()}</dd>
         <dt>Checked</dt>

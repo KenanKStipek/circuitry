@@ -87,8 +87,11 @@ it("tells a decision, and not every token", async () => {
 it("asks before a run that needs something or takes an input, and else starts it", async () => {
   const none = {
     needs: [],
+    settings: [],
     library: [],
+    allowed: [],
     not_found: [],
+    not_read: [],
     not_fetched: [],
     must_fetch: false,
     asks: [],

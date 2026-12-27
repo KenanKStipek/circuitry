@@ -235,6 +235,10 @@
     user-select: text;
     white-space: nowrap;
   }
+  .facts dd.wraps {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
   .step-status {
     font-weight: 600;
   }

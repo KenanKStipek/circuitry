@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::before_run::{self, Needed};
-pub use crate::before_run::{BeforeRun, Need};
+pub use crate::before_run::{BeforeRun, FromLibrary, Need, Setting};
 use crate::document::{self, Outline};
 use crate::engine::{self, Engine, EngineName};
 use crate::own_electricity::{Desk, ElectricityReport, OlderElectricity};
@@ -311,7 +311,10 @@ impl Runs {
         Ok(BeforeRun {
             asks: needed.asks(places, &document),
             needs: needed.needs(),
-            library: needed.library(),
+            settings: needed.settings(),
+            library: needed.library(false),
+            allowed: needed.library(true),
+            not_read: needed.not_read(),
             not_found: needed.not_found(),
             not_fetched: needed.not_fetched(),
             must_fetch: needed.must_fetch(),
@@ -330,8 +333,12 @@ impl Runs {
         inputs: &[RunInput],
         options: &RunOptions,
     ) -> Result<String, String> {
-        let (document, text) = read_whole(document)?;
         let name = options.engine.unwrap_or(EngineName::Electricity);
+        // From here until the run has started, the one that is found stays as it is.
+        let held = (name == EngineName::Electricity).then(|| self.hold_electricity());
+        // Before the document is read: it takes a moment, in which that could change.
+        let engine = self.engine(name);
+        let (document, text) = read_whole(document)?;
         if name == EngineName::Electricity {
             let reasons = unsupported(&text, &document);
             if !reasons.is_empty() {
@@ -356,8 +363,6 @@ impl Runs {
             needed.allow(places, &document)?;
         }
         let word = name.as_str();
-        let held = self.hold_electricity();
-        let engine = self.engine(name);
         let engine = engine.ok_or_else(|| format!("{word} isn't installed"))?;
         if !engine.new_enough {
             let version = engine.version.as_deref().unwrap_or("this one");

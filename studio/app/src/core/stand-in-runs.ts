@@ -72,10 +72,29 @@ type Runs = Pick<
   | "onRunNews"
 >;
 
+const LONG = `${"hub:part/".repeat(222)}end`;
+
+/** The steps that need programs, for `?needs=`: one, fifty (`many`), or one with a very long name (`long`). */
+const stepsOf = (needs: string | null) =>
+  needs === "many"
+    ? Array.from({ length: 50 }, (_, at) => `step_${at + 1} · shell`)
+    : [needs === "long" ? `${LONG} · tests · shell` : "tests · shell"];
+
+/** What a document with many needs sets for its own run. */
+const SETTINGS = [
+  {
+    path: "runtime.adapters.claude_code.binary",
+    value: '"/opt/tools/claude"',
+    runs: true,
+    about: "adapter program, its environment or arguments: what Circuitry executes",
+  },
+];
+
 /**
  * Stands in for the app's runs. A run that is started is the recorded one of a document with that
  * name, or else `issue`, and is played at the speed it had; `?speed=10` in the address makes it ten
- * times as fast. The others are over. With `?needs=yes` a document needs commands and the network,
+ * times as fast. The others are over. With `?needs=yes` a document needs commands and the network
+ * (`many` and `long` are for the size of the question, and a run of the second is refused),
  * and with `?unsupported=yes` electricity can't run it. With `?picture=yes` every value names a picture.
  */
 export function standInRuns(address: URLSearchParams, inputsOf: (document: string) => Promise<BeforeRun["inputs"]>): Runs {
@@ -150,14 +169,17 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
     async beforeRun(document) {
       const needs = address.has("needs")
         ? [
-            { word: "shell", about: "runs programs on this computer", by: ["tests · shell"] },
+            { word: "shell", about: "runs programs on this computer", by: stepsOf(address.get("needs")) },
             { word: "network", about: "reaches other computers", by: ["page · http"] },
           ]
         : [];
       return {
         needs,
+        settings: address.get("needs") === "many" ? SETTINGS : [],
         library: [],
+        allowed: address.get("needs") === "many" ? [{ name: "learn/http", place: "comes with Circuitry" }] : [],
         not_found: [],
+        not_read: address.get("needs") === "many" ? ["child.toon"] : [],
         not_fetched: [],
         must_fetch: false,
         asks: allowed.has(document) ? [] : needs.map(({ word }) => word),
@@ -169,6 +191,7 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
     async startRun(document, inputs, options) {
       const untold = (await this.beforeRun(document)).asks.filter((need) => !options.allow.includes(need));
       if (untold.length > 0) throw new Error(`Nobody has allowed it yet to use ${untold.join(", ")}`);
+      if (address.get("needs") === "long") throw new Error(`Nobody has allowed it yet to use ${LONG}`);
       allowed.add(document);
       lastInputs.set(document, Object.fromEntries(inputs.map(({ name, value }) => [name, value])));
       const { runs } = await recordedRuns();
