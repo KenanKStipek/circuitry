@@ -3512,14 +3512,41 @@ it keeps its record instead, in `meta.unnamed`, under the place of the effect:
 in the place of `branch`, and `pass`, the pass that began last. If
 [`--until`](#run-from-a-step) ended the run in an `if`, its record has `next`, the
 place in the branch of the first step that the run didn't get to. `steps` are the
-names of the steps in it. A step in an unnamed `if` or loop can have the same name as a
-later one in the group, and then both have one node. If `--until` ended the run between
-the two, the node has `meta.from_earlier_step: true`, and a resumed run still runs the
-later one. A resumed run uses a record only if the type and these names are still the same: with
+names of the steps in it. A resumed run uses a record only if the type and these names are still the same: with
 `--force`, another effect may stand at that place. The effects of a `finally:`
 leave no record, because they always run. A state from a version before these
 records has none, and what comes after an unnamed `if` or loop runs again, as
-it did in that version.
+it did in that version. A `use` whose own steps are in the state has the records of
+its document in its own `meta`.
+
+<a id="writes"></a>
+**Several steps can write one node.** Each pass of a loop without a name writes the
+nodes of the pass before, and a step in an unnamed `if` can have the name of another
+one in the group. The node is then that of the step that ran last. Such a group, and no
+other, says in `meta.writes` who that was, and keeps what it wrote over:
+
+```json
+"writes": {
+  "plan": {"by": "0", "n": 1},
+  "check": {
+    "by": "2.body.0", "n": 3,
+    "before": [
+      {"by": "1", "n": 2, "to": 3, "node": {"value": "...", "meta": {}}},
+      {"by": null, "n": 0, "to": 2}
+    ]
+  }
+}
+```
+
+`by` is the place of the step, as in `meta.unnamed`, or `finally`. `n` is the order in
+which the steps of this group began. Here the first step of the loop at place 2 was the third
+to begin, and wrote over the `check` of the step at place 1, the second one. Before that,
+there was no `check`.
+`before` keeps only what a run needs that [starts from a step](#run-from-a-step), each at
+the last time that it began, and not a history of every pass. An entry without `node`
+says that nothing was there. A pass of a named loop has no `meta`, so its names are in
+that of the loop, as `iter_2.check`. A resumed run reads there which of the steps have
+finished.
 
 Inside a resumed pass or branch, the first effect that didn't finish
 resumes the same way it would at the top level: a nested loop at its own
@@ -3762,7 +3789,8 @@ a pass is `iter_0`, `iter_1`, and so on, a reflector's own steps are under
 `inner`, and those of its plans under `generated.iter_0`. `--from` also takes a
 group, a loop, a pass (`prime.fix.iter_1`) or a `use`, which then runs from its
 start. `--until` takes them too, but for a pass, and ends the run after the whole of it. A path that isn't there, or that the run never got to, is an error that
-names the ones that are there.
+names the ones that are there. If the run ended at a step before it, the error names that
+one: start there.
 
 **The value** of `--set` is text if the step's own value was text. For any other
 step it is read as JSON if it is JSON, like the value of an `-e`. `=@reply.txt`
@@ -3819,7 +3847,13 @@ run then starts at the first step of the group, and a warning says so:
 - a loop without a name whose passes run at the same time (`flow: tree`).
 
 In any other loop without a name, the passes write over each other, so a step in
-it is always the one of the last pass. A step in a `use` can only be named if the
+it is always the one of the last pass. It finds what it found then, also what a later
+step has written over since: the state [keeps that](#writes). The state of an older
+version doesn't, so a run can't start in a group where steps write over each
+other. The error names them, and says where a run can start. The same goes for the few
+cases in which a second `--from` needs what the first one didn't keep.
+
+A step in a `use` can only be named if the
 state has the steps of its document
 ([`runtime.state.record_children: true`](#complete-record-opt-in)), and if
 that document hasn't changed. In a `flow: tree` group or loop, the other branches

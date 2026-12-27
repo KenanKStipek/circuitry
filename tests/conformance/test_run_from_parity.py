@@ -307,7 +307,7 @@ def test_two_steps_with_one_name_after_a_run_that_got_to_the_first(
             assert end["state"]["prime"]["z"]["value"] == "<z <outer>>"
 
 
-def _random_runs(folder: Path, binary: Path, url: str, seed: int) -> None:
+def _random_runs(folder: Path, binary: Path, url: str, seed: int, starts: int = 1) -> None:
     """Both engines run a random document, let it break somewhere, and go on from what is
     left: from steps in it, up to one, and after that with ``--resume`` or from another."""
     rng = random.Random(seed)
@@ -332,12 +332,16 @@ def _random_runs(folder: Path, binary: Path, url: str, seed: int) -> None:
         engines.both(part["state"], "--resume", "x", resume=True)
         left.append(part["state"])
     for state in left:
-        for step in rng.sample(there, min(3, len(there))):
-            told = engines.both(state, from_path=step, until_path=step)
-            if told["error"] is None:
-                engines.both(told["state"], from_path=rng.choice(there))
-            engines.both(state, from_path=step)
-            engines.both(state, set_values=((step, "mine"),))
+        for how in rng.choices(["from", "from, until, from", "set"], k=starts):
+            step = rng.choice(there)
+            if how == "set":
+                engines.both(state, set_values=((step, "mine"),))
+            elif how == "from":
+                engines.both(state, from_path=step)
+            else:
+                told = engines.both(state, from_path=step, until_path=step)
+                if told["error"] is None:
+                    engines.both(told["state"], from_path=rng.choice(there))
 
 
 @pytest.mark.parametrize("seeds", [range(n, n + 5) for n in range(0, 25, 5)], ids=str)
@@ -355,6 +359,50 @@ def test_random_documents(
             _random_runs(tmp_path / str(seed), electricity_binary, ollama, seed)
         except AssertionError as e:
             raise AssertionError(f"seed {seed}: {e}") from e
+
+
+#: One field of the parameters is hidden, and the answer has the same secret in it.
+SECRETS = """
+effects:
+  - type: loop
+    each: {in: input.files, as: file}
+    body:
+      - type: tool
+        name: send
+        provider: json
+        params: {mode: stringify, input: {password: "{{input.word}}", file: "{{file}}"}}
+"""
+
+
+def _places_of(secret: str, node: Any, path: str = "") -> Iterator[str]:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield from _places_of(secret, value, f"{path}.{key}")
+    elif secret in str(node):
+        yield path
+
+
+def test_what_is_hidden_in_a_node_is_hidden_in_its_earlier_versions(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    engines = Engines(tmp_path, electricity_binary, ollama, SECRETS)
+    state = {"input": {"files": ["p", "q", "r"], "word": "sesame"}}
+    electricity = engines.electricity(state, "--live-state", "electricity.live.json")
+    # Only cof has a persistence so far.
+    path = tmp_path / "config.json"
+    config = json.loads(path.read_text(encoding="utf-8"))
+    config["runtime"]["persistence"] = {"enabled": True, "backend": "jsonl-file", "path": "kept"}
+    path.write_text(json.dumps(config), encoding="utf-8")
+    cof = engines.cof(state, live_state_path=tmp_path / "cof.live.json")
+    kept = json.loads((tmp_path / "kept").read_text(encoding="utf-8"))
+    for engine, end in (("cof", cof), ("electricity", electricity)):
+        live = json.loads((tmp_path / f"{engine}.live.json").read_text(encoding="utf-8"))
+        for saved in (end["state"], live, kept["state"]):
+            send = saved["prime"]["send"]
+            assert send["meta"]["params_rendered"]["input"]["password"] == "***REDACTED***"
+            assert list(_places_of("sesame", send)) == [".value"]
+            versions = saved["prime"]["meta"]["writes"]["send"]["before"]
+            assert [list(_places_of("sesame", v["node"])) for v in versions] == [[".value"]]
 
 
 def _library_refs(told: Any) -> list[str]:

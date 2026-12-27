@@ -2064,6 +2064,40 @@ run in an `if`, its record has `next`, too (see below).
 - Nothing is recorded in a `finally:`, or in the passes of an unnamed
   `flow: tree` loop. A group that starts anew drops its `meta.unnamed`, and a
   pass that starts anew the keys under its own `iter_<N>.`.
+- Where a `use`'s child effects go into its node, its child root's `unnamed` and
+  `writes` (below) go into its `meta`, and back when it resumes.
+
+**Who wrote a node** (#1106, `core/resume.py` `start_writes`/`note_writer`,
+`electricity-vm/src/writes.rs` and `exec/noted.rs`). A group, a named `if` or a named
+loop that can write a node more than once has
+
+```
+<node>.meta.writes.<name> = {by: <place>, n: <int>, before: [<version>, ...]}
+<version> = {by: <place> | null, n: <int>, to: <int>, node: <a copy>}
+```
+
+- It can if a name is at two places, or in a loop without a name; the `finally:` counts,
+  the two branches of one `if` don't. Then every named step in it gets an entry. No other
+  group has `writes`.
+- `<place>` is the `<key>` that `meta.unnamed` would have there, and `finally` for the
+  steps of a `finally:`, which are all noted when it begins. The passes of an unnamed
+  `flow: tree` loop run at the same time: their steps have the loop's own place, and are
+  noted when it begins. In a named loop, the name is `iter_<N>.<name>`, and `n` counts for
+  each pass.
+- `writes` is `{}` when the group begins, whatever nodes are left from before. The entry is
+  written when the step begins, also if it is disabled, but not if it goes on in what an
+  earlier run left. `n` is 1 more than the highest of the list.
+- A version was there from its `n` to `to`, where the next step wrote over it. `by` null
+  and `n` 0: it is from before the group began. No `node`: nothing was there. `before` has
+  the versions with the newest first, and keeps one only if a step's last `n` is in
+  (`n`, `to`]. (When a `finally:` begins, the step that it writes over counts, too: a run can
+  start from that one.) No `before` at all: nothing was there before the step.
+- `--resume`: a node belongs to the step at `by`. A step at an earlier place of the same
+  name has ended, and its version says how, if it is there; one at a later place hasn't
+  begun. A resumed run only goes into a container if the node is its own.
+- `writes` that no run can have written, or that names a step which isn't at that place in
+  the document, counts as not there. `--resume` then goes by the nodes alone, and leaves
+  no `writes` in that group.
 
 An unfinished **`use`** (`core/use.py` `UseRuntime.execute`,
 `_SavedChildRun`) reruns its child from the start in a fresh state, unless
@@ -2124,6 +2158,15 @@ its form), and what is reused. A corpus that Python writes compares the two
   effects are reused, which one is entered, and that the rest runs. A condition
   on the way isn't asked. The branch is the recorded one, and the fields about what
   the question cost go from the node into `last_run.reused`.
+- With `meta.writes`, the step is the one at `by`, and began at its `n`. Every node of the
+  group with an `n` from there on goes back to the version that was there then. If that one
+  isn't kept, the start is refused, and so is every start in a group that can write a node
+  again and has no `writes`. A group that begins again in an unnamed loop begins on what the
+  pass before left in it, so what isn't noted there goes back to that.
+- The run got to the step only if every effect before it in its list has ended (with an
+  error only if its `on_error` passes it over), none of them has begun again since, and,
+  in a named loop, every pass before has finished. Otherwise the error names the effect
+  that the run ended at. The branches of a `flow: tree` don't wait for each other.
 - What comes after the step is dropped from the state: nodes, passes,
   `completed_passes`, `failed_passes`, `pass_labels`, `last`, `collected`,
   records of `meta.unnamed`, plans, and in `runtime.library_refs` the entries that only
@@ -2143,11 +2186,7 @@ its form), and what is reused. A corpus that Python writes compares the two
   records of the later effects of the list (a name that an earlier effect of it writes,
   too, stays), a loop's later passes with `last`, `collected` and `failed_passes`,
   the other steps in a `use`, and the branches of a named `if` that was only asked.
-  A name that stays, because a step in an unnamed `if` or loop before the stop writes it, can
-  also be that of a later effect of the list. Then `meta.from_earlier_step: true` is put on
-  the node: the value can be read, but a resume doesn't take the node for that effect's own,
-  and runs the effect from its start. The mark goes when the effect begins, or when a
-  rewind goes back into the `if` or loop. The unnamed one itself is reused by its record.
+  With `meta.writes`, a node goes back to the newest version from a place before the stop.
   An unnamed `if` has no namespace of its own, so nothing is dropped there. Its
   record gets `next`, the index of the first effect of the branch that the run didn't get
   to (0 if it was only asked), and a resume reuses none from there on. After a
