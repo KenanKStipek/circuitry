@@ -52,6 +52,11 @@ def expect(is_so: bool, what: str) -> None:
     print("ok:", what, flush=True)
 
 
+def files_in(folder: Path) -> set[str]:
+    files = (path for path in folder.rglob("*") if not path.is_dir())
+    return {str(path.relative_to(folder)) for path in files}
+
+
 class Computer:
     """A person's account, new, on macOS or Linux."""
 
@@ -61,6 +66,7 @@ class Computer:
         if Path("/etc/skel").is_dir():
             shutil.copytree("/etc/skel", self.home)
         self.home.mkdir(exist_ok=True)
+        self.first = files_in(self.home)
         self.env = {
             "HOME": str(self.home),
             "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -79,6 +85,9 @@ class Computer:
 
     def has_electricity(self) -> bool:
         return "/electricity" in self.terminal("command -v electricity", check=False)
+
+    def show_what_is_left(self) -> None:
+        print("new in the home folder:", *sorted(files_in(self.home) - self.first), sep="\n  ")
 
     def start(self, studio: object) -> str:
         """Opens the window, waits until its page is there, and closes it."""
@@ -156,11 +165,6 @@ def try_it(computer: Computer, version: str) -> None:
     expect(REPLY in state, "it runs a document")
 
 
-def left_in(folder: Path) -> list[str]:
-    files = (path for path in folder.rglob("*") if not path.is_dir())
-    return sorted(str(path.relative_to(folder)) for path in files)
-
-
 def try_dmg(package: Path, version: str, computer: Computer) -> None:
     disk, app = computer.scratch / "disk", computer.scratch / f"Applications/{APP}.app"
     disk.mkdir()
@@ -189,7 +193,7 @@ def try_dmg(package: Path, version: str, computer: Computer) -> None:
     run(studio, "--remove-electricity", env=computer.env)
     shutil.rmtree(app)
     expect(not computer.own.exists(), "electricity is gone")
-    print("what is left:", *left_in(computer.home), sep="\n  ")
+    computer.show_what_is_left()
 
 
 def try_appimage(package: Path, version: str, computer: Computer) -> None:
@@ -203,7 +207,7 @@ def try_appimage(package: Path, version: str, computer: Computer) -> None:
     run(studio, "--remove-electricity", env=computer.env)
     studio.unlink()
     expect(not computer.own.exists(), "electricity is gone")
-    print("what is left:", *left_in(computer.home), sep="\n  ")
+    computer.show_what_is_left()
 
 
 def try_linux_package(package: Path, version: str, computer: Computer) -> None:
@@ -228,7 +232,7 @@ def try_linux_package(package: Path, version: str, computer: Computer) -> None:
     run(*sudo, *remove, "circuitry-studio")
     expect(not [path for path in ours if path.exists()], f"all {len(ours)} files are gone")
     expect(not computer.has_electricity(), "a new terminal doesn't find electricity any more")
-    print("what is left:", *left_in(computer.home), sep="\n  ")
+    computer.show_what_is_left()
 
 
 def try_installer(package: Path, version: str, computer: Windows) -> None:

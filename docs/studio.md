@@ -80,7 +80,7 @@ chmod +x circuitry-studio-*.AppImage
 ./circuitry-studio-*.AppImage
 ```
 
-If it says that it can't mount itself, FUSE is missing. It starts without it with `APPIMAGE_EXTRACT_AND_RUN=1` in front of the command.
+If it says `Cannot mount AppImage, please check your FUSE setup.`, put `APPIMAGE_EXTRACT_AND_RUN=1` in front of the command: it starts without FUSE then.
 
 ## The first start
 
