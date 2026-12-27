@@ -1,0 +1,13 @@
+name "judge" 9:7-9:12
+reads prime.judge.value 28:13-28:30 in interface.outputs.choice.path -> effects[0]
+prompt judge 33:11-33:16 [effects[0]] 32:5-58:27
+    state prime.judge
+    field type 32:5-32:9 = 32:11-32:17
+    field name 33:5-33:9 = 33:11-33:16
+    field prompt_type 34:5-34:16 = 34:18-34:22
+    field schema 35:5-35:11 = 36:7-48:84
+    field template 49:5-49:13 = 49:15-58:27
+    reads input.objective 55:20-55:35 in effects[0].template -> -
+    reads input.candidates 58:9-58:25 in effects[0].template -> -
+input candidates string required 14:5-14:15
+input objective string required 21:5-21:14

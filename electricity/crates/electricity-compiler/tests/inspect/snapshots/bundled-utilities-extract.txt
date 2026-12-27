@@ -1,0 +1,13 @@
+name "extract" 8:7-8:14
+reads prime.extract.value 24:13-24:32 in interface.outputs.extracted.path -> effects[0]
+prompt extract 29:11-29:18 [effects[0]] 28:5-45:21
+    state prime.extract
+    field type 28:5-28:9 = 28:11-28:17
+    field name 29:5-29:9 = 29:11-29:18
+    field prompt_type 30:5-30:16 = 30:18-30:22
+    field schema 31:5-31:11 = 32:7-34:33
+    field template 35:5-35:13 = 35:15-45:21
+    reads input.fields 40:10-40:22 in effects[0].template -> -
+    reads input.text 45:9-45:19 in effects[0].template -> -
+input text string required 13:5-13:9
+input fields array required 17:5-17:11

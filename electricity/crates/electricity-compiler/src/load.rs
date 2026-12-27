@@ -28,57 +28,87 @@ const SUPPORTED_SUFFIXES: [&str; 4] = [".json", ".toon", ".yaml", ".yml"];
 /// differently from a compile failure).
 pub fn load_document(path: &Path) -> Result<Value, CompileError> {
     let suffix = suffix_lowercase(path);
-
     match suffix.as_str() {
-        ".yml" | ".yaml" => {
-            let text = read_universal_newlines(path)?;
-            let value = electricity_yaml::load_yaml(&text).map_err(|err| {
-                CompileError(match &err {
-                    electricity_yaml::YamlError::DuplicateKey { message } => {
-                        format!("{}: {message}", pathlib_str(path))
-                    }
-                    _ => err.cof_message(),
-                })
-            })?;
-            let value = if is_truthy(&value) {
-                value
-            } else {
-                Value::Dict(electricity_value::Dict::new())
-            };
-            require_mapping_root(value, "YAML")
-        }
-        ".json" => {
-            let text = read_universal_newlines(path)?;
-            let value = electricity_json::load_json(&text).map_err(|err| {
-                CompileError(match err {
-                    electricity_json::ReadError::DuplicateKey { message } => {
-                        format!("{}: {message}", pathlib_str(path))
-                    }
-                    other => other.to_string(),
-                })
-            })?;
-            require_mapping_root(value, "JSON")
-        }
+        ".yml" | ".yaml" => parse_yaml(&read_universal_newlines(path)?, Some(path)),
+        ".json" => parse_json(&read_universal_newlines(path)?, Some(path)),
         // `.toon` is refused outright (a documented divergence, issue
         // #408's Scope section) without reading the file at all --
         // unlike Python's own `load_orchestration_file`, which reads it
         // unconditionally before even checking `toon_format` is
         // installed. Not read here either way, since the fallback
         // message never depends on the file's contents.
-        ".toon" => Err(CompileError(
-            "TOON documents are not supported; convert to YAML or JSON".to_string(),
-        )),
+        ".toon" => return Err(CompileError(TOON_REFUSAL.to_string())),
         // The suffix is checked *before* any read, matching
         // `orchestration_loader.py::load_orchestration_file`'s own
         // order -- an unsupported suffix never reaches an OS error (a
         // missing file) or a UTF-8 decode error (non-text bytes) first.
         _ => {
             let supported = SUPPORTED_SUFFIXES.join(", ");
-            Err(CompileError(format!(
+            return Err(CompileError(format!(
                 "Unsupported orchestration format: {suffix}. Supported: {supported}"
-            )))
+            )));
         }
     }
+    .map_err(|err| CompileError(err.message))
+}
+
+pub(crate) const TOON_REFUSAL: &str = "TOON documents are not supported; convert to YAML or JSON";
+
+/// Why a text is no document.
+#[derive(Debug)]
+pub(crate) struct ParseError {
+    pub message: String,
+    /// Where, if the parser says.
+    pub mark: Option<electricity_yaml::Mark>,
+    /// Whether the text itself is no YAML, rather than one that says
+    /// something a document can't: a key twice, a tag nobody knows.
+    pub is_syntax: bool,
+}
+
+/// *text*, its line breaks already `\n`, as [`load_document`] reads it;
+/// *path* is what a sentence about it names.
+pub(crate) fn parse_yaml(text: &str, path: Option<&Path>) -> Result<Value, ParseError> {
+    let value = electricity_yaml::load_yaml(text).map_err(|err| {
+        use electricity_yaml::YamlError;
+        let duplicate_key = matches!(err, YamlError::DuplicateKey { .. });
+        ParseError {
+            message: match path {
+                Some(path) if duplicate_key => format!("{}: {err}", pathlib_str(path)),
+                _ => err.cof_message(),
+            },
+            mark: Some(err.place()),
+            is_syntax: matches!(err, YamlError::Scan { .. }),
+        }
+    })?;
+    let value = if is_truthy(&value) {
+        value
+    } else {
+        Value::Dict(electricity_value::Dict::new())
+    };
+    require_mapping_root(value, "YAML")
+}
+
+/// [`parse_yaml`], for a JSON text.
+pub(crate) fn parse_json(text: &str, path: Option<&Path>) -> Result<Value, ParseError> {
+    let value = electricity_json::load_json(text).map_err(|err| ParseError {
+        message: match (&err, path) {
+            (electricity_json::ReadError::DuplicateKey { message }, Some(path)) => {
+                format!("{}: {message}", pathlib_str(path))
+            }
+            _ => err.to_string(),
+        },
+        mark: match err {
+            electricity_json::ReadError::Syntax { lineno, colno, .. } => {
+                Some(electricity_yaml::Mark {
+                    line: lineno - 1,
+                    column: colno - 1,
+                })
+            }
+            _ => None,
+        },
+        is_syntax: false,
+    })?;
+    require_mapping_root(value, "JSON")
 }
 
 /// `str(Path(given))`: drops a `.` component, collapses repeated `/`,
@@ -120,12 +150,14 @@ fn suffix_lowercase(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn require_mapping_root(value: Value, label: &str) -> Result<Value, CompileError> {
+fn require_mapping_root(value: Value, label: &str) -> Result<Value, ParseError> {
     match value {
         Value::Dict(_) => Ok(value),
-        _ => Err(CompileError(format!(
-            "Orchestration {label} must be a mapping/object at the root."
-        ))),
+        _ => Err(ParseError {
+            message: format!("Orchestration {label} must be a mapping/object at the root."),
+            mark: None,
+            is_syntax: false,
+        }),
     }
 }
 

@@ -1,0 +1,91 @@
+name "research_brief: {{input.topic}}" 26:7-26:40
+reads prime.brief.value 46:13-46:30 in interface.outputs.brief.path -> effects[4]
+reads prime.review.value 50:13-50:31 in interface.outputs.review.path -> effects[5]
+use plan 56:11-56:15 [effects[0]] 55:5-62:43
+    state prime.plan
+    field type 55:5-55:9 = 55:11-55:14
+    field name 56:5-56:9 = 56:11-56:15
+    field ref 57:5-57:8 = 57:10-57:29
+    field inputs 58:5-58:11 = 59:7-60:19
+    field outputs 61:5-61:12 = 62:7-62:43
+    uses Ref "utilities/decompose" 57:10-57:29
+    reads input.topic 59:16-59:27 in effects[0].inputs.task -> -
+loop fetch 74:11-74:16 [effects[1]] 73:5-96:31
+    state prime.fetch
+    field type 73:5-73:9 = 73:11-73:15
+    field name 74:5-74:9 = 74:11-74:16
+    field flow 75:5-75:9 = 75:11-75:15
+    field collect 76:5-76:12 = 76:14-76:20
+    field on_error 77:5-77:13 = 77:15-77:23
+    field each 78:5-78:9 = 79:7-80:14
+    field body 81:5-81:9 = 82:7-96:31
+    reads input.sources 79:11-79:24 in effects[1].each.in -> -
+    Body
+      tool page 83:15-83:19 [effects[1].body[0]] 82:9-91:27
+          state prime.fetch.iter_<N>.page
+          field type 82:9-82:13 = 82:15-82:19
+          field name 83:9-83:13 = 83:15-83:19
+          field provider 84:9-84:17 = 84:19-84:23
+          field params 85:9-85:15 = 86:11-87:22
+          field expect 88:9-88:15 = 88:17-88:42
+          field retries 89:9-89:16 = 90:11-91:27
+          reads url 86:23-86:26 in effects[1].body[0].params.url.from -> effects[1]
+    Body
+      yield source 93:15-93:21 [effects[1].body[1]] 92:9-96:31
+          state prime.fetch.iter_<N>.source
+          field type 92:9-92:13 = 92:15-92:20
+          field name 93:9-93:13 = 93:15-93:21
+          field template 94:9-94:17 = 94:19-96:31
+          reads url 95:21-95:24 in effects[1].body[1].template -> effects[1]
+          reads prime.page.value 96:13-96:29 in effects[1].body[1].template -> effects[1].body[0]
+tool grounded 101:11-101:19 [effects[2]] 100:5-105:30
+    state prime.grounded
+    field type 100:5-100:9 = 100:11-100:15
+    field name 101:5-101:9 = 101:11-101:19
+    field provider 102:5-102:13 = 102:15-102:18
+    field params 103:5-103:11 = 104:7-105:30
+    reads prime.fetch.collected.value 104:19-104:52 in effects[2].params.expr -> effects[1]
+loop gather 109:11-109:17 [effects[3]] 108:5-137:36
+    state prime.gather
+    field type 108:5-108:9 = 108:11-108:15
+    field name 109:5-109:9 = 109:11-109:17
+    field flow 110:5-110:9 = 110:11-110:15
+    field collect 111:5-111:12 = 111:14-111:20
+    field each 112:5-112:9 = 113:7-114:15
+    field body 115:5-115:9 = 116:7-137:36
+    reads prime.plan.value.steps 113:11-113:33 in effects[3].each.in -> effects[0]
+    Body
+      prompt answer 117:15-117:21 [effects[3].body[0]] 116:9-137:36
+          state prime.gather.iter_<N>.answer
+          field type 116:9-116:13 = 116:15-116:21
+          field name 117:9-117:13 = 117:15-117:21
+          field template 118:9-118:17 = 118:19-137:36
+          reads prime.grounded.value 120:14-120:34 in effects[3].body[0].template -> effects[2]
+          reads prime.grounded.value 124:14-124:34 in effects[3].body[0].template -> effects[2]
+          reads subq 129:27-129:31 in effects[3].body[0].template -> effects[3]
+          reads prime.grounded.value 130:14-130:34 in effects[3].body[0].template -> effects[2]
+          reads prime.fetch.collected.value 133:14-133:41 in effects[3].body[0].template -> effects[1]
+prompt brief 141:11-141:16 [effects[4]] 140:5-156:39
+    state prime.brief
+    field type 140:5-140:9 = 140:11-140:17
+    field name 141:5-141:9 = 141:11-141:16
+    field template 142:5-142:13 = 142:15-156:39
+    reads input.audience 143:92-143:106 in effects[4].template -> -
+    reads prime.grounded.value 146:10-146:30 in effects[4].template -> effects[2]
+    reads prime.grounded.value 149:10-149:30 in effects[4].template -> effects[2]
+    reads input.topic 153:16-153:27 in effects[4].template -> -
+    reads prime.gather.collected.value 156:9-156:37 in effects[4].template -> effects[3]
+use review 160:11-160:17 [effects[5]] 159:5-168:56
+    state prime.review
+    field type 159:5-159:9 = 159:11-159:14
+    field name 160:5-160:9 = 160:11-160:17
+    field ref 161:5-161:8 = 161:10-161:28
+    field inputs 162:5-162:11 = 163:7-164:98
+    field outputs 165:5-165:12 = 166:7-168:56
+    uses Ref "utilities/critique" 161:10-161:28
+    reads prime.brief.value 163:19-163:36 in effects[5].inputs.content -> effects[4]
+input topic string required 31:5-31:10
+input audience string = "informed general reader" 35:5-35:13
+input sources array = [] 39:5-39:12
+unsupported Field "ref" [effects[0].ref] 57:5-57:8 Use effect 'plan' at 'prime.effects[0]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.
+unsupported Field "ref" [effects[5].ref] 161:5-161:8 Use effect 'review' at 'prime.effects[5]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.

@@ -1,0 +1,8 @@
+name "cyberdiner_hello" 26:7-26:23
+prompt ask 41:11-41:14 [effects[0]] 40:5-42:69
+    state prime.ask
+    field type 40:5-40:9 = 40:11-40:17
+    field name 41:5-41:9 = 41:11-41:14
+    field template 42:5-42:13 = 42:15-42:69
+    reads input.question 42:52-42:66 in effects[0].template -> -
+input question string required 34:5-34:13

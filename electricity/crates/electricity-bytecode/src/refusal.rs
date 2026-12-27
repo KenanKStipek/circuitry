@@ -46,11 +46,10 @@
 //! walker runs instead of real preflight rather than a VM capability --
 //! flipped only once real preflight (#448) lands for real.
 //!
-//! Walks the whole compiled tree in document order and stops at the
-//! first node [`RefusalReason`] names -- not a list of every offending
-//! node, matching the CLI's own "the first" framing (one refusal message
-//! per run, same as every other check-failure surface in this
-//! workspace).
+//! Walks the whole compiled tree in document order. A run is refused for
+//! the first node a [`RefusalReason`] names ([`first_unsupported`]: one
+//! refusal message per run, same as every other check-failure surface in
+//! this workspace); [`all_unsupported`] lists every one, for an editor.
 
 use crate::command_tools::is_command_tool;
 use crate::op::{LeafKind, NodeKind, Op};
@@ -412,6 +411,23 @@ impl<'a> Supported<'a> {
             || (self.tool_service && TOOL_SERVICE_PROVIDERS.contains(&name))
             || (self.tool_agent && TOOL_AGENT_PROVIDERS.contains(&name))
     }
+
+    /// Why a `tool` effect with this `provider:` is refused, or `None`.
+    ///
+    /// Issue #511: a provider this build can't dispatch is only ever
+    /// refused when it names a plugin Circuitry itself knows
+    /// (`crate::plugin_names::PLUGIN_NAMES`) -- a cof plugin electricity
+    /// doesn't run yet, like `web_fetch` or `mcp`. A name that isn't a cof
+    /// plugin at all isn't refused here: it falls through to the same
+    /// check `cof run` fails it on, at the same point
+    /// (`electricity_tools::build_plugin`'s own "Unknown plugin" error,
+    /// reached through preflight at the top level or ordinary dispatch
+    /// inside a `use` child/generated plan), never the preview marker.
+    pub fn refused_tool(&self, provider: &str) -> Option<RefusalReason> {
+        let name = normalized_provider(provider);
+        (!self.allows_provider(&name) && crate::plugin_names::PLUGIN_NAMES.contains(&name.as_str()))
+            .then_some(RefusalReason::UnsupportedToolProvider(name))
+    }
 }
 
 /// Walks *program* in document order, returning the first [`Refusal`],
@@ -428,30 +444,39 @@ pub fn first_unsupported(
     decomposition_enabled: bool,
     supported: &Supported<'_>,
 ) -> Option<Refusal> {
+    all_unsupported(program, decomposition_enabled, supported)
+        .into_iter()
+        .next()
+}
+
+/// Every [`Refusal`] in *program*, in document order: what
+/// [`first_unsupported`] takes the first of, for a program that shows a
+/// document rather than runs it (issue #1024). A container that is refused
+/// is looked into all the same.
+pub fn all_unsupported(
+    program: &Program,
+    decomposition_enabled: bool,
+    supported: &Supported<'_>,
+) -> Vec<Refusal> {
+    let mut found = Vec::new();
+    let root = EffectPath::root();
     if decomposition_enabled && !supported.decomposition {
-        return Some(Refusal {
-            path: EffectPath::root(),
-            reason: RefusalReason::DecompositionEnabled,
-        });
+        refuse(&mut found, &root, RefusalReason::DecompositionEnabled);
     }
     if !supported.declared_prompts && !program.prompts.is_empty() {
-        return Some(Refusal {
-            path: EffectPath::root(),
-            reason: RefusalReason::DeclaredPrompts,
-        });
+        refuse(&mut found, &root, RefusalReason::DeclaredPrompts);
     }
     if !supported.preflight {
         if let Some(adapter) = &program.adapter {
             let stripped = electricity_value::pycompat::py_strip(adapter);
             if !stripped.is_empty() {
-                return Some(Refusal {
-                    path: EffectPath::root(),
-                    reason: RefusalReason::DocumentAdapter(stripped.to_string()),
-                });
+                let adapter = stripped.to_string();
+                refuse(&mut found, &root, RefusalReason::DocumentAdapter(adapter));
             }
         }
     }
-    walk_op(&program.root, supported)
+    walk_op(&program.root, supported, &mut found);
+    found
 }
 
 /// A disabled subtree (`op.enabled == false`, only ever set by a
@@ -459,108 +484,82 @@ pub fn first_unsupported(
 /// overrides::apply_effect_overrides`, issue #518) never
 /// executes, so it can't need a capability this build doesn't have:
 /// never refused, regardless of what it contains.
-fn walk_op(op: &Op, supported: &Supported<'_>) -> Option<Refusal> {
+fn walk_op(op: &Op, supported: &Supported<'_>, found: &mut Vec<Refusal>) {
     if !op.enabled {
-        return None;
+        return;
     }
     match &op.kind {
-        NodeKind::Leaf(leaf) => walk_leaf(&op.path, leaf, supported),
-        NodeKind::Control(region) => walk_region(&op.path, region, supported),
+        NodeKind::Leaf(leaf) => walk_leaf(&op.path, leaf, supported, found),
+        NodeKind::Control(region) => walk_region(&op.path, region, supported, found),
     }
 }
 
-fn refusal(path: &EffectPath, reason: RefusalReason) -> Option<Refusal> {
-    Some(Refusal {
+fn refuse(found: &mut Vec<Refusal>, path: &EffectPath, reason: RefusalReason) {
+    found.push(Refusal {
         path: path.clone(),
         reason,
-    })
+    });
 }
 
-fn walk_leaf(path: &EffectPath, leaf: &LeafKind, supported: &Supported<'_>) -> Option<Refusal> {
+fn walk_leaf(
+    path: &EffectPath,
+    leaf: &LeafKind,
+    supported: &Supported<'_>,
+    found: &mut Vec<Refusal>,
+) {
+    let check_expect = |expect: &Option<ExpectCondition>, found: &mut Vec<Refusal>| {
+        if !supported.model_expect && matches!(expect, Some(ExpectCondition::Model { .. })) {
+            refuse(found, path, RefusalReason::ModelExpect);
+        }
+    };
     match leaf {
         LeafKind::Prompt(_prompt_op) => {
             if !supported.prompt {
-                return refusal(path, RefusalReason::Prompt);
+                refuse(found, path, RefusalReason::Prompt);
             }
-            None
         }
         LeafKind::Use(use_op) => {
             if !supported.use_ {
-                return refusal(path, RefusalReason::Use);
+                refuse(found, path, RefusalReason::Use);
             }
-            // Same `expect: {mode: model, ...}` check as `LeafKind::
-            // Tool` below: this walker never read `UseOp::expect` at
-            // all, so a `use` effect with a model-mode `expect:` was
-            // wrongly accepted the moment `use_` turned on, before
-            // `model_expect` had its own flag flipped.
-            if !supported.model_expect
-                && matches!(&use_op.expect, Some(ExpectCondition::Model { .. }))
-            {
-                return refusal(path, RefusalReason::ModelExpect);
-            }
-            None
+            check_expect(&use_op.expect, found);
         }
         LeafKind::Reflector(reflector) => {
-            if supported.reflector {
-                walk_region(path, &reflector.inner, supported)
-            } else {
-                refusal(path, RefusalReason::Reflector)
+            if !supported.reflector {
+                refuse(found, path, RefusalReason::Reflector);
             }
+            walk_region(path, &reflector.inner, supported, found);
         }
         LeafKind::Yield(_) => {
-            if supported.yield_ {
-                None
-            } else {
-                refusal(path, RefusalReason::Yield)
+            if !supported.yield_ {
+                refuse(found, path, RefusalReason::Yield);
             }
         }
         // A report never calls a model and has no capability of its own
         // to gate (#605) -- always supported, no flag needed.
-        LeafKind::Report(_) => None,
+        LeafKind::Report(_) => {}
         LeafKind::Tool(tool) => {
-            if !supported.model_expect
-                && matches!(&tool.expect, Some(ExpectCondition::Model { .. }))
-            {
-                return refusal(path, RefusalReason::ModelExpect);
+            check_expect(&tool.expect, found);
+            if let Some(reason) = supported.refused_tool(&tool.provider) {
+                refuse(found, path, reason);
             }
-            // `plugins/factory.py::build_plugin`'s own normalization,
-            // applied here too so a provider written ` JSON ` is
-            // accepted the same way `cof run` would accept it, and so
-            // the refusal carries the same name a caller's own registry
-            // lookup would miss on.
-            let normalized_provider =
-                electricity_value::pycompat::py_strip(&tool.provider).to_lowercase();
-            // Issue #511: a provider this build can't dispatch is only
-            // ever refused here when it names a plugin Circuitry itself
-            // knows (`crate::plugin_names::PLUGIN_NAMES`) -- a cof
-            // plugin electricity doesn't run yet, like `web_fetch` or
-            // `mcp`. A name that isn't a cof plugin at all isn't
-            // refused by this walker: it falls through to the same
-            // check `cof run` fails it on, at the same point
-            // (`electricity_tools::build_plugin`'s own "Unknown plugin"
-            // error, reached through preflight at the top level or
-            // ordinary dispatch inside a `use` child/generated plan),
-            // never the preview marker.
-            if !supported.allows_provider(&normalized_provider)
-                && crate::plugin_names::PLUGIN_NAMES.contains(&normalized_provider.as_str())
-            {
-                return refusal(
-                    path,
-                    RefusalReason::UnsupportedToolProvider(normalized_provider),
-                );
+            let provider = normalized_provider(&tool.provider);
+            if !supported.secrets && names_a_secret(&tool.params, provider == "http") {
+                refuse(found, path, RefusalReason::SecretReference);
             }
-            if !supported.secrets && names_a_secret(&tool.params, normalized_provider == "http") {
-                return refusal(path, RefusalReason::SecretReference);
+            if !supported.http_save_to && provider == "http" && names_save_to(&tool.params) {
+                refuse(found, path, RefusalReason::HttpSaveTo);
             }
-            if !supported.http_save_to
-                && normalized_provider == "http"
-                && names_save_to(&tool.params)
-            {
-                return refusal(path, RefusalReason::HttpSaveTo);
-            }
-            None
         }
     }
+}
+
+/// `plugins/factory.py::build_plugin`'s own normalization, applied here
+/// too so a provider written ` JSON ` is accepted the same way `cof run`
+/// would accept it, and so the refusal carries the same name a caller's own
+/// registry lookup would miss on.
+fn normalized_provider(provider: &str) -> String {
+    electricity_value::pycompat::py_strip(provider).to_lowercase()
 }
 
 /// Whether an `http` effect's *params* have a `save_to` key (issue #602),
@@ -639,63 +638,54 @@ fn names_a_secret(params: &ParamNode, is_http: bool) -> bool {
 
 /// An `if`'s or `while`'s own condition. A `mode: decision` one is
 /// refused exactly when the tool it asks through is (issue #1000).
-fn refused_condition(
+fn check_condition(
     path: &EffectPath,
     cond: &Condition,
     supported: &Supported<'_>,
-) -> Option<Refusal> {
+    found: &mut Vec<Refusal>,
+) {
     if !supported.model_condition && matches!(cond, Condition::Model { .. }) {
-        return refusal(path, RefusalReason::ModelCondition);
+        refuse(found, path, RefusalReason::ModelCondition);
     }
-    let tool = cond.tool()?;
-    if supported.allows_provider(tool) {
-        return None;
+    if let Some(tool) = cond.tool().filter(|tool| !supported.allows_provider(tool)) {
+        let tool = tool.to_string();
+        refuse(found, path, RefusalReason::UnsupportedToolProvider(tool));
     }
-    refusal(
-        path,
-        RefusalReason::UnsupportedToolProvider(tool.to_string()),
-    )
 }
 
-fn walk_region(path: &EffectPath, region: &Region, supported: &Supported<'_>) -> Option<Refusal> {
+fn walk_region(
+    path: &EffectPath,
+    region: &Region,
+    supported: &Supported<'_>,
+    found: &mut Vec<Refusal>,
+) {
     match region {
-        Region::Block { ops, .. } => ops.iter().find_map(|op| walk_op(op, supported)),
-        Region::Parallel { branches, .. } => branches.iter().find_map(|op| walk_op(op, supported)),
+        Region::Block { ops, .. } | Region::Parallel { branches: ops, .. } => {
+            for op in ops {
+                walk_op(op, supported, found);
+            }
+        }
         Region::TryFinally { body, finally } => {
-            walk_region(path, body, supported).or_else(|| walk_region(path, finally, supported))
+            walk_region(path, body, supported, found);
+            walk_region(path, finally, supported, found);
         }
         Region::If {
             cond, then_, else_, ..
         } => {
-            if let Some(refused) = refused_condition(path, cond, supported) {
-                return Some(refused);
+            check_condition(path, cond, supported, found);
+            walk_region(path, then_, supported, found);
+            if let Some(else_) = else_ {
+                walk_region(path, else_, supported, found);
             }
-            walk_region(path, then_, supported).or_else(|| {
-                else_
-                    .as_ref()
-                    .and_then(|region| walk_region(path, region, supported))
-            })
         }
         Region::Loop { spec, body, .. } => {
             if !supported.loop_ {
-                // A `loop` is refused outright regardless of its own
-                // body or `while:` condition's mode, not a narrower
-                // per-field gap this walker's `{{>`/model-mode checks
-                // would otherwise also catch inside it.
-                return refusal(path, RefusalReason::Loop);
+                refuse(found, path, RefusalReason::Loop);
             }
-            // Once `loop_` is on, a `while:` condition in `mode: model`
-            // needs the same `model_condition` check `Region::If`'s
-            // own `cond` gets above -- this walker never read
-            // `LoopSpec::While`'s own `Condition` at all, so it was
-            // wrongly accepted the moment `loop_` turned on, before
-            // `model_condition` had its own flag flipped.
             if let LoopSpec::While(cond) = spec {
-                if let Some(refused) = refused_condition(path, cond, supported) {
-                    return Some(refused);
-                }
+                check_condition(path, cond, supported, found);
             }
-            walk_region(path, body, supported)
+            walk_region(path, body, supported, found);
         }
     }
 }

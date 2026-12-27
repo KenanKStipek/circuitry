@@ -1,0 +1,6 @@
+yield two 5:11-5:14 [effects[0]] 2:5-5:14
+    state prime.two
+    field type 2:5-2:9 = 2:11-2:16
+    field name 5:5-5:9 = 5:11-5:14
+    field template 4:5-4:13 = 4:15-4:16
+Error Other [] 5:5-5:5 duplicate-key.yml: duplicate key 'name' at line 5, column 5 (first defined at line 3, column 5); YAML would silently keep only the last one
