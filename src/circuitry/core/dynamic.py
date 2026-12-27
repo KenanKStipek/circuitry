@@ -43,6 +43,8 @@ from .resume import (
     effect_completed_ok,
     forget_effects,
     forget_unnamed_records,
+    is_from_earlier_step,
+    own_node,
     saved_unnamed_record,
 )
 from .scope import enter_container
@@ -212,13 +214,15 @@ def region_effect_names(effects: Sequence[Any]) -> frozenset[str]:
 def saved_effect_node(effect: Any, *, store: Store, record_key: str | None) -> Any:
     """What *store* holds of *effect* from an earlier run: its node or, for an
     unnamed ``if`` or loop, its record in the shape of one. None for an
-    unnamed report, which leaves nothing behind."""
+    unnamed report, which leaves nothing behind, and for an effect whose node an
+    earlier step with the same name left."""
     from .conditional import ConditionalDefinition
     from .loop import LoopDefinition
 
     name = getattr(effect, "name", None)
     if isinstance(name, str) and name:
-        return store.state.get(name)
+        node = store.state.get(name)
+        return None if is_from_earlier_step(node) else node
     if isinstance(effect, (ConditionalDefinition, LoopDefinition)):
         record = saved_unnamed_record(
             store.record_node,
@@ -1256,7 +1260,6 @@ class DynamicRuntime:
         this dynamic's node (``core.resume.start_unnamed_record``); None for
         a ``finally:`` effect, which no resume ever skips.
         """
-        effective_resume = region.goes_into(index)
         # Local imports to avoid circular imports at module load time
         from .conditional import ConditionalDefinition, ConditionalRuntime
         from .loop import LoopDefinition, LoopRuntime
@@ -1302,6 +1305,7 @@ class DynamicRuntime:
             return "disabled"
 
         existing_node = saved_effect_node(effect, store=store, record_key=record_key)
+        effective_resume = region.goes_into(index, existing_node)
         use_inputs_changed = False
         if (
             is_use
@@ -1334,6 +1338,7 @@ class DynamicRuntime:
                 else:
                     _console.print(line)
             return "resumed"
+        own_node(store.state, getattr(effect, "name", None))
 
         if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:
             if cb_start is not None:

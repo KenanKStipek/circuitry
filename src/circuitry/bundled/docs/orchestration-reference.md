@@ -3498,8 +3498,13 @@ it keeps its record instead, in `meta.unnamed`, under the place of the effect:
 `if` the key begins with the branch (`then.0`), in a named loop with the pass
 (`iter_2.0`), and in another unnamed one with that one's own key (`1.then.0`,
 `1.body.2`). A loop's record has `passes`, the number of passes that finished,
-in the place of `branch`. `steps` are the names of the steps in it. A resumed
-run uses a record only if the type and these names are still the same: with
+in the place of `branch`, and `pass`, the pass that began last. If
+[`--until`](#run-from-a-step) ended the run in an `if`, its record has `next`, the
+place in the branch of the first step that the run didn't get to. `steps` are the
+names of the steps in it. A step in an unnamed `if` or loop can have the same name as a
+later one in the group, and then both have one node. If `--until` ended the run between
+the two, the node has `meta.from_earlier_step: true`, and a resumed run still runs the
+later one. A resumed run uses a record only if the type and these names are still the same: with
 `--force`, another effect may stand at that place. The effects of a `finally:`
 leave no record, because they always run. A state from a version before these
 records has none, and what comes after an unnamed `if` or loop runs again, as

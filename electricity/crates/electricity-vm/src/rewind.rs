@@ -11,10 +11,11 @@ use crate::Level;
 use crate::exec::dynamic::{names_of_ops, region_ops};
 use crate::exec::is_truthy;
 use crate::exec::reflector::{plan_ended, plan_use_op};
+use crate::exec::unnamed::FROM_EARLIER_STEP;
 use crate::frame::same_entry;
 use crate::totals::effect_totals_fields;
 use electricity_bytecode::{
-    LeafKind, LoopFlow, LoopSpec, NodeKind, Op, ReflectorOp, Region, ResumeMode, UseOp,
+    LeafKind, LoopFlow, LoopSpec, NodeKind, OnError, Op, ReflectorOp, Region, ResumeMode, UseOp,
 };
 use electricity_value::{Dict, IntValue, Value};
 use std::collections::BTreeSet;
@@ -88,6 +89,8 @@ const SPENT: [&str; 9] = [
 struct List<'a> {
     holder: &'a mut Dict,
     pass: Option<&'a str>,
+    /// They are the steps of an `if` or a loop without a name.
+    in_unnamed: bool,
     /// What the keys of the records begin with.
     prefix: String,
 }
@@ -338,6 +341,13 @@ fn was_reached(node: Option<&Value>) -> bool {
     meta.is_some_and(|meta| is_truthy(get(meta, "created_at")) || get(meta, "iterations").is_some())
 }
 
+/// `core/resume.py::is_from_earlier_step`.
+fn is_from_earlier_step(node: Option<&Value>) -> bool {
+    node.and_then(Value::as_dict)
+        .and_then(|node| meta(node, FROM_EARLIER_STEP))
+        == Some(&Value::Bool(true))
+}
+
 fn there_are(names: &[String], place: &str) -> String {
     if names.is_empty() {
         return format!(" The run got to no step in {place}.");
@@ -371,6 +381,7 @@ fn in_group(
     let list = List {
         holder: node,
         pass: None,
+        in_unnamed: false,
         prefix: String::new(),
     };
     let tree_finished = is_tree(region).then_some(finished);
@@ -403,6 +414,14 @@ fn in_effects(
     let effect = &effects[index];
     let record_key = format!("{}{index}", list.prefix);
     let mut keep = None;
+    if walk.mode != Mode::Edit && effect.name.is_none() {
+        for inner_name in names(effect) {
+            if is_from_earlier_step(get(list.nodes(), &inner_name)) {
+                let node = dict_mut(list.nodes_mut(), &inner_name);
+                remove(meta_mut(node), FROM_EARLIER_STEP);
+            }
+        }
+    }
 
     if walk.mode != Mode::Edit {
         let others: Vec<usize> = match tree_finished {
@@ -518,9 +537,18 @@ fn position(
             repr(name)
         )));
     }
+    // An earlier step has the same name, and the run got only to that one.
+    let is_of_earlier = |index: usize| {
+        (!list.in_unnamed && is_from_earlier_step(get(nodes, name)))
+            || places.iter().take_while(|i| **i < index).any(|i| {
+                let record = record(&effects[*i], list.holder, &list.record_key(*i));
+                record.is_some_and(|record| run_ended_in(&effects[*i], record))
+            })
+    };
     let found = places.iter().rev().find(|index| {
         let effect = &effects[**index];
         effect.enabled
+            && (effect.name.is_none() || !is_of_earlier(**index))
             && was_reached(get(nodes, name))
             && ran_it(effect, list, &list.record_key(**index), name)
     });
@@ -588,6 +616,13 @@ fn record<'a>(effect: &Op, holder: &'a Dict, record_key: &str) -> Option<&'a Dic
     let steps = Value::List(names(effect).into_iter().map(Value::Str).collect());
     (get(record, "type") == Some(&key(kind)) && get(record, "steps") == Some(&steps))
         .then_some(record)
+}
+
+/// `core/rewind.py::_run_ended_in`: *effect* is an unnamed `if` or loop with this
+/// *record*. It may have passed over an error if its `on_error` says so.
+fn run_ended_in(effect: &Op, record: &Dict) -> bool {
+    let failed = is_truthy(get(record, "error")) && effect.on_error == OnError::Fail;
+    failed || !is_truthy(get(record, "completed_at"))
 }
 
 /// The `meta` of what an earlier run saved of *effect*, or its record.
@@ -738,6 +773,7 @@ fn in_if(
             List {
                 holder: node,
                 pass: None,
+                in_unnamed: false,
                 prefix: format!("{of_branch}."),
             }
         }
@@ -748,6 +784,7 @@ fn in_if(
             List {
                 holder: &mut *list.holder,
                 pass: list.pass,
+                in_unnamed: true,
                 prefix: format!("{record_key}.{of_branch}."),
             }
         }
@@ -873,6 +910,7 @@ fn in_loop(
     let list = List {
         holder: node,
         pass: Some(steps[0]),
+        in_unnamed: false,
         prefix: format!("{}.", steps[0]),
     };
     let path = format!("{own}.{}", steps[0]);
@@ -920,6 +958,7 @@ fn in_unnamed_loop(
     let list = List {
         holder: &mut *list.holder,
         pass: list.pass,
+        in_unnamed: true,
         prefix: format!("{record_key}.body."),
     };
     let inner = in_effects(walk, region_ops(body), list, steps, own, load, None, &[])?;

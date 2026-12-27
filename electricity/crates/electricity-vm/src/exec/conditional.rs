@@ -686,7 +686,14 @@ async fn decide_and_run<'a>(
         match (named, saved_next) {
             (Some((node, _)), _) if !continues => {
                 for ops in [region_ops(then_), else_.as_deref().map_or(&[], region_ops)] {
-                    unnamed::forget_effects(store, node, ops, 0, &RecordRegion::of_group(node));
+                    unnamed::forget_effects(
+                        store,
+                        node,
+                        ops,
+                        0,
+                        false,
+                        &RecordRegion::of_group(node),
+                    );
                 }
             }
             (None, Some(next)) => runs_before(next as usize),
@@ -727,11 +734,13 @@ async fn decide_and_run<'a>(
             frame.display_depth(),
         ))
         .for_a_body();
-    let mut stop = RegionStop::new(&branch_frame, |first| match (named, &records) {
-        (Some((node, _)), Some(records)) => {
-            unnamed::forget_effects(store, node, branch_ops, first, records);
+    let mut stop = RegionStop::new(&branch_frame, |first, ended_inside| {
+        match (named, &records) {
+            (Some((node, _)), Some(records)) => {
+                unnamed::forget_effects(store, node, branch_ops, first, ended_inside, records);
+            }
+            _ => runs_before(first),
         }
-        _ => runs_before(first),
     });
 
     for (index, child_op) in branch_ops.iter().enumerate() {

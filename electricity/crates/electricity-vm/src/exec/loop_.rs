@@ -494,7 +494,7 @@ pub(crate) async fn execute_loop(
     }
     if let (Some(_), Some(stop)) = (state.stopping, frame.stop_after()) {
         stop.hand_on();
-        if let (Err(_), Some(node)) = (&outcome, &node) {
+        if let Some(node) = &node {
             state.forget_later_passes(store, node);
         }
     }
@@ -1456,10 +1456,17 @@ async fn execute_body<'a>(
         }
     }
     let mut region = RegionResume::new(resume);
-    let mut stop = RegionStop::new(pass_frame, |first| {
+    let mut stop = RegionStop::new(pass_frame, |first, ended_inside| {
         // A pass of a loop without a name leaves nothing that a resume reuses.
         if let (Some(_), Some(records)) = (loop_name, &records) {
-            super::unnamed::forget_effects(store, write_node, body_ops, first, records);
+            super::unnamed::forget_effects(
+                store,
+                write_node,
+                body_ops,
+                first,
+                ended_inside,
+                records,
+            );
         }
     });
     let mut executed: Vec<Value> = Vec::with_capacity(body_ops.len());

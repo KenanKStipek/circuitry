@@ -37,7 +37,13 @@ from .library_ref import same_entry
 from .loop import PASS_KEY, LoopDefinition
 from .reflector import ReflectorDefinition, plan_ended
 from .report import ReportDefinition
-from .resume import effect_completed_ok, forget_unnamed_record, saved_unnamed_record
+from .resume import (
+    effect_completed_ok,
+    forget_unnamed_record,
+    is_from_earlier_step,
+    own_node,
+    saved_unnamed_record,
+)
 from .use import UseDefinition
 
 __all__ = [
@@ -259,14 +265,21 @@ def _in_effects(
     load: ChildLoader,
     tree_finished: bool | None = None,
     cleanup: Sequence[Any] = (),
+    in_unnamed: bool = False,
 ) -> list[dict[str, Any]]:
     """The step among *effects*, whose nodes are in *nodes* and whose unnamed
-    ones are recorded in *holder*'s ``meta.unnamed`` under *prefix*."""
+    ones are recorded in *holder*'s ``meta.unnamed`` under *prefix*. *in_unnamed*:
+    they are those of an ``if`` or a loop without a name."""
     name = steps[0]
-    index = _position(walk, effects, nodes, holder, prefix, name, path, cleanup)
+    index = _position(
+        walk, effects, nodes, holder, prefix, name, path, cleanup, in_unnamed
+    )
     effect = effects[index]
     key = f"{prefix}{index}"
     level: dict[str, Any] = {"at": index}
+    if walk.mode != "edit" and not getattr(effect, "name", None):
+        for inner_name in region_effect_names([effect]):
+            own_node(nodes, inner_name)
 
     if walk.mode != "edit":
         if tree_finished is None:
@@ -347,6 +360,7 @@ def _position(
     name: str,
     path: str,
     cleanup: Sequence[Any],
+    in_unnamed: bool,
 ) -> int:
     places = [i for i, e in enumerate(effects) if name in region_effect_names([e])]
     reached = _there_are(_reached_names(effects, nodes), path)
@@ -360,6 +374,16 @@ def _position(
     for index in reversed(places):
         effect = effects[index]
         if not is_enabled(effect):
+            continue
+        if getattr(effect, "name", None) and (
+            (not in_unnamed and is_from_earlier_step(nodes.get(name)))
+            or any(
+                _run_ended_in(effects[i], _record(effects[i], holder, f"{prefix}{i}"))
+                for i in places
+                if i < index
+            )
+        ):
+            # An earlier step has the same name, and the run got only to that one.
             continue
         if _was_reached(nodes.get(name)) and _ran_it(
             effect, nodes, holder, f"{prefix}{index}", name
@@ -520,8 +544,18 @@ def _in_if(
             steps=steps,
             path=own,
             load=load,
+            in_unnamed=node is None,
         ),
     ]
+
+
+def _run_ended_in(effect: Any, record: Mapping[str, Any] | None) -> bool:
+    """Whether the run ended in *effect*, an unnamed ``if`` or loop with this
+    *record*. It may have passed over an error if its ``on_error`` says so."""
+    if record is None:
+        return False
+    failed = bool(record.get("error")) and effect.on_error == "fail"
+    return failed or not record.get("completed_at")
 
 
 def _reopen_record(record: dict[str, Any] | None) -> None:
@@ -647,6 +681,7 @@ def _in_unnamed_loop(
             steps=steps,
             path=own,
             load=load,
+            in_unnamed=True,
         ),
     ]
 

@@ -679,6 +679,7 @@ fn dispatch_op<'a>(
     place: Option<unnamed::RecordPlace>,
     question_only: bool,
 ) -> BoxExecOutcomeFuture<'a> {
+    let mut resume = resume;
     Box::pin(async move {
         // Wired now (`core/
         // dynamic.py::DynamicRuntime._execute_effect`'s own single
@@ -738,7 +739,9 @@ fn dispatch_op<'a>(
             }
             if let Some(name) = &op.name {
                 if let Ok(Some(existing)) = store.child(parent, &Value::Str(name.clone())) {
-                    if effect_completed_ok(store, &existing) {
+                    if unnamed::is_from_earlier_step(store, &existing) {
+                        resume = Resume::No;
+                    } else if effect_completed_ok(store, &existing) {
                         let use_op = if check_use_input_change {
                             match &op.kind {
                                 NodeKind::Leaf(leaf) => match leaf.as_ref() {
@@ -764,6 +767,14 @@ fn dispatch_op<'a>(
                             return Ok(ExecOutcome::NotRan);
                         }
                     }
+                }
+            }
+        }
+        if let Some(name) = &op.name {
+            // The node is that of *op* from here on.
+            if let Ok(Some(existing)) = store.child(parent, &key(name)) {
+                if let Ok(Some(meta)) = store.child(&existing, &key("meta")) {
+                    pop_leaf(&meta, unnamed::FROM_EARLIER_STEP);
                 }
             }
         }

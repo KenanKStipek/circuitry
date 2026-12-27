@@ -75,6 +75,14 @@ effects:
       - {type: prompt, name: e, template: "e"}
   - {type: prompt, name: z, template: "z"}
 """,
+    "a run that failed before the second of two steps with one name": """
+effects:
+  - type: if
+    if: {mode: cel, expr: "true"}
+    then: [{type: prompt, name: s, template: "s"}, {type: prompt, name: x, template: "FAIL"}]
+  - {type: prompt, name: y, template: "y"}
+  - {type: prompt, name: s, template: "again"}
+""",
     "a tree with a failure": """
 effects:
   - type: dynamic

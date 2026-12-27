@@ -255,12 +255,14 @@ mod tests {
             "prime.a.value=1",
         ];
         let pairs = pairs.map(str::to_string);
+        // Absolute on each system.
+        let folder = std::env::temp_dir();
         assert_eq!(
-            remembered_set(&pairs, Path::new("/w")),
+            remembered_set(&pairs, &folder),
             [
-                "prime.a.value=@/w/b.txt",
-                "prime.a.value=x=@b",
-                "prime.a.value=1"
+                format!("prime.a.value=@{}", folder.join("b.txt").display()),
+                "prime.a.value=x=@b".to_string(),
+                "prime.a.value=1".to_string(),
             ]
         );
     }

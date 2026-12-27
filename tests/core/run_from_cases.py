@@ -443,6 +443,22 @@ effects:
         (),
         ("question",),
     ),
+    "a while that fails after the step, and ends the loop": (
+        """
+effects:
+  - type: loop
+    name: l
+    on_error: break
+    max_iterations: 3
+    min_iterations: 1
+    while: {mode: model, template: "{{input.question}} more {{iter.count}} <3?"}
+    body: [{type: prompt, name: x, template: "x {{iter.index}}"}]
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.l.iter_0.x",
+        (),
+        ("question",),
+    ),
 }
 #: Steps that share a name: which one a node is from can't be seen in it.
 SHARED_NAMES = {
@@ -466,7 +482,78 @@ effects:
     then: [{type: prompt, name: s, template: "inner {{x.value}}"}]
   - {type: prompt, name: z, template: "z {{s.value}}"}
 """,
+    "a step in an if before the one that a run ends after": """
+effects:
+  - type: if
+    if: {mode: model, template: "yes?"}
+    then: [{type: prompt, name: s, template: "inner"}]
+  - {type: prompt, name: x, template: "x {{s.value}}"}
+  - {type: prompt, name: y, template: "y {{s.value}}"}
+  - {type: prompt, name: s, template: "outer {{x.value}}"}
+  - {type: prompt, name: z, template: "z {{s.value}}"}
+""",
+    "a group in an if before the step that a run ends after": """
+effects:
+  - type: if
+    if: {mode: model, template: "yes?"}
+    then:
+      - type: dynamic
+        name: s
+        effects: [{type: prompt, name: a, template: "inner"}]
+  - {type: prompt, name: x, template: "x {{s.a.value}}"}
+  - type: dynamic
+    name: s
+    effects:
+      - {type: prompt, name: a, template: "outer {{x.value}}"}
+      - {type: prompt, name: b, template: "b {{a.value}}"}
+  - {type: prompt, name: z, template: "z {{prime.s.b.value}}"}
+""",
+    "a step in a branch that isn't taken": """
+effects:
+  - type: if
+    if: {mode: cel, expr: "false"}
+    then: [{type: prompt, name: s, template: "inner"}]
+  - {type: prompt, name: x, template: "x"}
+  - {type: prompt, name: s, template: "outer {{x.value}}"}
+  - {type: prompt, name: z, template: "z {{s.value}}"}
+""",
+    "a step in a loop without a name, in a pass and in a branch": """
+effects:
+  - type: loop
+    name: l
+    max_iterations: 2
+    each: {in: input.files, as: file, truncate: true}
+    body:
+      - type: loop
+        max_iterations: 2
+        while: {mode: cel, expr: "true"}
+        body: [{type: prompt, name: s, template: "inner {{file}} {{iter.index}}"}]
+      - {type: prompt, name: x, template: "x {{s.value}}"}
+      - {type: prompt, name: s, template: "outer {{x.value}}"}
+  - type: if
+    name: gate
+    if: {mode: cel, expr: "true"}
+    then:
+      - type: if
+        if: {mode: cel, expr: "true"}
+        then: [{type: prompt, name: s, template: "inner"}]
+      - {type: prompt, name: x, template: "x {{s.value}}"}
+      - {type: prompt, name: s, template: "outer {{x.value}}"}
+  - {type: prompt, name: z, template: "z {{prime.gate.s.value}}"}
+""",
 }
+#: Two steps with one name. A run that ends after ``y`` has only got to the first.
+TWO_WITH_ONE_NAME = """
+effects:
+  - type: if
+    if: {mode: cel, expr: "true"}
+    then:
+      - {type: prompt, name: s, template: "inner"}
+      - {type: prompt, name: x, template: "x"}
+  - {type: prompt, name: y, template: "y {{s.value}}"}
+  - {type: prompt, name: s, template: "outer"}
+  - {type: prompt, name: z, template: "z {{s.value}}"}
+"""
 
 
 class Replies:

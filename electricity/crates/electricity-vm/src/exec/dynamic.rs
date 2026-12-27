@@ -630,8 +630,8 @@ fn execute_chain<'a>(
     Box::pin(async move {
         let mut region = RegionResume::new(resume);
         let records = super::unnamed::RecordRegion::of_group(write_node);
-        let mut stop = RegionStop::new(frame, |first| {
-            super::unnamed::forget_effects(store, write_node, ops, first, &records);
+        let mut stop = RegionStop::new(frame, |first, ended_inside| {
+            super::unnamed::forget_effects(store, write_node, ops, first, ended_inside, &records);
         });
         for (index, child_op) in ops.iter().enumerate() {
             if token.is_set() {

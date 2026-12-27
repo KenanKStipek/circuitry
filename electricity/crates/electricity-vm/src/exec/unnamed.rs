@@ -15,6 +15,9 @@ use crate::{NodeRef, Slot, Store, VmError};
 use electricity_bytecode::{NodeKind, Op, Region};
 use electricity_value::Value;
 
+/// In a node's `meta`: see [`is_from_earlier_step`].
+pub(crate) const FROM_EARLIER_STEP: &str = "from_earlier_step";
+
 /// The node that keeps the records, and where in it the effects of one
 /// region are: `iter_2` or `1.then`, or nothing for a group's own effects.
 #[derive(Clone)]
@@ -170,20 +173,49 @@ pub(crate) fn forget_record(store: &Store, node: &NodeRef, record_key: &str) {
 /// `core/resume.py::forget_effects`: drops what an earlier run saved of *ops*
 /// from the one at *first* on. *nodes* has their nodes, and is that of a group,
 /// a named `if` or a pass of a named loop.
+///
+/// A name that a step in an unnamed `if` or loop before *first* writes, too,
+/// stays, because its value can still be read. If an op from *first* on has that
+/// name itself, the node says that it isn't from that one
+/// ([`is_from_earlier_step`]).
+/// *ended_inside*: the run ended in the op before *first*, which has to go on in
+/// its own steps, so their nodes stay as they are.
 pub(crate) fn forget_effects(
     store: &Store,
     nodes: &NodeRef,
     ops: &[Op],
     first: usize,
+    ended_inside: bool,
     records: &RecordRegion,
 ) {
     let kept = names_of_ops(&ops[..first]);
     for stale in names_of_ops(&ops[first..]).difference(&kept) {
         nodes.borrow_mut().shift_remove(&key(stale));
     }
+    let own = ops[first..].iter().filter_map(|op| op.name.as_ref());
+    for name in own.filter(|name| !ended_inside && kept.contains(*name)) {
+        let Ok(Some(node)) = store.child(nodes, &key(name)) else {
+            continue;
+        };
+        if let Ok(Some(meta)) = store.child(&node, &key("meta")) {
+            store.set_leaf(&meta, key(FROM_EARLIER_STEP), Value::Bool(true));
+        }
+    }
     for index in first..ops.len() {
         forget_record(store, &records.node, &records.key_of(index));
     }
+}
+
+/// `core/resume.py::is_from_earlier_step`: *node* is what a step in an unnamed
+/// `if` or loop left, and the later op with the same name hasn't begun.
+pub(crate) fn is_from_earlier_step(store: &Store, node: &NodeRef) -> bool {
+    let Ok(Some(meta)) = store.child(node, &key("meta")) else {
+        return false;
+    };
+    matches!(
+        store.peek(&meta, &key(FROM_EARLIER_STEP)),
+        Some(Slot::Value(Value::Bool(true)))
+    )
 }
 
 /// `core/resume.py::effect_completed_ok` for a record, or a node's `meta`:

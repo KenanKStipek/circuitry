@@ -53,7 +53,9 @@ __all__ = [
     "forget_effects",
     "forget_unnamed_record",
     "forget_unnamed_records",
+    "is_from_earlier_step",
     "nested_record_key",
+    "own_node",
     "saved_unnamed_record",
     "start_unnamed_record",
 ]
@@ -64,6 +66,9 @@ __all__ = [
 #: above; ``restart`` runs it from its first effect in a fresh state.
 ResumeMode = Literal["continue", "restart"]
 RESUME_MODES: tuple[ResumeMode, ...] = ("continue", "restart")
+
+#: In a node's ``meta``: see ``is_from_earlier_step``.
+FROM_EARLIER_STEP = "from_earlier_step"
 
 
 @dataclass(frozen=True)
@@ -119,10 +124,11 @@ class RegionResume:
         at = self._cursor.level["at"]
         return bool(index < at or index == self.set_at)
 
-    def goes_into(self, index: int) -> Resume:
-        """What effect *index*, which isn't reused, is told."""
+    def goes_into(self, index: int, node: Any) -> Resume:
+        """What effect *index*, which isn't reused, is told. *node* is what is
+        saved of it, or None."""
         if self._cursor is None:
-            return self._active
+            return self._active and node is not None
         return self._cursor.rest or False if index == self._cursor.level["at"] else False
 
     def ran(self) -> None:
@@ -210,6 +216,21 @@ def effect_completed_ok(node: Any) -> bool:
     if not isinstance(meta, dict):
         return False
     return bool(meta.get("completed_at")) and not meta.get("error")
+
+
+def is_from_earlier_step(node: Any) -> bool:
+    """True when *node* is what a step in an unnamed ``if`` or loop left, and the
+    later effect with the same name hasn't begun (see ``forget_effects``)."""
+    meta = node.get("meta") if isinstance(node, dict) else None
+    return isinstance(meta, dict) and meta.get(FROM_EARLIER_STEP) is True
+
+
+def own_node(nodes: Mapping[str, Any], name: Any) -> None:
+    """The effect *name* begins, or a run goes back into the ``if`` or loop that
+    its node is from: the node is that of the step again."""
+    node = nodes.get(name)
+    if isinstance(node, dict) and is_from_earlier_step(node):
+        del node["meta"][FROM_EARLIER_STEP]
 
 
 def nested_record_key(parent: str | None, region: str, index: int) -> str | None:
@@ -307,21 +328,39 @@ def forget_unnamed_record(node: Any, key: str) -> None:
 
 
 def forget_effects(
-    effects: Sequence[Any], first: int, *, store: Store, prefix: str = ""
+    effects: Sequence[Any],
+    first: int,
+    ended_inside: bool = False,
+    *,
+    store: Store,
+    prefix: str = "",
 ) -> None:
     """Drop what an earlier run saved of *effects* from the one at *first* on.
 
     ``--until`` ended the run before it. The next ``--resume`` asks each node
-    whether it finished, and these came from steps that ran again since. A name
-    that an effect before *first* writes, too, stays. *store* is that of a group,
-    a named ``if`` or a pass of a named loop; its unnamed effects are recorded
-    under *prefix*.
+    whether it finished, and these came from steps that ran again since. *store*
+    is that of a group, a named ``if`` or a pass of a named loop; its unnamed
+    effects are recorded under *prefix*.
+
+    A name that a step in an unnamed ``if`` or loop before *first* writes, too,
+    stays, because its value can still be read. If an effect from *first* on has
+    that name itself, the node says that it isn't from that one
+    (``is_from_earlier_step``). The ``if`` or loop is still reused, by its record,
+    and the effect runs from its start. *ended_inside* says that the run ended in
+    the effect before *first*. That one has to go on in its own steps, so their
+    nodes stay as they are, and nothing after it is asked.
     """
     from .dynamic import region_effect_names
 
-    stale = region_effect_names(effects[first:]) - region_effect_names(effects[:first])
+    before = region_effect_names(effects[:first])
     with store._lock:
-        for name in stale:
+        for name in region_effect_names(effects[first:]) - before:
             store.state.pop(name, None)
+        for effect in () if ended_inside else effects[first:]:
+            own = getattr(effect, "name", None)
+            node = store.state.get(own) if own in before else None
+            meta = node.get("meta") if isinstance(node, dict) else None
+            if isinstance(meta, dict):
+                meta[FROM_EARLIER_STEP] = True
         for index in range(first, len(effects)):
             forget_unnamed_record(store.record_node, f"{prefix}{index}")

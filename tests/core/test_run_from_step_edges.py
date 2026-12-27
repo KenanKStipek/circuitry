@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from run_from_cases import STOPS
+from run_from_cases import STOPS, TWO_WITH_ONE_NAME
 
 from circuitry.adapters.base import GenerateResult
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run
@@ -472,6 +472,49 @@ effects:
     assert asked == []
     _, asked = start(tmp_path, document, saved(part), resume=True)
     assert asked == ["FAIL"]
+
+
+@pytest.mark.parametrize(
+    ("until", "left"),
+    [
+        # The run ended in the `if`, which goes on in its own steps.
+        ("prime.x", ["y <inner>", "outer", "z <outer>"]),
+        ("prime.y", ["outer", "z <outer>"]),
+    ],
+)
+def test_two_steps_with_one_name_each_run_once(
+    tmp_path: Path, until: str, left: list[str]
+) -> None:
+    stopped, _ = start(tmp_path, TWO_WITH_ONE_NAME, until_path=until)
+    assert saved(stopped)["prime"]["s"]["value"] == "<inner>"
+    rest, asked = start(tmp_path, TWO_WITH_ONE_NAME, saved(stopped), resume=True)
+    assert rest.ok, rest.error
+    assert asked == left
+
+
+def test_from_the_one_of_two_steps_with_one_name_that_the_run_got_to(tmp_path: Path) -> None:
+    stopped, _ = start(tmp_path, TWO_WITH_ONE_NAME, until_path="prime.y")
+    state = saved(stopped)
+    again, asked = start(tmp_path, TWO_WITH_ONE_NAME, state, from_path="prime.y")
+    assert again.ok, again.error
+    assert asked == ["y <inner>", "outer", "z <outer>"]
+    assert last_run(again)["reused"]["effects"] == 2
+    _, asked = start(tmp_path, TWO_WITH_ONE_NAME, state, from_path="prime.s")
+    assert asked == ["inner", "x", "y <inner>", "outer", "z <outer>"]
+    how = {"set_values": (("prime.s", "mine"),), "from_path": "prime.y"}
+    _, asked = start(tmp_path, TWO_WITH_ONE_NAME, state, **how)
+    assert asked == ["y mine", "outer", "z <outer>"]
+
+
+def test_from_a_step_in_an_if_that_the_run_ended_in(tmp_path: Path) -> None:
+    stopped, _ = start(tmp_path, TWO_WITH_ONE_NAME, until_path="prime.x")
+    _, asked = start(tmp_path, TWO_WITH_ONE_NAME, saved(stopped), from_path="prime.s")
+    assert asked == ["inner", "x", "y <inner>", "outer", "z <outer>"]
+    failing = TWO_WITH_ONE_NAME.replace('name: x, template: "x"', 'name: x, template: "FAIL"')
+    failed, _ = start(tmp_path, failing)
+    assert not failed.ok
+    _, asked = start(tmp_path, TWO_WITH_ONE_NAME, saved(failed), from_path="prime.s")
+    assert asked == ["inner", "x", "y <inner>", "outer", "z <outer>"]
 
 
 def test_until_a_step_in_a_use_that_is_reused(tmp_path: Path) -> None:

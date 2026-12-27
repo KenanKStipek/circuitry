@@ -32,6 +32,7 @@ from .resume import (
     forget_effects,
     forget_unnamed_records,
     nested_record_key,
+    own_node,
     saved_unnamed_record,
     start_unnamed_record,
 )
@@ -451,7 +452,7 @@ class ConditionalRuntime:
             if placed
             else saved_branch is not None and saved_branch == branch
         )
-        def stops_before(index: int) -> None:
+        def stops_before(index: int, _ended_inside: bool) -> None:
             if record is not None:
                 record["next"] = index
 
@@ -562,7 +563,8 @@ class ConditionalRuntime:
                 # effect either — it fires no effect_start/effect_complete,
                 # so treating it as the pivot would re-run every
                 # already-completed sibling after it.
-                effect_resume = region.goes_into(idx)
+                effect_resume = region.goes_into(idx, existing_node)
+                own_node(child_store.state, getattr(effect, "name", None))
                 if not is_report:
                     region.ran()
 

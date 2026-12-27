@@ -34,6 +34,7 @@ from run_from_cases import (
     SHARED_NAMES,
     STALE,
     STOPS,
+    TWO_WITH_ONE_NAME,
     Replies,
     marked,
     moods,
@@ -273,6 +274,25 @@ def test_what_a_run_up_to_a_step_makes_stale(
                 node = node[part]
             ends.append(node["value"])
         assert ends[0] == ends[1], path
+
+
+def test_two_steps_with_one_name_after_a_run_that_got_to_the_first(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    engines = Engines(tmp_path, electricity_binary, ollama, TWO_WITH_ONE_NAME)
+    for until in ("prime.x", "prime.y"):
+        state = engines.both({"input": {}}, until_path=until)["state"]
+        mine = (("prime.s", "mine"),)
+        ends = [
+            engines.both(state, "--resume", "x", resume=True),
+            engines.both(state, from_path="prime.s"),
+            engines.both(state, from_path="prime.x"),
+            engines.both(state, set_values=mine),
+            engines.both(state, set_values=mine, from_path=until),
+        ]
+        for end in ends:
+            assert end["error"] is None
+            assert end["state"]["prime"]["z"]["value"] == "<z <outer>>"
 
 
 def _library_refs(told: Any) -> list[str]:

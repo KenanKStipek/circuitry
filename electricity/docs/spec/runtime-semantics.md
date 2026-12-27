@@ -2040,7 +2040,8 @@ its record (#1116, `core/resume.py` `start_unnamed_record`,
                              completed_at, error}
 ```
 
-After `--until` ended a run in an `if`, its record has `next`, too (see below).
+A loop's record also has `pass`, the pass that began last. After `--until` ended a
+run in an `if`, its record has `next`, too (see below).
 
 - `<key>` is the effect's index in a group's `effects`; `then.0`/`else.0` in a
   named `if`; `iter_<N>.0` in a named loop, in the *loop's* `meta`, since a
@@ -2140,6 +2141,11 @@ its form), and what is reused. A corpus that Python writes compares the two
   records of the later effects of the list (a name that an earlier effect of it writes,
   too, stays), a loop's later passes with `last`, `collected` and `failed_passes`,
   the other steps in a `use`, and the branches of a named `if` that was only asked.
+  A name that stays, because a step in an unnamed `if` or loop before the stop writes it, can
+  also be that of a later effect of the list. Then `meta.from_earlier_step: true` is put on
+  the node: the value can be read, but a resume doesn't take the node for that effect's own,
+  and runs the effect from its start. The mark goes when the effect begins, or when a
+  rewind goes back into the `if` or loop. The unnamed one itself is reused by its record.
   An unnamed `if` has no namespace of its own, so nothing is dropped there. Its
   record gets `next`, the index of the first effect of the branch that the run didn't get
   to (0 if it was only asked), and a resume reuses none from there on. After a

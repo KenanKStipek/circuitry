@@ -48,6 +48,7 @@ from .resume import (
     forget_unnamed_record,
     forget_unnamed_records,
     nested_record_key,
+    own_node,
     saved_unnamed_record,
     start_unnamed_record,
 )
@@ -1381,6 +1382,9 @@ class LoopRuntime:
                             self.defn.max_iterations,
                         )
 
+            if stopping and node is not None and last_begun is not None:
+                # The loop may have ended because its `while` couldn't be asked.
+                _forget_passes_after(node, last_begun)
             if node:
                 termination: dict[str, Any] = {"reason": termination_reason}
                 if unvisited is not None:
@@ -1932,7 +1936,7 @@ Answer (yes/no):"""
                 prefix=f"iter_{iteration}.",
             )
             if self.defn.name
-            else lambda _index: None,
+            else lambda _index, _ended_inside: None,
         )
         # Overlays are always rebuilt from the context the iteration started
         # with, never from the previous overlay — layering copies on copies
@@ -2050,7 +2054,8 @@ Answer (yes/no):"""
             # so it carries no record of whether it "ran" on resume at
             # all, and treating it as the pivot would re-run every
             # already-completed sibling after it.
-            effect_resume = region.goes_into(body_idx)
+            effect_resume = region.goes_into(body_idx, existing_node)
+            own_node(iter_store.state, getattr(effect, "name", None))
             if not is_report:
                 region.ran()
 

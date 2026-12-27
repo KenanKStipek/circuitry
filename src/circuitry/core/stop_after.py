@@ -92,13 +92,14 @@ class RegionStop:
     """Watches one list of effects for the step that the run stops after.
 
     *region* says what of the list is reused, and *forget* drops what an earlier
-    run saved of its effects from an index on."""
+    run saved of its effects from an index on. It is also told whether the run
+    ended inside the effect before that index."""
 
     def __init__(
         self,
         runtime_config: Mapping[str, Any],
         region: RegionResume,
-        forget: Callable[[int], None],
+        forget: Callable[[int, bool], None],
     ) -> None:
         self._stop = stop_after(runtime_config)
         self._region = region
@@ -125,12 +126,12 @@ class RegionStop:
         # After a report nothing else has to run again (see `RegionResume`), so
         # an ordinary resume still reuses the effects that come next.
         if not self._region.asks_nodes:
-            self._forget(index)
+            self._forget(index, False)
         return RunStopped()
 
     def ended_inside(self) -> None:
         """The run ended in the effect that ``only_asks`` was called for."""
-        self._forget(self._index + 1)
+        self._forget(self._index + 1, True)
 
     def after(self, *, was_set: bool = False) -> None:
         """Called after each effect; *was_set* if it is the one of ``--set``."""
