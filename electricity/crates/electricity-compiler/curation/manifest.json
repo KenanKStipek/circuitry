@@ -1,0 +1,619 @@
+{
+  "schema_version": "2.0.0",
+  "curation_version": "2026.05.08",
+  "runtime_compatibility": {
+    "min_version": "0.1.0",
+    "notes": "Validated against current main branch runtime in dry-run mode."
+  },
+  "entries": [
+    {
+      "name": "learn/hello",
+      "file": "learn/hello.yml",
+      "category": "learn",
+      "intent": "Say hello in a creative way — the simplest orchestration.",
+      "description": "Say hello in a creative way — the simplest orchestration.",
+      "primitives": ["prompt"],
+      "difficulty": "beginner",
+      "backends": ["llm"],
+      "when_to_use": "Start here: the smallest orchestration that calls a model, with one declared input and a run label (name:) rendered from it.",
+      "inputs": {
+        "name": {"type": "string", "required": true, "description": "Who to greet."}
+      },
+      "outputs": {
+        "greeting": {"type": "string", "path": "prime.greet.value", "description": "The model's greeting."}
+      },
+      "example": "cof run learn/hello -e name=World"
+    },
+    {
+      "name": "learn/prompt",
+      "file": "learn/prompt.yml",
+      "category": "learn",
+      "intent": "prompt primitive — text, json, number, boolean output types",
+      "description": "Template: four prompts whose replies are parsed as text, JSON checked against a schema, a number and a boolean.",
+      "when_to_use": "Reach for it when a later step needs a model's reply as data, not prose: pick the prompt_type that parses it into the value you need.",
+      "primitives": ["prompt"],
+      "difficulty": "beginner",
+      "backends": ["llm"],
+      "inputs": {},
+      "outputs": {
+        "greeting": {"type": "string", "path": "prime.greeting.value", "description": "A text reply."},
+        "entities": {"type": "object", "path": "prime.entities.value", "description": "A JSON reply: {words: [...]}."},
+        "word_count": {"type": "number", "path": "prime.word_count.value", "description": "A number reply."},
+        "is_short": {"type": "boolean", "path": "prime.is_short.value", "description": "A yes/no reply, as a boolean."}
+      },
+      "example": "cof run learn/prompt"
+    },
+    {
+      "name": "learn/dynamic",
+      "file": "learn/dynamic.yml",
+      "category": "learn",
+      "intent": "dynamic primitive — chain flow, tree flow, and a finally: block",
+      "description": "Template: a dynamic chain whose steps read each other's output, a dynamic tree whose steps read one input side by side, and a finally: block that runs however the tree ends.",
+      "when_to_use": "Reach for it when steps belong together as one step: in order, each building on the last (chain), or independent readings of the same input run in parallel (tree), with cleanup that must run either way (finally:).",
+      "primitives": ["dynamic", "prompt", "report"],
+      "difficulty": "beginner",
+      "backends": ["llm"],
+      "inputs": {
+        "text": {"type": "string", "required": true, "description": "A sentence for the tree's three steps to read."}
+      },
+      "outputs": {
+        "question": {"type": "string", "path": "prime.pipeline.question.value", "description": "The chain's last step: a follow-up question built on the two before it."},
+        "summary": {"type": "string", "path": "prime.analysis.summary.value", "description": "One of the tree's three readings of text."},
+        "done": {"type": "object", "path": "prime.analysis.done.value", "description": "The finally block's report: {message, level, data}."}
+      },
+      "example": "cof run learn/dynamic -e text='Photosynthesis turns sunlight into chemical energy stored in glucose.'"
+    },
+    {
+      "name": "learn/conditional",
+      "file": "learn/conditional.yml",
+      "category": "learn",
+      "intent": "if primitive — branch on an input with mode: cel, or on a model's yes/no with mode: model",
+      "description": "Template: an if that branches on an input with a mode: cel condition, and one that asks a model a yes/no question with mode: model. Branches that only write text are yields.",
+      "when_to_use": "Reach for it when a step should run only in some cases: mode: cel when the state already decides it (an input, an earlier value), mode: model when deciding needs judgement.",
+      "primitives": ["if", "yield", "prompt"],
+      "difficulty": "intermediate",
+      "backends": ["llm"],
+      "inputs": {
+        "role": {"type": "string", "required": true, "description": "The user's role: admin or user."},
+        "request": {"type": "string", "required": true, "description": "What the user asks for."}
+      },
+      "outputs": {
+        "greeting": {"type": "string", "path": "prime.access.greeting.value", "description": "The greeting for the role."},
+        "reply": {"type": "string", "path": "prime.approval.reply.value", "description": "An answer to the request, or why it waits for approval."}
+      },
+      "example": "cof run learn/conditional -e role=admin -e request='Delete every account that has not logged in this year.'"
+    },
+    {
+      "name": "learn/loop",
+      "file": "learn/loop.yml",
+      "category": "learn",
+      "intent": "loop primitive — each over a JSON array, while a CEL condition holds, collect and a per-pass label",
+      "description": "Template: an each loop that runs one pass per element of an input array side by side (flow: tree), and a while loop (mode: cel, state.iter.count) whose passes each shorten the one before; both collect a value from every pass and label each pass.",
+      "when_to_use": "Reach for it when the same steps run once per item of a list (each), or again until a condition says stop (while), and you want every pass's result as one list (collect).",
+      "primitives": ["loop", "prompt"],
+      "difficulty": "intermediate",
+      "backends": ["llm"],
+      "inputs": {
+        "languages": {"type": "array", "required": true, "description": "Names of programming languages, as a JSON array."}
+      },
+      "outputs": {
+        "summaries": {"type": "array", "path": "prime.explain.collected.value", "description": "One sentence per language, in input order."},
+        "drafts": {"type": "array", "path": "prime.tagline.collected.value", "description": "Every draft tagline, one per pass of the while loop."},
+        "tagline": {"type": "string", "path": "prime.tagline.last.draft.value", "description": "The last draft."}
+      },
+      "example": "cof run learn/loop -e languages='[\"Python\", \"Rust\", \"Go\"]'"
+    },
+    {
+      "name": "learn/reflector",
+      "file": "learn/reflector.yml",
+      "category": "learn",
+      "intent": "reflector primitive — runtime effect generation",
+      "description": "Template: a reflector asks a model for a plan of effects that advances a goal, runs the plan, and plans again, until a plan says it is done or max_iterations passes have run. The goal is a yield named goal, which the built-in planning prompt reads.",
+      "when_to_use": "Reach for it when the steps a task needs aren't known until the run: the model writes them, as effects, from a goal.",
+      "primitives": ["yield", "reflector", "prompt"],
+      "difficulty": "advanced",
+      "backends": ["llm"],
+      "inputs": {
+        "goal": {"type": "string", "required": true, "description": "What the plans should achieve."}
+      },
+      "outputs": {
+        "iterations": {"type": "array", "path": "prime.plan.meta.iterations", "description": "One record per pass: the plan text, its done flag, any error."},
+        "generated": {"type": "object", "path": "prime.plan.generated", "description": "What each pass's plan wrote, under iter_<N>, by effect name."}
+      },
+      "example": "cof run learn/reflector -e goal='Write a one-page guide to brewing green tea.'"
+    },
+    {
+      "name": "learn/cyberdiner_hello",
+      "file": "learn/cyberdiner_hello.yml",
+      "category": "learn",
+      "intent": "cyberdiner adapter — send one prompt through the CyberDiner job queue at the cheap tier.",
+      "description": "Minimal prompt orchestration pinned to the cyberdiner adapter. `model:` names a capability tier (cheap, fast, good, good-fast, alpha …) rather than a provider model; the submit/poll job queue is handled inside the adapter.",
+      "when_to_use": "When you want to see how an orchestration targets the CyberDiner broker, or as the starting point for one. Requires `runtime.adapters.cyberdiner.expo_url` and `token` in config — never in the YAML.",
+      "primitives": ["prompt"],
+      "difficulty": "beginner",
+      "backends": ["llm"],
+      "inputs": {
+        "question": {"type": "string", "required": true, "description": "The question to ask."}
+      },
+      "outputs": {
+        "answer": {"type": "string", "path": "prime.ask.value", "description": "Two-sentence answer returned by the cook serving that tier."}
+      },
+      "state_paths": ["prime.ask.value"],
+      "tags": ["adapter", "cyberdiner"],
+      "example": "cof run learn/cyberdiner_hello -e question=\"What is cybernetics?\""
+    },
+    {
+      "name": "learn/surrealdb_roundtrip",
+      "file": "learn/surrealdb_roundtrip.yml",
+      "category": "learn",
+      "intent": "surrealdb tool plugin — create a record, select it back, check they agree with one cel step.",
+      "description": "Template: create a record with the surrealdb tool, passing the inputs with {from: ...}, select it back by the id create() returned, and check with one cel tool step that the two agree. No model call.",
+      "when_to_use": "When you want to see how the surrealdb tool plugin's create/select operations round-trip data, or as the starting point for a persistence-backed orchestration. Requires runtime.plugins.surrealdb (url, namespace, database) in config and SURREAL_USER/SURREAL_PASS (or SURREAL_TOKEN) in the environment — see docs/plugins/surrealdb.md.",
+      "primitives": ["tool"],
+      "difficulty": "intermediate",
+      "backends": ["tool"],
+      "inputs": {
+        "name": {"type": "string", "required": true, "description": "Value stored in the record's name field."},
+        "score": {"type": "string", "required": true, "description": "Value stored in the record's score field."}
+      },
+      "outputs": {
+        "roundtrip_ok": {"type": "boolean", "path": "prime.result.value", "description": "True when the selected record matches what was created."}
+      },
+      "state_paths": ["prime.create_record.value", "prime.select_record.value", "prime.result.value"],
+      "tags": ["tool", "surrealdb", "cel", "persistence", "roundtrip"],
+      "example": "cof run learn/surrealdb_roundtrip -e name=Ada -e score=10"
+    },
+    {
+      "name": "learn/http",
+      "file": "learn/http.yml",
+      "category": "learn",
+      "intent": "http tool plugin — one GET checked with expect: and retried with retries, read with one cel step.",
+      "description": "Template: one http call to a URL given as an input, with expect: \"meta.status_code == 200\" and retries, and a cel tool step that reads the response's status, its Content-Type header and its parsed body. No model call.",
+      "when_to_use": "Reach for it when a run calls a web API: a 5xx, 408 or 429 is retried, any other 4xx fails at once, and expect: fails an attempt whose response is not the one you want so that retries apply to it too.",
+      "primitives": ["tool"],
+      "difficulty": "beginner",
+      "backends": ["tool"],
+      "inputs": {
+        "url": {"type": "string", "required": true, "description": "The URL to GET."}
+      },
+      "outputs": {
+        "response": {"type": "object", "path": "prime.response.value", "description": "{status, content_type, body}: the HTTP status, the Content-Type header and the body, parsed as JSON when the Content-Type says JSON."}
+      },
+      "state_paths": ["prime.fetch.value", "prime.fetch.meta.status_code", "prime.fetch.meta.raw.headers", "prime.response.value"],
+      "tags": ["tool", "http", "expect", "retries", "cel"],
+      "example": "cof run learn/http -e url=https://api.github.com/zen"
+    },
+    {
+      "name": "learn/service",
+      "file": "learn/service.yml",
+      "category": "learn",
+      "intent": "service tool plugin — start a local server in a dynamic, use it, stop it in the dynamic's finally: block.",
+      "description": "Template: a dynamic that starts python3 -m http.server on 127.0.0.1 with the service tool, fetches a page from it with http, and stops it in its finally: block, whether the fetch succeeds or fails. No model call.",
+      "when_to_use": "Reach for it when a run needs a background process of its own (a dev server, a local API) for some steps: start it with service, and stop it in finally: so that a failing step never leaves it running.",
+      "primitives": ["dynamic", "tool"],
+      "difficulty": "intermediate",
+      "backends": ["tool"],
+      "inputs": {
+        "port": {"type": "integer", "required": false, "default": 8765, "description": "The local port the server listens on."},
+        "path": {"type": "string", "required": false, "default": "/", "description": "The page to fetch, from the server's root."}
+      },
+      "outputs": {
+        "page": {"type": "string", "path": "prime.with_server.page.value", "description": "The fetched page's body."},
+        "stopped": {"type": "object", "path": "prime.with_server.stop.value", "description": "The finally block's stop result: {name, stopped, signal, ports_free, ...}."}
+      },
+      "state_paths": ["prime.with_server.start.value", "prime.with_server.page.value", "prime.with_server.stop.value"],
+      "tags": ["tool", "service", "http", "dynamic", "finally"],
+      "example": "cof run learn/service -e port=8800"
+    },
+    {
+      "name": "utilities/summarize",
+      "file": "utilities/summarize.yml",
+      "category": "utilities",
+      "intent": "Compress text into a single concise sentence.",
+      "description": "Single-pass distillation of a text input down to one sentence.",
+      "when_to_use": "When a downstream effect needs a one-line gist of a longer passage.",
+      "primitives": ["prompt"],
+      "difficulty": "beginner",
+      "backends": ["llm"],
+      "inputs": {
+        "text": {"type": "string", "required": true, "description": "The text to compress."},
+        "max_words": {"type": "number", "required": false, "description": "Soft target word cap (default 20)."}
+      },
+      "outputs": {
+        "summary": {"type": "string", "path": "prime.summarize.value", "description": "One-sentence summary."}
+      },
+      "tags": ["composable", "single-output"]
+    },
+    {
+      "name": "utilities/critique",
+      "file": "utilities/critique.yml",
+      "category": "utilities",
+      "intent": "Return a structured critique with score, issues, and strengths.",
+      "description": "Scores content against named criteria; returns JSON with score, issues, strengths.",
+      "when_to_use": "Pair with utilities/refine to drive a critique→refine loop.",
+      "primitives": ["prompt"],
+      "difficulty": "intermediate",
+      "backends": ["llm"],
+      "inputs": {
+        "content": {"type": "string", "required": true},
+        "criteria": {"type": "string", "required": true, "description": "Comma-separated criteria."}
+      },
+      "outputs": {
+        "critique": {"type": "object", "path": "prime.critique.value", "description": "{score (integer 0-10), issues, strengths}"}
+      },
+      "tags": ["composable", "structured-output"]
+    },
+    {
+      "name": "utilities/refine",
+      "file": "utilities/refine.yml",
+      "category": "utilities",
+      "intent": "Revise content guided by feedback (typically critique's).",
+      "description": "Applies feedback (typically from critique.yml) to revise content while preserving voice.",
+      "when_to_use": "Pair with utilities/critique inside a feedback loop.",
+      "primitives": ["prompt"],
+      "difficulty": "beginner",
+      "backends": ["llm"],
+      "inputs": {
+        "content": {"type": "string", "required": true},
+        "feedback": {"type": "string", "required": true}
+      },
+      "outputs": {
+        "refined": {"type": "string", "path": "prime.refine.value"}
+      },
+      "tags": ["composable"]
+    },
+    {
+      "name": "utilities/judge",
+      "file": "utilities/judge.yml",
+      "category": "utilities",
+      "intent": "Pick the best candidate from a list against a stated objective.",
+      "description": "Selects one candidate by zero-based index and returns a one-sentence rationale.",
+      "when_to_use": "Collapse N parallel attempts (e.g. from a tree-loop) into a single chosen output.",
+      "primitives": ["prompt"],
+      "difficulty": "intermediate",
+      "backends": ["llm"],
+      "inputs": {
+        "candidates": {"type": "string", "required": true, "description": "JSON-stringified array or numbered text block."},
+        "objective": {"type": "string", "required": true}
+      },
+      "outputs": {
+        "choice": {"type": "object", "path": "prime.judge.value", "description": "{index, candidate, reason}"}
+      },
+      "tags": ["composable", "structured-output"]
+    },
+    {
+      "name": "utilities/classify",
+      "file": "utilities/classify.yml",
+      "category": "utilities",
+      "intent": "Assign one label from a fixed set to a piece of content.",
+      "description": "Returns the chosen label (verbatim from the input set) plus a 0–1 confidence.",
+      "when_to_use": "Routing the orchestration based on content type — intent classification, triage, or picking one of N branches for an `if` to dispatch on.",
+      "primitives": ["prompt"],
+      "difficulty": "beginner",
+      "backends": ["llm"],
+      "inputs": {
+        "content": {"type": "string", "required": true},
+        "labels": {"type": "array", "required": true, "description": "Allowed labels, each a plain string or a {label, description} object."}
+      },
+      "outputs": {
+        "label": {"type": "string", "path": "prime.classify.value.label"},
+        "confidence": {"type": "number", "path": "prime.classify.value.confidence"}
+      },
+      "tags": ["composable", "structured-output"]
+    },
+    {
+      "name": "utilities/decompose",
+      "file": "utilities/decompose.yml",
+      "category": "utilities",
+      "intent": "Break a high-level task into an ordered array of subtasks.",
+      "description": "Returns a JSON array of imperative subtask sentences.",
+      "when_to_use": "Plan the iteration array for a downstream loop(each).",
+      "primitives": ["prompt"],
+      "difficulty": "beginner",
+      "backends": ["llm"],
+      "inputs": {
+        "task": {"type": "string", "required": true},
+        "max_steps": {"type": "number", "required": false, "description": "Soft cap (default 5)."}
+      },
+      "outputs": {
+        "steps": {"type": "array", "path": "prime.decompose.value"}
+      },
+      "tags": ["composable"]
+    },
+    {
+      "name": "utilities/extract",
+      "file": "utilities/extract.yml",
+      "category": "utilities",
+      "intent": "Pull named fields out of unstructured text into a typed object.",
+      "description": "Returns an object whose keys exactly match the requested field names. Missing values are null.",
+      "when_to_use": "Turn prose (email, transcript) into structured data for downstream effects.",
+      "primitives": ["prompt"],
+      "difficulty": "beginner",
+      "backends": ["llm"],
+      "inputs": {
+        "text": {"type": "string", "required": true},
+        "fields": {"type": "array", "required": true}
+      },
+      "outputs": {
+        "extracted": {"type": "object", "path": "prime.extract.value"}
+      },
+      "tags": ["composable"]
+    },
+    {
+      "name": "patterns/critique_refine_loop",
+      "file": "patterns/critique_refine_loop.yml",
+      "category": "patterns",
+      "intent": "Iterate critique → refine until the model judges the draft good enough.",
+      "description": "loop(while, mode: model) wrapping use:utilities/critique and use:utilities/refine.",
+      "when_to_use": "Improving a draft over several passes, each critiquing the previous pass's text and refining on that critique, with a model deciding when it needs no more revision; also shows use inputs passed with {from: ...} and an expect: with retries on a use.",
+      "primitives": ["loop", "use", "prompt", "yield"],
+      "difficulty": "advanced",
+      "backends": ["llm"],
+      "inputs": {
+        "topic": {"type": "string", "required": true, "description": "The topic to write about."}
+      },
+      "outputs": {
+        "passes": {"type": "object", "path": "prime.review", "description": "Each pass under iter_<N>: the text it worked on (current), its critique (critique_step.value.critique: {score, issues, strengths}) and its refinement (refine_step.value.refined)."},
+        "final": {"type": "string", "path": "prime.final.value", "description": "The last pass's refined paragraph."}
+      },
+      "example": "cof run patterns/critique_refine_loop -e topic=\"serverless cold-start tradeoffs\""
+    },
+    {
+      "name": "patterns/parallel_then_judge",
+      "file": "patterns/parallel_then_judge.yml",
+      "category": "patterns",
+      "intent": "Generate N candidate variants in parallel, then judge the best.",
+      "description": "loop(each, flow: tree, collect:) → use:utilities/judge.",
+      "when_to_use": "Getting several attempts at the same output side by side and keeping the best one; also shows a collected list passed to a use input as JSON text with {from: ..., as: json}.",
+      "primitives": ["loop", "use", "prompt"],
+      "difficulty": "advanced",
+      "backends": ["llm"],
+      "inputs": {
+        "topic": {"type": "string", "required": true, "description": "The topic to generate candidate openings for."}
+      },
+      "outputs": {
+        "candidates": {"type": "array", "path": "prime.variants.collected.value", "description": "Every candidate opening, one per angle."},
+        "choice": {"type": "object", "path": "prime.pick.value.choice", "description": "The judge's pick: {index, candidate, reason}."}
+      },
+      "example": "cof run patterns/parallel_then_judge -e topic=\"why we still need REST in 2026\""
+    },
+    {
+      "name": "patterns/classify_then_route",
+      "file": "patterns/classify_then_route.yml",
+      "category": "patterns",
+      "intent": "Classify a query, then dispatch to one of three branches via if.",
+      "description": "use:utilities/classify followed by chained if/else for branch dispatch; a low confidence asks the user to rephrase instead.",
+      "when_to_use": "Answering an input differently depending on what kind of input it is, with a fallback when the classifier isn't sure.",
+      "primitives": ["use", "if", "prompt", "yield"],
+      "difficulty": "intermediate",
+      "backends": ["llm"],
+      "inputs": {
+        "query": {"type": "string", "required": true, "description": "The inbound query to classify and answer."}
+      },
+      "outputs": {
+        "label": {"type": "string", "path": "prime.triage.value.label", "description": "The chosen label: definition, comparison or howto."},
+        "confidence": {"type": "number", "path": "prime.triage.value.confidence", "description": "The classifier's confidence, 0.0–1.0."},
+        "response": {"type": "string", "path": "prime.answer.response.value", "description": "The chosen branch's answer, or the request to rephrase."}
+      },
+      "example": "cof run patterns/classify_then_route -e query=\"What's the difference between dynamic and reflector?\""
+    },
+    {
+      "name": "recipes/comic_strip",
+      "file": "recipes/comic_strip.yml",
+      "category": "recipes",
+      "intent": "Generate a 2–4 panel comic strip with AI art and text overlays.",
+      "description": "Prompts write the strip; the cel tool sizes the panels and picks each panel's character reference sheet; comfyui renders and ffmpeg composites; a finally: removes the intermediate images.",
+      "primitives": ["prompt", "loop", "tool", "if", "use"],
+      "difficulty": "advanced",
+      "backends": ["llm", "comfyui", "ffmpeg"],
+      "inputs": {
+        "prompt": {"type": "string", "required": false, "description": "Premise or theme for the comic strip."},
+        "panel_count": {"type": "number", "required": false, "description": "Number of panels (2–4, 0 = random)."},
+        "genre": {"type": "string", "required": false, "description": "Genre (defaults to dark comedy)."}
+      },
+      "example": "cof eject recipes/comic_strip --out comic_strip.yml && cof run comic_strip.yml -e prompt='a cat discovers gravity'"
+    },
+    {
+      "name": "recipes/research_brief",
+      "file": "recipes/research_brief.yml",
+      "category": "recipes",
+      "intent": "Decompose a topic into sub-questions, gather answers in parallel (grounded in fetched sources when given), synthesise a brief, then self-critique.",
+      "description": "Composes utilities/decompose, http tool fetches in a loop(tree) with expect: and retries, a parallel loop(tree)+collect, and utilities/critique; the cel tool decides whether the answers cite sources.",
+      "primitives": ["use", "loop", "prompt", "tool", "yield"],
+      "difficulty": "advanced",
+      "backends": ["llm", "http"],
+      "inputs": {
+        "topic": {"type": "string", "required": true},
+        "audience": {"type": "string", "required": false, "description": "Intended reader (default \"informed general reader\")."},
+        "sources": {"type": "array", "required": false, "description": "URLs to fetch and cite; a source that can't be fetched is skipped (default none: the brief comes from the model's own knowledge and says so)."}
+      },
+      "outputs": {
+        "brief": {"type": "string", "path": "prime.brief.value"},
+        "review": {"type": "object", "path": "prime.review.value"}
+      },
+      "example": "cof run recipes/research_brief -e topic='What does RFC 2324 define?' -e sources='[\"https://www.rfc-editor.org/rfc/rfc2324.txt\"]'"
+    },
+    {
+      "name": "recipes/code_review",
+      "file": "recipes/code_review.yml",
+      "category": "recipes",
+      "intent": "Review a unified-diff hunk and emit issues with severity, line, category, suggestion.",
+      "description": "Two regex tool steps (mode: findall) find the diff's added and removed lines and the cel tool counts them with size(); one structured-output prompt reads the diff and the counts and returns its issues as an array matching a JSON Schema.",
+      "primitives": ["tool", "prompt"],
+      "difficulty": "intermediate",
+      "backends": ["llm", "tool"],
+      "inputs": {
+        "diff": {"type": "string", "required": true}
+      },
+      "outputs": {
+        "issues": {"type": "array", "path": "prime.review.value"}
+      }
+    },
+    {
+      "name": "recipes/meeting_notes",
+      "file": "recipes/meeting_notes.yml",
+      "category": "recipes",
+      "intent": "Transcript → structured notes: TL;DR, attendees, decisions, action items.",
+      "description": "Runs utilities/summarize and one structured pass for attendees, decisions and action items in parallel, in a dynamic.",
+      "primitives": ["use", "dynamic", "prompt"],
+      "difficulty": "intermediate",
+      "backends": ["llm"],
+      "inputs": {
+        "transcript": {"type": "string", "required": true}
+      },
+      "outputs": {
+        "summary": {"type": "string", "path": "prime.parse.summary.value.summary"},
+        "attendees": {"type": "array", "path": "prime.parse.notes.value.attendees"},
+        "decisions": {"type": "array", "path": "prime.parse.notes.value.decisions"},
+        "action_items": {"type": "array", "path": "prime.parse.notes.value.action_items"}
+      }
+    },
+    {
+      "name": "agents/wizard",
+      "file": "agents/wizard.yml",
+      "category": "agents",
+      "intent": "Conversational wizard — one turn of an interview that drafts and self-validates an orchestration.",
+      "description": "Handles ONE turn of a conversation that builds an orchestration: interprets the transcript, either asks a clarifying question or drafts the target YAML, validates the draft with the validate_yaml tool, and revises it in a bounded loop until it passes. The host drives the outer conversation loop.",
+      "when_to_use": "When a human wants to build an orchestration by talking rather than by writing YAML. Drive it from a chat view or a Python loop over api.run_orchestration.",
+      "primitives": ["dynamic", "prompt", "conditional", "loop", "tool"],
+      "difficulty": "advanced",
+      "backends": ["llm", "tool"],
+      "inputs": {
+        "goal": {"type": "string", "required": true, "description": "What the human wants the target orchestration to do."},
+        "conversation": {"type": "array", "required": false, "description": "Prior turns, oldest first; each item is a {role, content} object. Empty on the first turn."},
+        "draft": {"type": "string", "required": false, "description": "The current orchestration YAML, or empty if none exists yet."},
+        "always_draft": {"type": "boolean", "required": false, "description": "True makes this turn draft without asking the model whether to ask a question instead (cof gen sets it). Default false."}
+      },
+      "outputs": {
+        "say": {"type": "string", "path": "prime.turn.decide.respond.value.say", "description": "The wizard's message to the human for this turn."},
+        "yaml": {"type": "string", "path": "prime.turn.decide.check.value.yaml", "description": "The validated orchestration YAML; null on a question turn."},
+        "done": {"type": "boolean", "path": "prime.turn.decide.done.value", "description": "True only when the wizard is finished AND the draft is valid."},
+        "valid": {"type": "boolean", "path": "prime.turn.decide.check.value.ok", "description": "Whether this turn's draft validated; null on a question turn."},
+        "errors": {"type": "array", "path": "prime.turn.decide.check.value.errors", "description": "Validator errors for this turn's draft, if any."}
+      },
+      "state_paths": [
+        "prime.turn.interpret.value",
+        "prime.turn.decide.respond.value",
+        "prime.turn.decide.check.value",
+        "prime.turn.decide.done.value"
+      ],
+      "tags": ["wizard", "meta", "conversational", "self-validating", "yaml"],
+      "example": "cof run agents/wizard --state turn.json"
+    },
+    {
+      "name": "agents/decompose",
+      "file": "agents/decompose.yml",
+      "category": "agents",
+      "intent": "Decomposition planner — rewrite one over-complex prompt as a simpler fan-out plus a merge.",
+      "description": "Takes a prompt effect that asks a model to do too much at once and emits an orchestration that does the same job as a fan-out over the natural units of the work plus a single merge step. Plans in one prompt effect, validates the emitted YAML with the validate_yaml tool, and revises in a bounded loop until it is both schema-valid and within the chunk budget. The merged result is always at prime.merge.value.",
+      "when_to_use": "When a prompt scores over the decomposition threshold (runtime.complexity.decomposition) and needs to be split, or when a human wants an over-loaded prompt turned into a pipeline.",
+      "primitives": ["prompt", "tool", "loop", "conditional"],
+      "difficulty": "advanced",
+      "backends": ["llm", "tool"],
+      "inputs": {
+        "source_template": {"type": "string", "required": true, "description": "The over-complex prompt template to decompose, verbatim."},
+        "source_interface": {"type": "string", "required": false, "description": "The source orchestration's interface block, or a plain description of the inputs its template reads."},
+        "source_output": {"type": "string", "required": false, "description": "The source effect's prompt_type and schema, so the merge step can reproduce the same output shape."},
+        "max_chunks": {"type": "number", "required": true, "description": "Hard ceiling on the fan-out width, from runtime.complexity.decomposition.max_chunks. Must be at least 2."}
+      },
+      "outputs": {
+        "say": {"type": "string", "path": "prime.plan.value.say", "description": "One paragraph for a human describing how the work was split."},
+        "chunks": {"type": "array", "path": "prime.plan.value.chunks", "description": "The chunk plan — one {name, job} object per fanned-out unit."},
+        "yaml": {"type": "string", "path": "prime.check.value.yaml", "description": "The emitted orchestration YAML, as validated."},
+        "ok": {"type": "boolean", "path": "prime.check.value.ok", "description": "Whether the emitted orchestration validated."},
+        "errors": {"type": "array", "path": "prime.check.value.errors", "description": "Validator errors for the emitted orchestration, if any."},
+        "result_path": {"type": "string", "path": "prime.result_path.value", "description": "The state path in the emitted orchestration holding the merged result. Always \"prime.merge.value\"."},
+        "done": {"type": "boolean", "path": "prime.done.value", "description": "True only when the emitted orchestration validated AND the chunk count is within budget."}
+      },
+      "state_paths": [
+        "prime.plan.value",
+        "prime.check.value",
+        "prime.result_path.value",
+        "prime.done.value"
+      ],
+      "tags": ["decomposition", "complexity", "meta", "self-validating", "yaml", "planner"],
+      "example": "cof run agents/decompose --state source.json"
+    },
+    {
+      "name": "agents/agent_loop",
+      "file": "agents/agent_loop.yml",
+      "category": "agents",
+      "intent": "A tool-using agent made of a loop, a JSON prompt and read-only tool effects.",
+      "description": "A tool-using agent. Each pass reads a transcript file, asks the model for one {thought, tool, args, done, answer} decision, runs at most one read-only tool inside workdir (list a directory, read a file, ripgrep, git status/log/diff/show) and appends the step to the transcript. Stops when the model says done or after max_steps passes. Unknown tools and paths outside workdir are reported back to the model, never run. Names no adapter or model.",
+      "when_to_use": "When the model should choose its own next look at a directory or repository \u2014 answering a question about code \u2014 rather than follow a fixed plan. The tool set is read-only; see docs/agent-loop.md for adding write tools and what that changes.",
+      "primitives": [
+        "loop",
+        "prompt",
+        "conditional",
+        "tool"
+      ],
+      "difficulty": "advanced",
+      "backends": [
+        "llm",
+        "tool"
+      ],
+      "inputs": {
+        "task": {
+          "type": "string",
+          "required": true,
+          "description": "What the agent should find out or answer."
+        },
+        "workdir": {
+          "type": "string",
+          "required": false,
+          "description": "Directory the read-only tools may look at. Default \".\"."
+        },
+        "max_steps": {
+          "type": "integer",
+          "required": false,
+          "description": "Most loop passes (one model call each). Default 8, capped at 50."
+        },
+        "transcript": {
+          "type": "string",
+          "required": false,
+          "description": "Transcript file path, overwritten if it exists. Default $TMPDIR/circuitry-agent-loop-<uuid>.md, never inside workdir."
+        }
+      },
+      "outputs": {
+        "answer": {
+          "type": "string",
+          "path": "prime.answer.value",
+          "description": "The model's final answer, or a note that max_steps ran out first."
+        },
+        "transcript": {
+          "type": "string",
+          "path": "prime.transcript_file.value",
+          "description": "Path of the transcript file."
+        }
+      },
+      "tags": [
+        "agent",
+        "tool-use",
+        "read-only",
+        "transcript"
+      ],
+      "example": "cof run agents/agent_loop -e task=\"Where is the retry backoff capped?\" -e workdir=."
+    },
+    {
+      "name": "learn/cel_showcase",
+      "file": "learn/cel_showcase.yml",
+      "category": "learn",
+      "intent": "CEL expressions \u2014 macros, has(), '!', ternary, typed equality, strict",
+      "description": "Template: every construct the mode: cel evaluator supports, each choosing between two yield branches, so the file runs without a model.",
+      "when_to_use": "Reach for it when writing a mode: cel condition and you want to watch the construct work before you rely on it.",
+      "primitives": ["if", "yield", "loop"],
+      "difficulty": "intermediate",
+      "backends": [],
+      "inputs": {
+        "role": {"type": "string", "required": false, "description": "Role to gate on. Try 'admin'."},
+        "scores": {"type": "array", "required": false, "description": "Numbers for the comprehension macros to run over."},
+        "tier": {"type": "string", "required": false, "description": "Tier for the ternary. Try 'pro'."}
+      },
+      "outputs": {
+        "access": {"type": "string", "path": "prime.not_admin.say.value", "description": "The branch the '!' condition took; every other named if writes its own say the same way."},
+        "verdicts": {"type": "array", "path": "prime.filter_scores.collected.value", "description": "One pass/fail line per score, in order."}
+      },
+      "example": "cof run learn/cel_showcase -e role=admin -e scores='[10, 0, 95]' -e tier=pro"
+    }
+  ]
+}

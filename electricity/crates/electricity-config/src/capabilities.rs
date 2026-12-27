@@ -11,8 +11,8 @@
 //! default_cache_root`) is naming the exact same fetched content a
 //! library-name run would, so it is gated exactly as if it were one.
 //!
-//! electricity runs nothing from a library source by name, but its config
-//! file is `cof`'s, so [`is_cache_path`] looks where `LibraryRegistry.
+//! electricity fetches nothing into that cache, but its config file is
+//! `cof`'s, so [`is_cache_path`] looks where `LibraryRegistry.
 //! is_cache_path` does: the shared cache root, and the cache directory of
 //! every source in `runtime.library.sources` that sets its own.
 //!
@@ -25,7 +25,8 @@ use crate::allowlist::{effects_or_steps, type_of};
 use crate::config_trust;
 use crate::util::{get, is_truthy};
 use electricity_platform::paths::{FileId, after_home, file_id, located};
-use electricity_value::pycompat::py_strip;
+use electricity_platform::run_place::from_working_dir;
+use electricity_value::pycompat::{is_py_alnum, py_strip};
 use electricity_value::{Dict, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -351,7 +352,7 @@ fn loads_a_folder(name: &str, params: &Dict, stage: Params) -> bool {
         part.starts_with(starts) && part.chars().all(|c| starts(c) || matches!(c, '.' | '-'))
     };
     let (owner, name) = model.split_once('/').unwrap_or(("_", &model));
-    !(word(owner) && word(name)) || Path::new(&model).exists()
+    !(word(owner) && word(name)) || from_working_dir(Path::new(&model)).exists()
 }
 
 /// `plugins/capabilities.py::written_params`: what a `tool` effect gives its
@@ -550,7 +551,8 @@ fn add_effect(effect: &Dict, needed: &mut BTreeSet<String>) {
     }
 }
 
-fn expand_user(raw: &str, home: Option<&Path>) -> PathBuf {
+/// `Path(raw).expanduser()`, for a `~` of the user's own.
+pub fn expand_user(raw: &str, home: Option<&Path>) -> PathBuf {
     match (after_home(raw), home) {
         (Some(""), Some(home)) => home.to_path_buf(),
         (Some(rest), Some(home)) => home.join(rest.trim_start_matches(std::path::is_separator)),
@@ -578,8 +580,11 @@ pub fn cache_root(env: &HashMap<String, String>, home: Option<&Path>) -> Option<
 
 /// One `github` source of a config's `library.sources`.
 struct GithubSource {
-    /// Its name as a folder, `None` when that isn't in ASCII.
-    folder: Option<String>,
+    /// Its name as a folder.
+    folder: String,
+    /// Whether every Python has that name for the folder: they don't all know
+    /// the same letters outside ASCII.
+    is_sure: bool,
     /// The `cache_dir` it sets itself; [`cache_root`] when it has none.
     cache_dir: Option<PathBuf>,
 }
@@ -609,7 +614,8 @@ fn github_sources(runtime: Option<&Value>, home: Option<&Path>) -> Vec<GithubSou
             Some(name.to_string())
         })?;
         Some(GithubSource {
-            folder: name.is_ascii().then(|| safe_dir_name(&name)),
+            folder: safe_dir_name(&name),
+            is_sure: name.is_ascii(),
             cache_dir,
         })
     };
@@ -620,14 +626,13 @@ fn github_sources(runtime: Option<&Value>, home: Option<&Path>) -> Vec<GithubSou
 /// that set a `cache_dir` of their own; every other one is under
 /// [`cache_root`].
 fn source_cache_dirs(runtime: Option<&Value>, home: Option<&Path>) -> Vec<PathBuf> {
-    // Python and Rust don't agree on every letter outside ASCII. A name
-    // spelled the wrong way would make a downloaded document the user's own,
-    // so for such a source all of `cache_dir` is cache.
+    // A name spelled the wrong way would make a downloaded document the
+    // user's own, so where it isn't sure all of `cache_dir` is cache.
     let dir = |source: GithubSource| {
         let root = source.cache_dir?;
-        Some(match source.folder {
-            Some(folder) => root.join(folder),
-            None => root,
+        Some(match source.is_sure {
+            true => root.join(source.folder),
+            false => root,
         })
     };
     github_sources(runtime, home)
@@ -649,12 +654,8 @@ pub fn cached_tree_root(
     let resolved = located(path).ok()?;
     let shared = cache_root(env, home);
     let tree = |source: GithubSource| {
-        let dir = source.cache_dir.or(shared.clone())?.join(source.folder?);
-        // `GitHubSource.entries_dir`: the commit its index names.
-        let index = std::fs::read_to_string(dir.join("index.json")).ok()?;
-        let index = electricity_json::loads(&index).ok()?;
-        let commit = get(index.as_dict()?, "sha")?.as_str()?.to_string();
-        located(&dir.join(commit)).ok()
+        let dir = from_working_dir(&source.cache_dir.or(shared.clone())?).join(source.folder);
+        located(&fetched_tree(&dir)?.folder).ok()
     };
     github_sources(runtime, home)
         .into_iter()
@@ -662,13 +663,33 @@ pub fn cached_tree_root(
         .find(|tree| resolved.starts_with(tree))
 }
 
-/// `github_source.py::_safe_dir_name`, for a name in ASCII.
-fn safe_dir_name(name: &str) -> String {
+/// What `cof library refresh` last fetched of one repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchedTree {
+    pub commit: String,
+    pub folder: PathBuf,
+}
+
+/// `github_source.py::GitHubSource.entries_dir`: the tree in a source's own
+/// folder of the cache, at the commit that the index there names. `None` when
+/// nothing was fetched.
+pub fn fetched_tree(source_dir: &Path) -> Option<FetchedTree> {
+    let index = std::fs::read_to_string(source_dir.join("index.json")).ok()?;
+    let index = electricity_json::loads(&index).ok()?;
+    let commit = get(index.as_dict()?, "sha").filter(|sha| is_truthy(Some(sha)))?;
+    let commit = commit.py_str();
+    let folder = source_dir.join(&commit);
+    folder.is_dir().then_some(FetchedTree { commit, folder })
+}
+
+/// `github_source.py::_safe_dir_name`: the folder in the cache for a source's
+/// *name*.
+pub fn safe_dir_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| match c {
             '-' | '_' | '.' => c,
-            c if c.is_ascii_alphanumeric() => c,
+            c if is_py_alnum(c) => c,
             _ => '_',
         })
         .collect();
@@ -696,6 +717,7 @@ pub fn is_cache_path(
     };
     let ancestors: Vec<FileId> = resolved.ancestors().filter_map(file_id).collect();
     let holds_it = |cache_dir: PathBuf| {
+        let cache_dir = from_working_dir(&cache_dir);
         file_id(&cache_dir).is_some_and(|cache| ancestors.contains(&cache))
             // Its name says the same, where a file system gives no such ids.
             || located(&cache_dir).is_ok_and(|cache| resolved.starts_with(cache))

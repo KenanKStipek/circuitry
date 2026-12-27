@@ -1,0 +1,5 @@
+interface:
+  inputs: {who: {type: string, default: you}}
+  outputs: {said: {path: prime.y.value}}
+effects:
+  - {type: yield, name: y, template: "Hello {{input.who}}"}

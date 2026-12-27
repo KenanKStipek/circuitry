@@ -42,6 +42,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import yaml  # type: ignore[import-untyped]
 
+from ..core.finding import Finding
 from ..core.prompt_files import NotFollowed, document_path, path_is_inside, real_path
 from .config import CircuitryConfig
 from .registry import _curation_dir, _name_matches, _normalise_entry, load_index
@@ -55,6 +56,9 @@ DEFAULT_SOURCES: list[dict[str, Any]] = [{"type": "curation"}]
 
 class LibrarySourceError(ValueError):
     """Raised when `runtime.library.sources` is malformed."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(Finding(message, "invalid-config"))
 
 
 class LibraryFetchError(RuntimeError):

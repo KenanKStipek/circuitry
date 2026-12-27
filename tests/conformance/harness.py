@@ -30,6 +30,7 @@ from circuitry.adapters.scripted import (
     LEFTOVER_REPLIES_EXPORT_ENV_VAR,
     total_replies_by_path,
 )
+from circuitry.cli.registry import _curation_dir
 
 from .mock_http import MockHttpServer, RecordedRequest
 from .normalize import (
@@ -837,6 +838,13 @@ def materialize_config(
     return target
 
 
+#: Where the library that comes with Circuitry is on each engine.
+BUNDLED_LIBRARY = {
+    "cof": str(_curation_dir()),
+    "electricity": os.path.join(os.sep, "(circuitry)", "curation"),
+}
+
+
 def _spellings(path: Path, placeholder: str) -> list[tuple[str, str]]:
     """*path* as a run can write it: on Windows also in a `repr()`, and with
     `/` where a document or a config joined something to it."""
@@ -855,7 +863,8 @@ def case_redaction_replacements(
     """`(literal, placeholder)` pairs for `normalize.redact_runtime_strings`,
     in the order they must be applied: the case's own `fakes/`
     subdirectory (a longer path than, and a prefix of, the case directory
-    itself) before the case directory, then the mock server's own
+    itself) before the case directory, then where each engine has
+    Circuitry's own library (electricity has it inside), then the mock server's own
     ephemeral port, if one is running for this case -- only in the
     `host:port` forms it can actually appear in (`127.0.0.1:<port>`, the
     loopback address `MockHttpServer` binds, and `localhost:<port>`, since
@@ -870,6 +879,8 @@ def case_redaction_replacements(
     if fakes_dir.is_dir():
         replacements += _spellings(fakes_dir, "<FAKES_DIR>")
     replacements += _spellings(case_dir, "<CASE_DIR>")
+    for library in BUNDLED_LIBRARY.values():
+        replacements += _spellings(Path(library), "<CURATION>")
     if mock_http_port is not None:
         port = str(mock_http_port)
         replacements.append((f"127.0.0.1:{port}", "127.0.0.1:<MOCK_PORT>"))

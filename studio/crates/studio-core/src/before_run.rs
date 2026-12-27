@@ -5,11 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use electricity_compiler::load_document;
-use electricity_compiler::use_children::reached_from;
+use electricity_compiler::use_children::reached_by;
 use electricity_config::{
     ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, SHELL, capabilities_of, redacted_env_pairs,
     required_capabilities,
 };
+use electricity_platform::run_place::RunPlace;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use serde::{Deserialize, Serialize};
@@ -136,7 +137,14 @@ impl Needed {
         let document = load_document(path).map_err(|error| error.to_string())?;
         let mut needed = Needed::default();
         needed.read(&document, "");
-        let reached = reached_from(&document, path, started_in);
+        let place = RunPlace {
+            working_dir: started_in.to_path_buf(),
+            home: None,
+            variables: Default::default(),
+        };
+        let guard = place.enter();
+        let reached = reached_by(&document, path, None);
+        drop(guard);
         for child in reached.children {
             let name = child.path.as_deref().and_then(Path::file_name);
             let name = name.map(|name| name.to_string_lossy().into_owned());

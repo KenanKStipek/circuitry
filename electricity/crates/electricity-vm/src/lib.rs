@@ -432,7 +432,7 @@ pub async fn execute_root(
         String::new(),
         true,
     );
-    exec::dynamic::execute_dynamic(
+    let result = exec::dynamic::execute_dynamic(
         &program.root,
         store,
         &store.root,
@@ -444,7 +444,16 @@ pub async fn execute_root(
         resume_active,
         true,
     )
-    .await
+    .await;
+    // `cli/runtime_shim.py::_record_library_pins`, for a run that failed too:
+    // they say what it reached for.
+    let pins = frame.library_pins().list();
+    if !pins.is_empty() {
+        let runtime = store.ensure_dict(&store.root, Value::from("runtime"));
+        let runtime = runtime.map_err(exec::store_err)?;
+        store.set_leaf(&runtime, Value::from("library_refs"), Value::List(pins));
+    }
+    result
 }
 
 #[cfg(test)]

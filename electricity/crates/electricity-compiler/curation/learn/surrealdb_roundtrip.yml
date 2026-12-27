@@ -1,0 +1,60 @@
+# surrealdb tool plugin — create a record, select it back, check they agree.
+#
+# `create` returns the new record, with the id SurrealDB generated, so
+# `select` reads back that exact record instead of scanning the whole
+# table. A `cel` tool step then compares the two, with no model call:
+# `create` returns one record, `select` a list holding it, hence `[0]`.
+#
+# Values reach the tool's params with `{from: <path>}`, which passes them
+# as they are; `{{x}}` in params would HTML-escape them (`&` → `&amp;`).
+#
+# Requires a running SurrealDB with `runtime.plugins.surrealdb` configured
+# (url/namespace/database) and SURREAL_USER + SURREAL_PASS (or
+# SURREAL_TOKEN) in the environment. See docs/plugins/surrealdb.md.
+#
+# Usage:
+#   cof run learn/surrealdb_roundtrip -e name=Ada -e score=10
+#   cof run learn/surrealdb_roundtrip -e name=Ada -e score=10 --tail
+#
+# State path: prime.result.value (true when the record read back matches)
+
+name: surrealdb_roundtrip
+description: Create a record with the surrealdb tool, select it back by the id create returned, and check with one cel step that the two agree.
+
+interface:
+  inputs:
+    name:
+      type: string
+      required: true
+      description: Value stored in the record's name field.
+    score:
+      type: string
+      required: true
+      description: Value stored in the record's score field.
+
+effects:
+  - name: create_record
+    type: tool
+    provider: surrealdb
+    params:
+      mode: create
+      table: circuitry_roundtrip
+      data:
+        name: {from: input.name}
+        score: {from: input.score}
+
+  - name: select_record
+    type: tool
+    provider: surrealdb
+    params:
+      mode: select
+      target: {from: prime.create_record.value.id}
+
+  - name: result
+    type: tool
+    provider: cel
+    params:
+      expr: >-
+        state.prime.select_record.value[0].name == state.prime.create_record.value.name
+        && state.prime.select_record.value[0].score == state.prime.create_record.value.score
+      schema: {type: boolean}

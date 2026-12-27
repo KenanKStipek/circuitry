@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1045 (`use: {ref: ...}` on both engines)",
+  "description": "A folder of the user's and a repository that was fetched before. By a plain name the first library that has it gives the document, with a warning that another has one too; `hub:` asks the other. The fetched document reads a file and uses a document that came with it, and one of the folder's.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json"
+}

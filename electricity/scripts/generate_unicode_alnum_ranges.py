@@ -26,7 +26,7 @@ used to generate the golden corpus (see generate_value_corpus.py): Python
 3.11, pinned by `electricity/scripts/generator-constraints.txt`, same as CI.
 
 Usage: python3 generate_unicode_alnum_ranges.py [--check]
-Writes: crates/electricity-tools/src/generated/unicode_alnum_ranges.rs
+Writes: crates/electricity-value/src/generated/unicode_alnum_ranges.rs
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from pathlib import Path
 OUTPUT = (
     Path(__file__).resolve().parent.parent
     / "crates"
-    / "electricity-tools"
+    / "electricity-value"
     / "src"
     / "generated"
     / "unicode_alnum_ranges.rs"

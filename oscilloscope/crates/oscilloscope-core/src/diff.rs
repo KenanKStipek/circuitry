@@ -498,7 +498,7 @@ pub struct Differ {
     /// couldn't already answer, so this stands in for it exactly where
     /// the plan has no real entry at that path -- a named report's
     /// state node must never grow its own `▶`/`✓` lines here, even
-    /// under `osi watch` or a `use: inline:`/`ref:` child with no
+    /// under `osi watch` or a `use: inline:` child with no
     /// compiled plan to resolve it from at all.
     report_paths: BTreeSet<String>,
     /// Paths `diff` has already held for one poll (#616's comment):
@@ -989,8 +989,8 @@ impl Differ {
             // `diff_event`'s own `Event::Report` branch) is its one
             // and only log line. With a plan, `PlanTree::is_report_path`
             // resolves this exactly; where the plan has no real entry
-            // at this path at all (`osi watch`, a `use: inline:`/
-            // `ref:` child), the paths `diff_event` has seen a report
+            // at this path at all (`osi watch`, a `use: inline:`
+            // child), the paths `diff_event` has seen a report
             // on stand in instead, same as `RunModel::observe`'s own
             // fallback -- gated the same way, by whether the plan
             // already has something to say about this exact path, and

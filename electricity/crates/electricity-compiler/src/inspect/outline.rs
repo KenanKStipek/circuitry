@@ -3,7 +3,6 @@
 
 use super::place::At;
 use super::reads::{Scopes, Written};
-use crate::compile::leaves::ref_refusal;
 use electricity_bytecode::decision::DECISION_PROVIDER;
 use electricity_bytecode::{ConditionMode, EffectPath, LoopId, PathSegment, condition_mode};
 use electricity_value::{IntValue, Value, pycompat::py_strip};
@@ -161,8 +160,6 @@ pub(super) struct Flat<'d> {
     /// The path the compiler gives it: its own, or, without a name, that of
     /// the step around it.
     pub path: EffectPath,
-    /// Where the compiler says it is, `prime.effects[0]`.
-    compiled_at: String,
     pub parent: Option<usize>,
     /// What its body calls the current item, for a loop.
     pub binding: Option<String>,
@@ -185,13 +182,6 @@ impl Flat<'_> {
     pub fn is_loop(&self) -> bool {
         self.step.kind == "loop"
     }
-
-    /// Why a run would refuse this `use: ref:`.
-    pub fn ref_refusal(&self) -> Option<String> {
-        let uses = self.step.uses.as_ref()?;
-        (uses.by == UsedBy::Ref)
-            .then(|| ref_refusal(self.name().unwrap_or_default(), &self.compiled_at))
-    }
 }
 
 /// Every step of a document, a step before those inside it.
@@ -210,7 +200,7 @@ impl<'d> Tree<'d> {
             reads: Vec::new(),
             named_loops: 0,
         };
-        tree.read_children(&root, None, &EffectPath::root(), "prime", 0);
+        tree.read_children(&root, None, &EffectPath::root(), 0);
         tree
     }
 
@@ -219,7 +209,6 @@ impl<'d> Tree<'d> {
         around: &At<'d>,
         parent: Option<usize>,
         path: &EffectPath,
-        compiled_at: &str,
         depth: usize,
     ) {
         if depth == MAX_STEP_DEPTH {
@@ -236,11 +225,9 @@ impl<'d> Tree<'d> {
             };
             let items = list.items();
             has_effects |= key == "effects" && !items.is_empty();
-            let compiled_key = if key == "steps" { "effects" } else { key };
-            for (index, item) in items.into_iter().enumerate() {
+            for item in items {
                 if item.is_mapping() && self.steps.len() < MAX_STEPS {
-                    let compiled_at = format!("{compiled_at}.{compiled_key}[{index}]");
-                    self.read_step(item, branch, parent, path, compiled_at, depth);
+                    self.read_step(item, branch, parent, path, depth);
                 }
             }
         }
@@ -252,7 +239,6 @@ impl<'d> Tree<'d> {
         branch: Branch,
         parent: Option<usize>,
         around: &EffectPath,
-        compiled_at: String,
         depth: usize,
     ) {
         let text = |key: &str| at.get(key).and_then(|pair| as_text(&pair.value));
@@ -303,11 +289,10 @@ impl<'d> Tree<'d> {
             at: at.clone(),
             step,
             path,
-            compiled_at: compiled_at.clone(),
             parent,
             binding,
         });
-        self.read_children(&at, Some(index), &inner, &compiled_at, depth + 1);
+        self.read_children(&at, Some(index), &inner, depth + 1);
     }
 
     /// Fills in what every step reads.

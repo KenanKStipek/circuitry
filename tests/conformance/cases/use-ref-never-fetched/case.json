@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1045 (`use: {ref: ...}` on both engines)",
+  "description": "A repository that was never fetched is refused before the first step runs, with the command that fetches it.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "config": "config.json"
+}

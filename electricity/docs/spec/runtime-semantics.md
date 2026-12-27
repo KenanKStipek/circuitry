@@ -1061,11 +1061,11 @@ A `use` child named by `path:` has its parent's trust, which the compiled
 `use` carries as `parent_trusted` (true when the document it is compiled in is
 `File`): a child of a trusted parent loads as `File`, a child of a limited one
 as `LimitedFile`. A `use: inline` child is `Generated`, so its own `use`
-children are limited. Circuitry additionally limits a child it resolves
-through the library; electricity has no library (`ref:` is a compile error), so
-no child here is ever limited that way. In a child, `input.<name>` is whatever
-the parent maps to it, which can be another effect's output, so the parent's
-author decides what a trusted child may read.
+children are limited. So is every child that a library has, whatever document
+uses it: a `ref:`, an `orchestration:` that is no file, and a file in the
+library cache that the user's own document names by its path. In a child,
+`input.<name>` is whatever the parent maps to it, which can be another effect's
+output, so the parent's author decides what a trusted child may read.
 
 A reflector builds its planning prompt from the plan prompt's own text, so a
 plan prompt (the top-level `prompt` named `plan_from_step`) whose `template` or
