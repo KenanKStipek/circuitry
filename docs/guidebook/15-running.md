@@ -1,6 +1,6 @@
 # Running
 
-You start a run from the command line or from the terminal UI; both are in this chapter. A program, a Claude session or a web service can start one too, which is [Embedding](19-embedding.md). One runtime sits under all of them, so an orchestration behaves identically whichever door it came in by (except for the host settings in its `runtime:` block: a file you name by path applies them, a document a library, tool or network caller hands in does not — see [Trust](12-trust.md#what-a-document-can-set)) — and one record comes out of all of them: the state graph, which is the complete decision record of the run.
+You start a run from the command line or from the terminal UI; both are in this chapter. A program, a Claude session or a web service can start one too, which is [Embedding](19-embedding.md). One runtime sits under all of them, so an orchestration behaves identically whichever door it came in by (except for the host settings in its `runtime:` block: a file you name by path applies them, a document a library, tool or network caller hands in does not — see [Trust](12-trust.md#the-settings-in-a-document)) — and one record comes out of all of them: the state graph, which is the complete decision record of the run.
 
 ## The CLI: `cof`
 
@@ -8,7 +8,7 @@ You start a run from the command line or from the terminal UI; both are in this 
 | --- | --- |
 | `cof setup` | Interactive first-run: detect local backends, pick a model, write the global config. |
 | `cof init` | Write a project config and a `hello.yml` in the current directory, and trust the config. `--yes` skips every prompt (scripted use). |
-| `cof trust [path]` | Show what a project config sets, flag the host-sensitive settings, and — after you confirm (`--yes` to skip) — trust it so runs apply it. `--list` shows every trusted file and whether it still matches. A `.yml`/`.yaml` PATH instead shows the capabilities an orchestration document needs and consents to them. See [Trust](12-trust.md#trusting-a-project-config) and [Capability consent](12-trust.md#capability-consent-for-a-fetched-or-referenced-document). |
+| `cof trust [path]` | Show what a project config sets, flag the host-sensitive settings, and — after you confirm (`--yes` to skip) — trust it so runs apply it. `--list` shows every trusted file and whether it still matches. A `.yml`/`.yaml` PATH instead shows the capabilities an orchestration document needs and consents to them. See [Trust](12-trust.md#the-settings-in-a-document) and [Capability consent](12-trust.md#when-you-are-asked). |
 | `cof untrust [path]` | Stop applying a project config you trusted. |
 | `cof doctor` | Run every extension's preflight `check()` and report, including the project config and its trust state; `--generate` also makes a live model call. Non-zero exit when anything fails. |
 | `cof run <name-or-path>` | Execute an orchestration. Library entries by slash name (`learn/hello`), files by path. |
@@ -21,7 +21,7 @@ You start a run from the command line or from the terminal UI; both are in this 
 | `cof gen <name> "<goal>"` | Generate an orchestration from a sentence, single-shot: one turn of `agents/wizard` that always drafts. |
 | `cof wizard --goal "…"` | Build one by conversation — clarifying questions, then a validated draft — via `agents/wizard`. |
 | `cof library refresh <source>` | Fetch a remote library source into the local cache. The only library command that touches the network. |
-| `cof fetch` / `cof run-library` | Retrieve and run a shared-library asset by id and version. `cof run-library` (and a `use: ref:` child of any document) asks before a first run that can shell out, evaluate Python, read, write or delete a file, read the environment, or reach the network — `--allow-capabilities` for a scripted/CI run. See [Capability consent](12-trust.md#capability-consent-for-a-fetched-or-referenced-document). |
+| `cof fetch` / `cof run-library` | Retrieve and run a shared-library asset by id and version. `cof run-library` (and a `use: ref:` child of any document) asks before a first run that can shell out, evaluate Python, read, write or delete a file, read the environment, or reach the network — `--allow-capabilities` for a scripted/CI run. See [Capability consent](12-trust.md#when-you-are-asked). |
 | `cof mcp` | Run the MCP server on stdio (also `circuitry-mcp`). |
 | `cof tui` | Launch the terminal UI (needs the `tui` extra). |
 | `cof version` | Also `cof --version`, at the root command. |

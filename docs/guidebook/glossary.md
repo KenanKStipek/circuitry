@@ -6,6 +6,8 @@
 
 **Attempt.** One try at a step. With `retries` or `provider_fallbacks` a step can have several.
 
+**Capability.** What the program's messages call one of the six kinds of things that a document can ask for: `shell`, `python_eval`, `fs-write`, `fs-read`, `network`, `env`.
+
 **CEL.** The language of conditions in a document, such as `state.prime.facts.value.kind == 'bug'`. It reads the state, and answers yes or no, or computes a value.
 
 **Chain.** A group whose steps run one after the other. Each can read what the ones before it left.
@@ -13,6 +15,8 @@
 **Configuration.** The files that say who does the work: which models and tools there are, where, and with which limits.
 
 **Condition.** The question that an `if` or a `while` asks: a rule in CEL, a question to a model, or one to a decision model.
+
+**Container.** A small system of its own on your computer, with its own files, in which a program sees only what you put there.
 
 **Decision model.** A model that answers a question with a number: how likely it is that the answer is yes.
 
@@ -50,6 +54,8 @@
 
 **Prompt.** A step that sends text to a model and keeps the answer.
 
+**Prompt injection.** A text that a model was given to work on, and that it takes for an instruction.
+
 **Reference.** `{from: <path>}` in a step's parameters. It hands over the value at that path as it is.
 
 **Reflector.** A step that asks a model for a plan, checks it, and runs it.
@@ -59,6 +65,8 @@
 **Runtime plugin.** An addition to Circuitry that is switched on in the configuration, and notes or sends on what every run does. A document doesn't call it.
 
 **Schema.** A description of the form that a value must have, in the language JSON Schema.
+
+**Secret.** A key or a password that a document uses by a name. Where it is, your configuration says.
 
 **Section.** A piece of a template between `{{#path}}` and `{{/path}}`. It repeats for each entry of a list, and is left out if there is nothing at the path.
 

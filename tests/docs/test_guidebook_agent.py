@@ -24,8 +24,10 @@ import yaml
 from circuitry.adapters.scripted import ScriptedAdapter
 from circuitry.api import run_orchestration
 from circuitry.cli.config import CircuitryConfig
+from circuitry.cli.document_consent import required_capabilities
 from circuitry.cli.runtime_shim import RunRequest, run
 from circuitry.core.tool import _HTTP_FAMILY_PROVIDERS
+from circuitry.plugins.capabilities import CAPABILITIES
 
 GUIDEBOOK = Path("docs/guidebook")
 EXAMPLES = GUIDEBOOK / "examples"
@@ -133,6 +135,9 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "rg": '[ "$*" = --files ] && exec ls; for a; do text=$path; path=$a; done; exec grep -rnF -- "$text" .',
         "gh": "echo 'no git remotes found' >&2; exit 1",
         "pytest": f'exec "{sys.executable}" -m pytest -p no:cacheprovider "$@"',
+        # No container: what it was given, and then the program in it.
+        "docker": f'echo "$*" >> "{tmp_path}/docker.log"; '
+        'while [ "$1" != pytest ]; do shift; done; exec "$@"',
     }
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -419,6 +424,61 @@ def test_the_agent_in_several_documents_does_what_it_did_in_one(
 def test_the_composition_chapter_shows_the_document_it_takes_out() -> None:
     first = _blocks("10-composition", "yaml")[0]
     assert (EXAMPLES / "agent" / "tests.yml").read_text("utf-8") == first
+
+
+def test_the_trust_chapter_shows_the_tests_in_a_container() -> None:
+    agent = EXAMPLES / "agent"
+    plain, locked = (
+        yaml.safe_load((agent / name).read_text("utf-8"))
+        for name in ("tests.yml", "tests-in-docker.yml")
+    )
+    assert locked["interface"] == plain["interface"]
+    shown = [yaml.safe_load(block) for block in _blocks("12-trust", "yaml")]
+    assert locked["effects"][:2] in shown
+    assert locked["effects"][2:] == plain["effects"][1:]
+
+
+def test_the_agent_runs_its_tests_in_a_container(repo: Path, tmp_path: Path) -> None:
+    documents = tmp_path / "documents"
+    shutil.copytree(EXAMPLES / "agent", documents / "agent")
+    shutil.copy(EXAMPLES / "10-composition.yml", documents / "triage.yml")
+    shutil.copy(
+        documents / "agent" / "tests-in-docker.yml", documents / "agent" / "tests.yml"
+    )
+
+    prime = _run(documents / "triage.yml", repo)["prime"]
+
+    assert "4 passed" in prime["summary"]["value"]
+    started = (tmp_path / "docker.log").read_text("utf-8").splitlines()
+    assert len(started) == 3  # once before the repair, and after each attempt
+    for command in started:
+        assert command.startswith("run --rm --network=none ")
+        assert " --volume=.:/code:ro " in command
+
+
+def test_a_container_that_does_not_start_is_no_failed_test(
+    repo: Path, tmp_path: Path
+) -> None:
+    (tmp_path / "bin" / "docker").write_text("#!/bin/sh\nexit 125\n", "utf-8")
+    result = run_orchestration(
+        orchestration_path=(EXAMPLES / "agent" / "tests-in-docker.yml").resolve(),
+        state={"folder": str(repo)},
+        config=CircuitryConfig(),
+        raise_on_error=False,
+    )
+    assert not result.ok
+    assert "expect failed" in (result.error or "")
+
+
+def test_the_trust_chapter_says_what_its_documents_ask_for() -> None:
+    text = (GUIDEBOOK / "12-trust.md").read_text("utf-8")
+    words = text.split("## Six words")[1].split("## ")[0]
+    assert re.findall(r"^\| `([\w-]+)` \|", words, re.MULTILINE) == list(CAPABILITIES)
+
+    (asked,) = re.findall(r"^It uses: (.*)$", text, re.MULTILINE)
+    todos = yaml.safe_load(_blocks("12-trust", "yaml")[0])
+    needed = required_capabilities(todos, root_path=None, runtime=None)
+    assert asked == ", ".join(sorted(needed))
 
 
 def test_the_profile_gives_the_easy_steps_the_small_model() -> None:
