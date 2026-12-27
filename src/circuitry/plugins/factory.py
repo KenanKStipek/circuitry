@@ -375,9 +375,10 @@ def _build_pdf_render(cfg: dict[str, Any]) -> ToolPlugin:
     return _pdf_render_mod.PdfRenderPlugin()
 
 
+# Reads the default engine and where each engine is from
+# runtime.plugins.web_search; the keys come from the environment only.
 def _build_web_search(cfg: dict[str, Any]) -> ToolPlugin:
-    del cfg
-    return _web_search_mod.WebSearchPlugin()
+    return _web_search_mod.make_plugin(cfg)
 
 
 def _build_weather(cfg: dict[str, Any]) -> ToolPlugin:

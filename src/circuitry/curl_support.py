@@ -149,7 +149,7 @@ def curl_failure_message(
     itself before passing it in, through the same function.
     """
     secrets = [s for s in secrets if s]
-    stderr = _strip_retry_after_marker(stderr)
+    stderr = _strip_markers(stderr)
     stdout = _mask_secrets(stdout, secrets)
     stderr = _mask_secrets(stderr, secrets)
     detail = parse_error_body(stdout) or stderr.strip() or "no response body"
@@ -258,6 +258,13 @@ _RETRY_AFTER_WRITE_OUT_FORMAT = (
 )
 _RETRY_AFTER_LINE_RE = re.compile(re.escape(_RETRY_AFTER_MARKER) + r"(.*)")
 
+# The same for the response's HTTP status, for a caller that asks for it
+# (`run_curl`'s `report_status`): curl itself only names a 4xx/5xx, and a
+# redirect, which it doesn't follow here, looks like a success.
+_HTTP_STATUS_MARKER = "circuitry-http-status:"
+_HTTP_STATUS_WRITE_OUT_FORMAT = "%{stderr}" + _HTTP_STATUS_MARKER + "%{http_code}\n"
+_HTTP_STATUS_LINE_RE = re.compile(re.escape(_HTTP_STATUS_MARKER) + r"(\d{3})")
+
 #: The real `subprocess.Popen` class, captured at import time. The
 #: curl-version probe below must always exercise the actual installed
 #: curl, never a test's faked response for the request call `run_curl`
@@ -315,11 +322,19 @@ def extract_retry_after(stderr: str) -> str | None:
     return value or None
 
 
-def _strip_retry_after_marker(text: str) -> str:
-    """``text`` with any ``_RETRY_AFTER_MARKER`` line removed — so the
-    marker :func:`run_curl` writes to stderr on every call never leaks into
-    a failure message built from that stderr."""
-    lines = [ln for ln in text.splitlines() if not ln.startswith(_RETRY_AFTER_MARKER)]
+def extract_http_status(stderr: str) -> int | None:
+    """The HTTP status of the response that ``run_curl(report_status=True)``
+    captured on ``stderr``. ``None`` when there was no HTTP response."""
+    match = _HTTP_STATUS_LINE_RE.search(stderr or "")
+    return (int(match.group(1)) or None) if match else None
+
+
+def _strip_markers(text: str) -> str:
+    """``text`` without the lines that :func:`run_curl` has curl write to
+    stderr (``_RETRY_AFTER_MARKER``, ``_HTTP_STATUS_MARKER``), so that they
+    never leak into a failure message built from that stderr."""
+    markers = (_RETRY_AFTER_MARKER, _HTTP_STATUS_MARKER)
+    lines = [ln for ln in text.splitlines() if not ln.startswith(markers)]
     return "\n".join(lines)
 
 
@@ -375,6 +390,7 @@ def _build_config_and_cmd(
     extra_args: Sequence[str] = (),
     fail: bool = True,
     form_fields: Sequence[tuple[str, str]] = (),
+    report_status: bool = False,
 ) -> tuple[bytes, list[str]]:
     """``(config_bytes, cmd)`` shared by :func:`run_curl` and
     :func:`run_curl_streaming`: the same ``--config`` file content, the
@@ -424,8 +440,11 @@ def _build_config_and_cmd(
         "--max-time",
         str(int(timeout_seconds)),
     ]
-    if _curl_supports_retry_after_header():
-        cmd += ["--write-out", _RETRY_AFTER_WRITE_OUT_FORMAT]
+    write_out = _RETRY_AFTER_WRITE_OUT_FORMAT if _curl_supports_retry_after_header() else ""
+    if report_status:
+        write_out += _HTTP_STATUS_WRITE_OUT_FORMAT
+    if write_out:
+        cmd += ["--write-out", write_out]
     if data is not None:
         cmd += ["--data-binary", "@-"]
     cmd += list(extra_args)
@@ -440,6 +459,7 @@ def run_curl(
     timeout_seconds: int,
     form_fields: Sequence[tuple[str, str]] = (),
     text: bool = True,
+    report_status: bool = False,
 ) -> subprocess.CompletedProcess[Any]:
     """Run curl with ``-q`` first, the URL, headers and any
     ``form_fields`` off argv, and ``data`` (if given) on stdin.
@@ -460,6 +480,8 @@ def run_curl(
     on PATH — callers translate that into their own error. ``text=False``
     (issue #818: ``comfyui``'s own image download) returns
     ``stdout``/``stderr`` as ``bytes``, for a binary response body.
+    *report_status* has curl write the response's HTTP status to ``stderr``
+    too, for :func:`extract_http_status`.
     """
     config_bytes, cmd = _build_config_and_cmd(
         url=url,
@@ -467,6 +489,7 @@ def run_curl(
         data=data,
         timeout_seconds=timeout_seconds,
         form_fields=form_fields,
+        report_status=report_status,
     )
     if os.name == "nt":
         return _run_curl_windows(cmd, config_bytes, data, text=text)

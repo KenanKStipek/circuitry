@@ -133,6 +133,10 @@ class ToolResult:
     #: json`` on a subprocess-family plugin). ``runtime.state.parsed_stdout:
     #: drop`` keeps such a ``stdout`` out of state (#592).
     stdout_parsed: bool = False
+    #: What the user should know about a call that succeeded. ToolRuntime logs
+    #: each one and records them in ``meta.warnings``, and the effect's ``end``
+    #: line in ``--events`` carries them.
+    warnings: tuple[str, ...] = ()
 
 
 def _as_bool(value: Any, *, default: bool = False) -> bool:
