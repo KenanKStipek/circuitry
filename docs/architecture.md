@@ -130,14 +130,14 @@ circuitry/
 │   └── api.py                run_orchestration and the rest of the public SDK
 ├── tests/                    pytest, mirroring src/ (core, cli, adapters, plugins, docs, integration)
 ├── docs/
-│   ├── guidebook/            the Guidebook — fourteen chapters, the grammar, PDF and EPUB builds
+│   ├── guidebook/            the Guidebook — twenty chapters, the appendices, the example files, PDF and EPUB builds
 │   ├── orchestration-reference.md    the field-by-field reference for every effect
 │   ├── assets/               figures
 │   └── examples/             runnable routing and profile examples
 ├── editor/                   VS Code syntax highlighting for orchestration YAML
 ├── electricity/              electricity — a preview Rust runner for orchestrations (its own Cargo workspace)
 ├── oscilloscope/             osi (oscilloscope) — a preview terminal UI that watches a run (its own Cargo workspace)
-├── scripts/                  install.sh, the curation smoke test, the changelog compiler and checker, the guidebook build
+├── scripts/                  install.sh, the curation smoke test, the changelog compiler and checker, the guidebook build and its generated appendices
 ├── changelog.d/              one changelog fragment per change, compiled at release
 ├── .claude/                  the /cof slash command and agent settings
 ├── CHANGELOG.md · CONTRIBUTING.md · RELEASING.md · SECURITY.md · CODE_OF_CONDUCT.md

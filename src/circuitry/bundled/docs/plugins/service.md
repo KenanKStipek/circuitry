@@ -156,7 +156,7 @@ default `~/.config/circuitry/services` (beside the global config):
 
 A service outlives the run on purpose — a later run can use it, or stop it.
 To stop it when the run ends, win or lose, put the `stop` in a
-[`finally:`](../guidebook/05-errors.md#finally--cleanup-that-always-runs)
+[`finally:`](../guidebook/06-errors.md#finally--cleanup-that-always-runs)
 block. `finally:` runs on success, on failure and on Ctrl-C/SIGTERM. A
 second Ctrl-C while `finally:` runs exits at once: the service then keeps
 running with its record, and a later `stop` still finds it.

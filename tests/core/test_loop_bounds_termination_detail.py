@@ -1,7 +1,7 @@
 """`termination.detail` on the each-loop bounds-check error path.
 Regression suite for #304.
 
-Guidebook ch.7 says of the ``error`` termination reason: "the loop failed;
+Guidebook ch. 8 says of the ``error`` termination reason: "the loop failed;
 ``termination.detail`` and ``meta.error`` say why". That already held when a
 pass itself raised (the ``except`` path in ``core/loop.py`` writes
 ``termination.detail``). It did not hold when an ``each`` collection is
