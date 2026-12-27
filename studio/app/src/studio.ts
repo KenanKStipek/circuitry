@@ -96,6 +96,8 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       if (from.name === used()) use(made);
       setPreviewed(made.name);
       setScreen("settings");
+      // In a narrow window its colors are behind the list.
+      setDrawerOpen(false);
     };
     own.askCopy(title, from, go);
   };
