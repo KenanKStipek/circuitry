@@ -90,7 +90,8 @@ use electricity_bytecode::{
 use electricity_compiler::library_sources::{Entry, Registry};
 use electricity_compiler::prompt_files::leads_into;
 use electricity_compiler::use_children::{
-    NamedUse, find_file, not_found_message, two_files_warning,
+    NamedUse, find_file, find_orchestration_file, is_surely_a_path, not_found_message,
+    two_files_warning,
 };
 use electricity_compiler::{bundled, library};
 use electricity_config::default_models;
@@ -658,7 +659,8 @@ enum Found {
 /// `core/use.py::UseRuntime._find_orchestration`: what the `use` effect *name*
 /// names by *source*, which is no `inline:` one. A `ref:` is looked up in the
 /// user's libraries, a `path:` on the disk, an `orchestration:` on the disk and
-/// then in the libraries.
+/// then in the libraries. A plain name in a library's document is never one of the
+/// user's files.
 fn find_orchestration(
     name: &str,
     source: &UseSource,
@@ -666,7 +668,6 @@ fn find_orchestration(
     runtime_config: &Value,
 ) -> Result<Found, String> {
     let came_in = library::came_in(runtime_config);
-    let find_file = |value| find_file(value, Some(orchestration_dir), came_in);
     match source {
         UseSource::Ref(value) => {
             let entry = find_library_entry(name, value, runtime_config)?;
@@ -683,13 +684,13 @@ fn find_orchestration(
             })
         }
         UseSource::Path(value) => {
-            let file = find_file(value);
+            let file = find_file(value, Some(orchestration_dir), came_in);
             check_file_reach(name, value, file.as_deref(), runtime_config)?;
             file.map(Found::File)
                 .ok_or_else(|| not_found_message("path", name, value))
         }
         UseSource::Orchestration(value) => {
-            let file = find_file(value);
+            let file = find_orchestration_file(value, Some(orchestration_dir), came_in);
             // (A file that the document may not open is as good as none, or
             // what runs would tell it that there is one.)
             let may_open = |file: &Path| {
@@ -700,7 +701,9 @@ fn find_orchestration(
                     return Ok(Found::Entry(entry));
                 }
             }
-            check_file_reach(name, value, file.as_deref(), runtime_config)?;
+            if is_surely_a_path(value) {
+                check_file_reach(name, value, file.as_deref(), runtime_config)?;
+            }
             file.map(Found::File)
                 .ok_or_else(|| not_found_message("orchestration", name, value))
         }

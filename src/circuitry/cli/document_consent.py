@@ -47,7 +47,7 @@ from ..core.cycle_check import (
     Child,
     iter_use_children,
     load_orch,
-    names_a_missing_file,
+    names_the_users_file,
     uses,
 )
 from ..core.prompt_files import document_folder, document_path, path_is_inside
@@ -168,6 +168,22 @@ def approval_for(
     uses nothing keeps the digest of its own bytes.
     """
     return _approve(path, orch, runtime=runtime, file_cache=file_cache, known={}, nested=False)
+
+
+def _approval_now(
+    path: Path,
+    orch: dict[str, Any],
+    *,
+    runtime: dict[str, Any] | None,
+    file_cache: dict[Path, bytes] | None,
+) -> Approval | None:
+    """:func:`approval_for` before a run; ``None`` where a file that the
+    document uses can't be read. No yes is about that one, and the answer is no
+    other than where the file isn't there."""
+    try:
+        return approval_for(path, orch, runtime=runtime, file_cache=file_cache)
+    except OSError:
+        return None
 
 
 def _approve(
@@ -390,27 +406,35 @@ def required_capabilities(
     *of_library*: a library's document asks here for itself, so a ``use:
     path:`` to a file outside the folder it came in
     (:func:`~circuitry.cli.library_sources.library_root`) reads one of the
-    user's, ``fs-read``. So does one to a file that isn't there: a document
-    that ran only then would know that.
+    user's, ``fs-read``, and so does a library entry that is a link to one. It
+    is the same where nothing is there: a document that ran only then would know
+    that.
     """
+    from ..core.library_ref import build_registry
     from ..plugins.capabilities import FS_READ
     from .library_sources import library_root
 
     required = set(document_capabilities(orch))
+    registry = build_registry(runtime)
     came_in = None
     if of_library and root_path is not None:
         came_in = library_root(root_path, runtime=runtime)
     children = iter_use_children(
-        orch, root_path=root_path, came_in=came_in, runtime=runtime, file_cache=file_cache
-    )
+        orch, root_path=root_path, came_in=came_in, runtime=runtime, registry=registry,
+        file_cache=file_cache,
+    )  # fmt: skip
     for child in children:
         required |= document_capabilities(child.orch)
         if child.outside:
             required.add(FS_READ)
-    if came_in is not None and root_path is not None:
+    files = []
+    if came_in is not None and root_path is not None and FS_READ not in required:
         files = _files_of(orch, root_path, came_in, children)
-        if any(names_a_missing_file(each, folder=at, came_in=root) for each, at, root in files):
-            required.add(FS_READ)
+    if any(
+        names_the_users_file(each, folder=at, came_in=root, registry=registry)
+        for each, at, root in files
+    ):
+        required.add(FS_READ)
     return frozenset(required)
 
 
@@ -419,14 +443,14 @@ class RefChildRequirement:
     """One library entry that the user's own document uses, and what it needs.
 
     *label* and *digest* identify the child itself (its own path and
-    :attr:`Approval.digest`) — consent for it is recorded independently of
-    whatever document pulled it in, so the same library entry used from two
-    different parents is asked about once.
+    :attr:`Approval.digest`, ``None`` where a file that it uses can't be read)
+    — consent for it is recorded independently of whatever document pulled it in,
+    so the same library entry used from two different parents is asked about once.
     """
 
     label: str
     path: Path
-    digest: str
+    digest: str | None
     required: frozenset[str]
 
 
@@ -474,13 +498,12 @@ def ref_child_requirements(
             # respecting that child's own `on_error`/`validate:`; this
             # static pre-scan just has nothing to add from it.
             continue
+        approval = _approval_now(path, entry, runtime=runtime, file_cache=file_cache)
         out.append(
             RefChildRequirement(
                 label=str(path),
                 path=path,
-                digest=approval_for(
-                    path, entry, runtime=runtime, file_cache=file_cache
-                ).digest,
+                digest=approval.digest if approval is not None else None,
                 required=required_capabilities(
                     entry,
                     root_path=path,
@@ -504,7 +527,7 @@ def refusal_message(label: str, missing: frozenset[str]) -> str:
 
 def resolve_consent(
     label: str,
-    digest: str,
+    digest: str | None,
     required: frozenset[str],
     *,
     store_path: Path,
@@ -514,18 +537,22 @@ def resolve_consent(
 ) -> frozenset[str]:
     """Ensure *required* is consented for *digest*, prompting or raising as
     needed, and return the capability set now on record for it (at least
-    *required*). A yes is recorded for *also_for* too.
+    *required*). A yes is recorded for *also_for* too. Without a *digest* there
+    is nothing to record one under, and nobody is asked.
 
     Raises :class:`DocumentConsentError` when *required* is not already
     consented, not covered by *allow_capabilities*, and either no *prompt*
     was given (a non-interactive run) or the user declined.
     """
-    consented = consented_capabilities(digest, store_path=store_path) or frozenset()
+    consented = None
+    if digest is not None:
+        consented = consented_capabilities(digest, store_path=store_path)
+    consented = consented or frozenset()
     allowed_override = allow_capabilities or frozenset()
     missing = required - consented - allowed_override
     if not missing:
         return consented | allowed_override
-    if prompt is None:
+    if prompt is None or digest is None:
         raise DocumentConsentError(refusal_message(label, missing))
     if not prompt(label, required):
         raise DocumentConsentError(
@@ -604,19 +631,20 @@ def enforce_consent(
             file_cache=file_cache,
         )
         if required:
-            approval = approval_for(
+            approval = _approval_now(
                 orchestration_path, orch, runtime=runtime, file_cache=file_cache
             )
             ceiling = resolve_consent(
                 str(orchestration_path),
-                approval.as_root,
+                approval.as_root if approval is not None else None,
                 required,
                 store_path=store_path,
                 allow_capabilities=allow_capabilities,
                 prompt=prompt,
-                also_for=[approval.digest],
+                also_for=[approval.digest] if approval is not None else [],
             )
-            return Granted(ceiling=ceiling, files=approval.files)
+            files = approval.files if approval is not None else {}
+            return Granted(ceiling=ceiling, files=files)
         return Granted(ceiling=allow_capabilities or frozenset(), files={})
 
     for child in ref_child_requirements(

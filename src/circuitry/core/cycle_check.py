@@ -81,15 +81,15 @@ def _text_in(effect: dict[str, Any], field: str) -> str:
 def collect_use_refs(orch: dict[str, Any]) -> list[tuple[str, str]]:
     """Return a list of (kind, value) for every `use` effect referencing a file/library entry.
 
-    Skips inline-mode uses. Kind is 'ref' or 'path'; for the deprecated
-    'orchestration' field, kind is 'path' (we treat it as filesystem-or-bundled).
+    Skips inline-mode uses. Kind is the field that names it: 'ref', 'path' or
+    the deprecated 'orchestration', which is a file or else a library entry.
     """
     out: list[tuple[str, str]] = []
     for effect in _use_effects(orch):
-        if ref := _text_in(effect, "ref"):
-            out.append(("ref", ref))
-        elif path := _text_in(effect, "path") or _text_in(effect, "orchestration"):
-            out.append(("path", path))
+        for kind in ("ref", "path", "orchestration"):
+            if value := _text_in(effect, kind):
+                out.append((kind, value))
+                break
     return out
 
 
@@ -122,14 +122,16 @@ def follow_use(
     registry: LibraryRegistry | None,
     runtime: dict[str, Any] | None,
 ) -> Followed | None:
-    """Where a `ref:` / `path:` value leads, or None if nowhere, and what kind
-    of document is there: the distinction
-    ``core.use.UseRuntime._is_library_child`` makes at run time.
+    """Where the *value* of a `ref:`, a `path:` or an `orchestration:` leads
+    (*kind*), or None if nowhere, and what kind of document is there: the
+    distinction ``core.use.UseRuntime._is_library_child`` makes at run time.
+    What a template in a library's document will name isn't known before it runs,
+    and what is there by the name of its text is no answer.
 
     `ref:` goes through the library registry (cross-source, cache paths
     included); `path:` keeps its filesystem-first chain, the one the run
-    itself uses (`core.use.resolve_filesystem_use_path`, shared here so this
-    walk can't drift from it), with a library lookup as the final fallback,
+    itself uses (`core.use.resolve_use_file`, shared here so this walk
+    can't drift from it), with a library lookup as the final fallback,
     which only the legacy `orchestration:` field has in a run. An unfetched
     remote source leads nowhere here — a missing cache is preflight's error to
     raise, not a cycle. *came_in* is that of the document naming it. Without a
@@ -137,11 +139,13 @@ def follow_use(
     path."""
     from ..cli.library_sources import library_root
     from .library_ref import LibraryRefError, resolve_ref
-    from .use import resolve_filesystem_use_path
+    from .use import resolve_use_file
 
+    if came_in is not None and "{{" in value:
+        return None
     on_disk = None
     if kind != "ref":
-        on_disk = resolve_filesystem_use_path(value, document_dir=parent_dir, came_in=came_in)
+        on_disk = resolve_use_file(kind, value, document_dir=parent_dir, came_in=came_in)
     if on_disk is not None and (
         came_in is not None or registry is None or not registry.is_cache_path(on_disk)
     ):
@@ -299,6 +303,7 @@ def iter_use_children(
     runtime: dict[str, Any] | None = None,
     came_in: Path | None = None,
     into_entries: bool = True,
+    registry: LibraryRegistry | None = None,
     file_cache: dict[Path, bytes] | None = None,
 ) -> list[Child]:
     """Every orchestration statically reachable from root_orch through `use`.
@@ -311,17 +316,18 @@ def iter_use_children(
     exists at run time, where `UseRuntime` checks the rendered document again.
     *came_in* is the folder that the root came in, for a library's document
     outside the library cache. *into_entries* false: not what a library entry
-    uses in turn.
+    uses in turn. *registry* is that of *runtime*, where the caller has it.
     """
     from .library_ref import build_registry
 
-    registry = build_registry(runtime)
+    registry = registry or build_registry(runtime)
     folder, came_in = _start(root_path, came_in, registry=registry, runtime=runtime)
     # The same file or text can lead to others from another folder, and be
-    # another document under another format or as a library's.
+    # another document under another format or as a library's. Reached from
+    # outside (`Followed.outside`), it is another find.
     seen: set[tuple[Any, ...]] = set()
     if root_path is not None:
-        seen.add((document_path(root_path), root_path.suffix.lower(), came_in, False))
+        seen.add((document_path(root_path), root_path.suffix.lower(), came_in, False, False))
     out: list[Child] = []
 
     def visit(orch: dict[str, Any], folder: Path | None, came_in: Path | None) -> None:
@@ -332,7 +338,8 @@ def iter_use_children(
             )  # fmt: skip
             if found is None:
                 continue
-            key = (found.path, found.named.suffix.lower(), found.came_in, found.is_entry)
+            suffix = found.named.suffix.lower()
+            key = (found.path, suffix, found.came_in, found.is_entry, found.outside)
             if key in seen:
                 continue
             seen.add(key)
@@ -392,28 +399,30 @@ def uses(
     return out
 
 
-def names_a_missing_file(orch: dict[str, Any], *, folder: Path, came_in: Path) -> bool:
-    """Whether a library's document *orch* names a file by its path, itself or
-    in an ``inline:`` child, that isn't there. The run looks for it where its
-    user is, too, and has the same answer for it as for one of the user's
-    (``core.use.UseRuntime._check_file_reach``). An ``orchestration:`` that is
-    no file can be the name of a library entry, unless it ends like a file's, is
-    a whole path or has a ``..`` in it. *folder* is where its paths lead from,
-    *came_in* the one it came in."""
-    from ..cli.orchestration_loader import ORCHESTRATION_SUFFIXES
-    from .use import resolve_filesystem_use_path
+def names_the_users_file(
+    orch: dict[str, Any], *, folder: Path, came_in: Path, registry: LibraryRegistry
+) -> bool:
+    """Whether a library's document *orch*, itself or in an ``inline:`` child,
+    names a place where only a file of the user's can be, though nothing may be
+    there. That is a path to a file that isn't there: the run looks for it where
+    its user is, too, and has the same answer for it as for one of the user's
+    (``core.use.UseRuntime._check_file_reach``). It is also a library entry that
+    is a link out of the libraries, wherever that leads
+    (``LibraryRegistry.leads_to_the_users``). An ``orchestration:`` is a path
+    where it is surely one, and else the name of an entry. *folder* is where the
+    document's paths lead from, *came_in* the one it came in."""
+    from .use import is_surely_a_path, resolve_use_file
 
-    for effect in _use_effects(orch):
-        path, legacy = _text_in(effect, "path"), Path(_text_in(effect, "orchestration"))
-        is_a_file = legacy.suffix.lower() in ORCHESTRATION_SUFFIXES
-        if not path and (is_a_file or legacy.is_absolute() or ".." in legacy.parts):
-            path = str(legacy)
-        if not path or "{{" in path or _text_in(effect, "ref"):
+    for kind, value in collect_use_refs(orch):
+        if "{{" in value:
             continue
-        if resolve_filesystem_use_path(path, document_dir=folder, came_in=came_in) is None:
+        if kind != "ref" and resolve_use_file(kind, value, document_dir=folder, came_in=came_in):
+            continue  # It is there: `Followed.outside` says whose it is.
+        is_a_path = kind == "path" or (kind == "orchestration" and is_surely_a_path(value))
+        if is_a_path or registry.leads_to_the_users(value, came_in):
             return True
     return any(
-        names_a_missing_file(child, folder=folder, came_in=came_in)
+        names_the_users_file(child, folder=folder, came_in=came_in, registry=registry)
         for _effect, _text, child in inline_children(orch)
     )
 
@@ -451,7 +460,7 @@ def iter_use_path_children(
 
     def visit(orch: dict[str, Any], parent_dir: Path | None) -> None:
         for kind, value in collect_use_refs(orch):
-            if kind != "path":
+            if kind == "ref":
                 continue
             named = resolve_filesystem_use_path(value, document_dir=parent_dir)
             resolved = document_path(named) if named is not None else None
@@ -664,7 +673,7 @@ def check_use_path_children(
     from .use import (
         orchestration_not_found_message,
         path_not_found_message,
-        resolve_filesystem_use_path,
+        resolve_use_file,
         two_files_warning,
     )
 
@@ -734,9 +743,8 @@ def check_use_path_children(
                 is_path = False
                 value = str(effect.get("orchestration")).strip()
 
-            resolved = resolve_filesystem_use_path(
-                value, document_dir=document_dir, came_in=came_in
-            )
+            field = "path" if is_path else "orchestration"
+            resolved = resolve_use_file(field, value, document_dir=document_dir, came_in=came_in)
             message = two_files_warning(
                 name,
                 value,
@@ -744,10 +752,10 @@ def check_use_path_children(
                 document_dir=document_dir,
                 came_in=came_in,
             )
-            if message is not None:
+            if message is not None and resolved is not None:
                 key = None
                 if orch is root_orch:
-                    key = "path" if is_path else "orchestration"
+                    key = field
                 problem = ChildProblem("", message, root_step[0], True, key)
                 if problem not in two_files_warnings:
                     two_files_warnings.append(problem)
@@ -908,13 +916,10 @@ def check_use_path_children(
         entry = load_orch(found.named, file_cache=file_cache)
         report_unknown_tools(entry, found.path, tolerant)
         for effect, effect_tolerant in _use_effects_by_tolerance(entry, tolerant=tolerant):
-            ref = _text_in(effect, "ref")
-            path = _text_in(effect, "path") or _text_in(effect, "orchestration")
-            if ref or path:
-                kind = "ref" if ref else "path"
-                visit_entry(
-                    kind, ref or path, found.path.parent, effect_tolerant, found.came_in
-                )
+            named = ((kind, _text_in(effect, kind)) for kind in ("ref", "path", "orchestration"))
+            kind, value = next((each for each in named if each[1]), ("", ""))
+            if value:
+                visit_entry(kind, value, found.path.parent, effect_tolerant, found.came_in)
 
     root_came_in = None
     if root_path is not None and is_cached(root_path):

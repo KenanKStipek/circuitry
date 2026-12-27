@@ -14,7 +14,7 @@ use crate::digest::{prompt_file_bytes, referenced_files, relative_label};
 use crate::library_sources::{Registry, wrong_source};
 use crate::project_root::default_project_root;
 use crate::prompt_files::{document_path, path_is_inside, resolve_prompt_file_path};
-use crate::use_children::{iter_use_children, load_child, names_a_missing_file, uses};
+use crate::use_children::{iter_use_children, load_child, names_the_users_file, uses};
 use electricity_config::required_capabilities;
 use electricity_platform::run_place;
 use electricity_value::{Dict, Value};
@@ -410,19 +410,22 @@ pub fn limits_of(
 /// `cli/document_consent.py::required_capabilities`, for the library document at
 /// *path*: what it and its statically reachable `use` children need. A `use:
 /// path:` to a file outside the folder it came in, or an entry that is a link to
-/// one, reads one of the user's, `fs-read`. So does a path to a file that isn't
+/// one, reads one of the user's, `fs-read`. It is the same where nothing is
 /// there: a document that ran only then would know that.
 pub fn needed_by(path: &Path, document: &Value, runtime: Option<&Value>) -> BTreeSet<String> {
     let came_in = library_root(path, runtime);
     let mut required = required_capabilities(document);
-    let mut reads = names_a_missing_file(document, Some(&folder_of(path)), Some(&came_in));
+    let registry = Registry::from_runtime(runtime).ok();
+    let names_one = |document: &Value, folder: Option<&Path>, came_in: &Path| {
+        names_the_users_file(document, folder, came_in, registry.as_ref())
+    };
+    let mut reads = names_one(document, Some(&folder_of(path)), &came_in);
     for child in iter_use_children(document, Some(path), Some(&came_in), runtime, true) {
         required.extend(required_capabilities(&child.document));
         reads |= child.outside;
         // (An `inline:` child's were looked for in the document it is in.)
-        if let Some(file) = &child.path {
-            let came_in = child.came_in.as_deref();
-            reads |= names_a_missing_file(&child.document, file.parent(), came_in);
+        if let Some((file, came_in)) = child.path.as_ref().zip(child.came_in.as_deref()) {
+            reads = reads || names_one(&child.document, file.parent(), came_in);
         }
     }
     if reads {

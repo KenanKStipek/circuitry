@@ -1381,8 +1381,12 @@ Some things need consent that are no tool effect:
   your disk already: it may name any file in that source's folder, or in the
   project around it. A file of the document's own, beside it or else from the
   folder you run it from, is taken before any of yours. A library entry that is
-  a link to a file in none of your libraries is such a file, too: without
-  `fs-read` it isn't there.
+  a link to a file in none of your libraries is such a file, too, wherever the link
+  leads: it needs `fs-read`, and without that it isn't there. So is a library's
+  `manifest.json` that is such a link: a `ref:` that is looked for in that library
+  needs `fs-read` then. The older `orchestration:` with a plain name
+  (`summary`, not `summary.yml` or `../summary`) never leads to a file of yours in such a
+  document, only to one of its own or to a library entry.
 - **What steps written at run time may use**, the `allow_tools` of a
   `reflector` or a `use: inline:`, is asked about up front with the rest.
 
