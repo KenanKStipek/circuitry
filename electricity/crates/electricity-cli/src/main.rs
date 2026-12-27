@@ -431,7 +431,9 @@ const OPTION_TABLE: &[OptionRow] = &[
         metavar: Some("path"),
         scope: Scope::Run,
         help: "End the run after this step, and after the question that comes right after it. \
-               That is a success, and --resume can go on from there.",
+               That is a success. --resume goes on from there by its own rules, and can run \
+               some finished steps again: see 'From a step, and up to a step' in the \
+               orchestration reference.",
     },
     OptionRow {
         flags: "--force",

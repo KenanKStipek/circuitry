@@ -2222,7 +2222,8 @@ Then each effect type's own extra keys, in this order:
   attempt's child effects are removed from under the node — kept in its own `attempts` entry
   when `record_children` is on — so the final node never mixes an earlier attempt's step (an
   `if` branch it alone took) with the deciding one's, in either `record_children` or
-  full-namespace mode. A `tool` or `prompt` effect is a leaf and has no child effects to clean
+  full-namespace mode. What an earlier pass of a loop without a name left there goes, too,
+  right before the child runs. A `tool` or `prompt` effect is a leaf and has no child effects to clean
   up this way.
 - **Written as soon as an attempt ends**, before the backoff wait — so `--live-state`, and (for
   a `use`) the effect's own `expect` and `inputs`, can read the attempts before the current
@@ -3797,7 +3798,9 @@ one: start there.
 **The value** of `--set` is text if the step's own value was text. For any other
 step it is read as JSON if it is JSON, like the value of an `-e`. `=@reply.txt`
 takes what is in the file, without the newline at its end. So a text that begins
-with `@` has to come from a file.
+with `@` has to come from a file. `--last` keeps what was typed, and leaves the value out if
+the step, or a group around it, has the name of a secret (`token`, `password`), as for an `-e`.
+In the state, it is a value like any other.
 
 **The earlier run** comes from `--state <file>`, `--resume last`, `--resume
 <run-id>` or `--last`, and its file is never written to: `--out` says where the
@@ -3823,10 +3826,16 @@ only has the sum of what its `while` questions took, not each one. So if the run
 in one of its passes, the questions before that pass are in neither. The
 line `Reused:` at the end of `cof run` has it too, and so does the `reused` line of
 [`--events`](#watching-a-run-cof-run---events). A run that `--until` ended is a success, with
-exit code 0. `runtime.last_run.stopped_after` names the step, and `--resume` goes
-on from there. Everything after the step then runs, also what an earlier run had
-finished, if this one began with a saved state. If the run never got to the step, it went to its end, and a
-warning says so.
+exit code 0. `runtime.last_run.stopped_after` names the step. If the run never got to the
+step, it went to its end, and a warning says so.
+
+**To go on after `--until`**, use `--resume`. Everything after the step then runs, also what
+an earlier run had finished, if this one began with a saved state. `--resume` [follows its own
+rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name and an
+unfinished branch of a tree begin again, and so does a step that failed, with all that comes
+after it. So a step that has sent a mail can send it a second time. To go on right after the
+step, give it its own value with `--set`: that is refused only in a group that [starts again as
+a whole](#starts-again-as-a-whole).
 
 **Another model for one prompt**, without a change of the document, is a
 [profile](profiles.md):
@@ -3842,6 +3851,7 @@ cof run bug.yml --state run.json --profile try --out try.json \
   --from prime.fix.iter_1.review --until prime.fix.iter_1.review
 ```
 
+<a id="starts-again-as-a-whole"></a>
 **What starts again as a whole.** Some groups can't be entered in the middle. The
 run then starts at the first step of the group, and a warning says so:
 
@@ -3870,18 +3880,29 @@ that document hasn't changed. In a `flow: tree` group or loop, the other branche
 that finished are kept, also with a failure that `on_error` passed over. The ones that
 didn't finish run again from their start, and then what comes after the group.
 
+If the step is in a `use` with `retries` and fails, the next attempt runs the whole document
+again, also what comes before the step.
+
+**What has changed since.** A profile can disable a step that is reused: it stays as it was
+recorded. If a loop has fewer passes now than the one that the run starts in, because of an
+`-e` or a lower `max_iterations`, the run ends with an error before anything of the loop has
+run. No `on_error` passes that over.
+
 **`finally:` runs as always**, also after `--until`, and can't be named in any of the three
 options. That matters for a step that uses what the group's own `finally:` removes, such
 as a copy of a repository or a server. The earlier run has removed it, and
 `--from` that step finds nothing. Start at the step that makes it, or give the group
 `resume: restart`: then every `--from` into it starts there. The same goes for files that a
-reused step has written: nobody checks whether they are still there.
+reused step has written: nobody checks whether they are still there, and `{{_timestamp}}` is
+new in each run, so a path with it in it is another one now.
 
 **A reflector** goes on in the plan that is recorded. After `--until` a step of a plan,
 use `--from` to go on in that plan; `--resume` lets it plan anew. Each planning writes over
 what the one before left under `inner`, which the planner may read, so a run can't start in a
 planning that has one before it in `meta.iterations`, or in a plan after which the reflector
-planned again: the error says to start at the reflector.
+planned again: the error says to start at the reflector. It says so, too, for a plan that
+never ran, because it was refused or said that it was done, and for one with more steps than
+`max_effects`.
 
 **Tools.** Only the tools that a step still needs have to be there. A step that is
 reused doesn't need its own any more.

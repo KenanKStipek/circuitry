@@ -1299,7 +1299,10 @@ first attempt). Each retry starts from a clean node: from the second
 attempt on, the previous attempt's child effects are removed from under the
 node first (kept in its own `attempts` entry when `record_children` is on),
 so the final node never mixes an earlier attempt's step with the deciding
-one's, in either `record_children` or full-namespace mode. Reset at the
+one's, in either `record_children` or full-namespace mode. The first attempt
+removes what is there of an earlier run of the effect (a pass of an unnamed
+loop, a `--state`) once its inputs are rendered, right before the child
+runs. `meta.attempts` is reset at the
 start of every pass, same as `expect`/`retries_used`. A `--resume`d,
 unfinished retried `use` lists only the resumed run's attempts, as
 `retries_used` counts them. Ported in `electricity-vm::exec::use_` the same
@@ -2183,6 +2186,15 @@ its form), and what is reused. A corpus that Python writes compares the two
   in a named loop, every pass before has finished. Otherwise the error names the effect
   that the run ended at. The branches of a `flow: tree` don't wait for each other: those
   that have ended, in the same sense, are kept, and all that another one wrote is dropped.
+  So it is with the passes of a named `flow: tree` loop: those in `completed_passes`, and,
+  unless its `on_error` is `fail`, those in `failed_passes`.
+- What is reused stays as it was recorded, also where a profile disables the effect now.
+- The pass that the cursor names may be gone when the run gets to the loop: other inputs, or
+  a lower `max_iterations` with `--force`. The run then ends before a pass begins, with an
+  error like the one of a `use` whose document has changed: no `on_error` passes it over
+  (`ChildChangedError`, `VmError::ChildChanged`). The same goes for the iteration of a
+  reflector. In a loop without a name the number comes from its record, so `rewind` also cuts
+  the record's `passes` down to it.
 - What comes after the step is dropped from the state: nodes, passes,
   `completed_passes`, `failed_passes`, `pass_labels`, `last`, `collected`,
   records of `meta.unnamed`, plans, and in `runtime.library_refs` the entries that only
@@ -2194,9 +2206,15 @@ its form), and what is reused. A corpus that Python writes compares the two
   runs in the same `inner` node, and its planner can read what the one before left there. No
   copy of that is kept. So a start is refused in a plan if the reflector has planned again
   since, and in a planning that had one before it: iteration 1 or later, or iteration 0
-  after a `--resume`, when `meta.iterations` still has the plans of the failed run.
+  after a `--resume`, when `meta.iterations` still has the plans of the failed run. A start
+  is refused, too, in a plan that never ran, since what stands under `generated` in its place
+  is from another one: its record has `stop`, or an `error` that begins with `invalid_plan` or
+  `parse_failed`, or with `generated_exec_failed` while the plan's node has no `meta.inputs`.
+  And in a plan with more steps than `max_effects`, which is only checked where a plan is made.
 - In a `use`, the child's document has to have the recorded
-  `orchestration_sha256`, both when the start is looked for and when the run gets there.
+  `orchestration_sha256`, both when the start is looked for and when the run gets there. If
+  the `use` failed before its first step (`meta.error`, and `meta.inputs` is null), no step in
+  it can be named.
 - `--until` is no cancellation. When the step has ended, the list of effects around it
   stops: it asks the question that comes next (the condition of a following
   `if`, or the `while` after the last step of a pass) and starts nothing more.
