@@ -237,6 +237,7 @@ prime.<name>.meta.fallback_attempts      # the provider attempt chain, each with
                                          # dispatch carried them, and, for one that answered but
                                          # was unusable, a size-capped raw_reply
 prime.<name>.meta.finish_reason          # the provider's stop reason, when it reports one
+prime.<name>.meta.citations              # the sources of the answer, from an adapter that searches the web (perplexity)
 prime.<name>.meta.warnings               # present only when something needs saying: a reply
                                          # cut off at the length limit, options an adapter ignored
 prime.<name>.meta.assets                 # present only with image assets: path, size, sha256

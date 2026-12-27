@@ -14,9 +14,15 @@ All adapters must implement:
 - `tokens_received`: `int | None` and non-negative when present
 - `finish_reason`: `str | None` — the provider's own stop reason (`stop`,
   `length`, `end_turn`, `max_tokens`, ...) when it reports one. The runtime
-  records it as `meta.finish_reason` and warns on `length`/`max_tokens`.
+  records it as `meta.finish_reason` and warns on `length`/`max_tokens`/`max_output_tokens`.
 - `warnings`: `tuple[str, ...]`, default empty — what the adapter could not
   honour, recorded on `meta.warnings`.
+- `cost_usd`: `float | None` — the call's cost in US dollars, when the provider
+  reports it. Recorded as `meta.cost_usd`.
+- `citations`: `tuple[dict, ...] | None` — the sources of the answer, `{title,
+  url}` each with whatever else is worth keeping, in the order the text refers
+  to them. Empty when a provider that can search didn't; `None`, the default,
+  for one that reports no sources. Recorded as `meta.citations`.
 
 ### Generation options
 
