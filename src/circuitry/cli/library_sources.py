@@ -291,9 +291,13 @@ class FolderSource:
         """Every name of an orchestration in the folder, in the order they win.
         One can be a link that leads nowhere, or a folder."""
         if self._known_places is None:
-            found: list[Path] = []
-            for suffix in FOLDER_SUFFIXES:
-                found.extend(self.path.rglob(f"*{suffix}"))
+            # (`Path.rglob` of Python 3.10 ends a folder at a link that it may not follow.)
+            found = [
+                Path(folder, name)
+                for folder, folders, files in os.walk(self.path)
+                for name in (*folders, *files)
+                if os.path.normcase(name).endswith(FOLDER_SUFFIXES)
+            ]
             self._known_places = sorted(
                 found, key=lambda p: p.relative_to(self.path).as_posix()
             )
