@@ -546,7 +546,7 @@ def _build_pdf(target: Path, work: Path, entries: Sequence[book_index.Entry], *,
         return made.name
 
     figure = work / FIGURE.name
-    figure.write_text(pictures.for_paper(FIGURE.read_text(encoding="utf-8")), encoding="utf-8")
+    figure.write_text(pictures.for_paper(FIGURE.read_text(encoding="utf-8"), gray=paper), encoding="utf-8")
     text = room_for_blocks(assemble(Path(picture(figure)), paper=paper, entries=entries))
     hidden: list[str] = []
     document = pages.for_pages(

@@ -7,7 +7,7 @@
   headheight=10pt,headsep=14pt,footskip=0pt]{geometry}
 \usepackage{etoolbox,graphicx,multicol}
 \usepackage{longtable,booktabs,array,calc}
-\usepackage{fvextra,framed}
+\usepackage{fvextra}
 
 % --- Faces ---------------------------------------------------------------
 \usepackage{fontspec}
@@ -56,11 +56,19 @@ $endfor$
 \setlength{\topsep}{0pt}
 \raggedbottom
 \widowpenalty=10000 \clubpenalty=10000 \displaywidowpenalty=10000 \@clubpenalty=10000
+% No paragraph ends with half a word, or a very short one, on a line of its own.
+\finalhyphendemerits=100000000 \parfillskip=0pt plus 0.9\textwidth
 \brokenpenalty=4000 \hbadness=10000 \vbadness=10000
 \providecommand{\tightlist}{\setlength{\itemsep}{2pt plus 1pt}\setlength{\parskip}{0pt}}
 \def\@listI{\leftmargin\leftmargini \parsep 0pt \topsep 0pt \itemsep 4pt plus 1pt}
 \let\@listi\@listI
 \setlength{\leftmargini}{16pt}
+% The first entry of a list stays with the second.
+\newcount\entriesseen
+\pretocmd{\@item}{\ifnum\entriesseen=\tw@ \@itempenalty-\@lowpenalty\fi \advance\entriesseen\@ne}{}{\errmessage{item}}
+\newcommand{\newlistofentries}{\entriesseen=\z@ \@itempenalty=\@M}
+\AtBeginEnvironment{itemize}{\newlistofentries}
+\AtBeginEnvironment{enumerate}{\newlistofentries}
 \renewcommand{\labelitemi}{\raisebox{0.15ex}{\small\textbullet}}
 
 % --- Code ----------------------------------------------------------------
@@ -114,8 +122,11 @@ $endif$
 \usepackage{titlesec,titletoc}
 \definecolor{quiet}{gray}{0.45}
 \newcommand{\bighead}{\headfont\bfseries\fontsize{24}{28}\selectfont\raggedright}
+% A large digit has more space at its left than the letters of the title below it.
+\newcommand{\atedge}[1]{\edef\@tempa{#1}\kern\dimexpr1.5pt-\expandafter\leftspace\@tempa\@nil\relax\@tempa}
+\def\leftspace#1#2\@nil{\XeTeXglyphbounds1 \XeTeXcharglyph`#1 }
 \titleformat{\chapter}[display]{}
-  {\lightheadfont\fontsize{66}{60}\selectfont\color{quiet}\thechapter}{16pt}{\bighead}
+  {\lightheadfont\fontsize{66}{60}\selectfont\color{quiet}\leavevmode\atedge{\thechapter}}{16pt}{\bighead}
 \titleformat{name=\chapter,numberless}[block]{\bighead}{}{0pt}{}
 \titlespacing*{\chapter}{0pt}{34pt}{34pt}
 \titlespacing*{name=\chapter,numberless}{0pt}{34pt}{26pt}
@@ -176,8 +187,8 @@ $endif$
   {\hfill\thecontentspage}[\nopagebreak]
 \titlecontents{chapter}[1.9em]{\addvspace{7pt}\headfont\fontsize{10}{12.8}\selectfont}
   {\contentslabel{1.9em}}{\hspace*{-1.9em}}{\hfill\tocpage}[\nopagebreak]
-\titlecontents{section}[4.9em]{\fontsize{9.2}{11.8}\selectfont}
-  {\contentslabel{2.8em}}{}{\tocdots\tocpage}
+\titlecontents{section}[5.4em]{\fontsize{9.2}{11.8}\selectfont}
+  {\contentslabel{3.3em}}{}{\tocdots\tocpage}
 
 % --- The index -----------------------------------------------------------
 % A mark says on which page it is; the script writes the index from that.

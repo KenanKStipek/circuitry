@@ -15,9 +15,15 @@ from pathlib import Path
 HEX = re.compile(r"#([0-9a-fA-F]{6})\b")
 
 
-def for_paper(svg: str) -> str:
+#: What the shape's own legend says on black, and what it has to say on white, and in gray.
+ON_WHITE = {"bright = the two base monads": "thick = the two base monads"}
+IN_GRAY = {"green ⟳ holds effects again · purple = composition · coral = the runtime loop · ": "⟳ goes round again · "}
+
+
+def for_paper(svg: str, *, gray: bool) -> str:
     """The *svg* of the language's shape, which is drawn on black, on white, with its light and dark changed
-    round. It stands sideways on a page of its own, so its smallest letters and lines have to be larger."""
+    round. It stands sideways on a page of its own, so its smallest letters and lines have to be larger.
+    With *gray* its legend doesn't speak of colors."""
 
     def turn(match: re.Match[str]) -> str:
         red, green, blue = (int(match[1][i : i + 2], 16) / 255 for i in (0, 2, 4))
@@ -25,6 +31,10 @@ def for_paper(svg: str) -> str:
         light = 1 - light if light < 0.35 else 0.05 + (1 - light) * 0.75
         return "#" + "".join(f"{round(part * 255):02x}" for part in colorsys.hls_to_rgb(hue, min(1.0, light), strong))
 
+    for said, instead in (ON_WHITE | (IN_GRAY if gray else {})).items():
+        if said not in svg:
+            raise ValueError(f"the shape's legend doesn't say any more: {said}")
+        svg = svg.replace(said, instead)
     ground = re.compile(r'<rect x="-20" y="-66"[^>]*/>\n?')
     svg = HEX.sub(turn, ground.sub("", svg, count=1))
     return svg.replace('font-size="13"', 'font-size="16"').replace('stroke-width="1"', 'stroke-width="1.5"')

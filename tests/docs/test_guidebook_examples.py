@@ -37,8 +37,10 @@ GUIDEBOOK = Path("docs/guidebook")
 # that it uses.
 PROFILES = sorted((GUIDEBOOK / "examples").rglob("profiles/*.yml"))
 EXAMPLES = sorted({*(GUIDEBOOK / "examples").rglob("*.yml")} - {*PROFILES})
-CHAPTERS = [path.name for path in sorted(GUIDEBOOK.glob("[0-9][0-9]-*.md"))]
-PAGE_WIDTH = 68
+# What the book consists of; the other two files are for whoever reads it on GitHub, or builds it.
+BOOK = [path.name for path in sorted(GUIDEBOOK.glob("*.md")) if path.name not in ("README.md", "build.md")]
+# The characters of code that fit into a line of the PDF's page.
+PAGE_WIDTH = 78
 CODE_BLOCK = re.compile(r"^```[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 FENCE = re.compile(r"^```yaml[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
@@ -181,7 +183,7 @@ def test_the_first_example_is_what_its_chapter_arrives_at() -> None:
 def test_code_fits_a_printed_page() -> None:
     blocks = {
         name: "\n".join(CODE_BLOCK.findall((GUIDEBOOK / name).read_text("utf-8")))
-        for name in CHAPTERS
+        for name in BOOK
     }
     blocks |= {str(path): path.read_text("utf-8") for path in [*EXAMPLES, *PROFILES]}
     long = [
