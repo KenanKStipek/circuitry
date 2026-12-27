@@ -90,7 +90,7 @@ describe("a problem", () => {
     let state = written("a misspelt key");
     const [box] = sentences(state);
     expect(box).toBe(
-      "✗unknown key 'max_iteratoins' on a 'reflector' effect — did you mean 'max_iterations'? As written it is ignored.",
+      "✗unknown key 'max_iteratoins' on a 'reflector' effect — did you mean 'max_iterations'? As written it is ignored.Fix",
     );
     state = after(state, { changes: { from: 0, insert: "#\n#\n" } });
     expect(textOf(state, foundIn(state).problems[0]!)).toBe("max_iteratoins");
@@ -147,10 +147,8 @@ describe("a problem", () => {
     expect(nextProblem(written("issue"))).toBeUndefined();
   });
 
-  it("is put right by its fix, wherever it is by now", () => {
-    const { inspection } = recorded("a misspelt key");
-    const problems = inspection.problems.map((problem) => ({ ...problem, fix: { span: problem.span!, text: "max_iterations" } }));
-    let state = after(written("a misspelt key"), found({ ...inspection, problems }));
+  it("is put right by the check's own fix, wherever it is by now", () => {
+    let state = written("a misspelt key");
     expect(fixHere(state)).toBeUndefined();
     state = after(state, { changes: { from: 0, insert: "# a line\n" } });
     state = after(state, { selection: { anchor: placeIn(state, "max_iteratoins") } });

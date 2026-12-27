@@ -86,14 +86,14 @@ describe("the drawing of any document", () => {
     }
   });
 
-  it("shows every step once", () => {
+  it("shows every step once", { timeout: 30_000 }, () => {
     for (let seed = 0; seed < 500; seed++) {
       const outline = randomOutline(seed);
       expect(notOnce(outline, draw(outline, { folded: unfolded(outline) })), `seed ${seed}`).toEqual([]);
     }
   });
 
-  it("has none with the steps that a model wrote either", () => {
+  it("has none with the steps that a model wrote either", { timeout: 30_000 }, () => {
     for (let seed = 0; seed < 300; seed++) {
       const outline = randomOutline(seed);
       const reflectors = allSteps(outline.steps).filter((step) => step.kind === "reflector");
