@@ -89,10 +89,26 @@ def test_tail_leaves_stdout_to_the_value_whatever_else_is_asked_for(tmp_path: Pa
         assert json.loads(result.stdout)["message"] == "done", result.stderr
         assert "▸ prime.ask score" in result.stderr
         assert "✓" in result.stderr
-    # Without `--tail`, the steps are on stdout, where they were.
-    said = _cof(tmp_path, *asked)
-    assert "✓" in said.stdout
-    assert "✓" not in said.stderr
+
+
+@pytest.mark.parametrize("flags", [["--json"], []], ids=["json", "pipe"])
+@pytest.mark.parametrize("out", [[], ["--out", "run.json"]], ids=["state", "out"])
+def test_verbose_leaves_stdout_to_the_json(
+    tmp_path: Path, flags: list[str], out: list[str]
+) -> None:
+    (tmp_path / "good.yml").write_text(GOOD, encoding="utf-8")
+    (tmp_path / "bad.yml").write_text(GOOD + BAD.removeprefix("effects:\n"), encoding="utf-8")
+
+    good = _cof(tmp_path, "good.yml", "--verbose", *flags, *out)
+    bad = _cof(tmp_path, "bad.yml", "--verbose", *flags, *out)
+
+    assert (good.returncode, bad.returncode) == (0, 1)
+    printed = json.loads(good.stdout)
+    assert printed["ok"] if out else printed["prime"]["say"]["value"] == "done"
+    assert json.loads(bad.stdout)["ok"] is False
+    for result in (good, bad):
+        assert "✓" in result.stderr
+        assert "say" in result.stderr
 
 
 def test_tail_into_a_pipe_still_says_which_run_failed(tmp_path: Path) -> None:

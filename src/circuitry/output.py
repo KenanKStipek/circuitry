@@ -150,7 +150,8 @@ console = ResilientConsole(theme=THEME)
 @contextmanager
 def console_on_stderr() -> Generator[None, None, None]:
     """What a run itself prints on ``console``, which is what ``--verbose``
-    shows, goes to stderr meanwhile: stdout is for the value of ``--tail``."""
+    shows, goes to stderr meanwhile: stdout is for the value of ``--tail``, or
+    for JSON."""
     before = console.stderr, console._color_system
     console.stderr = True
     # Rich asks only once, and the other stream may not be a terminal.

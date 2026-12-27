@@ -45,7 +45,7 @@ cof run agent/tests.yml -e folder=durations --json |
 false
 ```
 
-`jq` is a small program that picks something out of JSON. The path is the one that you know from the document, with a dot in front.
+`jq` is a small program that picks something out of JSON. The path is the one that you know from the document, with a dot in front. `--verbose` beside it is fine: its lines go to standard error, so `jq` doesn't get them.
 
 **Only the last value.** `--tail` gives another program, or a file, the value of the last step and nothing around it. What `--verbose` prints goes to standard error with it, so the other program gets only the value. On a terminal, `--quiet` leaves out the rest, too. That suits a document that ends with a text:
 

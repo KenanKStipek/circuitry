@@ -1238,7 +1238,7 @@ def run_cmd(
     ),
     verbose: bool = typer.Option(
         False, "--verbose", "-v",
-        help="Show detailed progress; with --tail, on stderr.",
+        help="Show detailed progress; with --tail or --json, and into a pipe, on stderr.",
     ),
     live_state: Path | None = typer.Option(
         None, "--live-state",
@@ -1856,7 +1856,9 @@ def run_cmd(
     # SIGTERM for the duration of the run only (#338) — same resumable
     # cleanup path Ctrl-C/SIGINT already take, see `cli.interrupts`.
     with (
-        console_on_stderr() if tail else nullcontext(), status_cm, sigterm_as_interrupt()
+        console_on_stderr() if tail or json_out else nullcontext(),
+        status_cm,
+        sigterm_as_interrupt(),
     ):
         if show_status:
             status_holder["status"] = status_cm
@@ -2098,7 +2100,7 @@ def run_library_cmd(
     ),
     verbose: bool = typer.Option(
         False, "--verbose", "-v",
-        help="Show detailed progress; with --tail, on stderr.",
+        help="Show detailed progress; with --tail or --json, and into a pipe, on stderr.",
     ),
     live_state: Path | None = typer.Option(
         None, "--live-state",
@@ -2331,7 +2333,9 @@ def run_library_cmd(
     # SIGTERM for the duration of the run only (#338) — same resumable
     # cleanup path Ctrl-C/SIGINT already take, see `cli.interrupts`.
     with (
-        console_on_stderr() if tail else nullcontext(), status_cm, sigterm_as_interrupt()
+        console_on_stderr() if tail or json_out else nullcontext(),
+        status_cm,
+        sigterm_as_interrupt(),
     ):
         if show_status:
             status_holder["status"] = status_cm
