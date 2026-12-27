@@ -147,6 +147,8 @@ studio/
 | Windows 10 and later, x86-64 and Arm | installer (`.exe`) for the current user | `%LOCALAPPDATA%\Programs\Circuitry\bin`, added to the user's `Path` |
 | Linux, x86-64 and Arm | `.deb`, `.rpm`, `.AppImage` | `/usr/bin` from the packages; `~/.local/bin` from the AppImage, at the first start |
 
+Each package holds the `electricity` of the same release. At its start the Studio updates the one that it put there, and says once which line a shell needs that doesn't look in `~/.local/bin`; it never edits a shell's files. Removing the Studio removes what it brought, as far as the system has a way for that. [docs/studio.md](../docs/studio.md) is the page for whoever installs it.
+
 Keys follow the system: `⌘` on macOS is `Ctrl` elsewhere. Paths, line endings and process handling are tested on all three.
 
 ## Quality
@@ -154,6 +156,7 @@ Keys follow the system: `⌘` on macOS is `Ctrl` elsewhere. Paths, line endings 
 - `studio-core`: unit tests, snapshots of outlines and run views from recorded runs, on all three systems.
 - The page: Vitest for the layout and the state, Playwright against a stand-in for the core in Chromium and WebKit, with pictures compared for the main screens in a dark and a light theme.
 - The app: built on all three systems for every change, started in CI, and driven once through open, check, run and stop on Linux and Windows.
+- The packages: each is installed, started, used from a new terminal and removed again on its own system, for every release and for a change of what they are made of.
 - Accessibility: everything works from the keyboard, focus is always visible, the drawing has a text equivalent (the outline), and a run's changes are announced politely.
 - Speed: a check while typing under 10 ms for a document of 1,000 lines; no work in the page while nothing changes.
 

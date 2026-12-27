@@ -50,13 +50,9 @@ jobs:
     steps:
       - shell: python
         run: |
-          import glob, re
-          files = [f for p in ("*smartscreen*", "*apprep*", "*ci.dll*", "*sac*", "en-US/*smart*", "en-US/*apprep*", "en-US/ci*", "en-US/*shell32*") for f in glob.glob("C:/Windows/System32/" + p)]
-          files += glob.glob("C:/Windows/SystemResources/**/*martscreen*", recursive=True)
-          for file in files:
-              try: data = open(file, "rb").read()
-              except OSError: continue
-              found = {m.decode("utf-16-le", "replace") for m in re.findall(rb"(?:[\x20-\x7e]\x00|\x19\x20){4,}", data)}
-              for text in sorted(found):
-                  if re.search(r"protected your PC|unrecognized app|Run anyway|More info|Don.t run|Smart App Control|at risk|Unknown publisher", text, re.I):
-                      print(file, "|", text[:300])
+          import re
+          data = open("C:/Windows/System32/en-US/smartscreen.exe.mui", "rb").read()
+          text = data.decode("utf-16-le", "replace") + data[1:].decode("utf-16-le", "replace") + data.decode("utf-8", "replace")
+          for line in text.splitlines():
+              if re.search(r"<(label|button|a|span|div|h1|h2|p|title)\b", line) and re.search(r">[^<]*[A-Za-z]{2}[^<]*<", line):
+                  print("|", line.strip()[:400])
