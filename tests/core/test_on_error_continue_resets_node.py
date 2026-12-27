@@ -194,7 +194,7 @@ def test_prompt_continue_clears_both_retry_meta_and_generation_option_meta() -> 
 
 def test_prompt_skip_and_continue_both_null_the_value() -> None:
     """The guidebook documents `skip` and `continue` as the same leaf-effect
-    degradation (05-errors.md) \u2014 pin that `continue` actually does it too."""
+    degradation (06-errors.md) \u2014 pin that `continue` actually does it too."""
 
     @dataclass
     class FailOnceAdapter:

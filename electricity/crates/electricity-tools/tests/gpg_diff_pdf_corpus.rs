@@ -3,6 +3,7 @@
 //! `electricity/scripts/generate_gpg_diff_pdf_corpus.py`, gets the same answer
 //! here. One test, since it sets `PATH`, `HOME` and `TMPDIR` for the process.
 
+// The recorded command is a shell script, and Windows starts none of those.
 #![cfg(unix)]
 
 use electricity_tools::agent_cli::TempDirGuard;

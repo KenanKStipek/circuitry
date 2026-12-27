@@ -1,51 +1,53 @@
 # The Circuitry Guidebook
 
-> "…control mechanisms that lay their own plans." — Gordon Pask, *An Approach to Cybernetics* (1961), p. 11
+Circuitry runs documents that call language models and tools. This book teaches you to write them, to understand what they did, and to trust them with real work. It starts with a first run and assumes nothing but that you have used a language model and can read a configuration file. Each chapter builds on the ones before it, and one example grows through the book: an agent that takes a bug report and works its way to a pull request.
 
-This is the long-form companion to the [README](../../README.md). The README gets you running and gives you the mental model; the guidebook is the exhaustive tour — every primitive, every state path, every switch, and the methodology that ties them together. It is written as a curriculum: each chapter assumes only the ones before it, and one running example threads through all of them: an agent that takes an issue from a repository, triages it, gathers context with tools, plans a fix, patches the code until the tests pass, and opens the pull request. The last chapter puts the whole agent in one document.
+The book is also a [PDF](circuitry-guidebook.pdf) and an [EPUB](circuitry-guidebook.epub).
 
-The arc has three acts:
+[Dedication, acknowledgements, and about this book](front.md): who it is for, and how to read the examples.
 
-**I. Basics — the machine.** The two base monads the whole language is built from, the shadow state they communicate through, and the config and error handling that keep a run honest.
+## Start
 
-**II. Cybernetics — the machine steering itself.** The three effects that read the shadow state and steer: branching, iterating, and planning. This is what the framework is named for.
+1. [First run](01-first-run.md): install Circuitry, run a document of your own, and see what it wrote down.
 
-**III. The machine in the world.** Orchestrations composing orchestrations, the runtime measuring and routing its own prompts, oversized prompts decomposing themselves, and every surface the outside world arrives through.
+## Part I. The machine
 
-## Chapters
+2. [Prompt](02-prompt.md): one call to a model, and an answer with a type and a place.
+3. [Dynamic](03-dynamic.md): steps one after the other, or side by side.
+4. [State](04-state.md): where every step leaves its result, and how to read it.
+5. [Tools](05-tools.md): files, programs, the internet, and other agents.
+6. [Errors](06-errors.md): retries, fallbacks, time limits, and cleaning up.
 
-### Part I — Basics: the machine
+## Part II. The machine steering itself
 
-1. [Prompt](01-prompt.md) — one model call, one typed value, one deterministic state path.
-2. [Dynamic](02-dynamic.md) — composition as a first-class operator: `chain` and `tree`.
-3. [Shadow state](03-state.md) — the tree with the same keys as the orchestration: its three namespaces, the two reading languages, and the addressing rules.
-4. [Configuration](04-configuration.md) — where capability lives, how it resolves, and how the choice is recorded.
-5. [Errors](05-errors.md) — `on_error`, retries, provider fallbacks, timeouts: degrading deliberately.
+[What Circuitry borrows from Gordon Pask](part-2.md) opens this part.
 
-### Part II — Cybernetics: the machine steering itself
+7. [If](07-if.md): take one path or another, decided by a rule or by a model.
+8. [Loop](08-loop.md): do something for each item, or again until it is good enough.
+9. [Reflector](09-reflector.md): let the model write the next steps, within limits.
 
-6. [If](06-if.md) — a predicate over state, with the model as sensor or CEL as the deterministic gate.
-7. [Loop](07-loop.md) — `each` and `while`, `collect`, and the five read forms for loop state.
-8. [Reflector](08-reflector.md) — effects generated at runtime from observed state, bounded and validated.
+## Part III. Documents and models
 
-### Part III — The machine in the world
+10. [Composition](10-composition.md): documents that use other documents, and the library.
+11. [Configuration](11-configuration.md): which model runs, where, and with which limits.
+12. [Trust](12-trust.md): what a document may do on your computer, and how it uses secrets.
+13. [Complexity](13-complexity.md): measure how hard a prompt is, and choose the model by it.
+14. [Decomposition](14-decomposition.md): split a prompt that is too hard or too long.
 
-9. [Composition](09-composition.md) — `use`, `interface`, and the library: orchestrations as organs.
-10. [Complexity](10-complexity.md) — scoring every prompt and routing it to the cheapest capable model.
-11. [Decomposition](11-decomposition.md) — over-threshold prompts that plan their own fan-out and merge.
-12. [Surfaces](12-surfaces.md) — CLI, TUI, SDK, MCP server, and observability.
-13. [Tools and persistence](13-tools-and-persistence.md) — tool plugins, adapters, runtime plugins, and durable state.
-14. [Issue to pull request](14-issue-to-pull-request.md) — the whole agent in one document.
+## Part IV. Running it
 
-## How to read the examples
+15. [Running](15-running.md): the command line and the terminal UI.
+16. [Watching a run](16-watching.md): follow it while it works, and send its record elsewhere.
+17. [Keeping and resuming runs](17-resuming.md): store what a run did, and go on where one stopped.
+18. [Testing](18-testing.md): dry runs, answers from a file, and steps that check themselves.
+19. [Embedding](19-embedding.md): run documents from Python, from a Claude session, or over HTTP.
+20. [Issue to pull request](20-issue-to-pull-request.md): the whole agent in one document.
 
-Every YAML block in this guidebook is checked by the test suite: positive examples validate with `cof check`, and every anti-pattern is shown under a **✗** and provably fails validation (or, where the validator can only warn, is marked **⚠** and provably produces that warning). A handful of anti-patterns are wrong at *run* time rather than validation time — the document is well-formed and passes `cof check`, and the mistake shows only when the run reaches it: most go green with a silently wrong result, and a few fail the run. Those are marked **✗ runtime**, and the text says exactly what goes wrong.
+## Appendices
 
-Two documents sit alongside the guidebook and are referenced from it throughout:
+- [Grammar](grammar.md): every form a document can take.
+- [Commands and options](options.md): everything `cof` understands.
+- [Catalog](catalog.md): every tool, adapter and runtime plugin.
+- [Glossary](glossary.md): the words this book uses.
 
-- [Orchestration Reference](../orchestration-reference.md) — the field-by-field table for every effect type. The guidebook explains; the reference enumerates.
-- [Grammar](grammar.md) — the formal grammar of the orchestration language, derived from `orchestration.schema.json`.
-
-## Other formats
-
-The guidebook is also built as a single PDF and an EPUB for e-readers — see [Building the book](build.md). Prebuilt copies live next to this file: [`circuitry-guidebook.pdf`](circuitry-guidebook.pdf) and [`circuitry-guidebook.epub`](circuitry-guidebook.epub).
+The [Orchestration Reference](../orchestration-reference.md) has every field of every step. [Building the book](build.md) says how the PDF and the EPUB are made.

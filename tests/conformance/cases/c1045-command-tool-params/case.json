@@ -6,5 +6,6 @@
     "electricity"
   ],
   "config": "config.json",
-  "expect": "success"
+  "expect": "success",
+  "windows_skip": "Windows says `Not a directory` of a missing one too, so its last step has another error"
 }

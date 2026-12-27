@@ -12,6 +12,8 @@ use crate::process::{self, ProcError, RunOpts};
 use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
 use electricity_json::loads;
+use electricity_platform::environment::variable_name;
+use electricity_platform::paths::{after_home, home};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{CancellationToken, Dict, Value};
 use std::collections::HashMap;
@@ -193,9 +195,13 @@ pub(crate) fn merged_env(
     // configured *overrides* themselves (already `String`, never
     // `OsString`) are merged in afterwards regardless.
     let mut merged: HashMap<String, String> = std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .filter_map(|(k, v)| {
+            let k = variable_name(k.into_string().ok()?);
+            Some((k, v.into_string().ok()?))
+        })
         .collect();
-    merged.extend(overrides.iter().map(|(k, v)| (k.clone(), v.clone())));
+    let overrides = overrides.iter();
+    merged.extend(overrides.map(|(k, v)| (variable_name(k.clone()), v.clone())));
     Some(merged)
 }
 
@@ -215,18 +221,14 @@ pub(crate) fn expand_and_validate(path_str: &str) -> (String, Option<&'static st
 }
 
 fn expand_user(path_str: &str) -> String {
-    let Some(home) = std::env::var_os("HOME") else {
-        return path_str.to_string();
-    };
-    if path_str == "~" {
-        return home.to_string_lossy().into_owned();
+    match (after_home(path_str), home()) {
+        (Some(""), Some(home)) => home.to_string_lossy().into_owned(),
+        (Some(rest), Some(home)) => PathBuf::from(home)
+            .join(rest)
+            .to_string_lossy()
+            .into_owned(),
+        _ => path_str.to_string(),
     }
-    if let Some(rest) = path_str.strip_prefix("~/") {
-        let mut p = PathBuf::from(home);
-        p.push(rest);
-        return p.to_string_lossy().into_owned();
-    }
-    path_str.to_string()
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -1110,7 +1112,8 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
         assert_eq!(err.py_class, PyExc::NotADirectoryError);
         assert!(
-            err.message.contains("Not a directory") && err.message.contains(&cwd),
+            err.message.contains("Not a directory")
+                && err.message.contains(&Value::Str(cwd.clone()).py_repr()),
             "message={}",
             err.message
         );
@@ -1161,7 +1164,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has a variable as Unicode.
     fn merged_env_does_not_panic_on_a_non_utf8_inherited_variable() {
         // `std::env::vars()` panics while
         // iterating the moment *any* inherited variable isn't valid
@@ -1286,6 +1289,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)] // Windows says "Not a directory" of a missing one, too.
     #[tokio::test]
     async fn run_binary_reports_not_found_for_a_missing_cwd() {
         // `plugins/_subprocess.py::run_binary`'s own "a FileNotFoundError
@@ -1323,7 +1327,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no signals.
     async fn run_binary_with_allow_nonzero_reports_a_signal_killed_exit_code_as_negative() {
         // `Completed::exit_code` is `-signum` for a signal-killed child
         // (issue #459's own "Exit status" bullet) -- `allow_nonzero`

@@ -22,6 +22,7 @@ electricity-adapters = { path = "../electricity-adapters" }
 electricity-bytecode = { path = "../electricity-bytecode" }
 electricity-compiler = { path = "../electricity-compiler" }
 electricity-config = { path = "../electricity-config" }
+electricity-platform = { path = "../electricity-platform" }
 electricity-json = { path = "../electricity-json" }
 electricity-redaction = { path = "../electricity-redaction" }
 electricity-template = { path = "../electricity-template" }

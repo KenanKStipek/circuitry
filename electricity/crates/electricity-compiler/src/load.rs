@@ -119,29 +119,7 @@ pub(crate) fn parse_json(text: &str, path: Option<&Path>) -> Result<Value, Parse
 /// strips to match (`./doc.yml` -> `doc.yml`, `a/./b.yml` -> `a/b.yml`).
 /// Unlike pathlib, never resolves `..` -- pathlib doesn't either.
 fn pathlib_str(path: &Path) -> String {
-    use std::path::Component;
-    let mut is_absolute = false;
-    let mut parts: Vec<String> = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::RootDir => is_absolute = true,
-            Component::CurDir => {}
-            Component::ParentDir => parts.push("..".to_string()),
-            Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
-            Component::Prefix(prefix) => {
-                parts.push(prefix.as_os_str().to_string_lossy().into_owned())
-            }
-        }
-    }
-    if parts.is_empty() {
-        return ".".to_string();
-    }
-    let joined = parts.join("/");
-    if is_absolute {
-        format!("/{joined}")
-    } else {
-        joined
-    }
+    electricity_platform::paths::written_by_python(&path.to_string_lossy())
 }
 
 fn suffix_lowercase(path: &Path) -> String {
@@ -217,6 +195,7 @@ fn translate_universal_newlines(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{pathlib_str, translate_universal_newlines};
+    use electricity_platform::test_support::with_slashes;
     use std::path::Path;
 
     #[test]
@@ -251,27 +230,36 @@ mod tests {
 
     #[test]
     fn pathlib_str_collapses_repeated_slashes() {
-        assert_eq!(pathlib_str(Path::new("a//b.yml")), "a/b.yml");
+        assert_eq!(with_slashes(&pathlib_str(Path::new("a//b.yml"))), "a/b.yml");
     }
 
     #[test]
     fn pathlib_str_drops_a_mid_path_dot_component() {
-        assert_eq!(pathlib_str(Path::new("./a/./b.yml")), "a/b.yml");
+        assert_eq!(
+            with_slashes(&pathlib_str(Path::new("./a/./b.yml"))),
+            "a/b.yml"
+        );
     }
 
     #[test]
     fn pathlib_str_strips_a_trailing_slash() {
-        assert_eq!(pathlib_str(Path::new("a/b/")), "a/b");
+        assert_eq!(with_slashes(&pathlib_str(Path::new("a/b/"))), "a/b");
     }
 
     #[test]
     fn pathlib_str_does_not_resolve_parent_components() {
-        assert_eq!(pathlib_str(Path::new("a/../b.yml")), "a/../b.yml");
+        assert_eq!(
+            with_slashes(&pathlib_str(Path::new("a/../b.yml"))),
+            "a/../b.yml"
+        );
     }
 
     #[test]
     fn pathlib_str_keeps_a_leading_slash_absolute() {
-        assert_eq!(pathlib_str(Path::new("/a//b.yml")), "/a/b.yml");
+        assert_eq!(
+            with_slashes(&pathlib_str(Path::new("/a//b.yml"))),
+            "/a/b.yml"
+        );
     }
 
     #[test]
