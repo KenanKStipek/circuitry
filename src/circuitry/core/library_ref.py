@@ -240,7 +240,9 @@ def _notice(source: LibrarySource) -> str | None:
 
 
 def _refresh_message(ref: str, unfetched: list[tuple[str, str]]) -> str:
-    commands = " ".join(f"`cof library refresh {name}`" for name, _ in unfetched)
+    from ..cli.library_sources import refresh_command
+
+    commands = " ".join(f"`{refresh_command(name)}`" for name, _ in unfetched)
     detail = " ".join(notice for _, notice in unfetched)
     return (
         f"use ref {ref!r} cannot be resolved: {detail} "

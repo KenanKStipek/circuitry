@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -63,6 +64,26 @@ class LibrarySourceError(ValueError):
 
 class LibraryFetchError(RuntimeError):
     """Raised when a remote source cannot be refreshed (network, auth, 404…)."""
+
+
+def refresh_command(name: str) -> str:
+    """The command that fetches source *name*, to copy into a shell. The name
+    can be anybody's text: a document brings sources of its own.
+
+    One with a character that would not show as itself (a line break, a
+    terminal's escape sequence) is written in ``$'...'``, on one line.
+    """
+    if all(c.isprintable() for c in name):
+        return f"cof library refresh {shlex.quote(name)}"
+    quoted = "".join(
+        f"\\{c}"
+        if c in "\\'"
+        else c
+        if c.isprintable()
+        else "".join(f"\\{byte:03o}" for byte in c.encode("utf-8", "surrogatepass"))
+        for c in name
+    )
+    return f"cof library refresh $'{quoted}'"
 
 
 @dataclass(frozen=True)

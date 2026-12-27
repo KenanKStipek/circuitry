@@ -10,6 +10,7 @@ What a consent covers is compared over random trees of documents by
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -406,6 +407,34 @@ def test_a_repository_that_was_never_fetched(world: World) -> None:
         assert command in said.error
         assert said.error.startswith("Preflight failed: library_ref:")
         assert "prime" not in said.state
+
+
+@pytest.mark.parametrize(
+    ("name", "quoted"),
+    [
+        ("my-hub_2.x", "my-hub_2.x"),
+        ("my hub", "'my hub'"),
+        ("x; echo $(id)", "'x; echo $(id)'"),
+        ("it's", """'it'"'"'s'"""),
+        ("fünf", "'fünf'"),
+        ("a\nRun this: b", r"$'a\012Run this: b'"),
+        ("it's\x1b[2K\\", r"$'it\'s\033[2K\\'"),
+        ("a\u202eb", r"$'a\342\200\256b'"),
+    ],
+)
+def test_the_command_that_fetches_a_repository_can_be_copied(
+    world: World, name: str, quoted: str
+) -> None:
+    """A document names sources of its own, so the name can be anybody's text."""
+    world.sources.append({"type": "github", "name": name, "repo": "owner/never"})
+    said = world.run(uses(ref="thing"))
+    assert said.error.count(f"`cof library refresh {quoted}`") == 2
+    assert said.error.isprintable()
+    if os.name == "posix":
+        printed = subprocess.run(
+            ["bash", "-c", f"printf %s {quoted}"], capture_output=True, check=True
+        )
+        assert printed.stdout.decode() == name
 
 
 def test_what_is_wrong_with_the_libraries_in_the_settings(world: World) -> None:
