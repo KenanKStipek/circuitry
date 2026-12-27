@@ -36,12 +36,12 @@ The book is also a [PDF](circuitry-guidebook.pdf) and an [EPUB](circuitry-guideb
 
 ## Part IV. Running it
 
-15. [Running](15-running.md): the command line and the terminal UI.
-16. [Watching a run](16-watching.md): follow it while it works, and send its record elsewhere.
-17. [Keeping and resuming runs](17-resuming.md): store what a run did, and go on where one stopped.
-18. [Testing](18-testing.md): dry runs, answers from a file, and steps that check themselves.
-19. [Embedding](19-embedding.md): run documents from Python, from a Claude session, or over HTTP.
-20. [Issue to pull request](20-issue-to-pull-request.md): the whole agent in one document.
+15. [Running](15-running.md): runs from a script, the terminal UI, and documents that a model writes.
+16. [Watching a run](16-watching.md): messages from the document, `osi` and the Studio, what it cost, and a record of all runs.
+17. [Resuming a run](17-resuming.md): go on where a run stopped, and keep every run.
+18. [Testing](18-testing.md): runs without a model, steps that check themselves, and how to find out whether a prompt is good.
+19. [Embedding](19-embedding.md): run documents from your own program, from a chat with Claude, or without Python.
+20. [Issue to pull request](20-issue-to-pull-request.md): the whole agent, made so that it can be left alone.
 
 ## Appendices
 

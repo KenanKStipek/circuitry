@@ -1,0 +1,153 @@
+interface:
+  inputs:
+    repo:
+      type: string
+      required: true
+    bench:
+      type: string
+      required: true
+      description: A name for the copy that the repair is made in.
+    branch:
+      type: string
+      required: true
+      description: Where a repair that passes the tests is kept.
+    title:
+      type: string
+      required: true
+      description: The first line of the commit.
+    file:
+      type: string
+      required: true
+      description: The file to repair, seen from the repository.
+    plan:
+      type: string
+      required: true
+    report:
+      type: string
+      required: true
+      description: What the tests say before the repair.
+  outputs:
+    passed:
+      type: boolean
+      path: prime.attempts.last.tests.value.passed
+    report:
+      type: string
+      path: prime.attempts.last.tests.value.report
+    change:
+      type: string
+      path: prime.diff.value
+
+effects:
+  - type: tool
+    name: checkout
+    provider: git
+    params:
+      args: [worktree, add, --detach, "../{{{input.bench}}}"]
+      cwd: {from: input.repo}
+
+  - type: tool
+    name: target
+    provider: cel
+    params:
+      expr: >-
+        state.input.repo + '/../' + state.input.bench + '/'
+        + state.input.file
+
+  - type: loop
+    name: attempts
+    while:
+      mode: cel
+      expr: "state.prime.tests.value.passed == false"
+    min_iterations: 1
+    max_iterations: 3
+    body:
+      - type: tool
+        name: before
+        provider: fs
+        params:
+          path: {from: prime.target.value}
+
+      - type: prompt
+        name: code
+        template: |
+          Repair this file. Answer with the whole new file
+          and nothing else: no explanation, no backticks.
+
+          The plan:
+          {{input.plan}}
+
+          The file:
+          {{prime.before.value}}
+
+          What the tests say about it:
+          {{#prime.attempts.prev}}
+          {{prime.attempts.prev.tests.value.report}}
+          {{/prime.attempts.prev}}
+          {{^prime.attempts.prev}}
+          {{input.report}}
+          {{/prime.attempts.prev}}
+
+      - type: tool
+        name: save
+        provider: fs
+        params:
+          mode: write
+          path: {from: prime.target.value}
+          content: "{{{prime.code.value}}}\n"
+
+      - type: use
+        name: tests
+        path: tests.yml
+        inputs:
+          folder: "{{{input.repo}}}/../{{{input.bench}}}"
+
+  - type: tool
+    name: diff
+    provider: git
+    params:
+      args: [diff]
+      cwd: "{{{input.repo}}}/../{{{input.bench}}}"
+
+  - type: if
+    name: keep
+    if:
+      mode: cel
+      expr: "state.prime.attempts.last.tests.value.passed"
+    then:
+      - type: tool
+        name: branch
+        provider: git
+        params:
+          args:
+            - -c
+            - core.hooksPath=/dev/null
+            - switch
+            - --force-create
+            - {from: input.branch}
+          cwd: "{{{input.repo}}}/../{{{input.bench}}}"
+
+      - type: tool
+        name: commit
+        provider: git
+        params:
+          args:
+            - -c
+            - core.hooksPath=/dev/null
+            - -c
+            - user.name=Issue agent
+            - -c
+            - user.email=agent@example.com
+            - commit
+            - --all
+            - --no-gpg-sign
+            - --message
+            - {from: input.title}
+          cwd: "{{{input.repo}}}/../{{{input.bench}}}"
+
+finally:
+  - type: tool
+    name: clean_up
+    provider: git
+    params:
+      args: [worktree, remove, --force, "../{{{input.bench}}}"]
+      cwd: {from: input.repo}

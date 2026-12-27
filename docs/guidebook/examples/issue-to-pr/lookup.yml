@@ -1,0 +1,64 @@
+interface:
+  inputs:
+    question:
+      type: string
+      required: true
+    repo:
+      type: string
+      required: true
+      description: The folder of the program.
+  outputs:
+    answer:
+      type: string
+      path: prime.answer.value
+
+effects:
+  - type: prompt
+    name: words
+    prompt_type: array
+    schema:
+      type: array
+      maxItems: 4
+      items: {type: string, minLength: 1}
+    template: |
+      Somebody asks this about a program: {{input.question}}
+      For which words should we search its code, to answer that?
+      Return ONLY a JSON array of at most four single words.
+
+  - type: loop
+    name: searches
+    each:
+      in: prime.words.value
+      as: word
+    collect: search
+    body:
+      - type: tool
+        name: search
+        provider: ripgrep
+        params:
+          args:
+            - --line-number
+            - --context=8
+            - --max-count=20
+            - --max-columns=200
+            - --ignore-case
+            - --fixed-strings
+            - --
+            - {from: word}
+            - "."
+          cwd: {from: input.repo}
+          allow_nonzero: true
+
+  - type: prompt
+    name: answer
+    template: |
+      Answer this question about a program, in at most four
+      sentences. Use only what you read here. If it does not
+      say, say so.
+
+      Question: {{input.question}}
+
+      {{#prime.searches.collected.value}}
+      {{.}}
+
+      {{/prime.searches.collected.value}}
