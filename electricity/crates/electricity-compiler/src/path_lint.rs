@@ -394,7 +394,8 @@ fn state_paths(text: &str) -> Vec<&str> {
 
 /// `core/path_lint.py::_reference_strings`: every string an effect renders or
 /// evaluates, minus its child effect lists. With an `inline:` child come the
-/// names of its steps: a path that starts with one is the child's own.
+/// names of its steps: a path that starts with one is the child's own. The
+/// paths in a `use`'s `outputs:` all are.
 fn reference_strings(effect: &Dict) -> Vec<(&str, BTreeSet<String>)> {
     fn collect<'v>(value: &'v Value, found: &mut Vec<&'v str>) {
         match value {
@@ -405,10 +406,13 @@ fn reference_strings(effect: &Dict) -> Vec<(&str, BTreeSet<String>)> {
         }
     }
 
+    let kind = get(effect, "type").and_then(Value::as_str);
+    let kind = kind.unwrap_or_default();
+    let is_use = py_strip(kind).to_lowercase() == "use";
     let mut all = Vec::new();
     for (key, value) in effect {
         let key = key.as_str().unwrap_or_default();
-        if CHILD_KEYS.contains(&key) {
+        if CHILD_KEYS.contains(&key) || (is_use && key == "outputs") {
             continue;
         }
         let child = value.as_str().filter(|_| key == "inline");

@@ -2056,11 +2056,11 @@ The text of an `inline:` child is a template of the document around it, and its 
 ```
 
 - **A name that both have means the child's step**, and a warning says so once per run of the effect: ``Use 'answer': {{prime.facts.value}} names a step of the child and one of the document around it; the child's own counts. Rename one of them to read both.``
-- **A value is never a tag.** What is put in before the child starts stays text: a `{{...}}` in an input or in a model's reply is not looked up in the child's state. The one exception is a value that is the document itself or a step of it (`inline: "{{{prime.plan.value}}}"`), whose tags are the child's.
+- **A value is never a tag.** What is put in before the child starts stays text: a `{{...}}` in an input or in a model's reply is not looked up in the child's state. The one exception is a value that is the document itself (`inline: "{{{prime.plan.value}}}"`), or steps or fields of a step in it, whose tags are the child's. Where the value stands in the text decides that, not what is in it. If its place can't be told, it is text.
 - `{from: ...}` and CEL are looked up while the child runs, and only in the child. Hand over a value of the parent with `inputs:`.
 - **A tool that there isn't stops the child before its first step**, with the names of those that there are: `prime.check: Unknown plugin: 'grepp'. Supported plugins: ...`. The `use` fails, under its own `retries` and `on_error`; an `on_error` of the step itself doesn't help.
 
-All of this holds for a [`reflector`](#reflector)'s plan too. The text of a `path:` or `ref:` child is not rendered by the parent.
+All of this holds for a [`reflector`](#reflector)'s plan too. Its warning is about a step of the plan and one beside the reflector: ``Reflector 'prime.look': {{prime.facts.value}} names a step of the plan and one of the document around it; the plan's own counts.`` The text of a `path:` or `ref:` child is not rendered by the parent.
 
 **Output namespacing modes:**
 

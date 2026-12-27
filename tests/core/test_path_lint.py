@@ -209,6 +209,22 @@ def test_the_steps_of_an_inline_child_are_its_own() -> None:
     assert _warned(orch) == [("effects[3]", "prime.a")]
 
 
+@pytest.mark.parametrize("flow", ["chain", "tree"])
+def test_the_outputs_of_a_child_are_paths_of_the_child(flow: str) -> None:
+    group = {
+        "type": "dynamic",
+        "name": "g",
+        "effects": [{"type": "yield", "name": "summary", "template": "x"}],
+    }
+    outputs = {"s": "prime.summary.value", "t": {"path": "prime.title.value"}}
+    use = {"type": "Use", "name": "u", "path": "child.yml", "outputs": outputs}
+    title = {"type": "yield", "name": "title", "template": "x"}
+    orch = {"flow": flow, "effects": [group, title, use]}
+    assert lint_orchestration(orch) == []
+    use["inputs"] = {"s": {"from": "prime.summary.value"}}
+    assert [where for where, _ in _warned(orch)] == ["effects[2]"]
+
+
 def test_every_kind_of_warning_at_once() -> None:
     """Both engines have this document among those they are compared with."""
     codes = {warning.code for warning in lint_orchestration(yaml.safe_load(EVERY_KIND.read_text()))}

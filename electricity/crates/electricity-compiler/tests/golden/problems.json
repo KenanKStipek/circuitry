@@ -464,7 +464,7 @@
         "severity": "warning",
         "message": "effects[4]: 'prime.one' has no value here — 'one' is a step in 'right', and that is part of its path. From here it is 'prime.views.right.last.one'.",
         "document_path": "effects[4]",
-        "span": "42:4@1827-49:70@2097",
+        "span": "42:4@1827-51:95@2241",
         "fix": null
       },
       {
@@ -472,7 +472,7 @@
         "severity": "warning",
         "message": "effects[4]: 'prime.topic' has no value here — 'topic' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.topic'.",
         "document_path": "effects[4]",
-        "span": "42:4@1827-49:70@2097",
+        "span": "42:4@1827-51:95@2241",
         "fix": null
       },
       {
@@ -480,7 +480,7 @@
         "severity": "warning",
         "message": "effects[5].body[1].effects[0]: 'prime.tries.goal' never resolves — 'prime.tries' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{prime.goal.value}}' for the current pass, or 'prime.tries.collected.value' after the loop.",
         "document_path": "effects[5].body[1].effects[0]",
-        "span": "59:12@2378-59:109@2475",
+        "span": "61:12@2522-61:109@2619",
         "fix": null
       }
     ]

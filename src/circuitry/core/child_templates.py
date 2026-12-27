@@ -52,6 +52,8 @@ _TEMPLATE_FIELDS = frozenset(
         "template",
     }
 )
+#: The keys of a ``{from: <path>}``, which isn't rendered (``core.tool``).
+_REFERENCE_KEYS = frozenset({"from", "default", "as"})
 _CONDITION_FIELDS = frozenset({"if", "while", "expect"})
 _CONDITION_TEMPLATES = frozenset({"template", "question", "criteria", "state"})
 
@@ -114,6 +116,10 @@ def _type_of(effect: dict[str, Any]) -> str:
     return str(effect.get("type") or "").strip().lower()
 
 
+def _is_cel(effect: dict[str, Any]) -> bool:
+    return str(effect.get("provider") or "").strip().lower() == "cel"
+
+
 def _parsed(text: str) -> Any:
     try:
         return load_yaml(text)
@@ -138,6 +144,9 @@ class _Template:
     ctx: Mapping[str, Any]
     #: Tags that name a step of the child and one of the document around it.
     clashes: list[str]
+    #: A reflector's plan is rendered against the node that has the reflector in
+    #: it. That node has the steps of the document without a ``prime`` around.
+    is_plan: bool = False
     kept_partials: list[str] = field(default_factory=list)
 
     def keep_partial(self, tag: str, name: str, declared: bool) -> str | None:
@@ -145,7 +154,7 @@ class _Template:
         head = name.split(".", 1)[0]
         if head not in self.names.short:
             return None
-        if declared or self._around("prime", head):
+        if declared or self._is_step_around(head):
             self.clashes.append(tag)
         self.kept_partials.append(tag)
         return "{{{" + _KEPT_PARTIAL + str(len(self.kept_partials) - 1) + "}}}"
@@ -158,6 +167,9 @@ class _Template:
             node = node[name]
         return True
 
+    def _is_step_around(self, name: str) -> bool:
+        return self._around("prime", name) or (self.is_plan and self._around(name))
+
     def _is_kept(self, key: str, tag: str, sections: list[bool]) -> bool:
         """Whether the tag is the child's. *sections*: those that it stands in,
         True for one of the child's. The short names in a section belong to it."""
@@ -166,7 +178,7 @@ class _Template:
             name = rest.split(".", 1)[0]
             if head != "prime" or name not in self.names.at_prime:
                 return False
-            if self._around("prime", name):
+            if self._is_step_around(name):
                 self.clashes.append(tag)
             return True
         if sections and sections[-1]:
@@ -334,8 +346,9 @@ def _render(
     declared: Mapping[str, str],
     known_effect_names: frozenset[str],
     clashes: list[str],
+    is_plan: bool = False,
 ) -> _Rendered:
-    reader = _Template(names, ctx, clashes)
+    reader = _Template(names, ctx, clashes, is_plan)
     expanded, extra = expand_partials(
         template,
         ctx,
@@ -364,18 +377,29 @@ def _render(
     return _Rendered(render_template(marked, ctx, label="inline"), marks, kept)
 
 
-def _map_strings(document: Any, change: Callable[[str, bool], Any]) -> Any:
+def _is_reference(node: dict[Any, Any]) -> bool:
+    """Whether a tool's ``params`` take *node* for a ``{from: <path>}``
+    (``core.tool.param_reference``)."""
+    return isinstance(node.get("from"), str) and node.keys() <= _REFERENCE_KEYS
+
+
+def _map_strings(
+    document: Any,
+    change: Callable[[str, bool], Any],
+    change_key: Callable[[Any], Any] = lambda key: key,
+) -> Any:
     """*document* with every string in it changed; *change* also gets whether
-    the string is a template that is rendered again when its step runs."""
+    the string is a template that is rendered again when its step runs. A key
+    never is."""
+
+    def fields(node: dict[Any, Any], is_template: bool) -> dict[Any, Any]:
+        return {change_key(key): strings(value, is_template) for key, value in node.items()}
 
     def strings(node: Any, is_template: bool) -> Any:
         if isinstance(node, str):
             return change(node, is_template)
         if isinstance(node, dict):
-            reference = "from" in node
-            return {
-                key: strings(value, is_template and not reference) for key, value in node.items()
-            }
+            return fields(node, is_template and not _is_reference(node))
         if isinstance(node, list):
             return [strings(value, is_template) for value in node]
         return node
@@ -392,22 +416,26 @@ def _map_strings(document: Any, change: Callable[[str, bool], Any]) -> Any:
                 result[key] = effect_list(value)
             elif key in _CONDITION_FIELDS and isinstance(value, dict):
                 result[key] = {
-                    name: strings(one, name in _CONDITION_TEMPLATES) for name, one in value.items()
+                    change_key(name): strings(one, name in _CONDITION_TEMPLATES)
+                    for name, one in value.items()
                 }
             elif key == "inputs" and isinstance(value, dict):
                 rendered = _type_of(node) == "use"
                 result[key] = {
-                    name: strings(one, rendered and isinstance(one, str))
+                    change_key(name): strings(one, rendered and isinstance(one, str))
                     for name, one in value.items()
                 }
+            elif key == "params" and isinstance(value, dict):
+                # A param can be called `from`, and those of `cel` are never rendered.
+                result[key] = fields(value, not _is_cel(node))
             else:
-                result[key] = strings(value, key in _TEMPLATE_FIELDS)
+                result[change_key(key)] = strings(value, key in _TEMPLATE_FIELDS)
         return result
 
     if not isinstance(document, dict):
         return strings(document, False)
     return {
-        key: effect_list(value)
+        change_key(key): effect_list(value)
         if key in _EFFECT_LISTS
         else strings(value, key in ("name", "prompts"))
         for key, value in document.items()
@@ -437,6 +465,7 @@ def render_child_document(
             declared=declared,
             known_effect_names=known_effect_names,
             clashes=clashes,
+            is_plan=True,
         )
         if rendered.marks is None:
             return rendered.text
@@ -486,7 +515,8 @@ def render_child_text(
         if rendered.marks is None:
             text = clean(rendered.text)
             return rendered, text, _parsed(text)
-        text = clean(rendered.with_marked_braces(_data_values(rendered, clean).__contains__))
+        own = _own_values(rendered, clean)
+        text = clean(rendered.with_marked_braces(lambda number: number not in own))
         return rendered, text, _parsed(text)
 
     names = _names(inline_as_written(template), ctx)
@@ -504,45 +534,107 @@ def render_child_text(
     return ChildDocument(
         readable,
         _map_strings(
-            document, lambda one, is_template: rendered.unmarked(one, is_template=is_template)
+            document,
+            lambda one, is_template: rendered.unmarked(one, is_template=is_template),
+            lambda key: rendered.unmarked(key, is_template=False) if isinstance(key, str) else key,
         ),
     )
 
 
-def _data_values(rendered: _Rendered, clean: Callable[[str], str]) -> set[int]:
-    """Which of the values that were put into a text are data in the document,
-    by their number. The others are the document, or steps of it: in the text
-    with only a mark for each value, they stand where a step belongs."""
+def _own_values(rendered: _Rendered, clean: Callable[[str], str]) -> set[int]:
+    """Which of the values that were put into a text are the document, or steps
+    or fields of a step in it, by their number. Where a value stands tells it,
+    not what is in it: this looks at the text with only a mark for each value.
+    A value whose place can't be told is data, like all the others."""
     marks = rendered.marks
     assert marks is not None
-    skeleton = "".join(
-        f"{marks.opening}{index // 2}{marks.closing}" if put_in else part
-        for index, (put_in, part) in enumerate(rendered.values())
+    values = rendered.values()
+    text = clean(
+        "".join(
+            f"{marks.opening}{index // 2}{marks.closing}" if put_in else part
+            for index, (put_in, part) in enumerate(values)
+        )
     )
+    own, data = _places(_parsed(text), marks)
+    if len(own | data) == len(values) // 2:
+        return own
+
+    # Where a value brings lines of the document, a mark alone doesn't have to
+    # be YAML: "{{{prime.plan.value}}}", and below it one more step. So each
+    # value that has its line to itself is tried as a text, as an entry of a
+    # list and as a field. Those that weren't tried yet are comments.
+    lines = text.split("\n")
+    whole_line = re.compile(rf"([ \t]*)({marks.opening}(\d+){marks.closing})[ \t]*")
+    found = [whole_line.fullmatch(line) for line in lines]
+    groups: list[list[tuple[int, re.Match[str]]]] = []
+    for at, match in enumerate(found):
+        if match is None:
+            continue
+        before = found[at - 1] if at else None
+        if before is None or before.group(1) != match.group(1):
+            groups.append([])
+        groups[-1].append((at, match))
+        lines[at] = match.group(1) + "#"
+    own, _ = _places(_parsed("\n".join(lines)), marks)
+    for group in groups:
+        for start, end in (("", ""), ("- ", ""), ("", f"{marks.brace}:")):
+            attempt = lines.copy()
+            for at, match in group:
+                attempt[at] = match.group(1) + start + match.group(2) + end
+            tried, data = _places(_parsed("\n".join(attempt)), marks)
+            if all(int(match.group(3)) in tried | data for _, match in group):
+                lines, own = attempt, tried
+                break
+    return own
+
+
+def _places(document: Any, marks: _Marks) -> tuple[set[int], set[int]]:
+    """The numbers of the marked values that stand in *document* where a step or
+    a field of one belongs, and of those that stand in its data."""
+    mark = re.compile(f"{marks.opening}(\\d+){marks.closing}")
+    own: set[int] = set()
     data: set[int] = set()
 
-    def note(text: str, _: bool) -> str:
-        data.update(
-            int(number) for number in re.findall(f"{marks.opening}(\\d+){marks.closing}", text)
-        )
-        return text
+    def only_values(node: Any) -> set[int]:
+        if not isinstance(node, str) or mark.sub("", node).strip():
+            return set()
+        return {int(number) for number in mark.findall(node)}
 
-    _map_strings(_without_missing_steps(_parsed(clean(skeleton))), note)
-    return data
+    def steps(node: Any) -> None:
+        for one in node if isinstance(node, list) else [node]:
+            if isinstance(one, dict) and isinstance(node, list):
+                step(one)
+            else:
+                own.update(only_values(one))
 
+    def step(node: dict[Any, Any]) -> None:
+        for key, value in node.items():
+            if isinstance(key, str) and key.endswith(marks.brace):
+                # Tried as a field. Below it can be more steps of its last list.
+                if value is None or isinstance(value, list):
+                    own.update(only_values(key[:-1]))
+                    steps(value)
+            elif value is None and only_values(key):
+                own.update(only_values(key))
+            elif key in _EFFECT_LISTS:
+                steps(value)
+            else:
+                note(key)
+                note(value)
 
-def _without_missing_steps(document: Any) -> Any:
-    """*document* without what stands where steps belong and isn't one."""
+    def note(node: Any) -> None:
+        if isinstance(node, str):
+            data.update(int(number) for number in mark.findall(node))
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                note(key)
+                note(value)
+        elif isinstance(node, list):
+            for value in node:
+                note(value)
 
-    def effect_list(node: Any) -> Any:
-        if not isinstance(node, list):
-            return None
-        return [effect(one) for one in node if isinstance(one, dict)]
-
-    def effect(node: dict[str, Any]) -> dict[str, Any]:
-        return {
-            key: effect_list(value) if key in _EFFECT_LISTS else value
-            for key, value in node.items()
-        }
-
-    return effect(document) if isinstance(document, dict) else None
+    if isinstance(document, dict):
+        step(document)
+    else:
+        steps(document)
+    return own, data

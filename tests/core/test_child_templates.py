@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from typing import Any
 
@@ -41,7 +42,7 @@ def _child(inline: str, *names: str, before: tuple[dict[str, Any], ...] = (), **
         "name": "u",
         "inline": inline,
         "outputs": outputs,
-        "allow_tools": ["json"],
+        "allow_tools": ["json", "cel", "diff_patch"],
     }
     value = _run([*before, use], **inputs)["u"]["value"]
     return value[names[0]] if len(names) == 1 else value
@@ -188,9 +189,169 @@ def test_a_value_is_quoted_only_where_it_is_rendered_again() -> None:
         ]
     }
     rendered, _ = _plan(plan, {"v": {"value": "{{x}}"}})
-    assert rendered["effects"][1]["params"]["expr"] == "{{=<% %>=}}{{<%={{ }}=%>x}}"
+    assert rendered["effects"][1]["params"]["expr"] == "{{x}}"
     assert rendered["effects"][2]["if"]["expr"] == "{{x}}"
     assert rendered["effects"][3]["split"]["merge"]["template"] == "{{=<% %>=}}{{<%={{ }}=%>x}}"
+
+
+def test_the_expression_of_a_cel_tool_has_the_value_as_it_is() -> None:
+    inline = (
+        f"effects:\n  {A}\n"
+        "  - {type: tool, name: b, provider: ' CEL', params: {expr: \"'{{{input.text}}}'.size()\"}}"
+    )
+    assert _child(inline, "b", text="{{x}}") == 5
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        "{from: 'x', to: '{{{input.text}}}'}",
+        "{to: '{{{input.text}}}', from: 'x', context: 1}",
+        "{from: '{{{input.text}}}', to: 'x'}",
+    ],
+)
+def test_a_param_called_from_is_no_reference(params: str) -> None:
+    inline = (
+        f"effects:\n  {A}\n  - {{type: tool, name: b, provider: diff_patch, params: {params}}}"
+    )
+    read = _child(inline, "b", text="{{prime.a.value}}")
+    assert "{{prime.a.value}}" in read
+
+
+def test_a_mapping_with_from_and_other_keys_is_no_reference() -> None:
+    inline = f"""
+effects:
+  {A}
+  - type: tool
+    name: b
+    provider: json
+    params:
+      mode: stringify
+      input:
+        mail: {{from: "me", to: "you", body: "{{{{{{input.text}}}}}}"}}
+        number: {{from: 1, default: "{{{{{{input.text}}}}}}"}}
+        missing: {{from: prime.no.value, default: "{{{{{{input.text}}}}}}"}}
+"""
+    text = "{{prime.a.value}}"
+    assert json.loads(_child(inline, "b", text=text)) == {
+        "mail": {"from": "me", "to": "you", "body": text},
+        "number": {"from": 1, "default": text},
+        "missing": text,
+    }
+
+
+#: Below what a value brings, a step of the document's own. With only a mark in
+#: place of the first value, none of these is YAML.
+LAST = """- type: yield
+    name: last
+    template: "{{{input.text}}}"
+"""
+LAST_BLOCK = """- type: yield
+    name: last
+    template: |-
+      {{{input.text}}}
+"""
+LAST_JSON = '- {"type":"yield","name":"last","template":"{{{input.text}}}"}'
+
+
+@pytest.mark.parametrize("last", [LAST, LAST_BLOCK, LAST_JSON])
+@pytest.mark.parametrize(
+    ("before", "brought"),
+    [
+        ("{{{input.brought}}}", "effects:\n  - {b}\n  - {c}"),
+        ("name: x\n{{{input.brought}}}\n", "effects:\n  - {b}\n  - {c}"),
+        ("effects:\n  {{{input.brought}}}", "- {b}\n  - {c}"),
+        ("effects:\n  {{{input.brought}}}\n  {{{input.more}}}", "- {b}"),
+        ("{{{input.brought}}}\n  {{{input.more}}}", "effects:\n  - {b}"),
+        ("{{{input.brought}}}\n  - {{{input.step}}}", "effects:\n  - {b}"),
+    ],
+)
+def test_a_step_below_what_a_value_brings(before: str, brought: str, last: str) -> None:
+    """The tags of the steps that it brings are the child's, and a value in the
+    step below is no tag."""
+    b = "{type: yield, name: b, template: '{{prime.a.value}}'}"
+    c = "{type: yield, name: c, template: '{{b.value}}'}"
+    first = "{type: yield, name: a, template: A}\n  - " + b
+    read = _child(
+        f"{before}\n  {last}",
+        "b",
+        "c",
+        "last",
+        brought=brought.replace("{b}", first).replace("{c}", c),
+        more=f"- {c}",
+        step=c,
+        text="{{prime.a.value}}",
+    )
+    assert read == {"b": "A", "c": "A", "last": "{{prime.a.value}}"}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        "provider: json\n    params:\n      mode: stringify\n      {{{input.fields}}}",
+        "provider: json\n    params: # {{{input.no}}}\n      mode: stringify\n      {{{input.fields}}}",
+    ],
+)
+def test_lines_of_data_that_a_value_brings_are_data(fields: str) -> None:
+    inline = f"effects:\n  {A}\n  - type: tool\n    name: b\n    {fields}"
+    read = _child(inline, "b", fields="input: '{{prime.a.value}}'", no="x")
+    assert read == '"{{prime.a.value}}"'
+
+
+def test_fields_of_a_step_that_a_value_brings_are_the_childs() -> None:
+    inline = f"effects:\n  {A}\n  - type: yield\n    {{{{{{input.fields}}}}}}\n    name: b"
+    assert _child(inline, "b", fields="template: '{{prime.a.value}}'") == "A"
+
+
+@pytest.mark.parametrize("below", ["", "\n  {{{input.step}}}\n  - {type: yield, name: c, template: C}"])
+def test_a_value_below_a_field_that_a_value_names_is_data(below: str) -> None:
+    inline = f"effects:\n  {A}\n  - type: yield\n    name: b\n    {{{{{{input.key}}}}}}:\n      {{{{{{input.text}}}}}}"
+    step = "- {type: yield, name: d, template: D}"
+    read = _child(inline + below, "b", key="template", text="{{prime.a.value}}", step=step)
+    assert read == "{{prime.a.value}}"
+
+
+def test_a_value_in_a_document_that_can_not_be_told_apart_is_data() -> None:
+    """The last line goes on with a step of the value."""
+    inline = "{{{input.plan}}}\n    template: '{{{input.text}}}'"
+    plan = f"effects:\n  {A}\n  - type: yield\n    name: b"
+    assert _child(inline, "b", plan=plan, text="{{prime.a.value}}") == "{{prime.a.value}}"
+
+
+def test_a_key_is_written_as_it_reads() -> None:
+    inline = f"""
+effects:
+  {A}
+  - type: tool
+    name: b
+    provider: json
+    params:
+      mode: stringify
+      input: {{"{{{{prime.a.value}}}}": 1, "{{{{{{input.text}}}}}}": {{"x {{{{{{input.text}}}}}}": 2}}}}
+"""
+    read = _child(inline, "b", text="{{a.value}}")
+    assert json.loads(read) == {"{{prime.a.value}}": 1, "{{a.value}}": {"x {{a.value}}": 2}}
+
+
+@pytest.mark.parametrize(
+    ("tag", "is_said"),
+    [
+        ("{{prime.facts.value}}", True),
+        ("{{#prime.facts}}x{{/prime.facts}}", True),
+        ("{{facts.value}}", True),
+        ("{{> facts}}", True),
+        ("{{prime.other.value}}", False),
+    ],
+)
+def test_a_name_in_a_plan_and_beside_its_reflector(tag: str, is_said: bool) -> None:
+    """A reflector's plan is rendered against the node that has the reflector."""
+    plan = {"effects": [_step("facts", "own"), _step("other", "x"), _step("b", tag)]}
+    clashes: list[str] = []
+    beside = {"value": None, "meta": {}, "facts": {"value": "around"}}
+    render_child_document(
+        plan, beside, declared={}, known_effect_names=frozenset(), clashes=clashes
+    )
+    assert bool(clashes) == is_said
 
 
 def test_a_value_passes_two_children_as_text() -> None:

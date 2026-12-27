@@ -1729,12 +1729,20 @@ class UseRuntime:
                 ctx, file_cache=file_cache, clashes=clashes
             )
             for tag in dict.fromkeys(clashes):
-                logger.warning(
-                    "Use %r: %s names a step of the child and one of the document "
-                    "around it; the child's own counts. Rename one of them to read both.",
-                    self.defn.name,
-                    tag,
-                )
+                if self.defn.inline_document is not None:
+                    logger.warning(
+                        "Reflector %r: %s names a step of the plan and one of the "
+                        "document around it; the plan's own counts.",
+                        self.defn.generating_effect_path_override or self.defn.name,
+                        tag,
+                    )
+                else:
+                    logger.warning(
+                        "Use %r: %s names a step of the child and one of the document "
+                        "around it; the child's own counts. Rename one of them to read both.",
+                        self.defn.name,
+                        tag,
+                    )
             child_limits = self._limits_of_child(
                 loaded_orch, resolved_label, identity, file_cache=file_cache
             )

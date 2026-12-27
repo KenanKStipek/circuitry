@@ -48,6 +48,8 @@ const TEMPLATE_FIELDS: [&str; 13] = [
     "split",
     "template",
 ];
+/// The keys of a `{from: <path>}`, which isn't rendered (`core/tool.py`).
+const REFERENCE_KEYS: [&str; 3] = ["from", "default", "as"];
 const CONDITION_FIELDS: [&str; 3] = ["if", "while", "expect"];
 const CONDITION_TEMPLATES: [&str; 4] = ["template", "question", "criteria", "state"];
 
@@ -162,6 +164,9 @@ struct Reader<'a, R> {
     ctx: &'a R,
     /// Tags that name a step of the child and one of the document around it.
     clashes: &'a mut Vec<String>,
+    /// A reflector's plan is rendered against the node that has the reflector
+    /// in it. That node has the steps of the document without a `prime` around.
+    is_plan: bool,
     kept_partials: Vec<String>,
 }
 
@@ -172,12 +177,16 @@ impl<R: ScopeRoot> Reader<'_, R> {
         if !self.names.short.contains(head) {
             return None;
         }
-        if is_declared || self.ctx.contains(&format!("prime.{head}")) {
+        if is_declared || self.is_step_around(head) {
             self.clashes.push(tag.to_string());
         }
         self.kept_partials.push(tag.to_string());
         let number = self.kept_partials.len() - 1;
         Some(format!("{{{{{{{KEPT_PARTIAL}{number}}}}}}}"))
+    }
+
+    fn is_step_around(&self, name: &str) -> bool {
+        self.ctx.contains(&format!("prime.{name}")) || (self.is_plan && self.ctx.contains(name))
     }
 
     /// Whether the tag is the child's. *sections*: those that it stands in,
@@ -189,7 +198,7 @@ impl<R: ScopeRoot> Reader<'_, R> {
             if head != "prime" || !self.names.at_prime.contains(name) {
                 return false;
             }
-            if self.ctx.contains(&format!("prime.{name}")) {
+            if self.is_step_around(name) {
                 self.clashes.push(tag.to_string());
             }
             return true;
@@ -416,66 +425,202 @@ impl Marked {
         result + rest
     }
 
-    /// Which of the values that were put into a text are data in the document,
-    /// by their number. The others are the document, or steps of it: in the
-    /// text with only a mark for each value, they stand where a step belongs.
-    fn data_values(&self) -> BTreeSet<usize> {
-        let Marks {
-            opening, closing, ..
-        } = self.marks;
-        let skeleton: String = self
-            .values()
-            .map(|(number, put_in, part)| match put_in {
-                true => format!("{opening}{number}{closing}"),
-                false => part.to_string(),
-            })
-            .collect();
-        let mut data = BTreeSet::new();
-        let Some(document) = parsed(&electricity_yaml::clean_yaml_fences(&skeleton)) else {
-            return data;
-        };
-        let mut note = |text: &str, _: bool| {
-            for after in text.split(opening).skip(1) {
-                data.extend(
-                    after
-                        .split(closing)
-                        .next()
-                        .and_then(|number| number.parse::<usize>().ok()),
-                );
+    /// Which of the values that were put into a text are the document, or
+    /// steps or fields of a step in it, by their number. Where a value stands
+    /// tells it, not what is in it: this looks at the text with only a mark for
+    /// each value. A value whose place can't be told is data, like all the
+    /// others.
+    fn own_values(&self) -> BTreeSet<usize> {
+        let marks = self.marks;
+        let mut count = 0;
+        let mut text = String::new();
+        for (number, put_in, part) in self.values() {
+            if put_in {
+                count += 1;
+                text.push_str(&marks.numbered(number));
+            } else {
+                text.push_str(part);
             }
-            Ok(text.to_string())
+        }
+        let text = electricity_yaml::clean_yaml_fences(&text);
+        let places = Places::of(&text, marks);
+        if (0..count).all(|number| places.has(number)) {
+            return places.own;
+        }
+
+        // Where a value brings lines of the document, a mark alone doesn't have
+        // to be YAML: `{{{prime.plan.value}}}`, and below it one more step. So
+        // each value that has its line to itself is tried as a text, as an
+        // entry of a list and as a field. Those that weren't tried yet are
+        // comments.
+        let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+        let mut groups: Vec<Vec<WholeLine>> = Vec::new();
+        for (at, line) in text.split('\n').enumerate() {
+            let Some(whole) = marks.whole_line(at, line) else {
+                continue;
+            };
+            lines[at] = format!("{}#", whole.indent);
+            match groups.last_mut() {
+                Some(group)
+                    if group
+                        .last()
+                        .is_some_and(|last| last.at + 1 == at && last.indent == whole.indent) =>
+                {
+                    group.push(whole);
+                }
+                _ => groups.push(vec![whole]),
+            }
+        }
+        let mut own = Places::of(&lines.join("\n"), marks).own;
+        let field = format!("{}:", marks.brace);
+        for group in groups {
+            for (start, end) in [("", ""), ("- ", ""), ("", field.as_str())] {
+                let mut attempt = lines.clone();
+                for WholeLine { at, indent, number } in &group {
+                    attempt[*at] = format!("{indent}{start}{}{end}", marks.numbered(*number));
+                }
+                let tried = Places::of(&attempt.join("\n"), marks);
+                if group.iter().all(|line| tried.has(line.number)) {
+                    lines = attempt;
+                    own = tried.own;
+                    break;
+                }
+            }
+        }
+        own
+    }
+}
+
+/// A line that has nothing but a value.
+struct WholeLine<'t> {
+    at: usize,
+    indent: &'t str,
+    number: usize,
+}
+
+impl Marks {
+    fn numbered(&self, number: usize) -> String {
+        format!("{}{number}{}", self.opening, self.closing)
+    }
+
+    /// The numbers of the marked values in *text*, and whether there is nothing
+    /// else in it.
+    fn numbers(&self, text: &str) -> (Vec<usize>, bool) {
+        let mut parts = text.split(self.opening);
+        let mut is_all = parts.next().is_none_or(|part| py_strip(part).is_empty());
+        let mut numbers = Vec::new();
+        for part in parts {
+            let (number, after) = part.split_once(self.closing).unwrap_or((part, ""));
+            numbers.extend(number.parse::<usize>().ok());
+            is_all &= py_strip(after).is_empty();
+        }
+        (numbers, is_all)
+    }
+
+    fn whole_line<'t>(&self, at: usize, line: &'t str) -> Option<WholeLine<'t>> {
+        let blank = [' ', '\t'];
+        let rest = line.trim_start_matches(blank);
+        let number = rest
+            .trim_end_matches(blank)
+            .strip_prefix(self.opening)?
+            .strip_suffix(self.closing)?;
+        Some(WholeLine {
+            at,
+            indent: &line[..line.len() - rest.len()],
+            number: number.parse().ok()?,
+        })
+    }
+}
+
+/// The numbers of the marked values that stand in a document where a step or a
+/// field of one belongs, and of those that stand in its data.
+struct Places {
+    marks: Marks,
+    own: BTreeSet<usize>,
+    data: BTreeSet<usize>,
+}
+
+impl Places {
+    fn of(text: &str, marks: Marks) -> Places {
+        let mut places = Places {
+            marks,
+            own: BTreeSet::new(),
+            data: BTreeSet::new(),
         };
-        // Its strings are read, not changed: there is no error to pass on.
-        let _ = map_strings(&without_missing_steps(&document), &mut note);
-        data
+        match &parsed(text) {
+            Some(Value::Dict(document)) => places.add_step(document),
+            Some(document) => places.add_steps(document),
+            None => {}
+        }
+        places
+    }
+
+    fn has(&self, number: usize) -> bool {
+        self.own.contains(&number) || self.data.contains(&number)
+    }
+
+    fn only_values(&self, node: &Value) -> Vec<usize> {
+        match node.as_str().map(|text| self.marks.numbers(text)) {
+            Some((numbers, true)) => numbers,
+            _ => Vec::new(),
+        }
+    }
+
+    fn add_steps(&mut self, node: &Value) {
+        let Value::List(steps) = node else {
+            self.own.extend(self.only_values(node));
+            return;
+        };
+        for step in steps {
+            match step.as_dict() {
+                Some(step) => self.add_step(step),
+                None => self.own.extend(self.only_values(step)),
+            }
+        }
+    }
+
+    fn add_step(&mut self, step: &Dict) {
+        for (key, value) in step {
+            let tried_as_field = key
+                .as_str()
+                .and_then(|key| key.strip_suffix(self.marks.brace));
+            if let Some(field) = tried_as_field {
+                // Below it can be more steps of its last list.
+                if matches!(value, Value::None | Value::List(_)) {
+                    self.own.extend(self.marks.numbers(field).0);
+                    self.add_steps(value);
+                }
+                continue;
+            }
+            let brought = self.only_values(key);
+            if matches!(value, Value::None) && !brought.is_empty() {
+                self.own.extend(brought);
+            } else if is_one_of(key, &EFFECT_LISTS) {
+                self.add_steps(value);
+            } else {
+                self.add_data(key);
+                self.add_data(value);
+            }
+        }
+    }
+
+    fn add_data(&mut self, node: &Value) {
+        match node {
+            Value::Str(text) => self.data.extend(self.marks.numbers(text).0),
+            Value::Dict(dict) => {
+                for (key, value) in dict {
+                    self.add_data(key);
+                    self.add_data(value);
+                }
+            }
+            Value::List(items) => items.iter().for_each(|item| self.add_data(item)),
+            _ => {}
+        }
     }
 }
 
 fn parsed(text: &str) -> Option<Value> {
     electricity_yaml::load_yaml(text).ok()
-}
-
-/// *document* without what stands where steps belong and isn't one.
-fn without_missing_steps(document: &Value) -> Value {
-    let Some(dict) = document.as_dict() else {
-        return Value::None;
-    };
-    let mut result = Dict::new();
-    for (key, value) in dict {
-        let value = match value {
-            _ if !is_one_of(key, &EFFECT_LISTS) => value.clone(),
-            Value::List(steps) => Value::List(
-                steps
-                    .iter()
-                    .filter(|step| step.as_dict().is_some())
-                    .map(without_missing_steps)
-                    .collect(),
-            ),
-            _ => Value::None,
-        };
-        result.insert(key.clone(), value);
-    }
-    Value::Dict(result)
 }
 
 fn is_one_of(key: &Value, names: &[&str]) -> bool {
@@ -487,11 +632,13 @@ fn render<R: ScopeRoot>(
     around: &Around<'_, R>,
     names: &Names,
     clashes: &mut Vec<String>,
+    is_plan: bool,
 ) -> Result<Rendered, String> {
     let mut reader = Reader {
         names,
         ctx: around.ctx,
         clashes,
+        is_plan,
         kept_partials: Vec::new(),
     };
     let (expanded, extra) = expand_partials(
@@ -541,10 +688,18 @@ fn render<R: ScopeRoot>(
     }))
 }
 
-type Change<'c> = dyn FnMut(&str, bool) -> Result<String, String> + 'c;
+/// What a string of a document is.
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Key,
+    Text,
+    /// It is rendered again when its step runs.
+    Template,
+}
 
-/// *document* with every string in it changed; *change* also gets whether the
-/// string is a template that is rendered again when its step runs.
+type Change<'c> = dyn FnMut(&str, Role) -> Result<String, String> + 'c;
+
+/// *document* with every string in it changed.
 fn map_strings(document: &Value, change: &mut Change<'_>) -> Result<Value, String> {
     let Some(dict) = document.as_dict() else {
         return map_value(document, false, change);
@@ -556,17 +711,25 @@ fn map_strings(document: &Value, change: &mut Change<'_>) -> Result<Value, Strin
         } else {
             map_value(value, is_one_of(key, &["name", "prompts"]), change)?
         };
-        result.insert(key.clone(), value);
+        result.insert(map_key(key, change)?, value);
     }
     Ok(Value::Dict(result))
 }
 
+fn map_key(key: &Value, change: &mut Change<'_>) -> Result<Value, String> {
+    match key {
+        Value::Str(text) => change(text, Role::Key).map(Value::Str),
+        other => Ok(other.clone()),
+    }
+}
+
 fn map_value(node: &Value, is_template: bool, change: &mut Change<'_>) -> Result<Value, String> {
     match node {
-        Value::Str(text) => change(text, is_template).map(Value::Str),
+        Value::Str(text) if is_template => change(text, Role::Template).map(Value::Str),
+        Value::Str(text) => change(text, Role::Text).map(Value::Str),
         Value::Dict(dict) => {
-            let is_reference = get(dict, "from").is_some();
-            map_fields(dict, |_, _| is_template && !is_reference, change)
+            let is_template = is_template && !is_reference(dict);
+            map_fields(dict, |_, _| is_template, change)
         }
         Value::List(items) => items
             .iter()
@@ -577,6 +740,18 @@ fn map_value(node: &Value, is_template: bool, change: &mut Change<'_>) -> Result
     }
 }
 
+/// Whether a tool's `params` take *dict* for a `{from: <path>}`
+/// (`core/tool.py::param_reference`).
+fn is_reference(dict: &Dict) -> bool {
+    get(dict, "from").is_some_and(|path| path.as_str().is_some())
+        && dict.keys().all(|key| is_one_of(key, &REFERENCE_KEYS))
+}
+
+fn is_cel(effect: &Dict) -> bool {
+    let provider = get(effect, "provider").and_then(Value::as_str);
+    py_strip(provider.unwrap_or("")).to_lowercase() == "cel"
+}
+
 fn map_fields(
     dict: &Dict,
     is_template: impl Fn(&Value, &Value) -> bool,
@@ -585,7 +760,7 @@ fn map_fields(
     let mut result = Dict::new();
     for (key, value) in dict {
         let mapped = map_value(value, is_template(key, value), change)?;
-        result.insert(key.clone(), mapped);
+        result.insert(map_key(key, change)?, mapped);
     }
     Ok(Value::Dict(result))
 }
@@ -618,9 +793,14 @@ fn map_effect(effect: &Dict, change: &mut Change<'_>) -> Result<Value, String> {
                 let is_template = |_: &Value, one: &Value| is_use && one.as_str().is_some();
                 map_fields(inputs, is_template, change)?
             }
+            // A param can be called `from`, and those of `cel` are never
+            // rendered.
+            Value::Dict(params) if is_one_of(key, &["params"]) => {
+                map_fields(params, |_, _| !is_cel(effect), change)?
+            }
             _ => map_value(value, is_one_of(key, &TEMPLATE_FIELDS), change)?,
         };
-        result.insert(key.clone(), mapped);
+        result.insert(map_key(key, change)?, mapped);
     }
     Ok(Value::Dict(result))
 }
@@ -636,11 +816,15 @@ pub(crate) fn render_child_document<R: ScopeRoot>(
     clashes: &mut Vec<String>,
 ) -> Result<Value, String> {
     let names = Names::of(Some(document), around.ctx);
-    map_strings(document, &mut |text, is_template| {
-        Ok(match render(text, around, &names, clashes)? {
+    map_strings(document, &mut |text, role| {
+        if role == Role::Key {
+            return Ok(text.to_string());
+        }
+        Ok(match render(text, around, &names, clashes, true)? {
             Rendered::Plain(text) => text,
             Rendered::Marked(marked) => {
-                marked.unmarked(&marked.with_marked_braces(|_| true), is_template)
+                let text = marked.with_marked_braces(|_| true);
+                marked.unmarked(&text, role == Role::Template)
             }
         })
     })
@@ -665,12 +849,12 @@ pub(crate) fn render_child_text<R: ScopeRoot>(
 ) -> Result<ChildText, String> {
     let mut attempt = |names: &Names| -> Result<_, String> {
         clashes.clear();
-        let rendered = render(template, around, names, clashes)?;
+        let rendered = render(template, around, names, clashes, false)?;
         let text = match &rendered {
             Rendered::Plain(text) => electricity_yaml::clean_yaml_fences(text),
             Rendered::Marked(marked) => {
-                let data = marked.data_values();
-                let text = marked.with_marked_braces(|number| data.contains(&number));
+                let own = marked.own_values();
+                let text = marked.with_marked_braces(|number| !own.contains(&number));
                 electricity_yaml::clean_yaml_fences(&text)
             }
         };
@@ -694,8 +878,8 @@ pub(crate) fn render_child_text<R: ScopeRoot>(
         Err(error) => Err(electricity_yaml::load_yaml(&readable)
             .err()
             .unwrap_or(error)),
-        Ok(document) => Ok(map_strings(&document, &mut |one, is_template| {
-            Ok(marked.unmarked(one, is_template))
+        Ok(document) => Ok(map_strings(&document, &mut |one, role| {
+            Ok(marked.unmarked(one, role == Role::Template))
         })?),
     };
     Ok(ChildText {

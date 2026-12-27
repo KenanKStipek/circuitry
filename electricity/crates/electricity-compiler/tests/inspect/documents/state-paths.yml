@@ -48,6 +48,8 @@ effects:
       effects:
         - {type: yield, name: read, template: "{{prime.topic.value}}"}
         - {type: yield, name: again, template: "{{prime.read.value}}"}
+    # Paths of the child, not of this document.
+    outputs: {read: prime.read.value, topic: {path: prime.topic.value}, left: prime.left.value}
   - type: loop
     name: tries
     each: {in: input.items, as: row}

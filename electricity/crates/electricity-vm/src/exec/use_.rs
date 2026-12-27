@@ -1197,14 +1197,24 @@ enum AttemptProblem {
     },
 }
 
-fn warn_of_clashes(name: &str, clashes: &[String]) {
+fn warn_of_clashes(name: &str, use_op: &UseOp, clashes: &[String]) {
+    let repr = |name: &str| Value::Str(name.to_string()).py_repr();
     let mut said = BTreeSet::new();
     for tag in clashes.iter().filter(|tag| said.insert(*tag)) {
-        log::warn!(
-            "Use {}: {tag} names a step of the child and one of the document around it; the \
-             child's own counts. Rename one of them to read both.",
-            Value::Str(name.to_string()).py_repr()
-        );
+        if matches!(use_op.source, UseSource::InlineDocument(_)) {
+            let reflector = use_op.generating_effect_path_override.as_deref();
+            log::warn!(
+                "Reflector {}: {tag} names a step of the plan and one of the document around it; \
+                 the plan's own counts.",
+                repr(reflector.unwrap_or(name))
+            );
+        } else {
+            log::warn!(
+                "Use {}: {tag} names a step of the child and one of the document around it; the \
+                 child's own counts. Rename one of them to read both.",
+                repr(name)
+            );
+        }
     }
 }
 
@@ -1396,7 +1406,7 @@ async fn attempt_once<R: ParamsCtx>(
     let child_limits =
         limits_of_child(name, &loaded, run_ctx.runtime_config).map_err(not_retried)?;
     if !is_retry {
-        warn_of_clashes(name, &loaded.clashes);
+        warn_of_clashes(name, use_op, &loaded.clashes);
     }
     *label = loaded.label.clone();
     set_leaf(

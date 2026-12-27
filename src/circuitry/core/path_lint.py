@@ -262,10 +262,12 @@ def _reference_strings(effect: Mapping[str, Any]) -> Iterator[tuple[str, frozens
     Templates, message contents, tool params, CEL expressions, `use` inputs —
     they are all just strings carrying state paths, and none of them can be
     told apart usefully here. With an ``inline:`` child come the names of its
-    steps: a path that starts with one is the child's own.
+    steps: a path that starts with one is the child's own. The paths in a
+    ``use``'s ``outputs:`` all are.
     """
+    is_use = str(effect.get("type") or "").strip().lower() == "use"
     for key, value in effect.items():
-        if key in CHILD_KEYS:
+        if key in CHILD_KEYS or (is_use and key == "outputs"):
             continue
         own: frozenset[str] = frozenset()
         if key == "inline" and isinstance(value, str):

@@ -115,44 +115,45 @@ tool keep 38:11-38:15 [effects[3]] 37:5-42:107
     field params 40:5-40:11 = 41:7-42:107
     reads prime.views.left.value 42:28-42:50 in effects[3].params.input.left.from -> effects[2].effects[0]
     reads prime.views.right.one.value 42:65-42:92 in effects[3].params.input.one.from -> effects[2].effects[1]
-use child 44:11-44:16 [effects[4]] 43:5-50:71
+use child 44:11-44:16 [effects[4]] 43:5-52:96
     state prime.child
     field type 43:5-43:9 = 43:11-43:14
     field name 44:5-44:9 = 44:11-44:16
     field inputs 45:5-45:11 = 45:13-45:56
     field inline 46:5-46:11 = 46:13-50:71
+    field outputs 52:5-52:12 = 52:14-52:96
     uses Inline "name: child\neffects:\n  - {type: yield, name: read, template: \"{{prime.topic.value}}\"}\n  - {type: yield, name: again, template: \"{{prime.read.value}}\"}\n" 46:13-50:71
     reads prime.one.value 45:26-45:41 in effects[4].inputs.one.from -> -
     reads prime.topic.value 49:50-49:67 in effects[4].inline -> -
     reads prime.read.value 50:51-50:67 in effects[4].inline -> -
-loop tries 52:11-52:16 [effects[5]] 51:5-60:110
+loop tries 54:11-54:16 [effects[5]] 53:5-62:110
     state prime.tries
-    field type 51:5-51:9 = 51:11-51:15
-    field name 52:5-52:9 = 52:11-52:16
-    field each 53:5-53:9 = 53:11-53:37
-    field body 54:5-54:9 = 55:7-60:110
-    reads input.items 53:16-53:27 in effects[5].each.in -> -
+    field type 53:5-53:9 = 53:11-53:15
+    field name 54:5-54:9 = 54:11-54:16
+    field each 55:5-55:9 = 55:11-55:37
+    field body 56:5-56:9 = 57:7-62:110
+    reads input.items 55:16-55:27 in effects[5].each.in -> -
     Body
-      yield goal 55:29-55:33 [effects[5].body[0]] 55:9-55:55
+      yield goal 57:29-57:33 [effects[5].body[0]] 57:9-57:55
           state prime.tries.iter_<N>.goal
-          field type 55:10-55:14 = 55:16-55:21
-          field name 55:23-55:27 = 55:29-55:33
-          field template 55:35-55:43 = 55:45-55:54
-          reads row 55:48-55:51 in effects[5].body[0].template -> effects[5]
+          field type 57:10-57:14 = 57:16-57:21
+          field name 57:23-57:27 = 57:29-57:33
+          field template 57:35-57:43 = 57:45-57:54
+          reads row 57:48-57:51 in effects[5].body[0].template -> effects[5]
     Body
-      reflector plan 57:15-57:19 [effects[5].body[1]] 56:9-60:110
+      reflector plan 59:15-59:19 [effects[5].body[1]] 58:9-62:110
           state prime.tries.iter_<N>.plan
-          field type 56:9-56:13 = 56:15-56:24
-          field name 57:9-57:13 = 57:15-57:19
-          field effects 58:9-58:16 = 60:11-60:110
+          field type 58:9-58:13 = 58:15-58:24
+          field name 59:9-59:13 = 59:15-59:19
+          field effects 60:9-60:16 = 62:11-62:110
           Effects
-            prompt propose_steps 60:34-60:47 [effects[5].body[1].effects[0]] 60:13-60:110
+            prompt propose_steps 62:34-62:47 [effects[5].body[1].effects[0]] 62:13-62:110
                 state prime.tries.iter_<N>.plan.propose_steps
-                field type 60:14-60:18 = 60:20-60:26
-                field name 60:28-60:32 = 60:34-60:47
-                field template 60:49-60:57 = 60:59-60:109
-                reads prime.topic.value 60:62-60:79 in effects[5].body[1].effects[0].template -> -
-                reads prime.tries.goal.value 60:84-60:106 in effects[5].body[1].effects[0].template -> effects[5]
+                field type 62:14-62:18 = 62:20-62:26
+                field name 62:28-62:32 = 62:34-62:47
+                field template 62:49-62:57 = 62:59-62:109
+                reads prime.topic.value 62:62-62:79 in effects[5].body[1].effects[0].template -> -
+                reads prime.tries.goal.value 62:84-62:106 in effects[5].body[1].effects[0].template -> effects[5]
 input items array 5:5-5:10
 Error MisplacedKey [effects[4].inputs.one.default] 45:43-45:50 Use effect 'child' input 'one' at 'prime.effects[4]': a use input's reference is {from: <path>}, optionally with 'as'; it takes no 'default' -- a path that resolves to nothing passes null, and fails the use when the child's interface marks the input 'required'.
 Warning UnknownStatePath [effects[0].effects[1].body[0]] 15:13-15:110 effects[0].effects[1].body[0]: 'prime.topic' has no value here — 'topic' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.topic'.
@@ -168,6 +169,6 @@ Warning SiblingReference [effects[2].effects[1].body[0]] 35:13-35:143 effects[2]
 Warning LoopReference [effects[2].effects[1].body[0]] 35:13-35:143 effects[2].effects[1].body[0]: 'prime.views.right.prev' has no value in a loop with 'flow: tree' — its passes run at the same time, so there is none before. Use 'flow: chain' if the body needs the pass before.
 Warning SiblingReference [effects[2].effects[1].body[1]] 36:13-36:91 effects[2].effects[1].body[1]: 'prime.left' has no value here — 'left' is a step in 'views', and that is part of its path. 'prime.views.left' has no value here — it is in another branch of the 'flow: tree' dynamic 'views' ('effects[2]'), and the branches run at the same time and don't see each other. Read it in a step after the tree, or use 'flow: chain'.
 Warning LoopReference [effects[3]] 37:5-42:107 effects[3]: 'prime.views.right.one' never resolves — 'prime.views.right' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use 'prime.views.right.last.one.value' for the last pass, or 'collect: one' on the loop and 'prime.views.right.collected.value' for all of them.
-Warning UnknownStatePath [effects[4]] 43:5-50:71 effects[4]: 'prime.one' has no value here — 'one' is a step in 'right', and that is part of its path. From here it is 'prime.views.right.last.one'.
-Warning UnknownStatePath [effects[4]] 43:5-50:71 effects[4]: 'prime.topic' has no value here — 'topic' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.topic'.
-Warning LoopReference [effects[5].body[1].effects[0]] 60:13-60:110 effects[5].body[1].effects[0]: 'prime.tries.goal' never resolves — 'prime.tries' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{prime.goal.value}}' for the current pass, or 'prime.tries.collected.value' after the loop.
+Warning UnknownStatePath [effects[4]] 43:5-52:96 effects[4]: 'prime.one' has no value here — 'one' is a step in 'right', and that is part of its path. From here it is 'prime.views.right.last.one'.
+Warning UnknownStatePath [effects[4]] 43:5-52:96 effects[4]: 'prime.topic' has no value here — 'topic' is a step in 'gather', and that is part of its path. From here it is 'prime.gather.topic'.
+Warning LoopReference [effects[5].body[1].effects[0]] 62:13-62:110 effects[5].body[1].effects[0]: 'prime.tries.goal' never resolves — 'prime.tries' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{prime.goal.value}}' for the current pass, or 'prime.tries.collected.value' after the loop.
