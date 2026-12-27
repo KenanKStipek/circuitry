@@ -1,0 +1,6 @@
+{
+  "spec_case": "issue #1097",
+  "description": "A `cwd` that isn't there is reported by its own name, not as a missing program.",
+  "engines": ["python", "electricity"],
+  "expect": "failure"
+}

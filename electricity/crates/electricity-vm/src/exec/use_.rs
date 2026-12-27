@@ -3269,7 +3269,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
     /// Issue #513: the outer `execute_use_with_ctx`
     /// retry check, not just `attempt_once`'s own `Raised`
     /// classification, must not retry a `TemplateError` -- a render
-    /// failure in the expect template itself (subscripting an `int`
+    /// failure in the expect template itself (subscripting a `bool`
     /// like a list, the same trigger `exec::prompt`'s own render-
     /// failure tests use), with `retries.max_attempts: 2` so a retry
     /// would be observable as a second attempt (`meta.retries_used`
@@ -3294,7 +3294,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             },
             expect: Some(ExpectCondition::Model {
                 template: electricity_bytecode::TemplateText::new(
-                    "{{value.0}} ok?",
+                    "{{meta.inline.0}} ok?",
                     false,
                     electricity_bytecode::Escape::Html,
                 ),

@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #1097",
+  "description": "A yes or no in bold or quotes is read with its punctuation inside of them too, and with a reason after it.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

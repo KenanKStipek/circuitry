@@ -82,3 +82,17 @@ def test_parse_number_answer_raises_rather_than_guessing(text: str) -> None:
 def test_parse_number_answer_rejects_non_finite_and_underscored_values(text: str) -> None:
     with pytest.raises(AnswerParseError):
         parse_number_answer(text)
+
+
+@pytest.mark.parametrize(
+    ("reply", "answer"),
+    [
+        ("**Yes.** because the message says so", True),
+        ('_"No!"_, it is not', False),
+        ("**Yes**. It is.", True),
+    ],
+)
+def test_punctuation_inside_the_emphasis_is_no_part_of_the_answer(
+    reply: str, answer: bool
+) -> None:
+    assert parse_boolean_answer(reply) is answer
