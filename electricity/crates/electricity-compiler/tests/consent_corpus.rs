@@ -3,8 +3,9 @@
 //! digests, of the same files, for the same capabilities. A yes given to `cof`
 //! holds on electricity only if they are.
 
-use electricity_compiler::library::{approval_for, entries_used, needed_by};
+use electricity_compiler::library::{approval_for, entries_used, library_root, needed_by};
 use electricity_compiler::load_document;
+use electricity_compiler::use_children::iter_use_children;
 use electricity_platform::paths::canonical;
 use electricity_platform::test_support::{symlink, with_slashes};
 use electricity_value::{Dict, Value};
@@ -65,6 +66,26 @@ fn holds_on_a_unix_only(case: &Value, root: &Path) -> bool {
                 let end = rest.find(['"', '\\']).unwrap();
                 folder.join(&rest[..end]).is_file()
             })
+    })
+}
+
+/// Whether the document at *path* uses an entry that is a link out of the
+/// fetched repository into a folder that is a library, too. A Unix goes the way
+/// of the link step by step and stops where a `..` leads out of the repository:
+/// the entry counts as one of the user's files, `fs-read`. Windows, and Python
+/// there, only say where a link ends, which is in a library. (What
+/// `cof library refresh` fetches has no links.)
+fn uses_a_link_into_a_library(path: &Path, runtime: &Value, root: &Path) -> bool {
+    let (document, runtime) = (load(path), Some(runtime));
+    let came_in = library_root(path, runtime);
+    let children = iter_use_children(&document, Some(path), Some(&came_in), runtime, true);
+    let is_in = |file: &Option<PathBuf>, folder: &str| {
+        let folder = root.join(folder);
+        file.as_ref().is_some_and(|file| file.starts_with(folder))
+    };
+    children.iter().any(|child| {
+        let ends_in_a_library = is_in(&child.path, "shelf") || is_in(&child.path, "other");
+        is_in(&child.named, "cache") && ends_in_a_library
     })
 }
 
@@ -141,6 +162,9 @@ fn a_yes_covers_what_it_covers_in_cof() {
         for expected in get(case, "documents").as_list().unwrap() {
             let expected = placed(expected, &tree.0);
             let path = PathBuf::from(get(&expected, "path").as_str().unwrap());
+            if cfg!(windows) && uses_a_link_into_a_library(&path, &runtime, &tree.0) {
+                continue;
+            }
             assert_eq!(
                 found(&path, &runtime),
                 expected,

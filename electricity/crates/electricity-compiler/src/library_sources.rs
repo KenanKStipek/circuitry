@@ -94,8 +94,19 @@ impl Folder {
     }
 }
 
+/// Whether a file of that *name* is an orchestration. As for `Path.rglob`, the
+/// letter case of its suffix is all the same on Windows.
+fn is_orchestration(name: &str) -> bool {
+    let suffix = name.rfind('.').map_or("", |dot| &name[dot..]);
+    [".yml", ".yaml"].iter().any(|wanted| match cfg!(windows) {
+        true => suffix.eq_ignore_ascii_case(wanted),
+        false => suffix == *wanted,
+    })
+}
+
 /// Every orchestration in *folder*, by its path from there (*so_far* is that
-/// of *folder* itself). A link to a folder isn't followed, one to a file is.
+/// of *folder* itself). A link to a folder, a junction too, isn't followed, one
+/// to a file is.
 fn files_in(folder: &Path, so_far: &str, found: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
@@ -108,7 +119,7 @@ fn files_in(folder: &Path, so_far: &str, found: &mut Vec<String>) {
         let path = format!("{so_far}{name}");
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             files_in(&entry.path(), &format!("{path}/"), found);
-        } else if (name.ends_with(".yml") || name.ends_with(".yaml")) && entry.path().is_file() {
+        } else if is_orchestration(&name) && entry.path().is_file() {
             found.push(path);
         }
     }
@@ -608,6 +619,29 @@ mod tests {
         }
         assert_eq!(folders.found(&runtime, "b"), at("s", "s/b.yml", &[]));
         assert_eq!(folders.found(&runtime, "gone"), None);
+    }
+
+    #[test]
+    fn a_suffix_in_capitals_is_one_on_windows() {
+        let folders = Folders::with("suffix", &[("s/a.YML", ""), ("s/b.Yaml", "")]);
+        let runtime = folders.runtime("{type: folder, path: ROOT/s}");
+        for (name, file) in [("a", "s/a.YML"), ("b", "s/b.Yaml")] {
+            let expected = at("s", file, &[]).filter(|_| cfg!(windows));
+            assert_eq!(folders.found(&runtime, name), expected, "{name}");
+        }
+    }
+
+    /// (`cof` goes into it: Python takes a junction for a folder.)
+    #[cfg(windows)]
+    #[test]
+    fn what_is_behind_a_junction_is_not_in_the_library() {
+        let folders = Folders::with("junction", &[("s/a.yml", ""), ("t/b.yml", "")]);
+        let link = folders.0.join("s").join("link");
+        electricity_platform::test_support::junction(&folders.0.join("t"), &link);
+        assert!(link.join("b.yml").is_file());
+        let runtime = folders.runtime("{type: folder, path: ROOT/s}");
+        assert_eq!(folders.found(&runtime, "a"), at("s", "s/a.yml", &[]));
+        assert_eq!(folders.found(&runtime, "b"), None);
     }
 
     /// An entry says which commit it is from by the name of its source, and a
