@@ -180,11 +180,11 @@ roles! {
 
 /// The role another one takes its colour from, and how much darker or
 /// lighter it is there, on a dark and on a light background.
-#[derive(Debug, Clone, Copy)]
-struct Follow {
-    role: Role,
-    dark: f64,
-    light: f64,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Follow {
+    pub role: Role,
+    pub dark: f64,
+    pub light: f64,
 }
 
 const fn same(role: Role) -> Follow {
@@ -255,7 +255,7 @@ const BASE_FOLLOWS: &[(&str, Role, Option<Follow>)] = &[
 
 /// What `role` follows in a theme that starts from the built-in
 /// `base`; `None` for a main role.
-fn follow(base: &str, role: Role) -> Option<Follow> {
+pub fn follow(base: &str, role: Role) -> Option<Follow> {
     match BASE_FOLLOWS.iter().find(|f| f.0 == base && f.1 == role) {
         Some(own) => own.2,
         None => FOLLOWS.iter().find(|f| f.0 == role).map(|f| f.1),
@@ -304,15 +304,19 @@ impl ThemeFile {
         parse_with_base_line(text, path).map(|(file, _)| file)
     }
 
-    /// The colours of this theme. `others` are the theme files its
-    /// base may be one of; `path` is where this one is. The error is a
+    /// Where this theme comes from: itself and the files it starts
+    /// from, the nearest one first, and the built-in theme they lead
+    /// to. `others` are the files a base may be one of. The error is a
     /// sentence about its base.
-    pub fn resolve(&self, others: &[ThemeFile], path: &Path) -> Result<Palette, String> {
+    pub fn lineage<'a>(
+        &'a self,
+        others: &'a [ThemeFile],
+    ) -> Result<(Vec<&'a ThemeFile>, &'static Palette), String> {
         let mut files = vec![self];
         let mut wanted = &self.base;
-        let root = loop {
+        loop {
             if let Some(root) = builtin().iter().find(|p| p.name == *wanted) {
-                break root;
+                return Ok((files, root));
             }
             if files.iter().any(|f| f.name == *wanted) {
                 return Err(format!(
@@ -328,7 +332,13 @@ impl ThemeFile {
             };
             files.push(file);
             wanted = &file.base;
-        };
+        }
+    }
+
+    /// The colours of this theme. `path` is where it is; `others` and
+    /// the error are those of [`ThemeFile::lineage`].
+    pub fn resolve(&self, others: &[ThemeFile], path: &Path) -> Result<Palette, String> {
+        let (files, root) = self.lineage(others)?;
         let mut colors: BTreeMap<Role, Rgb> = BTreeMap::new();
         for file in files.iter().rev() {
             colors.extend(&file.colors);
@@ -460,7 +470,7 @@ fn in_file_order<'a, 'i>(
 
 /// Whether a theme file can have this name, on every system: the file
 /// may be copied to another one. The error is a sentence.
-fn check_name(name: &str) -> Result<(), String> {
+pub fn check_name(name: &str) -> Result<(), String> {
     let taken = |other: &str| other.eq_ignore_ascii_case(name);
     if taken(TERMINAL) || builtin().iter().any(|p| taken(&p.name)) {
         return Err(format!("{name:?} is the name of a built-in theme"));
@@ -602,19 +612,7 @@ fn same_but_for_case(dir: &Path, name: &str) -> Option<String> {
 /// one, never a part of it. A name that another theme has in capitals or
 /// small letters is refused.
 pub fn save(dir: &Path, file: &ThemeFile) -> Result<PathBuf, Problem> {
-    let problem = |path: &Path, message: String| Problem {
-        path: path.to_path_buf(),
-        line: None,
-        message,
-    };
-    check_name(&file.name).map_err(|message| problem(dir, message))?;
-    let path = dir.join(format!("{}.toml", file.name));
-    if let Some(other) = same_but_for_case(dir, &file.name) {
-        return Err(problem(
-            &path,
-            format!("there is a theme {other:?}, and not every system tells the two names apart"),
-        ));
-    }
+    let path = path_for(dir, &file.name, None)?;
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
         // A theme that is a link into another folder stays one.
@@ -625,8 +623,59 @@ pub fn save(dir: &Path, file: &ThemeFile) -> Result<PathBuf, Problem> {
         tmp.persist(&target).map_err(|err| err.error)?;
         Ok(())
     };
-    write().map_err(|err| problem(&path, format!("it can't be written: {err}")))?;
+    write().map_err(|err| about(&path, format!("it can't be written: {err}")))?;
     Ok(path)
+}
+
+/// [`save`] for a new theme: a name that is taken is refused.
+pub fn create(dir: &Path, file: &ThemeFile) -> Result<PathBuf, Problem> {
+    not_taken(&path_for(dir, &file.name, None)?, &file.name)?;
+    save(dir, file)
+}
+
+/// Gives the theme `from` in `dir` another name, and returns its new
+/// path. What is in its file stays as it is. A name that is taken is
+/// refused.
+pub fn rename(dir: &Path, from: &str, to: &str) -> Result<PathBuf, Problem> {
+    let old = path_for(dir, from, None)?;
+    let new = path_for(dir, to, Some(from))?;
+    // `ink` can become `Ink`, which is the same file on many disks.
+    if from.to_lowercase() != to.to_lowercase() {
+        not_taken(&new, to)?;
+    }
+    std::fs::rename(&old, &new)
+        .map_err(|err| about(&old, format!("it can't be renamed: {err}")))?;
+    Ok(new)
+}
+
+/// The file of a theme called `name` in `dir`, unless it can't have that
+/// name. `itself` is the theme that is about to get it.
+fn path_for(dir: &Path, name: &str, itself: Option<&str>) -> Result<PathBuf, Problem> {
+    check_name(name).map_err(|message| about(dir, message))?;
+    let path = dir.join(format!("{name}.toml"));
+    match same_but_for_case(dir, name).filter(|other| itself != Some(other)) {
+        Some(other) => Err(about(
+            &path,
+            format!("there is a theme {other:?}, and not every system tells the two names apart"),
+        )),
+        None => Ok(path),
+    }
+}
+
+fn not_taken(path: &Path, name: &str) -> Result<(), Problem> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Err(about(path, format!("there is a theme {name:?} already"))),
+        Err(_) => Ok(()),
+    }
+}
+
+/// A problem that isn't about one line.
+fn about(path: &Path, message: String) -> Problem {
+    Problem {
+        path: path.to_path_buf(),
+        line: None,
+        message,
+    }
 }
 
 #[cfg(test)]

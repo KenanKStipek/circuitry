@@ -100,7 +100,7 @@ The runs that osi would show, whether the Studio, osi or a terminal started them
 
 - The Studio has osi's named themes. The default is Catppuccin Mocha, the one that osi's screens were designed in.
 - **One set of roles.** Every colour in the Studio is one of osi's roles (`background`, `bg_inset`, `text`, `accent_primary` for running, `accent_secondary` for decisions, `status_done`, `error`, `warning`, ...) or a mix of two of them. There are no other colours in the code, so a theme changes everything. Text on a filled button or tab takes whichever of the theme's colours reads better there, at a contrast of at least 4.5.
-- **Your own themes** are files, one for each theme, in the folder `themes` of Circuitry's config folder. osi reads the same files. A theme may name another one as its base and change only some roles. The Studio can make a copy of a theme and change its colours with a live preview.
+- **Your own themes** are files, one for each theme, in the folder `themes` of Circuitry's config folder. osi reads the same files. A theme may name another one as its base and change only some roles. The Studio can make a copy of a theme and change its colours, with the whole window as the preview, and says which text is hard to read then (WCAG 2.2: 4.5 for text, 3 for signs and borders), with the nearest colour that isn't.
 - The Studio can follow the system's light and dark, with a theme for each.
 
 ## The engine: electricity

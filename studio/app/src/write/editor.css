@@ -72,7 +72,11 @@
   background: color-mix(in oklab, var(--c-warning) 26%, var(--c-background));
 }
 .text-editor .cm-searchMatch-selected {
-  background: color-mix(in oklab, var(--c-warning) 50%, var(--c-background));
+  background: var(--c-warning);
+}
+.text-editor .cm-searchMatch-selected,
+.text-editor .cm-searchMatch-selected * {
+  color: var(--c-on-warning);
 }
 .text-editor .cm-editor .cm-matchingBracket {
   background: color-mix(in oklab, var(--c-text) 18%, var(--c-background));
@@ -220,6 +224,9 @@
 .text-editor .cm-completionMatchedText {
   color: var(--c-accent-primary);
   text-decoration: none;
+}
+.text-editor li[aria-selected] :is(.cm-completionMatchedText, .cm-completionDetail) {
+  color: inherit;
 }
 .text-editor .cm-completionDetail {
   margin-left: 14px;
