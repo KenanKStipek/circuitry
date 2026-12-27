@@ -542,9 +542,7 @@ class LoopRuntime:
                         store.record_node, self.record_key, kind="loop", steps=steps
                     )
                     resume_from = resume_pass = placed.level["pass"]
-                    passes = (saved or {}).get("passes")
-                    if type(passes) is int:  # Both are from the state, so neither makes a list.
-                        passes_before = max(0, min(passes, resume_from))
+                    passes_before = (saved or {}).get("passes") or 0
                     began = (saved or {}).get("n")
                     self._pass_n = began if type(began) is int and began > 0 else None
                 record = start_unnamed_record(

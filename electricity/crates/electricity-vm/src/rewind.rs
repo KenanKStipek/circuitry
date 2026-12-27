@@ -1338,9 +1338,8 @@ fn in_unnamed_loop(
     };
     if walk.mode != Mode::Edit {
         if let Some(record) = reopen_record(effect, list.holder, record_key) {
-            if get(record, "passes").and_then(number).unwrap_or(0) > n {
-                record.insert(key("passes"), Value::from(i64::from(n)));
-            }
+            let passes = get(record, "passes").and_then(number).unwrap_or(0).min(n);
+            record.insert(key("passes"), Value::from(i64::from(passes)));
         }
         walk.notes.push(format!(
             "The passes of {what} write over each other. The run starts in the last one, pass {n}."

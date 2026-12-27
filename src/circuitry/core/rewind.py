@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, TypeGuard
 
 from .conditional import ConditionalDefinition
 from .disabled import is_enabled
@@ -249,7 +249,7 @@ def _meta(node: Any) -> dict[str, Any]:
     return meta
 
 
-def _is_number(value: Any) -> bool:
+def _is_number(value: Any) -> TypeGuard[int]:
     """Whether *value*, which is from the state, can be the number of a pass."""
     return type(value) is int and 0 <= value < 2**32
 
@@ -943,7 +943,7 @@ def _in_unnamed_loop(
         return None
     record = _record(effect, holder, key)
     n = record.get("pass") if record is not None else None
-    if record is None or type(n) is not int or not _is_number(n):
+    if record is None or not _is_number(n):
         raise walk.error(
             f"The state doesn't say which pass of {what} was the last. Start at a "
             "step before the loop, or give the loop a name and run it again."
@@ -951,8 +951,8 @@ def _in_unnamed_loop(
     entry = last_write(holder, key, steps[0])
     if walk.mode != "edit":
         _reopen_record(record)
-        if _is_number(record.get("passes")) and record["passes"] > n:
-            record["passes"] = n
+        passes = record.get("passes")
+        record["passes"] = min(passes, n) if _is_number(passes) else 0
         walk.notes.append(
             f"The passes of {what} write over each other. "
             f"The run starts in the last one, pass {n}."

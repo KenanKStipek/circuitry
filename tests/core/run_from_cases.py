@@ -197,6 +197,85 @@ effects:
       - {type: prompt, name: check, template: "check {{prime.plan.generated.iter_0.p2.value}}"}
   - {type: prompt, name: z, template: "z"}
 """
+#: The second pass plans what ``PLANS`` has for WHAT, which never runs. In its place in the
+#: state is what the plan of the first pass left.
+SECOND_PLAN = """
+effects:
+  - type: loop
+    max_iterations: 2
+    each: {in: input.files, as: file, truncate: true}
+    on_error: continue
+    body:
+      - type: reflector
+        name: plan
+        prime_template: "Make it."
+        plan_from_step: propose
+        max_effects: 2
+        effects:
+          - {type: prompt, name: propose, template: "PLAN{{#meta.iterations}} WHAT{{/meta.iterations}}"}
+  - {type: prompt, name: z, template: "z"}
+"""
+#: What the planner answers, and why no run can start in that plan.
+PLANS = {
+    "of three": (
+        """effects:
+  - {type: prompt, name: p1, template: 'p1'}
+  - {type: prompt, name: p2, template: 'p2'}
+  - {type: prompt, name: p3, template: 'p3'}
+""",
+        (
+            "was refused and never ran: invalid_plan: generated plan has 3 top-level effects, "
+            "exceeds max_effects (2)"
+        ),
+    ),
+    "that says done": (
+        "done: true\neffects: [{type: prompt, name: p9, template: p9}]",
+        "said that it was done, and never ran",
+    ),
+    "with no steps": ("effects: []", "has no steps, and never ran"),
+    "in prose": ("effects: [", "was refused and never ran: parse_failed: "),
+    "with a tool": (
+        "effects: [{type: prompt, name: p1, template: p1}, {type: tool, name: p2, provider: uuid}]",
+        (
+            "was refused and never ran: generated_exec_failed: use 'iter_0' -> inline: generated "
+            "effect 'p2' uses tool provider 'uuid'"
+        ),
+    ),
+}
+#: The input of the next two documents: something in the pass for q fails.
+ONE_FAILS = [{"name": "p", "mood": ""}, {"name": "q", "mood": "FAIL"}, {"name": "r", "mood": ""}]
+#: The loop goes on after the pass for q has failed. A run that ends in the first pass
+#: runs the others to their end.
+FAILED_PASS = """
+effects:
+  - type: loop
+    name: l
+    flow: tree
+    max_concurrency: 1
+    on_error: continue
+    each: {in: input.files, as: file}
+    body:
+      - {type: prompt, name: mail, template: "mail {{file.name}}"}
+      - {type: prompt, name: x, template: "x {{file.name}} {{file.mood}}"}
+  - {type: prompt, name: z, template: "z {{prime.l.last.x.value}}"}
+"""
+#: The child fails at its second step in the pass for q, which is the last one here.
+FAILED_CHILD = """
+effects:
+  - type: loop
+    max_iterations: 2
+    each: {in: input.files, as: file, truncate: true}
+    on_error: continue
+    body:
+      - {type: use, name: child, path: child.yml, inputs: {file: "{{file.name}}", mood: "{{file.mood}}"}}
+  - {type: prompt, name: z, template: "z"}
+"""
+CHILD_THAT_FAILS = """
+interface: {inputs: {file: {type: string}, mood: {type: string}}, outputs: {}}
+effects:
+  - {type: prompt, name: a, template: "a {{input.file}}"}
+  - {type: prompt, name: b, template: "b {{a.value}} {{input.mood}}"}
+"""
 DOCUMENTS = {
     "chain": CHAIN,
     "group and tree": GROUP_AND_TREE,
@@ -660,14 +739,14 @@ class Replies:
             for n in (0, 1, 2):
                 if f" {n} <3?" in prompt:
                     text = "yes"
+        elif plan := next((PLANS[what][0] for what in PLANS if f"PLAN {what}" in prompt), None):
+            text = plan
         elif "PLAN" in prompt:
             text = (
                 "effects:\n"
                 "  - {type: prompt, name: p1, template: 'p1'}\n"
                 "  - {type: prompt, name: p2, template: 'p2'}\n"
             )
-            if "of three" in prompt:
-                text += "  - {type: prompt, name: p3, template: 'p3'}\n"
         return GenerateResult(text=text, raw={}, tokens_sent=10, tokens_received=1)
 
 

@@ -388,8 +388,7 @@ pub(crate) async fn execute_loop(
                 };
                 let passes = number("passes").and_then(|n| u32::try_from(n).ok());
                 pass_n = number("n").filter(|n| *n > 0);
-                // Both are from the state, so neither makes a list.
-                passes_before = passes.unwrap_or(0).min(placed.pass);
+                passes_before = passes.unwrap_or(0);
             }
         }
     }

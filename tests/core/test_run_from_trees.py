@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from run_from_cases import saved, start
+from run_from_cases import FAILED_PASS, ONE_FAILS, saved, start
 
 TREE_LOOP_AFTER_A_STEP = """
 effects:
@@ -309,3 +309,42 @@ effects:
     stopped, now = start(tmp_path, text, state(), until_path="prime.g.b")
     assert stopped.ok, stopped.error
     assert now.asked == ["b"]
+
+
+@pytest.mark.parametrize("on_error", ["continue", "break"])
+@pytest.mark.parametrize("before", ["the whole run", "--until"])
+def test_a_pass_whose_failure_was_passed_over_is_kept(
+    tmp_path: Path, on_error: str, before: str
+) -> None:
+    """Whether the whole loop had finished doesn't matter."""
+    text = FAILED_PASS.replace("on_error: continue", f"on_error: {on_error}")
+    whole, asked = start(tmp_path, text, {"input": {"files": ONE_FAILS}})
+    assert whole.ok, whole.error
+    left = whole
+    if before == "--until":
+        left, _ = start(
+            tmp_path, text, {"input": {"files": ONE_FAILS}}, until_path="prime.l.iter_0.mail"
+        )
+        assert left.ok, left.error
+        loop = saved(left)["prime"]["l"]["meta"]
+        assert (loop["completed_passes"], loop["failed_passes"]) == ([2], [1])
+    again, now = start(
+        tmp_path, text, saved(left), set_values=(("prime.l.iter_0.mail", "<mail p>"),)
+    )
+    assert again.ok, again.error
+    assert now.asked == ["x p ", asked.asked[-1]]
+    ends = [saved(result)["prime"]["l"] for result in (again, whole)]
+    for field in ("completed_passes", "failed_passes"):
+        assert ends[0]["meta"][field] == ends[1]["meta"][field]
+    assert ends[0]["value"]["termination"] == ends[1]["value"]["termination"]
+    assert ends[0]["iter_1"] == saved(left)["prime"]["l"]["iter_1"]
+
+
+def test_a_pass_that_ended_the_loop_with_its_failure_runs_again(tmp_path: Path) -> None:
+    text = FAILED_PASS.replace("on_error: continue", "on_error: fail")
+    broken, _ = start(tmp_path, text, {"input": {"files": ONE_FAILS}})
+    assert not broken.ok
+    healed = {**saved(broken), "input": {"files": [{**item, "mood": ""} for item in ONE_FAILS]}}
+    again, now = start(tmp_path, text, healed, from_path="prime.l.iter_2.x")
+    assert again.ok, again.error
+    assert sorted(now.asked) == ["mail q", "x q ", "x r ", "z <x r >"]
