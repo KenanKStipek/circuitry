@@ -59,7 +59,7 @@ from ..core.prompt_files import document_folder
 from ..core.prompt_record import prompt_sent_errors
 from ..core.provider_names import misspelled_adapters, unknown_tool_findings
 from ..core.report import build_report_payload
-from ..core.resume import Cursor
+from ..core.resume import Cursor, drop_bad_writes
 from ..core.rewind import (
     RewindError,
     Rewound,
@@ -1311,6 +1311,8 @@ def run(req: RunRequest) -> RunResult:
                 "edited": [path for path, _value in req.set_values],
             }
             state["runtime"]["last_run"]["reused"] = rewound.reused
+        elif req.resume:
+            drop_bad_writes(state.get(root_def.name))
         if not req.validate_only and req.until_path is not None:
             problem = until_error(
                 root_def,

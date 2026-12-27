@@ -287,6 +287,12 @@ class Store:
     _true_root: dict[str, Any] | None = field(default=None, repr=False)
     #: See :attr:`record_node`; None when that is this store's own state.
     _record_node: dict[str, Any] | None = field(default=None, repr=False)
+    #: The names whose writers are noted, if a node here can be written again
+    #: (``core.resume.start_writes``).
+    noted: frozenset[str] = frozenset()
+    #: In a branch of a tree: the nodes of the group as they were before the branches
+    #: began. The branch's own state begins empty.
+    branch_of: dict[str, Any] | None = field(default=None, repr=False)
 
     @property
     def root_state(self) -> dict[str, Any]:
@@ -479,6 +485,8 @@ class Store:
                 pass_started=_prefixed_pass_started_cb(self.pass_started, self._path_prefix),
                 scope_names=self.scope_names,
                 _record_node=self.record_node,
+                noted=self.noted,
+                branch_of=self.state,
                 _lock=self._lock,
                 _true_root=self.true_root_state,
             )

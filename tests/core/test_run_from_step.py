@@ -34,7 +34,7 @@ def settled(node: Any) -> Any:
             and not k.startswith("tokens_")
             # `passes` of a loop without a name counts a last pass that failed
             # as one that didn't, when a run starts in it.
-            and k not in ("progress", "attempts", "cost_usd", "passes")
+            and k not in ("progress", "attempts", "cost_usd", "passes", "writes")
         }
     return [settled(v) for v in node] if isinstance(node, list) else node
 

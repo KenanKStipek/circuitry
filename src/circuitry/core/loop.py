@@ -43,14 +43,17 @@ from .resume import (
     Cursor,
     RegionResume,
     Resume,
+    can_go_on,
     effect_completed_ok,
     forget_effects,
     forget_unnamed_record,
     forget_unnamed_records,
+    is_parallel,
     nested_record_key,
-    own_node,
+    note_writer,
     saved_unnamed_record,
     start_unnamed_record,
+    start_writes,
 )
 from .scope import enter_container, place_node
 from .scope import local_writes as _local_writes_state
@@ -508,6 +511,7 @@ class LoopRuntime:
             # previous run's own list for the moment between the two.
             if not self.resume:
                 forget_unnamed_records(node)
+            self._noted = start_writes(node, self.defn.body, goes_on=bool(self.resume))
             pass_labels = meta.get("pass_labels")
             if isinstance(pass_labels, list) and not (
                 placed and "keep" in placed.level
@@ -541,6 +545,9 @@ class LoopRuntime:
                     steps=steps,
                     outcome={"passes": len(completed_indices), "pass": None},
                 )
+                if is_parallel(self.defn):
+                    for name in sorted(steps):
+                        note_writer(store, name, self.record_key)
 
         # Keys the loop's store already carried before the first pass. An
         # unnamed (transparent) loop writes body effects straight into the
@@ -1911,6 +1918,7 @@ Answer (yes/no):"""
             iter_store.scope_names = ("prime",)
             # The pass's node has no `meta`: the loop's own keeps its records.
             iter_store._record_node = store.record_node
+            iter_store.noted = self._noted
         else:
             iter_store = store
 
@@ -1936,7 +1944,7 @@ Answer (yes/no):"""
                 prefix=f"iter_{iteration}.",
             )
             if self.defn.name
-            else lambda _index, _ended_inside: None,
+            else lambda _index: None,
         )
         # Overlays are always rebuilt from the context the iteration started
         # with, never from the previous overlay — layering copies on copies
@@ -1951,7 +1959,7 @@ Answer (yes/no):"""
             body_keys: list[str | None] = [
                 f"iter_{iteration}.{i}" for i in range(len(self.defn.body))
             ]
-            if not resume:
+            if self.resume and not resume:
                 with store._lock:
                     forget_unnamed_records(
                         store.record_node, under=f"iter_{iteration}"
@@ -1987,7 +1995,9 @@ Answer (yes/no):"""
             is_yield = isinstance(effect, YieldDefinition)
             is_report = isinstance(effect, ReportDefinition)
 
+            effect_key = body_keys[body_idx]
             if not is_enabled(effect):
+                note_writer(iter_store, getattr(effect, "name", None), effect_key)
                 _skip_disabled_effect(
                     effect,
                     store=iter_store,
@@ -2007,7 +2017,6 @@ Answer (yes/no):"""
                 )
                 continue
 
-            effect_key = body_keys[body_idx]
             existing_node = saved_effect_node(
                 effect, store=iter_store, record_key=effect_key
             )
@@ -2055,7 +2064,12 @@ Answer (yes/no):"""
             # all, and treating it as the pivot would re-run every
             # already-completed sibling after it.
             effect_resume = region.goes_into(body_idx, existing_node)
-            own_node(iter_store.state, getattr(effect, "name", None))
+            note_writer(
+                iter_store,
+                getattr(effect, "name", None),
+                effect_key,
+                goes_on=bool(effect_resume) and can_go_on(effect),
+            )
             if not is_report:
                 region.ran()
 

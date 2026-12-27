@@ -28,13 +28,16 @@ from .resume import (
     Cursor,
     RegionResume,
     Resume,
+    can_go_on,
     effect_completed_ok,
     forget_effects,
     forget_unnamed_records,
+    has_writes,
     nested_record_key,
-    own_node,
+    note_writer,
     saved_unnamed_record,
     start_unnamed_record,
+    start_writes,
 )
 from .scope import enter_container, local_writes, step_ctx
 from .stop_after import RegionStop, RunStopped
@@ -435,6 +438,8 @@ class ConditionalRuntime:
                         store=child_store,
                     )
                     forget_unnamed_records(node)
+                    if has_writes(node):
+                        node["meta"]["writes"] = {}
             raise RunStopped
 
         branch_indent = "  " * (self.depth + 1)
@@ -452,7 +457,7 @@ class ConditionalRuntime:
             if placed
             else saved_branch is not None and saved_branch == branch
         )
-        def stops_before(index: int, _ended_inside: bool) -> None:
+        def stops_before(index: int) -> None:
             if record is not None:
                 record["next"] = index
 
@@ -465,8 +470,13 @@ class ConditionalRuntime:
                 forget_effects, effects_to_run, store=child_store, prefix=f"{branch}."
             ),
         )
-        if node is not None and not placed and not region.asks_nodes:
-            forget_unnamed_records(node)
+        if node is not None:
+            goes_on = placed is not None or region.asks_nodes
+            if not goes_on:
+                forget_unnamed_records(node)
+            child_store.noted = start_writes(
+                node, effects_to_run, prefix=f"{branch}.", goes_on=goes_on
+            )
 
         try:
             from .dynamic import (
@@ -489,7 +499,13 @@ class ConditionalRuntime:
                 is_report = isinstance(effect, ReportDefinition)
                 is_use = isinstance(effect, UseDefinition)
 
+                effect_key = (
+                    f"{branch}.{idx}"
+                    if node is not None
+                    else nested_record_key(self.record_key, branch, idx)
+                )
                 if not is_enabled(effect):
+                    note_writer(child_store, getattr(effect, "name", None), effect_key)
                     _skip_disabled_effect(
                         effect,
                         store=child_store,
@@ -511,11 +527,6 @@ class ConditionalRuntime:
                     )
                     continue
 
-                effect_key = (
-                    f"{branch}.{idx}"
-                    if node is not None
-                    else nested_record_key(self.record_key, branch, idx)
-                )
                 existing_node = saved_effect_node(
                     effect, store=child_store, record_key=effect_key
                 )
@@ -564,7 +575,12 @@ class ConditionalRuntime:
                 # so treating it as the pivot would re-run every
                 # already-completed sibling after it.
                 effect_resume = region.goes_into(idx, existing_node)
-                own_node(child_store.state, getattr(effect, "name", None))
+                note_writer(
+                    child_store,
+                    getattr(effect, "name", None),
+                    effect_key,
+                    goes_on=bool(effect_resume) and can_go_on(effect),
+                )
                 if not is_report:
                     region.ran()
 

@@ -51,7 +51,7 @@ from .prompt_compose import (
 )
 from .prompt_files import document_folder, document_path, leads_into
 from .provider_names import unknown_tool_errors
-from .resume import Cursor, Resume, ResumeMode
+from .resume import WRITTEN_OVER, Cursor, Resume, ResumeMode
 from .saved_state import canonical_key_order
 from .stop_after import RunStopped, stop_after
 from .store import Store
@@ -286,7 +286,24 @@ def _grafted_snapshot(
     }
     if not mirrored:
         return root_state
-    return replace_node(root_state, node_path.split("."), {**node, **mirrored})
+    meta = dict(node.get("meta") or {})
+    _put_records(meta, _records_of(child_effects))
+    return replace_node(root_state, node_path.split("."), {**node, "meta": meta, **mirrored})
+
+
+def _records_of(node: Mapping[str, Any]) -> dict[str, Any]:
+    """What a child's root says of its effects without a name, and of who wrote its nodes
+    (``core.resume``). Where the child's effects go, the ``meta`` of the ``use`` has it."""
+    meta = node.get("meta")
+    if not isinstance(meta, dict):
+        return {}
+    return {key: meta[key] for key in ("unnamed", "writes") if key in meta}
+
+
+def _put_records(meta: dict[str, Any], records: Mapping[str, Any]) -> None:
+    for key in ("unnamed", "writes"):
+        meta.pop(key, None)
+    meta.update(records)
 
 
 def _collect_child_errors(node: Any, prefix: str = "") -> list[dict[str, Any]]:
@@ -503,6 +520,7 @@ def _graft_child_record(node: dict[str, Any], child_state: Mapping[str, Any]) ->
         if key in ("value", "meta"):
             continue
         node[key] = val
+    _put_records(node["meta"], _records_of(child_prime))
 
 
 class ChildChangedError(BaseException):
@@ -512,9 +530,12 @@ class ChildChangedError(BaseException):
 
 
 def _take_child_record(node: dict[str, Any]) -> dict[str, Any]:
-    """Remove the child effects a saved record left under *node*, and return them."""
+    """Remove the child effects a saved record left under *node*, and return them, in
+    the form of a child's root."""
+    records = _records_of(node)
+    _put_records(node["meta"], {})
     keys = [key for key in node if key not in ("value", "meta")]
-    return {key: node.pop(key) for key in keys}
+    return {"meta": records, **{key: node.pop(key) for key in keys}}
 
 
 def _child_record_copy(child_store: Store | None) -> dict[str, Any]:
@@ -2139,12 +2160,7 @@ class UseRuntime:
                     else:
                         # Full-namespace mode: expose child's prime subtree at
                         # prime.<use_name>.<child_effect>.value (matches dynamic namespacing).
-                        child_prime = child_store.state.get("prime") or {}
-                        if isinstance(child_prime, dict):
-                            for key, val in child_prime.items():
-                                if key in ("value", "meta"):
-                                    continue
-                                node[key] = val
+                        _graft_child_record(node, child_store.state)
 
                     # Output check (#273), run after a successful child run,
                     # over this use effect's own mapped value/meta plus state.
@@ -2404,6 +2420,8 @@ def use_rerun_for_changed_inputs(
     that re-implements the positional resume-skip loop (``dynamic``, a
     named loop pass, an ``if`` branch), so the three can't drift.
     """
+    if node is WRITTEN_OVER:
+        return False  # Its inputs aren't there any more. It had ended, and that counts.
     probe = UseRuntime(
         effect,
         adapter=adapter,

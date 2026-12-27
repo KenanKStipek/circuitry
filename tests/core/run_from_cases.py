@@ -586,14 +586,16 @@ class Replies:
         return GenerateResult(text=text, raw={}, tokens_sent=10, tokens_received=1)
 
 
-def start(tmp_path: Path, document: str, state: Any = None, **how: Any) -> tuple[RunResult, Replies]:
+def start(
+    tmp_path: Path, document: str, state: Any = None, adapter: Any = None, **how: Any
+) -> tuple[RunResult, Replies]:
     path = tmp_path / "doc.yml"
     path.write_text(document, encoding="utf-8")
-    adapter = Replies()
+    adapter = adapter or Replies()
     result = run(
         RunRequest(
             orchestration_path=path,
-            adapter=adapter,  # type: ignore[arg-type]
+            adapter=adapter,
             model_override="m",
             initial_state=json.loads(json.dumps(state or {"input": {"files": ["p", "q", "r"]}})),
             state_path=None,

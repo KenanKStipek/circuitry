@@ -38,11 +38,19 @@ from .loop import PASS_KEY, LoopDefinition
 from .reflector import ReflectorDefinition, plan_ended
 from .report import ReportDefinition
 from .resume import (
+    drop_bad_writes,
     effect_completed_ok,
     forget_unnamed_record,
-    is_from_earlier_step,
+    has_writes,
+    has_writes_for,
+    is_parallel,
+    last_write,
     own_node,
+    place_order,
     saved_unnamed_record,
+    take_back,
+    writes_of,
+    written_again,
 )
 from .use import UseDefinition
 
@@ -71,6 +79,10 @@ class RewindError(ValueError):
     """Why a run can't start from the step that was named, as one sentence."""
 
 
+class _WrittenOverError(RewindError):
+    """The step's value isn't there any more."""
+
+
 @dataclass(frozen=True)
 class Child:
     """The document that a ``use`` ran, compiled, and what loads its own."""
@@ -93,6 +105,20 @@ class Rewound:
     #: The paths of the steps, not of the groups around them, that are reused.
     steps: list[str]
     notes: list[str]
+
+
+@dataclass
+class _Names:
+    """The steps of a group, with those in its ``if``s and loops without a name,
+    write into the same nodes. What is known of them on the way to the step."""
+
+    #: The group's node as it was before it began. In a loop without a name, a group
+    #: begins again on what the last pass left in it.
+    left: Mapping[str, Any] = field(default_factory=dict)
+    #: Those of the steps that come after it, and aren't kept.
+    later: set[str] = field(default_factory=set)
+    #: The branches that are kept, if the group is a ``flow: tree``.
+    kept_branches: frozenset[int] | None = None
 
 
 @dataclass
@@ -132,6 +158,7 @@ def rewind(
     prime = rewound.get(root.name)
     if not isinstance(prime, dict):
         raise RewindError("The saved state has no steps in it.")
+    drop_bad_writes(prime)
     notes: list[str] = []
     decisions: list[dict[str, Any]] = []
     cursor: list[dict[str, Any]] = []
@@ -143,7 +170,7 @@ def rewind(
         if steps[0] != root.name or len(steps) < 2 or "" in steps:
             raise here.error(
                 f"A step's path begins with '{root.name}.'"
-                + _there_are(_reached_names(root.effects, prime), root.name)
+                + _there_are(_reached_names(root.effects, prime, prime), root.name)
             )
         levels = _in_group(
             here, root, prime, steps[1:], root.name, load_child
@@ -155,15 +182,19 @@ def rewind(
         for path, value in set_values:
             walk("--set", path, "set", value)
     else:
-        for path, value in set_values:
-            walk("--set", path, "edit", value)
         walk("--from", from_path, "from")
-        for path, _value in set_values:
-            if not _is_edited(rewound, path):
+        for path, value in set_values:
+            try:
+                walk("--set", path, "edit", value)
+            except _WrittenOverError:
+                raise
+            except RewindError:
+                # Is it a step at all, and one that the run got to?
+                rewind(root, state, set_values=((path, value),), load_child=load_child, now=now)
                 raise RewindError(
                     f"--set {path}: The run starts at {from_path}, and this step "
                     "comes after it or is it. Set a step before it."
-                )
+                ) from None
     reused, reused_steps = _what_is_reused(root.name, prime, decisions)
     return Rewound(
         state=rewound,
@@ -174,12 +205,27 @@ def rewind(
     )
 
 
-def _is_edited(state: Mapping[str, Any], path: str) -> bool:
-    node: Any = state
-    for part in path.split("."):
-        node = node.get(part) if isinstance(node, Mapping) else None
-    meta = node.get("meta") if isinstance(node, Mapping) else None
-    return isinstance(meta, Mapping) and meta.get("edited") is True
+def _has_all_writes(
+    walk: _Walk,
+    node: dict[str, Any],
+    effects: Sequence[Any],
+    cleanup: Sequence[Any] = (),
+    *,
+    prefix: str = "",
+    path: str,
+) -> None:
+    """Raises if the steps of the group at *path* can write a node again, and its *node*
+    doesn't say what was there before. What the step read may be gone then."""
+    again = written_again(effects, cleanup)
+    if has_writes_for(node, effects, cleanup, prefix=prefix) or not again:
+        return
+    names = ", ".join(f"{path}.{name}" for name in sorted(again))
+    raise walk.error(
+        f"The run can have written these more than once: {names}. The state doesn't say "
+        "what was there before, as it is from an older version or for another document. "
+        + ("Start at " + path if "." in path else "Run the document again")
+        + "."
+    )
 
 
 def _meta(node: Any) -> dict[str, Any]:
@@ -191,20 +237,30 @@ def _meta(node: Any) -> dict[str, Any]:
     return meta
 
 
-def _reopen(node: dict[str, Any]) -> None:
-    """A container on the way to the step hasn't finished yet."""
+def _numbers(passes: Any) -> list[int]:
+    return [i for i in passes if isinstance(i, int)] if isinstance(passes, list) else []
+
+
+def _reopen(node: dict[str, Any], left: Mapping[str, Any]) -> None:
+    """A container on the way to the step hasn't finished yet. (*left*: see ``_Names``.)"""
     meta = _meta(node)
-    node["value"] = None
+    node["value"] = copy.deepcopy(left.get("value"))
     meta["completed_at"] = None
     meta["error"] = None
     meta.pop("finally_error", None)
 
 
-def _reached_names(effects: Iterable[Any], nodes: Mapping[str, Any]) -> list[str]:
+def _reached_names(
+    effects: Iterable[Any], nodes: Mapping[str, Any], holder: Mapping[str, Any], prefix: str = ""
+) -> list[str]:
+    """The steps that the run got to, since the group began if its *holder* tells."""
+    place = f"{prefix}0"
     found: list[str] = []
     for effect in effects:
         for name in sorted(region_effect_names([effect])):
-            if _was_reached(nodes.get(name)) and name not in found:
+            if name in found or not _was_reached(nodes.get(name)):
+                continue
+            if last_write(holder, place, name) is not None or not has_writes(holder):
                 found.append(name)
     return found
 
@@ -232,13 +288,18 @@ def _in_group(
     steps: Sequence[str],
     path: str,
     load: ChildLoader,
+    left: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     finished = effect_completed_ok(node)
+    names = _Names(left=left or {})
+    _has_all_writes(walk, node, group.effects, group.finally_effects, path=path)
     if walk.mode != "edit":
-        _reopen(node)
-        cleanup = region_effect_names(group.finally_effects)
-        for name in cleanup - region_effect_names(group.effects):
-            node.pop(name, None)
+        _reopen(node, names.left)
+        for name in sorted(region_effect_names(group.finally_effects)):
+            if has_writes(node):
+                take_back(node, node, "", name, lambda entry: entry["by"] == "finally")
+            else:
+                _as_left(node, name, names.left)
     return _in_effects(
         walk,
         group.effects,
@@ -250,6 +311,7 @@ def _in_group(
         load=load,
         tree_finished=finished if group.flow == "tree" else None,
         cleanup=group.finally_effects,
+        names=names,
     )
 
 
@@ -263,26 +325,24 @@ def _in_effects(
     steps: Sequence[str],
     path: str,
     load: ChildLoader,
+    names: _Names,
     tree_finished: bool | None = None,
     cleanup: Sequence[Any] = (),
-    in_unnamed: bool = False,
 ) -> list[dict[str, Any]]:
     """The step among *effects*, whose nodes are in *nodes* and whose unnamed
-    ones are recorded in *holder*'s ``meta.unnamed`` under *prefix*. *in_unnamed*:
-    they are those of an ``if`` or a loop without a name."""
+    ones are recorded in *holder*'s ``meta.unnamed`` under *prefix*. *names* are
+    those of the group that they are in, with an ``if`` or a loop without a name
+    around them or not."""
     name = steps[0]
+    is_tree = tree_finished is not None
     index = _position(
-        walk, effects, nodes, holder, prefix, name, path, cleanup, in_unnamed
+        walk, effects, nodes, holder, prefix, name, path, cleanup, names, is_tree=is_tree
     )
     effect = effects[index]
     key = f"{prefix}{index}"
     level: dict[str, Any] = {"at": index}
-    if walk.mode != "edit" and not getattr(effect, "name", None):
-        for inner_name in region_effect_names([effect]):
-            own_node(nodes, inner_name)
-
     if walk.mode != "edit":
-        if tree_finished is None:
+        if not is_tree:
             others = list(range(index + 1, len(effects)))
         else:
             keep = [
@@ -295,29 +355,11 @@ def _in_effects(
                 )
             ]
             level["keep"] = keep
+            names.kept_branches = frozenset(keep)
             others = [i for i in range(len(effects)) if i != index and i not in keep]
-        kept = region_effect_names(
-            [e for i, e in enumerate(effects) if i not in set(others)]
-        )
+        names.later |= region_effect_names([effects[i] for i in others])
         for i in others:
-            for dropped in region_effect_names([effects[i]]) - kept:
-                nodes.pop(dropped, None)
             forget_unnamed_record(holder, f"{prefix}{i}")
-
-    def anew() -> list[dict[str, Any]]:
-        before = region_effect_names(
-            [e for i, e in enumerate(effects) if i != index]
-        )
-        for dropped in region_effect_names([effect]) - before:
-            node = nodes.pop(dropped, None)
-            if isinstance(effect, ReflectorDefinition) and isinstance(node, dict):
-                # In a loop without a name it plans in the same node in each
-                # pass, and its planner may read what became of the last plan.
-                earlier = _plans(node)[: _planning(effect, node).first]
-                if earlier:
-                    nodes[dropped] = {"value": None, "meta": {"iterations": earlier}}
-        forget_unnamed_record(holder, key)
-        return [level]
 
     inner = _inside(
         walk,
@@ -328,11 +370,26 @@ def _in_effects(
         steps=steps,
         path=path,
         load=load,
+        names=names,
     )
     if inner is not None:
+        if getattr(effect, "name", None):
+            _drop_later(walk, names, nodes, holder, key, name)
         return [level, *inner]
     if walk.mode == "from":
-        return anew()
+        node = nodes.get(name)
+        earlier: list[Any] = []
+        if isinstance(effect, ReflectorDefinition) and isinstance(node, dict):
+            # In a loop without a name it plans in the same node in each
+            # pass, and its planner may read what became of the last plan.
+            earlier = _plans(node)[: _planning(effect, node).first]
+        _drop_later(
+            walk, names, nodes, holder, key, name, own=region_effect_names([effect])
+        )
+        if earlier and name not in nodes:
+            nodes[name] = {"value": None, "meta": {"iterations": earlier}}
+        forget_unnamed_record(holder, key)
+        return [level]
     if isinstance(
         effect,
         (DynamicDefinition, ConditionalDefinition, LoopDefinition, ReflectorDefinition),
@@ -340,6 +397,7 @@ def _in_effects(
         raise walk.error(
             f"{path}.{name} is a group of steps. Only the value of a step can be set."
         )
+    _drop_later(walk, names, nodes, holder, key, name)
     step = nodes[name]
     meta = _meta(step)
     step["value"] = copy.deepcopy(walk.value)
@@ -351,6 +409,51 @@ def _in_effects(
     return [level]
 
 
+def _drop_later(
+    walk: _Walk,
+    names: _Names,
+    nodes: dict[str, Any],
+    holder: dict[str, Any],
+    place: str,
+    name: str,
+    own: Iterable[str] = (),
+) -> None:
+    """Take back what was written after the step *name* at *place* had begun, and
+    what is its *own*, if it runs again."""
+    if walk.mode == "edit":
+        return
+    own = frozenset(own)
+    writes = writes_of(holder, place)
+    begun = min((writes[n]["n"] for n in own | {name} if n in writes), default=None)
+    branch = place_order(place)[0]
+
+    def is_later(entry: Mapping[str, Any]) -> bool:
+        if names.kept_branches is not None:
+            other = place_order(entry["by"])[0]
+            if other != branch:
+                return other not in names.kept_branches
+        return begun is not None and bool(entry["n"] >= begun)
+
+    for other in sorted(names.later | own | set(writes)):
+        if other not in writes:
+            if other in names.later or other in own:
+                _as_left(nodes, other, names.left)
+        elif other != name or own:
+            take_back(holder, nodes, place, other, is_later)
+
+
+def _part(left: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    part = left.get(name)
+    return part if isinstance(part, dict) else {}
+
+
+def _as_left(nodes: dict[str, Any], name: str, left: Mapping[str, Any]) -> None:
+    if name in left:
+        nodes[name] = copy.deepcopy(left[name])
+    else:
+        nodes.pop(name, None)
+
+
 def _position(
     walk: _Walk,
     effects: Sequence[Any],
@@ -360,10 +463,12 @@ def _position(
     name: str,
     path: str,
     cleanup: Sequence[Any],
-    in_unnamed: bool,
+    names: _Names,
+    *,
+    is_tree: bool,
 ) -> int:
     places = [i for i, e in enumerate(effects) if name in region_effect_names([e])]
-    reached = _there_are(_reached_names(effects, nodes), path)
+    reached = _there_are(_reached_names(effects, nodes, holder, prefix), path)
     if not places:
         if name in region_effect_names(cleanup):
             raise walk.error(
@@ -371,43 +476,75 @@ def _position(
                 "Name a step before it."
             )
         raise walk.error(f"There is no step {name!r} in {path}." + reached)
-    for index in reversed(places):
-        effect = effects[index]
+    places = [i for i in places if is_enabled(effects[i])]
+    if not places:
+        raise walk.error(f"{path}.{name} is disabled, so it never runs.")
+    if not _was_reached(nodes.get(name)):
+        raise walk.error(f"The run never got to {path}.{name}." + reached)
+    index = places[0]
+    entry = last_write(holder, f"{prefix}0", name)
+    if entry is not None and entry["by"] == "finally":
+        raise _WrittenOverError(
+            f"{walk.option} {walk.path}: A step in the 'finally:' of {path} wrote over it."
+        )
+    if entry is not None and not entry["by"].startswith(prefix):
+        entry = None  # The other branch, in an earlier pass.
+    if entry is not None:
+        index = int(entry["by"][len(prefix) :].partition(".")[0])
+    if not is_tree:
+        _went_on_to(walk, effects, index, nodes, holder, prefix, name, path, entry)
+    if index not in places or (entry is None and has_writes(holder)):
+        raise walk.error(f"The run never got to {path}.{name}." + reached)
+    return index
+
+
+def _went_on_to(
+    walk: _Walk,
+    effects: Sequence[Any],
+    index: int,
+    nodes: Mapping[str, Any],
+    holder: Mapping[str, Any],
+    prefix: str,
+    name: str,
+    path: str,
+    entry: Mapping[str, Any] | None,
+) -> None:
+    """Raises if the run didn't go on from each effect before *index*, or has begun
+    one of them again since it got to *name*."""
+    for i, effect in enumerate(effects[:index]):
         if not is_enabled(effect):
             continue
-        if getattr(effect, "name", None) and (
-            (not in_unnamed and is_from_earlier_step(nodes.get(name)))
-            or any(
-                _run_ended_in(effects[i], _record(effects[i], holder, f"{prefix}{i}"))
-                for i in places
-                if i < index
+        own = getattr(effect, "name", None)
+        place = f"{prefix}{i}"
+        if own is None:
+            saved: Any = _saved(effect, nodes, holder, place)
+            if saved is None or saved["meta"] is None:
+                continue  # A report, or the state of an older version.
+            where = f"the {'if' if isinstance(effect, ConditionalDefinition) else 'loop'} before it"
+        else:
+            where = f"{path}.{own}"
+            other = last_write(holder, place, own)
+            if (
+                entry is not None
+                and other is not None
+                and other["n"] > entry["n"]
+                and place_order(other["by"]) < place_order(entry["by"])
+            ):
+                raise walk.error(
+                    f"The run didn't get to {path}.{name} again after {where}. Start there."
+                )
+            saved = own_node(holder, nodes, place, own)
+        meta = saved.get("meta") if isinstance(saved, Mapping) else None
+        failed = isinstance(meta, Mapping) and meta.get("error")
+        if (
+            not isinstance(meta, Mapping)
+            or not meta.get("completed_at")
+            or (failed and getattr(effect, "on_error", "fail") == "fail")
+        ):
+            raise walk.error(
+                f"The run never got to {path}.{name}, because {where} didn't finish. "
+                "Start there."
             )
-        ):
-            # An earlier step has the same name, and the run got only to that one.
-            continue
-        if _was_reached(nodes.get(name)) and _ran_it(
-            effect, nodes, holder, f"{prefix}{index}", name
-        ):
-            return index
-    if not any(is_enabled(effects[i]) for i in places):
-        raise walk.error(f"{path}.{name} is disabled, so it never runs.")
-    raise walk.error(f"The run never got to {path}.{name}." + reached)
-
-
-def _ran_it(
-    effect: Any, nodes: Mapping[str, Any], holder: Any, key: str, name: str
-) -> bool:
-    """False if *effect* is an unnamed ``if`` that is known to have taken
-    another branch than the one that *name* is in, or to have ended before it."""
-    if getattr(effect, "name", None) or not isinstance(effect, ConditionalDefinition):
-        return True
-    record = _record(effect, holder, key)
-    if record is None:
-        return True
-    branch = record.get("branch")
-    return branch in ("then", "else") and name in region_effect_names(
-        _branch(effect, branch)[: record.get("next")]
-    )
 
 
 def _branch(effect: ConditionalDefinition, branch: Any) -> Sequence[Any]:
@@ -426,7 +563,7 @@ def _record(effect: Any, holder: Any, key: str) -> dict[str, Any] | None:
 def _saved(effect: Any, nodes: Mapping[str, Any], holder: Any, key: str) -> Any:
     name = getattr(effect, "name", None)
     if name:
-        return nodes.get(name)
+        return own_node(holder, nodes, key, name)
     if isinstance(effect, (ConditionalDefinition, LoopDefinition)):
         return {"meta": _record(effect, holder, key)}
     return None
@@ -444,6 +581,7 @@ def _inside(
     steps: Sequence[str],
     path: str,
     load: ChildLoader,
+    names: _Names,
 ) -> list[dict[str, Any]] | None:
     """The levels in *effect*, or None if the run begins at (or after) it."""
     named = bool(getattr(effect, "name", None))
@@ -451,10 +589,13 @@ def _inside(
         return None
     rest = steps[1:] if named else steps
     own = f"{path}.{steps[0]}" if named else path
+    left = _left_before(names, holder, key, steps[0]) if named else {}
     if isinstance(effect, ConditionalDefinition):
-        return _in_if(walk, effect, nodes, holder, key, rest, own, load)
+        inner = _Names(left=left) if named else names
+        return _in_if(walk, effect, nodes, holder, key, rest, own, load, inner)
     if isinstance(effect, LoopDefinition):
-        return _in_loop(walk, effect, nodes, holder, key, rest, own, load)
+        inner = _Names(left=left) if named else names
+        return _in_loop(walk, effect, nodes, holder, key, rest, own, load, inner)
     if (
         isinstance(effect, (DynamicDefinition, UseDefinition))
         and effect.resume == "restart"
@@ -463,12 +604,22 @@ def _inside(
         _starts_again(walk, own, "it has 'resume: restart'")
         return None
     if isinstance(effect, DynamicDefinition):
-        return _in_group(walk, effect, nodes[steps[0]], rest, own, load)
+        return _in_group(walk, effect, nodes[steps[0]], rest, own, load, left)
     if isinstance(effect, UseDefinition):
         return _in_use(walk, effect, nodes[steps[0]], rest, own, load)
     if isinstance(effect, ReflectorDefinition):
-        return _in_reflector(walk, effect, nodes[steps[0]], rest, own, load)
+        return _in_reflector(walk, effect, nodes[steps[0]], rest, own, load, left)
     raise walk.error(f"{own} is one step, with no steps in it.")
+
+
+def _left_before(names: _Names, holder: Any, place: str, name: str) -> Mapping[str, Any]:
+    """The node of the group *name* at *place* as it was before the group began."""
+    entry = writes_of(holder, place).get(name)
+    if entry is None:
+        node = names.left.get(name)
+    else:
+        node = entry["before"][0]["node"] if entry.get("before") else None
+    return node if isinstance(node, dict) else {}
 
 
 def _starts_again(walk: _Walk, own: str, because: str) -> None:
@@ -489,6 +640,7 @@ def _in_if(
     steps: Sequence[str],
     own: str,
     load: ChildLoader,
+    names: _Names,
 ) -> list[dict[str, Any]]:
     name = steps[0]
     if effect.name:
@@ -523,11 +675,14 @@ def _in_if(
     ):
         raise walk.error(
             f"The run took the {branch!r} branch of {own}, and {name!r} is in "
-            f"{other!r}." + _there_are(_reached_names(effects, nodes), own)
+            f"{other!r}."
+            + _there_are(_reached_names(effects, nodes, holder, f"{prefix}{branch}."), own)
         )
+    if node is not None:
+        _has_all_writes(walk, node, effects, prefix=f"{branch}.", path=own)
     if walk.mode != "edit":
         if node is not None:
-            _reopen(node)
+            _reopen(node, names.left)
             meta = _meta(node)
             asked = {k: meta.pop(k) for k in _SPENT if k in meta}
             walk.decisions.append(asked)
@@ -544,18 +699,9 @@ def _in_if(
             steps=steps,
             path=own,
             load=load,
-            in_unnamed=node is None,
+            names=names,
         ),
     ]
-
-
-def _run_ended_in(effect: Any, record: Mapping[str, Any] | None) -> bool:
-    """Whether the run ended in *effect*, an unnamed ``if`` or loop with this
-    *record*. It may have passed over an error if its ``on_error`` says so."""
-    if record is None:
-        return False
-    failed = bool(record.get("error")) and effect.on_error == "fail"
-    return failed or not record.get("completed_at")
 
 
 def _reopen_record(record: dict[str, Any] | None) -> None:
@@ -573,9 +719,10 @@ def _in_loop(
     steps: Sequence[str],
     own: str,
     load: ChildLoader,
+    names: _Names,
 ) -> list[dict[str, Any]] | None:
     if not effect.name:
-        return _in_unnamed_loop(walk, effect, nodes, holder, key, steps, own, load)
+        return _in_unnamed_loop(walk, effect, nodes, holder, key, steps, own, load, names)
     node = nodes[effect.name]
     match = PASS_KEY.match(steps[0])
     passes = sorted(
@@ -589,15 +736,23 @@ def _in_loop(
             + _there_are([f"iter_{n}" for n in passes], own)
         )
     n = int(match.group(1))
+    meta = _meta(node)
+    ok = _numbers(meta.get("completed_passes"))
+    failed = _numbers(meta.get("failed_passes"))
+    tree = is_parallel(effect)
+    if not tree:
+        ended = {*ok, *(failed if effect.on_error == "continue" else ())}
+        behind = next((i for i in range(n) if i not in ended), None)
+        if behind is not None:
+            raise walk.error(
+                f"The run never got to {own}.iter_{n}, because {own}.iter_{behind} "
+                "didn't finish. Start there."
+            )
     whole_pass = len(steps) == 1
     if whole_pass and walk.mode != "from":
         raise walk.error(f"{own}.{steps[0]} is a pass. Only the value of a step can be set.")
-    meta = _meta(node)
     level: dict[str, Any] = {"pass": n}
-    tree = effect.flow == "tree" and effect.each_def is not None
     if walk.mode != "edit":
-        ok = [i for i in meta.get("completed_passes") or [] if isinstance(i, int)]
-        failed = [i for i in meta.get("failed_passes") or [] if isinstance(i, int)]
         if tree:
             finished = effect_completed_ok(node)
             keep = [i for i in passes if i != n and (i in ok or (finished and i in failed))]
@@ -606,7 +761,7 @@ def _in_loop(
             keep = [i for i in passes if i < n]
         for i in passes:
             if i != n and i not in keep:
-                node.pop(f"iter_{i}", None)
+                _as_left(node, f"iter_{i}", names.left)
                 forget_unnamed_record(node, f"iter_{i}")
         labels = meta.get("pass_labels")
         if isinstance(labels, list) and not tree:
@@ -617,15 +772,17 @@ def _in_loop(
             del meta["failed_passes"]
         for spent in _SPENT:
             meta.pop(spent, None)
-        node.pop("last", None)
-        node.pop("collected", None)
-        _reopen(node)
+        _as_left(node, "last", names.left)
+        _as_left(node, "collected", names.left)
+        _reopen(node, names.left)
     elif effect.collect:
         walk.notes.append(f"{own}.collected keeps the values from before the change.")
+    left = _part(names.left, f"iter_{n}")
     if whole_pass:
-        node[f"iter_{n}"] = {}
+        node[f"iter_{n}"] = copy.deepcopy(dict(left))
         forget_unnamed_record(node, f"iter_{n}")
         return [level, {"at": 0}]
+    _has_all_writes(walk, node, effect.body, path=f"{own}.iter_{n}")
     return [
         level,
         *_in_effects(
@@ -637,6 +794,7 @@ def _in_loop(
             steps=steps[1:],
             path=f"{own}.iter_{n}",
             load=load,
+            names=_Names(left=left),
         ),
     ]
 
@@ -650,9 +808,10 @@ def _in_unnamed_loop(
     steps: Sequence[str],
     own: str,
     load: ChildLoader,
+    names: _Names,
 ) -> list[dict[str, Any]] | None:
     what = f"the loop without a name in {own}"
-    if effect.flow == "tree" and effect.each_def is not None:
+    if is_parallel(effect):
         _starts_again(walk, what, "its passes run at the same time")
         return None
     record = _record(effect, holder, key)
@@ -681,7 +840,7 @@ def _in_unnamed_loop(
             steps=steps,
             path=own,
             load=load,
-            in_unnamed=True,
+            names=names,
         ),
     ]
 
@@ -764,6 +923,7 @@ def _in_reflector(
     steps: Sequence[str],
     own: str,
     load: ChildLoader,
+    left: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
     plans = _plans(node)
     generated = node.get(effect.generated_key)
@@ -772,6 +932,7 @@ def _in_reflector(
         int(m.group(1)) for m in (PASS_KEY.match(k) for k in generated) if m is not None
     ]
     inner_node = node.get(effect.inner.name)
+    left_plans = _part(left, effect.generated_key)
 
     if steps[0] == effect.inner.name and isinstance(inner_node, dict):
         begun = _planning(effect, node)
@@ -782,11 +943,17 @@ def _in_reflector(
                     f"{own}.{steps[0]} is a group of steps. Only the value of a step "
                     "can be set."
                 )
-            node.pop(effect.inner.name)
+            _as_left(node, effect.inner.name, left)
             levels: list[dict[str, Any]] = []
         else:
             levels = _in_group(
-                walk, effect.inner, inner_node, steps[1:], f"{own}.{steps[0]}", load
+                walk,
+                effect.inner,
+                inner_node,
+                steps[1:],
+                f"{own}.{steps[0]}",
+                load,
+                _part(left, effect.inner.name),
             )
         planning = True
     elif steps[0] == effect.generated_key and len(steps) > 1:
@@ -813,7 +980,7 @@ def _in_reflector(
                     f"{where}.{steps[1]} is a group of steps. Only the value of a step "
                     "can be set."
                 )
-            generated.pop(steps[1])
+            _as_left(generated, steps[1], left_plans)
             levels = []
         else:
             levels = _in_use(
@@ -839,8 +1006,8 @@ def _in_reflector(
         del plans[kept_plans:]
         for n in iterations:
             if n > k or (planning and n == k):
-                generated.pop(f"iter_{n}", None)
-        _reopen(node)
+                _as_left(generated, f"iter_{n}", left_plans)
+        _reopen(node, left)
     return [{"iteration": k, "planning": planning}, *levels]
 
 
@@ -1049,6 +1216,7 @@ def _resume_keeps(
 ) -> bool:
     """Whether an ordinary ``--resume`` reuses the step: it and all that comes
     before it finished."""
+    kept = False
     for index, effect in enumerate(effects):
         key = f"{prefix}{index}"
         holds = steps[0] in region_effect_names([effect])
@@ -1056,15 +1224,17 @@ def _resume_keeps(
             continue
         saved = _saved(effect, nodes, holder, key)
         if effect_completed_ok(saved):
-            if holds:
-                return True
+            kept = kept or holds
         elif holds:
             return _resume_keeps_inside(
                 effect, saved, nodes, holder, key, steps, load
             )
         elif not isinstance(effect, ReportDefinition):
-            return False
-    return False
+            # What comes after it runs again, also another step of that name.
+            return kept and not any(
+                steps[0] in region_effect_names([e]) for e in effects[index:] if is_enabled(e)
+            )
+    return kept
 
 
 def _resume_keeps_inside(
@@ -1100,7 +1270,7 @@ def _resume_keeps_inside(
         if not named or match is None or len(rest) == 1 or effect.flow == "tree":
             return False
         n = int(match.group(1))
-        finished = meta.get("completed_passes") or []
+        finished = _numbers(meta.get("completed_passes"))
         body = saved.get(rest[0])
         if not isinstance(body, dict) or any(i not in finished for i in range(n)):
             return False

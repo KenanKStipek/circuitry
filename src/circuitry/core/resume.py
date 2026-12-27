@@ -34,30 +34,45 @@ from what the pass before it left.
 
 from __future__ import annotations
 
+import copy
 import hashlib
-from collections.abc import Iterable, Mapping, Sequence
+import re
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from .loop import LoopDefinition
     from .store import Store
 
 __all__ = [
     "RESUME_MODES",
+    "WRITTEN_OVER",
     "Cursor",
     "RegionResume",
     "Resume",
     "ResumeMode",
+    "can_go_on",
+    "drop_bad_writes",
     "effect_completed_ok",
     "forget_effects",
     "forget_unnamed_record",
     "forget_unnamed_records",
-    "is_from_earlier_step",
+    "has_writes",
+    "has_writes_for",
+    "is_parallel",
+    "last_write",
     "nested_record_key",
+    "note_writer",
     "own_node",
+    "place_order",
     "saved_unnamed_record",
     "start_unnamed_record",
+    "start_writes",
+    "take_back",
+    "writes_of",
+    "written_again",
 ]
 
 #: A ``dynamic``'s or ``use``'s ``resume:`` (#590): what ``--resume`` does
@@ -67,8 +82,17 @@ __all__ = [
 ResumeMode = Literal["continue", "restart"]
 RESUME_MODES: tuple[ResumeMode, ...] = ("continue", "restart")
 
-#: In a node's ``meta``: see ``is_from_earlier_step``.
-FROM_EARLIER_STEP = "from_earlier_step"
+#: A pass in a loop's node.
+_PASS = re.compile(r"iter_[0-9]+\Z")
+#: Where an effect stands in its group (``nested_record_key``).
+_PLACE = re.compile(
+    r"finally|((iter_[0-9]{1,9}|then|else)\.)?[0-9]{1,9}(\.(then|else|body)\.[0-9]{1,9})*"
+)
+_MAX_N = 2**53
+
+#: The node of a step that had ended when a later one of the same name began, and that
+#: no step has seen since (``own_node``).
+WRITTEN_OVER: dict[str, Any] = {"value": None, "meta": {"completed_at": True}}
 
 
 @dataclass(frozen=True)
@@ -218,19 +242,296 @@ def effect_completed_ok(node: Any) -> bool:
     return bool(meta.get("completed_at")) and not meta.get("error")
 
 
-def is_from_earlier_step(node: Any) -> bool:
-    """True when *node* is what a step in an unnamed ``if`` or loop left, and the
-    later effect with the same name hasn't begun (see ``forget_effects``)."""
-    meta = node.get("meta") if isinstance(node, dict) else None
-    return isinstance(meta, dict) and meta.get(FROM_EARLIER_STEP) is True
+def written_again(effects: Sequence[Any], cleanup: Sequence[Any] = ()) -> set[str]:
+    """The names in this group whose node can be written more than once: several steps
+    have the name, or it is in a loop without a name, which writes the same nodes in
+    each pass. (*cleanup*: the group's ``finally:``.)"""
+    from .conditional import ConditionalDefinition
+    from .dynamic import region_effect_names
+    from .loop import LoopDefinition
+
+    seen: set[str] = set()
+    again: set[str] = set()
+    for effect in (*effects, *cleanup):
+        names = region_effect_names([effect])
+        again |= names & seen
+        seen |= names
+        if getattr(effect, "name", None):
+            continue
+        if isinstance(effect, LoopDefinition):
+            again |= names
+        elif isinstance(effect, ConditionalDefinition):
+            again |= written_again(effect.then_effects) | written_again(effect.else_effects)
+    return again
 
 
-def own_node(nodes: Mapping[str, Any], name: Any) -> None:
-    """The effect *name* begins, or a run goes back into the ``if`` or loop that
-    its node is from: the node is that of the step again."""
-    node = nodes.get(name)
-    if isinstance(node, dict) and is_from_earlier_step(node):
-        del node["meta"][FROM_EARLIER_STEP]
+def start_writes(
+    node: dict[str, Any],
+    effects: Sequence[Any],
+    cleanup: Sequence[Any] = (),
+    *,
+    prefix: str = "",
+    goes_on: bool,
+) -> frozenset[str]:
+    """A group begins, or *goes_on* where an earlier run left it: the names that
+    ``meta.writes`` of its *node* tells about (``Store.noted``), none if it can write
+    no node again. An older version left no ``writes``. Then the group goes on without
+    them, because the half of them would be wrong."""
+    from .dynamic import region_effect_names
+
+    begun = goes_on and any(key not in ("value", "meta") for key in node)
+    if begun and not has_writes_for(node, effects, cleanup, prefix=prefix):
+        return frozenset()
+    if not begun:
+        node["meta"].pop("writes", None)
+        if not written_again(effects, cleanup):
+            return frozenset()
+        node["meta"]["writes"] = {}
+    return frozenset(region_effect_names([*effects, *cleanup]))
+
+
+def has_writes_for(
+    node: dict[str, Any],
+    effects: Sequence[Any],
+    cleanup: Sequence[Any] = (),
+    *,
+    prefix: str = "",
+) -> bool:
+    """Whether ``meta.writes`` of *node* is about these *effects*. If not, it goes: the
+    document has changed since, and what it says would be about other steps."""
+    if not has_writes(node):
+        return False
+    from .dynamic import region_effect_names
+
+    places = {(name, place) for place, name in _places(effects, prefix)}
+    places |= {(name, "finally") for name in region_effect_names(cleanup)}
+
+    def fits(key: str, by: str) -> bool:
+        head = _of_pass(key)
+        return by.startswith(head) and (key[len(head) :], by[len(head) :]) in places
+
+    if not written_again(effects, cleanup) or not all(
+        fits(key, version["by"])
+        for key, entry in node["meta"]["writes"].items()
+        for version in (entry, *entry.get("before", ()))
+        if version["by"] is not None
+    ):
+        del node["meta"]["writes"]
+        return False
+    return True
+
+
+def _places(effects: Sequence[Any], prefix: str) -> Iterator[tuple[str, str]]:
+    """Each place where a named step of *effects* can stand in ``by``, with its name."""
+    from .conditional import ConditionalDefinition
+    from .dynamic import region_effect_names
+    from .loop import LoopDefinition
+
+    for index, effect in enumerate(effects):
+        place = f"{prefix}{index}"
+        if getattr(effect, "name", None):
+            yield place, effect.name
+        elif isinstance(effect, ConditionalDefinition):
+            yield from _places(effect.then_effects, f"{place}.then.")
+            yield from _places(effect.else_effects, f"{place}.else.")
+        elif isinstance(effect, LoopDefinition) and is_parallel(effect):
+            yield from ((place, name) for name in region_effect_names(effect.body))
+        elif isinstance(effect, LoopDefinition):
+            yield from _places(effect.body, f"{place}.body.")
+
+
+def is_parallel(loop: LoopDefinition) -> bool:
+    """Whether the passes of *loop* run at the same time. Without a name, they also
+    write the same nodes."""
+    return loop.flow == "tree" and loop.each_def is not None
+
+
+def has_writes(node: Any) -> bool:
+    """Whether ``meta.writes`` of *node* says who wrote each node of the group."""
+    meta = node.get("meta") if isinstance(node, Mapping) else None
+    return isinstance(meta, dict) and isinstance(meta.get("writes"), dict)
+
+
+def _of_pass(place: str) -> str:
+    """What the names of the list that *place* is in begin with in ``meta.writes``. A
+    loop has those of each pass, since a pass has no ``meta``."""
+    first, dot, _ = place.partition(".")
+    return f"{first}." if dot and _PASS.match(first) else ""
+
+
+def writes_of(node: Any, place: str) -> dict[str, dict[str, Any]]:
+    """By name, what *node* says of who wrote the nodes of the list that *place* is in."""
+    if not has_writes(node):
+        return {}
+    head = _of_pass(place)
+    return {
+        key[len(head) :]: entry
+        for key, entry in node["meta"]["writes"].items()
+        if key.startswith(head)
+    }
+
+
+def last_write(node: Any, place: str, name: str) -> dict[str, Any] | None:
+    """Who wrote *name* last in the list that *place* is in."""
+    if not has_writes(node):
+        return None
+    entry: dict[str, Any] | None = node["meta"]["writes"].get(_of_pass(place) + name)
+    return entry
+
+
+def own_node(node: Any, nodes: Mapping[str, Any], place: str | None, name: str) -> Any:
+    """What the effect *name* at *place* left, as far as *node*, the one with the
+    ``meta``, says whose it is. None if the run hasn't got to that effect."""
+    if place is None or not has_writes(node):
+        return nodes.get(name)
+    entry = last_write(node, place, name)
+    if entry is None:
+        return None  # What is there is from before the group began.
+    if entry["by"] == place:
+        return nodes.get(name)
+    if place_order(entry["by"]) < place_order(place):
+        return None
+    before = entry.get("before", ())
+    return next((v["node"] for v in before if v["by"] == place), WRITTEN_OVER)
+
+
+def can_go_on(effect: Any) -> bool:
+    """Whether a resumed run can go into *effect*, instead of running it anew."""
+    from .conditional import ConditionalDefinition
+    from .dynamic import DynamicDefinition
+    from .loop import LoopDefinition
+    from .reflector import ReflectorDefinition
+    from .use import UseDefinition
+
+    containers = (
+        ConditionalDefinition,
+        DynamicDefinition,
+        LoopDefinition,
+        ReflectorDefinition,
+        UseDefinition,
+    )
+    return isinstance(effect, containers) and getattr(effect, "resume", None) != "restart"
+
+
+def note_writer(store: Store, name: Any, place: str | None, *, goes_on: bool = False) -> None:
+    """The effect *name* at *place* begins, or *goes_on* where an earlier run left it.
+
+    If the group can write a node again (``start_writes``), its ``meta.writes.<name>``
+    says who wrote it last: ``by`` is the place, as in ``meta.unnamed``, and ``n`` the
+    order in the group. ``before`` has what was there, the last first, as far as a step
+    that a run can start from has seen it: each at the last time that it began.
+    """
+    if place is None or name not in store.noted:
+        return
+    with store._lock:
+        writes = store.record_node["meta"]["writes"]
+        head = _of_pass(place)
+        last = writes.get(head + name)
+        if goes_on and last is not None and last["by"] == place:
+            return
+        begun = [writes[head + other]["n"] for other in store.noted if head + other in writes]
+        n = 1 + max(begun, default=0)
+        versions = list(last.get("before", ())) if last else []
+        there = store.state.get(name)
+        if there is None and store.branch_of is not None:
+            there = store.branch_of.get(name)
+        if isinstance(there, dict):
+            by = {"by": last["by"], "n": last["n"]} if last else {"by": None, "n": 0}
+            versions.insert(0, {**by, "node": copy.deepcopy(there)})
+        if last:
+            begun.remove(last["n"])
+        before, newer = [], n
+        for version in versions:
+            if newer == n or any(version["n"] < b <= newer for b in begun):
+                before.append(version)
+            newer = version["n"]
+        entry = {"by": place, "n": n}
+        if before:
+            entry["before"] = before
+        writes[head + name] = entry
+
+
+def place_order(place: str) -> tuple[float, ...]:
+    """For comparing two places of one group: the one that comes later is greater."""
+    if place == "finally":
+        return (float("inf"),)
+    return tuple(float(part) for part in place.split(".") if part.isdigit())
+
+
+def take_back(
+    node: dict[str, Any],
+    nodes: dict[str, Any],
+    place: str,
+    name: str,
+    is_later: Callable[[Mapping[str, Any]], bool],
+) -> None:
+    """Undo what was written of *name* later than some moment. There is no node if
+    there was none."""
+    entry = last_write(node, place, name)
+    if entry is None or not is_later(entry):
+        return
+    writes, key = node["meta"]["writes"], _of_pass(place) + name
+    versions = list(entry.get("before", ()))
+    while versions and versions[0]["by"] is not None and is_later(versions[0]):
+        versions.pop(0)
+    if not versions:
+        nodes.pop(name, None)
+        del writes[key]
+        return
+    last, earlier = versions[0], versions[1:]
+    nodes[name] = last["node"]
+    if last["by"] is None:
+        del writes[key]
+        return
+    writes[key] = {"by": last["by"], "n": last["n"]}
+    if earlier:
+        writes[key]["before"] = earlier
+
+
+def drop_bad_writes(state: Any) -> None:
+    """Remove each ``meta.writes`` in *state* that no run has written so. A state is
+    data that somebody can hand over, and what reads ``writes`` counts on its form."""
+    stack, seen = [state], set()
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict) or id(node) in seen:
+            continue
+        seen.add(id(node))  # A loop's `last` is one of its passes.
+        meta = node.get("meta")
+        writes = meta.get("writes") if isinstance(meta, dict) else None
+        if isinstance(meta, dict) and "writes" in meta and not _is_writes(writes):
+            del meta["writes"]
+        elif isinstance(writes, dict):
+            stack += [v["node"] for entry in writes.values() for v in entry.get("before", ())]
+        stack += [node[key] for key in node if key not in ("value", "meta")]
+
+
+def _is_writes(writes: Any) -> bool:
+    return isinstance(writes, dict) and all(
+        isinstance(key, str) and isinstance(entry, dict) and _is_entry(entry)
+        for key, entry in writes.items()
+    )
+
+
+def _is_entry(entry: Mapping[str, Any]) -> bool:
+    before = entry.get("before", [])
+    if not isinstance(before, list) or not all(isinstance(v, dict) for v in before):
+        return False
+    newer = _MAX_N
+    for version in (entry, *before):
+        by, n = version.get("by"), version.get("n")
+        if type(n) is not int or not 0 <= n < newer:
+            return False
+        if by is None:
+            # From before the group began, so it is the first.
+            if version is entry or version is not before[-1] or n != 0:
+                return False
+        elif not isinstance(by, str) or not _PLACE.fullmatch(by) or n == 0:
+            return False
+        if version is not entry and not isinstance(version.get("node"), dict):
+            return False
+        newer = n
+    return True
 
 
 def nested_record_key(parent: str | None, region: str, index: int) -> str | None:
@@ -301,66 +602,58 @@ def start_unnamed_record(
 
 
 def forget_unnamed_records(node: Any, *, under: str | None = None) -> None:
-    """Drop what an earlier run recorded, before *node*'s effects run anew:
-    all of it, or only the keys that begin with *under* and a dot."""
+    """Drop what an earlier run recorded of unnamed effects, before *node*'s effects
+    run anew: all of it, or only the keys that begin with *under* and a dot. If that is
+    a pass, also who wrote its nodes."""
     meta = node.get("meta") if isinstance(node, dict) else None
     if not isinstance(meta, dict):
         return
     records = meta.get("unnamed")
-    if not isinstance(records, dict):
-        return
-    for key in [k for k in records if under is None or k.startswith(f"{under}.")]:
-        del records[key]
-    if not records:
-        del meta["unnamed"]
+    if isinstance(records, dict):
+        for key in [k for k in records if under is None or k.startswith(f"{under}.")]:
+            del records[key]
+        if not records:
+            del meta["unnamed"]
+    if under is not None and _PASS.match(under):
+        for key in writes_of(node, f"{under}."):
+            del meta["writes"][f"{under}.{key}"]
 
 
 def forget_unnamed_record(node: Any, key: str) -> None:
     """Drop the record at *key* in *node*, and those of what is in it."""
+    forget_unnamed_records(node, under=key)
     meta = node.get("meta") if isinstance(node, dict) else None
     records = meta.get("unnamed") if isinstance(meta, dict) else None
-    if not isinstance(meta, dict) or not isinstance(records, dict):
-        return
-    for k in [k for k in records if k == key or k.startswith(f"{key}.")]:
-        del records[k]
-    if not records:
-        del meta["unnamed"]
+    if isinstance(meta, dict) and isinstance(records, dict):
+        records.pop(key, None)
+        if not records:
+            del meta["unnamed"]
 
 
 def forget_effects(
-    effects: Sequence[Any],
-    first: int,
-    ended_inside: bool = False,
-    *,
-    store: Store,
-    prefix: str = "",
+    effects: Sequence[Any], first: int, *, store: Store, prefix: str = ""
 ) -> None:
     """Drop what an earlier run saved of *effects* from the one at *first* on.
 
     ``--until`` ended the run before it. The next ``--resume`` asks each node
     whether it finished, and these came from steps that ran again since. *store*
     is that of a group, a named ``if`` or a pass of a named loop; its unnamed
-    effects are recorded under *prefix*.
-
-    A name that a step in an unnamed ``if`` or loop before *first* writes, too,
-    stays, because its value can still be read. If an effect from *first* on has
-    that name itself, the node says that it isn't from that one
-    (``is_from_earlier_step``). The ``if`` or loop is still reused, by its record,
-    and the effect runs from its start. *ended_inside* says that the run ended in
-    the effect before *first*. That one has to go on in its own steps, so their
-    nodes stay as they are, and nothing after it is asked.
+    effects are recorded under *prefix*. What an effect before *first* wrote stays.
     """
     from .dynamic import region_effect_names
 
     before = region_effect_names(effects[:first])
+    place = f"{prefix}{first}"
+    node = store.record_node
+
+    def is_later(entry: Mapping[str, Any]) -> bool:
+        return place_order(entry["by"]) >= place_order(place)
+
     with store._lock:
-        for name in region_effect_names(effects[first:]) - before:
-            store.state.pop(name, None)
-        for effect in () if ended_inside else effects[first:]:
-            own = getattr(effect, "name", None)
-            node = store.state.get(own) if own in before else None
-            meta = node.get("meta") if isinstance(node, dict) else None
-            if isinstance(meta, dict):
-                meta[FROM_EARLIER_STEP] = True
+        for name in sorted(region_effect_names(effects[first:])):
+            if last_write(node, place, name) is not None:
+                take_back(node, store.state, place, name, is_later)
+            elif name not in before:
+                store.state.pop(name, None)
         for index in range(first, len(effects)):
-            forget_unnamed_record(store.record_node, f"{prefix}{index}")
+            forget_unnamed_record(node, f"{prefix}{index}")
