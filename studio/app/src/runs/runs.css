@@ -101,6 +101,10 @@
     color: inherit;
     font-weight: 450;
   }
+  /* On the selection the signs have its color: theirs can be too close to it. */
+  .runs .run.selected .run-line :is(.run-sign, .run-name) {
+    color: inherit;
+  }
   .run-number {
     text-align: right;
   }

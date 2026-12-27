@@ -352,6 +352,45 @@ fn a_name_that_cannot_be_a_theme_file_is_refused() {
     }
 }
 
+#[test]
+fn a_new_theme_never_replaces_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = create(dir.path(), &file("ink", "nord", &[])).unwrap();
+    let again = create(dir.path(), &file("ink", "dracula", &[])).unwrap_err();
+    assert_eq!(again.message, "there is a theme \"ink\" already");
+    let other = create(dir.path(), &file("Ink", "dracula", &[])).unwrap_err();
+    assert!(other.message.contains("tells the two names apart"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("base = \"nord\""), "{text}");
+}
+
+#[test]
+fn a_renamed_theme_keeps_what_is_in_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "# mine\nbase = \"nord\"\n";
+    std::fs::write(dir.path().join("ink.toml"), text).unwrap();
+    std::fs::write(dir.path().join("paper.toml"), "base = \"dracula\"\n").unwrap();
+    for (to, sentence) in [
+        ("paper", "already"),
+        ("Paper", "tells the two names apart"),
+        ("nord", "built-in"),
+        ("../ink", "every system"),
+    ] {
+        let problem = rename(dir.path(), "ink", to).unwrap_err();
+        assert!(problem.message.contains(sentence), "{}", problem.message);
+    }
+    assert!(rename(dir.path(), "gone", "found").is_err());
+    let path = rename(dir.path(), "ink", "sepia").unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    rename(dir.path(), "sepia", "Sepia").unwrap();
+    let names: Vec<String> = load_dir(dir.path())
+        .themes
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(names, ["Sepia", "paper"]);
+}
+
 /// The README's example is a theme, and its table has every role.
 #[test]
 fn the_readme_shows_a_theme_file_and_every_role() {

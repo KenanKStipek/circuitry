@@ -20,7 +20,8 @@
       "status_info": "#8be9fd",
       "warning": "#f1fa8c",
       "error": "#ff5555"
-    }
+    },
+    "own": null
   },
   {
     "name": "nord",
@@ -43,7 +44,8 @@
       "status_info": "#88c0d0",
       "warning": "#ebcb8b",
       "error": "#cf888f"
-    }
+    },
+    "own": null
   },
   {
     "name": "solarized-dark",
@@ -66,7 +68,8 @@
       "status_info": "#2aa198",
       "warning": "#b58900",
       "error": "#e46462"
-    }
+    },
+    "own": null
   },
   {
     "name": "solarized-light",
@@ -89,7 +92,8 @@
       "status_info": "#2aa198",
       "warning": "#8f6c00",
       "error": "#da2925"
-    }
+    },
+    "own": null
   },
   {
     "name": "gruvbox-dark",
@@ -112,7 +116,8 @@
       "status_info": "#8ec07c",
       "warning": "#fabd2f",
       "error": "#fb533f"
-    }
+    },
+    "own": null
   },
   {
     "name": "gruvbox-light",
@@ -135,7 +140,8 @@
       "status_info": "#427b58",
       "warning": "#976311",
       "error": "#9d0006"
-    }
+    },
+    "own": null
   },
   {
     "name": "catppuccin-mocha",
@@ -158,7 +164,8 @@
       "status_info": "#94e2d5",
       "warning": "#f9e2af",
       "error": "#f38ba8"
-    }
+    },
+    "own": null
   },
   {
     "name": "catppuccin-latte",
@@ -181,7 +188,8 @@
       "status_info": "#17928c",
       "warning": "#996213",
       "error": "#d20f39"
-    }
+    },
+    "own": null
   },
   {
     "name": "tokyo-night",
@@ -204,7 +212,8 @@
       "status_info": "#7dcfff",
       "warning": "#e0af68",
       "error": "#f7768e"
-    }
+    },
+    "own": null
   },
   {
     "name": "one-dark",
@@ -227,6 +236,7 @@
       "status_info": "#56b6c2",
       "warning": "#e5c07b",
       "error": "#e17078"
-    }
+    },
+    "own": null
   }
 ]

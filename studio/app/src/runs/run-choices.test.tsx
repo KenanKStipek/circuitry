@@ -17,7 +17,7 @@ async function open(address = "", core: Partial<Core> = {}) {
   const standIn = standInCore(new URLSearchParams(`platform=linux${address}`));
   const startRun = vi.fn<Core["startRun"]>((...given) => standIn.startRun(...given));
   const all: Core = { ...standIn, startRun, onLeave: async (asked) => void (leave = asked), ...core };
-  const themes = recordedThemes as Theme[];
+  const themes = { themes: recordedThemes as Theme[], problems: [], folder: "" };
   const systemDark = () => true;
   const studio = createStudio({
     core: all,
@@ -44,7 +44,12 @@ async function open(address = "", core: Partial<Core> = {}) {
     fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
     await settle();
   };
-  return { studio, startRun, quit, press, key };
+  const openFolder = async () => {
+    await key("o", { ctrlKey: true });
+    // It takes more turns than one.
+    await vi.waitFor(() => expect(studio.writing.documentPath()).toBe("issue.yml"));
+  };
+  return { studio, startRun, quit, press, key, openFolder };
 }
 
 const before = (more: Partial<BeforeRun>): BeforeRun => ({
@@ -58,17 +63,17 @@ const before = (more: Partial<BeforeRun>): BeforeRun => ({
 
 it("says what a document needs, and runs it once that is allowed", async () => {
   const needs = [{ word: "shell", about: "runs programs on this computer", by: ["tests · shell"] }];
-  const { startRun, press, key, studio } = await open("", { beforeRun: async () => before({ needs, asks: true }) });
-  await key("o", { ctrlKey: true });
+  const { startRun, press, key, studio, openFolder } = await open("", { beforeRun: async () => before({ needs, asks: true }) });
+  await openFolder();
   await key("Enter", { ctrlKey: true });
-  expect(screen.getByRole("dialog").textContent).toContain("runs programs on this computer · tests · shell");
+  expect((await screen.findByRole("dialog")).textContent).toContain("runs programs on this computer · tests · shell");
   expect(startRun).not.toHaveBeenCalled();
   await press("Cancel");
   expect(startRun).not.toHaveBeenCalled();
   await key("Enter", { ctrlKey: true });
   await press("Allow and Run");
   expect(startRun).toHaveBeenCalledWith("issue.yml", [], { label: null, engine: null, allow: true });
-  expect(studio.screen()).toBe("flow");
+  await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
 });
 
 it("asks for the inputs, with those of the last time, and not without one that is needed", async () => {
@@ -78,10 +83,12 @@ it("asks for the inputs, with those of the last time, and not without one that i
     { ...input, name: "issue", required: true },
     { ...input, name: "tone", required: false, default: '"kind"' },
   ];
-  const { startRun, press, key } = await open("", { beforeRun: async () => before({ inputs, last: { issue: "a bug" } }) });
-  await key("o", { ctrlKey: true });
+  const { startRun, press, openFolder } = await open("", {
+    beforeRun: async () => before({ inputs, last: { issue: "a bug" } }),
+  });
+  await openFolder();
   await press("▶ Run");
-  const issue = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "issue string" });
+  const issue = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "issue string" });
   expect(issue.value).toBe("a bug");
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "tone string, optional" }).value).toBe("kind");
   fireEvent.input(issue, { target: { value: "" } });
@@ -98,12 +105,12 @@ it("asks for the inputs, with those of the last time, and not without one that i
 });
 
 it("offers cof for what electricity can't run", async () => {
-  const { startRun, press, key } = await open("&unsupported=yes", {
+  const { startRun, press, openFolder } = await open("&unsupported=yes", {
     beforeRun: async () => before({ unsupported: ["The tool `git` isn't in electricity yet"] }),
   });
-  await key("o", { ctrlKey: true });
+  await openFolder();
   await press("▶ Run");
-  expect(screen.getByRole("dialog").textContent).toContain("The tool `git` isn't in electricity yet");
+  expect((await screen.findByRole("dialog")).textContent).toContain("The tool `git` isn't in electricity yet");
   await press("Run with cof");
   expect(startRun.mock.calls[0]?.[2]).toEqual({ label: null, engine: "cof", allow: true });
 });
@@ -140,6 +147,6 @@ it("lists the runs, selects one with the arrow keys and dismisses it", async () 
   expect(screen.queryByText("Two chapters")).toBeNull();
   expect(selected()).toContain("round-marble");
   await key("Enter");
-  expect(studio.screen()).toBe("flow");
+  await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("wait.yml");
 });

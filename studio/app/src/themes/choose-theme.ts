@@ -3,6 +3,17 @@ import type { Settings, Theme } from "../core/core";
 /** The theme that stands in for one that isn't there (`DEFAULT_DARK` in `studio-core`). */
 const DEFAULT_THEME = "catppuccin-mocha";
 
+/** The settings after the theme `from` got the name `to`, or after `to` took its place. */
+export function withThemeInstead(settings: Settings, from: string, to: string): Settings {
+  const instead = (name: string) => (name === from ? to : name);
+  return {
+    ...settings,
+    theme: instead(settings.theme),
+    light_theme: instead(settings.light_theme),
+    dark_theme: instead(settings.dark_theme),
+  };
+}
+
 /** The theme with this name. Settings can have a name that no theme has: then it's the default one. */
 export function themeNamed(themes: Theme[], name: string): Theme {
   return (themes.find((theme) => theme.name === name) ?? themes.find((theme) => theme.name === DEFAULT_THEME))!;

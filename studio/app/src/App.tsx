@@ -19,6 +19,7 @@ import { EmptyScreen } from "./screens/EmptyScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { StoreScreen } from "./store/StoreScreen";
 import { TABS, useStudio, type Tab } from "./studio";
+import { ThemeDialog } from "./themes/ThemeDialog";
 import { applyTheme } from "./themes/theme-vars";
 import { Difference } from "./write/Difference";
 import { LeaveDialog } from "./write/LeaveDialog";
@@ -96,6 +97,8 @@ export function App(props: AppProps) {
       if (shown !== null) studio.watching.lookAtLastRun(shown);
     };
     const look = () => {
+      // One changes a theme's file with this window beside the editor.
+      if (!document.hidden) void studio.own.look();
       if (!document.hasFocus()) return;
       void studio.writing.look();
       if (studio.watching.lastRun()?.is_going) lookAtLastRun();
@@ -120,7 +123,7 @@ export function App(props: AppProps) {
   );
 
   createEffect(
-    () => studio.writing.unsaved().length > 0,
+    () => studio.writing.unsaved().length > 0 || studio.own.edited() !== null,
     (unsaved) => void props.core.setUnsaved(unsaved),
   );
 
@@ -186,7 +189,15 @@ export function App(props: AppProps) {
             </Show>
           }
         >
-          <Show when={studio.settings().follow_system} fallback={<span class="muted">osi has the same themes.</span>}>
+          <Show
+            when={studio.settings().follow_system}
+            fallback={
+              <>
+                <span class="muted">Your own themes are files in</span> {studio.own.all().folder}
+                <span class="muted">, and osi reads the same ones.</span>
+              </>
+            }
+          >
             <span class="muted">The system is</span> {studio.systemDark() ? "dark" : "light"}
             <span class="muted"> now. Choose a dark theme and a light one.</span>
           </Show>
@@ -203,6 +214,7 @@ export function App(props: AppProps) {
       <p class="sr-only" role="status" aria-label="What the Run Does">
         {studio.watching.told()}
       </p>
+      <ThemeDialog />
       <Toasts />
     </Tabs>
   );

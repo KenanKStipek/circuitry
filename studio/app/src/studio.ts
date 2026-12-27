@@ -1,5 +1,5 @@
 import { createContext, createSignal, useContext, type Accessor } from "solid-js";
-import type { AppInfo, Core, OpenedFolder, RecentDocument, RunInput, Settings, Theme } from "./core/core";
+import type { AppInfo, Core, OpenedFolder, RecentDocument, RunInput, Settings, Theme, Themes } from "./core/core";
 import type { DrawingControls } from "./drawing/Drawing";
 import type { StepId } from "./drawing/overlay";
 import { nextNumbers, type Numbers } from "./flow/outline-rows";
@@ -8,7 +8,8 @@ import type { StoreControls } from "./store/ValuesPane";
 import { isGoing } from "./runs/on-document";
 import { createWatching } from "./runs/watching";
 import { createWriting } from "./write/writing";
-import { nextTheme, themeInUse, themeNamed, withFollowSystem, withTheme } from "./themes/choose-theme";
+import { nextTheme, themeInUse, themeNamed, withFollowSystem, withTheme, withThemeInstead } from "./themes/choose-theme";
+import { createOwnThemes } from "./themes/own-themes";
 
 /** The screens with a tab, in the order of their keys, `0` to `4`. */
 export const TABS = ["runs", "write", "flow", "store", "compare"] as const;
@@ -24,10 +25,10 @@ export const SCREEN_NAMES: Record<Screen, string> = {
   settings: "Settings",
 };
 
-/** What the person is about to leave while these files have changes that aren't saved. */
-export type Leaving = { files: string[]; go: () => void };
+/** What the person is about to leave while these files, or a theme, have changes that aren't saved. */
+export type Leaving = { files: string[]; theme: string | null; go: () => void };
 
-export type StudioStart = { core: Core; themes: Theme[]; settings: Settings; info: AppInfo; systemDark: Accessor<boolean> };
+export type StudioStart = { core: Core; themes: Themes; settings: Settings; info: AppInfo; systemDark: Accessor<boolean> };
 
 /** What is on screen, and what a person can do to it. */
 export function createStudio({ core, themes, settings: saved, info, systemDark }: StudioStart) {
@@ -62,12 +63,16 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const [newDocumentOpen, setNewDocumentOpen] = createSignal(false);
   const [differenceOpen, setDifferenceOpen] = createSignal(false);
 
+  const own = createOwnThemes({ core, themes, failed });
+
   /** Goes on at once if all is saved, and asks otherwise. */
-  const leave = (files: string[], go: () => void) => {
+  const leave = (files: string[], theme: string | null, go: () => void) => {
     const unsaved = writing.unsaved().filter(({ path }) => files.includes(path));
-    if (unsaved.length === 0) go();
-    else setLeaving({ files: unsaved.map(({ path }) => path), go });
+    if (unsaved.length === 0 && theme === null) go();
+    else setLeaving({ files: unsaved.map(({ path }) => path), theme, go });
   };
+  /** Leaves the theme that is being changed, which has the whole window while it is. */
+  const leaveTheme = (go: () => void) => leave([], own.edited(), go);
   const allFiles = () => writing.open().map(({ path }) => path);
   const showTab = (next: Tab) => {
     setPreviewed(null);
@@ -94,7 +99,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     if (await showFolder(core.openRecentFolder(its), true)) await writing.openFile(path);
   };
 
-  const copy = (text: string, what: string) =>
+  const copyText = (text: string, what: string) =>
     void navigator.clipboard.writeText(text).then(() => toast(`Copied ${what}`), failed);
   const leaveApp = () => void core.leave().catch(failed);
   /** The document that the button runs here: the one that is written, or that of the run that is open. */
@@ -110,11 +115,30 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const [numbers, setNumbers] = createSignal<Numbers>("time");
 
   const used = () => themeInUse(settings(), systemDark());
-  const shownName = () => previewed() ?? used();
+  /** A theme with changes that aren't saved is always the one shown, so that they can't be lost out of sight. */
+  const shownName = () => own.edited() ?? previewed() ?? used();
+  const allThemes = () => own.all().themes;
+  /** The theme that the window has now: the one being changed, the previewed one, or the one in use. */
+  const shownTheme = () => own.find(shownName()) ?? themeNamed(allThemes(), shownName());
+  const use = (theme: Theme) => change(withTheme(settings(), theme));
+  const copy = (title: string, from: Theme) => {
+    const go = (made: Theme) => {
+      // Nobody sees a difference, and it's the copy that they go on with.
+      if (from.name === used()) use(made);
+      setPreviewed(made.name);
+      setScreen("settings");
+      // In a narrow window its colors are behind the list.
+      setDrawerOpen(false);
+    };
+    own.askCopy(title, from, go);
+  };
 
   return {
     info,
-    themes,
+    /** osi's themes, and after them the person's own. */
+    themes: allThemes,
+    /** What can be done to the person's own themes. */
+    own,
     screen,
     settings,
     /** The folder that is open. */
@@ -144,9 +168,8 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     systemDark,
     /** The name of the theme in use. A preview doesn't change it. */
     usedTheme: used,
-    /** The theme that the window has now: the previewed one, or the one in use. */
-    shownTheme: () => themeNamed(themes, shownName()),
-    show: showTab,
+    shownTheme,
+    show: (tab: Tab) => leaveTheme(() => showTab(tab)),
     /** The files that are open for writing. */
     writing,
     /** The runs, and the one that is open. */
@@ -188,7 +211,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     /** Copies the value that is selected in the Store. */
     copyValue() {
       const value = watching.value();
-      if (value?.value) copy(value.value.text, value.names.join(" › "));
+      if (value?.value) copyText(value.value.text, value.names.join(" › "));
     },
     /** A picture that a value of the open run names, as a `data:` address. */
     runImage: (run: string, id: string, which: number) => core.runImage(run, id, which),
@@ -196,14 +219,14 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     setStoreControls,
     /** A link in what a model wrote, by a click on it. */
     openLink: (url: string) => void core.openLink(url).catch(failed),
-    copy,
+    copyText,
     /** How another step names what is selected: `{{prime.review.value}}`. */
     async copyReference() {
       const run = watching.run()?.run.id;
       const id = screen() === "store" ? watching.selectedValue() : (watching.selected()?.row ?? null);
       if (run === undefined || id === null) return;
       const reference = await core.runValue(run, id).then((value) => value?.reference, failed);
-      if (reference) copy(reference, reference);
+      if (reference) copyText(reference, reference);
       else toast("Another step can’t read this one");
     },
     async openRunFiles() {
@@ -221,7 +244,6 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     },
     /** What is asked before unsaved changes are left. */
     leaving,
-    leave,
     stay: () => setLeaving(null),
     /** Leaves without saving, or once everything is saved. */
     async leaveNow(how: "save" | "discard") {
@@ -235,12 +257,19 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
           return;
         }
       }
+      if (how === "save" && asked?.theme) return void own.save(asked.go);
+      if (asked?.theme) own.discard();
       asked?.go();
     },
-    leaveWindow: (runs: string[]) => leave(allFiles(), () => (runs.length > 0 ? setLeavingRuns(runs) : leaveApp())),
-    closeFile: (path: string) => leave([path], () => writing.close(path)),
+    leaveWindow: (runs: string[]) => leave(allFiles(), own.edited(), () => (runs.length > 0 ? setLeavingRuns(runs) : leaveApp())),
+    closeFile: (path: string) => leave([path], null, () => writing.close(path)),
     newDocumentOpen,
     setNewDocumentOpen,
+    newDocument: () =>
+      leaveTheme(() => {
+        showTab("write");
+        setNewDocumentOpen(true);
+      }),
     differenceOpen,
     setDifferenceOpen,
     openSettings() {
@@ -249,40 +278,85 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       setDrawerOpen(narrow());
     },
     closeSettings() {
-      setPreviewed(null);
-      setDrawerOpen(false);
-      setScreen(lastTab());
+      const close = () => {
+        setPreviewed(null);
+        setDrawerOpen(false);
+        setScreen(lastTab());
+      };
+      leaveTheme(close);
     },
     /** Opens the folder of the last time, once the page is there. */
     openLastFolder: () => showFolder(core.openLastFolder(), false),
-    openFolder: () => leave(allFiles(), () => void showFolder(core.chooseFolder(), true)),
-    openRecentFolder: (path: string) => leave(allFiles(), () => void showFolder(core.openRecentFolder(path), true)),
+    openFolder: () => leave(allFiles(), own.edited(), () => void showFolder(core.chooseFolder(), true)),
+    openRecentFolder: (path: string) => leave(allFiles(), own.edited(), () => void showFolder(core.openRecentFolder(path), true)),
     /** The other folders that were opened lately. */
     recentFolders: () => recent().filter((path) => path !== folder()?.path),
     /** The documents opened lately, of any folder. */
     recentDocuments,
     lookAtRecentDocuments: () => void core.recentDocuments().then(setRecentDocuments, failed),
     async openRecentDocument({ folder: its, path }: RecentDocument) {
-      if (its !== folder()?.path) return leave(allFiles(), () => void openElsewhere(its, path));
+      if (its !== folder()?.path) return leave(allFiles(), own.edited(), () => void openElsewhere(its, path));
       showTab("write");
       await writing.openFile(path);
     },
     documentExamples: () => core.documentExamples(),
     /** Shows a theme without choosing it. */
-    preview: (theme: Theme) => setPreviewed(theme.name),
+    preview(theme: Theme) {
+      if (theme.name !== shownName()) leaveTheme(() => setPreviewed(theme.name));
+    },
     useTheme(theme: Theme) {
-      // A theme for the other appearance stays on show, so that one sees what was chosen.
-      change(withTheme(settings(), theme));
+      const choose = () => {
+        // A theme for the other appearance stays on show, so that one sees what was chosen.
+        setPreviewed(theme.name);
+        use(theme);
+      };
+      if (theme.name === shownName()) choose();
+      else leaveTheme(choose);
     },
     nextTheme() {
-      const next = nextTheme(themes, settings(), systemDark());
-      if (!next) return;
-      setPreviewed(null);
-      change(withTheme(settings(), next));
+      const go = () => {
+        const next = nextTheme(allThemes(), settings(), systemDark());
+        if (!next) return;
+        setPreviewed(null);
+        use(next);
+      };
+      leaveTheme(go);
+    },
+    /** Makes a theme of one's own from the one in use, or from the one that is shown. */
+    makeOwnTheme() {
+      const make = () => copy("Make Your Own Theme", own.find(used()) ?? themeNamed(allThemes(), used()));
+      // The changes to the one in use go into the new one.
+      if (own.edited() === used()) make();
+      else leaveTheme(make);
+    },
+    copyTheme: () => copy("Make a Copy", shownTheme()),
+    /** Gives a role of the theme that is shown a color of its own, or with null lets it go again. */
+    setColor(role: string, color: string | null) {
+      const theme = shownTheme();
+      // It stays on show once it is as saved, whatever the system turns to meanwhile.
+      setPreviewed(theme.name);
+      return own.setColor(theme, role, color);
+    },
+    renameTheme() {
+      const from = shownName();
+      const renamed = (to: string) => {
+        change(withThemeInstead(settings(), from, to));
+        if (previewed() === from) setPreviewed(to);
+      };
+      own.askRename(shownTheme(), renamed);
+    },
+    /** Deletes one of the person's own themes, which they have been asked about. Its base takes its place. */
+    async deleteTheme(theme: Theme) {
+      await own.delete(theme);
+      change(withThemeInstead(settings(), theme.name, theme.own!.base));
+      if (previewed() === theme.name) setPreviewed(null);
     },
     followSystem(follow: boolean) {
-      setPreviewed(null);
-      change(withFollowSystem(settings(), follow, themes, systemDark()));
+      const go = () => {
+        setPreviewed(null);
+        change(withFollowSystem(settings(), follow, allThemes(), systemDark()));
+      };
+      leaveTheme(go);
     },
     pressOnMouseDown: (on: boolean) => change({ ...settings(), press_on_mouse_down: on }),
     rememberPanes: (id: string, sizes: number[]) =>

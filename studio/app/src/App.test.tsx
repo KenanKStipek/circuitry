@@ -29,7 +29,7 @@ async function open({ settings = firstSettings, core = {} }: { settings?: Settin
   const [systemDark, setSystemDark] = createSignal(true);
   const studio = createStudio({
     core: all,
-    themes: recordedThemes as Theme[],
+    themes: await all.themes(),
     settings,
     info: { version: "1.2.3", platform: "linux" },
     systemDark,
@@ -73,8 +73,7 @@ describe("the screens", () => {
     const chooseFolder = vi.fn(() => standInCore(new URLSearchParams()).chooseFolder());
     const { press } = await open({ core: { chooseFolder } });
     fireEvent.click(screen.getByRole("button", { name: "Open a Folder to Begin…" }));
-    await settle();
-    expect(heading()).toBe("issue.yml");
+    await vi.waitFor(() => expect(heading()).toBe("issue.yml"));
     expect(screen.getByText("~/code/parse-duration/issue.yml")).toBeTruthy();
     chooseFolder.mockResolvedValue(null);
     await press("o", { ctrlKey: true });
@@ -94,9 +93,8 @@ describe("the screens", () => {
     const recentFolders = async () => ["~/one", "~/two"];
     const { press } = await open({ core: { openRecentFolder, recentFolders } });
     fireEvent.click(within(screen.getByRole("region", { name: "Opened Lately" })).getByText("~/one"));
-    await settle();
+    await vi.waitFor(() => expect(heading()).toBe("issue.yml"));
     expect(openRecentFolder).toHaveBeenCalledWith("~/one");
-    expect(heading()).toBe("issue.yml");
     await press("0");
     expect(within(screen.getByRole("region", { name: "Opened Lately" })).queryByText("~/one")).toBeNull();
     await press("k", { ctrlKey: true });
@@ -123,6 +121,7 @@ describe("leaving the window", () => {
     const onLeave: Core["onLeave"] = async (asked) => void (ask = () => asked([]));
     const { studio, press } = await open({ core: { leave, setUnsaved, onLeave } });
     await press("o", { ctrlKey: true });
+    await vi.waitFor(() => expect(heading()).toBe("issue.yml"));
     const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
     view.dispatch({ changes: { from: 0, insert: "# mine\n" } });
     await settle();
@@ -212,6 +211,56 @@ describe("the themes", () => {
     const { press, saved } = await open();
     await press("T", { shiftKey: true });
     expect(saved).toHaveBeenCalledWith({ ...firstSettings, theme: "catppuccin-latte" });
+  });
+});
+
+describe("a theme that is being changed", () => {
+  const nameIt = async (name: string) => {
+    fireEvent.input(screen.getByRole("textbox", { name: "Name" }), { target: { value: name } });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Make It" }));
+    await settle();
+  };
+
+  it("goes into the new one that is made from it, without a question", async () => {
+    const { studio } = await open();
+    studio.makeOwnTheme();
+    await settle();
+    await nameIt("ink");
+    await studio.setColor("background", "#101010");
+    await settle();
+    studio.makeOwnTheme();
+    await settle();
+    expect(studio.leaving()).toBeNull();
+    await nameIt("ink-2");
+    expect([studio.usedTheme(), studio.own.edited(), background()]).toEqual(["ink-2", null, "#101010"]);
+  });
+
+  it("stays on show when a file can't be saved and the window doesn't close", async () => {
+    let ask = (_runs: string[]) => {};
+    const { press, studio } = await open({ core: { onLeave: async (asked) => void (ask = asked) } });
+    await press("o", { ctrlKey: true });
+    await vi.waitFor(() => expect(heading()).toBe("issue.yml"));
+    const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
+    view.dispatch({ changes: { from: 0, insert: "# mine\n" } });
+    await settle();
+    // A copy of a theme that isn't in use is only shown.
+    studio.openSettings();
+    await settle();
+    await press("ArrowRight");
+    await press("d");
+    await nameIt("paper");
+    await studio.setColor("background", "#fafafa");
+    await settle();
+    expect([studio.own.edited(), studio.usedTheme()]).toEqual(["paper", "catppuccin-mocha"]);
+
+    (window as unknown as { studioDisk: Map<string, string> }).studioDisk.set("issue.yml", "theirs");
+    ask([]);
+    await settle();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Save" }));
+    await settle();
+    expect(heading()).toBe("issue.yml");
+    expect([studio.own.edited(), background()]).toEqual(["paper", "#fafafa"]);
   });
 });
 

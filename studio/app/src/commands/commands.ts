@@ -30,6 +30,7 @@ export type Command = {
 
 const isRunOpen = ({ watching }: Pick<Studio, "watching">) => watching.run() !== null;
 const hasRuns = ({ watching }: Studio) => (watching.list()?.lines.length ?? 0) > 0;
+const isChangingTheme = (studio: Studio) => studio.screen() === "settings" && studio.own.edited() !== null;
 
 export const COMMANDS: Command[] = [
   { id: "themes.move", name: "Theme", keys: "arrows", screen: "settings", keyLine: "always" },
@@ -49,20 +50,16 @@ export const COMMANDS: Command[] = [
     keys: "mod+n",
     menu: "file",
     when: (studio) => studio.folder() !== null,
-    run: (studio) => {
-      studio.show("write");
-      studio.setNewDocumentOpen(true);
-    },
+    run: (studio) => studio.newDocument(),
   },
   {
     id: "file.save",
     name: "Save",
     keys: "mod+s",
-    screen: "write",
     menu: "file",
     keyLine: "always",
-    when: (studio) => studio.writing.active() !== null,
-    run: (studio) => void studio.writing.saveShown(),
+    when: (studio) => (studio.screen() === "write" ? studio.writing.active() !== null : isChangingTheme(studio)),
+    run: (studio) => void (isChangingTheme(studio) ? studio.own.save() : studio.writing.saveShown()),
   },
   {
     id: "file.close",
@@ -214,6 +211,29 @@ export const COMMANDS: Command[] = [
     run: (studio) => studio.nextTheme(),
   },
   {
+    id: "themes.copy",
+    name: "Make a Copy…",
+    keys: "d",
+    screen: "settings",
+    keyLine: "always",
+    run: (studio) => studio.copyTheme(),
+  },
+  { id: "themes.own", name: "Make Your Own Theme…", run: (studio) => studio.makeOwnTheme() },
+  {
+    id: "themes.rename",
+    name: "Rename the Theme…",
+    screen: "settings",
+    when: (studio) => studio.shownTheme().own !== null,
+    run: (studio) => studio.renameTheme(),
+  },
+  {
+    id: "themes.delete",
+    name: "Delete the Theme…",
+    screen: "settings",
+    when: (studio) => studio.shownTheme().own !== null,
+    run: (studio) => studio.own.askDelete(studio.shownTheme()),
+  },
+  {
     id: "drawing.fit",
     name: "Fit the Drawing",
     keys: "z",
@@ -279,7 +299,7 @@ export function canRun(command: Command, studio: Studio): boolean {
       ? "help.open"
       : studio.newDocumentOpen()
         ? "file.new"
-        : studio.leaving() || studio.differenceOpen() || studio.leavingRuns() || studio.watching.asked()
+        : studio.leaving() || studio.differenceOpen() || studio.leavingRuns() || studio.own.asked() || studio.watching.asked()
           ? "none"
           : null;
   return command.run !== undefined && isAvailable(command, studio) && (opener === null || command.id === opener);

@@ -18,7 +18,8 @@ use crate::runs::StudioRuns;
 /// bar, which leaves room for them. Windows and Linux keep the system's own title bar: people
 /// know its buttons, its menus and its snapping, and an imitation gets some of it wrong.
 pub fn open(app: &App, smoke: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let settings = app.state::<Studio>().file.settings();
+    let studio = app.state::<Studio>();
+    let (settings, all) = (studio.file.settings(), studio.all_themes());
     let config = app.config().app.windows.first().ok_or("no window")?;
     let builder = WebviewWindowBuilder::from_config(app.handle(), config)?
         .on_navigation(is_the_page)
@@ -30,11 +31,15 @@ pub fn open(app: &App, smoke: bool) -> Result<(), Box<dyn std::error::Error>> {
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(16.0, 25.0));
     let window = builder.build()?;
-    follow_theme(&window, &settings);
+    follow_theme(&window, &settings, &all);
     // Until the page is drawn, the window has its colour. Only a window knows whether the system
     // is dark, so it's shown after that.
     let system_dark = settings.follow_system && window.theme()? == Theme::Dark;
-    let (r, g, b) = themes::rgb(&themes::shown(&settings, system_dark).colors.background);
+    let (r, g, b) = themes::rgb(
+        &themes::shown(&all, &settings, system_dark)
+            .colors
+            .background,
+    );
     window.set_background_color(Some(Color(r, g, b, 255)))?;
     window.show()?;
     if !smoke {
@@ -46,11 +51,12 @@ pub fn open(app: &App, smoke: bool) -> Result<(), Box<dyn std::error::Error>> {
 
 /// The window's own parts (its title bar, its menus) are light or dark like the theme. When the
 /// system's appearance is followed, the window has it by itself, and the page hears of a change.
-pub fn follow_theme(window: &WebviewWindow, settings: &Settings) {
-    let appearance = (!settings.follow_system).then(|| match themes::shown(settings, false).dark {
-        true => Theme::Dark,
-        false => Theme::Light,
-    });
+pub fn follow_theme(window: &WebviewWindow, settings: &Settings, all: &[themes::Theme]) {
+    let appearance =
+        (!settings.follow_system).then(|| match themes::shown(all, settings, false).dark {
+            true => Theme::Dark,
+            false => Theme::Light,
+        });
     // Not every Linux desktop can do it, and nothing depends on it.
     let _ = window.set_theme(appearance);
 }

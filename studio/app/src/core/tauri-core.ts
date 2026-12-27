@@ -44,6 +44,12 @@ export const tauriCore: Core = {
   async openLink(url) {
     await commands.openLink(url);
   },
+  lookAtThemes: () => commands.lookAtThemes(),
+  drawTheme: (draft) => commands.drawTheme(draft),
+  createTheme: (draft) => commands.createTheme(draft),
+  saveTheme: (draft, seen) => commands.saveTheme(draft, seen),
+  renameTheme: (name, to) => commands.renameTheme(name, to),
+  deleteTheme: (name) => commands.deleteTheme(name),
   engines: () => commands.engines(),
   chooseElectricity: () => commands.chooseElectricity(),
   beforeRun: (document) => commands.beforeRun(document),

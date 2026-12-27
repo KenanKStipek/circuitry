@@ -74,6 +74,10 @@
   .value.handled .value-sign {
     color: var(--c-warning);
   }
+  /* On the selection everything has its color: another one can be too close to it. */
+  .value[aria-selected="true"] :is(.value-key, .value-fold, .value-sign, .value-short) {
+    color: inherit;
+  }
   .value-search {
     display: flex;
     flex: none;

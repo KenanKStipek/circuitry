@@ -100,7 +100,7 @@ function Detail(props: { detail: ValueDetail }) {
         {(reference) => (
           <section class="value-reference" aria-label="To use it in another step">
             <h3 class="sub">To use it in another step</h3>
-            <Button title="Copy it (y)" onClick={() => studio.copy(reference(), reference())}>
+            <Button title="Copy it (y)" onClick={() => studio.copyText(reference(), reference())}>
               {reference()}
             </Button>
             <Show when={detail().only_in_expressions}>

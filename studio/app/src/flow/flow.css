@@ -19,11 +19,18 @@
     color: var(--c-accent-primary);
   }
   .pane-aside button:disabled {
-    color: var(--c-raised);
+    opacity: 0.4;
   }
 
   .run-outline {
     outline: none;
+  }
+  /* On the selection everything has its color: another one can be too close to it. */
+  .run-outline .tree-row[aria-selected="true"] {
+    color: var(--c-selection-fg);
+  }
+  .run-outline .tree-row[aria-selected="true"] :is(.muted, .tree-sign, .tree-name, .tree-aside) {
+    color: inherit;
   }
   .run-outline:focus-visible [aria-selected="true"] {
     outline: 2px solid var(--c-border-focused);

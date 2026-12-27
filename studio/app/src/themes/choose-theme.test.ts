@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Theme } from "../core/core";
 import recordedThemes from "../core/recorded-themes.json";
 import { firstSettings } from "../core/stand-in-core";
-import { nextTheme, themeInUse, withFollowSystem, withTheme } from "./choose-theme";
+import { nextTheme, themeInUse, withFollowSystem, withTheme, withThemeInstead } from "./choose-theme";
 
 const themes = recordedThemes as Theme[];
 const theme = (name: string) => themes.find((theme) => theme.name === name)!;
@@ -30,6 +30,14 @@ describe("following the system", () => {
 
   it("ends with the theme that is in use", () => {
     expect(withFollowSystem(following, false, themes, false)).toMatchObject({ follow_system: false, theme: "catppuccin-latte" });
+  });
+});
+
+describe("a theme that gets another name, or is deleted", () => {
+  it("has the other one in its place wherever it was chosen", () => {
+    const settings = { ...following, theme: "ink", dark_theme: "ink" };
+    expect(withThemeInstead(settings, "ink", "nord")).toEqual({ ...following, theme: "nord", dark_theme: "nord" });
+    expect(withThemeInstead(settings, "paper", "nord")).toEqual(settings);
   });
 });
 
