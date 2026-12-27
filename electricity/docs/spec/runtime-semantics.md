@@ -2040,6 +2040,8 @@ its record (#1116, `core/resume.py` `start_unnamed_record`,
                              completed_at, error}
 ```
 
+After `--until` ended a run in an `if`, its record has `next`, too (see below).
+
 - `<key>` is the effect's index in a group's `effects`; `then.0`/`else.0` in a
   named `if`; `iter_<N>.0` in a named loop, in the *loop's* `meta`, since a
   pass has none; `<own key>.then.0`, `<own key>.body.0` in an unnamed one.
@@ -2050,8 +2052,8 @@ its record (#1116, `core/resume.py` `start_unnamed_record`,
 - `--resume` uses it only if `type` and `steps` fit the effect that stands
   there now.
 - An unfinished unnamed `if` goes on inside the branch it had taken, if its
-  condition selects it again. An unfinished unnamed loop starts from its first
-  pass.
+  condition selects it again, but reuses no effect from `next` on. An unfinished
+  unnamed loop starts from its first pass.
 - In a `flow: tree` group, a branch writes its record to the group's node
   directly, not to its isolated state. A finished unnamed branch gives the
   nodes of its steps to the merge; an unfinished one starts without them, and
@@ -2111,6 +2113,9 @@ the document, one level for each container on the way; the module's docstring ha
 its form), and what is reused. A corpus that Python writes compares the two
 (`electricity/scripts/generate_rewind_corpus.py`).
 
+- The state's own file is never written to: `--out`, `--live-state` or a
+  profile's `out:` that names it is an error before the run
+  (`source_file_error`).
 - The run gets the cursor instead of the resume flag. A container on the way
   doesn't ask its nodes whether they finished: the cursor says which of its
   effects are reused, which one is entered, and that the rest runs. A condition
@@ -2130,7 +2135,15 @@ its form), and what is reused. A corpus that Python writes compares the two
   stops: it asks the question that comes next (the condition of a following
   `if`, or the `while` after the last step of a pass) and starts nothing more.
   Each `finally:` on the way out runs whole. A container that was left has value, `error` and
-  `completed_at` null, so an ordinary `--resume` goes on in it. If the container ends
+  `completed_at` null, so an ordinary `--resume` goes on in it. What an earlier run
+  left behind it is dropped, since the resume would ask those nodes, too: the nodes and
+  records of the later effects of the list (a name that an earlier effect of it writes,
+  too, stays), a loop's later passes with `last`, `collected` and `failed_passes`,
+  the other steps in a `use`, and the branches of a named `if` that was only asked.
+  An unnamed `if` has no namespace of its own, so nothing is dropped there. Its
+  record gets `next`, the index of the first effect of the branch that the run didn't get
+  to (0 if it was only asked), and a resume reuses none from there on. After a
+  report nothing is stale, and what was finished stays. If the container ends
   through the step itself (it was the last one, or it failed and the failure was
   absorbed), the container ends as always, and the list around it stops.
 - Preflight leaves out a tool that isn't ready if only reused steps need it.

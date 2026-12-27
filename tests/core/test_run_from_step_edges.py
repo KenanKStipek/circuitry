@@ -506,6 +506,28 @@ effects:
     assert sum(line.get("tokens_sent", 0) for line in ends if line["ev"] == "end") == 10 * len(asked)
 
 
+def test_a_question_that_is_interrupted_spends_nothing_of_the_last_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = """
+effects:
+  - type: if
+    name: gate
+    if: {mode: model, template: "MORE?"}
+    then: [{type: prompt, name: b, template: "{{input.word}}"}]
+"""
+    first, asked = start(tmp_path, document, {"input": {"word": "FAIL"}})
+    assert asked == ["?", "FAIL"]
+
+    def interrupted(self: Replies, **_: Any) -> GenerateResult:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Replies, "generate", interrupted)
+    again, _ = start(tmp_path, document, saved(first), resume=True)
+    assert again.interrupted
+    assert last_run(again)["totals"]["tokens_sent"] == 0
+
+
 def test_the_document_without_the_steps_and_the_questions_that_are_reused() -> None:
     gate = {"type": "if", "if": {"mode": "decision"}, "then": ["a", "b"], "else": ["c"]}
     group = {"type": "dynamic", "effects": ["x", gate, "y"], "finally": ["clean"]}

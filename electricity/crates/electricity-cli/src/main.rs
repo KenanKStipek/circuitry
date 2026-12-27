@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use electricity::CancellationToken;
-use electricity::from_step::{StepRange, remembered_set};
+use electricity::from_step::{StepRange, remembered_set, source_file_error};
 use electricity::run::{RunRequest, RunResult, Signal};
 use signals::{SIGHUP, SIGINT, SIGTERM, Signals};
 
@@ -2395,6 +2395,16 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         // asked, and `--last` starts from it once more.
         resume_default_out_path = None;
         run_args.state = resume_state_path.clone().map(path_to_string);
+        let live_state = run_args.live_state.as_deref().map(Path::new);
+        let written = [("--out", out_path.as_deref()), ("--live-state", live_state)];
+        let problem = written
+            .into_iter()
+            .find_map(|(what, path)| source_file_error(resume_state_path.as_deref(), what, path));
+        if let Some(problem) = problem {
+            signal_guard.disarm();
+            write_stdout(&format!("Error: {problem}\n"));
+            return ExitCode::from(1);
+        }
     }
     let req = RunRequest {
         config_path: explicit_config_path,

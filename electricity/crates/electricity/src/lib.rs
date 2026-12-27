@@ -1781,6 +1781,13 @@ pub async fn run_orchestration_with_config(
                 .insert("out".to_string(), "resume".to_string());
         }
     }
+    if req.steps.starts_at_a_step() {
+        let source = req.state_path.as_deref();
+        let out = effective.out.as_deref().filter(|_| req.out_path.is_none());
+        if let Some(problem) = from_step::source_file_error(source, "The profile's 'out:'", out) {
+            fail!(problem);
+        }
+    }
     resolved_out_path = effective.out.clone();
 
     // Step 6 (part 2)/7/9: complexity validation (before the limiter),

@@ -96,6 +96,16 @@ pub(crate) fn execute_conditional<'a>(
                     // for this run's.
                     store.set_leaf(&meta, key("branch"), Value::None);
                 }
+                // Nor is what an earlier question took spent again if this one is
+                // interrupted.
+                for spent in ["tokens_sent", "tokens_received"] {
+                    if meta.borrow().contains_key(&key(spent)) {
+                        store.set_leaf(&meta, key(spent), Value::None);
+                    }
+                }
+                for spent in ["tokens_cached_in", "tokens_cache_write"] {
+                    super::pop_leaf(&meta, spent);
+                }
 
                 // An optional label (#861), rendered against the same
                 // context the condition itself evaluates against,
@@ -147,8 +157,9 @@ pub(crate) fn execute_conditional<'a>(
                 // meta.error is never written for a cancellation).
                 // Issue #513's totals hook: every named `if` counts
                 // (CEL adds 0, since it carries no `tokens_*`), but
-                // only once `meta.completed_at` is actually set --
-                // never for a cancellation, which leaves it `None`.
+                // only once its question is answered: a cancellation
+                // in the branch sets `meta.completed_at`, one in the
+                // question leaves it `None`.
                 if super::completed_at_is_truthy(store, &meta) || result == Err(VmError::Stopped) {
                     observer.record_totals(&store.snapshot(&meta));
                 }

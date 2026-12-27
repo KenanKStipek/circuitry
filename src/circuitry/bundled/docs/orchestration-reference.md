@@ -3755,7 +3755,8 @@ with `@` has to come from a file.
 
 **The earlier run** comes from `--state <file>`, `--resume last`, `--resume
 <run-id>` or `--last`, and its file is never written to: `--out` says where the
-new state goes. The inputs are those of the earlier run, and an `-e` changes one
+new state goes. If `--out`, `--live-state` or a profile's `out:` names that same
+file, the run is refused before it starts. The inputs are those of the earlier run, and an `-e` changes one
 for the steps that run now. Beside `--last`, `--from` and `--set` start from the
 state that the last run saved with `--out`, and `--until` alone repeats the last
 run up to that step. The run that they start is the new last run. A document
@@ -3771,11 +3772,14 @@ nothing runs or is saved.
 "reused": {"effects": 9, "ms": 32014, "tokens_sent": 20110, "tokens_received": 1290}
 ```
 
-What is reused isn't counted in `totals`, which are what this run has spent. The
+What is reused isn't counted in `totals`, which are what this run has spent. A loop
+only has the sum of what its `while` questions took, not each one. So if the run starts
+in one of its passes, the questions before that pass are in neither. The
 line `Reused:` at the end of `cof run` has it too, and so does the `reused` line of
 [`--events`](#watching-a-run-cof-run---events). A run that `--until` ended is a success, with
 exit code 0. `runtime.last_run.stopped_after` names the step, and `--resume` goes
-on from there. If the run never got to the step, it went to its end, and a
+on from there. Everything after the step then runs, also what an earlier run had
+finished, if this one began with a saved state. If the run never got to the step, it went to its end, and a
 warning says so.
 
 **Another model for one prompt**, without a change of the document, is a

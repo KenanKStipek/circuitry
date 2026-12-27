@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 pytest.importorskip("typer")
-from typer.testing import CliRunner
+from typer.testing import BytesIOCopy, CliRunner
 
 from circuitry.cli.app import app
 
@@ -73,6 +73,42 @@ def test_without_out_the_earlier_file_is_not_where_the_state_goes(document: Path
     cof("run", "doc.yml", "--resume", "last", "--from", "prime.b", code=1)
     cof("run", "doc.yml", "--state", "run.json", "--resume", "x", "--from", "prime.b")
     assert Path("run.json").read_bytes() == before
+
+
+@pytest.mark.parametrize("start", [("--from", "prime.b"), ("--from", "prime.nope"), ("--set", "prime.b.value=1")])
+def test_the_earlier_file_stays_when_a_profile_or_an_option_names_it(
+    document: Path, start: tuple[str, str]
+) -> None:
+    Path("profiles").mkdir()
+    Path("profiles/fast.yml").write_text("out: run.json\n", encoding="utf-8")
+    Path("link.json").symlink_to("run.json")
+    before = Path("run.json").read_bytes()
+    again = ("run", "doc.yml", "--state", "run.json", *start)
+    for given, what in (
+        (("--profile", "fast"), "The profile's 'out:'"),
+        (("--out", "run.json"), "--out"),
+        (("--out", "link.json"), "--out"),
+        (("--out", "run.json", "--dry-run"), "--out"),
+        (("--live-state", "run.json"), "--live-state"),
+    ):
+        said = " ".join(cof(*again, *given, code=1).split())
+        assert f"{what} names" in said and "which is never changed" in said, given
+        assert Path("run.json").read_bytes() == before, given
+    if "prime.nope" not in start:
+        cof(*again, "--profile", "fast", "--out", "new.json")
+        cof(*again, "--profile", "fast", "--dry-run")
+        assert Path("run.json").read_bytes() == before
+        assert "prime" in read("new.json")
+
+
+def test_the_header_names_the_steps(document: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(BytesIOCopy, "isatty", lambda self: True)
+    said = cof(
+        "run", "doc.yml", "--state", "run.json", "--from", "prime.b", "--set", "prime.a.value=1",
+        "--until", "prime.b",
+    )
+    for line in ("From: prime.b", "Set: prime.a", "Until: prime.b"):
+        assert line in said
 
 
 def test_set_takes_a_value_or_a_file_and_goes_on_after_the_step(document: Path) -> None:

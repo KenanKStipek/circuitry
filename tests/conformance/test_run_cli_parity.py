@@ -939,20 +939,31 @@ def test_from_set_and_until_say_and_keep_the_same_on_both_engines(
         ["orchestration.yml", "--state", "two.json", "--resume", "x", "--until", "prime.b",
          "--out", "five.json"],
         ["orchestration.yml", "--until", "prime.b", "--out", "five.json"],
+        # The file that a run starts from is never written to.
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.b", "--out", "./two.json"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.b", "--live-state", "two.json"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.b", "--profile", "PROFILE"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.d", "--profile", "PROFILE"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.b", "--profile", "PROFILE", "--out", "five.json"],
     ]  # fmt: skip
     told: dict[str, list[Any]] = {}
-    for engine in ("cof", "electricity"):
+    for engine, profile in (("cof", "fast"), ("electricity", "profiles/fast.yml")):
         case_dir, home_dir = tmp_path / engine, tmp_path / f"{engine}-home"
         _write_last_stash_case(case_dir, THREE_STEPS)
+        (case_dir / "profiles").mkdir()
+        (case_dir / "profiles" / "fast.yml").write_text("out: two.json\n", encoding="utf-8")
         (case_dir / "reply.txt").write_bytes(b"two\r\nlines\r\n")
         told[engine] = []
         for command in commands:
             for saved in case_dir.glob("*.json"):
                 if command[0] != "--last" and saved.name in ("four.json", "five.json"):
                     saved.unlink()
-            result = _run(engine, electricity_binary, case_dir, home_dir, command)
+            typed = [profile if word == "PROFILE" else word for word in command]
+            result = _run(engine, electricity_binary, case_dir, home_dir, typed)
             stash_path = home_dir / ".config" / "circuitry" / "last-run.json"
             stash = json.loads(stash_path.read_text(encoding="utf-8"))
+            if stash["profile"] == profile:
+                stash["profile"] = "PROFILE"
             states = {}
             for path in sorted(case_dir.glob("[a-z]*.json")):
                 state = json.loads(path.read_text(encoding="utf-8"))
@@ -975,11 +986,13 @@ def test_from_set_and_until_say_and_keep_the_same_on_both_engines(
                 # What `cof` refuses before a run, it says in a line of text.
                 printed = f"Error: {printed['error']}"
             text = json.dumps([printed, stash, states]).replace(str(case_dir), "<case>")
-            told[engine].append((command, result.returncode, json.loads(text)))
-    for cof, electricity in zip(told["cof"], told["electricity"], strict=True):
-        assert cof == electricity
-    codes = [code for _, code, _ in told["cof"]]
-    assert codes == [0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0]
+            told[engine].append((result.returncode, json.loads(text)))
+    for command, cof, electricity in zip(
+        commands, told["cof"], told["electricity"], strict=True
+    ):
+        assert cof == electricity, command
+    codes = [code for code, _ in told["cof"]]
+    assert codes == [0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0]
 
 
 @pytest.mark.parametrize("resume_engine", ENGINES)

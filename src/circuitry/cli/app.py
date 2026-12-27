@@ -73,7 +73,7 @@ from .orchestration_loader import load_orchestration_file, serialize_orchestrati
 from .profiles import ProfileError, ProfileSettings, load_profile
 from .redaction import REDACTED, redact_env_pairs
 from .registry import eject_destination, load_index, resolve_bundled, write_ejected
-from .run_from import parse_set, remembered_set
+from .run_from import parse_set, remembered_set, source_file_error
 from .score import register_score
 from .setup import register_setup
 from .shared_library import (
@@ -1662,6 +1662,10 @@ def run_cmd(
     if starts_from_step:
         # The earlier run's file is never where this one is saved without being asked.
         resume_default_out = None
+        problem = source_file_error(source_path, {"--out": out, "--live-state": live_state})
+        if problem is not None:
+            console.print(f"[red]Error:[/red] {escape(problem)}")
+            raise typer.Exit(code=1)
         try:
             set_values = parse_set(set_pairs, resumed_state or {})
         except ValueError as exc:
@@ -1722,12 +1726,12 @@ def run_cmd(
         console.print(f"[bold]Dry run:[/bold] {dry_run}")
         if resume:
             console.print(f"[bold]Resume:[/bold] {escape(str(resume))}{' (--force)' if force else ''}")
-            if from_path:
-                console.print(f"[bold]From:[/bold] {escape(from_path)}")
-            for path in set_values:
-                console.print(f"[bold]Set:[/bold] {escape(path)}")
-            if until_path:
-                console.print(f"[bold]Until:[/bold] {escape(until_path)}")
+        if from_path:
+            console.print(f"[bold]From:[/bold] {escape(from_path)}")
+        for path in set_values:
+            console.print(f"[bold]Set:[/bold] {escape(path)}")
+        if until_path:
+            console.print(f"[bold]Until:[/bold] {escape(until_path)}")
         if label:
             header_line = _label_override_header_line(label)
             if header_line:
@@ -1838,6 +1842,7 @@ def run_cmd(
         resume=bool(resume) and not starts_from_step,
         resume_default_out=resume_default_out,
         from_path=from_path,
+        starts_from_file=source_path if starts_from_step and not only_looks else None,
         set_values=tuple(set_values.items()),
         until_path=until_path,
         skip_persistence_save=only_looks,

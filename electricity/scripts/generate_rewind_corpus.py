@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "core"))
 
 from _compiler_corpus import write_or_check
-from run_from_cases import DOCUMENTS, saved, start, steps
+from run_from_cases import DOCUMENTS, SHARED_NAMES, saved, start, steps
 
 from circuitry.core.compiler import compile_orchestration
 from circuitry.core.dynamic import DynamicDefinition
@@ -269,7 +269,7 @@ def main() -> int:
     logging.disable(logging.CRITICAL)
     cases = []
     with tempfile.TemporaryDirectory(prefix="electricity-rewind-corpus-") as tmp:
-        for name, document in {**DOCUMENTS, **MORE}.items():
+        for name, document in {**DOCUMENTS, **SHARED_NAMES, **MORE}.items():
             cases.append(case(name, document, Path(tmp)))
             cases.append(stopped(name, document, Path(tmp)))
     lines = [f" {json.dumps(case, ensure_ascii=False)}" for case in cases]

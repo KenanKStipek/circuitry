@@ -134,6 +134,7 @@ from .profiles import (
     validate_profile_routing_pins,
 )
 from .redaction import REDACTED, redact
+from .run_from import source_file_error
 
 logger = logging.getLogger(__name__)
 
@@ -319,6 +320,9 @@ class RunRequest:
     # (`core.rewind`). Never together with `resume`.
     from_path: str | None = None
     set_values: tuple[tuple[str, Any], ...] = ()
+    # The file that this state came from, if this run saves its own: a profile's
+    # `out:` can't be the same one.
+    starts_from_file: Path | None = None
     # `cof run --until`: the run ends, as a success, after this step.
     until_path: str | None = None
     # `cof run --last --dry-run`: load from the persistence backend, but save no
@@ -774,6 +778,11 @@ def run(req: RunRequest) -> RunResult:
                 sources["model"] = choice.source if model == choice.model else "config"
             effective = replace(effective, model=model, sources=sources)
         warnings.extend(effective.warnings)
+        problem = source_file_error(
+            req.starts_from_file, {"The profile's 'out:'": effective.out}
+        )
+        if problem is not None:
+            raise ValueError(problem)
         resolved_out = effective.out
 
         # Built once for the whole run, from the same merged runtime config

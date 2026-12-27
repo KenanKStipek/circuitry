@@ -4,11 +4,12 @@ written on the command line and kept for the next ``--last``."""
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-__all__ = ["parse_set", "remembered_set", "step_value"]
+__all__ = ["parse_set", "remembered_set", "source_file_error", "step_value"]
 
 _VALUE = ".value"
 
@@ -57,6 +58,25 @@ def parse_set(pairs: Sequence[str] | None, state: Mapping[str, Any]) -> dict[str
                 pass
         values[path] = value
     return values
+
+
+def source_file_error(source: Path | None, written: Mapping[str, Path | None]) -> str | None:
+    """Why a run that starts from the state in *source* can't write to one of the
+    files in *written*, by what names each, or None."""
+    for what, path in written.items():
+        if source is None or path is None:
+            continue
+        try:
+            same = os.path.samefile(source, path)
+        except OSError:  # One that isn't there yet is another one.
+            same = False
+        if same:
+            return (
+                f"{what} names {path}, the file of the run that this one starts from, "
+                "which is never changed. Name another file with "
+                f"{'--live-state' if what == '--live-state' else '--out'}."
+            )
+    return None
 
 
 def remembered_set(pairs: Sequence[str] | None) -> list[str] | None:

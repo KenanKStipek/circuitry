@@ -4,6 +4,7 @@
 //! the run begins is `electricity_vm::rewind`'s to say.
 
 use electricity_bytecode::Program;
+use electricity_platform::paths::file_id;
 use electricity_value::{Dict, Value};
 use electricity_vm::exec::use_::child_loader;
 use electricity_vm::rewind::{Start, kept_library_refs, rewind, still_runs, until_error};
@@ -102,6 +103,25 @@ pub fn remembered_set(pairs: &[String], cwd: &Path) -> Vec<String> {
             _ => pair.clone(),
         })
         .collect()
+}
+
+/// `cli/run_from.py::source_file_error`: why a run that starts from the state in
+/// *source* can't write to *path*, which *what* names, or None.
+pub fn source_file_error(source: Option<&Path>, what: &str, path: Option<&Path>) -> Option<String> {
+    let (source, path) = (source?, path?);
+    // One that isn't there yet is another one.
+    let same = file_id(source)? == file_id(path)?;
+    same.then(|| {
+        let option = match what {
+            "--live-state" => what,
+            _ => "--out",
+        };
+        format!(
+            "{what} names {}, the file of the run that this one starts from, which is never \
+             changed. Name another file with {option}.",
+            crate::out::python_path_str(path)
+        )
+    })
 }
 
 /// What the run is told, and what it says about itself.
