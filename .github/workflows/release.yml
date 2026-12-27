@@ -57,6 +57,8 @@ jobs:
           pip install -r requirements-dev.txt
       - name: Run tests
         run: pytest -q -n 4 --dist worksteal -m 'not integration'
+      - name: Run the tests that measure time, with nothing beside them
+        run: pytest -q -m 'alone and not integration'
 
   verify-version:
     name: Verify tag matches pyproject version
