@@ -70,7 +70,7 @@
       ],
       [
         "content-length",
-        "125"
+        "228"
       ],
       [
         "content-type",
@@ -81,6 +81,6 @@
         "127.0.0.1:<MOCK_PORT>"
       ]
     ],
-    "body": "{\"effort\": \"high\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"Why are there tides?\"}], \"max_output_tokens\": 3}"
+    "body": "{\"effort\": \"high\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"Why are there tides?\"}], \"tools\": [{\"type\": \"web_search\", \"user_location\": {\"country\": \"FR\"}}], \"max_output_tokens\": 3, \"reasoning\": {\"effort\": \"low\"}}"
   }
 ]

@@ -241,6 +241,44 @@ def test_the_sonar_apis_search_settings_move_into_the_tool(model: str, curl: Cur
     assert not set(params) - {"top_p"} & set(curl.sent)
 
 
+@pytest.mark.parametrize("model", ["sonar", "sonar-deep-research"])
+def test_the_sonar_apis_reasoning_effort_takes_the_agent_apis_form(
+    model: str, curl: Curl
+) -> None:
+    _generate(model=model, options=GenerateOptions(params={"reasoning_effort": "high"}))
+    assert curl.sent["reasoning"] == {"effort": "high"}
+    assert "reasoning_effort" not in curl.sent
+
+
+def test_the_agent_apis_own_reasoning_setting_wins(curl: Curl) -> None:
+    params = {"reasoning": {"effort": "low"}, "reasoning_effort": "high"}
+    _generate(options=GenerateOptions(params=params))
+    assert curl.sent["reasoning"] == {"effort": "low"}
+    assert "reasoning_effort" not in curl.sent
+
+
+@pytest.mark.parametrize("model", ["sonar", "sonar-pro"])
+def test_the_sonar_apis_user_location_moves_onto_the_tool(model: str, curl: Curl) -> None:
+    location = {"country": "FR", "city": "Lyon"}
+    params = {"web_search_options": {"user_location": location}}
+    _generate(model=model, options=GenerateOptions(params=params))
+    assert curl.sent["tools"] == [{"type": "web_search", "user_location": location}]
+    assert "web_search_options" not in curl.sent
+    # The document's own params, which a retry reads again, stay as they were.
+    assert params == {"web_search_options": {"user_location": location}}
+
+
+def test_a_sonar_setting_without_a_counterpart_is_sent_and_not_dropped(curl: Curl) -> None:
+    """The service's refusal names it; leaving it out would hide it."""
+    params = {
+        "disable_search": True,
+        "web_search_options": {"search_context_size": "low", "user_location": {"country": "FR"}},
+    }
+    _generate(options=GenerateOptions(params=params))
+    assert curl.sent["disable_search"] is True
+    assert curl.sent["web_search_options"] == {"search_context_size": "low"}
+
+
 def test_tools_of_the_document_are_sent_as_written(curl: Curl) -> None:
     tools = [{"type": "web_search", "search_type": "fast"}, {"type": "fetch_url"}]
     _generate(options=GenerateOptions(params={"tools": tools}))

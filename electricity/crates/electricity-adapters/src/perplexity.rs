@@ -163,6 +163,17 @@ pub fn build_request_body(
         if let Some(count) = params.shift_remove(&key("num_search_results")) {
             tool.insert(key("max_results"), count);
         }
+        let mut others = get_dict(&params, "web_search_options")
+            .cloned()
+            .unwrap_or_default();
+        if let Some(location) = others.shift_remove(&key("user_location")) {
+            tool.insert(key("user_location"), location);
+            if others.is_empty() {
+                params.shift_remove(&key("web_search_options"));
+            } else {
+                params.insert(key("web_search_options"), Value::Dict(others));
+            }
+        }
         if field == "model" || tool.len() > 1 {
             body.insert(key("tools"), Value::List(vec![Value::Dict(tool)]));
         }
@@ -172,6 +183,9 @@ pub fn build_request_body(
     }
     if let Some(max_tokens) = options.max_tokens {
         body.insert(key("max_output_tokens"), Value::from(max_tokens));
+    }
+    if let Some(effort) = params.shift_remove(&key("reasoning_effort")) {
+        body.insert(key("reasoning"), Value::Dict(dict([("effort", effort)])));
     }
     for (name, value) in params {
         body.insert(Value::Str(name.py_str()), value);

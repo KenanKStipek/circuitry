@@ -22,6 +22,9 @@ effects:
       - type: prompt
         name: more
         model: sonar-deep-research
-        params: {max_tokens: 3}
+        params:
+          max_tokens: 3
+          reasoning_effort: low
+          web_search_options: {user_location: {country: FR}}
         template: "Why are there tides?"
     else: []

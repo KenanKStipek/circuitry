@@ -1160,6 +1160,11 @@ def _perplexity_request_cases() -> list[dict[str, Any]]:
         "top_p": 0.5,
         "search_domain_filter": ["example.com", "-example.org"],
     }
+    location = {"country": "FR", "city": "Lyon"}
+    located = {
+        "web_search_options": {"search_context_size": "low", "user_location": location},
+        "top_p": 0.5,
+    }
     specs: list[dict[str, Any]] = [
         *({"model": name, "options": {}} for name in SONAR_MODELS),
         {"model": "openai/gpt-6-luna", "options": {}},
@@ -1174,6 +1179,23 @@ def _perplexity_request_cases() -> list[dict[str, Any]]:
             "model": "sonar-deep-research",
             "options": {"max_tokens": 5, "params": {"effort": "low", "max_output_tokens": 9}},
         },
+        {
+            "model": "sonar-deep-research",
+            "options": {"max_tokens": 5, "params": {"reasoning_effort": "high", "top_p": 0.5}},
+        },
+        {
+            "model": "sonar",
+            "options": {
+                "params": {"reasoning": {"effort": "low"}, "reasoning_effort": "high", "tools": []}
+            },
+        },
+        {
+            "model": "sonar",
+            "options": {"params": {"web_search_options": {"user_location": location}, **filters}},
+        },
+        {"model": "sonar-pro", "options": {"params": located}},
+        {"model": "sonar", "options": {"params": {"tools": [], **located}}},
+        {"model": "sonar", "options": {"params": {"web_search_options": "x"}}},
     ]
     cases = []
     for spec in specs:

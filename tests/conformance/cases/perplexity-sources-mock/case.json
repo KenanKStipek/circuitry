@@ -1,6 +1,6 @@
 {
   "spec_case": "issue #1064 (perplexity on the Agent API: the request, the sources)",
-  "description": "`model: sonar` becomes perplexity/sonar with the web_search tool, a search filter of the older API moves into it, and the sources of both searches land in meta.citations by their id. A later step reads one; a reply without a search has an empty list, which an expression can ask about.",
+  "description": "`model: sonar` becomes perplexity/sonar with the web_search tool, a search filter of the older API moves into it, and the sources of both searches land in meta.citations by their id. A later step reads one; a reply without a search has an empty list, which an expression can ask about. The older API's reasoning_effort and web_search_options.user_location take their new places too.",
   "engines": [
     "python",
     "electricity"

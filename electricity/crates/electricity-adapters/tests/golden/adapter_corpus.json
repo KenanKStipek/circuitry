@@ -2360,6 +2360,134 @@
         "Authorization": "Bearer circuitry-test-fake-key"
       },
       "data": "{\"effort\": \"low\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"max_output_tokens\": 9}"
+    },
+    {
+      "spec": {
+        "model": "sonar-deep-research",
+        "options": {
+          "max_tokens": 5,
+          "params": {
+            "reasoning_effort": "high",
+            "top_p": 0.5
+          }
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"effort\": \"high\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"max_output_tokens\": 5, \"reasoning\": {\"effort\": \"high\"}, \"top_p\": 0.5}"
+    },
+    {
+      "spec": {
+        "model": "sonar",
+        "options": {
+          "params": {
+            "reasoning": {
+              "effort": "low"
+            },
+            "reasoning_effort": "high",
+            "tools": []
+          }
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"reasoning\": {\"effort\": \"low\"}, \"tools\": []}"
+    },
+    {
+      "spec": {
+        "model": "sonar",
+        "options": {
+          "params": {
+            "web_search_options": {
+              "user_location": {
+                "country": "FR",
+                "city": "Lyon"
+              }
+            },
+            "last_updated_after_filter": "01/01/2026",
+            "top_p": 0.5,
+            "search_domain_filter": [
+              "example.com",
+              "-example.org"
+            ]
+          }
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"tools\": [{\"type\": \"web_search\", \"filters\": {\"search_domain_filter\": [\"example.com\", \"-example.org\"], \"last_updated_after_filter\": \"01/01/2026\"}, \"user_location\": {\"country\": \"FR\", \"city\": \"Lyon\"}}], \"top_p\": 0.5}"
+    },
+    {
+      "spec": {
+        "model": "sonar-pro",
+        "options": {
+          "params": {
+            "web_search_options": {
+              "search_context_size": "low",
+              "user_location": {
+                "country": "FR",
+                "city": "Lyon"
+              }
+            },
+            "top_p": 0.5
+          }
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"effort\": \"fast\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"tools\": [{\"type\": \"web_search\", \"user_location\": {\"country\": \"FR\", \"city\": \"Lyon\"}}], \"web_search_options\": {\"search_context_size\": \"low\"}, \"top_p\": 0.5}"
+    },
+    {
+      "spec": {
+        "model": "sonar",
+        "options": {
+          "params": {
+            "tools": [],
+            "web_search_options": {
+              "search_context_size": "low",
+              "user_location": {
+                "country": "FR",
+                "city": "Lyon"
+              }
+            },
+            "top_p": 0.5
+          }
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"tools\": [], \"web_search_options\": {\"search_context_size\": \"low\", \"user_location\": {\"country\": \"FR\", \"city\": \"Lyon\"}}, \"top_p\": 0.5}"
+    },
+    {
+      "spec": {
+        "model": "sonar",
+        "options": {
+          "params": {
+            "web_search_options": "x"
+          }
+        }
+      },
+      "url": "https://api.perplexity.ai/v1/agent",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer circuitry-test-fake-key"
+      },
+      "data": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"hi\"}], \"tools\": [{\"type\": \"web_search\"}], \"web_search_options\": \"x\"}"
     }
   ],
   "perplexity_outcome_cases": [

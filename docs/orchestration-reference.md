@@ -323,14 +323,29 @@ They are in the order of their `id`, and `[1]` or `[web:1]` in the text means th
 
 An effort level brings a model, instructions and tools of Perplexity's choice. `high` searches from programs that the model writes, and such a reply may list no sources although it searched. An older version of the level lists them: `model: sonar-deep-research` with `params: {effort: high@2026-11-11.0}`.
 
-**`params`.** `max_tokens` is sent as `max_output_tokens`. `stop` is ignored, with a warning: the Agent API has no such setting. The search settings of the Sonar API move to where the Agent API takes them, the `web_search` tool:
+**`params`.** `max_tokens` is sent as `max_output_tokens`. `stop` is ignored, with a warning: the Agent API has no such setting. These settings of the Sonar API move to where the Agent API takes them:
 
-| `params` key | On the tool |
+| `params` key | In the request |
 |---|---|
-| `search_domain_filter`, `search_recency_filter`, `search_after_date_filter`, `search_before_date_filter`, `last_updated_after_filter`, `last_updated_before_filter` | the same name under `filters` |
-| `num_search_results` | `max_results` |
+| `search_domain_filter`, `search_recency_filter`, `search_after_date_filter`, `search_before_date_filter`, `last_updated_after_filter`, `last_updated_before_filter` | the same name under `filters` of the `web_search` tool |
+| `num_search_results` | `max_results` of the `web_search` tool |
+| `web_search_options.user_location` | `user_location` of the `web_search` tool |
+| `reasoning_effort` | `reasoning.effort` |
 
-Every other key goes into the request as written, `tools` too: a list of your own replaces the `web_search` tool, and nothing is moved into it.
+Every other key goes into the request as written, `tools` too: a list of your own replaces the `web_search` tool, and nothing is moved into it. Under an effort level it adds to the level's own tools instead, so `sonar-pro`, `sonar-reasoning-pro` and `sonar-deep-research` search even with `tools: []`.
+
+**Settings that the Agent API doesn't have.** The Sonar API's other settings have no field of the same meaning, and the Agent API probably refuses a request that has one, with a 400. Take them out of your document, or use what [Perplexity's guide](https://docs.perplexity.ai/docs/agent-api/migrate-from-sonar/how-to#parameter-reference) suggests:
+
+| Sonar setting | Instead |
+|---|---|
+| `web_search_options.search_context_size` | `max_tokens` and `max_tokens_per_page` on a `web_search` tool of your own |
+| `disable_search` | `tools: []` with `sonar` or another model, `max_tool_calls: 0` with an effort level |
+| `search_mode` | domain filters and the prompt |
+| `return_images` | the `image_search` tool |
+| `return_related_questions` | ask for them in the prompt |
+| `search_language_filter`, `return_videos`, `stream_mode` | nothing |
+
+**`temperature`** may have no effect. An effort level brings OpenAI's reasoning models, and for such models the Agent API can ignore the setting without an error. So `deterministic: true`, which adds temperature 0, doesn't make the replies of `sonar-pro`, `sonar-reasoning-pro` or `sonar-deep-research` repeatable, and no warning says so.
 
 **The rest of the record.** `meta.finish_reason` is the reply's status, `completed`, or the reason why it is incomplete, such as `max_output_tokens`. `meta.cost_usd` is the cost that the reply reports, searches included. `meta.tokens_cached_in` and `meta.tokens_cache_write` are set too. A `system` turn, a `tool` turn and images go as in the OpenAI-compatible family.
 

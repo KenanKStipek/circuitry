@@ -648,13 +648,17 @@ class GenerateResult:
     raw: dict[str, Any]
     tokens_sent: int | None = None
     tokens_received: int | None = None
+    tokens_cached_in: int | None = None
+    tokens_cache_write: int | None = None
     finish_reason: str | None = None
     warnings: tuple[str, ...] = ()
+    cost_usd: float | None = None
+    citations: tuple[dict[str, Any], ...] | None = None
 ```
 
 `finish_reason` is the provider's own stop reason, unnormalized (`"stop"`, `"length"`,
-`"end_turn"`, `"max_tokens"`, ...); `TRUNCATED_FINISH_REASONS = {"length", "max_tokens"}`
-(`:20`) is the set `core/prompt.py` checks to append a "cut off by the length limit" warning.
+`"end_turn"`, `"max_tokens"`, ...); `TRUNCATED_FINISH_REASONS = {"length", "max_tokens",
+"max_output_tokens"}` (`:20`) is the set `core/prompt.py` checks to append a "cut off by the length limit" warning.
 
 ### 3.3 `GenerateOptions`
 

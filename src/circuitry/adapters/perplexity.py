@@ -96,7 +96,9 @@ def _request_body(
 
     A model searches only with the ``web_search`` tool, so it is added unless
     ``params`` brings ``tools`` of its own. An effort level has the tool, and
-    needs it named only to set its options.
+    needs it named only to set its options. What the Sonar API called something
+    else moves to the Agent API's name for it; the Agent API refuses a field
+    that it doesn't know.
     """
     body: dict[str, Any] = dict(SONAR_MODELS.get(model, {"model": model}))
     body["input"] = [_input_item(turn) for turn in chat_messages(prompt, options)]
@@ -108,12 +110,22 @@ def _request_body(
             tool["filters"] = filters
         if "num_search_results" in params:
             tool["max_results"] = params.pop("num_search_results")
+        search_options = params.get("web_search_options")
+        if isinstance(search_options, Mapping) and "user_location" in search_options:
+            others = dict(search_options)
+            tool["user_location"] = others.pop("user_location")
+            if others:
+                params["web_search_options"] = others
+            else:
+                del params["web_search_options"]
         if "model" in body or len(tool) > 1:
             body["tools"] = [tool]
     if options.temperature is not None:
         body["temperature"] = options.temperature
     if options.max_tokens is not None:
         body["max_output_tokens"] = options.max_tokens
+    if "reasoning_effort" in params:
+        body["reasoning"] = {"effort": params.pop("reasoning_effort")}
     body.update(params)
     if stream:
         body["stream"] = True
