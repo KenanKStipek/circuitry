@@ -7680,5 +7680,263 @@
         "fix": null
       }
     ]
+  },
+  {
+    "name": "a used document that isn't there",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: gone.yml}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document that isn't there, let go on",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: gone.yml, on_error: skip}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "warning",
+        "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document that isn't there, in a group let go on",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - type: dynamic\n    name: g\n    on_error: continue\n    effects:\n      - {type: use, name: u, path: gone.yml}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "warning",
+        "message": "a.yml: Use effect 'u': path 'gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used orchestration that isn't there",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, orchestration: gone}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "a.yml: Use effect 'u': orchestration 'gone' not found. Provide a valid file path or a bundled orchestration name (run `cof list` to see available names).",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document with a mistake",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "effects:\n  - {type: yield, name: a, templat: x}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - effects[0]: unknown key 'templat' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document with a mistake, not validated",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml, validate: false}\n",
+      "b.yml": "effects:\n  - {type: yield, name: a, templat: x}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Yield effect 'a' must have 'template'.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document that doesn't compile",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "effects:\n  - {type: yield, name: a, template: '{{#x}}'}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: prime.effects[0].template: malformed Mustache template: Unexpected EOF the tag \"x\" was never closed was opened at line 1",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document that is no mapping",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "- x\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Orchestration YAML must be a mapping/object at the root.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document with a prompt's file that isn't there",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "effects:\n  - {type: prompt, name: a, template: {file: p.txt}}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: prime.effects[0].template: 'file' 'p.txt' does not exist.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document with a tool that isn't there",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a used document with a group that isn't there",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "runtime: {concurrency_groups: {gpu: 1}}\neffects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "effects:\n  - {type: tool, name: a, provider: json, params: {}, group: cpu}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - group 'cpu' is not defined in runtime.concurrency_groups — known groups: gpu.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      },
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from a.yml: runtime.concurrency_groups.gpu",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a mistake two documents down, found by two ways",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml, on_error: skip}\n  - {type: use, name: v, path: sub/c.yml}\n",
+      "b.yml": "effects:\n  - {type: use, name: u, path: sub/c.yml}\n",
+      "sub/c.yml": "effects:\n  - {type: use, name: u, path: d.yml}\n",
+      "sub/d.yml": "effects:\n  - {type: yield, name: a, templat: x}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "sub/d.yml: Orchestration <root>/sub/d.yml validation failed:\n  - effects[0]: unknown key 'templat' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a path from the folder that the run starts in",
+    "entry": "flows/a.yml",
+    "files": {
+      "flows/a.yml": "effects:\n  - {type: use, name: u, path: flows/b.yml}\n",
+      "flows/b.yml": "effects:\n  - {type: use, name: u, path: flows/gone.yml}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Use effect 'u': path 'flows/gone.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "documents that use each other from the folder that the run starts in",
+    "entry": "flows/a.yml",
+    "files": {
+      "flows/a.yml": "effects:\n  - {type: use, name: u, path: flows/b.yml}\n",
+      "flows/b.yml": "effects:\n  - {type: use, name: u, path: flows/a.yml}\n"
+    },
+    "problems": [
+      {
+        "code": "use-cycle",
+        "severity": "error",
+        "message": "Cycle: <root>/flows/a.yml → <root>/flows/b.yml → <root>/flows/a.yml",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
   }
 ]

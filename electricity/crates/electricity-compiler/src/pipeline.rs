@@ -24,9 +24,9 @@
 
 use crate::finding::{Code, Finding, messages};
 use crate::{
-    CheckOptions, CheckReport, CompileError, DocumentOrigin, RunCheckError, compile_document,
-    compose, cycles, digest, groups, lint, load, load_document, provider_names, structural,
-    structural_errors,
+    CheckOptions, CheckReport, CompileError, DocumentOrigin, RunCheckError, child_check,
+    compile_document, compose, cycles, digest, groups, library, lint, load, load_document,
+    provider_names, structural, structural_errors,
 };
 use electricity_bytecode::{DocumentInfo, Program};
 use electricity_value::{Dict, Value};
@@ -836,18 +836,10 @@ fn declared_type_outcome(
 /// `validate()`'s own order, `cli/runtime_shim.py`'s own parse calls
 /// following `compile_orchestration`); [`groups::unknown_group_errors`]
 /// against the same merged config's group names; then
-/// [`cycles::detect_cycles`]. Each error shape is `validate()`'s
+/// [`cycles::detect_cycles`]; and last what the documents say that it uses
+/// ([`child_check::child_findings`]). Each error shape is `validate()`'s
 /// own: a flat `errors` list, with no `"Orchestration validation
 /// failed:"` prefix anywhere.
-///
-/// One known gap: since issue #832, `validate()` goes on to compile every
-/// `use: path:`/legacy `use: orchestration:` child reachable from *path*,
-/// recursively, the same way a run of the root would, failing the root's
-/// own check on a child that fails to resolve, parse, validate or
-/// compile. This function stops at [`cycles::detect_cycles`] and never
-/// performs that walk, so a document whose only problem is such a child
-/// reports `ok: true` here while `cof check` reports `ok: false` for the
-/// same file (electricity/DESIGN.md §13).
 pub fn check_report(path: &Path, options: &CheckOptions) -> CheckReport {
     let failed = |message: String| CheckReport {
         ok: false,
@@ -865,7 +857,7 @@ pub fn check_report(path: &Path, options: &CheckOptions) -> CheckReport {
         Ok(document) => document,
         Err(err) => return failed(err.0),
     };
-    let (origin, _document_dir, _confinement_root) = document_origin(path);
+    let origin = origin_for_check(path, options.config_runtime.as_ref());
     let checked = check_document(&document, Some(path), &origin, options, |document| {
         compile_document(document, &origin)
     });
@@ -962,8 +954,30 @@ pub(crate) fn check_document(
         checked
             .errors
             .extend(cycle.err().map(CompileError::into_finding));
+        if let (true, Some(path)) = (checked.errors.is_empty(), path) {
+            let known = concurrency_group_names(runtime);
+            let trusted = origin.trusted();
+            let (errors, warnings) =
+                child_check::child_findings(document, path, trusted, runtime, &known);
+            checked.errors = errors;
+            checked.warnings.extend(warnings);
+        }
     }
     checked
+}
+
+/// [`document_origin`] for a check: a document in the library cache is limited
+/// and stays in the folder that it came in, as in a run
+/// ([`Loaded::from_the_library_cache`]). *runtime* is the config's own.
+pub(crate) fn origin_for_check(path: &Path, runtime: Option<&Value>) -> DocumentOrigin {
+    let (origin, document_dir, _confinement_root) = document_origin(path);
+    if !library::is_cached(path, runtime) {
+        return origin;
+    }
+    DocumentOrigin::LimitedFile {
+        document_dir,
+        confinement_root: library::library_root(path, runtime),
+    }
 }
 
 /// What is wrong with `runtime.complexity`, and the file it is in: the

@@ -369,3 +369,58 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
     "no JSON": ('{"effects": [}', "json-syntax", "", "", None),
     "a byte-order mark before a JSON text": ('\ufeff{"effects": []}', "json-syntax", "", "", None),
 }  # fmt: skip
+
+
+def using(path: str, more: str = "") -> str:
+    return f"effects:\n  - {{type: use, name: u, path: {path}{more}}}\n"
+
+
+NO_TOOL = "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n"
+TYPO = "effects:\n  - {type: yield, name: a, templat: x}\n"
+GROUPS = "runtime: {concurrency_groups: {gpu: 1}}\n"
+
+#: Documents that use others, in one folder: their files, and the one to check.
+#: A run starts in that folder.
+USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
+    "a used document that isn't there": ({"a.yml": using("gone.yml")}, "a.yml"),
+    "a used document that isn't there, let go on": (
+        {"a.yml": using("gone.yml", ", on_error: skip")}, "a.yml",
+    ),
+    "a used document that isn't there, in a group let go on": (
+        {"a.yml": "effects:\n  - type: dynamic\n    name: g\n    on_error: continue\n    effects:\n"
+        "      - {type: use, name: u, path: gone.yml}\n"}, "a.yml",
+    ),
+    "a used orchestration that isn't there": (
+        {"a.yml": using("gone").replace("path:", "orchestration:")}, "a.yml",
+    ),
+    "a used document with a mistake": ({"a.yml": using("b.yml"), "b.yml": TYPO}, "a.yml"),
+    "a used document with a mistake, not validated": (
+        {"a.yml": using("b.yml", ", validate: false"), "b.yml": TYPO}, "a.yml",
+    ),
+    "a used document that doesn't compile": (
+        {"a.yml": using("b.yml"), "b.yml": "effects:\n  - {type: yield, name: a, template: '{{#x}}'}\n"},
+        "a.yml",
+    ),
+    "a used document that is no mapping": ({"a.yml": using("b.yml"), "b.yml": "- x\n"}, "a.yml"),
+    "a used document with a prompt's file that isn't there": (
+        {"a.yml": using("b.yml"), "b.yml": "effects:\n  - {type: prompt, name: a, template: {file: p.txt}}\n"},
+        "a.yml",
+    ),
+    "a used document with a tool that isn't there": ({"a.yml": using("b.yml"), "b.yml": NO_TOOL}, "a.yml"),
+    "a used document with a group that isn't there": (
+        {"a.yml": GROUPS + using("b.yml"),
+        "b.yml": "effects:\n  - {type: tool, name: a, provider: json, params: {}, group: cpu}\n"},
+        "a.yml",
+    ),
+    "a mistake two documents down, found by two ways": (
+        {"a.yml": using("b.yml", ", on_error: skip") + using("sub/c.yml").split("\n", 1)[1].replace("name: u", "name: v"),
+        "b.yml": using("sub/c.yml"), "sub/c.yml": using("d.yml"), "sub/d.yml": TYPO},
+        "a.yml",
+    ),
+    "a path from the folder that the run starts in": (
+        {"flows/a.yml": using("flows/b.yml"), "flows/b.yml": using("flows/gone.yml")}, "flows/a.yml",
+    ),
+    "documents that use each other from the folder that the run starts in": (
+        {"flows/a.yml": using("flows/b.yml"), "flows/b.yml": using("flows/a.yml")}, "flows/a.yml",
+    ),
+}

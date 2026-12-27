@@ -53,6 +53,8 @@ fn options(root: &Path, name: &str, config_runtime: Option<Runtime>) -> InspectO
         path: Some(path),
         read_files: false,
         config_runtime,
+        // Where the studio starts its runs.
+        working_dir: Some(root.to_path_buf()),
     }
 }
 

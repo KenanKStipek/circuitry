@@ -149,6 +149,7 @@
 //!   accept it.
 
 pub mod bundled;
+mod child_check;
 pub mod compile;
 pub mod compose;
 pub mod cycles;
