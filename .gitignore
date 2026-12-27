@@ -68,6 +68,7 @@ config.json
 !oscilloscope/design/fixtures/lanes/*/ended/state.json
 !studio/crates/studio-core/tests/runs/*/state.json
 !tests/conformance/cases/*/config.json
+!docs/guidebook/examples/tests/config.json
 
 # ================================
 # CLI / runtime artifacts

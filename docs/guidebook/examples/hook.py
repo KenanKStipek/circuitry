@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from label import label
 
@@ -47,4 +47,4 @@ class Hook(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    HTTPServer(("127.0.0.1", 8000), Hook).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", 8000), Hook).serve_forever()

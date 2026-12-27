@@ -113,7 +113,7 @@ test ! -e "$work/agent-bench"
 sh test.sh && echo "All is well"
 ```
 
-It works on a clone of the repository in a new folder, which is deleted at the end. So the test disturbs nobody, and you can run it while the agent is at work. With `--exit-status`, `jq` ends with an error if its answer is `false`. The last line asks whether the agent has cleaned up.
+It works on a clone of the repository in a new folder, which is deleted at the end. So the test leaves your repository alone, and you can run it while the agent is at work. Only `--last` and `--resume last` mean the test afterwards, since it was your last run. With `--exit-status`, `jq` ends with an error if its answer is `false`. The last line asks whether the agent has cleaned up.
 
 What do you test? Not every value. If you compare the whole state, the test fails at every change, and soon nobody looks at it any more. Take what must be true whatever you change: two tests have failed, the repaired code passes, no copy is left.
 

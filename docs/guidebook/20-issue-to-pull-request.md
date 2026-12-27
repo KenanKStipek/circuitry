@@ -22,7 +22,9 @@ The first two are from chapter 12. The others need a word.
 
 **Git's hooks** are programs that Git starts by itself, for instance before each commit. Many projects run their tests there. That would be the new code, on your computer, one minute after we have so carefully locked it in. `git -c core.hooksPath=/dev/null` switches them off for one command.
 
-**GitHub's checks** run on GitHub's computers, but they can have your secrets: the key with which you publish, for example. If a branch is in your own repository, its checks may get them. If it comes from a *fork*, a copy that belongs to another account, they don't. So the agent gets an account of its own, which has a fork and no rights in your repository. (There is one exception, the event `pull_request_target`. If your workflows use it, look up what it does before you go on.)
+**GitHub's checks** run on GitHub's computers, but they can have your secrets: the key with which you publish, for example. If a branch is in your own repository, its checks may get them. If it comes from a *fork*, a copy that belongs to another account, they don't. So the agent gets an account of its own, which has a fork and no rights in your repository.
+
+The rule about forks has exceptions. A workflow that starts on `pull_request_target`, `workflow_run` or `issue_comment` can have the secrets even if a fork is behind it, and a private repository has a setting that gives them to forks as well. If your repository uses one of these, look up what it does before you go on. And if you have set up a computer of your own for the checks, a *self-hosted runner*, the new code runs there.
 
 ![A stranger's issue goes to your computer. There the models answer without tools, rg gets words, and git and gh run only the commands in the documents. The new code goes to a container. If the tests pass, a draft pull request goes to the agent's own fork, and you read it.](../assets/guidebook/strangers-text.svg)
 

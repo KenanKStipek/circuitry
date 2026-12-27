@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -968,6 +969,22 @@ def _sh(folder: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def test_git_ignores_no_example() -> None:
+    """`config.json` is ignored elsewhere, and an ignored example reaches nobody."""
+    if not Path(".git").exists():
+        pytest.skip("not a clone")
+    files = [
+        str(path) for path in EXAMPLES.rglob("*")
+        if path.is_file() and not {"__pycache__", ".DS_Store"} & set(path.parts)
+    ]
+    assert str(EXAMPLES / "tests" / "config.json") in files
+    done = subprocess.run(
+        ["git", "check-ignore", "--no-index", *files],
+        check=False, capture_output=True, text=True,
+    )
+    assert (done.returncode, done.stdout) == (1, ""), done.stderr
+
+
 def test_the_testing_chapter_shows_its_files() -> None:
     chapter = "18-testing"
     for name in ("test.sh", "cases.sh"):
@@ -1001,7 +1018,12 @@ def test_the_script_tests_the_agent_with_the_answers_of_an_old_run(
         text = repair.read_text("utf-8")
         repair.write_text(text.replace("{{input.plan}}", "{{input.plans}}"), "utf-8")
     done = _sh(folder, "test.sh")
-    assert (done.returncode == 0) is not misspelled, done.stdout + done.stderr
+    # The agent has run, and `jq` has looked at its state.
+    answer = "false\n" if misspelled else "true\n"
+    assert done.stdout == answer, done.stderr
+    assert (done.returncode == 0) is not misspelled, done.stderr
+    last = folder / "home" / ".config" / "circuitry" / "last-run.json"
+    assert "tests/1h30m.in.json" in last.read_text("utf-8")
 
 
 @needs_jq
@@ -1120,18 +1142,24 @@ def test_a_new_issue_gets_its_label(
     ).encode()
     signed = "sha256=" + hmac.new(b"secret", body, hashlib.sha256).hexdigest()
 
-    server = hook.HTTPServer(("127.0.0.1", 0), hook.Hook)
+    server = hook.ThreadingHTTPServer(("127.0.0.1", 0), hook.Hook)
     thread = threading.Thread(target=server.serve_forever)
     thread.start()
+    # It announces a message that never comes, and holds up nobody.
+    stalled = socket.create_connection(("127.0.0.1", server.server_port))
+    stalled.sendall(b"POST / HTTP/1.1\r\nContent-Length: 9\r\n\r\n")
     try:
         answers = []
         for signature in ("sha256=wrong", signed):
-            connection = http.client.HTTPConnection("127.0.0.1", server.server_port)
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", server.server_port, timeout=10
+            )
             headers = {"X-Hub-Signature-256": signature}
             connection.request("POST", "/", body, headers)
             answers.append(connection.getresponse().status)
             connection.close()
     finally:
+        stalled.close()
         server.shutdown()
         thread.join()
         server.server_close()
@@ -1265,6 +1293,46 @@ def test_the_finished_agent_opens_a_pull_request_if_it_may(
         ]
         assert body.startswith("Refs #7\n\nTwo units are read now.\n")
         assert "Nobody has read" in body
+
+
+@pytest.mark.parametrize("broken", ["push", "pull_request"])
+def test_a_pull_request_that_failed_is_opened_without_a_new_repair(
+    broken: str, repo: Path, fork: Path
+) -> None:
+    """No model answers the second time, so a step that asks one again would fail."""
+    gh, away = fork / "bin" / "gh", fork / "away"
+    works = gh.read_text("utf-8")
+    if broken == "push":
+        (fork / "fork.git").rename(away)
+    else:
+        gh.write_text("#!/bin/sh\nexit 1\n", "utf-8")
+    first = _continue(
+        fork / "agent.yml", FINISHED_REPLIES, _finished_inputs(repo, True)
+    )
+    assert not first.ok
+    assert f"publish.yml: prime.{broken}: " in (first.error or "")
+    assert not (fork / "gh.log").exists()
+
+    if broken == "push":
+        away.rename(fork / "fork.git")
+    else:
+        gh.write_text(works, "utf-8")
+    second = _continue(fork / "agent.yml", {}, saved=first.state)
+    assert second.ok, second.error
+    before, after = first.state["prime"], second.state["prime"]
+    assert _finished(after, "work", "repair") == _finished(before, "work", "repair")
+    assert _branches(fork / "fork.git") == ["agent/issue-7 Issue agent 1h30m is refused"]
+    assert (fork / "gh.log").read_text("utf-8").count("Refs #7") == 1
+
+
+def test_the_last_chapter_names_the_checks_of_a_fork_that_get_secrets() -> None:
+    """A list that is too short would promise a safety that isn't there."""
+    text = (GUIDEBOOK / "20-issue-to-pull-request.md").read_text(encoding="utf-8")
+    (rule,) = re.findall(r"^The rule about forks has exceptions\..*$", text, re.MULTILINE)
+    assert set(re.findall(r"`(\w+)`", rule)) == {
+        "pull_request_target", "workflow_run", "issue_comment",
+    }
+    assert "a private repository has a setting that gives them to forks" in rule
 
 
 def test_the_finished_agent_publishes_no_repair_that_fails(
