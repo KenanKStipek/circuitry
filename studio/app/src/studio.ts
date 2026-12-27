@@ -2,6 +2,7 @@ import { createContext, createSignal, flush, useContext, type Accessor } from "s
 import type { AppInfo, Core, OpenedFolder, RecentDocument, RunInput, Settings, Theme, Themes } from "./core/core";
 import type { DrawingControls } from "./drawing/Drawing";
 import type { StepId } from "./drawing/overlay";
+import { createElectricity } from "./electricity/electricity";
 import { nextNumbers, type Numbers } from "./flow/outline-rows";
 import { toast } from "./kit/toast";
 import { visible } from "./kit/quoted";
@@ -69,6 +70,12 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const [differenceOpen, setDifferenceOpen] = createSignal(false);
 
   const own = createOwnThemes({ core, themes, failed });
+
+  /** Whether something is asked that has to be answered before anything else. */
+  const asks = () =>
+    leaving() !== null || leavingRuns() !== null || differenceOpen() || own.asked() !== null || watching.asked() !== null;
+  const isDialogOpen = () => asks() || paletteOpen() || helpOpen() || newDocumentOpen() || drawerOpen();
+  const electricity = createElectricity({ core, failed, isBehind: isDialogOpen });
 
   /** Goes on at once if all is saved, and asks otherwise. */
   const leave = (files: string[], theme: string | null, go: () => void) => {
@@ -177,6 +184,10 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     show: (tab: Tab) => leaveTheme(() => showTab(tab)),
     /** The files that are open for writing. */
     writing,
+    electricity,
+    asks,
+    /** Whether a dialog is open, other than electricity's own. */
+    isDialogOpen,
     /** The runs, and the one that is open. */
     watching,
     engines: () => core.engines(),

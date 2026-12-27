@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+#[cfg(unix)]
+use std::path::Path;
 use std::time::Duration;
 
 /// Names and values. It has no `Debug`, so that no value can end in a message.
@@ -12,7 +14,42 @@ pub struct Environment(pub BTreeMap<OsString, OsString>);
 impl Environment {
     /// This process's own.
     pub fn of_this_process() -> Self {
-        Environment(std::env::vars_os().collect())
+        let own = Environment(std::env::vars_os().collect());
+        #[cfg(unix)]
+        if let Ok(program) = std::env::current_exe() {
+            return own.outside_the_appimage(&program);
+        }
+        own
+    }
+
+    /// An AppImage starts its program with variables that lead into the image, for the libraries
+    /// that it has with it. Nothing that the Studio starts may find those: an `LD_LIBRARY_PATH` or
+    /// a `PYTHONHOME` from there breaks the computer's own programs, and `PATH` would have the
+    /// Studio's own electricity, for as long as the window is open.
+    #[cfg(unix)]
+    fn outside_the_appimage(mut self, program: &Path) -> Self {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let Some(image) = self.0.get(&OsString::from("APPDIR")).cloned() else {
+            return self;
+        };
+        if image.is_empty() || !program.starts_with(&image) {
+            return self;
+        }
+        for name in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
+            self.0.remove(&OsString::from(name));
+        }
+        self.0.retain(|_, value| {
+            let entries = value.as_bytes().split(|byte| *byte == b':');
+            let (inside, outside): (Vec<&[u8]>, Vec<&[u8]>) =
+                entries.partition(|entry| entry.starts_with(image.as_bytes()));
+            if inside.is_empty() {
+                return true;
+            }
+            let outside = outside.join(&b':');
+            *value = OsString::from_vec(outside);
+            value.as_bytes().iter().any(|byte| *byte != b':')
+        });
+        self
     }
 
     /// The value of *name*. On Windows a name is the same in any case, and `PATH` is mostly `Path`.
@@ -37,7 +74,7 @@ pub const TIME_LIMIT: Duration = Duration::from_secs(5);
 pub fn environment(time_limit: Duration) -> Environment {
     let own = Environment::of_this_process();
     #[cfg(unix)]
-    if let Some(theirs) = unix::ask(&own, time_limit) {
+    if let Some(theirs) = unix::ask(&["-l", "-i"], &own, time_limit) {
         return theirs;
     }
     #[cfg(windows)]
@@ -45,9 +82,57 @@ pub fn environment(time_limit: Duration) -> Environment {
     own
 }
 
+/// What a terminal has that is opened now. On macOS it starts a login shell. On Linux it doesn't: it
+/// has what was there when the person logged in, and what the shell's own file adds to that.
+pub fn of_a_new_terminal(time_limit: Duration) -> Environment {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Some(theirs) = unix::ask(&["-i"], &Environment::of_this_process(), time_limit) {
+        return theirs;
+    }
+    environment(time_limit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn nothing_leads_into_the_appimage() {
+        let variables = [
+            ("APPDIR", "/tmp/.mount_a"),
+            ("APPIMAGE", "/home/me/Studio.AppImage"),
+            (
+                "PATH",
+                "/tmp/.mount_a/usr/bin/:/tmp/.mount_a/bin/:/usr/bin:/bin",
+            ),
+            (
+                "LD_LIBRARY_PATH",
+                "/tmp/.mount_a/usr/lib/:/tmp/.mount_a/lib/:",
+            ),
+            ("PYTHONHOME", "/tmp/.mount_a/usr/"),
+            ("XDG_DATA_DIRS", "/tmp/.mount_a/usr/share/:/usr/share/"),
+            ("LS_COLORS", "di=34:ln=35:"),
+            ("EMPTY", ""),
+        ];
+        let variables = variables.map(|(name, value)| (name.into(), value.into()));
+        let environment = Environment(variables.into());
+        let program = Path::new("/tmp/.mount_a/usr/bin/circuitry-studio");
+        let outside = environment.clone().outside_the_appimage(program);
+        let expected = [
+            ("PATH", "/usr/bin:/bin"),
+            ("XDG_DATA_DIRS", "/usr/share/"),
+            ("LS_COLORS", "di=34:ln=35:"),
+            ("EMPTY", ""),
+        ];
+        let expected = expected.map(|(name, value)| (name.into(), value.into()));
+        assert!(outside.0 == expected.into());
+        // Somebody's own variable of that name says nothing about this program.
+        let elsewhere = environment
+            .clone()
+            .outside_the_appimage(Path::new("/usr/bin/studio"));
+        assert!(elsewhere == environment);
+    }
 
     #[test]
     fn a_name_is_the_same_in_any_case_only_on_windows() {
@@ -73,7 +158,7 @@ mod unix {
     /// What says something about that shell, and nothing about the person's settings.
     const ABOUT_THE_SHELL: [&str; 4] = ["PWD", "OLDPWD", "SHLVL", "_"];
 
-    pub fn ask(own: &Environment, time_limit: Duration) -> Option<Environment> {
+    pub fn ask(how: &[&str], own: &Environment, time_limit: Duration) -> Option<Environment> {
         let shell = own.get("SHELL").filter(|shell| !shell.is_empty());
         let otherwise = if cfg!(target_os = "macos") {
             "/bin/zsh"
@@ -83,7 +168,8 @@ mod unix {
         let mut command = Command::new(shell.unwrap_or_else(|| otherwise.into()));
         // `-i` too: many people set their `PATH` in `.zshrc` or `.bashrc`.
         command
-            .args(["-l", "-i", "-c"])
+            .args(how)
+            .arg("-c")
             .arg(format!(
                 "printf %s {MARK}; /usr/bin/env -0; printf %s {MARK}"
             ))
@@ -162,7 +248,7 @@ mod unix {
         fn what_the_profile_sets_is_there_and_what_it_prints_is_not() {
             let profile = "echo Welcome=back; export KEY='two\nlines=x'; PATH=/theirs:$PATH";
             let (_folder, own) = with_shell(&format!("{profile}; export PATH"));
-            let theirs = ask(&own, Duration::from_secs(20)).unwrap();
+            let theirs = ask(&["-l", "-i"], &own, Duration::from_secs(20)).unwrap();
             assert_eq!(theirs.get("KEY").unwrap(), "two\nlines=x");
             assert_eq!(theirs.get("OWN").unwrap(), "1");
             let path = theirs.get("PATH").unwrap().into_string().unwrap();
@@ -174,7 +260,7 @@ mod unix {
         fn a_profile_that_never_ends_is_given_up() {
             let (_folder, own) = with_shell("sleep 60");
             let started = Instant::now();
-            assert!(ask(&own, Duration::from_millis(300)).is_none());
+            assert!(ask(&["-l", "-i"], &own, Duration::from_millis(300)).is_none());
             assert!(started.elapsed() < Duration::from_secs(20));
         }
     }

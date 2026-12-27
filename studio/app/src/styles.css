@@ -55,6 +55,7 @@
 @import "./drawing/drawing.css";
 @import "./write/write.css";
 @import "./write/editor.css";
+@import "./electricity/electricity.css";
 @import "./runs/runs.css";
 @import "./flow/flow.css";
 @import "./store/store.css";
@@ -271,6 +272,7 @@
 
   /* The last two lines. */
   .totals {
+    position: relative;
     flex: none;
     height: 42px;
     padding: 9px 18px 0;

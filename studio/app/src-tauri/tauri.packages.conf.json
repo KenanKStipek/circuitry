@@ -1,0 +1,40 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "active": true,
+    "targets": ["dmg", "nsis", "deb", "rpm", "appimage"],
+    "externalBin": ["binaries/electricity"],
+    "publisher": "Kenan Stipek",
+    "homepage": "https://github.com/KenanKStipek/circuitry",
+    "license": "MIT",
+    "copyright": "Copyright (c) 2026 Kenan Stipek",
+    "category": "DeveloperTool",
+    "shortDescription": "Write, run and understand Circuitry's orchestrations",
+    "longDescription": "Circuitry Studio is where you write a Circuitry document, run it, see why it did what it did, and change it. It brings electricity along, the command that runs the documents.",
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "signingIdentity": "-"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/electricity.nsh"
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "devel",
+        "files": {
+          "/usr/share/man/man1/electricity.1": "../../../man/man1/electricity.1",
+          "/usr/share/man/man1/electricity-run.1": "../../../man/man1/electricity-run.1"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/share/man/man1/electricity.1": "../../../man/man1/electricity.1",
+          "/usr/share/man/man1/electricity-run.1": "../../../man/man1/electricity-run.1"
+        }
+      }
+    }
+  }
+}

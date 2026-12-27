@@ -108,7 +108,7 @@ The runs that osi would show, whether the Studio, osi or a terminal started them
 Runs are done by `electricity`, the Rust runner: it starts in milliseconds and needs no Python.
 
 - **It is the user's own.** The Studio starts the `electricity` command that is installed on the computer, as its own process. It can be used from a terminal just the same, and osi can watch its runs, whoever started them.
-- **Installing the Studio installs electricity.** Each installer brings the matching build along. If there is none on the computer, the Studio puts it where a terminal finds it. If there is an older one that the Studio put there, it is updated. One that somebody else put there is never replaced without asking.
+- **Installing the Studio installs electricity.** Each installer brings the matching build along. If there is none on the computer, the Studio puts it where a terminal finds it. If there is an older one that the Studio put there, it is updated, once no run goes that the Studio started. One that somebody else put there is never replaced without asking.
 - **What electricity can't run yet** is said in the Write screen before the run: "`git` isn't in electricity yet". If `cof` is installed, the main button offers to run the document with it instead. The top bar always names the engine of a run.
 - **A run is a process of its own.** A crash or a tool that hangs can't take the window down. Closing the window leaves a run going. Quitting asks when a run is going: leave it running, or stop it.
 - **A run's files** (events, live state, result) are in a folder of its own under Circuitry's state folder, readable only by the user, and the run is listed in osi's registry.
@@ -147,6 +147,8 @@ studio/
 | Windows 10 and later, x86-64 and Arm | installer (`.exe`) for the current user | `%LOCALAPPDATA%\Programs\Circuitry\bin`, added to the user's `Path` |
 | Linux, x86-64 and Arm | `.deb`, `.rpm`, `.AppImage` | `/usr/bin` from the packages; `~/.local/bin` from the AppImage, at the first start |
 
+Each package holds the `electricity` of the same release. At its start the Studio updates the one that it put there, and says once which line a shell needs that doesn't look in `~/.local/bin`; it never edits a shell's files. Removing the Studio removes what it brought, as far as the system has a way for that. [docs/studio.md](../docs/studio.md) is the page for whoever installs it.
+
 Keys follow the system: `⌘` on macOS is `Ctrl` elsewhere. Paths, line endings and process handling are tested on all three.
 
 ## Quality
@@ -154,6 +156,7 @@ Keys follow the system: `⌘` on macOS is `Ctrl` elsewhere. Paths, line endings 
 - `studio-core`: unit tests, snapshots of outlines and run views from recorded runs, on all three systems.
 - The page: Vitest for the layout and the state, Playwright against a stand-in for the core in Chromium and WebKit, with pictures compared for the main screens in a dark and a light theme.
 - The app: built on all three systems for every change, started in CI, and driven once through open, check, run and stop on Linux and Windows.
+- The packages: each is installed, started, used from a new terminal and removed again on its own system, for every release and for a change of what they are made of.
 - Accessibility: everything works from the keyboard, focus is always visible, the drawing has a text equivalent (the outline), and a run's changes are announced politely.
 - Speed: a check while typing under 10 ms for a document of 1,000 lines; no work in the page while nothing changes.
 

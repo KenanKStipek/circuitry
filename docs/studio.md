@@ -1,0 +1,150 @@
+# Circuitry Studio
+
+Circuitry Studio is a desktop app for macOS, Windows and Linux where you write a Circuitry document, run it, see why it did what it did, and change it. A document stays a plain YAML file in your own folder: the Studio shows it as text and as a drawing, and `cof`, `electricity` and `osi` work with the same file.
+
+It is a preview, and it is being built: [its own README](../studio/README.md) says what there is so far. It has no account and no telemetry, and calls only the services that you configure.
+
+- [Installing it](#installing-it): [macOS](#macos) · [Windows](#windows) · [Linux](#linux)
+- [The first start](#the-first-start)
+- [Running a document](#running-a-document)
+- [`electricity` in a terminal](#electricity-in-a-terminal)
+- [Where things are](#where-things-are)
+- [Removing it](#removing-it)
+
+## Installing it
+
+The packages are attached to each [release](https://github.com/KenanKStipek/circuitry/releases) after 0.3.0:
+
+| System | Package |
+| --- | --- |
+| macOS 13 and later, Apple silicon and Intel | `circuitry-studio-<version>-macos.dmg` |
+| Windows 10 and later | `circuitry-studio-<version>-windows-x86_64.exe`, or `-windows-aarch64.exe` for an Arm processor |
+| Debian, Ubuntu and what is built on them | `circuitry-studio-<version>-linux-x86_64.deb`, or `-linux-aarch64.deb` |
+| Fedora, openSUSE and others with RPM | `circuitry-studio-<version>-linux-x86_64.rpm`, or `-linux-aarch64.rpm` |
+| Any other Linux | `circuitry-studio-<version>-linux-x86_64.AppImage`, or `-linux-aarch64.AppImage` |
+
+Each has a file with its SHA-256 beside it, with `.sha256` at the end. With both in one folder, `shasum -a 256 -c <that file>` on macOS and `sha256sum -c <that file>` on Linux say `OK`.
+
+Each package brings [`electricity`](../electricity/README.md) along, the command that runs your documents.
+
+**The app isn't signed yet**: no certificate says who made it. So macOS and Windows warn you before its first start. The next two sections have what they say, word for word, and how to open it.
+
+### macOS
+
+1. Open the `.dmg` and drag **Circuitry Studio** onto **Applications**.
+2. Open it from there. macOS says:
+
+   > **“Circuitry Studio” Not Opened**
+   >
+   > Apple could not verify “Circuitry Studio” is free of malware that may harm your Mac or compromise your privacy.
+
+   Click **Done**, not **Move to Trash**.
+3. Open **System Settings > Privacy & Security** and scroll down to **Security**. It says “Circuitry Studio” was blocked to protect your Mac. Click **Open Anyway**.
+4. macOS asks once more: **Open “Circuitry Studio”?** Click **Open Anyway**, and give your password if it asks for it.
+
+After that it opens like any other app. Apple describes the same steps in [Safely open apps on your Mac](https://support.apple.com/en-us/102445). A Mac that is managed by your employer may not let you do this.
+
+### Windows
+
+1. Start the installer. Windows says:
+
+   > **Windows protected your PC**
+   >
+   > Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.
+
+2. Click **More info**, and then **Run anyway**.
+
+On a PC where **Smart App Control** is on, Windows blocks every app that it doesn't know and that has no certificate, and there is no exception for a single one. **Windows Security > App & browser control** says whether it is on. The Studio can't run there until its packages are signed. [Microsoft's page](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/overview) explains it.
+
+The installer is for you alone and needs no administrator rights. It puts the Studio into `%LOCALAPPDATA%\Circuitry Studio`, and `electricity` into `%LOCALAPPDATA%\Programs\Circuitry\bin`, which it adds to your `Path`. A terminal that is already open has to be opened again to find it.
+
+### Linux
+
+```sh
+sudo apt install ./circuitry-studio-*.deb   # Debian, Ubuntu
+sudo dnf install ./circuitry-studio-*.rpm   # Fedora
+sudo zypper install ./circuitry-studio-*.rpm   # openSUSE
+```
+
+The `.rpm` has no signature yet:
+
+- `dnf` installs it, with the line `Warning: skipped OpenPGP checks for 1 package from repository: @commandline`.
+- `zypper` says `Package header is not signed!` and asks `Abort, retry, ignore? [a/r/i] (a):`. Answer `i`.
+- `rpm -i` refuses it with `does not verify: no signature`, unless you add `--nosignature`.
+
+They need glibc 2.35 or newer and WebKitGTK 4.1: Debian 12, Ubuntu 22.04, and anything newer. `electricity` goes to `/usr/bin`, with its man pages.
+
+The AppImage needs no installing. Make it executable and start it:
+
+```sh
+chmod +x circuitry-studio-*.AppImage
+./circuitry-studio-*.AppImage
+```
+
+If it says `Cannot mount AppImage, please check your FUSE setup.`, put `APPIMAGE_EXTRACT_AND_RUN=1` in front of the command: it starts without FUSE then.
+
+## The first start
+
+The Studio looks for `electricity` and says at the end of its line of totals what it found, such as `electricity 0.4.0 in ~/.local/bin`:
+
+- **There is none:** it puts its own in place, in `~/.local/bin` on macOS and with the AppImage. The other packages have already done it.
+- **There is one that the Studio put there, and it is older:** it is updated. While a run is still going, the update waits until it has ended.
+- **There is an older one that somebody else put there:** the Studio asks, and names both versions. If you keep yours, it doesn't ask again until there is something new to ask. A click on the line brings the question back.
+- **There is a newer one:** it stays, and the Studio uses it.
+
+Then open a folder that has Circuitry documents in it, or an empty one, and make a new document from one of the examples.
+
+## Running a document
+
+Press **▶ Run**. The Studio saves the document, runs it, and shows each step while it works, what every step wrote, and what the run used. **■ Stop** ends a run, and the earlier ones stay in the list on the **Runs** screen. A run goes on when you close the window; if you quit the Studio, it asks what to do with it.
+
+Before a document runs, the Studio asks what there is to ask:
+
+- **It needs more than a model**, for example to start programs or to reach other computers. The Studio lists what it needs, and which step needs it. Nothing runs until you press **Allow and Run**. Your yes holds for this document until it needs something else.
+- **It has inputs.** There is a field for each, with what you gave the last time.
+- **`electricity` can't run it yet.** The Studio says why, and offers to run it with `cof` if you have that installed.
+
+It runs with the config, the keys and the models that you use in a terminal. If you have no config yet, [Configuration](guidebook/11-configuration.md) says what goes in there.
+
+## `electricity` in a terminal
+
+It is the same command that you can [install by itself](../electricity/README.md), and it needs nothing of the Studio:
+
+```sh
+electricity --version
+electricity run hello.yml -e name=World
+```
+
+If your shell doesn't look in `~/.local/bin`, the Studio says so once, with the line that you can add to your shell's file. For zsh, the shell of macOS, that is this line in `~/.zshrc`:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+The Studio never edits that file itself.
+
+## Where things are
+
+`~` is your home folder, on Windows `%USERPROFILE%`.
+
+| What | Where |
+| --- | --- |
+| your documents | in your own folders, and nowhere else |
+| Circuitry's config, which `cof` and `electricity` use too | `~/.config/circuitry/config.json` |
+| the Studio's settings | `~/.config/circuitry/studio.json` |
+| your own themes, which `osi` reads too | `~/.config/circuitry/themes` |
+| the latest 200 runs, and what the Studio knows about the `electricity` that it installed | `~/.local/state/circuitry/studio` |
+| the window's size and place, and what the system keeps for the window | on macOS `~/Library/Application Support`, `~/Library/Caches` and `~/Library/WebKit`; on Windows `%APPDATA%` and `%LOCALAPPDATA%`; on Linux `~/.config`, `~/.local/share` and `~/.cache`; each in `io.github.kenankstipek.circuitry-studio` |
+
+`XDG_STATE_HOME` moves the runs, as it does for `osi`.
+
+## Removing it
+
+Your documents, runs, themes and settings stay, whichever way you remove it.
+
+- **macOS:** Move **Circuitry Studio** from **Applications** to the Trash. To remove its `electricity` too, delete `~/.local/bin/electricity`.
+- **Windows:** **Settings > Apps > Installed apps > Circuitry Studio > Uninstall**. It takes away the `electricity` that the Studio brought, and exactly the entry in your `Path` that it added. One that you installed yourself stays. If a document is still running, the uninstaller says that a part of `electricity` is left, and Windows removes it when you sign in next.
+- **Debian, Ubuntu:** `sudo apt remove circuitry-studio`. **Fedora:** `sudo dnf remove circuitry-studio`. **openSUSE:** `sudo zypper remove circuitry-studio`. The `electricity` in `/usr/bin` goes with it.
+- **AppImage:** Delete the file, and `~/.local/bin/electricity`.
+
+To remove the rest as well, delete `studio.json`, the folder `studio`, and the folders `io.github.kenankstipek.circuitry-studio` that are listed under [Where things are](#where-things-are).

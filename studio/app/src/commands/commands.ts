@@ -251,6 +251,12 @@ export const COMMANDS: Command[] = [
     run: (studio) => studio.setDrawerOpen(!studio.drawerOpen()),
   },
   {
+    id: "electricity.replace",
+    name: "Replace the Older Electricity…",
+    when: (studio) => studio.electricity.older() !== null,
+    run: (studio) => studio.electricity.ask(),
+  },
+  {
     id: "settings.open",
     name: "Settings…",
     keys: "mod+,",
@@ -299,7 +305,7 @@ export function canRun(command: Command, studio: Studio): boolean {
       ? "help.open"
       : studio.newDocumentOpen()
         ? "file.new"
-        : studio.leaving() || studio.differenceOpen() || studio.leavingRuns() || studio.own.asked() || studio.watching.asked()
+        : studio.asks() || studio.electricity.asking() || studio.electricity.advice()
           ? "none"
           : null;
   return command.run !== undefined && isAvailable(command, studio) && (opener === null || command.id === opener);

@@ -4117,6 +4117,7 @@ dependencies = [
  "specta",
  "tempfile",
  "windows-sys 0.61.2",
+ "winreg",
 ]
 
 [[package]]

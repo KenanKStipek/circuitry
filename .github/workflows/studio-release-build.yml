@@ -1,0 +1,176 @@
+name: studio release build
+
+# Reusable workflow: builds the Studio's packages, tries each of them on its own
+# system, and uploads them with their checksums as `studio-<name>`. It publishes
+# nothing. Each package holds the electricity that rust-release-build.yml built
+# earlier in the same run (`macos-intel` and `windows` on), taken from its
+# artifacts, so that a release has one electricity and not two.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos
+            runner: macos-latest
+            target: universal-apple-darwin
+            bundles: dmg
+          - name: windows-x86_64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - name: windows-aarch64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            bundles: nsis
+          # What is built here needs this system's C library or a newer one, so
+          # it is the oldest that has WebKitGTK 4.1.
+          - name: linux-x86_64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+          - name: linux-aarch64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: what the window needs on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev xvfb
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: studio/app/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: studio/app/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: studio
+          key: packages-${{ matrix.target }}
+          # Half a gigabyte each: only main's, which every other branch can use.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Read the version
+        run: |
+          version="$(grep -m1 '^version = ' studio/Cargo.toml | sed -E 's/version = "(.*)"/\1/')"
+          echo "version=$version" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: electricity-*-${{ runner.os == 'macOS' && 'apple-darwin' || runner.os == 'Linux' && 'linux-musl' || 'windows-msvc' }}
+          path: electricity-dist
+          merge-multiple: true
+
+      # Tauri looks for a file that has the target's name at its end.
+      - name: Put electricity where the packages take it from
+        run: |
+          to="studio/app/src-tauri/binaries"
+          mkdir -p "$to"
+          unpack() { # <target of the archive>
+            local name="electricity-$version-$1"
+            if [[ "$1" == *windows* ]]; then
+              # Windows' own tar reads a .zip. Git's doesn't, and unzip isn't everywhere.
+              /c/Windows/System32/tar.exe xf "electricity-dist/$name.zip" -C electricity-dist
+            else
+              tar xzf "electricity-dist/$name.tar.gz" -C electricity-dist
+            fi
+            unpacked="electricity-dist/$name/electricity"
+          }
+          target="${{ matrix.target }}"
+          case "$target" in
+            *apple*)
+              unpack aarch64-apple-darwin && arm="$unpacked"
+              unpack x86_64-apple-darwin && intel="$unpacked"
+              lipo -create "$arm" "$intel" -output "$to/electricity-$target"
+              # The app is built once for each processor, and each time asks for it.
+              cp "$to/electricity-$target" "$to/electricity-aarch64-apple-darwin"
+              cp "$to/electricity-$target" "$to/electricity-x86_64-apple-darwin"
+              ;;
+            *windows*)
+              unpack "$target"
+              cp "$unpacked.exe" "$to/electricity-$target.exe"
+              ;;
+            *linux*)
+              unpack "${target/gnu/musl}"
+              cp "$unpacked" "$to/electricity-$target"
+              ;;
+          esac
+          ls -l "$to"
+
+      - name: Build
+        working-directory: studio/app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm tauri build --config src-tauri/tauri.packages.conf.json \
+            --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Name them, and write their checksums
+        run: |
+          shopt -s nullglob
+          mkdir packages
+          for file in studio/target/${{ matrix.target }}/release/bundle/*/*.{dmg,exe,deb,rpm,AppImage}; do
+            cp "$file" "packages/circuitry-studio-$version-${{ matrix.name }}.${file##*.}"
+          done
+          cd packages
+          for file in *; do
+            sum="$(openssl dgst -sha256 -r "$file" | cut -d ' ' -f 1)"
+            printf '%s  %s\n' "$sum" "$file" > "$file.sha256"
+          done
+          ls -l
+
+      # Before they are tried, to look at one that fails. A release waits for the
+      # whole job.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-${{ matrix.name }}
+          path: packages/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
+
+      - name: Install, start, use and remove it
+        if: runner.os != 'Linux'
+        run: |
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} studio/scripts/try-package.py \
+            packages/circuitry-studio-*.${{ runner.os == 'Windows' && 'exe' || 'dmg' }} "$version"
+
+      - name: Install, start, use and remove the .deb
+        if: runner.os == 'Linux'
+        run: python3 studio/scripts/try-package.py packages/*.deb "$version"
+
+      - name: Start, use and remove the AppImage
+        if: runner.os == 'Linux'
+        run: python3 studio/scripts/try-package.py packages/*.AppImage "$version"
+
+      - name: Install, start, use and remove the .rpm, in Fedora
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm --env CI --volume "$PWD:/circuitry" --workdir /circuitry fedora:latest sh -c "
+            dnf install -y --quiet python3 xorg-x11-server-Xvfb dbus-daemon &&
+            python3 studio/scripts/try-package.py packages/*.rpm $version"

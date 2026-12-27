@@ -35,6 +35,8 @@
     "allow-delete-theme",
     "allow-engines",
     "allow-choose-electricity",
+    "allow-look-for-electricity",
+    "allow-replace-electricity",
     "allow-start-run",
     "allow-stop-run",
     "allow-going-runs",

@@ -52,6 +52,8 @@ export const tauriCore: Core = {
   deleteTheme: (name) => commands.deleteTheme(name),
   engines: () => commands.engines(),
   chooseElectricity: () => commands.chooseElectricity(),
+  lookForElectricity: () => commands.lookForElectricity(),
+  replaceElectricity: (asked, replace) => commands.replaceElectricity(asked, replace),
   beforeRun: (document) => commands.beforeRun(document),
   startRun: (document, inputs, options) => commands.startRun(document, inputs, options),
   async stopRun(id) {
