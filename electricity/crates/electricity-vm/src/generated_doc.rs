@@ -13,6 +13,7 @@
 //! name before dispatch.
 
 use electricity_bytecode::{ConditionMode, DECISION_PROVIDER, condition_mode, condition_tool};
+use electricity_tools::plugin_names::PLUGIN_NAMES;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::BTreeSet;
@@ -230,8 +231,9 @@ fn unknown_tools_in(document: &Dict, path: &str, errors: &mut Vec<String>) {
             let etype = normalize_name(get(effect, "type")).unwrap_or_default();
             if etype == "tool" {
                 if let Some(provider) = normalize_name(get(effect, "provider")) {
-                    let is_known =
-                        electricity_tools::plugin_names::PLUGIN_NAMES.contains(&provider.as_str());
+                    // The second has what only the tests of this workspace build.
+                    let is_known = PLUGIN_NAMES.contains(&provider.as_str())
+                        || electricity_tools::supported_names().contains(&provider);
                     if !is_known && !provider.contains("{{") {
                         let reason = electricity_tools::unknown_plugin_message(&provider);
                         errors.push(format!("{own_path}: {reason}"));
