@@ -33,7 +33,7 @@ pub struct Phase {
     pub description: Option<String>,
     /// What failed, warned and was decided in it, once finished: a
     /// running phase shows its calls instead.
-    pub hangers: std::rc::Rc<[Hanger]>,
+    pub hangers: std::sync::Arc<[Hanger]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

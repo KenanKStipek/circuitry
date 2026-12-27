@@ -1,0 +1,394 @@
+{
+ "input": {
+  "chapters": [
+   "The Sea",
+   "The Shore"
+  ]
+ },
+ "runtime": {
+  "last_run": {
+   "run_id": "6ec73a78-d4ba-4e7d-9ffb-2b7d83b1ba6f",
+   "orchestration_path": "chapters.yml",
+   "document_hash": "39078246ddd1ee6b3098e276cff0dde3549b294557afa11a0b35ddbe38eb1561",
+   "dry_run": false,
+   "validate_only": false,
+   "verbose": false,
+   "started_at": "2026-12-27T01:21:36.293071+00:00",
+   "completed_at": "2026-12-27T01:21:36.323433+00:00",
+   "label": "Two chapters",
+   "totals": {
+    "wall_time_s": 0.037785208,
+    "effects_run": 12,
+    "tokens_sent": 180,
+    "tokens_received": 22,
+    "cost_usd": null
+   }
+  },
+  "plugins": {
+   "contract_version": "1",
+   "configured": [],
+   "loaded": [],
+   "events": []
+  }
+ },
+ "_run_id": "6ec73a78-d4ba-4e7d-9ffb-2b7d83b1ba6f",
+ "_timestamp": "20261227_012136",
+ "prime": {
+  "value": true,
+  "meta": {
+   "created_at": "2026-12-27T01:21:36.318542+00:00",
+   "completed_at": "2026-12-27T01:21:36.323365+00:00",
+   "adapter": "scripted",
+   "model": "scripted-model",
+   "tokens_sent": null,
+   "tokens_received": null,
+   "error": null,
+   "flow": "chain",
+   "dry_run": false,
+   "labels": null
+  },
+  "rounds": {
+   "value": {
+    "iterations": 2,
+    "termination": {
+     "reason": "condition_false"
+    },
+    "effects_by_iteration": [
+     {
+      "executed_effects": [
+       {
+        "type": "LoopDefinition",
+        "name": "chapters"
+       }
+      ],
+      "count": 1
+     },
+     {
+      "executed_effects": [
+       {
+        "type": "LoopDefinition",
+        "name": "chapters"
+       }
+      ],
+      "count": 1
+     }
+    ]
+   },
+   "meta": {
+    "created_at": "2026-12-27T01:21:36.318631+00:00",
+    "completed_at": "2026-12-27T01:21:36.322684+00:00",
+    "error": null,
+    "max_iterations": 3,
+    "min_iterations": 0,
+    "labels": null,
+    "mode": "cel",
+    "progress": {
+     "done": 2,
+     "total": 3,
+     "elapsed_s": 0.0038555,
+     "eta_s": 0.00192775
+    },
+    "completed_passes": [
+     0,
+     1
+    ]
+   },
+   "iter_0": {
+    "chapters": {
+     "value": {
+      "iterations": 2,
+      "termination": {
+       "reason": "collection_exhausted"
+      },
+      "effects_by_iteration": [
+       {
+        "executed_effects": [
+         {
+          "type": "PromptDefinition",
+          "name": "draft"
+         },
+         {
+          "type": "ConditionalDefinition",
+          "name": null
+         }
+        ],
+        "count": 2
+       },
+       {
+        "executed_effects": [
+         {
+          "type": "PromptDefinition",
+          "name": "draft"
+         },
+         {
+          "type": "ConditionalDefinition",
+          "name": null
+         }
+        ],
+        "count": 2
+       }
+      ]
+     },
+     "meta": {
+      "created_at": "2026-12-27T01:21:36.318944+00:00",
+      "completed_at": "2026-12-27T01:21:36.320424+00:00",
+      "error": null,
+      "min_iterations": 0,
+      "labels": null,
+      "mode": "each",
+      "each_in_path": "input.chapters",
+      "each_as": "chapter",
+      "progress": {
+       "done": 2,
+       "total": 2,
+       "elapsed_s": 0.001393333,
+       "eta_s": 0.0
+      },
+      "pass_labels": [
+       "The Sea",
+       "The Shore"
+      ],
+      "completed_passes": [
+       0,
+       1
+      ]
+     },
+     "iter_0": {
+      "draft": {
+       "value": "The sea was calm that morning.",
+       "meta": {
+        "created_at": "2026-12-27T01:21:36.319210+00:00",
+        "completed_at": "2026-12-27T01:21:36.319492+00:00",
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "model_reason": "default",
+        "prompt_type": "text",
+        "prompt_sent": "Write the chapter “The Sea”. Before: ",
+        "prompt_sent_sha256": "c75caa24ca677087fa2cac596727d98042ea1177e70da35816a895f41e5e2055",
+        "prompt_chars": 37,
+        "tokens_sent": 40,
+        "tokens_received": 7,
+        "tokens_sent_total": 40,
+        "tokens_received_total": 7,
+        "error": null,
+        "dry_run": false,
+        "fallback_attempts": [
+         {
+          "adapter": "scripted",
+          "model": "scripted-model",
+          "status": "succeeded",
+          "error": null,
+          "tokens_sent": 40,
+          "tokens_received": 7
+         }
+        ],
+        "fallback_recovered": false,
+        "waiting_for": null
+       }
+      },
+      "shortened": {
+       "value": "Shorter: The sea was calm that morning.",
+       "meta": {
+        "created_at": "2026-12-27T01:21:36.319737+00:00",
+        "completed_at": "2026-12-27T01:21:36.319784+00:00",
+        "error": null,
+        "dry_run": false
+       }
+      }
+     },
+     "iter_1": {
+      "draft": {
+       "value": "Sand.",
+       "meta": {
+        "created_at": "2026-12-27T01:21:36.320055+00:00",
+        "completed_at": "2026-12-27T01:21:36.320168+00:00",
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "model_reason": "default",
+        "prompt_type": "text",
+        "prompt_sent": "Write the chapter “The Shore”. Before: The sea was calm that morning.",
+        "prompt_sent_sha256": "a752e01b2c7ba14a965921773107358ba0f17d48f3b37a78bbb88127c4449d7a",
+        "prompt_chars": 69,
+        "tokens_sent": 52,
+        "tokens_received": 2,
+        "tokens_sent_total": 52,
+        "tokens_received_total": 2,
+        "error": null,
+        "dry_run": false,
+        "fallback_attempts": [
+         {
+          "adapter": "scripted",
+          "model": "scripted-model",
+          "status": "succeeded",
+          "error": null,
+          "tokens_sent": 52,
+          "tokens_received": 2
+         }
+        ],
+        "fallback_recovered": false,
+        "waiting_for": null
+       }
+      }
+     },
+     "last": {
+      "$ref": "iter_1"
+     }
+    }
+   },
+   "iter_1": {
+    "chapters": {
+     "value": {
+      "iterations": 2,
+      "termination": {
+       "reason": "collection_exhausted"
+      },
+      "effects_by_iteration": [
+       {
+        "executed_effects": [
+         {
+          "type": "PromptDefinition",
+          "name": "draft"
+         },
+         {
+          "type": "ConditionalDefinition",
+          "name": null
+         }
+        ],
+        "count": 2
+       },
+       {
+        "executed_effects": [
+         {
+          "type": "PromptDefinition",
+          "name": "draft"
+         },
+         {
+          "type": "ConditionalDefinition",
+          "name": null
+         }
+        ],
+        "count": 2
+       }
+      ]
+     },
+     "meta": {
+      "created_at": "2026-12-27T01:21:36.320718+00:00",
+      "completed_at": "2026-12-27T01:21:36.322452+00:00",
+      "error": null,
+      "min_iterations": 0,
+      "labels": null,
+      "mode": "each",
+      "each_in_path": "input.chapters",
+      "each_as": "chapter",
+      "progress": {
+       "done": 2,
+       "total": 2,
+       "elapsed_s": 0.001583375,
+       "eta_s": 0.0
+      },
+      "pass_labels": [
+       "The Sea",
+       "The Shore"
+      ],
+      "completed_passes": [
+       0,
+       1
+      ]
+     },
+     "iter_0": {
+      "draft": {
+       "value": "The sea was calm.",
+       "meta": {
+        "created_at": "2026-12-27T01:21:36.321216+00:00",
+        "completed_at": "2026-12-27T01:21:36.321331+00:00",
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "model_reason": "default",
+        "prompt_type": "text",
+        "prompt_sent": "Write the chapter “The Sea”. Before: ",
+        "prompt_sent_sha256": "c75caa24ca677087fa2cac596727d98042ea1177e70da35816a895f41e5e2055",
+        "prompt_chars": 37,
+        "tokens_sent": 40,
+        "tokens_received": 5,
+        "tokens_sent_total": 40,
+        "tokens_received_total": 5,
+        "error": null,
+        "dry_run": false,
+        "fallback_attempts": [
+         {
+          "adapter": "scripted",
+          "model": "scripted-model",
+          "status": "succeeded",
+          "error": null,
+          "tokens_sent": 40,
+          "tokens_received": 5
+         }
+        ],
+        "fallback_recovered": false,
+        "waiting_for": null
+       }
+      }
+     },
+     "iter_1": {
+      "draft": {
+       "value": "Sand, and wind over the dunes.",
+       "meta": {
+        "created_at": "2026-12-27T01:21:36.321911+00:00",
+        "completed_at": "2026-12-27T01:21:36.322020+00:00",
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "model_reason": "default",
+        "prompt_type": "text",
+        "prompt_sent": "Write the chapter “The Shore”. Before: The sea was calm.",
+        "prompt_sent_sha256": "b6575d7cc51bdfae9ecac20177044df0f40f845b505270e5dc8986ca570fa02e",
+        "prompt_chars": 56,
+        "tokens_sent": 48,
+        "tokens_received": 8,
+        "tokens_sent_total": 48,
+        "tokens_received_total": 8,
+        "error": null,
+        "dry_run": false,
+        "fallback_attempts": [
+         {
+          "adapter": "scripted",
+          "model": "scripted-model",
+          "status": "succeeded",
+          "error": null,
+          "tokens_sent": 48,
+          "tokens_received": 8
+         }
+        ],
+        "fallback_recovered": false,
+        "waiting_for": null
+       }
+      },
+      "shortened": {
+       "value": "Shorter: Sand, and wind over the dunes.",
+       "meta": {
+        "created_at": "2026-12-27T01:21:36.322222+00:00",
+        "completed_at": "2026-12-27T01:21:36.322260+00:00",
+        "error": null,
+        "dry_run": false
+       }
+      }
+     },
+     "last": {
+      "$ref": "iter_1"
+     }
+    }
+   },
+   "last": {
+    "$ref": "iter_1"
+   }
+  },
+  "proof": {
+   "value": "Read once more.",
+   "meta": {
+    "created_at": "2026-12-27T01:21:36.323165+00:00",
+    "completed_at": "2026-12-27T01:21:36.323189+00:00",
+    "error": null,
+    "dry_run": false
+   }
+  }
+ }
+}

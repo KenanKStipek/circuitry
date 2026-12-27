@@ -8,7 +8,9 @@ use chrono::{FixedOffset, Offset, Utc};
 use playback::Recording;
 use studio_core::places::Places;
 use studio_core::run_reader::{Computer, RunFiles, RunReader};
-use studio_core::run_view::{Known, Moment, PassWord, RunStatus, RunView, StepRow, StepStatus};
+use studio_core::run_view::{
+    Known, Moment, PassWord, RunStatus, RunView, StepRow, StepStatus, StorySign,
+};
 use studio_core::shell::Environment;
 
 /// A recording that is being played.
@@ -41,6 +43,7 @@ impl Player {
                 name: name.to_string(),
                 status: RunStatus::Running,
                 error: None,
+                started: None,
                 ended: None,
             },
         }
@@ -72,18 +75,20 @@ static UTC: std::sync::LazyLock<FixedOffset> = std::sync::LazyLock::new(|| Utc.f
 /// The changes, one after the other, give the page the same as the whole view would.
 #[test]
 fn a_run_that_is_played_changes_the_view_only_where_something_happened() {
-    let mut player = Player::new("issue");
-    let mut shown: Option<RunView> = None;
-    for at in player.recording.moments() {
-        let view = player.at(at).view();
-        if let Some(shown) = &mut shown {
-            if let Some(change) = shown.change_to(&view) {
-                shown.apply(&change);
+    for name in playback::names() {
+        let mut player = Player::new(&name);
+        let mut shown: Option<RunView> = None;
+        for at in player.recording.moments() {
+            let view = player.at(at).view();
+            if let Some(shown) = &mut shown {
+                if let Some(change) = shown.change_to(&view) {
+                    shown.apply(&change);
+                }
+                assert_eq!(*shown, view, "{name} after {at} ms");
+                assert!(shown.change_to(&view).is_none());
             }
-            assert_eq!(*shown, view, "after {at} ms");
-            assert!(shown.change_to(&view).is_none());
+            shown = Some(view);
         }
-        shown = Some(view);
     }
 }
 
@@ -177,9 +182,8 @@ fn a_run_that_ended_has_osis_figures_and_its_story() {
         ("67.3 kt", "19/19")
     );
     assert_eq!(totals.cost.as_deref(), Some("≥$0.20"));
-    let story: Vec<_> = view.story.iter().map(|line| line.text.as_str()).collect();
     assert_eq!(
-        story,
+        story(&view),
         [
             "run started · issue.yml",
             "triage → then · “yes”",
@@ -224,4 +228,125 @@ fn a_step_and_a_value_can_be_opened() {
         "{{prime.triage.fix.iter_1.review.value}}"
     );
     assert!(end.value("prime.nothing", "2026-12-25T00:00:00Z").is_none());
+}
+
+fn story(view: &RunView) -> Vec<&str> {
+    view.story.iter().map(|line| line.text.as_str()).collect()
+}
+
+#[test]
+fn a_failure_that_is_handled_is_no_failure_of_the_run() {
+    let view = Player::new("handled").end().view();
+    assert_eq!(view.run.status, RunStatus::Ended);
+    assert_eq!(step(&view, "prime.spelling").status, StepStatus::Handled);
+    assert_eq!(view.story[1].sign, StorySign::Handled);
+    // Both branches have a step of this name, and only the one that ran is it.
+    let verdict = step(&view, "prime.looks_fine.verdict");
+    assert_eq!(verdict.kind, "prompt");
+    assert_eq!(verdict.step.as_deref(), Some("effects[2].else[0]"));
+    let read = &view.decisions[0].times[0].read[0];
+    assert_eq!(read.row.as_deref(), Some("prime.spelling"));
+}
+
+#[test]
+fn a_failure_that_ends_the_run_is_told_once_and_the_rest_did_not_run() {
+    let view = Player::new("failed").end().view();
+    assert_eq!(view.run.status, RunStatus::Failed);
+    assert!(view.run.error.as_deref().unwrap().contains("coverage"));
+    let ids = view.steps.iter().map(|step| step.name.as_str());
+    let ids: Vec<_> = ids.collect();
+    let expected = [
+        "intake",
+        "check",
+        "format",
+        "coverage",
+        "ship",
+        "cleaned_up",
+    ];
+    assert_eq!(ids, expected);
+    assert_eq!(step(&view, "prime.check").status, StepStatus::Failed);
+    assert_eq!(step(&view, "prime.ship").status, StepStatus::Skipped);
+    assert_eq!(step(&view, "prime.cleaned_up").status, StepStatus::Done);
+    let story = story(&view);
+    let [_, failure, end] = story[..] else {
+        panic!("{story:?}");
+    };
+    assert!(failure.starts_with("check › coverage · "));
+    assert_eq!(end, "run failed");
+}
+
+#[test]
+fn lanes_beside_each_other_have_the_names_of_their_items() {
+    let mut player = Player::new("lanes");
+    let view = player.at(60).view();
+    let running = view.timeline.iter().filter(|bar| bar.end.is_none());
+    assert_eq!(running.count(), 4);
+    let view = player.end().view();
+    let lanes = view.steps.iter().filter(|step| step.depth == 1);
+    let lanes: Vec<_> = lanes.map(|step| step.name.as_str()).collect();
+    assert_eq!(lanes[..2], ["app.py", "cli.py"]);
+    assert_eq!(lanes.len(), 12);
+    assert_eq!((view.passes[0].now, view.passes[0].of), (10, Some(10)));
+}
+
+#[test]
+fn a_loop_in_a_loop_and_decisions_without_a_name_say_where_they_are() {
+    let view = Player::new("nested").end().view();
+    let sea = step(&view, "prime.rounds.iter_1.chapters.iter_0");
+    assert_eq!((sea.name.as_str(), sea.kind.as_str()), ("The Sea", "pass"));
+    assert_eq!(sea.status, StepStatus::Done);
+    let story = story(&view);
+    assert!(story.contains(&"The Sea › if → then"), "{story:?}");
+    assert!(story.contains(&"loop · ends"), "{story:?}");
+    let first = &view.decisions[1];
+    let (step, time) = (first.step.as_deref(), &first.times[0]);
+    assert_eq!(step, Some("effects[0].body[0].body[1]"));
+    assert_eq!(time.pass.as_deref(), Some("The Sea"));
+    assert_eq!(time.followed, "then · shortened");
+}
+
+#[test]
+fn a_run_that_was_stopped_says_what_it_was_doing_and_what_still_ran() {
+    let view = Player::new("stopped").end().view();
+    assert_eq!(view.run.status, RunStatus::Stopped);
+    let work = step(&view, "prime.long_work");
+    assert_eq!(work.status, StepStatus::Cancelled);
+    assert_eq!(step(&view, "prime.tidy").status, StepStatus::Done);
+    assert_eq!(story(&view), ["run started · wait.yml", "run stopped"]);
+}
+
+#[test]
+fn a_plan_that_was_refused_is_kept_beside_the_one_after_it() {
+    let mut player = Player::new("refused");
+    // The second one runs: it isn't told of yet.
+    let post = |event: &serde_json::Value| {
+        event["path"] == "prime.texts.generated.iter_0.post" && event["ev"] == "end"
+    };
+    let at = player.recording.when(post);
+    let plans = player.at(at).view().written;
+    assert_eq!(plans.len(), 2);
+    assert!(plans[0].refused.as_ref().unwrap().contains("notes.yml"));
+    assert_eq!((plans[1].steps.len(), &plans[1].refused), (2, &None));
+    let view = player.end().view();
+    assert_eq!(view.written[..2], plans);
+    assert!(view.written[2].is_done);
+    let failed = view
+        .story
+        .iter()
+        .filter(|line| line.sign == StorySign::Failed);
+    assert_eq!(failed.count(), 0);
+}
+
+#[test]
+fn a_run_without_events_has_its_decisions_from_its_state() {
+    let mut player = Player::new("handled");
+    let end = *player.recording.moments().last().unwrap();
+    player.recording.write(end, player.folder.path());
+    std::fs::remove_file(player.folder.path().join("events.jsonl")).unwrap();
+    player.reader.read(false);
+    player.known.status = RunStatus::Ended;
+    let now = player.recording.clock(end);
+    let view = Moment::new(&mut player.reader, &player.known, &*UTC, &now).view();
+    assert_eq!(view.decisions[0].times[0].followed, "else · verdict");
+    assert_eq!(view.steps.len(), 4);
 }

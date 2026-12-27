@@ -159,10 +159,12 @@ impl RunReader {
     fn take_event(&mut self, raw: Value) {
         if let Some(event) = parse_event(&raw) {
             self.model.observe_event(&event);
-            if let Event::Start { path, .. } = &event
-                && let Some(reflector) = path.strip_suffix(".inner")
-            {
-                *self.plans_asked.entry(reflector.to_string()).or_default() += 1;
+            if let Event::Start { path, .. } = &event {
+                // In a loop without a name it starts again at the same place.
+                self.plans_asked.remove(path);
+                if let Some(reflector) = path.strip_suffix(".inner") {
+                    *self.plans_asked.entry(reflector.to_string()).or_default() += 1;
+                }
             }
         }
         let text = |name: &str| raw.get(name).and_then(Value::as_str).map(str::to_string);
@@ -189,15 +191,16 @@ impl RunReader {
             // A failure passes through every step around it, which end later.
             "end" if raw.get("ok") == Some(&Value::Bool(false)) => {
                 let inside = format!("{path}.");
-                let last = self.failures.last();
-                let passed_on = last.is_some_and(|last| {
-                    last.path.starts_with(&inside) && Some(&last.text) == text("error").as_ref()
+                let error = text("error").unwrap_or_default();
+                // Each one around it says where in it that was, and then the same.
+                let passed_on = self.failures.iter().rev().any(|failure| {
+                    failure.path.starts_with(&inside) && error.ends_with(&failure.text)
                 });
                 if !passed_on {
                     self.failures.push(Said {
                         path,
                         at,
-                        text: text("error").unwrap_or_default(),
+                        text: error,
                         is_warning: false,
                     });
                 }

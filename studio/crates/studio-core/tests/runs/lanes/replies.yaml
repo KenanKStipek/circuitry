@@ -1,0 +1,24 @@
+prime.reviews.iter_0.review:
+  - {text: "File 1 reads well.", tokens_sent: 400, tokens_received: 6}
+prime.reviews.iter_1.review:
+  - {text: "File 2 reads well.", tokens_sent: 437, tokens_received: 6}
+prime.reviews.iter_2.review:
+  - {text: "File 3 reads well.", tokens_sent: 474, tokens_received: 6}
+prime.reviews.iter_3.review:
+  - {text: "File 4 reads well.", tokens_sent: 511, tokens_received: 6}
+prime.reviews.iter_4.review:
+  - {text: "File 5 reads well.", tokens_sent: 548, tokens_received: 6}
+prime.reviews.iter_5.review:
+  - {text: "File 6 reads well.", tokens_sent: 585, tokens_received: 6}
+prime.reviews.iter_6.review:
+  - {text: "File 7 reads well.", tokens_sent: 622, tokens_received: 6}
+prime.reviews.iter_7.review:
+  - {text: "File 8 reads well.", tokens_sent: 659, tokens_received: 6}
+prime.reviews.iter_8.review:
+  - {text: "File 9 reads well.", tokens_sent: 696, tokens_received: 6}
+prime.reviews.iter_9.review:
+  - {text: "File 10 reads well.", tokens_sent: 733, tokens_received: 6}
+prime.summary.strong:
+  - {text: "Short functions.", tokens_sent: 210, tokens_received: 3}
+prime.summary.weak:
+  - {text: "Tests for the errors.", tokens_sent: 210, tokens_received: 5}

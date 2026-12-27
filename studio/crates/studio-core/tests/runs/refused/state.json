@@ -1,0 +1,237 @@
+{
+ "input": {
+  "tries": [
+   1,
+   2
+  ]
+ },
+ "runtime": {
+  "last_run": {
+   "run_id": "bdad699d-fe1e-4cdb-bac0-0c8bf4a2b4d7",
+   "orchestration_path": "texts.yml",
+   "document_hash": "415098dad78364b243b86d75565e1507bd88c6a98f423395f941f0ebeb5f66dc",
+   "dry_run": false,
+   "validate_only": false,
+   "verbose": false,
+   "started_at": "2026-12-27T01:21:36.384245+00:00",
+   "completed_at": "2026-12-27T01:21:36.418143+00:00",
+   "totals": {
+    "wall_time_s": 0.036593167,
+    "effects_run": 13,
+    "tokens_sent": 602,
+    "tokens_received": 85,
+    "cost_usd": null
+   }
+  },
+  "plugins": {
+   "contract_version": "1",
+   "configured": [],
+   "loaded": [],
+   "events": []
+  }
+ },
+ "_run_id": "bdad699d-fe1e-4cdb-bac0-0c8bf4a2b4d7",
+ "_timestamp": "20261227_012136",
+ "prime": {
+  "value": true,
+  "meta": {
+   "created_at": "2026-12-27T01:21:36.409835+00:00",
+   "completed_at": "2026-12-27T01:21:36.418069+00:00",
+   "adapter": "scripted",
+   "model": "scripted-model",
+   "tokens_sent": null,
+   "tokens_received": null,
+   "error": null,
+   "flow": "chain",
+   "dry_run": false,
+   "labels": null
+  },
+  "texts": {
+   "value": true,
+   "meta": {
+    "iterations": [
+     {
+      "i": 0,
+      "plan_from_step": "propose_steps",
+      "done": false,
+      "stop": false,
+      "parsed": {
+       "effects": [
+        {
+         "type": "use",
+         "name": "notes",
+         "path": "notes.yml"
+        }
+       ]
+      },
+      "error": "generated_exec_failed: use 'iter_0' -> inline: Use effect 'notes': path 'notes.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+      "plan_text": "done: false\neffects:\n  - {type: use, name: notes, path: notes.yml}"
+     },
+     {
+      "i": 0,
+      "plan_from_step": "propose_steps",
+      "done": false,
+      "stop": false,
+      "parsed": {
+       "effects": [
+        {
+         "type": "prompt",
+         "name": "notes",
+         "template": "Write the release notes."
+        },
+        {
+         "type": "prompt",
+         "name": "post",
+         "template": "Announce it: {{prime.notes.value}}"
+        }
+       ]
+      },
+      "error": null,
+      "plan_text": "done: false\neffects:\n  - {type: prompt, name: notes, template: \"Write the release notes.\"}\n  - {type: prompt, name: post, template: \"Announce it: {{prime.notes.value}}\"}"
+     },
+     {
+      "i": 1,
+      "plan_from_step": "propose_steps",
+      "done": true,
+      "stop": true,
+      "parsed": {
+       "effects": []
+      },
+      "error": null,
+      "plan_text": "done: true\neffects: []"
+     }
+    ],
+    "error": null,
+    "completed_at": "2026-12-27T01:21:36.417976+00:00"
+   },
+   "generated": {
+    "iter_0": {
+     "value": null,
+     "meta": {
+      "created_at": "2026-12-27T01:21:36.413690+00:00",
+      "completed_at": "2026-12-27T01:21:36.416356+00:00",
+      "orchestration": null,
+      "inline": true,
+      "resolved_path": null,
+      "validation_errors": null,
+      "error": null,
+      "child_errors": null,
+      "inputs": {},
+      "orchestration_sha256": "ebc53b12aa91b7f67a2c22c46a29f4d2be550f9b2bef7fc67f4e3d6f3b161a2f"
+     },
+     "notes": {
+      "value": "Durations with minutes are read again.",
+      "meta": {
+       "created_at": "2026-12-27T01:21:36.415898+00:00",
+       "completed_at": "2026-12-27T01:21:36.416026+00:00",
+       "adapter": "scripted",
+       "model": "scripted-model",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "Write the release notes.",
+       "prompt_sent_sha256": "1ecb2f90256eac628d5d29728e3fe4f0977a761b9a5d1e2d5f1690cfdf2d232b",
+       "prompt_chars": 24,
+       "tokens_sent": 33,
+       "tokens_received": 8,
+       "tokens_sent_total": 33,
+       "tokens_received_total": 8,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "scripted",
+         "model": "scripted-model",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 33,
+         "tokens_received": 8
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null
+      }
+     },
+     "post": {
+      "value": "1h30m works again.",
+      "meta": {
+       "created_at": "2026-12-27T01:21:36.416116+00:00",
+       "completed_at": "2026-12-27T01:21:36.416221+00:00",
+       "adapter": "scripted",
+       "model": "scripted-model",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "Announce it: ",
+       "prompt_sent_sha256": "e47c722685800ce449207995a5dc7824e38385938d63bf7833e8679dd9303b90",
+       "prompt_chars": 13,
+       "tokens_sent": 47,
+       "tokens_received": 6,
+       "tokens_sent_total": 47,
+       "tokens_received_total": 6,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "scripted",
+         "model": "scripted-model",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 47,
+         "tokens_received": 6
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null
+      }
+     }
+    }
+   },
+   "inner": {
+    "value": true,
+    "meta": {
+     "created_at": "2026-12-27T01:21:36.416534+00:00",
+     "completed_at": "2026-12-27T01:21:36.417838+00:00",
+     "adapter": "scripted",
+     "model": "scripted-model",
+     "tokens_sent": null,
+     "tokens_received": null,
+     "error": null,
+     "flow": "chain",
+     "dry_run": false,
+     "labels": null
+    },
+    "propose_steps": {
+     "value": "done: true\neffects: []",
+     "meta": {
+      "created_at": "2026-12-27T01:21:36.417293+00:00",
+      "completed_at": "2026-12-27T01:21:36.417751+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "CRITICAL: The next system will parse your response as YAML. If you include ANY markdown (like **bold**, *italics*, backticks, or headings), parsing fails.\nDo not output any '*' characters except as plain text INSIDE a YAML quoted string.\nNever use *, **, backticks, headings, or bullet prose outside YAML.\nEvery line must be valid YAML.\nPlan the texts of the release.\n\nWhich texts are missing? Refused: generated_exec_failed: use 'iter_0' -> inline: Use effect 'notes': path 'notes.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+      "prompt_sent_sha256": "e28fa3ddcda31b38face607bc11f701d4c62ee511918b3a48b6b531fd14a881e",
+      "prompt_chars": 565,
+      "tokens_sent": 214,
+      "tokens_received": 6,
+      "tokens_sent_total": 214,
+      "tokens_received_total": 6,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 214,
+        "tokens_received": 6
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    }
+   }
+  }
+ }
+}

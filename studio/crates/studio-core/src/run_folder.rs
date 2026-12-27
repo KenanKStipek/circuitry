@@ -1,0 +1,254 @@
+//! The folder of a run that the Studio started: the engine writes its files there, and a note beside
+//! them says what was started, so that the run is still known at the Studio's next start.
+
+use std::ffi::OsString;
+use std::fs::OpenOptions;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+
+use oscilloscope_core::observe::now_rfc3339;
+use oscilloscope_core::{registry, system};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::engine::{Engine, EngineName, write_private};
+use crate::places::Places;
+use crate::run_reader::RunFiles;
+use crate::shell::Environment;
+
+const NOTE: &str = "run.json";
+
+/// How much of what the engine printed is kept as the reason of a run that never began.
+const REASON: usize = 4000;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    pub document: PathBuf,
+    pub engine: EngineName,
+    pub pid: u32,
+    pub started_in: PathBuf,
+    pub started_at: String,
+    pub label: Option<String>,
+    /// The person asked it to stop.
+    #[serde(default)]
+    pub stop_asked: bool,
+    /// When the Studio saw that the engine was gone.
+    #[serde(default)]
+    pub ended_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunFolder {
+    pub path: PathBuf,
+    pub note: Note,
+}
+
+/// What to run, and how.
+#[derive(Debug, Clone)]
+pub struct Launch<'a> {
+    pub document: &'a Path,
+    pub text: &'a str,
+    pub started_in: &'a Path,
+    pub inputs: &'a [(String, String)],
+    pub label: Option<&'a str>,
+    pub engine: &'a Engine,
+}
+
+/// Where the folders of all runs are.
+fn runs(places: &Places) -> PathBuf {
+    places.studio_state.join("runs")
+}
+
+/// The files that the engine's output goes to.
+const STDOUT: &str = "stdout.txt";
+const STDERR: &str = "stderr.txt";
+
+impl RunFolder {
+    /// Starts the engine, on its own: it goes on when the Studio ends.
+    pub fn launch(
+        places: &Places,
+        environment: &Environment,
+        launch: &Launch<'_>,
+    ) -> Result<(RunFolder, Child), String> {
+        let name = launch.engine.name.as_str();
+        let failed = |error: std::io::Error| format!("Can't start {name}: {error}");
+        let started_at = now_rfc3339();
+        let runs = runs(places);
+        system::create_private_dir(&runs).map_err(failed)?;
+        // Sorted by its name, a folder has its place in time.
+        let time: String = started_at
+            .chars()
+            .take_while(|c| *c != '.')
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        let folder = tempfile::Builder::new()
+            .prefix(&format!("{time}-"))
+            .tempdir_in(&runs)
+            .map_err(failed)?;
+        let private = |path: &Path| {
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            system::private(&mut options).open(path)
+        };
+        let copy = document_copy(folder.path(), launch.document);
+        let copied = private(&copy).and_then(|mut copy| copy.write_all(launch.text.as_bytes()));
+        copied.map_err(failed)?;
+        let output = |name: &str| private(&folder.path().join(name)).map_err(failed);
+        let mut command = Command::new(&launch.engine.path);
+        command
+            .args(arguments(folder.path(), launch))
+            .env_clear()
+            .envs(&environment.0)
+            .current_dir(launch.started_in)
+            .stdin(Stdio::null())
+            .stdout(output(STDOUT)?)
+            .stderr(output(STDERR)?);
+        system::in_its_own_group(&mut command);
+        let mut child = command.spawn().map_err(failed)?;
+        let run = RunFolder {
+            path: folder.path().to_path_buf(),
+            note: Note {
+                document: launch.document.to_path_buf(),
+                engine: launch.engine.name,
+                pid: child.id(),
+                started_in: launch.started_in.to_path_buf(),
+                started_at,
+                label: launch.label.map(str::to_string),
+                stop_asked: false,
+                ended_at: None,
+            },
+        };
+        // Without its note nobody could stop it after the next start.
+        if let Err(error) = run.save() {
+            let _ = system::end_now(child.id());
+            let _ = child.wait();
+            return Err(failed(error));
+        }
+        let _ = folder.keep();
+        Ok((run, child))
+    }
+
+    /// Every run that the Studio started and that is still kept, the first one first.
+    pub fn all(places: &Places) -> Vec<RunFolder> {
+        let folders = std::fs::read_dir(runs(places)).into_iter().flatten();
+        let mut folders: Vec<RunFolder> = folders
+            .flatten()
+            // Not what a link leads to.
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| RunFolder::read(entry.path()))
+            .collect();
+        folders.sort_by(|a, b| a.path.cmp(&b.path));
+        folders
+    }
+
+    /// The run in the folder with this name.
+    pub fn named(places: &Places, name: &str) -> Option<RunFolder> {
+        let is_one_name = Path::new(name).file_name() == Some(name.as_ref());
+        is_one_name.then(|| RunFolder::read(runs(places).join(name)))?
+    }
+
+    fn read(path: PathBuf) -> Option<RunFolder> {
+        let note = std::fs::read(path.join(NOTE)).ok()?;
+        let note = serde_json::from_slice(&note).ok()?;
+        Some(RunFolder { path, note })
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        write_private(&self.path.join(NOTE), &self.note)
+    }
+
+    /// The name of the folder, which is the run's id for the page.
+    pub fn name(&self) -> String {
+        name_of(&self.path)
+    }
+
+    pub fn files(&self) -> RunFiles {
+        RunFiles {
+            document: Some(self.note.document.clone()),
+            document_copy: Some(document_copy(&self.path, &self.note.document)),
+            started_in: Some(self.note.started_in.clone()),
+            engine: Some(self.note.engine.as_str().to_string()),
+            label: self.note.label.clone(),
+            ..RunFiles::in_folder(&self.path)
+        }
+    }
+
+    /// The id that the engine gave it, once it says so.
+    pub fn run_id(&self) -> Option<String> {
+        run_id_in(&self.files().events)
+    }
+
+    /// The end of what the engine printed: why a run never began.
+    pub fn printed(&self) -> Option<String> {
+        let read = |name: &str| std::fs::read(self.path.join(name)).ok();
+        let text = |name: &str| {
+            let text = String::from_utf8_lossy(&read(name)?).into_owned();
+            let text = oscilloscope_core::engine::strip_ansi_escapes(&text);
+            let text = text.trim();
+            let start = text.len().saturating_sub(REASON);
+            let start = (start..=text.len()).find(|at| text.is_char_boundary(*at))?;
+            Some(text[start..].to_string()).filter(|text| !text.is_empty())
+        };
+        text(STDERR).or_else(|| text(STDOUT))
+    }
+}
+
+/// The name of the run's folder when the Studio started the run that wrote *live_state*.
+pub fn own_name(places: &Places, live_state: &Path) -> Option<String> {
+    let folder = live_state.parent()?;
+    (folder.parent()? == runs(places)).then(|| name_of(folder))
+}
+
+/// Deletes the oldest runs that the Studio started, so that *keep* are left. One that goes, or that
+/// is *open*, stays, and so does every folder without the Studio's own note.
+pub fn delete_old(places: &Places, keep: u32, open: Option<&str>) {
+    let folders = RunFolder::all(places);
+    let too_many = folders.len().saturating_sub(keep.max(1) as usize);
+    for run in &folders[..too_many] {
+        if run.note.ended_at.is_none() || open == Some(&run.name()) {
+            continue;
+        }
+        if let Some(run_id) = run.run_id() {
+            let _ = registry::remove_entry(&places.registry, &run_id);
+        }
+        let _ = std::fs::remove_dir_all(&run.path);
+    }
+}
+
+fn name_of(folder: &Path) -> String {
+    let name = folder.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+fn document_copy(folder: &Path, document: &Path) -> PathBuf {
+    let extension = document.extension().unwrap_or("yml".as_ref());
+    folder.join("document").with_extension(extension)
+}
+
+/// Both engines take the same ones.
+fn arguments(folder: &Path, launch: &Launch<'_>) -> Vec<OsString> {
+    let files = RunFiles::in_folder(folder);
+    let mut arguments: Vec<OsString> = vec!["run".into(), launch.document.into()];
+    let mut add = |name: &str, value: OsString| arguments.extend([name.into(), value]);
+    add("--live-state", files.live_state.into());
+    add("--events", files.events.into());
+    add("--out", files.state.into());
+    if let Some(label) = launch.label {
+        add("--label", label.into());
+    }
+    for (name, value) in launch.inputs {
+        add("-e", format!("{name}={value}").into());
+    }
+    arguments.push("--quiet".into());
+    arguments
+}
+
+/// Which run wrote *events*: their first line says it.
+pub fn run_id_in(events: &Path) -> Option<String> {
+    let mut line = String::new();
+    let file = std::fs::File::open(events).ok()?;
+    std::io::BufReader::new(file).read_line(&mut line).ok()?;
+    let event: Value = serde_json::from_str(&line).ok()?;
+    Some(event.get("run_id")?.as_str()?.to_string())
+}

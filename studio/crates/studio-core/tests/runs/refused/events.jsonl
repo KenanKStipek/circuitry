@@ -1,0 +1,28 @@
+{"v": 1, "seq": 0, "ts": "2026-12-27T01:21:36.409Z", "ev": "run_start", "run_id": "bdad699d-fe1e-4cdb-bac0-0c8bf4a2b4d7", "orchestration": "texts.yml", "config": "config.json", "engine": "electricity 0.2.2", "pid": 2000000000}
+{"v": 1, "seq": 1, "ts": "2026-12-27T01:21:36.409Z", "ev": "start", "id": 0, "path": "prime"}
+{"v": 1, "seq": 2, "ts": "2026-12-27T01:21:36.410Z", "ev": "start", "id": 1, "path": "prime.texts"}
+{"v": 1, "seq": 3, "ts": "2026-12-27T01:21:36.410Z", "ev": "start", "id": 2, "path": "prime.texts.inner"}
+{"v": 1, "seq": 4, "ts": "2026-12-27T01:21:36.410Z", "ev": "start", "id": 3, "path": "prime.texts.inner.propose_steps"}
+{"v": 1, "seq": 5, "ts": "2026-12-27T01:21:36.410Z", "ev": "end", "id": 3, "path": "prime.texts.inner.propose_steps", "ok": true, "ms": 0, "tokens_sent": 120, "tokens_received": 24}
+{"v": 1, "seq": 6, "ts": "2026-12-27T01:21:36.410Z", "ev": "end", "id": 2, "path": "prime.texts.inner", "ok": true, "ms": 0}
+{"v": 1, "seq": 7, "ts": "2026-12-27T01:21:36.410Z", "ev": "start", "id": 4, "path": "prime.texts.generated.iter_0"}
+{"v": 1, "seq": 8, "ts": "2026-12-27T01:21:36.413Z", "ev": "end", "id": 4, "path": "prime.texts.generated.iter_0", "ok": false, "ms": 2, "error": "Use effect 'notes': path 'notes.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative)."}
+{"v": 1, "seq": 9, "ts": "2026-12-27T01:21:36.413Z", "ev": "end", "id": 1, "path": "prime.texts", "ok": false, "ms": 3, "error": "generated_exec_failed: use 'iter_0' -> inline: Use effect 'notes': path 'notes.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative)."}
+{"v": 1, "seq": 10, "ts": "2026-12-27T01:21:36.413Z", "ev": "start", "id": 5, "path": "prime.texts"}
+{"v": 1, "seq": 11, "ts": "2026-12-27T01:21:36.413Z", "ev": "start", "id": 6, "path": "prime.texts.inner"}
+{"v": 1, "seq": 12, "ts": "2026-12-27T01:21:36.413Z", "ev": "start", "id": 7, "path": "prime.texts.inner.propose_steps"}
+{"v": 1, "seq": 13, "ts": "2026-12-27T01:21:36.413Z", "ev": "end", "id": 7, "path": "prime.texts.inner.propose_steps", "ok": true, "ms": 0, "tokens_sent": 188, "tokens_received": 41}
+{"v": 1, "seq": 14, "ts": "2026-12-27T01:21:36.413Z", "ev": "end", "id": 6, "path": "prime.texts.inner", "ok": true, "ms": 0}
+{"v": 1, "seq": 15, "ts": "2026-12-27T01:21:36.413Z", "ev": "start", "id": 8, "path": "prime.texts.generated.iter_0"}
+{"v": 1, "seq": 16, "ts": "2026-12-27T01:21:36.415Z", "ev": "start", "id": 9, "path": "prime.texts.generated.iter_0.notes"}
+{"v": 1, "seq": 17, "ts": "2026-12-27T01:21:36.416Z", "ev": "end", "id": 9, "path": "prime.texts.generated.iter_0.notes", "ok": true, "ms": 0, "tokens_sent": 33, "tokens_received": 8}
+{"v": 1, "seq": 18, "ts": "2026-12-27T01:21:36.416Z", "ev": "start", "id": 10, "path": "prime.texts.generated.iter_0.post"}
+{"v": 1, "seq": 19, "ts": "2026-12-27T01:21:36.416Z", "ev": "end", "id": 10, "path": "prime.texts.generated.iter_0.post", "ok": true, "ms": 0, "tokens_sent": 47, "tokens_received": 6}
+{"v": 1, "seq": 20, "ts": "2026-12-27T01:21:36.416Z", "ev": "end", "id": 8, "path": "prime.texts.generated.iter_0", "ok": true, "ms": 2}
+{"v": 1, "seq": 21, "ts": "2026-12-27T01:21:36.416Z", "ev": "start", "id": 11, "path": "prime.texts.inner"}
+{"v": 1, "seq": 22, "ts": "2026-12-27T01:21:36.417Z", "ev": "start", "id": 12, "path": "prime.texts.inner.propose_steps"}
+{"v": 1, "seq": 23, "ts": "2026-12-27T01:21:36.417Z", "ev": "end", "id": 12, "path": "prime.texts.inner.propose_steps", "ok": true, "ms": 0, "tokens_sent": 214, "tokens_received": 6}
+{"v": 1, "seq": 24, "ts": "2026-12-27T01:21:36.417Z", "ev": "end", "id": 11, "path": "prime.texts.inner", "ok": true, "ms": 1}
+{"v": 1, "seq": 25, "ts": "2026-12-27T01:21:36.417Z", "ev": "end", "id": 5, "path": "prime.texts", "ok": true, "ms": 4}
+{"v": 1, "seq": 26, "ts": "2026-12-27T01:21:36.418Z", "ev": "end", "id": 0, "path": "prime", "ok": true, "ms": 8}
+{"v": 1, "seq": 27, "ts": "2026-12-27T01:21:36.418Z", "ev": "run_end", "ok": true}

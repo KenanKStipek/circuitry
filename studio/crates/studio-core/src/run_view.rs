@@ -1,7 +1,7 @@
 //! A run as the page shows it: its steps, its decisions, the plans a model wrote, its story and its
 //! time. Every text is made here, with osi's own words and figures.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use oscilloscope_core::diff::parse_instant;
 use oscilloscope_core::format::{self, ClockZone};
@@ -363,8 +363,19 @@ pub struct Known {
     pub status: RunStatus,
     /// Why it never began, from what the engine printed.
     pub error: Option<String>,
+    /// For a run without a start of its own.
+    pub started: Option<String>,
     /// For a run without an end of its own.
     pub ended: Option<String>,
+}
+
+/// This computer's own clock.
+pub struct LocalZone;
+
+impl ClockZone for LocalZone {
+    fn local(&self, utc: chrono::DateTime<chrono::Utc>) -> chrono::DateTime<chrono::FixedOffset> {
+        utc.with_timezone(&chrono::Local).fixed_offset()
+    }
 }
 
 /// One moment of a run, with what every part of its view needs.
@@ -376,7 +387,6 @@ pub struct Moment<'a> {
     pub(crate) all_rows: Vec<Row>,
     pub(crate) header: Header,
     names: HashMap<String, String>,
-    kinds: HashMap<String, RowKind>,
     known: &'a Known,
     zone: &'a dyn ClockZone,
 }
@@ -428,11 +438,11 @@ impl<'a> Moment<'a> {
         let flat = reader.model.flatten_run_state(state.unwrap_or(&NOTHING));
         let all_rows = rendered.unfolded_rows;
         let (rows, names) = rows_to_show(&all_rows, &flat);
+        let rows = in_the_documents_order(rows, |path| {
+            let step = reader.document.step(path, state.unwrap_or(&NOTHING))?;
+            reader.document.place_of(&step.document_path)
+        });
         Moment {
-            kinds: rows
-                .iter()
-                .map(|row| (row.path.clone(), row.kind))
-                .collect(),
             reader,
             flat,
             rows,
@@ -516,10 +526,10 @@ impl<'a> Moment<'a> {
     /// The outline's step that wrote *path*.
     pub fn document_step(&self, path: &str) -> Option<String> {
         if let Some((reflector, name)) = written_in(path) {
-            let reflector = self.reader.document.step(reflector)?;
+            let reflector = self.reader.document.step(reflector, self.state())?;
             return Some(format!("{}/{name}", reflector.document_path));
         }
-        let step = self.reader.document.step(path)?;
+        let step = self.reader.document.step(path, self.state())?;
         Some(step.document_path.clone())
     }
 
@@ -566,7 +576,7 @@ impl<'a> Moment<'a> {
             document: self.header.document.clone(),
             engine: self.header.engine.clone(),
             status: self.known.status,
-            started: run_start_ts.clone(),
+            started: run_start_ts.clone().or_else(|| self.known.started.clone()),
             ended,
             time: time.map(time_text),
             error: error.or_else(|| self.known.error.clone()),
@@ -610,7 +620,7 @@ impl<'a> Moment<'a> {
         }
     }
 
-    fn steps(&self) -> Vec<StepRow> {
+    pub(crate) fn steps(&self) -> Vec<StepRow> {
         let rows = self.rows.iter().filter(|row| row.path != "prime");
         let mut steps: Vec<StepRow> = rows.map(|row| self.step(row)).collect();
         // A pass has no times of its own: it goes from its first step to its last.
@@ -702,6 +712,12 @@ impl<'a> Moment<'a> {
         if is_reflector(row, &self.flat) {
             return "reflector".to_string();
         }
+        let document = &self.reader.document;
+        if document.is_shared(&row.path)
+            && let Some(step) = document.step(&row.path, self.state())
+        {
+            return step.kind.clone();
+        }
         if row.kind != RowKind::Unknown && !(row.kind == RowKind::Use && is_a_plan(&row.path)) {
             return row.kind.label().to_string();
         }
@@ -774,7 +790,7 @@ impl<'a> Moment<'a> {
                 return None;
             }
             let limit = |name: &str| {
-                let step = self.reader.document.step(path)?;
+                let step = self.reader.document.step(path, self.state())?;
                 let limit = step.limits.iter().find(|limit| limit.name == name)?;
                 u32::try_from(limit.value).ok()
             };
@@ -784,7 +800,7 @@ impl<'a> Moment<'a> {
                 true => {
                     let asked = self.reader.plans_asked.get(path).copied();
                     let told = iterations(node).len() as u32;
-                    asked.unwrap_or(0).max(told)
+                    asked.unwrap_or(told)
                 }
                 false => {
                     let started = self.reader.model.loop_passes_started(path) as u32;
@@ -841,7 +857,7 @@ impl<'a> Moment<'a> {
                 id,
                 row: event.path.clone(),
                 step: step.map(|step| step.document_path.clone()),
-                name: self.name(&event.path),
+                name: self.decides(&event.path, kind),
                 kind,
                 mode: mode.unwrap_or("cel").to_string(),
                 question: asked.map(|text| text.text.trim().to_string()),
@@ -870,6 +886,23 @@ impl<'a> Moment<'a> {
         decisions
     }
 
+    /// The name of the step that decided at *path*. One without a name stands at what is around it.
+    fn decides(&self, path: &str, kind: DecisionKind) -> String {
+        let (field, word) = match kind {
+            DecisionKind::If => ("if", "if"),
+            _ => ("while", "loop"),
+        };
+        let step = self.reader.document.step(path, self.state());
+        let is_another = step.is_some_and(|step| {
+            let condition = step.condition.as_ref();
+            condition.is_none_or(|condition| condition.field != field)
+        });
+        match path == "prime" || is_a_pass(path) || is_another {
+            true => word.to_string(),
+            false => self.name(path),
+        }
+    }
+
     /// The branch that each `if` says it took, of a run without events.
     fn ifs_in_state(&self) -> Vec<Decision> {
         let ifs = self.flat.iter().filter_map(|(path, node)| {
@@ -891,7 +924,7 @@ impl<'a> Moment<'a> {
                 id: format!("{path}#if"),
                 row: path.clone(),
                 step: self.document_step(path),
-                name: self.name(path),
+                name: self.decides(path, DecisionKind::If),
                 kind: DecisionKind::If,
                 mode: mode.unwrap_or("cel").to_string(),
                 question: asked.map(|text| text.text.trim().to_string()),
@@ -917,7 +950,10 @@ impl<'a> Moment<'a> {
         };
         let asked_after = raw.get("iteration").and_then(Value::as_u64);
         let asked_after = asked_after.filter(|_| kind == DecisionKind::While);
-        let pass = asked_after.map(|nth| format!("{}.iter_{}", event.path, nth.saturating_sub(1)));
+        let last = asked_after.and_then(|passes| passes.checked_sub(1));
+        let pass = last.map(|nth| format!("{}.iter_{nth}", event.path));
+        let own = is_a_pass(&event.path).then(|| event.path.clone());
+        let pass = pass.or(own);
         let (followed, otherwise) = self.ways(event, kind, asked_after.unwrap_or(0));
         let (followed, otherwise) = match is_yes {
             true => (followed, otherwise),
@@ -961,28 +997,30 @@ impl<'a> Moment<'a> {
     }
 
     fn read_by(&self, event: &DecisionEvent, kind: DecisionKind, path: &str) -> Vec<ReadValue> {
-        if let Some(values) = event.raw.get("values").and_then(Value::as_object) {
-            let values = values.iter().map(|(reference, value)| ReadValue {
-                reference: reference.trim_start_matches("state.").to_string(),
-                row: None,
-                short: one_line(value),
-                size: size_of(value),
-            });
-            return values.collect();
-        }
         let field = match kind {
             DecisionKind::While => "while",
             _ => "if",
         };
         let document = &self.reader.document;
-        let Some(step) = document.deciding(&event.path, field) else {
-            return Vec::new();
-        };
-        let reads = document.reads(step, Some(field), path, self.state());
-        reads
-            .into_iter()
-            .map(|read| self.read_value(read))
-            .collect()
+        let step = document.deciding(&event.path, field);
+        let reads = step.map(|step| document.reads(step, Some(field), path, self.state()));
+        let reads = reads.unwrap_or_default();
+        // An expression's own values are as they were when it was asked.
+        if let Some(values) = event.raw.get("values").and_then(Value::as_object) {
+            let values = values.iter().map(|(reference, value)| {
+                let reference = reference.trim_start_matches("state.");
+                let known = reads.iter().find(|read| read.reference == reference);
+                ReadValue {
+                    reference: reference.to_string(),
+                    row: known.and_then(|read| read.step.clone()),
+                    short: one_line(value),
+                    size: size_of(value),
+                }
+            });
+            return values.collect();
+        }
+        let reads = reads.into_iter();
+        reads.map(|read| self.read_value(read)).collect()
     }
 
     fn written(&self) -> Vec<WrittenPlan> {
@@ -1044,7 +1082,7 @@ impl<'a> Moment<'a> {
                 ..plan(nth, text(told, "plan_from_step"))
             });
         }
-        plans.extend(self.plan_at_work(path, plans.len(), &plan));
+        plans.extend(self.plan_at_work(path, told, &plan));
         plans
     }
 
@@ -1053,11 +1091,16 @@ impl<'a> Moment<'a> {
     fn plan_at_work(
         &self,
         path: &str,
-        nth: usize,
+        told: &[Value],
         plan: &dyn Fn(usize, Option<String>) -> WrittenPlan,
     ) -> Option<WrittenPlan> {
+        let last = told.last();
+        let is_refused = last.is_some_and(|last| last["error"].is_string());
+        let ran = last.and_then(|last| last["i"].as_u64());
+        // The one after a refused plan runs in its place.
+        let runs_in = ran.map_or(0, |ran| ran + u64::from(!is_refused));
         let inside = format!("{path}.");
-        let runs = format!(".iter_{nth}");
+        let runs = format!(".iter_{runs_in}");
         let is_there = |node: &String| {
             let container = node
                 .strip_prefix(&inside)
@@ -1073,12 +1116,16 @@ impl<'a> Moment<'a> {
         let asked = asked.filter(|(_, node)| node.is_ok());
         let (by, node) = asked.max_by_key(|(_, node)| node.completed_at.as_deref())?;
         let text = node.value.as_str()?;
+        let is_told = last.and_then(|last| last["plan_text"].as_str()) == Some(text.trim());
+        if is_told {
+            return None;
+        }
         let steps = steps_of_a_plan(text).into_iter();
         let steps = steps.map(|(name, kind)| PlannedStep { name, kind });
         Some(WrittenPlan {
             text: text.to_string(),
             steps: steps.collect(),
-            ..plan(nth, by.strip_prefix(&inner).map(str::to_string))
+            ..plan(told.len(), by.strip_prefix(&inner).map(str::to_string))
         })
     }
 
@@ -1100,7 +1147,13 @@ impl<'a> Moment<'a> {
             tell("start".into(), StorySign::Start, Some(0), None, text);
         }
         for decision in decisions {
-            let name = self.short_name(&decision.row);
+            let name = match decision.name == self.name(&decision.row) {
+                true => self.short_name(&decision.row),
+                false if is_a_pass(&decision.row) => {
+                    format!("{} › {}", self.name(&decision.row), decision.name)
+                }
+                false => decision.name.clone(),
+            };
             for (nth, time) in decision.times.iter().enumerate() {
                 let id = format!("{}#{nth}", decision.id);
                 let (sign, way) = match (decision.kind, time.is_yes) {
@@ -1142,6 +1195,19 @@ impl<'a> Moment<'a> {
             );
         }
         for (nth, failure) in self.reader.failures.iter().enumerate() {
+            // Its plan tells it.
+            let is_refused = written.iter().any(|plan| {
+                let is_in = failure.path.starts_with(&plan.row);
+                is_in
+                    && plan
+                        .refused
+                        .as_ref()
+                        .is_some_and(|why| why.ends_with(&failure.text))
+            });
+            // And this one the run's end.
+            if is_refused || failure.path == "prime" {
+                continue;
+            }
             let row = self.rows.iter().find(|row| row.path == failure.path);
             let is_handled = row.is_some_and(|row| self.status_of(row) == StepStatus::Handled);
             let sign = match is_handled {
@@ -1195,10 +1261,12 @@ impl<'a> Moment<'a> {
     }
 
     fn timeline(&self, steps: &[StepRow]) -> Vec<Bar> {
-        let is_call = |path: &str| {
-            let kind = self.kinds.get(path).copied();
-            matches!(kind, Some(RowKind::Prompt | RowKind::Tool))
-        };
+        let calls = self.rows.iter().filter(|row| {
+            let kind = self.kind_name(row);
+            matches!(kind.as_str(), "prompt" | "tool")
+        });
+        let calls: HashSet<&str> = calls.map(|row| row.path.as_str()).collect();
+        let is_call = |path: &str| calls.contains(path);
         let mut nth: HashMap<&str, usize> = HashMap::new();
         let bar = |path: &str, nth: usize, start: u32, end: Option<u32>, status| Bar {
             id: format!("{path}@{nth}"),
@@ -1339,9 +1407,36 @@ fn rows_to_show(
     (shown, names)
 }
 
+/// osi has what ran before what didn't. Steps beside each other that the document knows come in its
+/// order, and the others after them as they were.
+fn in_the_documents_order(rows: Vec<Row>, place: impl Fn(&str) -> Option<usize>) -> Vec<Row> {
+    let Some(depth) = rows.iter().map(|row| row.depth).min() else {
+        return rows;
+    };
+    let mut steps: Vec<Vec<Row>> = Vec::new();
+    for row in rows {
+        match steps.last_mut() {
+            Some(step) if row.depth > depth => step.push(row),
+            _ => steps.push(vec![row]),
+        }
+    }
+    steps.sort_by_key(|step| place(&step[0].path).unwrap_or(usize::MAX));
+    let steps = steps.into_iter().flat_map(|mut step| {
+        let inside = step.split_off(1);
+        step.extend(in_the_documents_order(inside, &place as &dyn Fn(&str) -> _));
+        step
+    });
+    steps.collect()
+}
+
 fn is_reflector(row: &Row, flat: &BTreeMap<String, NodeMeta>) -> bool {
     let has_plans = |node: &NodeMeta| node.meta.get("iterations").is_some_and(Value::is_array);
     row.kind == RowKind::Reflector || flat.get(&row.path).is_some_and(has_plans)
+}
+
+/// `prime.fix.iter_0`
+fn is_a_pass(path: &str) -> bool {
+    pass_index(path.rsplit('.').next().unwrap_or(path)).is_some()
 }
 
 /// `prime.follow_up.generated.iter_0`: the steps of one plan.

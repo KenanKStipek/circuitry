@@ -69,7 +69,7 @@ pub struct TimelinePhase {
     /// has from before its own start.
     pub span: Option<Span>,
     /// What failed, warned and was decided in it, so far when it runs.
-    pub hangers: Rc<[Hanger]>,
+    pub hangers: std::sync::Arc<[Hanger]>,
     /// When, each with its place in `hangers`.
     pub marks: Vec<(f64, usize)>,
     /// The most calls that ran at one time.
@@ -832,7 +832,7 @@ effects:
         }));
         let (track, timeline) = views_of(&state, &[], &at(10));
         assert_eq!(track.phases[0].hangers.len(), 1);
-        assert!(Rc::ptr_eq(
+        assert!(std::sync::Arc::ptr_eq(
             &track.phases[0].hangers,
             &timeline.phases[0].hangers
         ));

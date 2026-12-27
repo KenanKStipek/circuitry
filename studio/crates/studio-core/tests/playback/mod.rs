@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, SubsecRound};
 use serde_json::{Map, Value, json};
 
 type Instant = DateTime<FixedOffset>;
@@ -19,12 +19,24 @@ pub fn recordings() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/runs")
 }
 
+/// As the events have it: in whole milliseconds.
 fn instant(value: &Value) -> Option<Instant> {
-    DateTime::parse_from_rfc3339(value.as_str()?).ok()
+    let at = DateTime::parse_from_rfc3339(value.as_str()?).ok()?;
+    Some(at.trunc_subsecs(3))
 }
 
 fn meta_at(node: &Value, name: &str) -> Option<Instant> {
     instant(node.get("meta")?.get(name)?)
+}
+
+/// Every recording there is.
+pub fn names() -> Vec<String> {
+    let folders = std::fs::read_dir(recordings()).unwrap().flatten();
+    let mut names: Vec<String> = folders
+        .map(|folder| folder.file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
 }
 
 impl Recording {
@@ -61,6 +73,12 @@ impl Recording {
             .collect();
         moments.dedup();
         moments
+    }
+
+    /// When the event that *is_it* came, in milliseconds after the start.
+    pub fn when(&self, is_it: impl Fn(&Value) -> bool) -> i64 {
+        let (at, _) = self.events.iter().find(|(_, event)| is_it(event)).unwrap();
+        (*at - self.start).num_milliseconds()
     }
 
     pub fn clock(&self, after: i64) -> String {
@@ -137,13 +155,13 @@ impl Recording {
         if !ended && let Some(plans) = then.get_mut("meta").and_then(|it| it.get_mut("iterations"))
         {
             let plans = plans.as_array_mut().unwrap();
-            let mut nth = 0;
-            plans.retain(|_| {
-                let ran = node_value.pointer(&format!("/generated/iter_{nth}"));
-                nth += 1;
-                let ended = ran.and_then(|ran| meta_at(ran, "completed_at"));
-                ended.is_some_and(|ended| ended <= now)
+            // The engine tells of a plan when its steps have run.
+            let runs = format!("{path}.generated.iter_");
+            let ends = self.events.iter().filter(|(at, event)| {
+                let of_a_plan = event["path"].as_str().and_then(|it| it.strip_prefix(&runs));
+                *at <= now && event["ev"] == "end" && of_a_plan.is_some_and(|it| !it.contains('.'))
             });
+            plans.truncate(ends.count());
         }
         Some(Value::Object(then))
     }

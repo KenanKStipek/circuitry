@@ -168,7 +168,7 @@ impl Moment<'_> {
         });
         let value = node.and_then(|node| Shown::of(node.value));
         let document = &self.reader.document;
-        let step = document.step(id);
+        let step = document.step(id, self.state());
         let reads = step.map(|step| document.reads(step, None, id, self.state()));
         let reads = reads.unwrap_or_default().into_iter();
         let attempts = meta.get("fallback_attempts").and_then(Value::as_array);

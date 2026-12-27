@@ -16,6 +16,8 @@ pub struct RunDocument {
     places: HashMap<String, Vec<String>>,
     /// The conditions without a name, by the place around them.
     unnamed: HashMap<String, Vec<String>>,
+    /// Which step comes first, by its `document_path`.
+    order: HashMap<String, usize>,
 }
 
 /// A value that something read.
@@ -43,6 +45,8 @@ impl RunDocument {
                 None => self.unnamed.entry(around.to_string()),
             };
             by_place.or_default().push(step.document_path.clone());
+            let nth = self.order.len();
+            self.order.insert(step.document_path.clone(), nth);
             self.add(&step.steps, place.unwrap_or(around));
             let without_steps = Step {
                 steps: Vec::new(),
@@ -52,13 +56,56 @@ impl RunDocument {
         }
     }
 
-    /// The step that wrote *path*, `prime.triage.fix.iter_0.patch`.
-    pub fn step(&self, path: &str) -> Option<&Step> {
+    /// The step that wrote *path*, `prime.triage.fix.iter_0.patch`, in *state*.
+    pub fn step(&self, path: &str, state: &Value) -> Option<&Step> {
+        let steps: Vec<&Step> = self.steps_at(path);
+        if steps.len() < 2 {
+            return steps.first().copied();
+        }
+        // Both branches of an `if` can have a step with this name.
+        let in_its_branch = steps
+            .iter()
+            .find(|step| self.is_in_branch(step, path, state));
+        let meta = inside(state, &path.split('.').collect::<Vec<_>>());
+        let has = |name: &str| meta.is_some_and(|node| node.pointer(name).is_some());
+        let kind = match (has("/meta/prompt_type"), has("/meta/provider")) {
+            (true, _) => Some("prompt"),
+            (_, true) => Some("tool"),
+            _ => None,
+        };
+        let of_its_kind = steps.iter().find(|step| Some(step.kind.as_str()) == kind);
+        in_its_branch.or(of_its_kind).or(steps.first()).copied()
+    }
+
+    /// Whether more than one step can write *path*.
+    pub fn is_shared(&self, path: &str) -> bool {
+        self.steps_at(path).len() > 1
+    }
+
+    fn steps_at(&self, path: &str) -> Vec<&Step> {
         let (place, _) = without_passes(path);
         // The step that writes a reflector's plan runs in its `inner`.
         let outside = || self.places.get(&place.replace(".inner.", "."));
-        let steps = self.places.get(&place).or_else(outside)?;
-        self.steps.get(steps.first()?)
+        let steps = self.places.get(&place).or_else(outside);
+        let steps = steps.into_iter().flatten();
+        steps.filter_map(|id| self.steps.get(id)).collect()
+    }
+
+    /// Whether *step* is in the branch that the `if` around it says it took.
+    fn is_in_branch(&self, step: &Step, path: &str, state: &Value) -> bool {
+        let taken = |word: &str| {
+            let (decides, _) = step.document_path.rsplit_once(&format!(".{word}["))?;
+            let place = self.steps.get(decides)?.state_path.as_deref()?;
+            let decided = in_the_same_pass(place, path, false, state)?;
+            let node = inside(state, &decided.split('.').collect::<Vec<_>>())?;
+            Some(node.pointer("/meta/branch")?.as_str()? == word)
+        };
+        taken("then").or_else(|| taken("else")) == Some(true)
+    }
+
+    /// Where the step at *document_path* is among all of them.
+    pub fn place_of(&self, document_path: &str) -> Option<usize> {
+        self.order.get(document_path).copied()
     }
 
     /// The step that decided at *path* with its *field*, `if` or `while`. One without a name says the
@@ -74,7 +121,9 @@ impl RunDocument {
         if let Some(step) = named.filter_map(decides).next() {
             return Some(step);
         }
-        let mut unnamed = self.unnamed.get(&place)?.iter().filter_map(decides);
+        // In a loop it is asked in a pass, and it stands in the loop.
+        let around = place.strip_suffix(".iter_<N>").unwrap_or(&place);
+        let mut unnamed = self.unnamed.get(around)?.iter().filter_map(decides);
         unnamed.next().filter(|_| unnamed.next().is_none())
     }
 
@@ -249,7 +298,7 @@ effects:
         let state = state();
         let (step, field) = match document.deciding(path, "while") {
             Some(step) => (step, Some("while")),
-            None => (document.step(path).unwrap(), None),
+            None => (document.step(path, &state).unwrap(), None),
         };
         let reads = document.reads(step, field, path, &state);
         let reads = reads.into_iter();
@@ -292,5 +341,30 @@ effects:
         let two = format!("effects: [{step}, {step}]");
         let two = RunDocument::read(&two, Path::new("a.yml"));
         assert!(two.deciding("prime", "if").is_none());
+    }
+
+    #[test]
+    fn a_name_in_both_branches_is_the_step_of_the_branch_that_was_taken() {
+        let both = "
+effects:
+  - type: if
+    name: fine
+    if: {mode: cel, expr: 'true'}
+    then: [{type: yield, name: verdict, template: a}]
+    else: [{type: prompt, name: verdict, template: b}]
+  - type: if
+    if: {mode: cel, expr: 'true'}
+    then: [{type: yield, name: word, template: a}]
+    else: [{type: prompt, name: word, template: b}]
+";
+        let both = RunDocument::read(both, Path::new("a.yml"));
+        let kind = |path: &str, state: &Value| both.step(path, state).unwrap().kind.clone();
+        for (branch, expected) in [("then", "yield"), ("else", "prompt")] {
+            let state = json!({"prime": {"fine": {"meta": {"branch": branch}}}});
+            assert_eq!(kind("prime.fine.verdict", &state), expected);
+        }
+        // Without a name the state doesn't have the branch, but what ran.
+        let state = json!({"prime": {"word": {"meta": {"prompt_type": "text"}}}});
+        assert_eq!(kind("prime.word", &state), "prompt");
     }
 }
