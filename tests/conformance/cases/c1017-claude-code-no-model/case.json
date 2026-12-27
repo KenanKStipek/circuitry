@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1017",
+  "description": "claude_code picks a model itself: when nobody chose one, its CLI gets no --model and the record names none.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success"
+}

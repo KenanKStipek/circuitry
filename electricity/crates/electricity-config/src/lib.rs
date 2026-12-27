@@ -40,6 +40,8 @@ mod capability_gate;
 mod complexity;
 mod config;
 pub mod config_trust;
+mod default_model_names;
+pub mod default_models;
 pub mod dotenv;
 mod effective_settings;
 mod last_run;

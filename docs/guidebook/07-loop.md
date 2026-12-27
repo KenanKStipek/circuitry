@@ -18,7 +18,7 @@ Loop ::= { type: 'loop', body: Effect+,
            max_iterations?: INT≥1,                       — no default; an each collection may not exceed it
            min_iterations?: INT,                        — while loops only; each: no effect, cof check warns
            on_error?: 'fail'|'break'|'continue',
-           labels?: MAP, description?: STRING }
+           labels?: MAP, label?: TEMPLATE, description?: STRING }
 ```
 
 `body` and exactly one of `each` / `while` are required. `cof check` rejects a loop with neither or both, so a misspelled `whlie:` is an error rather than a loop that runs zero passes and reports a clean finish.
@@ -159,7 +159,7 @@ CEL mode is deterministic, and reads whatever the previous pass left in state:
 
 A `mode: cel` condition also sees `state.iter.index`: the index of the *last finished* pass — `-1` on the check before the first pass, `N - 1` once N passes have run (a pass that failed under `on_error: continue` still counts here, since the condition only knows a pass ran, not whether it finished). This is the index of the pass that just ran, not the one about to run, so `state.iter.index + 1 < 3` caps a loop at 3 passes. `state.iter.count` is the same count without the offset — `0` before the first pass, `N` once N have run — so `state.iter.count < 3` reads the same thing without the `+ 1`. Either combines with other state as a condition (`state.iter.count < 3 && state.prime.check.meta.exit_code != 0`).
 
-One thing a CEL condition cannot do is read the loop's own `collected` or `last` — both are written when the loop *completes*, so from inside the loop the path is missing, and an expression that reads a missing path is `false`. A `while` written that way runs zero passes and terminates `condition_false`. *Where* you read loop state matters as much as *what* you read; the next section is the map.
+One thing a CEL condition cannot do is read the loop's own `collected` or `last` — both are written when the loop *completes*, so from inside the loop the path is missing, and an expression that a missing path decides is `false`. A `while` written that way runs zero passes and terminates `condition_false`. *Where* you read loop state matters as much as *what* you read; the next section is the map.
 
 ### Refining across passes
 

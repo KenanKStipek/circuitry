@@ -1,0 +1,157 @@
+name: studio
+
+on:
+  pull_request:
+    # The app jobs skip on a draft PR; ready_for_review runs them once the
+    # PR is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: &paths
+      - "studio/**"
+      - "oscilloscope/crates/oscilloscope-core/**"
+      - "electricity/crates/**"
+      - "electricity/Cargo.toml"
+      - ".github/workflows/studio.yml"
+  push:
+    branches:
+      - main
+      - master
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  page:
+    name: page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: studio/app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: studio/app/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: studio/app/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: format, lint, types, tests, build
+        run: pnpm verify
+
+      - run: pnpm exec playwright install --with-deps chromium webkit
+
+      - name: the built page in Chromium and WebKit, with pictures
+        run: pnpm test:browser
+
+      # The pictures as they are now, to look at, or to commit when a change
+      # of the look is meant.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: studio-pictures
+          path: |
+            studio/app/tests/pictures
+            studio/app/test-results
+          retention-days: 7
+
+  app:
+    name: app (${{ matrix.os }})
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: studio
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: what the window needs on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev xvfb
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: studio/app/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: studio/app/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: studio
+
+      # The app holds the built page, so the page comes first.
+      - name: build the page
+        working-directory: studio/app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - run: cargo fmt --check
+
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # On Windows the test program of a crate that links Tauri doesn't start:
+      # it lacks the manifest that the app itself gets. The core has none of that.
+      - name: cargo test
+        run: cargo test ${{ runner.os == 'Windows' && '-p studio-core' || '--workspace' }}
+
+      - name: build the app
+        working-directory: studio/app
+        run: pnpm tauri build --no-bundle
+
+      - name: start it once
+        run: |
+          app=target/release/circuitry-studio
+          "$app" --version | tee version.txt
+          grep -qx "circuitry-studio [0-9].*" version.txt
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            # What the desktop starts for the app over D-Bus has to find the same display.
+            time xvfb-run --auto-servernum dbus-run-session -- "$app" --smoke
+          else
+            "$app" --smoke
+          fi
+
+      # In a console of its own nothing is redirected. What the app prints is
+      # read back from the console's first line.
+      - name: its version in a Windows terminal
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import pathlib, subprocess, sys
+          in_a_console = r"""
+          import ctypes, msvcrt, os, pathlib, subprocess
+          subprocess.run(["target/release/circuitry-studio.exe", "--version"], timeout=60)
+          screen = msvcrt.get_osfhandle(os.open("CONOUT$", os.O_RDWR))
+          line, read = ctypes.create_unicode_buffer(81), ctypes.c_uint32()
+          ctypes.windll.kernel32.ReadConsoleOutputCharacterW(
+              ctypes.c_void_p(screen), line, 80, ctypes.c_uint32(0), ctypes.byref(read))
+          pathlib.Path("terminal.txt").write_text(line.value.strip())
+          """
+          new = subprocess.CREATE_NEW_CONSOLE
+          subprocess.run([sys.executable, "-c", in_a_console], creationflags=new, check=True, timeout=90)
+          printed = pathlib.Path("terminal.txt").read_text()
+          print("on the screen:", repr(printed))
+          sys.exit(not printed.startswith("circuitry-studio "))

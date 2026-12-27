@@ -1,0 +1,11 @@
+yield twice 3:11-3:16 [effects[0]] 2:5-4:16
+    state prime.twice
+    field type 2:5-2:9 = 2:11-2:16
+    field name 3:5-3:9 = 3:11-3:16
+    field template 4:5-4:13 = 4:15-4:16
+yield twice 6:11-6:16 [effects[1]] 5:5-7:16
+    state prime.twice
+    field type 5:5-5:9 = 5:11-5:16
+    field name 6:5-6:9 = 6:11-6:16
+    field template 7:5-7:13 = 7:15-7:16
+Error Other [effects[1]] 5:5-7:16 Duplicate effect name 'twice' in scope 'prime'. Seen at 'prime.effects[0]' and 'prime.effects[1]'.

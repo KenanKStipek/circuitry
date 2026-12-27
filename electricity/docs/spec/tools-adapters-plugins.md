@@ -178,7 +178,8 @@ ceiling, what it was consented for, and what a reflector, a decomposition or a p
 inside it is held to that, as in the reference.
 
 The tools production documents use and their tags, for reference:
-`shell` → `{shell}`; `awk`, `imagemagick`, `ffmpeg` → `{shell}`; `json`, `clock`, `hash`,
+`shell`, `ffmpeg`, `gpg`, `awk` and most command tools → `{shell}`; those that reach the
+network (`git`, `gh`, `docker`, `kubectl`, `ping`, `traceroute`, `yt_dlp`) → `{network, shell}`; `json`, `clock`, `hash`,
 `env_vars`, `regex`, `uuid` → no tag (`NO_CAPABILITIES`); `http` → `{network}`; `mcp`,
 `surrealdb`, `email_smtp` → `{network}`; `python_eval` → `{python_eval}`; `fs` → `{fs-write}`
 (`capabilities.py:50,56-77,88-112`).
@@ -347,12 +348,12 @@ nothing ran yet); every other failure (an unknown codec, or a real `UnicodeEncod
 *after* `mkdir`/open, so a failed `write` still truncates/creates the file first, exactly like
 CPython's own `open(path, "w", encoding=…)` does before `fh.write(content)` can raise.
 
-### 2.4 `awk` / `imagemagick`
+### 2.4 The command tools
 
-Both are `GenericSubprocessTool` instances (`_subprocess.py:225-281`), differing only in
-`binary_candidates`: `awk` → `("awk", "gawk", "mawk")` (`plugins/awk.py:17-23`); `imagemagick`
+`awk`, `imagemagick`, `git`, `gh`, `ripgrep` and 13 more are `GenericSubprocessTool` instances
+(`_subprocess.py`), differing only in their name and `binary_candidates`: `awk` → `("awk", "gawk", "mawk")` (`plugins/awk.py:17-23`); `imagemagick`
 → `("magick", "convert")`, preferring ImageMagick 7's `magick` subcommand form over IM6's
-`convert` (`plugins/imagemagick.py:1-11,20-26`). Both take `args: list[str]` (required),
+`convert` (`plugins/imagemagick.py:1-11,20-26`). All take `args: list[str]` (required),
 `cwd`, `stdin`, `allow_nonzero`, `parse` (as in §2.1); `binary`/`env` come only from
 `runtime.plugins.<name>.binary`/`.env` config, never from params ("a machine-specific
 executable path... belongs in config, not in orchestration YAML", `_subprocess.py:258-262`).
@@ -667,7 +668,9 @@ request body directly for OpenAI/Anthropic-shaped APIs). `deterministic: bool` �
 `base.py:17`) is only sent by adapters whose provider actually accepts a seed field (`ollama`
 via `options.seed`, `:1172` in `ollama.py`; `openai`/`anthropic-family` via `params: {seed:
 ...}` only if the caller sets it explicitly — OpenAI's adapter does `payload.setdefault("seed",
-DETERMINISTIC_SEED)` only when `deterministic`, `openai.py:63-64`). `messages:
+DETERMINISTIC_SEED)` only when `deterministic`, `openai.py:63-64`).
+`temperature_is_from_deterministic: bool` marks that added 0: `adapters/_temperature.py` leaves it
+out, with a warning, for a Claude or OpenAI model that refuses a temperature. `messages:
 tuple[ChatMessage, ...]` — role-tagged turns that replace the flattened `prompt` string when
 present. `images: tuple[ImageInput, ...]` — attached to the last user turn.
 
@@ -731,7 +734,7 @@ the `Authorization` header entirely; a non-self-hosted member sending `""` is a 
 | `fireworks` | `FIREWORKS_API_KEY` | `https://api.fireworks.ai/inference/v1` |
 | `nvidia-nim` | `NIM_API_KEY` | `https://integrate.api.nvidia.com/v1` |
 | `vllm` | `""` (no auth) | `http://localhost:8000/v1` |
-| `llamacpp` | `""` (no auth) | `http://localhost:8080/v1` |
+| `llamacpp` | `""` (no auth) | `http://localhost:9931/v1`; without a `base_url` in config, `http://localhost:8080/v1` when a connection to 9931 is refused, asked once per run |
 | `lmstudio` | `""` (no auth) | `http://localhost:1234/v1` |
 | `mistral` | `MISTRAL_API_KEY` | `https://api.mistral.ai/v1` |
 | `ai21` | `AI21_API_KEY` | `https://api.ai21.com/studio/v1` |
@@ -761,9 +764,9 @@ further here since it's an implementation detail, not a wire-format one.
 `src/circuitry/adapters/anthropic.py`. `ANTHROPIC_API_KEY` env var (`:121-127`), overridable via
 `api_key_env` (issue #669; `""` is a config error — this adapter always sends one). Config
 (`runtime.adapters.anthropic`): `base_url` (default `https://api.anthropic.com`),
-`default_model` (default `"claude-sonnet-5"`), `max_tokens` (default 4096), `api_key_env`.
+`default_model` (default: its entry in `default_models.py`), `max_tokens` (default 4096), `api_key_env`.
 `accepts_images = True`. `KNOWN_MODELS` (`:96-100`, for `list_models()` — no network call, no API key needed):
-`("claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5")`.
+the four current models, then the built-in default.
 
 Wire shape (`_request_body`, `:28-76`): Anthropic's Messages API (`POST /v1/messages`), headers
 `x-api-key: <key>` + `anthropic-version: 2023-06-01` (**not** `Authorization: Bearer`). System
@@ -784,7 +787,8 @@ Response: `text` is the concatenation of every `content[i].text` where `type == 
 `src/circuitry/adapters/openai.py`. Not built on `_openai_compat` — hand-rolled with the same
 shape (duplicated, not shared, in the reference implementation). `OPENAI_API_KEY`, overridable
 via `api_key_env` (issue #669; `""` is a config error — this adapter always sends one).
-`base_url` default `https://api.openai.com/v1`, `default_model` default `"gpt-4o-mini"`.
+`base_url` default `https://api.openai.com/v1`, `default_model` default: its entry in
+`default_models.py`.
 `accepts_images = True`. Uses `max_completion_tokens`, not `max_tokens` (reasoning-model
 compatibility, `:61`). `Authorization: Bearer <key>`.
 
@@ -1513,7 +1517,7 @@ dict every subsystem above reads from directly.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `default_model` | `str \| None` | `None` (SANE_DEFAULTS ships `"llama3.1:8b"`, `:49`) | Model used when a prompt effect has no `model:` pin. |
+| `default_model` | `str \| None` | `None` (SANE_DEFAULTS ships `"llama3.1:8b"`, `:49`) | Model used when a prompt effect has no `model:` pin. When nobody set one and only SANE_DEFAULTS' is left, each call uses its adapter's own instead (`circuitry/default_models.py`): `runtime.adapters.<name>.default_model`, else the built-in default, else none for `claude_code`/`pi`/`cyberdiner`/`host_claude`, which pick one themselves, else SANE_DEFAULTS'. |
 | `default_adapter` | `str \| None` | `None` (SANE_DEFAULTS ships `"ollama"`, `:50`) | Adapter used when a prompt effect has no `provider:`. |
 | `plugins` | `list[str]` | `[]` | Dotted module ids of **runtime plugins** to load (§4.3) — not tool plugins, which need no such list (tool plugins are referenced by `provider:` directly). |
 | `enabled_adapters` | `list[str] \| None` | `None` (default-open) | Allowlist of model-adapter names a run may build. `[]` locks out every adapter. Case-insensitive (lowercased at load, `:177`). |

@@ -25,7 +25,7 @@ Top-level fields of an orchestration YAML file:
 |-------|------|----------|---------|-------------|
 | `effects` | array | **yes** | — | Ordered list of top-level effects to execute |
 | `adapter` | string | no | from config.json | Adapter: e.g. `ollama`, `openai`, `anthropic`, `litellm`, `cyberdiner` (job queue; `model:` is a tier), `pi` / `claude_code` (a coding-agent CLI through its own login — see [below](#coding-agent-cli-adapters-pi-and-claude_code)), `host_claude` (MCP-only — see below), `scripted` (deterministic, no-network replies for testing — see below). Full compiled-in list: `cof list --extensions` |
-| `model` | string | no | from config.json | Model identifier (e.g. `llama3.1:8b`, `gpt-5-mini`, `claude-sonnet-5-5`) |
+| `model` | string | no | from config.json | Model identifier (e.g. `llama3.1:8b`, `gpt-6-luna`, `claude-sonnet-5-6`). With none here, in config or on the command line, each adapter uses [its own default](./guidebook/04-configuration.md#when-nobody-chooses-a-model) |
 | `flow` | string | no | `chain` | Top-level flow for the implicit root dynamic. `chain` or `tree` |
 | `version` | string | no | — | Free-form version string for **this document**, e.g. `"1.2.0"` |
 | `interface` | object | no | — | Declared `inputs` / `outputs` — see [Interface](#interface) |
@@ -108,7 +108,7 @@ The atomic execution unit. Performs exactly one model invocation and writes a ty
 | `provider_fallbacks` | array | no | — | Ordered fallback providers. Tried on a dispatch failure *and* on a reply this effect can't use (an unreadable boolean/number, schema-invalid JSON) — either moves to the next provider before a retry is counted. Each attempt lands in `meta.fallback_attempts` with its own `tokens_sent`/`tokens_received`, a failed dispatch's own `error_code`/`http_status` (see below) when the provider reports them, and, for an unusable reply, a size-capped `raw_reply` and a `decode_failed`/`schema_invalid` status |
 | `params` | object | no | — | Generation parameters. `temperature`, `max_tokens` and `stop` are mapped to each provider's own names; every other key goes to the provider unchanged (e.g. ollama `num_ctx`, OpenAI `top_p`) — see [Generation options](#generation-options-messages-and-images) |
 | `timeout_ms` | integer or `{from, default}` | no | — | Per-attempt timeout in milliseconds, capped by the timeout of whichever adapter that attempt actually dispatches to (`runtime.adapters.<name>.timeout_seconds` for *that* adapter — not necessarily the run default's, if `provider:`/`provider_fallbacks` sends the attempt elsewhere); rounded up to whole seconds. `0` or absent: the adapter's timeout. Or read it from state, `{from: <path>, default: <int>}`: see [`timeout_ms` from state](#timeout_ms-from-state) |
-| `deterministic` | boolean | no | `false` | Temperature 0 unless `params.temperature` is set, plus a fixed seed on ollama and openai unless `params.seed` is set |
+| `deterministic` | boolean | no | `false` | Temperature 0 unless `params.temperature` is set, plus a fixed seed on ollama and openai unless `params.seed` is set. Current Claude and OpenAI models take no temperature — see [Models that can't be made deterministic](#models-that-cant-be-made-deterministic) |
 | `inputs` | object | no | — | Prompt-local key/value pairs for template rendering |
 | `assets` | array | no | — | Images for a vision model: `[{kind: "image", ref: "path/to/img"}]`. `ref` is a Mustache template rendering to a local path or an `http(s)` URL. Other kinds are skipped with a warning |
 | `retries` | object | no | — | `{max_attempts: N, backoff_ms: M}`. A dispatch failure retries only if classified retryable (429, 408, 5xx, a timeout, a dropped connection); 400/401/403/404/422 and a missing key fail the attempt loop immediately. A reply that came back but failed to decode/validate (see `provider_fallbacks` below) always retries, same as before classification existed. Wait is exponential backoff with jitter from `backoff_ms`, capped at 60s: `backoff_ms: 0` means no wait between attempts, and a missing `backoff_ms` is the default of 1000 ms; a provider's `Retry-After` header overrides the computed wait when the adapter can read one, parsed per RFC 9110 §10.2.3 on both engines (all-ASCII-digits means that many seconds; otherwise an HTTP-date — IMF-fixdate, or the obsolete RFC 850/asctime forms — minus now, floored at 0; anything else, including a sign, a fraction, `inf`/`nan` or an unparseable date, is ignored and the computed backoff applies instead). `meta.created_at` is the start of the first attempt, not reset on a retry, so a duration computed from it includes every attempt's backoff; `meta.retries_used` records how many it took, set on both a successful and a failed outcome alike, and is absent (not `0`) when the first attempt is also the last — the same rule a tool's and a `use` effect's `retries` use. Only the deciding attempt's chain survives into the top-level `meta.fallback_attempts`/`meta.error_code`/`meta.http_status` — an earlier attempt's own chain and classification are kept in `meta.attempts` instead, never left on the node's own top-level fields; see [Every attempt](#every-attempt-metaattempts) |
@@ -167,6 +167,7 @@ behaviour and failure semantics.
 | | ollama | OpenAI-compatible family, `openai` | `anthropic` |
 |---|---|---|---|
 | `params.temperature` | `options.temperature` | `temperature` | `temperature` |
+| `deterministic: true` temperature | `options.temperature: 0` | `temperature: 0`, left out for a model that refuses it | `temperature: 0`, left out for a model that refuses it |
 | `params.max_tokens` | `options.num_predict` | `max_tokens` (`openai`: `max_completion_tokens`) | `max_tokens` (else the adapter's configured `max_tokens`) |
 | `params.stop` (string or list) | `options.stop` | `stop` | `stop_sequences` |
 | any other `params` key | `options.<key>`; `format`, `keep_alive` and `think` go top level | request body | request body |
@@ -190,6 +191,20 @@ What lands in `meta` beyond the usual keys, each only when it has something to s
 - `meta.tokens_sent_total` / `meta.tokens_received_total` — every attempt this dispatch made, failed/retried/fallen-back-from included, summed across all of them; `meta.tokens_sent`/`meta.tokens_received` stay the winning attempt's own count, unchanged in meaning.
 - `meta.tokens_cached_in` / `meta.tokens_cache_write` — input tokens the winning attempt's provider read from its own cache / wrote to it, right after `meta.tokens_received`. `meta.tokens_sent` already counts both either way — these are the separate breakdown. Each is set only when the provider's reply carried that count, even when it is 0; otherwise the key is absent, never `null`. Anthropic reports both when `cache_read_input_tokens`/`cache_creation_input_tokens` are in the response; OpenAI-compatible providers report only `tokens_cached_in` (`usage.prompt_tokens_details.cached_tokens`), never a write count; the agent CLIs (`pi`, `claude_code`) report both the same way the live tracker already does (`meta.live.tokens_cached_in`/`tokens_cache_write` on the `agent` tool, unchanged by this). `meta.tokens_cached_in_total` / `meta.tokens_cache_write_total` sum every attempt this dispatch made the same way `tokens_sent_total` does, present only when at least one attempt reported one; each failed/decoded `meta.fallback_attempts[]` entry carries its own copy of whichever of the two its own attempt reported.
 - `meta.http_status` / `meta.error_code` — on a failed prompt only, from the attempt whose error ended the effect (the last entry of the final pass's `meta.fallback_attempts`): the failed response's HTTP status, and the provider's own error code (the body's `error.code` when that is a non-empty string, else `error.type`; see the adapter table above). Absent, never `null`, on success (a recovered fallback included), a template/render/decode/schema failure, a missing key, a timeout or connection failure, and an allowlist denial. Each failed `meta.fallback_attempts[]` entry carries its own copy of the two fields, after `tokens_sent`/`tokens_received`.
+
+##### Models that can't be made deterministic
+
+Some models refuse a request that sets a temperature. For those, the temperature 0 that `deterministic: true` adds is left out, the prompt runs, and `meta.warnings` says so: its replies can differ from run to run. A `temperature` that `params` sets is always sent, and the provider's refusal fails the prompt. `openai` still gets its fixed seed, which OpenAI calls best effort.
+
+| Models | Temperature 0 is left out |
+|---|---|
+| Claude 4.7 and every later one | always |
+| Claude Opus 4.6, Sonnet 4.6, Opus 4.5, Haiku 4.5 and older | only when `params` turns `thinking` on or sets `top_p` |
+| `gpt-5.1`, `gpt-5.2`, `gpt-5.4` (and their `-mini`, `-nano`) | only when `params` sets a reasoning effort other than `none` |
+| `gpt-5`, `gpt-5.5` and every later one | unless `params` sets `reasoning_effort: none`, which some of them don't support |
+| OpenAI's `chat-latest` | always |
+
+The rule goes by the model's name, so it also covers these models behind `openrouter` (`openai/gpt-6-luna`; there the effort can be `reasoning: {effort: none}` too). `litellm` sends no generation options at all, whatever the model.
 
 **Example — an image to a local vision model:**
 ```yaml
@@ -292,7 +307,7 @@ Runtime plugins read the effect's `meta`, so what they store follows the setting
 |---|---|---|
 | Command | `pi -p --mode json --no-approve --no-tools --no-session [--model M] [--thinking T] @<prompt-file> "<instruction>"` (argv never changes with streaming) | `claude -p --output-format stream-json --verbose --include-partial-messages --tools "" --disable-slash-commands --strict-mcp-config --no-session-persistence [--model M] [--json-schema S]`; `stream: false` sends `--output-format json` instead |
 | Prompt | a temporary file attached with `@` (pi reads no prompt from stdin) | stdin |
-| `model:` | pi's `provider/id`, e.g. `claude-bridge/claude-sonnet-4-5` | a Claude Code model, e.g. `claude-sonnet-4-5` |
+| `model:` | pi's `provider/id`, e.g. `claude-bridge/claude-sonnet-5-6` | a Claude Code model, e.g. `claude-sonnet-5-6` |
 | `prompt_type: json` with a `schema` | the reply's text is decoded and validated as usual | `--json-schema`; the answer is Claude Code's `structured_output`, then validated as usual. Claude Code accepts only an object schema, so any other (`prompt_type: array`, say) is sent as `{"type": "object", "properties": {"value": <schema>}, "required": ["value"], "additionalProperties": false}` and the answer's `value` is taken |
 | `meta.tokens_sent` / `tokens_received` | input tokens including cache reads and writes / output tokens, summed over the call's model turns | the same, from the result's `usage` |
 | `meta.tokens_cached_in` / `tokens_cache_write` | `usage.cacheRead` / `usage.cacheWrite`, summed the same way, each present only when at least one turn's own usage reported it | `usage.cache_read_input_tokens` / `usage.cache_creation_input_tokens`, summed the same way |
@@ -309,7 +324,7 @@ The child gets the caller's environment minus the variables that make a CLI thin
 | Key | Default | Meaning |
 |---|---|---|
 | `binary` | `pi` / `claude` | The CLI to run: a name on `PATH` or a path. `cof check` and `cof doctor` report it as `binary:<name>` when it is missing |
-| `default_model` | — (the CLI's own default) | Used only for a call that arrives with no model. A run normally resolves one (config `default_model`, `--model`, a document's or effect's `model:`, `provider: "pi:<provider/id>"`), so set that to a model this CLI knows |
+| `default_model` | — (the CLI's own default) | Used when nobody chose a model: no `model:` in the document, no `--model`, no profile's, and no top-level `default_model` in config. A model chosen there goes to this CLI too, so it has to be one the CLI knows |
 | `thinking` | — (pi's default) | `pi` only: `--thinking` level |
 | `stream` | `true` | Whether this call streams its reply (above) — `pi`'s own argv never changes either way; `claude_code` sends plain `--output-format json` when `false` |
 | `timeout_seconds` | the run's adapter timeout | Per-call budget. A CLI retries a failing request on its own before it gives up, which can take minutes |
@@ -338,7 +353,7 @@ A config can give an adapter a name of its own, with settings of its own: a diff
 - **The target.** `adapter` names any adapter `cof list --extensions` shows, except `host_claude` (supplied at run time by `circuitry-mcp`, never built from config) — normalised with `.strip().lower()`. Every other key is one of the target's own settings (`base_url`, `default_model`, `timeout_seconds`, `stream`, and the target's specific keys — `max_tokens`, `api_key_env` (every keyed adapter), `endpoint`/`api_version`, `account_id`, `api_base`, `replies_file`, cyberdiner's own keys, and the CLI keys above: `binary`, `thinking` for `pi`, `unset_env`, `extra_args`, `env`). An alias starts from nothing: it does not inherit the target's own `runtime.adapters.<target>` entry, and it never changes that entry or another alias's. Keys the target doesn't read are ignored, exactly as on the target's own block.
 - **Credentials.** An alias uses its target's credential by default: an alias of `groq` reads `GROQ_API_KEY`. A keyless target (`lmstudio`, `vllm`, `llamacpp`) needs none — several local OpenAI-compatible endpoints in one config need no key at all between them. Any keyed adapter, built-in or alias, accepts its own `api_key_env`, naming the environment variable to read the key from in place of the target's default — so two aliases of the same provider, or two endpoints behind different gateways, can each use their own key in one config. A keyless OpenAI-compatible target (`lmstudio`, `vllm`, `llamacpp`, ...) sends `Authorization: Bearer <value>` once `api_key_env` is set. `api_key_env` must be a string matching `[A-Za-z_][A-Za-z0-9_]*`; a target that doesn't always need a key (a self-hosted OpenAI-compatible one) also accepts the empty string (an explicit "no key", the default for a keyless target); a target that always sends one (`openai`, `anthropic`, `replicate`, `watsonx`, `azure-openai`) rejects `""` too. Anything else is a config error, listed the same way a broken alias is. The named variable is reported by preflight (`missing ['env:<NAME>']`) and masked like any other credential — it never appears in state, events, errors or preflight text.
 - **`api_key_env` is config-only.** Only `runtime.adapters.<name>.api_key_env` from config (user config, or a trusted project config) is honoured. An orchestration document's own attempt to set it — on an alias or a built-in adapter's block — is always ignored, with the warning `runtime.adapters.<name>.api_key_env from <document> ignored: only config chooses which environment variable an adapter's key comes from`; unlike the alias-retarget rule below, this holds whether or not `enabled_adapters` is set. See [the threat model](./threat-model.md) for why: a document run by path can already set `base_url`, and choosing `api_key_env` too would let it point an adapter's Bearer header at any variable in the host's environment, not just that provider's own key.
-- **Selecting it.** Anywhere an effect can name an adapter: `provider: claude_alt`, `provider: "claude_alt:claude-sonnet-4-5"`, `provider_fallbacks`, a document's `adapter:`, `default_adapter`, and a profile's `adapter:`/`provider:` overrides. `meta.adapter` and `fallback_attempts[].adapter` record the alias's own name. `enabled_adapters` lists an alias by its own name, like any adapter.
+- **Selecting it.** Anywhere an effect can name an adapter: `provider: claude_alt`, `provider: "claude_alt:claude-sonnet-5-6"`, `provider_fallbacks`, a document's `adapter:`, `default_adapter`, and a profile's `adapter:`/`provider:` overrides. `meta.adapter` and `fallback_attempts[].adapter` record the alias's own name. `enabled_adapters` lists an alias by its own name, like any adapter.
 - **The name it reports.** Warnings, the preflight label (`adapter:<alias>`, carrying the target's `check()` result, e.g. `missing ['env:GROQ_API_KEY']`), and `effective_settings.sources["adapters.<alias>.timeout_seconds"]` all name the alias. A hint that tells you which config key to set names the alias's own block (ollama's unreachable hint becomes `runtime.adapters.<alias>.base_url`). The wire-protocol label in a request failure stays the target's (`OpenAI-compatible request failed …`). A built-in adapter sees no change. For `pi`/`claude_code` specifically, the child's environment is, in order: the caller's environment, minus the always-removed parent-session variables, minus the alias's `unset_env`, then its `env`. Two aliases in one run each give their own child its own `env`; cof's own environment is never changed.
 - **Errors.** A config error names the alias, and never shows an `env` value:
 
@@ -476,7 +491,7 @@ Evaluates a condition against state and executes exactly one branch (`then` or `
 | `type` | `"if"` | yes | — | `"conditional"` also parses; see [Deprecated spellings](#deprecated-spellings) |
 | `name` | string | no | — | Optional; enables state recording of the decision |
 | `if` | object | yes | — | Condition definition |
-| `if.mode` | string | no | `model` | `model`, `cel` or `decision` |
+| `if.mode` | string | yes | — | `model`, `cel` or `decision` |
 | `if.template` | string | model only | — | LLM evaluates and returns boolean. The runtime wraps it and appends `Answer (yes/no):`, so phrase the ask as yes/no. Reply parsed leniently — `Yes.`, `yes, because …`, `**TRUE**`, `Y` parse as true, `No.`/`false!`/`N` as false (wrapping quotes/markdown/punctuation stripped first); an answer that still doesn't parse raises rather than defaulting to false, so `on_error` applies. Raw reply recorded on `meta.answer` (plus `meta.adapter`/`meta.model`/`meta.tokens_sent`/`meta.tokens_received`, and `meta.tokens_cached_in`/`meta.tokens_cache_write` when the reply carries them) |
 | `if.expr` | string | cel only | — | CEL expression; must use `state.prime.<name>.value` prefix |
 | `if.strict` | bool | no | `false` | cel only. When true, an unset `state.` path whose read decides the result raises instead of making the expression `False` |
@@ -580,7 +595,7 @@ Repeats a `body` of effects for each element of a collection (`each`) or while a
 | `each.as` | string | no | `item` | Variable name for current element in body templates *and* in `mode: cel` expressions inside this loop's own body — see [CEL Expressions](#cel-expressions) |
 | `each.truncate` | bool | no | `false` | `false`: a collection longer than `max_iterations` fails the loop at start (see [Loop termination](#loop-termination)). `true`: process only the first `max_iterations` elements and record `termination: max_iterations_reached` plus `unvisited` instead. |
 | `while` | object | one-of | — | Continuation condition; mutually exclusive with `each` |
-| `while.mode` | string | no | `model` | `model`, `cel` or `decision` |
+| `while.mode` | string | yes (while) | — | `model`, `cel` or `decision` |
 | `while.template` | string | model only | — | LLM returns boolean for continuation decision. The runtime wraps it and appends `If the condition is true, answer yes: the loop runs again. If it is not true, answer no: the loop ends. Answer (yes/no):`, so phrase the ask as a yes/no question whose *yes* means another pass. Parsed the same lenient way as `if.template`; raw reply recorded on `meta.answer` (plus `meta.adapter`/`meta.model`, `meta.tokens_sent`/`meta.tokens_received` for the last check and `meta.tokens_sent_total`/`meta.tokens_received_total` summed across every check this loop made, each with its own `tokens_cached_in`/`tokens_cache_write` pair when a check's reply carries them) on each check |
 | `while.expr` | string | cel only | — | CEL expression against state |
 | `while.strict` | bool | no | `false` | cel only. When true, an unset `state.` path whose read decides the result raises instead of making the expression `False` |
@@ -871,6 +886,19 @@ The built-in prime constrains the plan's step descriptions and every generated e
       template: "Execute: {{prime.goal.propose_steps.value}}"
 ```
 
+**A plan is checked before it runs.** One that isn't a valid orchestration, or
+that has a `use` of a document that can't be found (`ref:`, `path:` or
+`orchestration:`), fails the reflector before any of the plan's steps runs. The
+reason is in the reflector's `meta.error` and `meta.iterations`. The document is
+looked up where the step itself would look, wherever in the plan the `use` is,
+also in an `inline:` child or a branch that wouldn't be taken. Nothing is
+downloaded for it: a library source that was never fetched is named with the
+`cof library refresh` command it needs. Two kinds of `use` are left to the run:
+one whose name still has a Mustache tag in it, and one whose failure an
+`on_error` absorbs, its own (`skip` or `continue`) or that of a `dynamic` or
+`loop` around it. So a plan can't write a document in one step and use it by its
+path in a later one, unless that `use` has such an `on_error`.
+
 A reflector is the effect most worth switching off for a single run: a profile
 with `effects.goal.enabled: false` turns agentic planning off while leaving the
 rest of the orchestration intact — see [Disabling Effects](#disabling-effects).
@@ -956,7 +984,7 @@ Executes a non-LLM side-effect via a named plugin. The plugin runs synchronously
 |-------|------|----------|---------|-------------|
 | `type` | `"tool"` | yes | — | |
 | `name` | string | yes | — | Pattern `^[A-Za-z_][A-Za-z0-9_]*$`; `iter_<N>` reserved; `value`/`meta`/`input`/`prime`/`runtime` reserved |
-| `provider` | string | yes | — | Plugin name: `ffmpeg`, `comfyui` |
+| `provider` | string | yes | — | Plugin name, such as `shell`, `http`, `fs` or `ffmpeg`. An unknown one is an error that lists them all |
 | `prompt` | string | no | — | Primary input text. Mustache-rendered. For comfyui: the image generation prompt |
 | `model` | string | no | — | Model/checkpoint name. For comfyui: checkpoint filename |
 | `params` | object | no | `{}` | Plugin-specific parameters. All string values support Mustache rendering. A leaf anywhere in `params` (any depth, in objects and lists), `{from: <path>}`, passes the value at that path unchanged instead of rendering it (see [Params by reference](#params-by-reference)). Takes precedence over top-level `prompt`/`model`. Quote every `args` entry: an unquoted `0x1`, `off` or `-0` reaches the tool as `1`, `False`, `0` (`cof check` warns) |
@@ -1216,6 +1244,11 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
   names the kind (`context_exceeded`, `unauthorized`, `too_large`, `invalid`,
   ...). It has no `fail_on_error`; it also fails an answer that does not match
   its question, and any redirect (never followed).
+- **`web_search`** (see `docs/plugins/web_search.md`) fails on any answer that
+  isn't a 2xx. A search that finds nothing succeeds, with an empty list.
+- **`meta.warnings`** is a list of what you should know about a call that
+  succeeded, each also logged; absent when there is nothing. Today only
+  `web_search` gives one, when DuckDuckGo has no answer.
 - **Soft-outcome plugins** (`wikipedia`, `dns`, `port_check`,
   `validate_yaml`) keep `ok: true` regardless of outcome and report it on
   their own fields instead: a missing Wikipedia page or an NXDOMAIN lookup
@@ -2461,6 +2494,8 @@ An input `interface.inputs` doesn't declare is never rejected — undeclared ext
 
 An explicit `outputs:` on the `use` effect takes precedence over the child's `interface.outputs`.
 
+On a terminal, `cof run` and `cof run-library` show the declared outputs when a run ends well, each with its name (`null` for one without a value; nothing when none has one). A document that declares none shows the value of the last effect that ran and has one, with its path in the state; an effect under `finally:` counts only when no other has a value. `--print`, `--json`, `--quiet` and `--tail` turn this off, and output that isn't a terminal never has it.
+
 ---
 
 ## Deprecated spellings
@@ -2831,7 +2866,7 @@ unresolved read that decides the result raises instead:
   then:
     - type: tool
       name: close_position
-      tool: webhook
+      provider: webhook
 ```
 
 Without `strict`, a `tick` that failed to produce a `price` would evaluate the
@@ -3052,6 +3087,7 @@ instant it starts, from whichever worker thread runs it:
 | `ok` | On `end`: whether the effect's `meta.error` is `null`. On `run_end`: whether the run succeeded. |
 | `error` | Present only when `ok` is false: the first 500 characters of the effect's (or run's) error text, exactly as it appears in state. |
 | `tokens_sent`, `tokens_received`, `tokens_cached_in`, `tokens_cache_write`, `cost_usd` | On `end` only, in this order, right after `ms` (and after `error` on a failed effect): what this one effect added to `runtime.last_run.totals` -- a `prompt`, an `agent` tool, a *named* model-mode or decision-mode `if`/`while`'s own condition call(s), a `tool`'s own *base* call, and a `tool` or `use` effect's own model-mode `expect:` check, summed over every attempt that ran one, retried ones included (see [Every attempt](#every-attempt-metaattempts)), can carry them. An **unnamed** `if`/`while` has no node of its own to carry a line at all, so its condition's tokens are in neither the totals nor any `end` line. A `use` makes no base call of its own, so its line carries these keys only from its own `expect:` check, none at all without one. Any other effect with no adapter call and no `expect:` check of its own (`dynamic`, plain `loop`/`if`) carries none either. Each key is present only when this effect's own `meta` has it, or its `expect:` check's attempts do (`<field>_total` read before the plain field, so a retried or fallen-back-from prompt's one `end` line carries the sum of every attempt) -- zero included, `null` never. For every finished run, the sum of every `end` line's own value for one of these keys equals that key on `runtime.last_run.totals`; for an interrupted run, the lines written so far are the figures so far. |
+| `warnings` | On a tool's `end` only, last: its `meta.warnings`, when it has any. |
 | `signal` | On `run_end` after an interruption: `SIGINT`, `SIGTERM` or `SIGHUP`. |
 | `level`, `message`, `data` | On `report` only: the [`report`](#report) effect's own rendered `level`/`message`/`data`. `data` is omitted when the report has none; when its compact JSON exceeds 16 KiB, `data_truncated` (that size, in bytes) replaces it instead — a named report still keeps the full value in the shadow state regardless. `report` never carries `id`: it never pairs with a `start`/`end`, since it fires neither — it is never counted as work. `path` is the report's own state path when it is named, otherwise the path of the container it runs in, the same fallback `dispatch`'s own `path` uses for an unnamed loop/dynamic. |
 | `ms`, `tokens_received_estimate`, `chars_received`, `tokens_sent`, `tokens_sent_estimate`, `first_token_ms` | On `progress` only: a streaming [`prompt`](#streaming-adapters-and-a-prompts-live-progress) effect's own throttled update, the same figures `meta.live` carries (minus its timestamps and version). `id` is the open `start` instance for `path`, `null` when there is none. `ms` is time since that `start`; `first_token_ms` is `ms` at the first `progress` line for the instance's *current attempt*, held fixed for that attempt and reset when the next attempt (a retry) delivers its own first delta. Emitted only on a publish a delta caused — never on the write that starts or clears `meta.live` — so a non-streaming adapter's event stream is unchanged. |

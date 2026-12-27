@@ -1097,8 +1097,8 @@ def _override_value(select: Select[str]) -> str | None:
     return value
 
 
-#: Options for the three complexity-switch dropdowns (Scoring/Routing/
-#: Decomposition): leave the resolved config alone, or force the switch on
+#: Options for the four complexity-switch dropdowns (Scoring/Routing/
+#: Decomposition/Splitting): leave the resolved config alone, or force the switch on
 #: or off for this run — the TUI equivalent of --scoring/--routing/--decompose/--split.
 def _switch_options() -> list[tuple[str, str]]:
     return [(f"{NO_OVERRIDE} default", NO_OVERRIDE), ("on", "on"), ("off", "off")]

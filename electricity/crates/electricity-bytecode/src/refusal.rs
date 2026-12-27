@@ -9,7 +9,7 @@
 //! here `true`, so this walker's own tool-provider allow-list
 //! ([`Supported::allows_provider`]) is the only check that can still
 //! fire against an ordinary, hand-written document -- a `tool` effect
-//! naming a provider outside the 13 native ones this build builds.
+//! naming a provider this build has no builder for.
 //! A document's own top-level `adapter:` is no longer refused by this
 //! walker at all: real preflight (#448, #495/#497) checks it the way
 //! `cof run` does instead (runtime-semantics.md §8.2);
@@ -46,12 +46,12 @@
 //! walker runs instead of real preflight rather than a VM capability --
 //! flipped only once real preflight (#448) lands for real.
 //!
-//! Walks the whole compiled tree in document order and stops at the
-//! first node [`RefusalReason`] names -- not a list of every offending
-//! node, matching the CLI's own "the first" framing (one refusal message
-//! per run, same as every other check-failure surface in this
-//! workspace).
+//! Walks the whole compiled tree in document order. A run is refused for
+//! the first node a [`RefusalReason`] names ([`first_unsupported`]: one
+//! refusal message per run, same as every other check-failure surface in
+//! this workspace); [`all_unsupported`] lists every one, for an editor.
 
+use crate::command_tools::is_command_tool;
 use crate::op::{LeafKind, NodeKind, Op};
 use crate::param::ParamNode;
 use crate::path::EffectPath;
@@ -59,12 +59,10 @@ use crate::program::Program;
 use crate::region::{Condition, ExpectCondition, LoopSpec, Region};
 use electricity_value::Value;
 
-/// The process-backed native providers (#448) -- they share one
-/// capability flag ([`Supported::tools_process`]) rather than a flag
-/// each, the way `supported_providers()` in `electricity` (lib)'s own
-/// `src/lib.rs` used to be one shared slice that adding any of them
-/// would otherwise have had to edit.
-const TOOLS_PROCESS_PROVIDERS: &[&str] = &["shell", "awk", "imagemagick", "ffmpeg"];
+/// The providers that run a process, apart from the command tools
+/// ([`crate::command_tools`]) -- both share one capability flag
+/// ([`Supported::tools_process`]).
+const TOOLS_PROCESS_PROVIDERS: &[&str] = &["shell", "ffmpeg", "gpg", "diff_patch", "pdf_render"];
 /// The Python-stdlib-backed native providers (#448) -- pure Rust/
 /// stdlib, no subprocess.
 const TOOLS_STDLIB_PROVIDERS: &[&str] = &["fs", "env_vars", "hash", "uuid", "clock"];
@@ -87,10 +85,6 @@ const TOOL_VALIDATE_YAML_PROVIDERS: &[&str] = &["validate_yaml"];
 /// own does (#448) rather than joining one of the four process/
 /// stdlib/regex/http sets above.
 const TOOL_CEL_PROVIDERS: &[&str] = &["cel"];
-/// The `gh` provider (#722): a pass-through to the `gh` binary, built
-/// on the same subprocess machinery as [`TOOLS_PROCESS_PROVIDERS`] but
-/// with its own flag, since it was added after that set (#719).
-const TOOL_GH_PROVIDERS: &[&str] = &["gh"];
 /// The `systemone` provider (#724): `POST <base_url>/v1/systemone`,
 /// built on the shared HTTP client ([`TOOL_HTTP_PROVIDERS`]'s own
 /// stack) but with its own flag, since it was added after that set.
@@ -231,9 +225,9 @@ pub struct Supported<'a> {
     /// regardless of every other flag here, standing in for the
     /// preflight check M0-H never ran (#451).
     pub preflight: bool,
-    /// Whether the process-backed providers (`shell`, `awk`,
-    /// `imagemagick`, `ffmpeg` -- [`TOOLS_PROCESS_PROVIDERS`]) are
-    /// supported (#448).
+    /// Whether the providers that run a process
+    /// ([`TOOLS_PROCESS_PROVIDERS`] and [`crate::command_tools`]) are
+    /// supported (#448, #1045).
     pub tools_process: bool,
     /// Whether the Python-stdlib-backed providers (`fs`,
     /// `env_vars`, `hash`, `uuid`, `clock` -- [`TOOLS_STDLIB_PROVIDERS`])
@@ -248,8 +242,6 @@ pub struct Supported<'a> {
     pub tool_validate_yaml: bool,
     /// Issue #723: `cel` ([`TOOL_CEL_PROVIDERS`]).
     pub tool_cel: bool,
-    /// Issue #722: `gh` ([`TOOL_GH_PROVIDERS`]).
-    pub tool_gh: bool,
     /// Issue #724: `systemone` ([`TOOL_SYSTEMONE_PROVIDERS`]).
     pub tool_systemone: bool,
     /// Issue #721: `service` ([`TOOL_SERVICE_PROVIDERS`]).
@@ -317,7 +309,6 @@ impl<'a> Supported<'a> {
             tool_http: false,
             tool_validate_yaml: false,
             tool_cel: false,
-            tool_gh: false,
             tool_systemone: false,
             tool_service: false,
             tool_agent: false,
@@ -370,7 +361,7 @@ impl<'a> Supported<'a> {
             declared_prompts: true,
             // issue #448, #495
             preflight: true,
-            // issue #448
+            // issue #448, #1045
             tools_process: true,
             // issue #460
             tools_stdlib: true,
@@ -382,8 +373,6 @@ impl<'a> Supported<'a> {
             tool_validate_yaml: true,
             // issue #723
             tool_cel: true,
-            // issue #722
-            tool_gh: true,
             // issue #724
             tool_systemone: true,
             // issue #721
@@ -412,15 +401,32 @@ impl<'a> Supported<'a> {
         name == "json"
             || self.providers.contains(&name)
             || (self.tools_process && TOOLS_PROCESS_PROVIDERS.contains(&name))
+            || (self.tools_process && is_command_tool(name))
             || (self.tools_stdlib && TOOLS_STDLIB_PROVIDERS.contains(&name))
             || (self.tool_regex && TOOL_REGEX_PROVIDERS.contains(&name))
             || (self.tool_http && TOOL_HTTP_PROVIDERS.contains(&name))
             || (self.tool_validate_yaml && TOOL_VALIDATE_YAML_PROVIDERS.contains(&name))
             || (self.tool_cel && TOOL_CEL_PROVIDERS.contains(&name))
-            || (self.tool_gh && TOOL_GH_PROVIDERS.contains(&name))
             || (self.tool_systemone && TOOL_SYSTEMONE_PROVIDERS.contains(&name))
             || (self.tool_service && TOOL_SERVICE_PROVIDERS.contains(&name))
             || (self.tool_agent && TOOL_AGENT_PROVIDERS.contains(&name))
+    }
+
+    /// Why a `tool` effect with this `provider:` is refused, or `None`.
+    ///
+    /// Issue #511: a provider this build can't dispatch is only ever
+    /// refused when it names a plugin Circuitry itself knows
+    /// (`crate::plugin_names::PLUGIN_NAMES`) -- a cof plugin electricity
+    /// doesn't run yet, like `web_fetch` or `mcp`. A name that isn't a cof
+    /// plugin at all isn't refused here: it falls through to the same
+    /// check `cof run` fails it on, at the same point
+    /// (`electricity_tools::build_plugin`'s own "Unknown plugin" error,
+    /// reached through preflight at the top level or ordinary dispatch
+    /// inside a `use` child/generated plan), never the preview marker.
+    pub fn refused_tool(&self, provider: &str) -> Option<RefusalReason> {
+        let name = normalized_provider(provider);
+        (!self.allows_provider(&name) && crate::plugin_names::PLUGIN_NAMES.contains(&name.as_str()))
+            .then_some(RefusalReason::UnsupportedToolProvider(name))
     }
 }
 
@@ -438,30 +444,39 @@ pub fn first_unsupported(
     decomposition_enabled: bool,
     supported: &Supported<'_>,
 ) -> Option<Refusal> {
+    all_unsupported(program, decomposition_enabled, supported)
+        .into_iter()
+        .next()
+}
+
+/// Every [`Refusal`] in *program*, in document order: what
+/// [`first_unsupported`] takes the first of, for a program that shows a
+/// document rather than runs it (issue #1024). A container that is refused
+/// is looked into all the same.
+pub fn all_unsupported(
+    program: &Program,
+    decomposition_enabled: bool,
+    supported: &Supported<'_>,
+) -> Vec<Refusal> {
+    let mut found = Vec::new();
+    let root = EffectPath::root();
     if decomposition_enabled && !supported.decomposition {
-        return Some(Refusal {
-            path: EffectPath::root(),
-            reason: RefusalReason::DecompositionEnabled,
-        });
+        refuse(&mut found, &root, RefusalReason::DecompositionEnabled);
     }
     if !supported.declared_prompts && !program.prompts.is_empty() {
-        return Some(Refusal {
-            path: EffectPath::root(),
-            reason: RefusalReason::DeclaredPrompts,
-        });
+        refuse(&mut found, &root, RefusalReason::DeclaredPrompts);
     }
     if !supported.preflight {
         if let Some(adapter) = &program.adapter {
             let stripped = electricity_value::pycompat::py_strip(adapter);
             if !stripped.is_empty() {
-                return Some(Refusal {
-                    path: EffectPath::root(),
-                    reason: RefusalReason::DocumentAdapter(stripped.to_string()),
-                });
+                let adapter = stripped.to_string();
+                refuse(&mut found, &root, RefusalReason::DocumentAdapter(adapter));
             }
         }
     }
-    walk_op(&program.root, supported)
+    walk_op(&program.root, supported, &mut found);
+    found
 }
 
 /// A disabled subtree (`op.enabled == false`, only ever set by a
@@ -469,108 +484,82 @@ pub fn first_unsupported(
 /// overrides::apply_effect_overrides`, issue #518) never
 /// executes, so it can't need a capability this build doesn't have:
 /// never refused, regardless of what it contains.
-fn walk_op(op: &Op, supported: &Supported<'_>) -> Option<Refusal> {
+fn walk_op(op: &Op, supported: &Supported<'_>, found: &mut Vec<Refusal>) {
     if !op.enabled {
-        return None;
+        return;
     }
     match &op.kind {
-        NodeKind::Leaf(leaf) => walk_leaf(&op.path, leaf, supported),
-        NodeKind::Control(region) => walk_region(&op.path, region, supported),
+        NodeKind::Leaf(leaf) => walk_leaf(&op.path, leaf, supported, found),
+        NodeKind::Control(region) => walk_region(&op.path, region, supported, found),
     }
 }
 
-fn refusal(path: &EffectPath, reason: RefusalReason) -> Option<Refusal> {
-    Some(Refusal {
+fn refuse(found: &mut Vec<Refusal>, path: &EffectPath, reason: RefusalReason) {
+    found.push(Refusal {
         path: path.clone(),
         reason,
-    })
+    });
 }
 
-fn walk_leaf(path: &EffectPath, leaf: &LeafKind, supported: &Supported<'_>) -> Option<Refusal> {
+fn walk_leaf(
+    path: &EffectPath,
+    leaf: &LeafKind,
+    supported: &Supported<'_>,
+    found: &mut Vec<Refusal>,
+) {
+    let check_expect = |expect: &Option<ExpectCondition>, found: &mut Vec<Refusal>| {
+        if !supported.model_expect && matches!(expect, Some(ExpectCondition::Model { .. })) {
+            refuse(found, path, RefusalReason::ModelExpect);
+        }
+    };
     match leaf {
         LeafKind::Prompt(_prompt_op) => {
             if !supported.prompt {
-                return refusal(path, RefusalReason::Prompt);
+                refuse(found, path, RefusalReason::Prompt);
             }
-            None
         }
         LeafKind::Use(use_op) => {
             if !supported.use_ {
-                return refusal(path, RefusalReason::Use);
+                refuse(found, path, RefusalReason::Use);
             }
-            // Same `expect: {mode: model, ...}` check as `LeafKind::
-            // Tool` below: this walker never read `UseOp::expect` at
-            // all, so a `use` effect with a model-mode `expect:` was
-            // wrongly accepted the moment `use_` turned on, before
-            // `model_expect` had its own flag flipped.
-            if !supported.model_expect
-                && matches!(&use_op.expect, Some(ExpectCondition::Model { .. }))
-            {
-                return refusal(path, RefusalReason::ModelExpect);
-            }
-            None
+            check_expect(&use_op.expect, found);
         }
         LeafKind::Reflector(reflector) => {
-            if supported.reflector {
-                walk_region(path, &reflector.inner, supported)
-            } else {
-                refusal(path, RefusalReason::Reflector)
+            if !supported.reflector {
+                refuse(found, path, RefusalReason::Reflector);
             }
+            walk_region(path, &reflector.inner, supported, found);
         }
         LeafKind::Yield(_) => {
-            if supported.yield_ {
-                None
-            } else {
-                refusal(path, RefusalReason::Yield)
+            if !supported.yield_ {
+                refuse(found, path, RefusalReason::Yield);
             }
         }
         // A report never calls a model and has no capability of its own
         // to gate (#605) -- always supported, no flag needed.
-        LeafKind::Report(_) => None,
+        LeafKind::Report(_) => {}
         LeafKind::Tool(tool) => {
-            if !supported.model_expect
-                && matches!(&tool.expect, Some(ExpectCondition::Model { .. }))
-            {
-                return refusal(path, RefusalReason::ModelExpect);
+            check_expect(&tool.expect, found);
+            if let Some(reason) = supported.refused_tool(&tool.provider) {
+                refuse(found, path, reason);
             }
-            // `plugins/factory.py::build_plugin`'s own normalization,
-            // applied here too so a provider written ` JSON ` is
-            // accepted the same way `cof run` would accept it, and so
-            // the refusal carries the same name a caller's own registry
-            // lookup would miss on.
-            let normalized_provider =
-                electricity_value::pycompat::py_strip(&tool.provider).to_lowercase();
-            // Issue #511: a provider this build can't dispatch is only
-            // ever refused here when it names a plugin Circuitry itself
-            // knows (`crate::plugin_names::PLUGIN_NAMES`) -- a cof
-            // plugin electricity doesn't run yet, like `web_fetch` or
-            // `mcp`. A name that isn't a cof plugin at all isn't
-            // refused by this walker: it falls through to the same
-            // check `cof run` fails it on, at the same point
-            // (`electricity_tools::build_plugin`'s own "Unknown plugin"
-            // error, reached through preflight at the top level or
-            // ordinary dispatch inside a `use` child/generated plan),
-            // never the preview marker.
-            if !supported.allows_provider(&normalized_provider)
-                && crate::plugin_names::PLUGIN_NAMES.contains(&normalized_provider.as_str())
-            {
-                return refusal(
-                    path,
-                    RefusalReason::UnsupportedToolProvider(normalized_provider),
-                );
+            let provider = normalized_provider(&tool.provider);
+            if !supported.secrets && names_a_secret(&tool.params, provider == "http") {
+                refuse(found, path, RefusalReason::SecretReference);
             }
-            if !supported.secrets && names_a_secret(&tool.params, normalized_provider == "http") {
-                return refusal(path, RefusalReason::SecretReference);
+            if !supported.http_save_to && provider == "http" && names_save_to(&tool.params) {
+                refuse(found, path, RefusalReason::HttpSaveTo);
             }
-            if !supported.http_save_to
-                && normalized_provider == "http"
-                && names_save_to(&tool.params)
-            {
-                return refusal(path, RefusalReason::HttpSaveTo);
-            }
-            None
         }
     }
+}
+
+/// `plugins/factory.py::build_plugin`'s own normalization, applied here
+/// too so a provider written ` JSON ` is accepted the same way `cof run`
+/// would accept it, and so the refusal carries the same name a caller's own
+/// registry lookup would miss on.
+fn normalized_provider(provider: &str) -> String {
+    electricity_value::pycompat::py_strip(provider).to_lowercase()
 }
 
 /// Whether an `http` effect's *params* have a `save_to` key (issue #602),
@@ -649,63 +638,54 @@ fn names_a_secret(params: &ParamNode, is_http: bool) -> bool {
 
 /// An `if`'s or `while`'s own condition. A `mode: decision` one is
 /// refused exactly when the tool it asks through is (issue #1000).
-fn refused_condition(
+fn check_condition(
     path: &EffectPath,
     cond: &Condition,
     supported: &Supported<'_>,
-) -> Option<Refusal> {
+    found: &mut Vec<Refusal>,
+) {
     if !supported.model_condition && matches!(cond, Condition::Model { .. }) {
-        return refusal(path, RefusalReason::ModelCondition);
+        refuse(found, path, RefusalReason::ModelCondition);
     }
-    let tool = cond.tool()?;
-    if supported.allows_provider(tool) {
-        return None;
+    if let Some(tool) = cond.tool().filter(|tool| !supported.allows_provider(tool)) {
+        let tool = tool.to_string();
+        refuse(found, path, RefusalReason::UnsupportedToolProvider(tool));
     }
-    refusal(
-        path,
-        RefusalReason::UnsupportedToolProvider(tool.to_string()),
-    )
 }
 
-fn walk_region(path: &EffectPath, region: &Region, supported: &Supported<'_>) -> Option<Refusal> {
+fn walk_region(
+    path: &EffectPath,
+    region: &Region,
+    supported: &Supported<'_>,
+    found: &mut Vec<Refusal>,
+) {
     match region {
-        Region::Block { ops, .. } => ops.iter().find_map(|op| walk_op(op, supported)),
-        Region::Parallel { branches, .. } => branches.iter().find_map(|op| walk_op(op, supported)),
+        Region::Block { ops, .. } | Region::Parallel { branches: ops, .. } => {
+            for op in ops {
+                walk_op(op, supported, found);
+            }
+        }
         Region::TryFinally { body, finally } => {
-            walk_region(path, body, supported).or_else(|| walk_region(path, finally, supported))
+            walk_region(path, body, supported, found);
+            walk_region(path, finally, supported, found);
         }
         Region::If {
             cond, then_, else_, ..
         } => {
-            if let Some(refused) = refused_condition(path, cond, supported) {
-                return Some(refused);
+            check_condition(path, cond, supported, found);
+            walk_region(path, then_, supported, found);
+            if let Some(else_) = else_ {
+                walk_region(path, else_, supported, found);
             }
-            walk_region(path, then_, supported).or_else(|| {
-                else_
-                    .as_ref()
-                    .and_then(|region| walk_region(path, region, supported))
-            })
         }
         Region::Loop { spec, body, .. } => {
             if !supported.loop_ {
-                // A `loop` is refused outright regardless of its own
-                // body or `while:` condition's mode, not a narrower
-                // per-field gap this walker's `{{>`/model-mode checks
-                // would otherwise also catch inside it.
-                return refusal(path, RefusalReason::Loop);
+                refuse(found, path, RefusalReason::Loop);
             }
-            // Once `loop_` is on, a `while:` condition in `mode: model`
-            // needs the same `model_condition` check `Region::If`'s
-            // own `cond` gets above -- this walker never read
-            // `LoopSpec::While`'s own `Condition` at all, so it was
-            // wrongly accepted the moment `loop_` turned on, before
-            // `model_condition` had its own flag flipped.
             if let LoopSpec::While(cond) = spec {
-                if let Some(refused) = refused_condition(path, cond, supported) {
-                    return Some(refused);
-                }
+                check_condition(path, cond, supported, found);
             }
-            walk_region(path, body, supported)
+            walk_region(path, body, supported, found);
         }
     }
 }
@@ -797,11 +777,6 @@ mod tests {
         // this asserts directly rather than against it, the same
         // convention as `tool_http` above.
         assert!(current.tool_validate_yaml);
-        // issue #722: `tool_gh` is `true` now -- asserted directly
-        // rather than against `m0.tool_gh` (always `false`), the one
-        // field this change flips.
-        assert!(current.tool_gh);
-        assert!(!m0.tool_gh);
         // issue #721: `tool_service` is `true` now -- asserted directly
         // rather than against `m0.tool_service` (always `false`), the
         // one field this change flips.
@@ -964,8 +939,6 @@ mod tests {
 
     #[test]
     fn a_shell_provider_is_accepted_once_tools_process_is_set() {
-        // `shell`/`awk`/`imagemagick`/`ffmpeg` share the
-        // `tools_process` flag, not an individual entry in `providers`.
         let tool = leaf_op(
             EffectPath::root().push_name("run"),
             LeafKind::Tool(tool_op_with_provider(
@@ -981,75 +954,37 @@ mod tests {
         assert!(first_unsupported(&program, false, &supported).is_none());
     }
 
+    fn process_tools() -> impl Iterator<Item = &'static str> {
+        let commands = crate::command_tools::COMMAND_TOOLS;
+        let by_hand = TOOLS_PROCESS_PROVIDERS.iter().copied();
+        commands.iter().map(|(name, _)| *name).chain(by_hand)
+    }
+
     #[test]
-    fn awk_imagemagick_and_ffmpeg_are_all_accepted_once_tools_process_is_set() {
-        let supported = Supported {
+    fn every_process_and_command_tool_follows_the_tools_process_flag() {
+        let on = Supported {
             tools_process: true,
             ..m0()
         };
-        for provider in ["awk", "imagemagick", "ffmpeg"] {
-            let tool = leaf_op(
-                EffectPath::root().push_name("run"),
-                LeafKind::Tool(tool_op_with_provider(
-                    provider,
-                    ParamNode::Map(IndexMap::new()),
-                )),
-            );
-            let program = program_with_root(root_block(vec![tool]));
-            assert!(
-                first_unsupported(&program, false, &supported).is_none(),
-                "{provider} should be accepted once tools_process is set"
-            );
+        for provider in process_tools() {
+            let path = EffectPath::root().push_name("run");
+            let tool = tool_op_with_provider(provider, ParamNode::Map(IndexMap::new()));
+            let op = leaf_op(path.clone(), LeafKind::Tool(tool));
+            let program = program_with_root(root_block(vec![op]));
+            assert_eq!(first_unsupported(&program, false, &on), None, "{provider}");
+            let refused = Refusal {
+                path,
+                reason: RefusalReason::UnsupportedToolProvider(provider.to_string()),
+            };
+            assert_eq!(first_unsupported(&program, false, &m0()), Some(refused));
         }
     }
 
     #[test]
-    fn tools_process_providers_are_still_refused_while_the_flag_is_off() {
-        for provider in ["shell", "awk", "imagemagick", "ffmpeg"] {
-            let tool = leaf_op(
-                EffectPath::root().push_name("run"),
-                LeafKind::Tool(tool_op_with_provider(
-                    provider,
-                    ParamNode::Map(IndexMap::new()),
-                )),
-            );
-            let program = program_with_root(root_block(vec![tool]));
-            let refusal = first_unsupported(&program, false, &m0()).unwrap();
-            assert_eq!(
-                refusal.reason,
-                RefusalReason::UnsupportedToolProvider(provider.to_string())
-            );
+    fn every_command_tool_is_a_circuitry_plugin() {
+        for provider in process_tools() {
+            assert!(crate::plugin_names::PLUGIN_NAMES.contains(&provider));
         }
-    }
-
-    #[test]
-    fn a_gh_provider_is_refused_while_tool_gh_is_off() {
-        let tool_path = EffectPath::root().push_name("run");
-        let tool = leaf_op(
-            tool_path.clone(),
-            LeafKind::Tool(tool_op_with_provider("gh", ParamNode::Map(IndexMap::new()))),
-        );
-        let program = program_with_root(root_block(vec![tool]));
-        let refusal = first_unsupported(&program, false, &m0()).unwrap();
-        assert_eq!(
-            refusal.reason,
-            RefusalReason::UnsupportedToolProvider("gh".to_string())
-        );
-        assert_eq!(refusal.path, tool_path);
-    }
-
-    #[test]
-    fn a_gh_provider_is_accepted_once_tool_gh_is_set() {
-        let tool = leaf_op(
-            EffectPath::root().push_name("run"),
-            LeafKind::Tool(tool_op_with_provider("gh", ParamNode::Map(IndexMap::new()))),
-        );
-        let program = program_with_root(root_block(vec![tool]));
-        let supported = Supported {
-            tool_gh: true,
-            ..m0()
-        };
-        assert!(first_unsupported(&program, false, &supported).is_none());
     }
 
     #[test]
@@ -1605,7 +1540,7 @@ mod tests {
 
     #[test]
     fn an_extra_allowed_provider_is_accepted_only_when_listed() {
-        // `ripgrep` (not `sleep`): a real cof plugin this build has no
+        // `web_fetch` (not `sleep`): a real cof plugin this build has no
         // builder for, so it's still refused with the preview marker while absent
         // from *providers* -- unlike `sleep`, which issue #511's own
         // fix no longer refuses at all once it isn't the test-tools
@@ -1616,7 +1551,7 @@ mod tests {
         let tool = leaf_op(
             tool_path.clone(),
             LeafKind::Tool(tool_op_with_provider(
-                "ripgrep",
+                "web_fetch",
                 ParamNode::Map(IndexMap::new()),
             )),
         );
@@ -1625,7 +1560,9 @@ mod tests {
             first_unsupported(&program, false, &m0()).unwrap().path,
             tool_path
         );
-        assert!(first_unsupported(&program, false, &Supported::m0(&["json", "ripgrep"])).is_none());
+        assert!(
+            first_unsupported(&program, false, &Supported::m0(&["json", "web_fetch"])).is_none()
+        );
     }
 
     #[test]

@@ -1096,7 +1096,11 @@ fn written_by(row: &Row, node: &NodeMeta<'_>, ctx: &TrackCtx<'_>) -> String {
                 "http" => {
                     param("url").and_then(|url| crate::plan::format_http_call(param("method"), url))
                 }
-                "shell" => crate::track::rendered_command(node),
+                _ if provider == "shell"
+                    || crate::command_line::command_tool_program(&provider).is_some() =>
+                {
+                    crate::command_line::command_line(node.meta)
+                }
                 _ => None,
             };
             parts.push(provider);
@@ -2729,6 +2733,21 @@ mod tests {
             "local": call("shell", json!({"command": "true"}), json!("ok")),
         }});
         (plan_of(&[("d.yml", &doc)]), state)
+    }
+
+    #[test]
+    fn a_value_of_a_command_tool_names_the_command_line_that_wrote_it() {
+        let doc = "name: d\neffects:\n  - {name: log, type: tool, provider: ripgrep, params: {args: [TODO, src]}}\n";
+        let state = json!({"prime": {"value": "src/a.rs", "meta": {"created_at": at(1), "completed_at": at(1)},
+            "log": {"value": "src/a.rs", "meta": {
+                "created_at": at(1), "completed_at": at(1), "provider": "ripgrep",
+                "params_rendered": {"args": ["TODO", "src"]}, "binary": "/usr/local/bin/rg",
+            }},
+        }});
+        let plan = plan_of(&[("d.yml", doc)]);
+        let shown = screen(&plan, &state, TIME, Some("prime.log"), &[]);
+        let entry = shown.selected.unwrap();
+        assert_eq!(entry.by.as_deref(), Some("ripgrep · rg TODO src"));
     }
 
     #[test]

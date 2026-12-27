@@ -1,0 +1,8 @@
+prime.plan_it.inner.propose_steps:
+  - text: |
+      done: false
+      effects:
+        - {type: use, name: parse, path: parser.yml, on_error: skip}
+        - {type: yield, name: last_step, template: "This runs."}
+    tokens_sent: 10
+    tokens_received: 20

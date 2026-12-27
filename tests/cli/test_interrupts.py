@@ -36,22 +36,6 @@ requires_sighup = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(autouse=True)
-def _restore_process_signal_state():
-    """`sigterm_as_interrupt` mutates process-wide signal handlers and the
-    module-level `CancellationToken` singleton — undo both after every
-    test here, regardless of what the test itself left behind, so this
-    file can never leak state into a test that runs after it."""
-    sigs = [signal.SIGINT, signal.SIGTERM]
-    if hasattr(signal, "SIGHUP"):
-        sigs.append(signal.SIGHUP)
-    previous = {sig: signal.getsignal(sig) for sig in sigs}
-    yield
-    for sig, handler in previous.items():
-        signal.signal(sig, handler)
-    get_token().reset()
-
-
 @requires_sighup
 def test_sighup_left_sig_ign_after_a_cancelled_run_exits() -> None:
     """Whatever cancelled this run — here, a simulated SIGTERM, the same

@@ -12,6 +12,8 @@ use std::path::{Component, Path, PathBuf};
 #[derive(Debug)]
 pub(crate) struct BuiltOptions {
     pub temperature: Option<f64>,
+    /// Whether `temperature` is the 0 that `deterministic` adds.
+    pub temperature_is_from_deterministic: bool,
     pub max_tokens: Option<i64>,
     pub stop: Vec<String>,
     pub params: Value,
@@ -65,7 +67,8 @@ pub(crate) fn build_options(
             ));
         }
     };
-    if temperature.is_none() && deterministic {
+    let temperature_is_from_deterministic = temperature.is_none() && deterministic;
+    if temperature_is_from_deterministic {
         temperature = Some(0.0);
     }
 
@@ -137,6 +140,7 @@ pub(crate) fn build_options(
 
     Ok(BuiltOptions {
         temperature,
+        temperature_is_from_deterministic,
         max_tokens,
         stop,
         params: Value::Dict(params),

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stands in for weasyprint: the "PDF" is the page itself.
+if [ "$1" = --base-url ]; then
+  echo "base url $2"
+  shift 2
+fi
+if grep -q Broken "$1"; then
+  echo "cannot lay out this page" >&2
+  exit 1
+fi
+cp "$1" "$2"

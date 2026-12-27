@@ -1,0 +1,14 @@
+name: c1045-command-tool-params
+effects:
+  - {type: tool, name: cwd, provider: git, params: {args: [--pwd], cwd: work}}
+  - {type: tool, name: stdin, provider: sed, params: {args: [--stdin], stdin: "one\ntwo\n"}}
+  - {type: tool, name: env, provider: docker, params: {args: [--env, TOOL_SETTING]}}
+  - {type: tool, name: no_env, provider: kubectl, params: {args: [--env, TOOL_SETTING]}}
+  - {type: tool, name: parsed, provider: " Pandoc ", params: {args: [--print, '{"pages": [1, 2]}'], parse: json}}
+  - {type: tool, name: nonzero, provider: ripgrep, params: {args: [--fail, 3], allow_nonzero: true}}
+  - {type: tool, name: failed, provider: pytest, on_error: continue, params: {args: [--fail, 2]}}
+  - {type: tool, name: slow, provider: ping, timeout_ms: 1000, on_error: continue, params: {args: [--sleep]}}
+  - {type: tool, name: no_json, provider: yt_dlp, on_error: continue, params: {args: [--print, nothing here], parse: json}}
+  - {type: tool, name: no_list, provider: 7z, on_error: continue, params: {args: "--print x"}}
+  - {type: tool, name: no_mode, provider: exiftool, on_error: continue, params: {args: [--print, x], parse: yaml}}
+  - {type: tool, name: no_dir, provider: linter, on_error: continue, params: {args: [--pwd], cwd: nowhere}}

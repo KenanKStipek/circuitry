@@ -1192,8 +1192,10 @@ pub fn details_for(
             }
         }
     }
-    if let Some(command) = meta.pointer("/params_rendered/command") {
-        meta_summary.push(("command".to_string(), display_value(command)));
+    if let Some(program) = crate::command_line::program(meta)
+        .or_else(|| meta.pointer("/params_rendered/command").map(display_value))
+    {
+        meta_summary.push(("command".to_string(), program));
     }
     // The details pane used to show
     // `command` but never its own `args`, right next to it.
@@ -5512,6 +5514,28 @@ mod tests {
         let details = details_for("prime.ls", &plan, &RunModel::new(), Some(&state_json));
         assert!(details.sent.is_none());
         assert!(details.received.is_none());
+    }
+
+    #[test]
+    fn the_details_of_a_command_tool_name_its_command_and_its_args() {
+        let state_json = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "log": {"value": "ok", "meta": {
+                "created_at": "t0", "completed_at": "t1", "provider": "git", "exit_code": 0,
+                "binary": "/usr/bin/git", "params_rendered": {"args": ["log"]}
+            }}
+        }});
+        let details = details_for(
+            "prime.log",
+            &PlanTree::empty(),
+            &RunModel::new(),
+            Some(&state_json),
+        );
+        let of = |name: &str| {
+            let found = details.meta_summary.iter().find(|(key, _)| key == name);
+            found.map(|(_, value)| value.as_str())
+        };
+        assert_eq!(of("command"), Some("git"));
+        assert_eq!(of("args"), Some("[\"log\"]"));
     }
 
     /// Issue #587: `runtime.state.prompt_sent: sha256` leaves `meta.

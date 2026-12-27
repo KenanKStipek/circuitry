@@ -22,6 +22,7 @@ use crate::observer::{InstanceId, ProgressData};
 use crate::{CancellationToken, Frame, NodeRef, RunContext, RunObserver, Store, VmError};
 use electricity_bytecode::effects::{PromptContent, PromptOp, PromptType, Role};
 use electricity_bytecode::{EffectPath, OnError, Op, ParamNode};
+use electricity_config::default_models;
 use electricity_value::{Dict, Value};
 
 fn key(name: &str) -> Value {
@@ -175,52 +176,73 @@ fn cap_reply_text(text: &str) -> String {
     format!("{truncated}... [truncated, {char_count} chars total]")
 }
 
-/// `_build_attempts`/`_parse_provider_token`.
-fn parse_provider_token(
-    token: &str,
-    default_adapter: &str,
-    default_model: &str,
-) -> (String, String) {
-    let parsed = electricity_value::pycompat::py_strip(token);
-    if parsed.is_empty() {
-        return (default_adapter.to_string(), default_model.to_string());
-    }
-    match parsed.find(':') {
-        None => (parsed.to_string(), default_model.to_string()),
-        Some(idx) => {
-            let adapter_name = electricity_value::pycompat::py_strip(&parsed[..idx]).to_string();
-            let model_name = electricity_value::pycompat::py_strip(&parsed[idx + 1..]);
-            let model_name = if model_name.is_empty() {
-                default_model.to_string()
-            } else {
-                model_name.to_string()
-            };
-            (adapter_name, model_name)
-        }
-    }
+/// `_Attempt`: one entry of a prompt's chain of adapters to try.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Attempt {
+    adapter: String,
+    /// The model that runs, empty when the adapter picks one itself.
+    model: String,
+    /// Whether nobody chose `model`: it is the adapter's built-in default.
+    model_is_built_in: bool,
 }
 
+/// `_parse_provider_token`: `adapter` or `adapter:model` as `(adapter,
+/// model)`, the model empty when the token names none; an empty token is the
+/// run's adapter.
+fn parse_provider_token<'a>(token: &'a str, run_adapter: &'a str) -> (&'a str, &'a str) {
+    let parsed = electricity_value::pycompat::py_strip(token);
+    if parsed.is_empty() {
+        return (run_adapter, "");
+    }
+    let (adapter, model) = parsed.split_once(':').unwrap_or((parsed, ""));
+    (
+        electricity_value::pycompat::py_strip(adapter),
+        electricity_value::pycompat::py_strip(model),
+    )
+}
+
+/// `_build_attempts`: the adapters to try, in order, each with its model. One
+/// that names no model gets *default_model*; when nobody chose that one,
+/// *unchosen* is the global default, and each gets its adapter's own.
 fn build_attempts(
     prompt: &PromptOp,
-    default_adapter: &str,
     default_model: &str,
-) -> Vec<(String, String)> {
-    let mut attempts = vec![(default_adapter.to_string(), default_model.to_string())];
-    if let Some(provider) = &prompt.provider {
-        attempts.insert(
-            0,
-            parse_provider_token(provider, default_adapter, default_model),
-        );
-    }
-    for fallback in &prompt.provider_fallbacks {
-        attempts.push(parse_provider_token(
-            fallback,
-            default_adapter,
-            default_model,
-        ));
-    }
+    unchosen: Option<&str>,
+    run_adapter: &str,
+    run_model: &str,
+    runtime_config: &Value,
+) -> Vec<Attempt> {
+    let attempt = |token: &str| {
+        let (adapter, model) = parse_provider_token(token, run_adapter);
+        let (model, model_is_built_in) = match unchosen {
+            _ if !model.is_empty() => (model.to_string(), false),
+            None => (default_model.to_string(), false),
+            Some(_) if adapter == run_adapter => (
+                run_model.to_string(),
+                default_models::model_argument(adapter, run_model, runtime_config) != run_model,
+            ),
+            Some(global_default) => {
+                let choice =
+                    default_models::unchosen_model(adapter, Some(runtime_config), global_default);
+                (choice.model, choice.built_in)
+            }
+        };
+        Attempt {
+            adapter: adapter.to_string(),
+            model,
+            model_is_built_in,
+        }
+    };
+    let mut attempts: Vec<Attempt> = prompt
+        .provider
+        .iter()
+        .map(String::as_str)
+        .chain([run_adapter])
+        .chain(prompt.provider_fallbacks.iter().map(String::as_str))
+        .map(attempt)
+        .collect();
     let mut seen = std::collections::HashSet::new();
-    attempts.retain(|attempt| seen.insert(attempt.clone()));
+    attempts.retain(|attempt| seen.insert((attempt.adapter.clone(), attempt.model.clone())));
     attempts
 }
 
@@ -504,7 +526,7 @@ async fn generate_with_fallbacks(
     name: &str,
     op_path: &EffectPath,
     prompt: &PromptOp,
-    attempts: &[(String, String)],
+    attempts: &[Attempt],
     prompt_sent: &str,
     built: &options::BuiltOptions,
     messages: &[crate::adapter::ChatMessage],
@@ -524,7 +546,12 @@ async fn generate_with_fallbacks(
     let mut attempts_meta: Vec<Value> = Vec::new();
     let mut last_failure: Option<LastFailure> = None;
 
-    for (adapter_name, model_name) in attempts {
+    for attempt in attempts {
+        let Attempt {
+            adapter: adapter_name,
+            model: model_name,
+            ..
+        } = attempt;
         // `run_tracked`'s own `RunCancelledBySignal` (a `BaseException`)
         // fires at once and is never recorded as an attempt nor
         // absorbed by `on_error` -- the same contract `exec/tool.rs`'s
@@ -599,6 +626,7 @@ async fn generate_with_fallbacks(
             stop: built.stop.clone(),
             params: built.params.clone(),
             deterministic: prompt.deterministic,
+            temperature_is_from_deterministic: built.temperature_is_from_deterministic,
             messages: messages.to_vec(),
             images: images.to_vec(),
             json_schema: json_schema.cloned(),
@@ -775,7 +803,13 @@ async fn generate_with_fallbacks(
         // `on_progress` above), and the timer then sleeps until that
         // update is due.
         let mut generate_fut = std::pin::pin!(adapter_holder.as_ref().generate(
-            model_name,
+            // Empty, the adapter fills in the same name and knows that nobody
+            // asked for it (`default_models::model_argument`).
+            if attempt.model_is_built_in {
+                ""
+            } else {
+                model_name
+            },
             prompt_sent,
             &generate_options,
             &call,
@@ -1300,6 +1334,29 @@ pub(crate) async fn execute_prompt(
     let mut resolved_model = explicit_model
         .map(str::to_string)
         .unwrap_or_else(|| run_ctx.model.to_string());
+    let run_adapter = run_ctx.default_adapter.name();
+    // Nobody chose a model: each adapter in the chain gets its own default,
+    // and the record names the one tried first.
+    let mut unchosen = match explicit_model {
+        Some(_) => None,
+        None => default_models::global_default_if_unchosen(run_ctx.runtime_config),
+    };
+    let attempts_with = |model: &str, unchosen: Option<&str>| {
+        build_attempts(
+            prompt,
+            model,
+            unchosen,
+            run_adapter,
+            run_ctx.model,
+            run_ctx.runtime_config,
+        )
+    };
+    let mut recorded_adapter = run_adapter.to_string();
+    if unchosen.is_some() {
+        let first = attempts_with(&resolved_model, unchosen).swap_remove(0);
+        recorded_adapter = first.adapter;
+        resolved_model = first.model;
+    }
     let mut model_reason = if explicit_model.is_some() {
         "explicit"
     } else {
@@ -1309,12 +1366,7 @@ pub(crate) async fn execute_prompt(
 
     set_leaf(store, &meta_node, "created_at", now_iso());
     set_leaf(store, &meta_node, "completed_at", Value::None);
-    set_leaf(
-        store,
-        &meta_node,
-        "adapter",
-        Value::Str(run_ctx.default_adapter.name().to_string()),
-    );
+    set_leaf(store, &meta_node, "adapter", Value::Str(recorded_adapter));
     set_leaf(
         store,
         &meta_node,
@@ -1418,6 +1470,13 @@ pub(crate) async fn execute_prompt(
         set_leaf(store, &meta_node, "complexity", complexity_value.clone());
     }
     if let Some(routed) = routed_model {
+        unchosen = None;
+        set_leaf(
+            store,
+            &meta_node,
+            "adapter",
+            Value::Str(run_adapter.to_string()),
+        );
         resolved_model = routed;
         model_reason = "router".to_string();
         set_leaf(
@@ -1613,6 +1672,7 @@ pub(crate) async fn execute_prompt(
             crate::decompose::Posture::Dispatch { fallback_model } => {
                 if let Some(model) = fallback_model {
                     dispatch_model = model;
+                    unchosen = None;
                 }
             }
         }
@@ -1736,7 +1796,7 @@ pub(crate) async fn execute_prompt(
         .filter_map(|v| v.as_str().map(str::to_string))
         .collect();
 
-    let attempts = build_attempts(prompt, run_ctx.default_adapter.name(), &dispatch_model);
+    let attempts = attempts_with(&dispatch_model, unchosen);
     let call_path = effect_path.clone();
 
     let mut attempts_meta_outer: Vec<Value> = Vec::new();
@@ -2337,48 +2397,72 @@ mod tests {
     }
 
     #[test]
-    fn parse_provider_token_blank_gives_the_default_pair() {
-        assert_eq!(
-            parse_provider_token("", "scripted", "m"),
-            ("scripted".to_string(), "m".to_string())
-        );
-        assert_eq!(
-            parse_provider_token("   ", "scripted", "m"),
-            ("scripted".to_string(), "m".to_string())
-        );
+    fn parse_provider_token_blank_is_the_runs_adapter() {
+        assert_eq!(parse_provider_token("", "scripted"), ("scripted", ""));
+        assert_eq!(parse_provider_token("   ", "scripted"), ("scripted", ""));
     }
 
     #[test]
-    fn parse_provider_token_with_no_colon_keeps_the_default_model() {
-        assert_eq!(
-            parse_provider_token("other", "scripted", "m"),
-            ("other".to_string(), "m".to_string())
-        );
+    fn parse_provider_token_with_no_colon_names_no_model() {
+        assert_eq!(parse_provider_token("other", "scripted"), ("other", ""));
     }
 
     #[test]
     fn parse_provider_token_splits_on_the_first_colon_and_strips_both_halves() {
-        assert_eq!(
-            parse_provider_token(" a : b ", "scripted", "m"),
-            ("a".to_string(), "b".to_string())
-        );
-        // `a:` -- an empty model half falls back to the default model.
-        assert_eq!(
-            parse_provider_token("a:", "scripted", "m"),
-            ("a".to_string(), "m".to_string())
-        );
+        assert_eq!(parse_provider_token(" a : b ", "scripted"), ("a", "b"));
+        // `a:` -- an empty model half names no model.
+        assert_eq!(parse_provider_token("a:", "scripted"), ("a", ""));
         // A later colon (inside the model half) is kept, not split on.
-        assert_eq!(
-            parse_provider_token("a:b:c", "scripted", "m"),
-            ("a".to_string(), "b:c".to_string())
-        );
+        assert_eq!(parse_provider_token("a:b:c", "scripted"), ("a", "b:c"));
     }
 
     #[test]
     fn parse_provider_token_never_lowercases_the_adapter_half() {
         assert_eq!(
-            parse_provider_token("Scripted:M2", "scripted", "m"),
-            ("Scripted".to_string(), "M2".to_string())
+            parse_provider_token("Scripted:M2", "scripted"),
+            ("Scripted", "M2")
+        );
+    }
+
+    /// [`build_attempts`] for a run whose model `m` somebody chose.
+    fn chosen_attempts(op: &PromptOp) -> Vec<(String, String)> {
+        build_attempts(op, "m", None, "scripted", "m", &Value::None)
+            .into_iter()
+            .map(|attempt| (attempt.adapter, attempt.model))
+            .collect()
+    }
+
+    #[test]
+    fn build_attempts_gives_each_adapter_its_own_default_when_nobody_chose() {
+        let mut runtime = Dict::new();
+        runtime.insert(
+            key(default_models::UNCHOSEN_MODEL_KEY),
+            Value::from("llama3.1:8b"),
+        );
+        let mut op = prompt_op();
+        op.provider = Some("groq".to_string());
+        op.provider_fallbacks = vec!["claude_code".to_string(), "xai:mine".to_string()];
+        let attempts = build_attempts(
+            &op,
+            "llama3.1:8b",
+            Some("llama3.1:8b"),
+            "ollama",
+            "llama3.1:8b",
+            &Value::Dict(runtime),
+        );
+        let attempt = |adapter: &str, model: &str, model_is_built_in| Attempt {
+            adapter: adapter.to_string(),
+            model: model.to_string(),
+            model_is_built_in,
+        };
+        assert_eq!(
+            attempts,
+            vec![
+                attempt("groq", default_models::built_in_default("groq"), true),
+                attempt("ollama", "llama3.1:8b", false),
+                attempt("claude_code", "", false),
+                attempt("xai", "mine", false),
+            ]
         );
     }
 
@@ -2387,7 +2471,7 @@ mod tests {
         let mut op = prompt_op();
         op.provider = Some("scripted:other".to_string());
         assert_eq!(
-            build_attempts(&op, "scripted", "m"),
+            chosen_attempts(&op),
             vec![
                 ("scripted".to_string(), "other".to_string()),
                 ("scripted".to_string(), "m".to_string()),
@@ -2400,7 +2484,7 @@ mod tests {
         let mut op = prompt_op();
         op.provider_fallbacks = vec!["scripted:m2".to_string(), "scripted:m3".to_string()];
         assert_eq!(
-            build_attempts(&op, "scripted", "m"),
+            chosen_attempts(&op),
             vec![
                 ("scripted".to_string(), "m".to_string()),
                 ("scripted".to_string(), "m2".to_string()),
@@ -2417,7 +2501,7 @@ mod tests {
         // `provider:` duplicates the (default adapter, default model)
         // pair build_attempts starts from -- kept once, at the front.
         assert_eq!(
-            build_attempts(&op, "scripted", "m"),
+            chosen_attempts(&op),
             vec![
                 ("scripted".to_string(), "m".to_string()),
                 ("scripted".to_string(), "m2".to_string()),

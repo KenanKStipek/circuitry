@@ -1,0 +1,14 @@
+{
+  "spec_case": "issue #1045 (the command tools)",
+  "description": "Every command tool runs the command its own `runtime.plugins.<name>.binary` names, here one small script for all of them, with the arguments as they are in the document: a template, a number, an empty one and one with spaces and quotes.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "cli_args": [
+    "-e",
+    "word=it's a \"word\""
+  ],
+  "expect": "success"
+}

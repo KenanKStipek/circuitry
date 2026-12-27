@@ -1,0 +1,5 @@
+name: c1017-claude-code-no-model
+effects:
+  - type: prompt
+    name: greeting
+    template: "say hello"

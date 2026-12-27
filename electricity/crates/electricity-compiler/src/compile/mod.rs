@@ -46,6 +46,13 @@ pub(crate) struct Ctx {
     /// extra parameter at all; every function already threading `ctx`
     /// through reaches it for free.
     pub(crate) origin: DocumentOrigin,
+    /// Where the effect being compiled is, `prime.effects[0].then[1]`; after
+    /// an error, the one it is in.
+    pub(crate) at: Option<String>,
+    /// Whether a `use: ref:`, which electricity can't run, is an error, as
+    /// it is for a run and a check. [`crate::inspect`] tells it apart from a
+    /// mistake in the document.
+    pub(crate) refuse_refs: bool,
 }
 
 impl Ctx {
@@ -54,6 +61,8 @@ impl Ctx {
             next_loop_id: 0,
             depth: 0,
             origin,
+            at: None,
+            refuse_refs: true,
         }
     }
 
@@ -88,14 +97,29 @@ pub fn compile_document(
     document: &Value,
     origin: &DocumentOrigin,
 ) -> Result<Program, CompileError> {
+    compile_with(&mut Ctx::new(origin.clone()), document)
+}
+
+/// [`compile_document`] for an editor: a `use: ref:` is no error, and an
+/// error comes with the path of the effect it is in, if it is in one.
+pub(crate) fn compile_for_inspect(
+    document: &Value,
+    origin: &DocumentOrigin,
+) -> Result<Program, (CompileError, Option<String>)> {
+    let mut ctx = Ctx::new(origin.clone());
+    ctx.refuse_refs = false;
+    compile_with(&mut ctx, document).map_err(|err| (err, ctx.at))
+}
+
+fn compile_with(ctx: &mut Ctx, document: &Value) -> Result<Program, CompileError> {
+    let origin = &ctx.origin.clone();
     crate::state_ns::validate_bare_input_refs(document)?;
-    secrets::check_runtime_env_secrets(document, matches!(origin, DocumentOrigin::File { .. }))?;
+    secrets::check_runtime_env_secrets(document, origin.trusted())?;
 
     let declared_prompts = prompt_files::compile_declared_prompts(document, origin)?;
     compose::check_prompt_composition(document, &declared_prompts, origin)?;
 
     let root_path = EffectPath::root();
-    let mut ctx = Ctx::new(origin.clone());
 
     let top_effects = dict_get(document, "effects");
     let effects = if top_effects.is_some_and(crate::state_ns::is_truthy) {
@@ -108,7 +132,7 @@ pub fn compile_document(
 
     let mut seen_names: BTreeMap<String, String> = BTreeMap::new();
     let compiled_effects = containers::compile_effects_in_scope(
-        &mut ctx,
+        ctx,
         effects,
         &root_path,
         "prime",
@@ -121,7 +145,7 @@ pub fn compile_document(
     let finally_present = finally_raw.is_some_and(crate::state_ns::is_truthy);
     let compiled_finally = if finally_present {
         containers::compile_effects_in_scope(
-            &mut ctx,
+            ctx,
             finally_raw.unwrap(),
             &root_path,
             "prime",

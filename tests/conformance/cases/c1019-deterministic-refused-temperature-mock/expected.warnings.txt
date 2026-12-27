@@ -1,0 +1,3 @@
+WARNING: prompt 'left_out': adapter 'anthropic' left out the temperature 0 that deterministic adds: model 'claude-sonnet-5' takes none, so its replies can differ
+WARNING: prompt 'openai': adapter 'openai' left out the temperature 0 that deterministic adds: model 'gpt-6-luna' takes none while it reasons, so its replies can differ
+WARNING: prompt 'openrouter': adapter 'openrouter' left out the temperature 0 that deterministic adds: model '~openai/gpt-luna-latest' takes none while it reasons, so its replies can differ

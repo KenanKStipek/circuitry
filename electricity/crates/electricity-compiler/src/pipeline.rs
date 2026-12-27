@@ -22,9 +22,10 @@
 //! `"Orchestration validation failed:"`-prefixed shape structural and
 //! concurrency-*group* errors share.
 
+use crate::finding::{Finding, messages};
 use crate::{
     CheckOptions, CheckReport, DocumentOrigin, RunCheckError, compile_document, compose, cycles,
-    digest, groups, lint, load, load_document, structural_errors, unknown_key_warnings,
+    digest, groups, lint, load, load_document, structural, structural_errors,
 };
 use electricity_bytecode::{DocumentInfo, Program};
 use electricity_value::{Dict, Value};
@@ -61,7 +62,7 @@ fn runtime_block(document: &Value) -> Option<&Value> {
 /// this reduces to the document's own `runtime:` block verbatim for
 /// every golden case -- the config-file merge is exercised by the CLI
 /// alone.
-fn merged_runtime_block(options: &CheckOptions, document: &Value) -> Option<Value> {
+pub(crate) fn merged_runtime_block(options: &CheckOptions, document: &Value) -> Option<Value> {
     let document_runtime = runtime_block(document);
     electricity_config::merge_runtime(options.config_runtime.as_ref(), document_runtime)
 }
@@ -311,7 +312,7 @@ fn resolve_document_dir(path: &Path) -> PathBuf {
     resolved.parent().unwrap_or(&resolved).to_path_buf()
 }
 
-fn document_origin(path: &Path) -> (DocumentOrigin, PathBuf, PathBuf) {
+pub(crate) fn document_origin(path: &Path) -> (DocumentOrigin, PathBuf, PathBuf) {
     let document_dir = resolve_document_dir(path);
     let confinement_root = crate::project_root::default_project_root(&document_dir);
     (
@@ -847,118 +848,100 @@ fn declared_type_outcome(
 /// reports `ok: true` here while `cof check` reports `ok: false` for the
 /// same file (electricity/DESIGN.md §13).
 pub fn check_report(path: &Path, options: &CheckOptions) -> CheckReport {
+    let failed = |message: String| CheckReport {
+        ok: false,
+        errors: vec![message],
+        warnings: Vec::new(),
+    };
     let text = match load::read_universal_newlines(path) {
         Ok(text) => text,
-        Err(err) => {
-            return CheckReport {
-                ok: false,
-                errors: vec![err.0],
-                warnings: Vec::new(),
-            };
-        }
+        Err(err) => return failed(err.0),
     };
-    if text.trim_matches(is_python_strip_whitespace).is_empty() {
-        return CheckReport {
-            ok: false,
-            errors: vec!["Orchestration file is empty.".to_string()],
-            warnings: Vec::new(),
-        };
+    if let Some(message) = empty_text_error(&text) {
+        return failed(message);
     }
-
     let document = match load_document(path) {
         Ok(document) => document,
-        Err(err) => {
-            return CheckReport {
-                ok: false,
-                errors: vec![err.0],
-                warnings: Vec::new(),
-            };
-        }
+        Err(err) => return failed(err.0),
     };
-
-    let document_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned());
-    let mut warnings = lint::lint_warnings(&document);
-    warnings.extend(unknown_key_warnings(&document));
-    if let Some(name) = &document_name {
-        warnings.extend(host_setting_warnings(&document, name));
-    }
-
-    let errors = structural_errors(&document);
-    if !errors.is_empty() {
-        return CheckReport {
-            ok: false,
-            errors,
-            warnings,
-        };
-    }
-
     let (origin, _document_dir, _confinement_root) = document_origin(path);
+    let checked = check_document(&document, Some(path), &origin, options, |document| {
+        compile_document(document, &origin).map_err(|err| (err, None))
+    });
+    CheckReport {
+        ok: checked.errors.is_empty(),
+        errors: messages(checked.errors),
+        warnings: messages(checked.warnings),
+    }
+}
 
-    let program = match compile_document(&document, &origin) {
-        Ok(program) => program,
-        Err(err) => {
-            return CheckReport {
-                ok: false,
-                errors: vec![err.0],
-                warnings,
-            };
+/// What a check says of a file with nothing in it, before it is parsed.
+pub(crate) fn empty_text_error(text: &str) -> Option<String> {
+    text.trim_matches(is_python_strip_whitespace)
+        .is_empty()
+        .then(|| "Orchestration file is empty.".to_string())
+}
+
+/// What [`check_document`] found, and what the document compiled to.
+#[derive(Default)]
+pub(crate) struct Checked {
+    pub errors: Vec<Finding>,
+    pub warnings: Vec<Finding>,
+    pub program: Option<Program>,
+}
+
+/// [`check_report`]'s own order for a document that is loaded. *path* names
+/// it; a document of [`DocumentOrigin::Text`] is checked without a look at
+/// the disk.
+pub(crate) fn check_document(
+    document: &Value,
+    path: Option<&Path>,
+    origin: &DocumentOrigin,
+    options: &CheckOptions,
+    compile: impl FnOnce(&Value) -> Result<Program, (crate::CompileError, Option<String>)>,
+) -> Checked {
+    let at_top = |message| Finding::at("", message);
+    let mut checked = Checked::default();
+    let (unknown_errors, unknown_warnings) = structural::unknown_keys(document);
+    checked.warnings = lint::lint_findings(document);
+    checked.warnings.extend(unknown_warnings);
+    if let Some(name) = path.and_then(Path::file_name) {
+        let settings = host_setting_warnings(document, &name.to_string_lossy());
+        checked.warnings.extend(settings.into_iter().map(at_top));
+    }
+
+    checked.errors = structural::structural_findings(document, unknown_errors);
+    if !checked.errors.is_empty() {
+        return checked;
+    }
+
+    let program = match compile(document) {
+        Ok(program) => &*checked.program.insert(program),
+        Err((err, at)) => {
+            checked.errors = vec![Finding::at(at.unwrap_or_default(), err.0)];
+            return checked;
         }
     };
-    warnings.extend(compose::tree_sibling_warnings(
-        &document,
-        &origin,
-        &program.prompts,
-    ));
+    let siblings = compose::tree_sibling_warnings(document, origin, &program.prompts);
+    checked.warnings.extend(siblings.into_iter().map(at_top));
 
-    let merged_runtime = merged_runtime_block(options, &document);
-    let config_errors = concurrency_config_errors(merged_runtime.as_ref());
-    if !config_errors.is_empty() {
-        return CheckReport {
-            ok: false,
-            errors: config_errors,
-            warnings,
-        };
+    // The first of these that finds something is what is reported.
+    let merged_runtime = merged_runtime_block(options, document);
+    let runtime = merged_runtime.as_ref();
+    let mut errors = concurrency_config_errors(runtime);
+    if errors.is_empty() {
+        errors = electricity_config::prompt_sent_errors(runtime);
+        errors.extend(electricity_config::parsed_stdout_errors(runtime));
     }
-
-    let mut state_errors = electricity_config::prompt_sent_errors(merged_runtime.as_ref());
-    state_errors.extend(electricity_config::parsed_stdout_errors(
-        merged_runtime.as_ref(),
-    ));
-    if !state_errors.is_empty() {
-        return CheckReport {
-            ok: false,
-            errors: state_errors,
-            warnings,
-        };
+    if errors.is_empty() {
+        errors = groups::unknown_group_errors(program, &concurrency_group_names(runtime));
     }
-
-    let known_groups = concurrency_group_names(merged_runtime.as_ref());
-    let group_errors = groups::unknown_group_errors(&program, &known_groups);
-    if !group_errors.is_empty() {
-        return CheckReport {
-            ok: false,
-            errors: group_errors,
-            warnings,
-        };
+    if errors.is_empty() && !matches!(origin, DocumentOrigin::Text) {
+        let cycle = cycles::detect_cycles(document, path, None, options.config_runtime.as_ref());
+        errors.extend(cycle.err().map(|err| err.0));
     }
-
-    if let Err(err) =
-        cycles::detect_cycles(&document, Some(path), None, options.config_runtime.as_ref())
-    {
-        return CheckReport {
-            ok: false,
-            errors: vec![err.0],
-            warnings,
-        };
-    }
-
-    CheckReport {
-        ok: true,
-        errors: Vec::new(),
-        warnings,
-    }
+    checked.errors = errors.into_iter().map(at_top).collect();
+    checked
 }
 
 /// A loaded, not-yet-checked document -- [`prepare_document`]'s own

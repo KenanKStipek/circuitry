@@ -32,6 +32,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..curl_support import curl_error_code, curl_failure_message, run_curl
+from ..default_models import (
+    DEFAULT_MODELS,
+    built_in_default,
+    unknown_default_model_hint,
+)
 from ..preflight import CheckResult
 from ._retry import AdapterCallError, classify_curl_exit
 from .base import GenerateOptions, GenerateResult, ignored_options_warning
@@ -102,7 +107,7 @@ def _get_token(api_key: str, *, timeout_seconds: int) -> str:
 class WatsonXAdapter:
     name: str = "watsonx"
     base_url: str = ""  # resolved from WATSONX_REGION when empty
-    default_model: str = "meta-llama/llama-3-3-70b-instruct"
+    default_model: str = DEFAULT_MODELS["watsonx"]
     api_version: str = "2024-03-14"
     api_key_env: str = "WATSONX_API_KEY"
 
@@ -157,6 +162,7 @@ class WatsonXAdapter:
             raise RuntimeError("curl is not installed or not on PATH") from exc
 
         if proc.returncode != 0:
+            retry_info = classify_curl_exit(proc.returncode, proc.stderr)
             raise AdapterCallError(
                 curl_failure_message(
                     source="watsonx",
@@ -165,9 +171,16 @@ class WatsonXAdapter:
                     returncode=proc.returncode,
                     stdout=proc.stdout,
                     stderr=proc.stderr,
+                    hint=unknown_default_model_hint(
+                        self.name,
+                        asked_for=model,
+                        built_in=built_in_default(self),
+                        status=retry_info.status,
+                        body=proc.stdout,
+                    ),
                     secrets=[api_key, token],
                 ),
-                retry_info=classify_curl_exit(proc.returncode, proc.stderr),
+                retry_info=retry_info,
                 error_code=curl_error_code(proc.stdout, [api_key, token]),
             )
 

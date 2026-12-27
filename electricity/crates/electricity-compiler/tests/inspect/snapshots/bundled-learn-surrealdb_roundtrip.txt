@@ -1,0 +1,30 @@
+name "surrealdb_roundtrip" 21:7-21:26
+tool create_record 36:11-36:24 [effects[0]] 36:5-44:35
+    state prime.create_record
+    field name 36:5-36:9 = 36:11-36:24
+    field type 37:5-37:9 = 37:11-37:15
+    field provider 38:5-38:13 = 38:15-38:24
+    field params 39:5-39:11 = 40:7-44:35
+    reads input.name 43:22-43:32 in effects[0].params.data.name.from -> -
+    reads input.score 44:23-44:34 in effects[0].params.data.score.from -> -
+tool select_record 46:11-46:24 [effects[1]] 46:5-51:51
+    state prime.select_record
+    field name 46:5-46:9 = 46:11-46:24
+    field type 47:5-47:9 = 47:11-47:15
+    field provider 48:5-48:13 = 48:15-48:24
+    field params 49:5-49:11 = 50:7-51:51
+    reads prime.create_record.value.id 51:22-51:50 in effects[1].params.target.from -> effects[0]
+tool result 53:11-53:17 [effects[2]] 53:5-60:30
+    state prime.result
+    field name 53:5-53:9 = 53:11-53:17
+    field type 54:5-54:9 = 54:11-54:15
+    field provider 55:5-55:13 = 55:15-55:18
+    field params 56:5-56:11 = 57:7-60:30
+    reads prime.select_record.value 58:9-58:40 in effects[2].params.expr -> effects[1]
+    reads prime.create_record.value.name 58:52-58:88 in effects[2].params.expr -> effects[0]
+    reads prime.select_record.value 59:12-59:43 in effects[2].params.expr -> effects[1]
+    reads prime.create_record.value.score 59:56-59:93 in effects[2].params.expr -> effects[0]
+input name string required 26:5-26:9
+input score string required 30:5-30:10
+unsupported Tool "surrealdb" [effects[0].provider] 38:15-38:24 electricity <version> is a preview and can't run this orchestration: prime.create_record is a tool effect with provider "surrealdb"; use `cof run` instead
+unsupported Tool "surrealdb" [effects[1].provider] 48:15-48:24 electricity <version> is a preview and can't run this orchestration: prime.select_record is a tool effect with provider "surrealdb"; use `cof run` instead

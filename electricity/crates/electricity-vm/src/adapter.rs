@@ -114,6 +114,10 @@ pub struct GenerateOptions {
     /// provider unchanged, in whatever slot its own API keeps them.
     pub params: Value,
     pub deterministic: bool,
+    /// Whether `temperature` is the 0 that `deterministic` adds: an adapter
+    /// leaves that one out for a model that refuses it, and never one the
+    /// document set.
+    pub temperature_is_from_deterministic: bool,
     pub messages: Vec<ChatMessage>,
     pub images: Vec<ImageInput>,
     pub json_schema: Option<Value>,
@@ -127,6 +131,7 @@ impl Default for GenerateOptions {
             stop: Vec::new(),
             params: Value::None,
             deterministic: false,
+            temperature_is_from_deterministic: false,
             messages: Vec::new(),
             images: Vec::new(),
             json_schema: None,

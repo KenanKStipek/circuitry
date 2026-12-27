@@ -59,6 +59,7 @@ class AzureOpenAIAdapter:
             base_url=endpoint,
             api_key_env="",
             default_model=self.default_model,
+            name=self.name,
             streams=self.streams,
             chat_completions_path=(
                 "/openai/deployments/{model}/chat/completions"

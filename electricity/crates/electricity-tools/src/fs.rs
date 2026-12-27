@@ -91,6 +91,7 @@ pub(crate) fn os_error(err: &io::Error, path_display: &str) -> ToolError {
         1 => PyExc::PermissionError,     // EPERM
         2 => PyExc::FileNotFoundError,   // ENOENT
         13 => PyExc::PermissionError,    // EACCES
+        17 => PyExc::FileExistsError,    // EEXIST
         21 => PyExc::IsADirectoryError,  // EISDIR
         20 => PyExc::NotADirectoryError, // ENOTDIR
         _ => PyExc::OSError,
@@ -484,7 +485,7 @@ pub(crate) fn preview_marker_codec_error(name: &str) -> ToolError {
 
 /// `read_text()`'s own universal-newline translation: `\r\n` and a
 /// lone `\r` both become `\n`.
-fn universal_newlines(text: &str) -> String {
+pub(crate) fn universal_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
@@ -584,7 +585,7 @@ pub(crate) fn py_is_file(path: &Path, display: &str) -> Result<bool, ToolError> 
 /// recurse into the parent and retry; on any other `OSError`, swallow
 /// it only if *path* already is a directory (the race-safe `exist_ok`
 /// case), else report *path* itself.
-fn mkdir_parents(path: &Path) -> Result<(), ToolError> {
+pub(crate) fn mkdir_parents(path: &Path) -> Result<(), ToolError> {
     let display = path.to_string_lossy().into_owned();
     match std::fs::create_dir(path) {
         Ok(()) => Ok(()),

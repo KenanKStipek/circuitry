@@ -1,5 +1,5 @@
-"""electricity's and oscilloscope's Cargo workspace versions must always
-equal pyproject.toml's (#359, #420) — regex rather than ``tomllib``/a TOML
+"""The Cargo workspace versions of electricity, oscilloscope and studio must
+always equal pyproject.toml's (#359, #420, #1026) — regex rather than ``tomllib``/a TOML
 dependency to parse, since ``tomllib`` is stdlib only from Python 3.11 and
 CI tests 3.10 too (see ``tests/test_py_typed.py`` for the same pattern).
 
@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-WORKSPACES = ("electricity", "oscilloscope")
+WORKSPACES = ("electricity", "oscilloscope", "studio")
 
 
 def _pyproject_version() -> str:

@@ -1,0 +1,50 @@
+name: c1045-gpg-diff-patch-pdf
+effects:
+  - type: tool
+    name: locked
+    provider: gpg
+    params: {mode: encrypt, recipient: someone, input: "Hello", passphrase: circuitry-test-fake-passphrase-1045}
+  - type: tool
+    name: opened
+    provider: gpg
+    params: {mode: decrypt, input: "{{{prime.locked.value}}}", passphrase: circuitry-test-fake-passphrase-1045}
+  - type: tool
+    name: not_signed
+    provider: gpg
+    on_error: continue
+    params: {mode: sign, input: "Hello", passphrase: circuitry-test-fake-passphrase-1045}
+  - type: tool
+    name: no_passphrase
+    provider: gpg
+    on_error: continue
+    params: {mode: decrypt, input: "Uryyb"}
+  - type: tool
+    name: diff
+    provider: diff_patch
+    params: {from: "one\ntwo\nthree\n", to: "one\n2\nthree", from_label: old, to_label: new, context: 1}
+  - type: tool
+    name: patched
+    provider: diff_patch
+    params: {mode: patch, patch: "{{{prime.diff.value}}}", target: notes.txt}
+  - type: tool
+    name: not_patched
+    provider: diff_patch
+    on_error: continue
+    params: {mode: patch, patch: "{{{prime.diff.value}}}", target: missing.txt}
+  - type: tool
+    name: page
+    provider: pdf_render
+    params: {input: page.html, from_path: true, output: scratch/page.pdf, base_url: "https://example.com/"}
+  - type: tool
+    name: page_text
+    provider: fs
+    params: {mode: read, path: scratch/page.pdf}
+  - type: tool
+    name: no_page
+    provider: pdf_render
+    on_error: continue
+    params: {input: "<h1>Broken</h1>", output: scratch/other.pdf}
+  - type: tool
+    name: cleared
+    provider: fs
+    params: {mode: delete, path: scratch, recursive: true}

@@ -270,28 +270,7 @@ fn command_text(path: &str, ctx: &Ctx<'_>) -> String {
     let Some(node) = ctx.flat.get(path) else {
         return String::new();
     };
-    let Some(command) = node
-        .meta
-        .pointer("/params_rendered/command")
-        .and_then(Value::as_str)
-    else {
-        return String::new();
-    };
-    let args = node
-        .meta
-        .pointer("/params_rendered/args")
-        .and_then(Value::as_array)
-        .map(|args| {
-            args.iter()
-                .map(crate::render::display_value)
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .filter(|a| !a.is_empty());
-    match args {
-        Some(args) => format!("{command} {args}"),
-        None => command.to_string(),
-    }
+    crate::command_line::command_line(node.meta).unwrap_or_default()
 }
 
 fn station_condition(path: &str, ctx: &Ctx<'_>) -> Option<ConditionInfo> {

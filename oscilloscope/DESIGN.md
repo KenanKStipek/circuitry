@@ -996,7 +996,8 @@ nothing in the one-line header is ever drawn dim beside it. `trace_
 dots` takes its own frame index as a plain `u64`, never `Instant::
 now()`, so a test pins an exact frame.
 
-**Colour themes** (`oscilloscope`'s own `theme.rs`, issue #535). One
+**Colour themes** (`oscilloscope`'s own `theme.rs`, issue #535; the
+colours are `oscilloscope_core::theme`'s, issue #1023). One
 `Theme` of named colour roles (background, text, border/focused border,
 dim text, a colour per status kind, error, the in/out
 colours of tokens, the on-accent text, the highlight tint, and the
@@ -1011,14 +1012,40 @@ issue. The other ten (`dracula`, `nord`, `solarized-dark`/`-light`,
 colour specification, paint the whole screen's own background, and have
 a handful of roles adjusted per theme wherever the published value
 didn't clear a 4.5:1 (3:1 for dim text) WCAG contrast ratio against that
-background — documented, per role, in `theme.rs` itself.
+background — documented, per role, in the core's `theme/palettes.rs`.
+They are `oscilloscope_core::theme::builtin()`, each a `Palette` of plain
+RGB by role, with no terminal type in it, so another front end draws the
+same themes. `Theme::from_palette` turns one into `ratatui` colours. One
+role isn't a plain copy: a built-in theme's black `on_accent` is drawn as
+the terminal's own black, as it always was.
+
+**The user's own themes** (issue #1023) are `ThemeFile`s, one
+`<name>.toml` each in `themes_dir()`, the `themes` folder beside the
+global config (`electricity_config::global_config_path`). `parse` reads
+one, `resolve` makes its `Palette`, `to_toml` and `save` write one (a
+temporary file and a rename), and `load_dir` reads the folder: a bad file
+is a `Problem` (path, line, one sentence) and never stops the others. A
+base is a built-in theme or another file; a chain of files counts as one
+file on the built-in theme at its end. `FOLLOWS` says which role follows
+which and by what shade, and `BASE_FOLLOWS` where a built-in theme
+differs. The roles in neither are the main ones. A role the file doesn't
+name keeps the base's colour until the role it follows changes, so the
+colours that five roles of the built-in themes have of their own
+(`OWN_COLOURS` in the module's tests) stay too. The tests make every
+built-in theme from its main roles by these tables. `check_name` refuses
+the built-in names, `terminal`, and what can't be a file's name on
+Windows, when writing and when reading. Contrast isn't judged in a user's
+theme. The parser is the `toml` crate with its `parse` feature alone.
 
 `--theme <name>` (both `osi <doc>` and `osi watch`) chooses a theme;
 with neither flag, `OSI_THEME` applies; with neither, `terminal`. An
-unknown name from either is a usage error listing the valid ones. `T`
+unknown name from either is a usage error listing the valid ones; a name
+whose file is bad is `terminal`, since the file's problem is already on
+stderr, where every problem goes before the screen opens. `osi themes`
+(`--json`) lists every theme, light or dark, and where it is from. `T`
 (issue #678 moved it from `t`, which the Tape now uses for its own
-token column) cycles live through the eleven names in listed order,
-wrapping, without rebuilding the render state; the header band shows
+token column) cycles live through the eleven names in listed order and
+then the user's own by name, wrapping, without rebuilding the render state; the header band shows
 the new name for about 2 seconds, and the log pane gets a
 `theme: <name>` line. `ColorMode`
 (`theme::ColorMode::from_env`) is detected once at startup from

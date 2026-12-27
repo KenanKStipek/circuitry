@@ -1,0 +1,14 @@
+name "Half typed" 1:7-1:17
+read to 10:13
+tool fetch 4:11-4:16 [effects[0]] 3:5-6:41
+    state prime.fetch
+    field type 3:5-3:9 = 3:11-3:15
+    field name 4:5-4:9 = 4:11-4:16
+    field provider 5:5-5:13 = 5:15-5:19
+    field params 6:5-6:11 = 6:13-6:41
+prompt sum 8:11-8:14 [effects[1]] 7:5-10:13
+    state prime.sum
+    field type 7:5-7:9 = 7:11-7:17
+    field name 8:5-8:9 = 8:11-8:14
+    field params 9:5-9:11 = 9:13-10:13
+Error YamlSyntax [] 10:13-10:13 while parsing a flow mapping, did not find expected ',' or '}' at line 10, column 13

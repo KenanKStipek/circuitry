@@ -183,7 +183,10 @@ pub fn dump_ir(
 // run_orchestration -- issue #431's run-wiring steps 1-19
 // ---------------------------------------------------------------------
 
-use electricity_bytecode::{EffectPath, PREVIEW_MARKER, first_unsupported, format_refusal};
+use electricity_bytecode::{
+    EffectPath, first_unsupported, format_config_refusal, format_permanent_adapter_refusal,
+    format_refusal, runtime_plugins_reason,
+};
 use electricity_config::CircuitryConfig;
 use electricity_value::{Dict, Value};
 use electricity_vm::{Limiter, RunContext, RunObserver, Store};
@@ -199,8 +202,8 @@ use std::time::Instant;
 /// every ordinary build -- `electricity-cli`'s own `Cargo.toml` never
 /// enables this feature (that crate's own doc comment). This function
 /// used to return the walker's *entire* provider allow-list
-/// (`&["json"]`); `shell`/`awk`/`imagemagick`/
-/// `ffmpeg`, `fs`/`env_vars`/`hash`/`uuid`/`clock`,
+/// (`&["json"]`); the tools that start a
+/// command, `fs`/`env_vars`/`hash`/`uuid`/`clock`,
 /// `regex` and `http` are now each their own
 /// capability flag on [`electricity_bytecode::refusal::Supported`]
 /// instead, flipped in [`electricity_bytecode::refusal::Supported::
@@ -464,35 +467,6 @@ fn profile_provider_unbuildable(
     }
 }
 
-/// The preview-marker refusal for a document/config that configures
-/// persistence or runtime plugins (issue #431's "Out of scope"
-/// section: "refused with the preview marker, after the step-6/9
-/// validation" -- PR #441) -- *reason* names what was
-/// configured ("runtime.persistence"/"runtime plugins (...)"). No
-/// `EffectPath` to report, unlike [`format_refusal`]'s own per-effect
-/// refusals: this is a run-level setting, not a node in the compiled
-/// tree.
-fn format_config_refusal(reason: &str) -> String {
-    format!(
-        "electricity {VERSION} {PREVIEW_MARKER}: {reason} is not \
-         supported until a later milestone; use `cof run` instead"
-    )
-}
-
-/// The preview-marker refusal for a Circuitry-known adapter name this
-/// build has no builder for at all (issue #495) --
-/// unlike [`format_config_refusal`]'s own "later milestone" phrasing,
-/// this one never promises electricity will run it eventually: as of
-/// issue #539, `litellm` is the only such name (it embeds the Python
-/// `litellm` package, which electricity neither embeds nor
-/// reimplements), and stays refused for good.
-fn format_permanent_adapter_refusal(name: &str) -> String {
-    format!(
-        "electricity {VERSION} {PREVIEW_MARKER}: adapter '{name}' has no \
-         electricity builder and is refused permanently; use `cof run` instead"
-    )
-}
-
 /// *runtime*'s own `max_concurrency`/`concurrency_groups`, already
 /// validated (the caller only ever reaches this after `electricity_
 /// compiler::pre_state_checks` -- which runs the same parse internally
@@ -553,6 +527,7 @@ fn build_runtime_config(
     orchestration_dir: &str,
     allow_capabilities: &[String],
     limits: Option<&electricity_compiler::library::Limits>,
+    unchosen_model: Option<&str>,
 ) -> Value {
     let mut dict = effective_runtime
         .and_then(Value::as_dict)
@@ -606,6 +581,12 @@ fn build_runtime_config(
     // were approved with it and the folder it came in.
     if let Some(limits) = limits {
         limits.install(&mut dict);
+    }
+    if let Some(global_default) = unchosen_model {
+        dict.insert(
+            Value::from(electricity_config::default_models::UNCHOSEN_MODEL_KEY),
+            Value::from(global_default),
+        );
     }
     Value::Dict(dict)
 }
@@ -2063,17 +2044,12 @@ pub async fn run_orchestration_with_config(
         };
     }
     if !effective.plugins.is_empty() {
-        let names = effective
-            .plugins
-            .iter()
-            .map(Value::py_str)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let reason = runtime_plugins_reason(&effective.plugins);
         return RunResult {
             ok: false,
             out_path: None,
             state: None,
-            error: Some(format_config_refusal(&format!("runtime plugins ({names})"))),
+            error: Some(format_config_refusal(&reason)),
             warnings,
             signal: None,
             resume_refused: false,
@@ -2156,6 +2132,7 @@ pub async fn run_orchestration_with_config(
         &orchestration_dir,
         &req.allow_capabilities,
         limits.as_ref(),
+        effective.unchosen_model.as_deref(),
     );
 
     // Step 12 (part 1): `state.setdefault("runtime", {})` -- Python's
@@ -2309,6 +2286,7 @@ pub async fn run_orchestration_with_config(
     let hides_settings = in_library_cache && !cfg.trust_orchestration_runtime;
     let is_recorded = |key: &Value| match key.as_str() {
         Some(electricity_config::APPROVED_FILES_KEY)
+        | Some(electricity_config::default_models::UNCHOSEN_MODEL_KEY)
         | Some(electricity_compiler::library::LIBRARY_ROOT_KEY) => false,
         Some("complexity" | "state") => true,
         _ => !hides_settings,
@@ -2661,6 +2639,7 @@ pub async fn run_orchestration_with_config(
             .as_deref()
             .filter(|s| !s.is_empty())
             .is_none()
+            && effective.unchosen_model.is_none()
         {
             fail!(format!(
                 "No model resolved for orchestration {}. Set 'model' in the orchestration or \

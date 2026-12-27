@@ -73,6 +73,10 @@ pub struct CircuitryConfig {
     /// with an unhandled `TypeError`/`ValueError` rather than a
     /// friendly [`ConfigError`] -- see this module's own tests).
     pub runtime: Option<Value>,
+    /// Whether `default_model` is [`sane_defaults`]' own, which nobody chose:
+    /// a run then uses the default of the adapter it calls
+    /// ([`crate::default_models`]).
+    pub default_model_is_built_in: bool,
     /// Lets a document from the library cache set host settings, as one of
     /// the user's own does. Off by default.
     pub trust_orchestration_runtime: bool,
@@ -89,6 +93,7 @@ impl Default for CircuitryConfig {
             enabled_tools: None,
             environment: "dev".to_string(),
             runtime: None,
+            default_model_is_built_in: false,
             trust_orchestration_runtime: false,
         }
     }
@@ -126,7 +131,7 @@ fn resolve_environment(raw: Option<&Value>) -> String {
     "dev".to_string()
 }
 
-/// `cli/config.py::SANE_DEFAULTS`.
+/// `cli/config.py::SANE_DEFAULTS`, except [`BUILT_IN_DEFAULT_MODEL`].
 pub(crate) fn sane_defaults() -> Dict {
     let mut ollama = Dict::new();
     ollama.insert(
@@ -149,10 +154,6 @@ pub(crate) fn sane_defaults() -> Dict {
     runtime.insert(Value::Str("plugins".to_string()), Value::Dict(plugins));
 
     let mut defaults = Dict::new();
-    defaults.insert(
-        Value::Str("default_model".to_string()),
-        Value::Str("llama3.1:8b".to_string()),
-    );
     defaults.insert(
         Value::Str("default_adapter".to_string()),
         Value::Str("ollama".to_string()),
@@ -204,11 +205,21 @@ fn normalize_allowlist(value: Option<&Value>, lowercase: bool) -> Option<Vec<Str
     }
 }
 
+/// `cli/config.py::SANE_DEFAULTS["default_model"]`, for a run in which
+/// nobody chose a model. Not in [`sane_defaults`], so that a merged config
+/// has the key only when somebody set it.
+const BUILT_IN_DEFAULT_MODEL: &str = "llama3.1:8b";
+
 /// `CircuitryConfig.from_dict`.
 fn config_from_dict(merged: &Dict) -> CircuitryConfig {
-    let default_model = get(merged, "default_model")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let default_model_is_built_in = get(merged, "default_model").is_none();
+    let default_model = if default_model_is_built_in {
+        Some(BUILT_IN_DEFAULT_MODEL.to_string())
+    } else {
+        get(merged, "default_model")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
     let default_adapter = get(merged, "default_adapter")
         .and_then(Value::as_str)
         .map(str::to_string);
@@ -231,6 +242,7 @@ fn config_from_dict(merged: &Dict) -> CircuitryConfig {
         enabled_tools: normalize_allowlist(get(merged, "enabled_tools"), true),
         environment,
         runtime,
+        default_model_is_built_in,
         trust_orchestration_runtime: matches!(
             get(merged, "trust_orchestration_runtime"),
             Some(Value::Bool(true))

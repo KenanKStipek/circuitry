@@ -285,12 +285,73 @@ and it gets its own line in `--log` and (on the Tape and the Flow)
 the story. `--theme <name>` (or `OSI_THEME`) paints the whole screen
 in one of ten named colour themes (`dracula`, `nord`, `solarized-
 dark`/`-light`, `gruvbox-dark`/`-light`, `catppuccin-mocha`/`-latte`,
-`tokyo-night`, `one-dark`) instead of the terminal's own default
+`tokyo-night`, `one-dark`) or in one of [your own](#your-own-themes)
+instead of the terminal's own default
 colours; `T` cycles through them live, on every screen osi draws
 (a single run's own four screens, Runs and the full-screen step), sharing one theme across
-an attach, never persisted past this one session. `--no-animation`
+an attach, never persisted past this one session. `osi themes` lists
+them all. `--no-animation`
 turns the scope icon's own trace off, on both `osi <doc>` and
 `osi watch`.
+
+### Your own themes
+
+A theme of your own is one TOML file in the `themes` folder beside
+Circuitry's user config: `~/.config/circuitry/themes/ink.toml` is the
+theme `ink`. `base` names the theme it starts from, a built-in one or
+another file, and `[colors]` has the colours it changes, each written
+`#rrggbb`:
+
+```toml
+base = "nord"
+
+[colors]
+background = "#10141c"
+bg_surface = "#1f2633"
+text = "#d5dbe5"
+accent_primary = "#ffb454"
+```
+
+`osi --theme ink` (or `OSI_THEME=ink`) uses it, `T` goes through your
+own themes after the built-in ones, and `osi themes` lists every theme
+with whether it is light or dark and where it is from (`--json` for
+scripts).
+
+Eleven main roles make a theme. The others follow one of them, so a file
+rarely needs more:
+
+| Main role | What it colours | What follows it |
+| --- | --- | --- |
+| `background` | the whole screen | `bg_inset`, `statusbar_bg`: a shade darker |
+| `text` | text | `selection_fg`, `keyhint_desc`; `fg_muted`, `statusbar_fg` (the header's text): a shade fainter |
+| `dim` | faint text | `status_pending`, `status_skipped` |
+| `bg_surface` | filled areas, such as Help | `border`, `highlight` (the tint behind a change); `selection_bg`: a shade stronger |
+| `accent_primary` | what runs now | `status_running`, `token_in`, `keyhint_key` |
+| `accent_secondary` | decisions and loops | |
+| `status_info` | information | `border_focused` |
+| `status_done` | done | `token_out`, `icon_trace_ok` |
+| `error` | errors | `status_failed`, `status_cancelled`, `status_aborted`, `icon_trace_failed` |
+| `warning` | warnings | `status_failed_handled`, `icon_trace_cancelled` |
+| `on_accent` | text over a status colour | |
+
+A role the file names has the colour it gives, whatever it would follow.
+A role that follows one the file doesn't change stays as it is in the
+base. Three of the built-in themes, and those that start from them, have
+exceptions:
+
+- `dracula`: `border` follows `dim`; `status_info` and `border_focused`
+  (a shade lighter) follow `accent_primary`.
+- `catppuccin-mocha`: `on_accent` follows `background`; `border` and
+  `border_focused` are main roles.
+- `catppuccin-latte`: `border_focused` follows `accent_secondary`.
+
+A file with a mistake (not TOML, a role that doesn't exist, a colour that
+isn't one, a base that isn't a theme) isn't used: osi says which file and
+line on stderr before it opens, and in `osi themes`, and starts with
+`terminal` if that was the theme you asked for. A theme can't have a
+built-in one's name, or a name that isn't a file's name on every system.
+Whether its colours can be told apart is up to you: osi doesn't check
+their contrast.
 
 ### The Tape (`0`)
 

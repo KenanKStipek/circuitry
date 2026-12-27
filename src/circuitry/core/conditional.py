@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, Union
 
 from ..adapters import Adapter
 from ..capability_gate import without_the_users_addresses
+from ..default_models import model_argument
 from ..output import console as _console
 from .answers import parse_boolean_answer
 from .cancellation import copy_signal_outranked_tag
@@ -727,7 +728,7 @@ Answer (yes/no):"""
         # (``prime.gate.gate``) (#370).
         with model_call(store, None), without_the_users_addresses(self.runtime_config):
             res = self.adapter.generate(
-                model=self.model,
+                model=model_argument(self.adapter, self.model, self.runtime_config),
                 prompt=prompt,
                 timeout_seconds=self.timeout_seconds,
             )

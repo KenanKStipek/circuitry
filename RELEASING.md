@@ -69,8 +69,8 @@ If quality is red, fix it on `main` before tagging.
 
 ### 2. Bump the version
 
-Edit `pyproject.toml`, `electricity/Cargo.toml` **and**
-`oscilloscope/Cargo.toml` — one version covers all three, and the release
+Edit `pyproject.toml`, `electricity/Cargo.toml`, `oscilloscope/Cargo.toml`
+**and** `studio/Cargo.toml` — one version covers all four, and the release
 workflow's tag check fails if any of them disagree (so does
 `tests/test_electricity_version.py`):
 
@@ -92,8 +92,14 @@ version = "0.2.0"   # was 0.1.0
 version = "0.2.0"   # was 0.1.0
 ```
 
-Then refresh `oscilloscope/Cargo.lock` the same way you would
-`electricity/Cargo.lock` — `cd oscilloscope && cargo update --workspace`,
+```toml
+# studio/Cargo.toml
+[workspace.package]
+version = "0.2.0"   # was 0.1.0
+```
+
+Then refresh `oscilloscope/Cargo.lock` and `studio/Cargo.lock` the same way you would
+`electricity/Cargo.lock` — `cargo update --workspace` in each folder,
 or just let the next `cargo build`/`cargo test` there rewrite it, since no
 dependency version changed, only the workspace's own.
 
@@ -117,8 +123,8 @@ stale one either way.
 
 For a release-candidate tag, the Cargo files spell the version differently
 from `pyproject.toml`: it uses PEP 440 (`0.2.0rc1`), but Cargo requires
-valid semver, so `electricity/Cargo.toml` and `oscilloscope/Cargo.toml` both
-use `0.2.0-rc.1`. The release workflow's `verify-version` job and
+valid semver, so `electricity/Cargo.toml`, `oscilloscope/Cargo.toml` and
+`studio/Cargo.toml` all use `0.2.0-rc.1`. The release workflow's `verify-version` job and
 `tests/test_electricity_version.py` both map one form to the other before
 comparing — see the "Pre-releases" section below.
 
@@ -177,7 +183,7 @@ opening and a link to `CHANGELOG.md`.
 ### 4. Commit, tag, push
 
 ```bash
-git add pyproject.toml electricity/Cargo.toml electricity/Cargo.lock oscilloscope/Cargo.toml oscilloscope/Cargo.lock man/man1 CHANGELOG.md changelog.d   # includes the consumed fragments and the regenerated man pages
+git add pyproject.toml electricity/Cargo.toml electricity/Cargo.lock oscilloscope/Cargo.toml oscilloscope/Cargo.lock studio/Cargo.toml studio/Cargo.lock man/man1 CHANGELOG.md changelog.d   # includes the consumed fragments and the regenerated man pages
 git commit -m "release v0.2.0"
 git tag v0.2.0
 git push origin main
@@ -188,8 +194,9 @@ The workflow then:
 
 1. Runs the test matrix on Python 3.10–3.13.
 2. Verifies the tag's commit is on `main` (`git merge-base --is-ancestor`),
-   that the tag matches `pyproject.toml`'s, `electricity/Cargo.toml`'s
-   **and** `oscilloscope/Cargo.toml`'s version (catches forgot-to-bump tags
+   that the tag matches the version in `pyproject.toml`,
+   `electricity/Cargo.toml`, `oscilloscope/Cargo.toml` **and**
+   `studio/Cargo.toml` (catches forgot-to-bump tags
    before they ship), and that the release notes can be written.
 3. Builds wheel + sdist and, in parallel, builds electricity's and osi's
    release archives — the same reusable workflow builds both — and
@@ -268,8 +275,8 @@ git tag v0.2.0rc1
 git push origin v0.2.0rc1
 ```
 
-Bump `pyproject.toml` to `0.2.0rc1` and `electricity/Cargo.toml` and
-`oscilloscope/Cargo.toml` to `0.2.0-rc.1` (see step 2 above) — the tag
+Bump `pyproject.toml` to `0.2.0rc1`, and `electricity/Cargo.toml`,
+`oscilloscope/Cargo.toml` and `studio/Cargo.toml` to `0.2.0-rc.1` (see step 2 above) — the tag
 itself always matches `pyproject.toml`'s spelling.
 
 The workflow marks these as `--prerelease` on GitHub. PyPI accepts the
@@ -305,10 +312,12 @@ ls -la dist/   # circuitry_cof-<version>.tar.gz + .whl
 | `.github/workflows/quality.yml` | Test / lint / typecheck on every push and PR |
 | `.github/workflows/electricity.yml` | electricity's own fmt/clippy/test/MSRV CI, plus the release build without publishing |
 | `.github/workflows/oscilloscope.yml` | osi's own fmt/clippy/test/MSRV CI, plus the release build without publishing |
+| `.github/workflows/studio.yml` | the Studio's page and app, built, tested and started on macOS, Windows and Linux; nothing is published |
 | `.github/workflows/rust-release-build.yml` | Reusable workflow: a Rust workspace's release archives, and electricity's container image (`inputs.build-image`) |
 | `pyproject.toml` | Python version source of truth |
 | `electricity/Cargo.toml` | electricity's version (`[workspace.package]`), kept equal to `pyproject.toml`'s |
 | `oscilloscope/Cargo.toml` | osi's version (`[workspace.package]`), kept equal to `pyproject.toml`'s |
+| `studio/Cargo.toml` | the Studio's version (`[workspace.package]`), kept equal to `pyproject.toml`'s |
 | `CHANGELOG.md` | Per-release notes; the workflow extracts from here |
 | `changelog.d/` | Per-PR changelog fragments, compiled into `CHANGELOG.md` at release |
 | `scripts/build-changelog.py` | The fragment compiler |

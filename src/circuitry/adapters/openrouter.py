@@ -2,8 +2,8 @@
 exposing one OpenAI-compatible endpoint over many backend models.
 
 Authentication: ``OPENROUTER_API_KEY``. Models follow the
-``<provider>/<model>`` slug convention (e.g. ``openai/gpt-4o-mini``,
-``anthropic/claude-3.5-sonnet``).
+``<provider>/<model>`` slug convention (e.g. ``openai/gpt-6-luna``,
+``anthropic/claude-sonnet-5.6``).
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import ClassVar
 
+from ..default_models import DEFAULT_MODELS, built_in_default
 from ..preflight import CheckResult
 from ._openai_compat import (
     OpenAICompatibleConfig,
@@ -29,7 +30,7 @@ class OpenRouterAdapter:
     distinguishes_thinking: ClassVar[bool] = True
     name: str = "openrouter"
     base_url: str = "https://openrouter.ai/api/v1"
-    default_model: str = "openai/gpt-4o-mini"
+    default_model: str = DEFAULT_MODELS["openrouter"]
     api_key_env: str = "OPENROUTER_API_KEY"
 
     streams: bool = True
@@ -39,6 +40,8 @@ class OpenRouterAdapter:
             base_url=self.base_url,
             api_key_env=self.api_key_env,
             default_model=self.default_model,
+            name=self.name,
+            built_in_default=built_in_default(self),
             streams=self.streams,
         )
 

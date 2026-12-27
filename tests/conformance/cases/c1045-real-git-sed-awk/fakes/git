@@ -1,0 +1,4 @@
+#!/bin/sh
+# Starts the real git: this directory is the first on PATH, so it is taken off.
+PATH="${PATH#*:}"
+exec git "$@"

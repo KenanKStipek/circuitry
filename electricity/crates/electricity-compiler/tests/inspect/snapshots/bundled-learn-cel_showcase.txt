@@ -1,0 +1,291 @@
+name "cel_showcase" 18:7-18:19
+if not_admin 40:11-40:20 [effects[0]] 39:5-51:42
+    state prime.not_admin
+    field type 39:5-39:9 = 39:11-39:13
+    field name 40:5-40:9 = 40:11-40:20
+    field if 41:5-41:7 = 42:7-43:45
+    field then 44:5-44:9 = 45:7-47:37
+    field else 48:5-48:9 = 49:7-51:42
+    if cel "!(state.input.role == 'admin')" 43:13-43:45
+    reads input.role 43:16-43:32 in effects[0].if.expr -> -
+    Then
+      yield say 46:15-46:18 [effects[0].then[0]] 45:9-47:37
+          state prime.not_admin.say
+          field type 45:9-45:13 = 45:15-45:20
+          field name 46:9-46:13 = 46:15-46:18
+          field template 47:9-47:17 = 47:19-47:37
+    Else
+      yield say 50:15-50:18 [effects[0].else[0]] 49:9-51:42
+          state prime.not_admin.say
+          field type 49:9-49:13 = 49:15-49:20
+          field name 50:9-50:13 = 50:15-50:18
+          field template 51:9-51:17 = 51:19-51:42
+if bonus_declared 57:11-57:25 [effects[1]] 56:5-68:30
+    state prime.bonus_declared
+    field type 56:5-56:9 = 56:11-56:13
+    field name 57:5-57:9 = 57:11-57:25
+    field if 58:5-58:7 = 59:7-60:62
+    field then 61:5-61:9 = 62:7-64:35
+    field else 65:5-65:9 = 66:7-68:30
+    if cel "has(state.input.bonus) && state.input.bonus > 0" 60:13-60:62
+    reads input.bonus 60:18-60:35 in effects[1].if.expr -> -
+    reads input.bonus 60:40-60:57 in effects[1].if.expr -> -
+    Then
+      yield say 63:15-63:18 [effects[1].then[0]] 62:9-64:35
+          state prime.bonus_declared.say
+          field type 62:9-62:13 = 62:15-62:20
+          field name 63:9-63:13 = 63:15-63:18
+          field template 64:9-64:17 = 64:19-64:35
+    Else
+      yield say 67:15-67:18 [effects[1].else[0]] 66:9-68:30
+          state prime.bonus_declared.say
+          field type 66:9-66:13 = 66:15-66:20
+          field name 67:9-67:13 = 67:15-67:18
+          field template 68:9-68:17 = 68:19-68:30
+if every_score_passes 72:11-72:29 [effects[2]] 71:5-83:52
+    state prime.every_score_passes
+    field type 71:5-71:9 = 71:11-71:13
+    field name 72:5-72:9 = 72:11-72:29
+    field if 73:5-73:7 = 74:7-75:48
+    field then 76:5-76:9 = 77:7-79:49
+    field else 80:5-80:9 = 81:7-83:52
+    if cel "state.input.scores.all(s, s >= 0)" 75:13-75:48
+    reads input.scores 75:14-75:32 in effects[2].if.expr -> -
+    Then
+      yield say 78:15-78:18 [effects[2].then[0]] 77:9-79:49
+          state prime.every_score_passes.say
+          field type 77:9-77:13 = 77:15-77:20
+          field name 78:9-78:13 = 78:15-78:18
+          field template 79:9-79:17 = 79:19-79:49
+    Else
+      yield say 82:15-82:18 [effects[2].else[0]] 81:9-83:52
+          state prime.every_score_passes.say
+          field type 81:9-81:13 = 81:15-81:20
+          field name 82:9-82:13 = 82:15-82:18
+          field template 83:9-83:17 = 83:19-83:52
+if any_high_score 86:11-86:25 [effects[3]] 85:5-97:35
+    state prime.any_high_score
+    field type 85:5-85:9 = 85:11-85:13
+    field name 86:5-86:9 = 86:11-86:25
+    field if 87:5-87:7 = 88:7-89:51
+    field then 90:5-90:9 = 91:7-93:43
+    field else 94:5-94:9 = 95:7-97:35
+    if cel "state.input.scores.exists(s, s > 90)" 89:13-89:51
+    reads input.scores 89:14-89:32 in effects[3].if.expr -> -
+    Then
+      yield say 92:15-92:18 [effects[3].then[0]] 91:9-93:43
+          state prime.any_high_score.say
+          field type 91:9-91:13 = 91:15-91:20
+          field name 92:9-92:13 = 92:15-92:18
+          field template 93:9-93:17 = 93:19-93:43
+    Else
+      yield say 96:15-96:18 [effects[3].else[0]] 95:9-97:35
+          state prime.any_high_score.say
+          field type 95:9-95:13 = 95:15-95:20
+          field name 96:9-96:13 = 96:15-96:18
+          field template 97:9-97:17 = 97:19-97:35
+if exactly_one_zero 100:11-100:27 [effects[4]] 99:5-111:42
+    state prime.exactly_one_zero
+    field type 99:5-99:9 = 99:11-99:13
+    field name 100:5-100:9 = 100:11-100:27
+    field if 101:5-101:7 = 102:7-103:55
+    field then 104:5-104:9 = 105:7-107:38
+    field else 108:5-108:9 = 109:7-111:42
+    if cel "state.input.scores.exists_one(s, s == 0)" 103:13-103:55
+    reads input.scores 103:14-103:32 in effects[4].if.expr -> -
+    Then
+      yield say 106:15-106:18 [effects[4].then[0]] 105:9-107:38
+          state prime.exactly_one_zero.say
+          field type 105:9-105:13 = 105:15-105:20
+          field name 106:9-106:13 = 106:15-106:18
+          field template 107:9-107:17 = 107:19-107:38
+    Else
+      yield say 110:15-110:18 [effects[4].else[0]] 109:9-111:42
+          state prime.exactly_one_zero.say
+          field type 109:9-109:13 = 109:15-109:20
+          field name 110:9-110:13 = 110:15-110:18
+          field template 111:9-111:17 = 111:19-111:42
+if most_scores_pass 114:11-114:27 [effects[5]] 113:5-125:38
+    state prime.most_scores_pass
+    field type 113:5-113:9 = 113:11-113:13
+    field name 114:5-114:9 = 114:11-114:27
+    field if 115:5-115:7 = 116:7-117:89
+    field then 118:5-118:9 = 119:7-121:38
+    field else 122:5-122:9 = 123:7-125:38
+    if cel "size(state.input.scores.filter(s, s >= 50)) * 2 > size(state.input.scores)" 117:13-117:89
+    reads input.scores 117:19-117:37 in effects[5].if.expr -> -
+    reads input.scores 117:69-117:87 in effects[5].if.expr -> -
+    Then
+      yield say 120:15-120:18 [effects[5].then[0]] 119:9-121:38
+          state prime.most_scores_pass.say
+          field type 119:9-119:13 = 119:15-119:20
+          field name 120:9-120:13 = 120:15-120:18
+          field template 121:9-121:17 = 121:19-121:38
+    Else
+      yield say 124:15-124:18 [effects[5].else[0]] 123:9-125:38
+          state prime.most_scores_pass.say
+          field type 123:9-123:13 = 123:15-123:20
+          field name 124:9-124:13 = 124:15-124:18
+          field template 125:9-125:17 = 125:19-125:38
+if doubling_keeps_the_count 128:11-128:35 [effects[6]] 127:5-139:33
+    state prime.doubling_keeps_the_count
+    field type 127:5-127:9 = 127:11-127:13
+    field name 128:5-128:9 = 128:11-128:35
+    field if 129:5-129:7 = 130:7-131:81
+    field then 132:5-132:9 = 133:7-135:51
+    field else 136:5-136:9 = 137:7-139:33
+    if cel "size(state.input.scores.map(s, s * 2)) == size(state.input.scores)" 131:13-131:81
+    reads input.scores 131:19-131:37 in effects[6].if.expr -> -
+    reads input.scores 131:61-131:79 in effects[6].if.expr -> -
+    Then
+      yield say 134:15-134:18 [effects[6].then[0]] 133:9-135:51
+          state prime.doubling_keeps_the_count.say
+          field type 133:9-133:13 = 133:15-133:20
+          field name 134:9-134:13 = 134:15-134:18
+          field template 135:9-135:17 = 135:19-135:51
+    Else
+      yield say 138:15-138:18 [effects[6].else[0]] 137:9-139:33
+          state prime.doubling_keeps_the_count.say
+          field type 137:9-137:13 = 137:15-137:20
+          field name 138:9-138:13 = 138:15-138:18
+          field template 139:9-139:17 = 139:19-139:33
+if tiered_quota 143:11-143:23 [effects[7]] 142:5-154:32
+    state prime.tiered_quota
+    field type 142:5-142:9 = 142:11-142:13
+    field name 143:5-143:9 = 143:11-143:23
+    field if 144:5-144:7 = 145:7-146:80
+    field then 147:5-147:9 = 148:7-150:34
+    field else 151:5-151:9 = 152:7-154:32
+    if cel "(state.input.tier == 'pro' ? 100 : 10) > size(state.input.scores)" 146:13-146:80
+    reads input.tier 146:15-146:31 in effects[7].if.expr -> -
+    reads input.scores 146:60-146:78 in effects[7].if.expr -> -
+    Then
+      yield say 149:15-149:18 [effects[7].then[0]] 148:9-150:34
+          state prime.tiered_quota.say
+          field type 148:9-148:13 = 148:15-148:20
+          field name 149:9-149:13 = 149:15-149:18
+          field template 150:9-150:17 = 150:19-150:34
+    Else
+      yield say 153:15-153:18 [effects[7].else[0]] 152:9-154:32
+          state prime.tiered_quota.say
+          field type 152:9-152:13 = 152:15-152:20
+          field name 153:9-153:13 = 153:15-153:18
+          field template 154:9-154:17 = 154:19-154:32
+if privileged_role 157:11-157:26 [effects[8]] 156:5-168:34
+    state prime.privileged_role
+    field type 156:5-156:9 = 156:11-156:13
+    field name 157:5-157:9 = 157:11-157:26
+    field if 158:5-158:7 = 159:7-160:53
+    field then 161:5-161:9 = 162:7-164:32
+    field else 165:5-165:9 = 166:7-168:34
+    if cel "state.input.role in ['admin', 'owner']" 160:13-160:53
+    reads input.role 160:14-160:30 in effects[8].if.expr -> -
+    Then
+      yield say 163:15-163:18 [effects[8].then[0]] 162:9-164:32
+          state prime.privileged_role.say
+          field type 162:9-162:13 = 162:15-162:20
+          field name 163:9-163:13 = 163:15-163:18
+          field template 164:9-164:17 = 164:19-164:32
+    Else
+      yield say 167:15-167:18 [effects[8].else[0]] 166:9-168:34
+          state prime.privileged_role.say
+          field type 166:9-166:13 = 166:15-166:20
+          field name 167:9-167:13 = 167:15-167:18
+          field template 168:9-168:17 = 168:19-168:34
+if spec_equality 173:11-173:24 [effects[9]] 172:5-184:47
+    state prime.spec_equality
+    field type 172:5-172:9 = 172:11-172:13
+    field name 173:5-173:9 = 173:11-173:24
+    field if 174:5-174:7 = 175:7-176:24
+    field then 177:5-177:9 = 178:7-180:72
+    field else 181:5-181:9 = 182:7-184:47
+    if cel "1 == true" 176:13-176:24
+    Then
+      yield say 179:15-179:18 [effects[9].then[0]] 178:9-180:72
+          state prime.spec_equality.say
+          field type 178:9-178:13 = 178:15-178:20
+          field name 179:9-179:13 = 179:15-179:18
+          field template 180:9-180:17 = 180:19-180:72
+    Else
+      yield say 183:15-183:18 [effects[9].else[0]] 182:9-184:47
+          state prime.spec_equality.say
+          field type 182:9-182:13 = 182:15-182:20
+          field name 183:9-183:13 = 183:15-183:18
+          field template 184:9-184:17 = 184:19-184:47
+if role_shape 188:11-188:21 [effects[10]] 187:5-199:51
+    state prime.role_shape
+    field type 187:5-187:9 = 187:11-187:13
+    field name 188:5-188:9 = 188:11-188:21
+    field if 189:5-189:7 = 190:7-191:81
+    field then 192:5-192:9 = 193:7-195:47
+    field else 196:5-196:9 = 197:7-199:51
+    if cel "size(state.input.role) > 0 && state.input.role.matches('^[a-z]+$')" 191:13-191:81
+    reads input.role 191:19-191:35 in effects[10].if.expr -> -
+    reads input.role 191:44-191:60 in effects[10].if.expr -> -
+    Then
+      yield say 194:15-194:18 [effects[10].then[0]] 193:9-195:47
+          state prime.role_shape.say
+          field type 193:9-193:13 = 193:15-193:20
+          field name 194:9-194:13 = 194:15-194:18
+          field template 195:9-195:17 = 195:19-195:47
+    Else
+      yield say 198:15-198:18 [effects[10].else[0]] 197:9-199:51
+          state prime.role_shape.say
+          field type 197:9-197:13 = 197:15-197:20
+          field name 198:9-198:13 = 198:15-198:18
+          field template 199:9-199:17 = 199:19-199:51
+if strict_gate 206:11-206:22 [effects[11]] 205:5-218:36
+    state prime.strict_gate
+    field type 205:5-205:9 = 205:11-205:13
+    field name 206:5-206:9 = 206:11-206:22
+    field if 207:5-207:7 = 208:7-210:37
+    field then 211:5-211:9 = 212:7-214:39
+    field else 215:5-215:9 = 216:7-218:36
+    if cel "state.input.role != ''" 210:13-210:37
+    reads input.role 210:14-210:30 in effects[11].if.expr -> -
+    Then
+      yield say 213:15-213:18 [effects[11].then[0]] 212:9-214:39
+          state prime.strict_gate.say
+          field type 212:9-212:13 = 212:15-212:20
+          field name 213:9-213:13 = 213:15-213:18
+          field template 214:9-214:17 = 214:19-214:39
+    Else
+      yield say 217:15-217:18 [effects[11].else[0]] 216:9-218:36
+          state prime.strict_gate.say
+          field type 216:9-216:13 = 216:15-216:20
+          field name 217:9-217:13 = 217:15-217:18
+          field template 218:9-218:17 = 218:19-218:36
+loop filter_scores 226:11-226:24 [effects[12]] 225:5-243:72
+    state prime.filter_scores
+    field type 225:5-225:9 = 225:11-225:15
+    field name 226:5-226:9 = 226:11-226:24
+    field collect 227:5-227:12 = 227:14-227:21
+    field each 228:5-228:9 = 229:7-230:16
+    field body 231:5-231:9 = 232:7-243:72
+    reads input.scores 229:11-229:23 in effects[12].each.in -> -
+    Body
+      if - [effects[12].body[0]] 232:9-243:72
+          field type 232:9-232:13 = 232:15-232:17
+          field if 233:9-233:11 = 234:11-235:36
+          field then 236:9-236:13 = 237:11-239:73
+          field else 240:9-240:13 = 241:11-243:72
+          if cel "state.score >= 50" 235:17-235:36
+          reads score 235:18-235:29 in effects[12].body[0].if.expr -> effects[12]
+          Then
+            yield verdict 238:19-238:26 [effects[12].body[0].then[0]] 237:13-239:73
+                state prime.filter_scores.iter_<N>.verdict
+                field type 237:13-237:17 = 237:19-237:24
+                field name 238:13-238:17 = 238:19-238:26
+                field template 239:13-239:21 = 239:23-239:73
+                reads score 239:32-239:37 in effects[12].body[0].then[0].template -> effects[12]
+          Else
+            yield verdict 242:19-242:26 [effects[12].body[0].else[0]] 241:13-243:72
+                state prime.filter_scores.iter_<N>.verdict
+                field type 241:13-241:17 = 241:19-241:24
+                field name 242:13-242:17 = 242:19-242:26
+                field template 243:13-243:21 = 243:23-243:72
+                reads score 243:32-243:37 in effects[12].body[0].else[0].template -> effects[12]
+input role string 23:5-23:9
+input scores array 27:5-27:11
+input tier string 31:5-31:9
+undeclared input bonus - 60:18-60:35

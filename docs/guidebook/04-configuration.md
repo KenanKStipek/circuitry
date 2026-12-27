@@ -36,11 +36,11 @@ A local-first project config:
       },
       "openai": {
         "base_url": "https://api.openai.com/v1",
-        "default_model": "gpt-4o-mini"
+        "default_model": "gpt-6-luna"
       },
       "anthropic": {
         "base_url": "https://api.anthropic.com",
-        "default_model": "claude-sonnet-4-20250514",
+        "default_model": "claude-sonnet-5-6",
         "max_tokens": 4096
       }
     }
@@ -48,7 +48,7 @@ A local-first project config:
 }
 ```
 
-`default_adapter` and `default_model` are the run defaults. `runtime.adapters.<name>` carries each adapter's own settings — base URL, socket timeout, a per-adapter default model, token limits. API keys are *not* in this file: hosted adapters read them from the environment (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and so on — a `.env` file works), and `cof doctor` names the missing one. Nothing credential-shaped is ever written into serialized state; the redaction layer scrubs it from `runtime.effective_settings` before it lands.
+`default_adapter` and `default_model` are the run defaults. `runtime.adapters.<name>` carries each adapter's own settings — base URL, socket timeout, token limits, and a default model that counts only [when nobody chose one](#when-nobody-chooses-a-model): the top-level `default_model` above goes to every adapter. API keys are *not* in this file: hosted adapters read them from the environment (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and so on — a `.env` file works), and `cof doctor` names the missing one. Nothing credential-shaped is ever written into serialized state; the redaction layer scrubs it from `runtime.effective_settings` before it lands.
 
 The `.env` `cof setup` writes is loaded automatically, before config resolution, by every host entry point: the `cof` CLI, the TUI, the MCP server (`circuitry-mcp`), and the REST trigger service. Only that one private file — never a `.env` in the working directory or a document's directory. A variable already set in the real environment always wins. If the file is not owned by you, or is writable by group or others, it is refused rather than loaded, with one warning naming the file and `chmod 600 <path>`; a file merely *readable* by group or others is still loaded, with the same warning. An entry whose key is empty, or whose key or value can never be set (`=` or a NUL byte in the key, a NUL byte in the value), is skipped with one warning naming only the key, and the rest of the file still loads — electricity's own port of this loader prints the identical line. `cof doctor` reports whether the file was loaded and the variable *names* it supplied, skipped because the environment already had them, or skipped as invalid — never a value. The SDK (`circuitry.api`) does not load it automatically: an embedding program owns its own environment (see [API reference](../api-reference.md)).
 
@@ -138,7 +138,7 @@ a profile's per-effect model override
               > CIRCUITRY_MODEL
                 > project config default_model
                   > global config default_model
-                    > the built-in default
+                    > the default of the adapter that is called
 ```
 
 Everything above the router is a model a human named on purpose, and the router never overrules one. Everything below it is a default the router exists to replace. Two consequences worth stating: an effect's own `model:` beats `--model`, because `--model` sets the *run default* and a step that names its own model has opted out of the run default whoever supplied it; and a profile is how you retarget one step from outside the document without editing it.
@@ -147,11 +147,22 @@ Adapters resolve the same way minus the router: `--adapter` > profile > document
 
 The less usual part is that every one of these decisions is recorded. `runtime.effective_settings.sources` names the layer that supplied each setting — `cli`, `profile`, `orchestration`, `config`, `default`, or `router` — and each prompt's `meta.model_reason` says `explicit`, `default`, or `router`. You can reconstruct why a model ran from the state file alone, months later. `cof info <orchestration>` shows the resolved complexity settings and their provenance before you run anything.
 
+## When nobody chooses a model
+
+If none of these layers names a model, each call uses the default of the adapter it goes to, whether that is the run's own adapter, an effect's `provider:` or an entry of `provider_fallbacks`:
+
+1. `runtime.adapters.<name>.default_model` from config;
+2. else the adapter's built-in default, a model its provider serves (`gpt-6-luna` for `openai`, `claude-sonnet-5-6` for `anthropic`; [the whole list](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/default_models.py));
+3. else no model at all for the adapters that pick one themselves: `claude_code` and `pi`, `cyberdiner` (its `default_tier`) and `host_claude` (the model of the Claude session);
+4. else `llama3.1:8b`, for `ollama`, the local servers and every other adapter. `azure-openai` is one of these: its model is the name of your own deployment, so set one.
+
+Providers retire models, so the built-in defaults change between releases of Circuitry, and the same document can then get another model with other prices and other answers. Name the model, in the document or in config, wherever that must not happen. When a provider no longer has a built-in default, the error says that nobody chose it and how to set one.
+
 ## Models are opaque strings
 
-The runtime does not interpret model names. For most adapters they are provider model identifiers — `llama3.1:8b`, `gpt-4o-mini`. For a broker they can be something else entirely: the [CyberDiner](https://github.com/KenanKStipek/CyberDiner) adapter is a job-queue LLM network, and there `model:` names a *capability tier* — `cheap`, `fast`, `good`, `good-fast`, `alpha` — that the network resolves to whatever is serving that tier. The adapter hides submit-and-poll behind the same synchronous `generate()` every other adapter implements, so the document neither knows nor cares. `cof list --models <adapter>` asks an adapter what it can serve.
+The runtime does not interpret model names. For most adapters they are provider model identifiers — `llama3.1:8b`, `gpt-6-luna`. For a broker they can be something else entirely: the [CyberDiner](https://github.com/KenanKStipek/CyberDiner) adapter is a job-queue LLM network, and there `model:` names a *capability tier* — `cheap`, `fast`, `good`, `good-fast`, `alpha` — that the network resolves to whatever is serving that tier. The adapter hides submit-and-poll behind the same synchronous `generate()` every other adapter implements, so the document neither knows nor cares. `cof list --models <adapter>` asks an adapter what it can serve.
 
-Thirty-two adapters ship in-tree behind one `Adapter` protocol — hosted APIs, self-hosted servers (vllm, llama.cpp, LM Studio, TGI), aggregator routes (OpenRouter, LiteLLM), the CyberDiner broker, two coding-agent CLIs (`pi`, `claude_code`, below), and `host_claude`, the adapter that turns a Claude session into the model over MCP ([Surfaces](12-surfaces.md)), and `scripted`, a no-network testing aid that answers from a replies file instead of a real model ([Tools and persistence](13-tools-and-persistence.md) covers the format). `cof list --extensions` prints the compiled-in set. [Tools and persistence](13-tools-and-persistence.md) covers writing one.
+Thirty-two adapters ship in-tree behind one `Adapter` protocol — hosted APIs, self-hosted servers (vllm, llama.cpp, LM Studio, TGI), aggregator routes (OpenRouter, LiteLLM), the CyberDiner broker, two coding-agent CLIs (`pi`, `claude_code`, below), and `host_claude`, the adapter that turns a Claude session into the model over MCP ([Surfaces](12-surfaces.md)), and `scripted`, a no-network testing aid that answers from a replies file instead of a real model ([Tools and persistence](13-tools-and-persistence.md) covers the format). `cof list --extensions` prints the compiled-in set. [Tools and persistence](13-tools-and-persistence.md) covers writing one. The `llamacpp` adapter looks for llama.cpp's server on port 9931, the server's default since October 2026, and then on 8080, the one before it and the one in the project's Docker images; `cof setup` and `cof doctor` look in the same places. A `runtime.adapters.llamacpp.base_url` is used as it is.
 
 ## A coding-agent CLI's own login
 
@@ -160,7 +171,7 @@ Every other adapter needs an API key or a local model server. `pi` and `claude_c
 ```json
 {
   "default_adapter": "claude_code",
-  "default_model": "claude-sonnet-4-5",
+  "default_model": "claude-sonnet-5-6",
   "runtime": {
     "adapters": {
       "claude_code": { "timeout_seconds": 600 },
@@ -175,7 +186,7 @@ Every other adapter needs an API key or a local model server. `pi` and `claude_c
 }
 ```
 
-The model is the CLI's own name for it: a Claude Code model for `claude_code`, pi's `provider/id` (`claude-bridge/claude-sonnet-4-5`) for `pi` — so a prompt can pick either with `provider: "pi:claude-bridge/claude-sonnet-4-5"`. The CLI runs with your environment minus two things: the variables that would make it think it is part of a parent pi or Claude Code session — Circuitry may well be running inside one — and `unset_env`, by default `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, so an exported key does not quietly replace the login you meant to use. Give it a generous `timeout_seconds`: a CLI retries a failing request on its own before it reports the error, and a timeout or a cancelled run stops the CLI and everything it started. `cof doctor` reports a CLI that is not installed as `binary:pi` or `binary:claude`; an auth failure or a CLI too old for the model fails the prompt with the CLI's own message. `prompt_type: json` works on both, and on `claude_code` the schema goes to the CLI itself (a schema that is not an object, such as `prompt_type: array`'s, is wrapped in one and unwrapped again). Tokens land in `meta` as usual, and the cost the CLI reports in `meta.cost_usd`. A CLI often picks its account from an environment variable, and a `prompt` effect has no `env`. To send some effects through another login, define an **alias**: a `runtime.adapters` entry whose `adapter` names `claude_code` or `pi`, with `env` and any of that adapter's own settings.
+The model is the CLI's own name for it: a Claude Code model for `claude_code`, pi's `provider/id` (`claude-bridge/claude-sonnet-5-6`) for `pi` — so a prompt can pick either with `provider: "pi:claude-bridge/claude-sonnet-5-6"`. The CLI runs with your environment minus two things: the variables that would make it think it is part of a parent pi or Claude Code session — Circuitry may well be running inside one — and `unset_env`, by default `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, so an exported key does not quietly replace the login you meant to use. Give it a generous `timeout_seconds`: a CLI retries a failing request on its own before it reports the error, and a timeout or a cancelled run stops the CLI and everything it started. `cof doctor` reports a CLI that is not installed as `binary:pi` or `binary:claude`; an auth failure or a CLI too old for the model fails the prompt with the CLI's own message. `prompt_type: json` works on both, and on `claude_code` the schema goes to the CLI itself (a schema that is not an object, such as `prompt_type: array`'s, is wrapped in one and unwrapped again). Tokens land in `meta` as usual, and the cost the CLI reports in `meta.cost_usd`. A CLI often picks its account from an environment variable, and a `prompt` effect has no `env`. To send some effects through another login, define an **alias**: a `runtime.adapters` entry whose `adapter` names `claude_code` or `pi`, with `env` and any of that adapter's own settings.
 
 ```json
 {
@@ -191,7 +202,7 @@ The model is the CLI's own name for it: a Claude Code model for `claude_code`, p
 }
 ```
 
-`provider: claude_alt` (or `provider: "claude_alt:claude-sonnet-4-5"`) then runs Claude Code with that variable set, in that one child process; `meta.adapter` says `claude_alt`, and an effect that names `claude_code` is unaffected. `env` is applied after `unset_env`, a leading `~/` is the home directory, and its values are kept out of saved state, events and error messages. An alias is host configuration like any adapter setting: a document run by path may define one (it is listed in "Applied host settings"), a limited document's is ignored. `cof doctor` checks an alias's own binary under its name.
+`provider: claude_alt` (or `provider: "claude_alt:claude-sonnet-5-6"`) then runs Claude Code with that variable set, in that one child process; `meta.adapter` says `claude_alt`, and an effect that names `claude_code` is unaffected. `env` is applied after `unset_env`, a leading `~/` is the home directory, and its values are kept out of saved state, events and error messages. An alias is host configuration like any adapter setting: a document run by path may define one (it is listed in "Applied host settings"), a limited document's is ignored. `cof doctor` checks an alias's own binary under its name.
 
 An alias's target is not limited to `claude_code`/`pi` — it can be any adapter except `host_claude`, which is how several variants of one adapter coexist in one config. Two local OpenAI-compatible endpoints, say:
 

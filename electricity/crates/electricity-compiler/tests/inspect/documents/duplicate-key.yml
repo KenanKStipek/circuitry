@@ -1,0 +1,5 @@
+effects:
+  - type: yield
+    name: one
+    template: a
+    name: two

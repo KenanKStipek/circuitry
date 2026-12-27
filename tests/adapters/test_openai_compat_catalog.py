@@ -61,7 +61,7 @@ CATALOG: list[tuple[str, str, str]] = [
     ("fireworks", "FIREWORKS_API_KEY", "api.fireworks.ai"),
     ("nvidia-nim", "NIM_API_KEY", "integrate.api.nvidia.com"),
     ("vllm", "", "localhost:8000"),
-    ("llamacpp", "", "localhost:8080"),
+    ("llamacpp", "", "localhost:9931"),
     ("lmstudio", "", "localhost:1234"),
     # Additional helper-drop adapters, beyond the initial list above.
     ("mistral", "MISTRAL_API_KEY", "api.mistral.ai"),

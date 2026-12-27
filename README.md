@@ -6,7 +6,7 @@
 
 **Circuitry** (`cof`, the **C**ybernetic **O**rchestration **F**ramework) is a YAML-first runtime for LLM pipelines that watch their own output and adapt. Loops decide whether to go again from what the model just produced, conditionals branch on it, and reflectors plan from it: a control loop around model calls, not a chain of fixed prompts. The design follows the cybernetics of [Gordon Pask](https://en.wikipedia.org/wiki/Gordon_Pask), effects in conversation with each other through a shared state.
 
-> "Control mechanisms that lay their own plans." — Gordon Pask, *An Approach to Cybernetics* (1961)
+> "…control mechanisms that lay their own plans." — Gordon Pask, *An Approach to Cybernetics* (1961), p. 11
 
 The model can decide what happens next: which branch to take, whether to try again, what to plan next. But every run starts from the same place, can only go where you drew the paths, and records each decision at the same spot in the [shadow state](#shadow-state). Circuitry puts the nondeterministic parts of an agent inside a deterministic frame.
 
@@ -20,6 +20,17 @@ cof setup                           # find a local model (Ollama by default) and
 cof run learn/hello -e name=World   # run a bundled example
 cof list                            # the bundled library: learn, utilities, patterns, recipes, agents
 cof tui                             # or do all of it in the terminal UI
+```
+
+On a terminal, a run that went well ends with its result, and with where that is in the state:
+
+```
+Run succeeded
+
+prime.greet.value
+Hello, World. I've been told I have a personality. …
+
+Totals: 2.6s  ·  2 effects  ·  ↑17 ↓79 tok
 ```
 
 The script installs the newest `main`. [Releases](https://github.com/KenanKStipek/circuitry/releases) have a wheel of each version, and two previews as single binaries: `osi`, which shows a run in the terminal, for macOS and Linux, and `electricity`, which runs many orchestrations without Python, for macOS, Linux and Windows. On Windows, this installs `electricity` in PowerShell:
@@ -114,9 +125,9 @@ The model sees the real test output, and the loop's condition reads the latest t
 
 ![Circuitry — the shape of the language](docs/assets/shape-of-the-language.svg)
 
-Seven effects, in three kinds:
+Nine effects, in three kinds:
 
-- **Leaves act:** `prompt` (one model call), `tool` (one plugin call: files, HTTP, ffmpeg, shell, MCP, …) and `use` (a child orchestration).
+- **Leaves act:** `prompt` (one model call), `tool` (one plugin call: files, HTTP, ffmpeg, shell, MCP, …), `use` (a child orchestration), `yield` (text from a template, with no model call) and `report` (a message to whoever watches the run).
 - **Structure composes:** `dynamic` runs effects in sequence (`chain`) or in parallel (`tree`).
 - **Cybernetic effects steer:** `if`, `loop` and `reflector` read the shadow state and decide what runs next: a branch, another pass, a new plan.
 
@@ -144,6 +155,7 @@ print(result.ok, result.state["prime"]["reply"]["value"])
 | [docs/index.md](docs/index.md) | everything else: routing, profiles, the TUI, plugins, persistence, security |
 | [electricity](electricity/README.md) | a preview Rust runner for the same orchestrations, aiming at the same final state as `cof run` |
 | [oscilloscope](oscilloscope/README.md) | `osi`, a preview terminal UI that watches an orchestration run on either engine |
+| [studio](studio/README.md) | Circuitry Studio, a desktop app that is being built: its window and themes so far |
 
 ## Project
 

@@ -22,7 +22,7 @@ subset of the language:
   `electricity --help` lists every option.
 - **Effects and tools.** `tool`, `dynamic`, `if`, `loop`, `use`, `yield`,
   `prompt` and `reflector` effects and `finally:` blocks run, with the
-  following <!-- doc-counts:start electricity-tool-count -->18<!-- doc-counts:end electricity-tool-count --> tool providers: <!-- doc-counts:start electricity-tool-list -->`agent`, `awk`, `cel`, `clock`, `env_vars`, `ffmpeg`, `fs`, `gh`, `hash`, `http`, `imagemagick`, `json`, `regex`, `service`, `shell`, `systemone`, `uuid` and `validate_yaml`<!-- doc-counts:end electricity-tool-list -->.
+  following <!-- doc-counts:start electricity-tool-count -->36<!-- doc-counts:end electricity-tool-count --> tool providers: <!-- doc-counts:start electricity-tool-list -->`7z`, `agent`, `awk`, `cel`, `clock`, `diff_patch`, `docker`, `env_vars`, `exiftool`, `ffmpeg`, `fs`, `gh`, `git`, `gpg`, `hash`, `http`, `imagemagick`, `json`, `kubectl`, `linter`, `mediainfo`, `ocr`, `pandoc`, `pdf_render`, `ping`, `pytest`, `regex`, `ripgrep`, `sed`, `service`, `shell`, `systemone`, `traceroute`, `uuid`, `validate_yaml` and `yt_dlp`<!-- doc-counts:end electricity-tool-list -->.
   [What electricity can't run yet](#what-electricity-cant-run-yet), below,
   refuses anything else with a preview message pointing at `cof run`, before
   any state is written.
@@ -49,8 +49,8 @@ subset of the language:
   nor reimplements), as does a `reflector`'s own generated plan naming it.
   Model-mode and decision-mode `if`/`while` conditions and model-mode `expect:`
   run too.
-- **Live progress.** While a `shell`, `awk`, `imagemagick`, `ffmpeg` or `gh`
-  step is running, its node carries a `meta.live` snapshot of its output so
+- **Live progress.** While `shell`, `ffmpeg` or a command tool (`git`,
+  `ripgrep`, `awk`, `gh` and the rest) is running, its node carries a `meta.live` snapshot of its output so
   far (the last 20 lines of each of stdout/stderr, at most 4 KiB each,
   published at most once a second) -- removed again once the step
   finishes, so the final state is unaffected. An `agent` effect's
@@ -105,9 +105,9 @@ subset of the language:
 
 ## What electricity can't run yet
 
-- **Tool providers.** electricity builds <!-- doc-counts:start electricity-tool-count -->18<!-- doc-counts:end electricity-tool-count --> of Circuitry's <!-- doc-counts:start tool-plugin-count -->77<!-- doc-counts:end tool-plugin-count --> tool plugins
+- **Tool providers.** electricity builds <!-- doc-counts:start electricity-tool-count -->36<!-- doc-counts:end electricity-tool-count --> of Circuitry's <!-- doc-counts:start tool-plugin-count -->77<!-- doc-counts:end tool-plugin-count --> tool plugins
   (the list above). A document, or a `use: {path:}` child, naming any of the
-  other <!-- doc-counts:start electricity-unsupported-count -->59<!-- doc-counts:end electricity-unsupported-count --> is
+  other <!-- doc-counts:start electricity-unsupported-count -->41<!-- doc-counts:end electricity-unsupported-count --> is
   refused before the run starts; a plan compiled
   mid-run that names one (an inline `use`, a reflector plan or a
   decomposition plan) stops the run there instead, and `on_error` never
@@ -248,6 +248,9 @@ without `--check` and commit the result; the Rust tests then replay it.
 
 - [`DESIGN.md`](DESIGN.md) — the full design: architecture, the Value model,
   the bytecode and VM, tools and adapters, the conformance suite, milestones.
+- [`docs/inspect.md`](docs/inspect.md) — `inspect`, for a program that shows
+  a document: its steps, inputs, problems and what electricity can't run, with
+  their places in the text
 - [`docs/spec/runtime-semantics.md`](docs/spec/runtime-semantics.md) — the
   behavioural specification electricity implements.
 - [`docs/spec/tools-adapters-plugins.md`](docs/spec/tools-adapters-plugins.md)

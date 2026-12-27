@@ -15,6 +15,7 @@ Every tool plugin that wraps a command-line binary — the 18
 Both belong in config: they are machine-specific (a locally built binary,
 a thread-limit tuned for one box) and orchestration YAML stays portable
 across machines. Neither can be set via `params` on the tool effect.
+`electricity` runs all of these tools too, with the same settings.
 
 ```json
 {
@@ -151,4 +152,8 @@ effect:
   gives); it does not read `binary` / `env`. It does take `parse: json`.
 - **`gpg`**, **`diff_patch`**, **`pdf_render`**, **`web_search`**,
   **`weather`** are not `GenericSubprocessTool`-based and are out of
-  scope for this page.
+  scope for this page. Errors, `meta.stderr` and `meta.raw` of a `gpg` step
+  show `***` in place of its `passphrase` (one that came from an input is
+  still in the saved `input`). `gpg` gets it as an
+  argument, though, so while it runs, other users of the computer can see it
+  in the process list.

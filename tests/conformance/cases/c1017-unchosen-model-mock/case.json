@@ -1,0 +1,18 @@
+{
+  "spec_case": "issue #1017",
+  "description": "Nobody chose a model: every adapter that is called gets its own default. The run's own adapter (groq) and an alias (of together) get the built-in one, xai the one from its config block, a fallback that takes over its own and not that of the adapter that failed, and a local server the global default as before. A `use` child and a model condition inherit this; an effect that names a model keeps it.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success",
+  "fake_credentials": {
+    "GROQ_API_KEY": "circuitry-test-fake-groq-key",
+    "XAI_API_KEY": "circuitry-test-fake-xai-key",
+    "MISTRAL_API_KEY": "circuitry-test-fake-mistral-key",
+    "DEEPSEEK_API_KEY": "circuitry-test-fake-deepseek-key",
+    "TOGETHER_API_KEY": "circuitry-test-fake-together-key"
+  },
+  "mock_http_fixture": "mock-http.yaml"
+}

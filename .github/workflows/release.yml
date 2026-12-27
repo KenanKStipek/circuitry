@@ -56,7 +56,7 @@ jobs:
           pip install -e ".[tools,toon]" -c electricity/scripts/generator-constraints.txt
           pip install -r requirements-dev.txt
       - name: Run tests
-        run: pytest -q -m 'not integration'
+        run: pytest -q -n 4 --dist worksteal -m 'not integration'
 
   verify-version:
     name: Verify tag matches pyproject version
@@ -90,7 +90,7 @@ jobs:
             exit 1
           fi
       - id: extract
-        name: Compare git tag to pyproject.toml, electricity/Cargo.toml and oscilloscope/Cargo.toml versions
+        name: Compare git tag to the versions in pyproject.toml and every Cargo workspace
         run: |
           # workflow_dispatch may run from a branch with no tag at all — in
           # that case (a dry run) there is nothing to compare, so the
@@ -119,7 +119,7 @@ jobs:
           if [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)rc([0-9]+)$ ]]; then
             cargo_expected="${BASH_REMATCH[1]}-rc.${BASH_REMATCH[2]}"
           fi
-          for workspace in electricity oscilloscope; do
+          for workspace in electricity oscilloscope studio; do
             cargo_version="$(grep -m1 '^version = ' "$workspace/Cargo.toml" | sed -E 's/version = "(.*)"/\1/')"
             echo "$workspace=$cargo_version"
             if [[ "$cargo_expected" != "$cargo_version" ]]; then

@@ -1,0 +1,14 @@
+{
+  "spec_case": "issue #1045 (the command tools)",
+  "description": "No command is on `PATH`, and the one that `runtime.plugins.mediainfo.binary` names doesn't exist: preflight stops the run before anything starts and names, for every tool, the commands it looked for and the setting that points to one. `diff_patch` isn't in the list, since only its `patch` mode needs a command.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "env": {
+    "PATH": "/nonexistent"
+  },
+  "config": "config.json",
+  "expect": "failure",
+  "error_compare": "exact"
+}

@@ -13,6 +13,7 @@ import os
 from dataclasses import dataclass
 from typing import ClassVar
 
+from ..default_models import DEFAULT_MODELS, built_in_default
 from ..preflight import CheckResult
 from ._openai_compat import (
     OpenAICompatibleConfig,
@@ -40,7 +41,7 @@ class CloudflareWorkersAIAdapter:
     name: str = "cloudflare-workers-ai"
     base_url: str = ""
     account_id: str = ""
-    default_model: str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    default_model: str = DEFAULT_MODELS["cloudflare-workers-ai"]
     api_key_env: str = "CF_API_TOKEN"
 
     streams: bool = True
@@ -51,6 +52,8 @@ class CloudflareWorkersAIAdapter:
             base_url=_resolve_base_url(self.base_url, account_id),
             api_key_env=self.api_key_env,
             default_model=self.default_model,
+            name=self.name,
+            built_in_default=built_in_default(self),
             streams=self.streams,
         )
 

@@ -14,12 +14,19 @@ mod compose;
 mod dump;
 mod error;
 mod fences;
+mod positions;
 mod scalar;
+mod text_map;
 
 pub use compose::{load_yaml, load_yaml_last_key_wins};
 pub use dump::{DumpError, DumpOptions, MappingAlias, PathSegment, dump, dump_aliased};
 pub use error::{Mark, YamlError};
 pub use fences::clean_yaml_fences;
+pub use positions::{
+    Document, Kind, Node, Position, Span, Style, compose_json_with_positions,
+    compose_with_positions,
+};
+pub use text_map::TextMap;
 
 /// The deepest a document's containers (sequences/mappings) may nest,
 /// counting the root as depth 1 -- checked both as the text is composed

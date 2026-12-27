@@ -1,0 +1,35 @@
+prime.plan_it.inner.propose_steps:
+  - text: |
+      done: false
+      effects:
+        - {type: yield, name: first_step, template: "This never runs."}
+        - type: if
+          name: maybe
+          if: {mode: cel, expr: "false"}
+          then:
+            - {type: use, name: in_branch, path: no/branch.yml}
+        - type: loop
+          name: each_one
+          each: {in: "prime.first_step.value", as: "it"}
+          body:
+            - {type: use, name: in_loop, orchestration: no/loop}
+        - type: dynamic
+          name: group
+          effects:
+            - {type: yield, name: y, template: "y"}
+          finally:
+            - {type: use, name: in_finally, path: no/finally.yml}
+        - type: use
+          name: written_here
+          inline: |
+            effects:
+              - {type: use, name: in_inline, path: no/inline.yml}
+              - {type: use, name: by_template, path: "no/{{=<% %>=}}{{input.which}}<%={{ }}=%>.yml"}
+        - {type: use, name: may_be_missing, path: no/skipped.yml, on_error: skip}
+        - type: dynamic
+          name: may_fail
+          on_error: continue
+          effects:
+            - {type: use, name: in_absorbed, path: no/absorbed.yml}
+    tokens_sent: 10
+    tokens_received: 20

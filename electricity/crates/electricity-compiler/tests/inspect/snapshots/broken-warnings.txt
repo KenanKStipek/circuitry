@@ -1,0 +1,46 @@
+if - [effects[0]] 6:5-10:51
+    field type 6:5-6:9 = 6:11-6:22
+    field if 7:5-7:7 = 7:9-7:46
+    field threshold 8:5-8:14 = 8:16-8:19
+    field then 9:5-9:9 = 10:7-10:51
+    if cel "has(state.input.x)" 7:27-7:45
+    reads input.x 7:31-7:44 in effects[0].if.expr -> -
+    Then
+      yield prompt 10:29-10:35 [effects[0].then[0]] 10:9-10:51
+          state prime.prompt
+          field type 10:10-10:14 = 10:16-10:21
+          field name 10:23-10:27 = 10:29-10:35
+          field template 10:37-10:45 = 10:47-10:50
+loop each_one 12:11-12:19 [effects[1]] 11:5-17:87
+    state prime.each_one
+    field type 11:5-11:9 = 11:11-11:15
+    field name 12:5-12:9 = 12:11-12:19
+    field each 13:5-13:9 = 13:11-13:39
+    field min_iterations 14:5-14:19 = 14:21-14:22
+    field body 15:5-15:9 = 16:7-17:87
+    reads input.items 13:16-13:27 in effects[1].each.in -> -
+    Body
+      tool sh 16:28-16:30 [effects[1].body[0]] 16:9-16:87
+          state prime.each_one.iter_<N>.sh
+          field type 16:10-16:14 = 16:16-16:20
+          field name 16:22-16:26 = 16:28-16:30
+          field provider 16:32-16:40 = 16:42-16:47
+          field params 16:49-16:55 = 16:57-16:86
+    Body
+      yield said 17:29-17:33 [effects[1].body[1]] 17:9-17:87
+          state prime.each_one.iter_<N>.said
+          field type 17:10-17:14 = 17:16-17:21
+          field name 17:23-17:27 = 17:29-17:33
+          field template 17:35-17:43 = 17:45-17:86
+          reads prime.each_one.said.value 17:48-17:73 in effects[1].body[1].template -> effects[1]
+          reads thing 17:78-17:83 in effects[1].body[1].template -> effects[1]
+undeclared input x - 7:31-7:44
+undeclared input items - 13:16-13:27
+Warning Other [] - top level: flow 'cot' is a deprecated alias — write 'flow: chain'. Both parse; only 'chain' is documented.
+Warning Other [effects[0]] 6:5-10:51 effects[0]: type 'conditional' is a deprecated alias — write 'type: if'. Both parse; only 'if' is documented.
+Warning Other [effects[0]] 6:5-10:51 effects[0]: 'threshold' has no effect — the built-in evaluator reads a categorical yes/no with no calibrated confidence to cut, so it is recorded on meta.threshold and never consulted. Deprecated: kept schema-valid only so existing documents that set it keep passing; new documents should not set it. A decision model's answer can be cut: 'mode: decision' takes a 'threshold' inside the condition.
+Warning Other [effects[0].then[0]] 10:9-10:51 effects[0].then[0]: effect is named 'prompt', which is an effect-type keyword. Name effects after the job they do (e.g. 'summarize_article'), not after their type — generic names collide when two of them end up siblings in the same scope.
+Warning Other [effects[1]] 11:5-17:87 effects[1]: 'min_iterations' has no effect on an 'each' loop; it only forces extra passes before a 'while' loop's condition is checked. An 'each' loop always runs once per collection element.
+Warning Other [effects[1].body[0]] 16:9-16:87 effects[1].body[0]: params.args[0] is not a string — YAML read it as the int 1, so the tool receives the text '1'. Quote it to pass exactly what you wrote (unquoted, YAML turns 0x1 into 1, off into false and -0 into 0).
+Warning Other [effects[1].body[1]] 17:9-17:87 effects[1].body[1]: 'prime.each_one.said' never resolves — 'prime.each_one' is the loop's own node (iter_<N>, last, collected, meta), not a scope its body steps live in. Use '{{prime.said.value}}' for the current pass, or 'prime.each_one.collected.value' after the loop.
+Warning Other [] - Applied host settings from warnings.yml: runtime.adapters.ollama.timeout_ms

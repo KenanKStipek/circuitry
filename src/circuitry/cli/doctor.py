@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..plugins.factory import PLUGIN_REGISTRY, build_plugin
     from ..preflight import call_check
 from ..allowlist_gate import require_adapter
+from ..default_models import UNCHOSEN_MODEL_KEY, model_argument
 from ..output import ResilientConsole
 from .config import (
     GLOBAL_CONFIG_DIR,
@@ -32,6 +33,9 @@ from .effective_settings import resolve_effective_settings
 from .orchestration_loader import load_orchestration_file
 
 console = ResilientConsole()
+
+#: The effective model of an adapter that picks one itself.
+_NO_MODEL = "— (the adapter's own)"
 
 
 def _load_extension_registries() -> None:
@@ -136,7 +140,7 @@ def register_doctor(app: typer.Typer) -> None:
         )
         table.add_row(
             "Effective model",
-            f"{escape(str(effective.model))} (source: {escape(str(effective.sources.get('model')))})",
+            f"{escape(str(effective.model or _NO_MODEL))} (source: {escape(str(effective.sources.get('model')))})",
         )
         for secret_path in (GLOBAL_CONFIG_PATH, GLOBAL_CONFIG_DIR / ".env"):
             warning = _insecure_mode_warning(secret_path)
@@ -148,15 +152,24 @@ def register_doctor(app: typer.Typer) -> None:
         ollama_url = resolved_cfg.runtime.get("adapters", {}).get("ollama", {}).get("base_url", "http://localhost:11434")
         comfyui_url = resolved_cfg.runtime.get("plugins", {}).get("comfyui", {}).get("base_url", "http://localhost:8188")
 
-        result = detect_all(ollama_url=ollama_url, comfyui_url=comfyui_url)
+        llamacpp_url = resolved_cfg.runtime.get("adapters", {}).get("llamacpp", {}).get("base_url") or ""
+
+        result = detect_all(
+            ollama_url=ollama_url, comfyui_url=comfyui_url, llamacpp_url=llamacpp_url
+        )
 
         for backend in result.backends:
             status = f"OK ({backend.detail})" if backend.available else f"NOT FOUND ({backend.detail})"
             table.add_row(escape(backend.name), escape(status))
 
-        # Model check (if Ollama available, check if effective model is present)
+        # Model check, when Ollama is where the effective model runs
         ollama = result.get("ollama")
-        if ollama and ollama.available and effective.model:
+        if (
+            ollama
+            and ollama.available
+            and effective.model
+            and (effective.adapter or "").strip().lower() == "ollama"
+        ):
             if effective.model in ollama.models:
                 table.add_row("Model present", "YES")
             else:
@@ -181,12 +194,20 @@ def register_doctor(app: typer.Typer) -> None:
                 adapter = build_adapter(
                     adapter_name=effective.adapter or "", runtime=effective.runtime or {}
                 )
-                if not effective.model:
+                if not effective.model and effective.unchosen_model is None:
                     raise RuntimeError(
                         "No model resolved (set default_model or model in orchestration)."
                     )
                 res = adapter.generate(
-                    model=effective.model,
+                    model=(
+                        effective.model or ""
+                        if effective.unchosen_model is None
+                        else model_argument(
+                            adapter,
+                            effective.model or "",
+                            {**(effective.runtime or {}), UNCHOSEN_MODEL_KEY: effective.unchosen_model},
+                        )
+                    ),
                     prompt="Say hello in 5 words.",
                     timeout_seconds=15,
                 )

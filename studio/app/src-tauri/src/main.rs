@@ -1,0 +1,103 @@
+//! Circuitry Studio's shell: a window around the page, and `studio-core` as commands for it.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+mod menu;
+mod window;
+
+use tauri::Manager;
+use tauri_specta::{Builder, collect_commands, collect_events};
+
+/// What the page can call and hear. `src/core/bindings.ts` is made from this.
+fn page_interface() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new()
+        .commands(collect_commands![
+            commands::themes,
+            commands::settings,
+            commands::save_settings,
+            commands::app_info,
+            commands::choose_folder,
+            commands::set_menu,
+            commands::page_ready,
+        ])
+        .events(collect_events![menu::MenuChosen])
+}
+
+/// Windows gives a program with a window no console, not even the one it was started from. Output
+/// that is redirected already has somewhere to go.
+#[cfg(windows)]
+fn use_the_terminal() {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType};
+    use windows_sys::Win32::System::Console::{
+        ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+    };
+    // SAFETY: the three take and give plain values, and a handle that isn't one is of an unknown
+    // type. Attaching fails when there is no console, and then nothing is lost.
+    unsafe {
+        if GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_UNKNOWN {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
+fn main() {
+    let has = |flag: &str| std::env::args().skip(1).any(|arg| arg == flag);
+    if has("--version") {
+        #[cfg(windows)]
+        use_the_terminal();
+        println!("circuitry-studio {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    let smoke = has("--smoke");
+
+    let interface = page_interface();
+    let mut app = tauri::Builder::default();
+    if smoke {
+        window::give_up_when_the_page_never_comes();
+    } else {
+        // A second start brings the first one's window to the front. First, as the plugin asks.
+        app = app
+            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                window::bring_to_front(app);
+            }))
+            // `window::open` restores the window itself, once it has its colour.
+            .plugin(
+                tauri_plugin_window_state::Builder::default()
+                    .skip_initial_state("main")
+                    .build(),
+            );
+    }
+    app.invoke_handler(interface.invoke_handler())
+        .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()))
+        .setup(move |app| {
+            interface.mount_events(app)?;
+            app.manage(commands::Studio::new(smoke)?);
+            window::open(app, smoke)?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("Circuitry Studio can't start");
+}
+
+#[cfg(test)]
+mod tests {
+    use specta_typescript::Typescript;
+
+    /// The page's types for the shell are generated and committed. After a change here:
+    /// `UPDATE_BINDINGS=1 cargo test -p circuitry-studio`.
+    #[test]
+    fn the_pages_bindings_are_current() {
+        let committed = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/core/bindings.ts");
+        let folder = tempfile::tempdir().unwrap();
+        let now = folder.path().join("bindings.ts");
+        super::page_interface()
+            .export(Typescript::default(), &now)
+            .unwrap();
+        let now = std::fs::read_to_string(now).unwrap();
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::fs::write(committed, &now).unwrap();
+        }
+        let committed = std::fs::read_to_string(committed).unwrap_or_default();
+        assert_eq!(committed.replace("\r\n", "\n"), now);
+    }
+}

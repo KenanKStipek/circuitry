@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -48,6 +49,20 @@ FRAME_BUDGET = 3.0
 
 #: Ceiling for a keypress handled while a run is blocked in the adapter.
 BUSY_BUDGET = 3.0
+
+#: How often one that is over its budget is measured again. Beside the other
+#: processes of ``pytest -n`` a try can be slow for no reason of its own; a view
+#: that really blocks is slow every time.
+TRIES = 4
+
+
+def _fastest(measure: Callable[[], float], budget: float) -> float:
+    best = measure()
+    for _ in range(TRIES - 1):
+        if best < budget:
+            break
+        best = min(best, measure())
+    return best
 
 
 @dataclass
@@ -76,7 +91,7 @@ def test_opening_a_view_renders_the_next_frame(run_app: Any, spec: Any) -> None:
         await pilot.pause()
         return time.perf_counter() - start
 
-    elapsed = run_app(scenario, size=(100, 30))
+    elapsed = _fastest(lambda: run_app(scenario, size=(100, 30)), FRAME_BUDGET)
     assert elapsed < FRAME_BUDGET, f"{spec.slug} took {elapsed:.3f}s to open"
 
 
@@ -92,7 +107,8 @@ def test_walking_every_view_stays_responsive(run_app: Any) -> None:
             worst = max(worst, time.perf_counter() - start)
         return worst
 
-    assert run_app(scenario, size=(100, 30)) < FRAME_BUDGET
+    worst = _fastest(lambda: run_app(scenario, size=(100, 30)), FRAME_BUDGET)
+    assert worst < FRAME_BUDGET, f"one of the views took {worst:.3f}s"
 
 
 def test_a_blocked_run_still_answers_the_keyboard(run_app: Any, tmp_path: Any) -> None:

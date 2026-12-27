@@ -1,0 +1,48 @@
+- request:
+    method: POST
+    path: /anthropic/v1/messages
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 1, "output_tokens": 1}, "stop_reason": "end_turn"}'
+- request:
+    method: POST
+    path: /anthropic/v1/messages
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 1, "output_tokens": 1}, "stop_reason": "end_turn"}'
+- request:
+    method: POST
+    path: /anthropic/v1/messages
+  response:
+    status: 400
+    headers:
+      Content-Type: application/json
+    body: '{"type": "error", "error": {"type": "invalid_request_error", "message": "temperature is not supported by this model"}}'
+- request:
+    method: POST
+    path: /openai/v1/chat/completions
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}'
+- request:
+    method: POST
+    path: /openai/v1/chat/completions
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}'
+- request:
+    method: POST
+    path: /openrouter/v1/chat/completions
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: '{"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}'

@@ -646,7 +646,7 @@ pub(crate) fn compile_tool(
     }
 
     let normalized_provider = electricity_value::pycompat::py_strip(provider).to_lowercase();
-    let trusted = matches!(origin, DocumentOrigin::File { .. });
+    let trusted = origin.trusted();
     let secret_headers = crate::compile::secrets::check_param_secrets(
         params,
         name,
@@ -711,7 +711,7 @@ pub(crate) fn compile_tool(
     // `core/compiler.py::_compile_tool` -- the document's own trust,
     // whatever the provider (a profile may still switch a tool to
     // `http` after this). Only `systemone` reads `confine_to`.
-    let trusted = matches!(origin, DocumentOrigin::File { .. });
+    let trusted = origin.trusted();
     let limited = !trusted;
     let confine_to = if limited {
         origin
@@ -724,7 +724,7 @@ pub(crate) fn compile_tool(
         check_systemone_confinement(
             params,
             params_json.is_some(),
-            origin.file_dirs().is_some(),
+            !matches!(origin, DocumentOrigin::Generated),
             limited,
             confine_to.as_deref(),
             name,
@@ -973,6 +973,14 @@ fn normalize_one_output(spec: &Value, context: &str, key: &str) -> Result<String
     }
 }
 
+/// What electricity says to a `use: ref:`.
+pub(crate) fn ref_refusal(name: &str, effect_path: &str) -> String {
+    format!(
+        "Use effect '{name}' at '{effect_path}': library refs ('ref:') are not \
+         supported by electricity; use 'path:' for a filesystem child instead."
+    )
+}
+
 pub(crate) fn compile_use(
     effect: &Dict,
     path: &EffectPath,
@@ -980,6 +988,7 @@ pub(crate) fn compile_use(
     effect_path: &str,
     loop_names: &BTreeSet<String>,
     origin: &DocumentOrigin,
+    refuse_refs: bool,
 ) -> Result<Op, CompileError> {
     let resume_mode = check_resume_mode(effect, "Use", effect_path)?;
     let field_str = |key: &str| -> Option<String> {
@@ -1030,11 +1039,8 @@ pub(crate) fn compile_use(
     // compiler, which only resolves it at run time -- is rejected here
     // with electricity's own message instead of silently compiling into
     // an `Op` nothing can ever dispatch.
-    if ref_field.is_some() {
-        return Err(CompileError(format!(
-            "Use effect '{name}' at '{effect_path}': library refs ('ref:') are not \
-             supported by electricity; use 'path:' for a filesystem child instead."
-        )));
+    if ref_field.is_some() && refuse_refs {
+        return Err(CompileError(ref_refusal(name, effect_path)));
     }
 
     let inputs_dict = match effect.get(&Value::Str("inputs".to_string())) {
@@ -1067,7 +1073,7 @@ pub(crate) fn compile_use(
     let expect = compile_expect(effect, "use", effect_path, loop_names)?;
     let allow_tools = compile_allow_tools(effect, "Use", effect_path)?;
 
-    let source = if let Some(path_value) = path_field {
+    let source = if let Some(path_value) = path_field.or(ref_field) {
         UseSource::Path(path_value)
     } else if let Some(orch_value) = orchestration_field {
         UseSource::Orchestration(orch_value)
@@ -1081,7 +1087,7 @@ pub(crate) fn compile_use(
     };
 
     let op = UseOp {
-        parent_trusted: matches!(origin, DocumentOrigin::File { .. }),
+        parent_trusted: origin.trusted(),
         resume_mode,
         source,
         inputs,

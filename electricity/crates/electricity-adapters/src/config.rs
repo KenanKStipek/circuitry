@@ -63,6 +63,60 @@ pub fn cfg_str_or(cfg: &Value, key: &str, default: &str) -> String {
     }
 }
 
+/// An adapter's `default_model`: the config's, else its built-in one.
+#[derive(Debug, Clone, Default)]
+pub struct DefaultModel {
+    pub model: String,
+    /// `default_models.py::built_in_default`: whether `model` is the built-in
+    /// one (empty never is).
+    pub built_in: bool,
+}
+
+/// `cfg.get("default_model") or <Adapter>.default_model`. *adapter* is the
+/// registry's name for it, whatever an alias calls it.
+pub fn default_model(cfg: &Value, adapter: &str) -> DefaultModel {
+    let built_in = electricity_config::default_models::built_in_default(adapter);
+    let model = cfg_str_or(cfg, "default_model", built_in);
+    DefaultModel {
+        built_in: !model.is_empty() && model == built_in,
+        model,
+    }
+}
+
+impl DefaultModel {
+    /// `model or self.default_model`.
+    pub fn or<'a>(&'a self, asked_for: &'a str) -> &'a str {
+        if asked_for.is_empty() {
+            &self.model
+        } else {
+            asked_for
+        }
+    }
+
+    /// *result* with `default_models.py::unknown_default_model_hint` on its
+    /// error, when nobody asked for the model the provider doesn't have.
+    /// *body* is the provider's reply.
+    pub fn explain<T>(
+        &self,
+        result: Result<T, AdapterError>,
+        adapter_name: &str,
+        asked_for: &str,
+        body: &str,
+    ) -> Result<T, AdapterError> {
+        result.map_err(|mut err| {
+            let hint = electricity_config::default_models::unknown_default_model_hint(
+                (self.built_in && asked_for.is_empty()).then_some(adapter_name),
+                err.retry.status,
+                body,
+            );
+            if !hint.is_empty() {
+                err.message = format!("{} {hint}", err.message);
+            }
+            err
+        })
+    }
+}
+
 /// `cfg.get(key) or default`, kept as the raw post-`or` [`Value`] --
 /// an absent/falsy config value becomes `Value::Str(default)`, but a
 /// truthy non-string value is kept exactly as configured, never

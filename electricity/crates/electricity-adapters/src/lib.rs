@@ -50,6 +50,7 @@ pub mod openai_compat;
 pub mod pi;
 pub mod replicate;
 pub mod scripted;
+pub mod temperature;
 pub mod transport;
 pub mod watsonx;
 
@@ -105,7 +106,12 @@ pub fn build_registry() -> AdapterRegistry {
         "huggingface-inference",
         Box::new(openai_compat::build_huggingface_inference),
     );
-    registry.register("llamacpp", Box::new(openai_compat::build_llamacpp));
+    // The address found is kept for this registry, so for one run.
+    let llama_server = std::rc::Rc::new(openai_compat::LlamaServer::default());
+    registry.register(
+        "llamacpp",
+        Box::new(move |name, cfg| openai_compat::build_llamacpp(name, cfg, &llama_server)),
+    );
     registry.register("lmstudio", Box::new(openai_compat::build_lmstudio));
     registry.register("mistral", Box::new(openai_compat::build_mistral));
     registry.register("nvidia-nim", Box::new(openai_compat::build_nvidia_nim));
@@ -161,6 +167,15 @@ pub fn set_fields(options: &GenerateOptions) -> Vec<String> {
         names.push("images".to_string());
     }
     names
+}
+
+/// *result* with *warnings* ahead of its own.
+pub(crate) fn with_warnings(
+    mut result: electricity_vm::adapter::GenerateResult,
+    warnings: Vec<String>,
+) -> electricity_vm::adapter::GenerateResult {
+    result.warnings.splice(0..0, warnings);
+    result
 }
 
 /// `adapters/base.py::ignored_options_warning` -- one warning naming
@@ -485,6 +500,7 @@ mod tests {
             stop: vec!["END".to_string()],
             params: Value::Dict(params),
             deterministic: true,
+            temperature_is_from_deterministic: false,
             messages: vec![electricity_vm::adapter::ChatMessage {
                 role: "user".to_string(),
                 content: "hi".to_string(),

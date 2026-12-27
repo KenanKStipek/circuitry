@@ -164,7 +164,7 @@ def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
             # that call's own docstring is why -- it touches `self._event`,
             # a `Condition`-backed lock a first signal's own handler
             # raising mid-release of could leave stuck (#404/#555).
-            get_token().kill_cleanup_processes_too()
+            get_token().kill_cleanup_processes_too(then_exit=True)
             os._exit(_EXIT_CODES.get(signum, 128 + signum))
         # Idempotent, and still the only thing that sets the token's flag
         # and kills tracked processes on a platform with no `_SignalWatcher`

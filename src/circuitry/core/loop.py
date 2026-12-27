@@ -14,6 +14,7 @@ from rich.markup import escape
 
 from ..adapters import Adapter
 from ..capability_gate import without_the_users_addresses
+from ..default_models import model_argument
 from ..output import console as _console
 from ..output import live_region as _live_region
 from .answers import parse_boolean_answer
@@ -1507,7 +1508,7 @@ Answer (yes/no):"""
         # in order like any other retry/re-ask.
         with model_call(store, None), without_the_users_addresses(self.runtime_config):
             res = self.adapter.generate(
-                model=self.model,
+                model=model_argument(self.adapter, self.model, self.runtime_config),
                 prompt=prompt,
                 timeout_seconds=self.timeout_seconds,
             )

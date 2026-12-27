@@ -1,7 +1,6 @@
 //! `plugins/_subprocess.py::GenericSubprocessTool`, ported -- the one
-//! pass-through [`crate::ToolPlugin`] shape `awk`/`imagemagick`/
-//! `ffmpeg` (and every other binary-wrapping plugin Circuitry has)
-//! share: forward `params.args` to a named binary, `params.cwd`/
+//! pass-through [`crate::ToolPlugin`] shape the command tools share
+//! ([`electricity_bytecode::command_tools`] lists them): forward `params.args` to a named binary, `params.cwd`/
 //! `params.stdin`/`params.allow_nonzero`/`params.parse` (`json`) as the
 //! only other knobs.
 //! `binary`/`env` come from `runtime.plugins.<name>` config
@@ -21,15 +20,29 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// One instance per binary-wrapping plugin file (`awk.rs`,
-/// `imagemagick.rs`, `ffmpeg.rs`, and any later additions),
-/// each supplying its own *name*/*binary_candidates* -- `plugins/
-/// _subprocess.py::GenericSubprocessTool`'s own four fields.
+/// One command tool, of the table in [`electricity_bytecode::command_tools`]
+/// -- `plugins/_subprocess.py::GenericSubprocessTool`'s own four fields.
 pub struct GenericSubprocessTool {
     pub name: String,
-    pub binary_candidates: Vec<String>,
+    pub binary_candidates: &'static [&'static str],
     pub binary: Option<String>,
     pub env: Option<HashMap<String, String>>,
+}
+
+impl GenericSubprocessTool {
+    /// *name*'s own `make_plugin(cfg)`.
+    pub fn from_config(
+        name: &str,
+        binary_candidates: &'static [&'static str],
+        cfg: &Value,
+    ) -> Result<Self, ToolError> {
+        Ok(GenericSubprocessTool {
+            name: name.to_string(),
+            binary_candidates,
+            binary: plugin_binary_override(cfg),
+            env: plugin_env_override(cfg, name)?,
+        })
+    }
 }
 
 #[async_trait(?Send)]
@@ -53,8 +66,8 @@ impl ToolPlugin for GenericSubprocessTool {
             dict.and_then(|d| d.get(&Value::Str("parse".to_string()))),
             &self.name,
         )?;
-        let candidates: Vec<&str> = self.binary_candidates.iter().map(String::as_str).collect();
-        let binary = resolve_plugin_binary(&self.name, &candidates, self.binary.as_deref())?;
+        let binary =
+            resolve_plugin_binary(&self.name, self.binary_candidates, self.binary.as_deref())?;
         let cwd = dict
             .and_then(|d| d.get(&Value::Str("cwd".to_string())))
             .and_then(Value::as_str);
@@ -87,9 +100,8 @@ impl ToolPlugin for GenericSubprocessTool {
     }
 
     fn check(&self) -> CheckResult {
-        let candidates: Vec<&str> = self.binary_candidates.iter().map(String::as_str).collect();
         check_binary(
-            &candidates,
+            self.binary_candidates,
             Some(&self.name),
             self.binary.as_deref(),
             Some(&self.name),
@@ -584,6 +596,79 @@ pub(crate) fn is_truthy(value: &Value) -> bool {
         Value::Dict(d) => !d.is_empty(),
         Value::Date(_) | Value::DateTime(..) => true,
     }
+}
+
+/// A process of the tools that build their own command line (`gpg`,
+/// `diff_patch`, `pdf_render`), which take no configured binary or
+/// environment. *timed_out* is what the plugin itself says of a timeout; without
+/// one the error is the uncaught `subprocess.TimeoutExpired`'s own text.
+pub(crate) async fn run_command(
+    cmd: &[String],
+    input: Option<&str>,
+    timed_out: Option<String>,
+    call: &ToolCall<'_>,
+) -> Result<process::Completed, ToolError> {
+    if cmd.iter().any(|arg| arg.contains('\0')) {
+        return Err(value_error("embedded null byte"));
+    }
+    let opts = RunOpts {
+        timeout: Some(Duration::from_secs(u64::from(call.timeout_seconds))),
+        input: input.map(|text| text.as_bytes().to_vec()),
+        new_session: call.armed,
+        ..RunOpts::default()
+    };
+    let error = |py_class, message| ToolError {
+        py_class,
+        message,
+        cause: ErrorCause::None,
+    };
+    process::run_tracked(cmd, &opts, call.token, None, None, None)
+        .await
+        .map_err(|err| match err {
+            ProcError::Timeout { .. } => match timed_out {
+                Some(message) => error(PyExc::RuntimeError, message),
+                None => {
+                    let cmd = Value::List(cmd.iter().cloned().map(Value::Str).collect());
+                    let seconds = call.timeout_seconds;
+                    let message = format!(
+                        "Command '{}' timed out after {seconds} seconds",
+                        cmd.py_repr()
+                    );
+                    error(PyExc::TimeoutExpired, message)
+                }
+            },
+            ProcError::NotFound(_) => {
+                let program = Value::from(cmd[0].as_str()).py_repr();
+                let message = format!("[Errno 2] No such file or directory: {program}");
+                error(PyExc::FileNotFoundError, message)
+            }
+            ProcError::Decode(message) => error(PyExc::UnicodeDecodeError, message),
+            ProcError::Cancelled => ToolError::message("cancelled"),
+            ProcError::Other { py_class, message } => error(py_class, message),
+        })
+}
+
+/// `(proc.stderr or proc.stdout).strip()`.
+pub(crate) fn output_of(done: &process::Completed) -> &str {
+    let text = match done.stderr.as_str() {
+        "" => &done.stdout,
+        stderr => stderr,
+    };
+    py_strip(text)
+}
+
+/// `plugins/_subprocess.py::ProcessExitError`.
+pub(crate) fn process_exit(message: String, exit_code: i32) -> ToolError {
+    ToolError {
+        py_class: PyExc::RuntimeError,
+        message,
+        cause: ErrorCause::ProcessExit { exit_code },
+    }
+}
+
+/// A temporary directory that could not be made.
+pub(crate) fn temp_dir_error(err: &std::io::Error) -> ToolError {
+    crate::fs::os_error(err, &std::env::temp_dir().to_string_lossy())
 }
 
 fn value_error(message: impl Into<String>) -> ToolError {
