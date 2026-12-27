@@ -114,8 +114,6 @@ export type ChangedFile_Serialize = {
 	now: FileText | null,
 };
 
-export type Code = "yaml-syntax" | "other";
-
 /**  A role is what a colour is for, never which colour it is. */
 export type Colors = {
 	background: string,
@@ -442,7 +440,12 @@ export type Position = {
 export type Problem = Problem_Serialize | Problem_Deserialize;
 
 export type Problem_Deserialize = {
-	code: Code,
+	/**
+	 *  What kind of problem it is, in the word that `cof check --json` has for it:
+	 *  `unknown-key`. Later versions have more of them, so one that isn't known
+	 *  is like `other`.
+	 */
+	code: string,
 	severity: Severity,
 	message: string,
 	document_path: string,
@@ -454,7 +457,12 @@ export type Problem_Deserialize = {
 };
 
 export type Problem_Serialize = {
-	code: Code,
+	/**
+	 *  What kind of problem it is, in the word that `cof check --json` has for it:
+	 *  `unknown-key`. Later versions have more of them, so one that isn't known
+	 *  is like `other`.
+	 */
+	code: string,
 	severity: Severity,
 	message: string,
 	document_path: string,

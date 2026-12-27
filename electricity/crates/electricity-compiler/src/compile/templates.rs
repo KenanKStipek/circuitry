@@ -4,6 +4,7 @@
 //! [`TemplateText`] for a checked scalar field.
 
 use crate::CompileError;
+use crate::finding::Code;
 use electricity_bytecode::{Escape, TemplateText};
 use electricity_template::{SyntaxCheck, template_syntax_error_with};
 use electricity_value::{Dict, Value};
@@ -26,9 +27,11 @@ pub(crate) fn check_templates(
         Value::Str(s) => {
             let check = SyntaxCheck { allow_partials };
             if let Some(reason) = template_syntax_error_with(s, check) {
-                Err(CompileError(format!(
-                    "{effect_path}.{field}: malformed Mustache template: {reason}"
-                )))
+                Err(CompileError::new(
+                    Code::TemplateSyntax,
+                    field,
+                    format!("{effect_path}.{field}: malformed Mustache template: {reason}"),
+                ))
             } else {
                 Ok(())
             }

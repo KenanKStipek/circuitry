@@ -84,6 +84,75 @@ effects:
 
 `cof check` also **warns** when a tool's `params.args` holds a value YAML read as a number, boolean or null: the tool receives `str()` of it, so an unquoted `0x1` arrives as `1`, `off` as `False`, `-0` as `0`. Quote the argument.
 
+### Problems as data
+
+`cof check --json` has every error and warning a second time under `problems`, the errors first, for a program that shows them in the text of the document:
+
+```json
+{
+  "code": "unknown-key",
+  "severity": "error",
+  "message": "effects[0]: unknown key 'templte' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
+  "document_path": "effects[0].templte",
+  "span": {"start": {"line": 3, "column": 4, "offset": 44}, "end": {"line": 3, "column": 11, "offset": 51}},
+  "fix": {
+    "span": {"start": {"line": 3, "column": 4, "offset": 44}, "end": {"line": 3, "column": 11, "offset": 51}},
+    "text": "template"
+  }
+}
+```
+
+`message` is the sentence that `errors` or `warnings` has. `span` is where it is in the file: a key, a value or a whole step, from `start` up to, not including, `end`; `null` for the document as a whole and for a problem outside of it. `line` and `column` count from 0, `column` in characters, and `offset` is in bytes of the file. A problem in something used through an alias (`*name`, `<<`) has the place where it is used. A TOON document has no places.
+
+`fix` is the one edit that puts the problem right: `text` in place of what its own `span` covers. It is there only if there is a single clear one, such as the known key for a misspelled one, the new name for an old one, or a missing `state.` or `input.`, and `null` for everything else.
+
+A program should treat a code it doesn't know like `other`: later versions may have more.
+
+| Code | |
+|---|---|
+| `yaml-syntax` | the text isn't YAML |
+| `json-syntax` | the text isn't JSON |
+| `duplicate-key` | a mapping has the same key twice |
+| `empty-document` | there is nothing in the file |
+| `unsupported-format` | the file isn't YAML, JSON or TOON |
+| `unknown-key` | nothing reads this key |
+| `renamed-key` | the key has another name now |
+| `misplaced-key` | the key is known, but not here |
+| `missing-key` | something the step or the document needs isn't there |
+| `conflicting-keys` | two keys that exclude each other, or neither of them |
+| `wrong-type` | the value is of the wrong kind, such as a list for a text |
+| `invalid-value` | the value isn't one of those allowed |
+| `invalid-name` | a step can't have this name |
+| `duplicate-name` | two steps of the same scope have this name |
+| `unknown-type` | there is no such kind of step |
+| `invalid-schema` | a prompt's `schema` is no JSON Schema |
+| `invalid-params` | a tool's `params` are wrong |
+| `unknown-tool` | there is no such tool |
+| `template-syntax` | a template is malformed |
+| `cel-syntax` | an expression is malformed |
+| `unknown-state-path` | a path or a name that is nowhere in the state |
+| `bare-input` | a template reads an input without `input.` |
+| `prompt-reference` | `{{> name}}` or a declared prompt is wrong |
+| `prompt-file` | the file of a prompt can't be used |
+| `secret-reference` | a `{secret: ...}` is wrong, or in the wrong place |
+| `secret-not-allowed` | this document may not name a secret |
+| `unknown-group` | a concurrency group that isn't configured |
+| `invalid-config` | a setting is wrong, or the file it is in isn't used |
+| `use-cycle` | documents use each other in a circle |
+| `child-document` | a document that a `use` step runs has a problem |
+| `not-allowed` | the configuration doesn't allow a tool or an adapter |
+| `not-ready` | something a run needs isn't there on this machine |
+| `deprecated` | an old spelling that still works |
+| `generic-name` | a step is named after a kind of step |
+| `loop-reference` | a path into a loop that doesn't mean what it looks like |
+| `sibling-reference` | a step reads another that runs at the same time |
+| `no-effect` | the setting does nothing here |
+| `not-a-string` | YAML reads an argument as something other than text |
+| `missing-merge-template` | a prompt that may be split can't be merged |
+| `image-not-sent` | the adapter can't send the picture |
+| `host-setting` | the document changes, or tries to change, a host setting |
+| `other` | every other problem |
+
 ---
 
 ## Effect Types
@@ -372,6 +441,7 @@ A config can give an adapter a name of its own, with settings of its own: a diff
 - **Secrecy.** `env` values are blanked in the `runtime.effective_settings` snapshot of the saved state (the variable names stay) and appear in no event, log, error message or "Applied host settings" line (which lists key paths, such as `runtime.adapters.claude_alt.env`, never values). Treat `env` as host configuration all the same: put a secret in a file the CLI reads, not in a value that config.json holds.
 - **Trust.** An alias is adapter configuration, so the trust boundary is unchanged. A document run by path may define aliases in its `runtime.adapters`, and they are listed in "Applied host settings"; a limited document's `runtime.adapters` is ignored, so an effect of it that names an alias only that document defines fails as an unknown adapter. With `enabled_adapters` set, though, a document — trusted or not — can no longer define or retarget an adapter alias at all: its own `runtime.adapters.<name>.adapter` key is ignored, with the warning `runtime.adapters.<name>.adapter from <document> ignored: with enabled_adapters set, only config defines adapter aliases`; other keys in the same block (a `base_url` override, say) still apply. Without `enabled_adapters`, a document keeps the power described above.
 
+<a id="optional-adapters"></a>
 **`on_error` and preflight — optional adapters:** `cof check`/`cof run` walk every `adapter`/`provider` an orchestration references and check its credentials before anything runs (`check()`, see the plugins pages). By default that's a **hard** dependency: a missing credential fails preflight for the whole file, even if only one effect needs it. Set `on_error: skip` (or `continue`) on every `prompt` effect that uses a given adapter and preflight reclassifies it as **soft** — a missing credential downgrades to a warning and the run proceeds. The warning says what each of those effects does: one whose later attempts (the run's own adapter behind its `provider:`, then its `provider_fallbacks`) include an adapter preflight did not find unavailable falls back to the first such adapter (`adapter 'anthropic' unavailable; effects ['headline'] will fall back to 'scripted'`), and one with no attempt left skips, leaving its `value` as `null` (`effects ['headline'] will skip`). Preflight checks the adapters a document names; the config's `default_adapter` and a `--adapter` it does not name count as available. An adapter a prompt reaches only after an attempt on an adapter preflight did not find unavailable is a **spare** for that prompt: the earlier attempt answers first, so a spare never makes the adapter a dependency, whatever the prompt's `on_error`, and the warning lists the prompt as losing it as a fallback (`adapter 'openai' unavailable; effects ['headline'] lose it as a fallback`). An adapter that is a prompt's first attempt, or that comes after only unavailable attempts, is a dependency of that prompt as above. One warning names every group an adapter has, in the order fall back, skip, lose it as a fallback, joined with `; `. An adapter is soft only when *every* effect that depends on it tolerates failure; one effect without `on_error` handling makes the whole adapter a hard dependency again, and preflight's error names that effect specifically. This looks at each `prompt` effect's own `on_error`, not an enclosing `dynamic`/`loop`/`if` container's — a `prompt` effect nested in a container that tolerates failure still needs its own `on_error: skip`/`continue` to be classified as soft. `cof run --skip-preflight` bypasses preflight entirely (hard and soft alike) — unrelated to this classification.
 
 ---
