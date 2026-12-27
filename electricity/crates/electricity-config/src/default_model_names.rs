@@ -21,7 +21,7 @@ pub const DEFAULT_MODELS: &[(&str, &str)] = &[
     ("nvidia-nim", "qwen/qwen4-35b-a3b"),
     ("openai", "gpt-6-luna"),
     ("openrouter", "~openai/gpt-luna-latest"),
-    ("perplexity", "sonar"),
+    ("perplexity", "perplexity/sonar"),
     ("qwen-dashscope", "qwen3.7-plus"),
     ("replicate", "meta/meta-llama-3-70b-instruct"),
     ("together", "zai-org/GLM-5.3-Flash"),

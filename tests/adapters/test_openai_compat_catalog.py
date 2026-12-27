@@ -1,6 +1,6 @@
 """Parametrized tests for the OpenAI-compatible adapter catalog.
 
-The 11 adapters in this batch (groq, openrouter, perplexity, xai,
+The 10 adapters in this batch (groq, openrouter, xai,
 deepseek, together, fireworks, nvidia-nim, vllm, llamacpp, lmstudio)
 all delegate transport to ``adapters/_openai_compat.py``. The transport
 itself is exercised in detail by ``test_gemini.py``; this file
@@ -54,7 +54,6 @@ def _ok_payload(text: str = "hello") -> str:
 CATALOG: list[tuple[str, str, str]] = [
     ("groq", "GROQ_API_KEY", "api.groq.com"),
     ("openrouter", "OPENROUTER_API_KEY", "openrouter.ai"),
-    ("perplexity", "PERPLEXITY_API_KEY", "api.perplexity.ai"),
     ("xai", "XAI_API_KEY", "api.x.ai"),
     ("deepseek", "DEEPSEEK_API_KEY", "api.deepseek.com"),
     ("together", "TOGETHER_API_KEY", "api.together.xyz"),

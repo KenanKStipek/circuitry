@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 DETERMINISTIC_SEED = 0
 
 #: ``finish_reason`` values that mean the provider stopped at its token cap.
-TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens"})
+TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens"})
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,10 @@ class GenerateResult:
     warnings: tuple[str, ...] = ()
     #: The call's cost in US dollars, when the provider reports one.
     cost_usd: float | None = None
+    #: The sources of the answer, ``{title, url, ...}`` each, in the order the
+    #: text refers to them: empty when a provider that can search didn't,
+    #: ``None`` for one that reports no sources.
+    citations: tuple[dict[str, Any], ...] | None = None
 
 
 @dataclass(frozen=True)

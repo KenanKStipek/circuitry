@@ -58,7 +58,7 @@ def _curl_answers(
         stderr = f"curl: (22) The requested URL returned error: {status}" if failed else ""
         return CompletedProcess(["curl"], 22 if failed else 0, body, stderr)
 
-    for module in ("_openai_compat", "openai", "anthropic", "replicate", "watsonx"):
+    for module in ("_openai_compat", "openai", "anthropic", "perplexity", "replicate", "watsonx"):
         monkeypatch.setattr(f"circuitry.adapters.{module}.run_curl", run_curl)
     monkeypatch.setattr("circuitry.adapters.watsonx._get_token", lambda *_a, **_k: "token")
     return sent
