@@ -969,7 +969,8 @@ The bare form above (`{{<step>.value}}` for `{{prime.<step>.value}}`) works
 the same way in *every* container, not only inside a loop body or an `if`
 branch: at the document root, inside a `dynamic` (`chain` or `tree`), inside
 a `use` effect's own child document, in a `finally:` block, and inside a
-reflector's or a decomposition plan's own generated effects. "The
+decomposition plan's own generated effects. (Not in a reflector's plan: its
+Mustache tags are rendered before it starts, see [`reflector`](#reflector).) "The
 container's own effects" includes an unnamed (transparent) `if`'s own
 branches and an unnamed loop's own body, at any depth through further
 unnamed nesting — they write their own effects straight into the enclosing
@@ -981,12 +982,12 @@ A bare head naming an effect of the nearest enclosing container resolves
 exactly as the dotted form at that point would — live, after `resume:
 restart`, with saved or resumed state, and inside a `flow: tree` branch's
 own snapshot. A nested container (any `dynamic` but the document's own
-root, a `use`/reflector/decomposition child's own root) resolves through
+root, a `use`/decomposition child's own root) resolves through
 its own self-alias — its declared name, always a live top-level context key
 while it renders its own children's templates — rather than a dotted path
 computed from its place in the chain, which would not be live while a loop
 body, an `if` branch or a tree branch is running it; the document's own
-root and a `use`/reflector/decomposition child's own root resolve through
+root and a `use`/decomposition child's own root resolve through
 `prime` the same way, since that is their own self-alias too.
 
 This is the same lookup consulted only once Mustache's own scope chain has

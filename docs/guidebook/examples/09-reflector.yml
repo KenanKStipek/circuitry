@@ -186,7 +186,7 @@ effects:
         provider: regex
         params:
           mode: search
-          pattern: "^(\\S+?):\\d+:"
+          pattern: "^(?![^:\\s]*test)([^:\\s]+):\\d+:"
           flags: [MULTILINE]
           input: {from: prime.look.context.search.value}
     else:

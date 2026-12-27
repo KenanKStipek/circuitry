@@ -63,6 +63,7 @@ effects:
           .filter(name, !(name in ['value', 'meta']))
           .map(name,
             state.prime.research.generated.iter_0[name].value)
+          .filter(text, text != '' && text != null)
 
   - type: prompt
     name: answer
@@ -135,7 +136,7 @@ It is also the only way to tell the planner about the run. The prompt inside a r
 - `prime.research.inner.propose_steps.value`: the plan, as the model wrote it.
 - `prime.research.meta.iterations`: every plan, and what became of it.
 
-You don't know the names of the steps when you write the document. The step `found` deals with that. Its expression takes every name in the plan's place, leaves out the two that aren't steps, and makes a list of the values.
+You don't know the names of the steps when you write the document. The step `found` deals with that. Its expression takes every name in the plan's place, leaves out the two that aren't steps, and makes a list of the values. A search that found nothing isn't in the list.
 
 ## When a plan is refused
 
@@ -195,7 +196,7 @@ The planner should get to know what was wrong. That is chapter 8 once more: a pa
           template: "Plan the searches. Write the plan now."
 ```
 
-The value of a reflector is `true` when its plan has run. As long as it isn't, the loop goes round, three times at most, and `on_error: continue` keeps a failed plan from ending the run. The loop has no name. It must not have one here, because the reflector looks for the goal at `prime.goal`, and in a loop with a name it would be somewhere else.
+The value of a reflector is `false` when its plan was refused, or failed while it ran. Then the loop goes round, three times at most, and `on_error: continue` keeps a failed plan from ending the run. The loop has no name. It must not have one here, because the reflector looks for the goal at `prime.goal`, and in a loop with a name it would be somewhere else.
 
 The figure shows a run of the larger model. We had asked "Since when does it know hours?". It had the example, but we had told it only that every step had to be a tool, not which one:
 
@@ -207,13 +208,13 @@ There is a difference between the first two. `git` was refused before anything r
 
 **Allowed isn't the same as good.** Without the example, the larger model did the same thing three times out of three. Two of its plans failed, because of their tools. The third had no tools in it at all. It had prompts, such as "Open the file durations.py in the folder durations. Write each function name." Every check passed. But a prompt can't open a file, and a model that is asked to will make up what is in it. The check knows the form of a plan, not its sense. If a planner comes back with the same kind of mistake, better words in the goal help more than another pass.
 
-**And if there is no plan in the end?** Then the loop stops at its limit, and the run goes on, without anything found. We had forgotten about that. After three refused plans, the small model was asked for its answer all the same, and it wrote: "These restrictions are tested in the program's unit tests." It had read nothing. So ask first:
+**And if nothing was found in the end?** Then the run goes on all the same. We had forgotten about that. After three refused plans, the small model was asked for its answer, and it wrote: "These restrictions are tested in the program's unit tests." It had read nothing. So put `found` right after the loop, and look into it before you ask:
 
 ```yaml
 - type: if
   if:
     mode: cel
-    expr: "state.prime.research.value"
+    expr: "size(state.prime.found.value) > 0"
   then:
     - type: prompt
       name: answer
@@ -223,6 +224,8 @@ There is a difference between the first two. `git` was refused before anything r
       name: answer
       template: "Nothing was found out. Please look yourself."
 ```
+
+Don't ask for the value of the reflector here. It is also `true` when the planner wrote a plan without steps, or said that it was done before it had begun. Nothing failed then, but nothing was searched either. The list in `found` knows better: it is empty, or a gap, and both are a no.
 
 ## What a plan may do
 
@@ -263,7 +266,7 @@ Chapter 12 is about what really locks a document in.
 
 So far, one plan had to be enough. With `max_iterations: 3`, the reflector plans again after the plan has run, and once more after that. This is for work where the first look decides where to look next.
 
-Each time, the planner can say `done: true`, and the reflector stops. It means "there is nothing left to do", so a plan with `done: true` isn't run any more. (With `stop_on_done: false` it is, and the reflector always makes all its plans.)
+Each time, the planner can say `done: true`, and the reflector stops. It means "there is nothing left to do", so a plan with `done: true` isn't run any more. (With `stop_on_done: false` it is, and the reflector goes on to the next one. A plan without steps always ends it.)
 
 The planner doesn't see by itself what the earlier plans have found. But its prompt can read what is in the reflector, with paths that begin there:
 
@@ -339,7 +342,7 @@ A reflector earns its keep when the steps are of different kinds: when one quest
 
 ## The agent so far
 
-An issue that is a question now gets an answer from the code. We put `goal`, `research`, `found` and `answer` into a document of their own, `research.yml`, with the loop around the reflector and the `if` after it. In the agent, a question goes there:
+An issue that is a question now gets an answer from the code. We put `goal`, `research`, `found` and `answer` into a document of their own, `research.yml`, with the loop around the reflector and the `if` around the answer. In the agent, a question goes there:
 
 ```yaml
 - type: if

@@ -56,21 +56,22 @@ effects:
               cwd, and a name of its own. No prompts, no groups. Do
               not answer the question. Write the plan now.
 
+  - type: tool
+    name: found
+    provider: cel
+    params:
+      expr: >-
+        state.prime.research.generated.iter_0
+          .filter(name, !(name in ['value', 'meta']))
+          .map(name,
+            state.prime.research.generated.iter_0[name].value)
+          .filter(text, text != '' && text != null)
+
   - type: if
     if:
       mode: cel
-      expr: "state.prime.research.value"
+      expr: "size(state.prime.found.value) > 0"
     then:
-      - type: tool
-        name: found
-        provider: cel
-        params:
-          expr: >-
-            state.prime.research.generated.iter_0
-              .filter(name, !(name in ['value', 'meta']))
-              .map(name,
-                state.prime.research.generated.iter_0[name].value)
-
       - type: prompt
         name: answer
         template: |

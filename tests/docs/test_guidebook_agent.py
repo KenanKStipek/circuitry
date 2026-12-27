@@ -255,13 +255,31 @@ def test_the_agent_stops_after_three_attempts(repo: Path) -> None:
     assert value["termination"]["reason"] == "max_iterations_reached"
 
 
+def test_the_agent_never_repairs_a_test(repo: Path) -> None:
+    """`rg` promises no order: here the test with the message is found first."""
+    rg = repo.parent / "bin" / "rg"
+    rg.write_text('#!/bin/sh\ngrep -rnF -- "invalid duration" . | sort -r\n', "utf-8")
+    test = repo / "test_durations.py"
+    test.write_text(test.read_text("utf-8") + "# invalid duration\n", "utf-8")
+
+    prime = _run(EXAMPLES / "08-loop.yml", repo)["prime"]
+
+    assert prime["look"]["context"]["search"]["value"].startswith("./test_durations.py")
+    assert prime["look"]["file"]["value"] == ["./durations.py"]
+    assert "+++ b/durations.py" in prime["repair"]["diff"]["value"]
+
+
 def _plan(repo: Path, *providers: str) -> str:
     steps = [
         {
             "type": "tool",
             "name": f"look_{n}",
             "provider": provider,
-            "params": {"args": ["--line-number", "seconds", "."], "cwd": str(repo)},
+            "params": {
+                "args": ["--line-number", "seconds", "."],
+                "cwd": str(repo),
+                "allow_nonzero": True,
+            },
         }
         for n, provider in enumerate(providers)
     ]
@@ -274,6 +292,11 @@ RESEARCH = "prime.look.research"
 
 def test_the_reflector_chapter_shows_the_steps_of_its_documents() -> None:
     lookup, *fragments = _blocks("09-reflector", "yaml")
+    steps_shown = [
+        step
+        for fragment in map(yaml.safe_load, fragments)
+        for step in (fragment["effects"] if isinstance(fragment, dict) else fragment)
+    ]
     shown = {step["name"]: step for step in yaml.safe_load(lookup)["effects"]}
     research = _steps(
         yaml.safe_load((EXAMPLES / "research.yml").read_text("utf-8"))["effects"]
@@ -281,6 +304,9 @@ def test_the_reflector_chapter_shows_the_steps_of_its_documents() -> None:
     for name in ("files", "research", "found"):
         assert shown[name] == research[name], name
     assert shown["answer"]["template"] == research["answer"]["template"]
+    document = yaml.safe_load((EXAMPLES / "research.yml").read_text("utf-8"))
+    guard = document["effects"][-1]["if"]
+    assert guard in [step.get("if") for step in steps_shown]
 
     agent = yaml.safe_load((EXAMPLES / "09-reflector.yml").read_text("utf-8"))
     (look,) = [s for s in agent["effects"] if s.get("name") == "look"]
@@ -302,17 +328,38 @@ def test_a_refused_plan_is_written_again_with_the_reason(repo: Path) -> None:
     refused, ran = child["research"]["meta"]["iterations"]
     assert "add 'git' to allow_tools" in refused["error"]
     assert ran["error"] is None
-    assert "add 'git' to allow_tools" in child["goal"]["value"]
+    planner = child["research"]["inner"]["propose_steps"]["meta"]["prompt_sent"]
+    assert f"answer this question about a\nprogram: {ISSUE}" in planner
+    assert "add 'git' to allow_tools" in planner
     assert len(child["found"]["value"]) == 2
     asked = child["answer"]["meta"]["prompt_sent"]
     assert "Return the number of seconds in a duration." in asked
     assert "Divide it by 60." in prime["summary"]["value"]
 
 
-def test_without_a_plan_nobody_is_asked_for_an_answer(repo: Path) -> None:
+@pytest.mark.parametrize(
+    "plan", ["refused", "done", "done with steps", "no steps", "no text", "no hits"]
+)
+def test_when_nothing_was_found_nobody_is_asked_for_an_answer(
+    plan: str, repo: Path
+) -> None:
+    search = _plan(repo, "ripgrep")
+    plans = {
+        "refused": [_plan(repo, "git")] * 3,
+        "done": ["done: true"],
+        "done with steps": [search.replace("done: false", "done: true")],
+        "no steps": ["done: false\neffects: []"],
+        "no text": ["```yaml\n```"],
+        "no hits": [search.replace("- seconds", "- no such text")],
+    }
     replies: dict[str, str | list[str]] = {
         **QUESTION,
-        f"{RESEARCH}.research.inner.propose_steps": [_plan(repo, "git")] * 3,
+        f"{RESEARCH}.research.inner.propose_steps": plans[plan],
+        f"{RESEARCH}.answer": "Made up.",
     }
     prime = _run(EXAMPLES / "09-reflector.yml", repo, replies)["prime"]
+    research = prime["look"]["research"]
+    assert len(research["research"]["meta"]["iterations"]) == len(plans[plan])
+    assert research["research"]["value"] is (plan != "refused")
+    assert "Made up." not in prime["summary"]["value"]
     assert "Nothing was found out." in prime["summary"]["value"]

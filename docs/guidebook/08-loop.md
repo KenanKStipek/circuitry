@@ -263,7 +263,7 @@ A loop with a `while` can end in two ways: the condition was a no, or the limit 
 | `condition_error` | the condition had no answer |
 | `error` | a pass failed |
 
-Next to it is `iterations`, the number of passes that were completed.
+Next to it is `iterations`, the number of passes. In a loop with a `while` and `on_error: continue`, the passes that failed count, too.
 
 ## When a pass fails
 
@@ -386,7 +386,7 @@ look            an if: is it a bug with an error message?
   failing       the names of the tests that fail
   reasons       a loop: why does each of them fail?
   plan          a prompt
-  file          the file in which the error was found
+  file          the file with the error, but no test file
   plan          the other way: only a prompt
 repair          if a test fails, and a file was found
   checkout
@@ -396,6 +396,8 @@ repair          if a test fails, and a file was found
   clean_up
 summary         a yield
 ```
+
+`file` is the first file in which the search found the message. It skips every path with `test` in it. Tests often contain the message, too, and an agent that may rewrite the test makes it pass without repairing anything.
 
 The second look from chapter 7 is gone. The tests say more. But they are needed: `repair` only runs if a test fails, because without one nobody could tell whether the repair works.
 
@@ -431,7 +433,7 @@ WARNING: Loop collection path 'prime.failing.value' resolved to
 str instead of list; running zero iterations
 ```
 
-A path that doesn't begin with `input` or `prime` (or with the entry of an outer loop) is an error of `cof check`.
+A path that doesn't begin with `input`, `prime` or `runtime` (or with the entry of an outer loop) is an error of `cof check`.
 
 **The condition reads something from before the loop.** Then its answer never changes, and the loop runs to its limit, or not at all. The condition has to look at something that the body writes.
 
