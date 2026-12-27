@@ -7,7 +7,9 @@ neither pandoc nor LaTeX.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -163,17 +165,45 @@ def test_a_heading_is_not_left_alone_above_a_code_block(script: ModuleType) -> N
 
 def test_a_table_stays_on_one_page(script: ModuleType) -> None:
     table = "| a | b |\n| --- | --- |\n| 1 | 2 |\n"
-    assert _asked(script, f"One.\n\n{table}\nTwo.\n\n{table}") == ["6", "6"]
-    # Its last cell takes three lines of half the page's width.
-    wide = f"| a | b |\n| --- | --- |\n| 1 | {'x' * 100} |\n"
-    assert _asked(script, f"One.\n\n{wide}") == ["8"]
-    # In a column that is nine times as wide as the other, only two.
-    wider = wide.replace("| --- | --- |", f"| --- | {'-' * 27} |")
-    assert _asked(script, f"One.\n\n{wider}") == ["7"]
+    assert _asked(script, f"One.\n\n{table}\nTwo.\n\n{table}") == ["5", "5"]
+    # Its last cell takes two lines of the page.
+    wide = f"| a | b |\n| --- | --- |\n| 1 | {'word ' * 20} |\n"
+    assert _asked(script, f"One.\n\n{wide}") == ["6"]
+    # A long one can go on, on the next page.
     assert _asked(script, "| a |\n| --- |\n" + "| x |\n" * 40) == ["9"]
     assert _asked(script, f"```\n{table}```\n") == ["4"]
     book = script.room_for_blocks(f"### The shape\n\n{table}")
-    assert book.index("\\roomfor{10}") < book.index("### The shape")
+    assert book.index("\\roomfor{9}") < book.index("### The shape")
+
+
+def test_each_chapter_of_the_pdf_says_where_it_begins_and_ends(
+    script: ModuleType,
+) -> None:
+    """`_typeset` takes a chapter's last few lines back to the page before by these."""
+    marks = re.compile(r"\\chapter(begins|ends)\{([\w-]+)\}")
+    names = [Path(name).stem for name in [*script.chapters(), *script.APPENDICES]]
+    expected = [(what, name) for name in names for what in ("begins", "ends")]
+    assert marks.findall(script.assemble(None)) == expected
+    assert not marks.search(script.assemble(None, for_epub=True))
+
+
+def test_a_chapter_with_a_few_lines_on_its_last_page_is_found(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    """The heights are in XeTeX's scaled points, from the bottom of the page."""
+
+    def line(name: str, points: int) -> str:
+        return f"\\lastline{{{name}}}{{{points * 65782}}}\n"
+
+    (tmp_path / "book.aux").write_text(
+        line("02-prompt", 640) + line("grammar", 200) + line("03-dynamic", 58)
+    )
+    assert script._short_ends(tmp_path) == {"02-prompt"}
+
+
+def test_the_edition_on_paper_says_where_its_files_are(script: ModuleType) -> None:
+    assert script.WHERE_THE_FILES_ARE in script.assemble(None, paper=True)
+    assert script.WHERE_THE_FILES_ARE not in script.assemble(None)
 
 
 def test_asking_for_room_changes_nothing_else(script: ModuleType) -> None:
@@ -183,19 +213,32 @@ def test_asking_for_room_changes_nothing_else(script: ModuleType) -> None:
     assert len(asked.findall(script.room_for_blocks(book))) > 100
 
 
-def test_the_cover_s_font_is_a_file_where_fontconfig_knows_one(
-    script: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("kept", [None, "work"], ids=["a temporary folder", "GUIDEBOOK_WORK"])
+def test_a_relative_folder_is_the_one_where_the_script_was_started(
+    script: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kept: str | None,
 ) -> None:
-    font = tmp_path / "DejaVuSans.ttf"
-    said = str(font)
-    monkeypatch.setattr(script.shutil, "which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(
-        script.subprocess,
-        "run",
-        lambda command, **_: subprocess.CompletedProcess(command, 0, stdout=said),
-    )
-    assert script._cover_font() == "DejaVu-Sans"
-    font.touch()
-    assert script._cover_font() == said
-    monkeypatch.setattr(script.shutil, "which", lambda name: None)
-    assert script._cover_font() == "DejaVu-Sans"
+    """pandoc runs in a folder of its own, where a relative path would lead elsewhere."""
+
+    def pandoc(command: list[str], *, cwd: Path, stdin: str) -> str:
+        for option in command:
+            if option.startswith("--css="):
+                assert (cwd / option.removeprefix("--css=")).is_file()
+        if "-o" in command:
+            target = cwd / command[command.index("-o") + 1]
+            target.parent.mkdir(parents=True, exist_ok=True)  # as pandoc does
+            target.write_text("the book", encoding="utf-8")
+        return json.dumps({"pandoc-api-version": [1, 23], "meta": {}, "blocks": []})
+
+    monkeypatch.setattr(script, "_run", pandoc)
+    monkeypatch.setattr(script, "_rasterise", lambda svg, png: False)
+    monkeypatch.setattr(shutil, "which", lambda program: program)
+    if kept is None:
+        monkeypatch.delenv("GUIDEBOOK_WORK", raising=False)
+    else:
+        monkeypatch.setenv("GUIDEBOOK_WORK", kept)
+    monkeypatch.chdir(tmp_path)
+    script.build(Path("out"), pdf=False, epub=True)
+    assert (tmp_path / "out" / "circuitry-guidebook.epub").read_text("utf-8") == "the book"
