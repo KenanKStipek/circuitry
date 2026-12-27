@@ -23,6 +23,10 @@ Output machine-readable JSON only.
 .TP
 .B --skip-preflight
 Skip dependency-readiness checks; only verify structure / schema.
+.TP
+.B --as
+\fIPATH\fR Check the text of the file as if it stood in the document at this
+path, as \fBcof run --as\fR runs it.
 .SH EXAMPLES
 .TP
 .B cof validate my-flow.yml

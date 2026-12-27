@@ -1938,6 +1938,7 @@ def test_last_stash_is_byte_identical_between_engines_for_the_same_run(
 
     expected = {
         "orchestration": "orchestration.yml",
+        "as": None,
         "cwd": str(case_dir),
         "config": "config.json",
         "state": None,

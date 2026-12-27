@@ -12,6 +12,7 @@ electricity run [orchestration.yml] [-e key=value]... [--config config.json]
              [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]
              [--pretty] [--profile <path>] [--state state.json] [--resume MODE] [--force]
              [--from PATH] [--set PATH.value=VALUE]... [--until PATH] [--last]
+             [--as PATH]
 electricity man [run] [--roff]
 .fi
 .SH DESCRIPTION
@@ -99,6 +100,10 @@ already finished without error.
 .B electricity run orchestration.yml --state state.json --from prime.draft --until prime.draft
 Runs one step of a previous run again, with everything before it as it was
 recorded.
+.TP
+.B electricity run changed.yml --as orchestration.yml
+Tries a changed text without touching the document: its relative paths lead
+from the document's folder.
 .SH ENVIRONMENT
 .TP
 .B CIRCUITRY_CONFIG

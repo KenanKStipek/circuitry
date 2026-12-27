@@ -106,6 +106,10 @@ subset of the language:
   with an earlier run from `--state`, `--resume last` or `--last`. The library has them as
   `electricity::from_step::StepRange`, and `electricity_vm::rewind` says what a run from a
   step would reuse without starting it.
+- **A text in place of a document.** `electricity run changed.yml --as issue.yml` runs the
+  text of one file as if it stood in the other, as `cof run` does
+  ([the reference](../docs/orchestration-reference.md#run-as)). The library takes the
+  text itself, `RunRequest::text`, which needn't be in a file.
 - **Checking.** A document and its literal `use` children are checked
   before the run starts; an inline or templated `use` child is checked
   when it is loaded.
@@ -146,8 +150,8 @@ subset of the language:
 - **CLI.** `electricity run <doc>` accepts cof's own `-e`, `--config`/`-c`,
   `--out`/`-o`, `--live-state`, `--events`, `--allow-capabilities`,
   `--adapter`, `--label` and `--quiet` -- the same names, meaning and config discovery.
-  `--state`/`-s`, `--resume`, `--force`, `--last`, `--from`, `--set` and
-  `--until` are accepted too (with the one narrowing above). Every other `cof run`
+  `--state`/`-s`, `--resume`, `--force`, `--last`, `--from`, `--set`,
+  `--until` and `--as` are accepted too (with the one narrowing above). Every other `cof run`
   option is engine-specific, not yet accepted: `--profile` (name,
   not a path) and `--profile-from-state`; `--print`, `--dry-run`,
   `--validate-only`, `--json`, `--verbose`/`-v`, `--tail`,

@@ -90,6 +90,11 @@ unfinished or failed one, and everything after it, reruns. A named loop
 resumes at its first unfinished pass. Combine with --state <file> to resume
 from a specific saved state file directly instead of 'last'/a run-id.
 .TP
+.B --as
+\fIPATH\fR Run the text of the file as if it stood in the document at this
+path: relative paths, profiles and names are those of that document. It isn't
+read or changed, and needn't be there; its folder does.
+.TP
 .B --from
 \fIPATH\fR Start from this step of an earlier run (e.g.
 prime.fix.iter_1.review): everything before it is reused as recorded, it and
