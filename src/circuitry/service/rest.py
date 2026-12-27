@@ -45,11 +45,6 @@ class RestTriggerService:
     REST runs, and ensures preflight — gated on a non-``None`` config —
     always runs for a non-dry-run REST request. An embedder that passes an
     explicit *config* has that win outright, with no resolution.
-
-    *out_root* is the folder that a request's ``out_path`` writes below.
-    Without one, no request can write its state. It has to be apart from
-    *orchestration_root*: what callers write must never be a document that
-    they can run, nor replace one.
     """
 
     def __init__(
@@ -59,7 +54,6 @@ class RestTriggerService:
         allow_unauthenticated: bool = False,
         config: CircuitryConfig | None = None,
         orchestration_root: Path | str | None = None,
-        out_root: Path | str | None = None,
     ) -> None:
         if not auth_token and not allow_unauthenticated:
             raise ValueError(
@@ -75,15 +69,6 @@ class RestTriggerService:
         self._orchestration_root = (
             Path(orchestration_root) if orchestration_root is not None else Path.cwd()
         ).resolve()
-        self._out_root = real_path(out_root) if out_root is not None else None
-        if self._out_root is not None and (
-            _is_at_or_below(self._out_root, self._orchestration_root)
-            or _is_at_or_below(self._orchestration_root, self._out_root)
-        ):
-            raise ValueError(
-                "'out_root' has to be a folder outside of 'orchestration_root': a "
-                "caller could write a document there and run it."
-            )
         self._config = (
             config if config is not None else resolve_config(cwd=self._orchestration_root)
         )
@@ -135,15 +120,9 @@ class RestTriggerService:
         )
 
         req = RunRequest(
-            orchestration_path=real_path(
-                self._orchestration_root / payload["orchestration_path"]
-            ),
+            orchestration_path=self._resolve_under_root(payload["orchestration_path"]),
             state_path=None,
-            out_path=(
-                real_path(self._out_root / payload["out_path"])
-                if self._out_root is not None and payload.get("out_path")
-                else None
-            ),
+            out_path=None,
             dry_run=bool(payload.get("dry_run", False)),
             validate_only=bool(payload.get("validate_only", False)),
             initial_state=initial_state,
@@ -166,9 +145,8 @@ class RestTriggerService:
 
         last_run = runtime.get("last_run")
         run_id = last_run.get("run_id") if isinstance(last_run, dict) else None
-        write_error = self._write_state(result)
 
-        if result.ok and write_error is None:
+        if result.ok:
             return self._response(
                 status_code=200,
                 request_id=request_id,
@@ -191,31 +169,13 @@ class RestTriggerService:
                 "ok": False,
                 "status": "failed",
                 "run_id": run_id,
-                "error": "\n".join(filter(None, [result.error, write_error])),
+                "error": result.error,
                 "runtime": {
                     "trigger": trigger,
                     "last_run": runtime.get("last_run"),
                 },
             },
         )
-
-    def _write_state(self, result: RunResult) -> str | None:
-        """Write the state to the request's ``out_path`` as ``cof run --out``
-        does, after a failed run too; what went wrong, or ``None``."""
-        if result.out_path is None:
-            return None
-        # Asked again: a step of the run can have put a link there since.
-        if self._out_root is None or not _is_confined(str(result.out_path), self._out_root):
-            return (
-                "The state was not written: 'out_path' no longer resolves inside the "
-                "service's folder for results."
-            )
-        try:
-            result.out_path.parent.mkdir(parents=True, exist_ok=True)
-            result.out_path.write_text(dumps_saved_state(result.state) + "\n", encoding="utf-8")
-        except OSError as e:
-            return f"The state could not be written to 'out_path': {e.strerror or e}"
-        return None
 
     def _validate_auth(self, headers: Mapping[str, str]) -> str | None:
         if not self._auth_token:
@@ -246,7 +206,7 @@ class RestTriggerService:
         orch_path = payload.get("orchestration_path")
         if not isinstance(orch_path, str) or not orch_path.strip():
             return "Field 'orchestration_path' is required and must be a non-empty string."
-        if not _is_confined(orch_path, self._orchestration_root):
+        if not self._path_confined(orch_path):
             return (
                 "Field 'orchestration_path' must resolve inside the service's "
                 f"orchestration root ({self._orchestration_root})."
@@ -254,7 +214,7 @@ class RestTriggerService:
         # A caller-supplied nonexistent path is a 400 caller error, the same
         # as the "missing field" case above — without this, FileNotFoundError
         # surfaces through the generic run-failure path as a 500 (#265 part 5).
-        if not real_path(self._orchestration_root / orch_path).is_file():
+        if not self._resolve_under_root(orch_path).is_file():
             return f"Field 'orchestration_path' does not exist: {orch_path}"
 
         if "state" in payload and not isinstance(payload["state"], dict):
@@ -265,24 +225,26 @@ class RestTriggerService:
                 return f"Field '{bool_field}' must be a boolean when provided."
 
         if "out_path" in payload:
-            out_path = payload["out_path"]
-            if not isinstance(out_path, str):
-                return "Field 'out_path' must be a string when provided."
-            if self._out_root is None:
-                return (
-                    "Field 'out_path' isn't allowed: this service has no folder for "
-                    "results (its owner can set 'out_root')."
-                )
-            if not _is_confined(out_path, self._out_root):
-                return (
-                    "Field 'out_path' must resolve inside the service's folder for "
-                    f"results ({self._out_root})."
-                )
-            target = real_path(self._out_root / out_path)
-            if out_path and (target == self._out_root or target.is_dir()):
-                return f"Field 'out_path' is a folder, not a file: {out_path}"
+            return (
+                "Field 'out_path' isn't supported: the answer has the run's outputs, and "
+                "the service's owner can keep every run with 'runtime.persistence'."
+            )
 
         return None
+
+    def _resolve_under_root(self, raw: str) -> Path:
+        """Resolve *raw* against ``orchestration_root`` when relative; absolute
+        paths are resolved as given. Either way, confinement is checked
+        separately via :meth:`_path_confined`."""
+        return real_path(self._orchestration_root / raw)
+
+    def _path_confined(self, raw: str) -> bool:
+        """Whether *raw* leads to something below ``orchestration_root``. A
+        malformed path (e.g. one with an embedded NUL byte) doesn't."""
+        try:
+            return self._resolve_under_root(raw).is_relative_to(self._orchestration_root)
+        except (OSError, ValueError, NotFollowed):
+            return False
 
     def _state_with_trigger_metadata(
         self, *, payload: dict[str, Any], request_id: str, path: str
@@ -328,29 +290,6 @@ class RestTriggerService:
         if header_request_id and _REQUEST_ID_RE.fullmatch(header_request_id):
             return header_request_id
         return str(uuid4())
-
-
-def _is_confined(raw: str, root: Path) -> bool:
-    """Whether *raw*, a path from *root* or an absolute one, leads to something
-    below *root*. A malformed path (e.g. one with an embedded NUL byte) doesn't."""
-    try:
-        return real_path(root / raw).is_relative_to(root)
-    except (OSError, ValueError, NotFollowed):
-        return False
-
-
-def _is_at_or_below(folder: Path, other: Path) -> bool:
-    """Whether *folder* is *other* or below it, by whatever name: where a file
-    system ignores case, two spellings are one folder."""
-    for each in (folder, *folder.parents):
-        if each == other:
-            return True
-        try:
-            if each.samefile(other):
-                return True
-        except OSError:  # One of them isn't there.
-            continue
-    return False
 
 
 def _interface_outputs(result: RunResult) -> dict[str, Any]:

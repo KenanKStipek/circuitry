@@ -163,33 +163,6 @@ def test_rest_trigger_rejects_nonexistent_orchestration_path_as_400(tmp_path: Pa
     assert "does not exist" in response.body["error"]
 
 
-def test_rest_trigger_rejects_out_path_outside_out_root(tmp_path: Path) -> None:
-    root = tmp_path / "root"
-    root.mkdir()
-    orch_path = root / "hello.yml"
-    _write_orchestration(orch_path)
-    svc = RestTriggerService(
-        allow_unauthenticated=True, orchestration_root=root, out_root=tmp_path / "results"
-    )
-
-    response = svc.handle_http_request(
-        method="POST",
-        path="/v1/triggers/run",
-        headers={},
-        body=json.dumps(
-            {
-                "orchestration_path": str(orch_path),
-                "out_path": str(tmp_path / "escape.json"),
-            }
-        ),
-    )
-
-    assert response.status_code == 400
-    assert response.body["ok"] is False
-    assert "out_path" in response.body["error"]
-    assert "folder for results" in response.body["error"]
-
-
 def test_rest_trigger_accepts_relative_path_inside_root(tmp_path: Path) -> None:
     orch_path = tmp_path / "hello.yml"
     _write_orchestration(orch_path)
@@ -417,28 +390,13 @@ effects:
     )
 
 
-def _trigger(root: Path, *, out_root: Path | None = None, **payload: object) -> RestResponse:
+def _trigger(root: Path, **payload: object) -> RestResponse:
     svc = RestTriggerService(
-        allow_unauthenticated=True,
-        orchestration_root=root,
-        out_root=out_root,
-        config=CircuitryConfig(),
+        allow_unauthenticated=True, orchestration_root=root, config=CircuitryConfig()
     )
     return svc.handle_http_request(
         method="POST", path="/v1/triggers/run", headers={}, body=json.dumps(payload)
     )
-
-
-@pytest.fixture
-def docs(tmp_path: Path) -> Path:
-    folder = tmp_path / "docs"
-    folder.mkdir()
-    return folder
-
-
-@pytest.fixture
-def results(tmp_path: Path) -> Path:
-    return tmp_path / "results"  # The first result makes it.
 
 
 _INTERFACE = """interface:
@@ -447,26 +405,20 @@ _INTERFACE = """interface:
     missing: prime.nothing.value"""
 
 
-def test_rest_trigger_answers_with_the_interface_outputs_and_the_run_id(
-    docs: Path, results: Path
-) -> None:
+def test_rest_trigger_answers_with_the_interface_outputs_and_the_run_id(tmp_path: Path) -> None:
     """The declared outputs and nothing else of the state (#1112)."""
-    _write_shell_document(docs / "doc.yml", interface=_INTERFACE)
+    _write_shell_document(tmp_path / "doc.yml", interface=_INTERFACE)
 
     response = _trigger(
-        docs,
-        out_root=results,
+        tmp_path,
         orchestration_path="doc.yml",
-        out_path="runs/one.json",
         state={"runtime": {"last_run": {"run_id": "the caller's"}}},
     )
 
     assert response.status_code == 200, response.body
     assert response.body["outputs"] == {"greeting": "hello\n", "missing": None}
     assert set(response.body) == {"request_id", "ok", "status", "run_id", "outputs", "runtime"}
-    saved = json.loads((results / "runs" / "one.json").read_text(encoding="utf-8"))
-    assert saved["prime"]["greet"]["value"] == "hello\n"
-    assert saved["_run_id"] == response.body["run_id"] != "the caller's"
+    uuid.UUID(response.body["run_id"])  # The run's own, not the caller's.
 
 
 def test_rest_trigger_has_no_outputs_without_an_interface(tmp_path: Path) -> None:
@@ -480,15 +432,14 @@ def test_rest_trigger_has_no_outputs_without_an_interface(tmp_path: Path) -> Non
     assert [entry.name for entry in tmp_path.iterdir()] == ["doc.yml"]
 
 
-def test_rest_trigger_writes_the_state_of_a_failed_run_too(docs: Path, results: Path) -> None:
-    _write_shell_document(docs / "doc.yml", interface=_INTERFACE, command="'false'")
+def test_rest_trigger_answers_a_failed_run_with_its_id_and_no_outputs(tmp_path: Path) -> None:
+    _write_shell_document(tmp_path / "doc.yml", interface=_INTERFACE, command="'false'")
 
-    response = _trigger(docs, out_root=results, orchestration_path="doc.yml", out_path="out.json")
+    response = _trigger(tmp_path, orchestration_path="doc.yml")
 
     assert response.status_code == 500
     assert "outputs" not in response.body
-    saved = json.loads((results / "out.json").read_text(encoding="utf-8"))
-    assert saved["_run_id"] == response.body["run_id"]
+    uuid.UUID(response.body["run_id"])
 
 
 def test_rest_trigger_never_answers_with_a_run_id_of_the_caller(tmp_path: Path) -> None:
@@ -509,86 +460,18 @@ def test_rest_trigger_never_answers_with_a_run_id_of_the_caller(tmp_path: Path) 
     assert "run_id" not in response.body["runtime"]["last_run"]
 
 
-@pytest.mark.parametrize("there", [True, False], ids=["there", "not there yet"])
-def test_rest_trigger_refuses_a_folder_as_out_path(
-    docs: Path, results: Path, there: bool
+@pytest.mark.parametrize(
+    "out_path", ["out.json", "runs/out.json", "doc.yml", "../out.json", ".", "", None, 1, {}]
+)
+def test_rest_trigger_refuses_any_out_path_before_the_run(
+    tmp_path: Path, out_path: object
 ) -> None:
-    _write_shell_document(docs / "doc.yml")
-    if there:
-        results.mkdir()
-
-    response = _trigger(docs, out_root=results, orchestration_path="doc.yml", out_path=".")
-
-    assert response.status_code == 400
-    assert "is a folder" in response.body["error"]
-
-
-def test_rest_trigger_says_when_the_state_could_not_be_written(docs: Path, results: Path) -> None:
-    _write_shell_document(docs / "doc.yml")
-    results.write_text("a file, where the folder should be", encoding="utf-8")
-
-    response = _trigger(docs, out_root=results, orchestration_path="doc.yml", out_path="out.json")
-
-    assert response.status_code == 500
-    assert response.body["ok"] is False
-    assert "could not be written" in response.body["error"]
-
-
-def test_rest_trigger_says_both_when_the_run_failed_and_the_state_was_not_written(
-    docs: Path, results: Path
-) -> None:
-    _write_shell_document(docs / "doc.yml", command="'false'")
-    results.write_text("a file, where the folder should be", encoding="utf-8")
-
-    failed = _trigger(docs, orchestration_path="doc.yml")
-    both = _trigger(docs, out_root=results, orchestration_path="doc.yml", out_path="out.json")
-
-    assert both.status_code == 500
-    run_error, write_error = both.body["error"].rsplit("\n", 1)
-    assert run_error == failed.body["error"]
-    assert "could not be written" in write_error
-
-
-def test_rest_trigger_never_follows_a_link_that_the_run_put_at_out_path(
-    tmp_path: Path, docs: Path, results: Path
-) -> None:
-    outside = tmp_path / "outside.json"
-    results.mkdir()
-    (docs / "doc.yml").write_text(
-        f"""
-effects:
-  - type: tool
-    name: link
-    provider: shell
-    params:
-      command: ln
-      allowed_commands: [ln]
-      args: ["-s", {json.dumps(str(outside))}, {json.dumps(str(results / "out.json"))}]
-""",
-        encoding="utf-8",
-    )
-
-    response = _trigger(docs, out_root=results, orchestration_path="doc.yml", out_path="out.json")
-
-    assert response.status_code == 500
-    assert "folder for results" in response.body["error"]
-    assert (results / "out.json").is_symlink()
-    assert not outside.exists()
-
-
-def _files(folder: Path) -> dict[str, bytes]:
-    return {
-        str(path.relative_to(folder)): path.read_bytes()
-        for path in folder.rglob("*")
-        if path.is_file()
-    }
-
-
-def test_rest_trigger_without_out_root_refuses_an_out_path_before_the_run(
-    tmp_path: Path, docs: Path
-) -> None:
+    """A caller names a document, and no file that is written: the state of a run
+    has the caller's own keys, so it could be a document of theirs (#1112)."""
+    root = tmp_path / "docs"
+    root.mkdir()
     ran = tmp_path / "ran"
-    (docs / "doc.yml").write_text(
+    (root / "doc.yml").write_text(
         f"""effects:
   - type: tool
     name: ran
@@ -597,75 +480,16 @@ def test_rest_trigger_without_out_root_refuses_an_out_path_before_the_run(
 """,
         encoding="utf-8",
     )
+    before = {path: path.is_file() and path.read_bytes() for path in tmp_path.rglob("*")}
+    state = {"input": {}, "effects": [{"type": "yield", "name": "mine", "template": "ran"}]}
 
-    refused = _trigger(docs, orchestration_path="doc.yml", out_path="out.json")
+    refused = _trigger(root, orchestration_path="doc.yml", out_path=out_path, state=state)
 
     assert refused.status_code == 400
     assert refused.body["error"] == (
-        "Field 'out_path' isn't allowed: this service has no folder for results (its "
-        "owner can set 'out_root')."
+        "Field 'out_path' isn't supported: the answer has the run's outputs, and the "
+        "service's owner can keep every run with 'runtime.persistence'."
     )
-    assert not ran.exists()
-    assert _trigger(docs, orchestration_path="doc.yml").status_code == 200
+    assert {p: p.is_file() and p.read_bytes() for p in tmp_path.rglob("*")} == before
+    assert _trigger(root, orchestration_path="doc.yml", state=state).status_code == 200
     assert ran.exists()
-
-
-def test_rest_trigger_never_writes_over_what_the_owner_has(
-    tmp_path: Path, docs: Path, results: Path
-) -> None:
-    _write_shell_document(docs / "doc.yml")
-    theirs = ["pay.yml", "prompts/voice.md", "circuitry.config.json", "profiles/laptop.yml"]
-    for name in theirs:
-        (docs / name).parent.mkdir(exist_ok=True)
-        (docs / name).write_text("the owner's", encoding="utf-8")
-    results.mkdir()
-    (results / "link").symlink_to(docs)
-    before = _files(docs)
-
-    for name in [*theirs, "new.json"]:
-        for out_path in (f"../docs/{name}", str(docs / name), f"link/{name}"):
-            response = _trigger(
-                docs, out_root=results, orchestration_path="doc.yml", out_path=out_path
-            )
-            assert response.status_code == 400, out_path
-        assert _trigger(docs, orchestration_path="doc.yml", out_path=name).status_code == 400
-        # The same name is one in the folder for results.
-        response = _trigger(docs, out_root=results, orchestration_path="doc.yml", out_path=name)
-        assert response.status_code == 200, response.body
-        assert json.loads((results / name).read_text(encoding="utf-8"))["prime"]
-
-    assert _files(docs) == before
-
-
-def test_rest_trigger_never_runs_a_document_of_the_caller(docs: Path, results: Path) -> None:
-    """A state with an `input` keeps its other keys, so it can have `effects`."""
-    _write_shell_document(docs / "doc.yml")
-    state = {"input": {}, "effects": [{"type": "yield", "name": "mine", "template": "ran"}]}
-
-    for out_root in (None, results):
-        _trigger(
-            docs, out_root=out_root, orchestration_path="doc.yml", out_path="e.yml", state=state
-        )
-        for name in ("e.yml", "../results/e.yml", str(results / "e.yml")):
-            response = _trigger(docs, out_root=out_root, orchestration_path=name)
-            assert response.status_code == 400, name
-
-    assert json.loads((results / "e.yml").read_text(encoding="utf-8"))["effects"]
-
-
-@pytest.mark.parametrize("out_root", [".", "runs", "runs/new", "..", "../link", "../link/runs"])
-def test_rest_trigger_wants_the_two_folders_apart(docs: Path, out_root: str) -> None:
-    (docs / "runs").mkdir()
-    (docs.parent / "link").symlink_to(docs)
-
-    with pytest.raises(ValueError, match="outside of 'orchestration_root'"):
-        _trigger(docs, out_root=docs / out_root)
-
-
-@pytest.mark.parametrize("out_root", ["DOCS", "DOCS/runs"])
-def test_rest_trigger_knows_the_folder_in_another_spelling(docs: Path, out_root: str) -> None:
-    if not (docs.parent / "DOCS").exists():
-        pytest.skip("this file system tells upper from lower case")
-
-    with pytest.raises(ValueError, match="outside of 'orchestration_root'"):
-        _trigger(docs, out_root=docs.parent / out_root)

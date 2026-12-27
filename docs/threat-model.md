@@ -484,8 +484,8 @@ supplied or skipped — never a value. Implementation:
 
 `circuitry.service.RestTriggerService` is a building block for embedding a
 network-reachable trigger into a host's own HTTP stack ([Embedding](guidebook/19-embedding.md#issues-label-themselves)) — it is not a deployment
-by itself, but a host that wires it up is exposing `orchestration_path` (and
-optionally `out_path`) to whoever can reach the endpoint.
+by itself, but a host that wires it up is exposing `orchestration_path`
+to whoever can reach the endpoint.
 
 **Mitigation.** A falsy `auth_token` no longer means "no check": construction
 raises unless the embedder passes a token or explicitly opts out with
@@ -494,19 +494,10 @@ unset env var. Every request's `orchestration_path` is resolved
 (a relative path against `orchestration_root`, an absolute one as given) and
 must land inside `orchestration_root` — the service's working directory at
 construction, or an explicit path — or the request is refused with a 400
-before anything runs. The answer has the outputs of
-the document's interface and nothing else of the state.
-
-`out_path` is resolved and confined the same way, but in a folder of its own,
-`out_root`. Without one, a request with an `out_path` is refused. The two folders
-have to be apart: neither may be the other or lie below it, by any spelling or
-link, or construction raises. A caller decides a good part of the state that is
-written, its top-level keys included. Below `orchestration_root`, that could
-replace a document, a prompt file, a profile or the project's configuration, or
-be a new document with the caller's own `effects`, which the next request runs.
-As it is, a document only ever comes from the one folder, and a result only ever
-goes to the other. `out_path` is checked once more before the state is written,
-because a step of the run can have put a link there.
+before anything runs. A caller names a document and nothing that is written: a
+request with an `out_path` is refused, because the state has keys of the caller's
+choosing and could be a document or a configuration file wherever it lands. The
+answer has the outputs of the document's interface and nothing else of the state.
 
 `config=`, when the embedder omits it, is no longer a
 bare, allowlist-open `CircuitryConfig()`: the service resolves the host
@@ -521,10 +512,7 @@ has that win outright. Implementation:
 
 **Residual risk.** `orchestration_root` confines *which file* a request can
 name; the document it points to is otherwise limited the same way any
-REST/MCP-reached document is (see §6 above). Every caller writes below the same
-`out_root`, so callers can overwrite each other's results; give each its own service
-and folder if that matters. A document of the owner's that reads a file from
-`out_root` reads what callers wrote. A host that wires this up still
+REST/MCP-reached document is (see §6 above). A host that wires this up still
 needs to choose its own transport-level protections (TLS, network ACLs) —
 this class has none.
 
