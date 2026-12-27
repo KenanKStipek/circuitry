@@ -296,81 +296,81 @@
     outline-offset: -2px;
   }
 
-  .prose {
+  .md {
     font-size: 15px;
     line-height: 1.5;
     overflow-wrap: anywhere;
     user-select: text;
   }
-  .prose :is(p, pre, ul, ol, table, blockquote) {
+  .md :is(p, pre, ul, ol, table, blockquote) {
     margin-bottom: 9px;
   }
-  .prose li :is(p, ul, ol) {
+  .md li :is(p, ul, ol) {
     margin-bottom: 3px;
   }
-  .prose p {
+  .md p {
     white-space: pre-line;
   }
-  .prose strong,
-  .prose-heading {
+  .md strong,
+  .md-heading {
     font-weight: 650;
   }
-  .prose-heading {
+  .md-heading {
     margin: 14px 0 6px;
   }
-  .prose-heading:first-child {
+  .md-heading:first-child {
     margin-top: 0;
   }
-  .prose-heading.level-1 {
+  .md-heading.level-1 {
     font-size: 18px;
   }
-  .prose-heading.level-2 {
+  .md-heading.level-2 {
     font-size: 16.5px;
   }
-  .prose ul {
+  .md ul {
     padding-left: 20px;
     list-style: disc;
   }
-  .prose ol {
+  .md ol {
     padding-left: 26px;
     list-style: decimal;
   }
-  .prose .todo {
+  .md .todo {
     display: flex;
     gap: 7px;
     margin-left: -20px;
   }
-  .prose blockquote {
+  .md blockquote {
     padding-left: 12px;
     border-left: 3px solid var(--c-raised);
     color: var(--c-fg-muted);
   }
-  .prose hr {
+  .md hr {
     margin: 12px 0;
     border-color: var(--c-raised);
   }
-  .prose table {
+  .md table {
     display: block;
     overflow-x: auto;
     border-collapse: collapse;
   }
-  .prose :is(td, th) {
+  .md :is(td, th) {
     padding: 4px 10px;
     border: 1px solid var(--c-raised);
     text-align: left;
   }
-  .prose code {
+  .md code {
     padding: 1px 5px;
     border-radius: 4px;
     background: var(--c-bg-inset);
     font-size: 13.5px;
   }
-  .prose pre code {
+  .md pre code {
     padding: 0;
     background: none;
     font-size: inherit;
   }
-  :is(.prose pre, .whole, .yaml-text) {
+  :is(.md pre, .whole, .yaml-text) {
     padding: 9px 12px;
     border-radius: 6px;
     background: var(--c-bg-inset);
@@ -387,7 +387,7 @@
     font-size: 12.8px;
     line-height: 1.62;
   }
-  .prose-link {
+  .md-link {
     color: var(--c-accent-primary);
     font: inherit;
     text-align: left;

@@ -112,7 +112,7 @@ test("everything fits in the smallest window, with the files in a drawer", async
   await page.waitForSelector("html[data-ready]");
   await page.keyboard.press("Meta+o");
   const drawer = page.getByRole("dialog", { name: "Files" });
-  await page.getByRole("button", { name: "Files" }).click();
+  await page.getByRole("button", { name: "Files", exact: true }).click();
   await drawer.locator(".tree-row", { hasText: "follow_up" }).click();
   await page.keyboard.press("Enter");
   await expect(drawer).toBeHidden();

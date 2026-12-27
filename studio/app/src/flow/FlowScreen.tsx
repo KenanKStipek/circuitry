@@ -112,8 +112,8 @@ function Flow() {
   }
 
   function RightPanes() {
-    // While the work is followed the panes stay where they are.
-    const isWhole = createMemo(() => kind() !== "step" && !(watching.following() && watching.canFollow()));
+    // As long as nothing was selected by hand the panes stay where they are, also when the run ends.
+    const isWhole = createMemo(() => kind() !== "step" && !watching.following());
     const story = () => <StoryPane onPlan={setPlan} />;
     return (
       <Show

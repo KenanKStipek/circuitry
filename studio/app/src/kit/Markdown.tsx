@@ -7,7 +7,7 @@ import { markdown, type Block, type Inline } from "./read-markdown";
 export function Markdown(props: { text: string; isWriting?: boolean }) {
   const blocks = createMemo(() => markdown(props.text));
   return (
-    <div class="prose">
+    <div class="md">
       <Blocks blocks={blocks()} />
       <Show when={props.isWriting}>
         <span class="caret" aria-hidden="true" />
@@ -59,7 +59,7 @@ function OneBlock(props: { block: Block }) {
           // The page has headings of its own, so these begin below them.
           const Heading = dynamic(() => (["h4", "h5", "h6"] as const)[Math.min(block().level, 3) - 1]);
           return (
-            <Heading class={`prose-heading level-${block().level}`}>
+            <Heading class={`md-heading level-${block().level}`}>
               <Inlines inlines={block().inside} />
             </Heading>
           );
@@ -141,7 +141,7 @@ function Inlines(props: { inlines: Inline[] }) {
           case "link":
             return (
               // Not an `href` that the window could follow: the app opens it in the system's browser.
-              <button type="button" class="prose-link" role="link" title={inline.url} onClick={() => studio.openLink(inline.url)}>
+              <button type="button" class="md-link" role="link" title={inline.url} onClick={() => studio.openLink(inline.url)}>
                 {inside(inline.inside)}
               </button>
             );

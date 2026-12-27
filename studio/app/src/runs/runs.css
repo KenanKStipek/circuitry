@@ -25,6 +25,18 @@
     flex: none;
     color: var(--c-fg-muted);
   }
+  /* In a small window the tabs and the button come first. */
+  @media (width < 1280px) {
+    .top .clock {
+      display: none;
+    }
+    .top:has(.run-state) {
+      gap: 9px;
+    }
+    .top:has(.run-state) .screen-tab {
+      padding-inline: 9px;
+    }
+  }
   .main-button {
     margin-left: 6px;
   }
