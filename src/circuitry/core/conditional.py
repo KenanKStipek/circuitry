@@ -504,7 +504,7 @@ class ConditionalRuntime:
                     if node is not None
                     else nested_record_key(self.record_key, branch, idx)
                 )
-                if not is_enabled(effect):
+                if not is_enabled(effect) and not region.reuses(idx, None):
                     note_writer(child_store, getattr(effect, "name", None), effect_key)
                     _skip_disabled_effect(
                         effect,

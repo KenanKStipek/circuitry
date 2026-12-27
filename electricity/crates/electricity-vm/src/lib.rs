@@ -219,8 +219,9 @@ pub enum VmError {
     /// `on_error` and no `retries` takes it for a failure, and recorded nowhere
     /// as one. `core/stop_after.py::RunStopped`.
     Stopped,
-    /// What a `use` runs isn't what ran when the state was saved, so the step of
-    /// `--from` can't be found in it: fatal, so that nothing runs instead.
+    /// The step of `--from` can't be found any more: what a `use` runs isn't what ran
+    /// when the state was saved, or a loop or a reflector has fewer passes now. Fatal, so
+    /// that nothing passes it over or runs instead.
     /// `core/use.py::ChildChangedError`.
     ChildChanged(String),
     /// A `use` child, compiled at run time (so the static refusal

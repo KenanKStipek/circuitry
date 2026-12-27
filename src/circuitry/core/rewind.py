@@ -26,6 +26,7 @@ from __future__ import annotations
 import copy
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -85,6 +86,10 @@ class _WrittenOverError(RewindError):
     """The step's value isn't there any more."""
 
 
+class _StartAtReflectorError(RewindError):
+    """The step is in a reflector that can only be started as a whole."""
+
+
 @dataclass(frozen=True)
 class Child:
     """The document that a ``use`` ran, compiled, and what loads its own."""
@@ -135,8 +140,8 @@ class _Walk:
     notes: list[str] = field(default_factory=list)
     decisions: list[dict[str, Any]] = field(default_factory=list)
 
-    def error(self, sentence: str) -> RewindError:
-        return RewindError(f"{self.option} {self.path}: {sentence}")
+    def error(self, sentence: str, kind: type[RewindError] = RewindError) -> RewindError:
+        return kind(f"{self.option} {self.path}: {sentence}")
 
 
 def rewind(
@@ -191,11 +196,13 @@ def rewind(
         for path, value in set_values:
             try:
                 walk("--set", path, "edit", value)
-            except _WrittenOverError:
+            except (_WrittenOverError, _StartAtReflectorError):
                 raise
             except RewindError:
                 # Is it a step at all, and one that the run got to?
-                rewind(root, state, set_values=((path, value),), load_child=load_child, now=now)
+                with suppress(_StartAtReflectorError):
+                    alone = ((path, value),)
+                    rewind(root, state, set_values=alone, load_child=load_child, now=now)
                 raise RewindError(
                     f"--set {path}: The run starts at {from_path}, and this step "
                     "comes after it or is it. Set a step before it."
@@ -242,8 +249,13 @@ def _meta(node: Any) -> dict[str, Any]:
     return meta
 
 
+def _is_number(value: Any) -> bool:
+    """Whether *value*, which is from the state, can be the number of a pass."""
+    return type(value) is int and 0 <= value < 2**32
+
+
 def _numbers(passes: Any) -> list[int]:
-    return [i for i in passes if isinstance(i, int)] if isinstance(passes, list) else []
+    return [i for i in passes if _is_number(i)] if isinstance(passes, list) else []
 
 
 def _reopen(node: dict[str, Any], left: Mapping[str, Any]) -> None:
@@ -855,8 +867,9 @@ def _in_loop(
     level: dict[str, Any] = {"pass": n}
     if walk.mode != "edit":
         if tree:
-            finished = effect_completed_ok(node)
-            keep = [i for i in passes if i != n and (i in ok or (finished and i in failed))]
+            # A failed pass that `on_error` let the loop go on after has ended, too.
+            passed_over = failed if effect.on_error != "fail" else ()
+            keep = [i for i in passes if i != n and (i in ok or i in passed_over)]
             level["keep"] = keep
         else:
             keep = [i for i in passes if i < n]
@@ -930,7 +943,7 @@ def _in_unnamed_loop(
         return None
     record = _record(effect, holder, key)
     n = record.get("pass") if record is not None else None
-    if record is None or not isinstance(n, int):
+    if record is None or type(n) is not int or not _is_number(n):
         raise walk.error(
             f"The state doesn't say which pass of {what} was the last. Start at a "
             "step before the loop, or give the loop a name and run it again."
@@ -938,7 +951,7 @@ def _in_unnamed_loop(
     entry = last_write(holder, key, steps[0])
     if walk.mode != "edit":
         _reopen_record(record)
-        if record.get("passes", 0) > n:
+        if _is_number(record.get("passes")) and record["passes"] > n:
             record["passes"] = n
         walk.notes.append(
             f"The passes of {what} write over each other. "
@@ -978,6 +991,8 @@ def _in_use(
             "'runtime.state.record_children: true' a run records them. "
             f"Start at {own}, or run it again with that setting."
         )
+    if _failed_before_its_steps(node):
+        raise walk.error(f"{own} failed before its first step. Start at {own}.")
     child = load(effect, node)
     if isinstance(child, str):
         raise walk.error(child)
@@ -1050,14 +1065,43 @@ def _has_its_planning(
         if begun.iteration > plan:
             raise walk.error(
                 f"After plan {plan}, {own} planned again and wrote over what was in "
-                f"{own}.{inner}. Start at {own}."
+                f"{own}.{inner}. Start at {own}.",
+                _StartAtReflectorError,
             )
     # The plans of before that aren't in what was left are of a run that --resume took up.
     elif begun.iteration > 0 or begun.first > len(_plans(left)):
         raise walk.error(
             f"The last planning of {own} began on what the one before had left in "
-            f"{own}.{inner}, and wrote over it. Start at {own}."
+            f"{own}.{inner}, and wrote over it. Start at {own}.",
+            _StartAtReflectorError,
         )
+
+
+def _failed_before_its_steps(node: Mapping[str, Any]) -> bool:
+    """Whether what the ``use`` of *node* names was refused. The steps that are there are
+    then those of an earlier run of it. (Its inputs are noted right before it runs.)"""
+    meta = _part(node, "meta")
+    return bool(meta.get("error")) and "inputs" in meta and meta["inputs"] is None
+
+
+def _why_not_in_plan(record: Any, node: Mapping[str, Any], max_effects: int) -> str | None:
+    """Why no run can start in the plan of *record*, or None. If it never ran, what stands
+    in its place is from another plan."""
+    if not isinstance(record, dict):
+        return None
+    error = str(record.get("error") or "")
+    if error.startswith(("invalid_plan", "parse_failed")) or (
+        error.startswith("generated_exec_failed") and _failed_before_its_steps(node)
+    ):
+        return f"was refused and never ran: {error.rstrip('.')}"
+    if record.get("stop"):
+        what = "said that it was done" if record.get("done") else "has no steps"
+        return f"{what}, and never ran"
+    plan = record.get("parsed")
+    effects = plan.get("effects") if isinstance(plan, dict) else None
+    if isinstance(effects, list) and len(effects) > max_effects:
+        return f"has {len(effects)} steps, and max_effects is {max_effects}"
+    return None
 
 
 def _in_reflector(
@@ -1113,6 +1157,12 @@ def _in_reflector(
             raise walk.error(
                 f"There is no plan {steps[1]!r} in {where}."
                 + _there_are([f"iter_{n}" for n in sorted(iterations)], where)
+            )
+        problem = _why_not_in_plan(record, plan_node, effect.max_effects)
+        if problem is not None:
+            raise walk.error(
+                f"The plan of {where}.{steps[1]} {problem}. Start at {own}.",
+                _StartAtReflectorError,
             )
         if not isinstance(plan, dict) or _REDACTED in json.dumps(plan, default=str):
             raise walk.error(

@@ -538,21 +538,45 @@ pub fn redact_env_pairs(pairs: &[String]) -> Vec<String> {
         .iter()
         .map(|pair| match pair.split_once('=') {
             None => pair.clone(),
-            Some((key, value)) => {
-                if is_sensitive_key(key) {
-                    format!("{key}={REDACTED}")
-                } else if is_url_key(key) {
-                    if is_token_shaped(value) {
-                        format!("{key}={REDACTED}")
-                    } else {
-                        format!("{key}={}", redact_url(value, REDACTED, true))
-                    }
-                } else {
-                    format!("{key}={}", redact_string(value))
-                }
-            }
+            Some((key, value)) => format!("{key}={}", redact_given(value, &[key])),
         })
         .collect()
+}
+
+/// `cli/redaction.py::_redact_given`: *value* as it is kept of what the command line gave
+/// to something with these *names*.
+fn redact_given(value: &str, names: &[&str]) -> String {
+    if names.iter().any(|name| is_sensitive_key(name)) {
+        REDACTED.to_string()
+    } else if !names.iter().any(|name| is_url_key(name)) {
+        redact_string(value)
+    } else if is_token_shaped(value) {
+        REDACTED.to_string()
+    } else {
+        redact_url(value, REDACTED, true)
+    }
+}
+
+/// `cli/redaction.py::redact_set_pairs`: the same for a list of `PATH.value=VALUE` strings
+/// (`--set`), by the names of the step and of each group around it. What an `=@FILE` keeps
+/// is the file, not the value.
+pub fn redact_set_pairs(pairs: &[String]) -> Vec<String> {
+    pairs
+        .iter()
+        .map(|pair| match pair.split_once('=') {
+            Some((path, value)) if !value.starts_with('@') => {
+                let names: Vec<&str> = path.split('.').collect();
+                format!("{path}={}", redact_given(value, &names))
+            }
+            _ => pair.clone(),
+        })
+        .collect()
+}
+
+/// `cli/redaction.py::names_a_secret`: whether the step at *path*, or a group around it,
+/// has the name of a secret.
+pub fn names_a_secret(path: &str) -> bool {
+    path.split('.').any(is_sensitive_key)
 }
 
 /// `core/tool.py::_capped_raw`'s own truncation-marker shape: `{

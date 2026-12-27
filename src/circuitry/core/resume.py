@@ -146,6 +146,8 @@ class RegionResume:
         return self._active
 
     def reuses(self, index: int, node: Any) -> bool:
+        """Whether effect *index* is reused. With None for its *node*: whether it is
+        whatever is saved of it, so that not even ``enabled: false`` takes it away."""
         if self._cursor is None:
             return self._active and effect_completed_ok(node)
         at = self._cursor.level["at"]

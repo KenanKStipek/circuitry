@@ -701,6 +701,11 @@ fn dispatch_op<'a>(
         // unlike every other leaf/container's own hook pairing in this
         // crate, which always has real work to report *between* start
         // and complete.
+        // `--from`: this run takes the effect as it was recorded, whatever a profile says
+        // of it now.
+        if resume == Resume::Reused {
+            return Ok(ExecOutcome::NotRan);
+        }
         if disabled::skip_disabled(op, &Value::None) {
             if let Some(name) = &op.name {
                 if let Some(place) = &place {
@@ -730,9 +735,6 @@ fn dispatch_op<'a>(
         // disabled check above, never before: a disabled effect is always
         // disabled, resume or not (Python's own `is_enabled` check comes
         // first too).
-        if resume == Resume::Reused {
-            return Ok(ExecOutcome::NotRan);
-        }
         if resume.is_saved() {
             if let (None, Some(place)) = (&op.name, &place) {
                 if unnamed::saved_record(store, place, op)

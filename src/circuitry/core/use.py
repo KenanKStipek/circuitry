@@ -535,9 +535,10 @@ def _graft_child_record(node: dict[str, Any], child_state: Mapping[str, Any]) ->
 
 
 class ChildChangedError(BaseException):
-    """What a ``use`` runs isn't what ran when the state was saved, so the
-    step that the run starts from (``--from``) can't be found in it. A
-    ``BaseException``: no ``on_error`` and no ``retries`` may run it instead."""
+    """The step that the run starts from (``--from``) can't be found any more: what a
+    ``use`` runs isn't what ran when the state was saved, or a loop or a reflector has
+    fewer passes now. A ``BaseException``: no ``on_error`` and no ``retries`` may pass
+    it over or run something else instead."""
 
 
 def _take_child_record(node: dict[str, Any]) -> dict[str, Any]:
@@ -2145,12 +2146,14 @@ class UseRuntime:
                     child_model = self._model_for_child(child_runtime_config)
                     child_state: dict[str, Any] = {"input": child_inputs}
 
-                    # `cof run --resume` (#567): the saved child record comes
-                    # off the node either way -- it seeds the child when the
-                    # document and inputs match the run that left it, and is
-                    # stale otherwise. Only the first attempt resumes; a retry
-                    # re-runs the whole child from scratch.
+                    # `cof run --resume` (#567): the saved child record
+                    # seeds the child when the document and inputs match the
+                    # run that left it. Only the first attempt resumes; a
+                    # retry re-runs the whole child from scratch.
                     resume_child: Resume = False
+                    # Whatever becomes of this run, no step of an earlier one stays
+                    # under the node: in an unnamed loop, that of the pass before.
+                    left_here = _take_child_record(node)
                     if placed and attempt_index == 0:
                         # `cof run --from` a step in here: the place decides, also
                         # when the inputs are others now.
@@ -2160,16 +2163,15 @@ class UseRuntime:
                                 f"--from: What {node_path} runs has changed since. "
                                 f"Start at {node_path}."
                             )
-                        child_state[_CHILD_ROOT] = _take_child_record(node)
+                        child_state[_CHILD_ROOT] = left_here
                         resume_child = placed.rest
-                    if saved_child_run is not None and attempt_index == 0:
-                        saved_effects = _take_child_record(node)
+                    elif saved_child_run is not None and attempt_index == 0:
                         # `resume: restart` (#590): the record is dropped
                         # even when it matches.
                         if self.defn.resume == "continue" and saved_child_run.matches(
                             digest=digest, inputs=child_inputs
                         ):
-                            child_state[_CHILD_ROOT] = saved_effects
+                            child_state[_CHILD_ROOT] = left_here
                             resume_child = True
 
                     # Isolated state, shared observation: the child keeps its own
@@ -2451,8 +2453,6 @@ class UseRuntime:
             # `--until`: what the child has done is on the record, so that the
             # step can be read, and that a run can start from there.
             if child_store is not None:
-                # Without the steps after it that an earlier run left here.
-                _take_child_record(node)
                 _graft_child_record(node, child_store.state)
             node["value"] = None
             until_ended = False

@@ -1051,7 +1051,7 @@ fn opt_text(value: Option<&String>) -> electricity_value::Value {
 /// in another folder than *cwd*.
 fn insert_steps(args: &mut electricity_value::Dict, steps: &StepRange, cwd: &Path) {
     use electricity_value::Value;
-    let set = electricity_config::redacted_env_pairs(&remembered_set(&steps.set, cwd));
+    let set = electricity_config::redacted_set_pairs(&remembered_set(&steps.set, cwd));
     let set = match set.is_empty() {
         true => Value::None,
         false => Value::List(set.into_iter().map(Value::Str).collect()),
@@ -2055,10 +2055,10 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                 write_stdout(&format!(
                     "Error: previous run included redacted secrets in {flag} values.\n"
                 ));
-                write_stdout(
+                write_stdout(&format!(
                     "Re-run explicitly with the secret supplied via env var or config file \
-                     (recommended), or via -e for this invocation.\n",
-                );
+                     (recommended), or via {flag} for this invocation.\n"
+                ));
                 return ExitCode::from(1);
             }
         }

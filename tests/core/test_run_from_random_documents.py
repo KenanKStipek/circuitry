@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import random
 import re
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -31,16 +32,25 @@ class _Asks:
 
     name = "asks"
 
-    def __init__(self, fails_at: str | None = None) -> None:
+    def __init__(self, unanswered: Collection[str] = ()) -> None:
         self.asked: list[str] = []
-        self._fails_at = fails_at
+        self._unanswered = unanswered
 
     def generate(self, *, prompt: str, **_: Any) -> GenerateResult:
         self.asked.append(prompt)
-        if NO_ANSWER in prompt or prompt == self._fails_at:
+        if NO_ANSWER in prompt or prompt in self._unanswered:
             raise RuntimeError("no reply")
         text = hashlib.sha1(prompt.encode()).hexdigest()[:6]
         return GenerateResult(text=text, raw={}, tokens_sent=1, tokens_received=1)
+
+
+def _without_records(node: Any) -> Any:
+    """*node* without those of ``if``s and loops without a name. If the last pass of a loop
+    failed, those after the failure are of the pass before, and a run that starts in the last
+    pass drops them."""
+    if not isinstance(node, dict):
+        return node
+    return {key: _without_records(value) for key, value in node.items() if key != "unnamed"}
 
 
 class _Document:
@@ -51,18 +61,38 @@ class _Document:
         self.text = document(self.rng, self._folder)
         everything = self.text + "".join(p.read_text("utf-8") for p in self._folder.glob("u*.yml"))
         self.has_trees = "flow: tree" in everything or "resume: restart" in everything
+        self._passes_fail = "on_error: continue" in everything or "on_error: break" in everything
+        #: The questions that never get an answer.
+        self.unanswered: tuple[str, ...] = ()
         self.whole, self.asked = self.run()
         assert self.whole.ok, self.whole.error
         assert len(set(self.asked)) == len(self.asked)
-        self.end = settled(saved(self.whole)["prime"])
+        self.end = self.end_of(self.whole)
 
-    def run(self, state: Any = None, fails_at: str | None = None, **how: Any) -> Any:
-        asks = _Asks(fails_at)
+    def fail_at(self, question: str) -> Any:
+        """A run in which *question* gets no answer, if that ends it. If a loop or a group
+        passes it over, that run is the whole one from now on."""
+        broken, asked = self.run(unanswered=(*self.unanswered, question))
+        if not broken.ok:
+            return broken
+        self.whole, self.asked, self.unanswered = broken, asked, (*self.unanswered, question)
+        self.end = self.end_of(broken)
+        return None
+
+    def end_of(self, result: Any) -> Any:
+        end = settled(saved(result)["prime"])
+        return _without_records(end) if self._passes_fail else end
+
+    def run(self, state: Any = None, unanswered: Collection[str] = (), **how: Any) -> Any:
+        asks = _Asks(unanswered or self.unanswered)
         result, _ = start(self._folder, self.text, state or {"input": INPUT}, adapter=asks, **how)
         return result, asks.asked
 
-    def check(self, state: Any, step: str, question: str, *, after: bool) -> str | None:
-        """What is wrong with a run from *step*, or from the one after it."""
+    def check(
+        self, state: Any, step: str, question: str, *, after: bool, is_whole: bool
+    ) -> str | None:
+        """What is wrong with a run from *step*, or from the one after it. *is_whole*:
+        *state* is that of the whole run."""
         if after:
             answer = hashlib.sha1(question.encode()).hexdigest()[:6]
             result, now = self.run(state, set_values=((step, answer),))
@@ -75,10 +105,17 @@ class _Document:
             return f"asked {now}"
         if (question in now) == after:
             return f"asked {now}, which has the step or not"
+        as_a_whole = any("again from its first step" in warning for warning in result.warnings)
+        if is_whole and not (as_a_whole or self.unanswered):
+            # The branches of a tree run in turn here, so all that came before had ended.
+            before = self.asked[: self.asked.index(question)]
+            if again := [asked for asked in now if asked in before]:
+                return f"asked {again} again"
         if not self.has_trees and now != self.asked[self.asked.index(question) + after :]:
             return f"asked {now}"
-        end = settled(saved(result)["prime"])
-        return None if after or end == self.end else "ended with another state"
+        if after or self.end_of(result) == self.end:
+            return None
+        return "ended with another state"
 
 
 @pytest.mark.parametrize("seeds", [range(n, n + 15) for n in range(0, 120, 15)], ids=str)
@@ -87,9 +124,14 @@ def test_a_run_from_any_step_asks_what_the_whole_run_asked(tmp_path: Path, seeds
     for seed in seeds:
         random_document = _Document(tmp_path, seed)
         rng = random_document.rng
+        if not random_document.asked:
+            continue
+        broken = random_document.fail_at(rng.choice(random_document.asked))
+        if broken is None:
+            broken = random_document.fail_at(rng.choice(random_document.asked))
         states = {"the whole run": saved(random_document.whole)}
-        broken, _ = random_document.run(fails_at=rng.choice(random_document.asked))
-        states["a failure"] = saved(broken)
+        if broken is not None:
+            states["a failure"] = saved(broken)
         there = list(prompts(states["the whole run"]["prime"]))
         until = rng.choice(there)[0]
         stopped, _ = random_document.run(until_path=until)
@@ -107,8 +149,11 @@ def test_a_run_from_any_step_asks_what_the_whole_run_asked(tmp_path: Path, seeds
                 if question in random_document.asked and CLEANUP not in question
             ]
             for step, question in rng.sample(there, min(2, len(there))):
-                after = NO_ANSWER not in question and rng.random() < 0.3
-                problem = random_document.check(state, step, question, after=after)
+                answered = NO_ANSWER not in question and question not in random_document.unanswered
+                after = answered and rng.random() < 0.3
+                problem = random_document.check(
+                    state, step, question, after=after, is_whole=before == "the whole run"
+                )
                 if problem:
                     how = "--set" if after else "--from"
                     problems.append(f"seed {seed}, after {before}, {how} {step}: {problem}")

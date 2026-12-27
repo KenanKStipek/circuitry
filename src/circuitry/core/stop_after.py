@@ -33,6 +33,11 @@ class RunStopped(BaseException):
     ``on_error`` and no ``retries`` may take it for a failure."""
 
 
+class _Mark(threading.local):
+    ended = False
+    question_next = True
+
+
 class StopAfter:
     def __init__(self, path: str, *, already_set: bool = False) -> None:
         self.path = path
@@ -41,16 +46,18 @@ class StopAfter:
         self.already_set = already_set
         #: Whether the step ended in this run.
         self.reached = already_set
-        self._thread: int | None = None
         self._started = False
-        self._question_next = True
+        #: The mark that a step's end leaves for the list around it. Each thread has its
+        #: own: in passes or branches that run at the same time, the step can have one
+        #: path, and it ends in each of them.
+        self._here = _Mark()
 
     def observe(self, effect_path: str, _node: Mapping[str, Any]) -> None:
         """An ``effect_complete`` observer. A ``finally:`` step never counts."""
         if effect_path == self.path and not get_token().in_cleanup():
             self.reached = True
-            self._thread = threading.get_ident()
-            self._question_next = True
+            self._here.ended = True
+            self._here.question_next = True
 
     def observe_start(self, effect_path: str, _node: Mapping[str, Any]) -> None:
         self._started = self._started or effect_path == self.path
@@ -64,19 +71,19 @@ class StopAfter:
     def hand_on(self) -> None:
         """What this thread is running ended although the step was in it: the
         list around it stops, and asks nothing more."""
-        self._thread = threading.get_ident()
-        self._question_next = False
+        self._here.ended = True
+        self._here.question_next = False
 
     def take(self) -> bool:
         """True once, on the thread that the step ended on."""
-        if self._thread != threading.get_ident():
-            return False
-        self._thread = None
-        return True
+        ended, self._here.ended = self._here.ended, False
+        return ended
 
     @property
     def question_next(self) -> bool:
-        return self._question_next
+        """Whether the step that ``take`` told of last on this thread lets the question
+        after it be asked."""
+        return self._here.question_next
 
 
 def stop_after(runtime_config: Mapping[str, Any]) -> StopAfter | None:

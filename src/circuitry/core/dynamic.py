@@ -1298,7 +1298,7 @@ class DynamicRuntime:
             def _cb_running(t, e, _k=_n):
                 return tracker.on_running(_k, t, e)
 
-        if not is_enabled(effect):
+        if not is_enabled(effect) and not region.reuses(index, None):
             note_writer(store, getattr(effect, "name", None), record_key)
             _skip_disabled_effect(
                 effect,

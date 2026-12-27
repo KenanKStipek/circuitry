@@ -27,7 +27,7 @@ from .stop_after import RunStopped, stop_after
 from .store import Store
 from .template_quote import as_template
 from .templates import render_template
-from .use import UseDefinition, UseRuntime, _clean_yaml_fences
+from .use import ChildChangedError, UseDefinition, UseRuntime, _clean_yaml_fences
 
 #: {context} is a summary, not a state dump — capped well under a model's
 #: context window so a run with a large plugin/runtime config never crowds
@@ -182,6 +182,12 @@ class ReflectorRuntime:
         try:
             iterations = max(1, int(self.defn.max_iterations or 1))
             first = self._cursor.level["iteration"] if self._cursor else 0
+            if first >= iterations:
+                path = call_path(store, self.defn.name)
+                raise ChildChangedError(
+                    f"There is no iteration {first} of {path} any more. "
+                    f"max_iterations is {iterations} now."
+                )
             until = stop_after(self.runtime_config)
             for i in range(first, iterations):
                 rec = self._run_iteration(

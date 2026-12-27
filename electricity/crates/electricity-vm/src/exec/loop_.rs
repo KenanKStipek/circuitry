@@ -60,10 +60,14 @@ struct RunState {
     noted: super::noted::Noted,
     /// What the pass that a run starts in is told, if a step in it is named.
     placed: Option<Resume>,
+    /// Its number.
+    placed_pass: Option<u32>,
     placed_tree: Option<PlacedTree>,
     /// `--until`'s step ended in the pass before, as its last one; false if the
     /// loop's question isn't asked any more.
     stopping: Option<bool>,
+    /// The passes that the record of a loop without a name has from before this call.
+    passes_before: u32,
     /// The last pass that began, for a loop whose passes run in turn.
     last_begun: Option<u32>,
 }
@@ -153,7 +157,7 @@ impl RunState {
     fn pass_completed(&mut self, store: &Store, index: u32) {
         self.completed_indices.push(index);
         if let Some(record) = &self.record {
-            let passes = self.completed_indices.len() as i64;
+            let passes = i64::from(self.passes_before) + self.completed_indices.len() as i64;
             store.set_leaf(record, key("passes"), Value::from(passes));
         }
     }
@@ -320,14 +324,14 @@ pub(crate) async fn execute_loop(
         m.insert(key("count"), Value::from(body_ops.len() as i64));
         Value::Dict(m)
     };
-    // The passes that a run from a step reuses, or that an unnamed loop's
-    // record says are done.
+    // The passes that a run from a step reuses.
     let mut kept_passes: Vec<u32> = Vec::new();
     let mut kept_failed: Vec<u32> = Vec::new();
     let mut resume_from: u32 = 0;
     let mut resume_pass: Option<u32> = None;
     let mut resume_prev_writes: Option<IndexMap<Value, Slot>> = None;
     let mut pass_n = None;
+    let mut passes_before: u32 = 0;
     if resume_eligible {
         let meta = meta.as_ref().expect("resume_eligible implies is_named");
         let node = node.as_ref().expect("resume_eligible implies is_named");
@@ -384,7 +388,8 @@ pub(crate) async fn execute_loop(
                 };
                 let passes = number("passes").and_then(|n| u32::try_from(n).ok());
                 pass_n = number("n").filter(|n| *n > 0);
-                kept_passes.extend(0..passes.unwrap_or(0));
+                // Both are from the state, so neither makes a list.
+                passes_before = passes.unwrap_or(0).min(placed.pass);
             }
         }
     }
@@ -425,7 +430,7 @@ pub(crate) async fn execute_loop(
     let mut state = RunState::new();
     if let Some(place) = place {
         let outcome = [
-            ("passes", Value::from(kept_passes.len() as i64)),
+            ("passes", Value::from(i64::from(passes_before))),
             ("pass", Value::None),
         ];
         if place.keeps_record() {
@@ -448,12 +453,14 @@ pub(crate) async fn execute_loop(
         state.last_completed = kept_passes.last().copied();
     }
     state.completed_indices = kept_passes;
+    state.passes_before = passes_before;
     if !tree {
         state.failed_passes = std::mem::take(&mut kept_failed);
     }
     state.noted = noted;
     state.pass_n = pass_n;
     state.placed = placed.as_ref().map(|placed| placed.rest.clone());
+    state.placed_pass = placed.as_ref().map(|placed| placed.pass);
     state.placed_tree = placed.filter(|_| tree).map(|placed| PlacedTree {
         placed,
         kept_record,
@@ -822,6 +829,17 @@ fn handle_loop_bounds_error(
     }
 }
 
+/// `core/loop.py::LoopRuntime._has_pass`: the pass that the run starts in (`--from`) is
+/// none of this loop any more. *now* says how many there are.
+fn no_such_pass(op: &Op, frame: &Frame, pass: u32, now: &str) -> VmError {
+    let path = frame.effect_path(&op.path);
+    let what = match &op.name {
+        Some(_) => path.to_string(),
+        None => format!("the loop without a name in {path}"),
+    };
+    VmError::ChildChanged(format!("There is no pass {pass} of {what} any more. {now}"))
+}
+
 /// Dispatches to the `each`/`while` mode this loop actually runs --
 /// `core/loop.py::LoopRuntime.execute`'s own `if self.defn.each_def: ...
 /// elif self.defn.while_def: ...` branch, including the collection
@@ -863,7 +881,28 @@ async fn run_loop_body<'a>(
             truncate,
         } => {
             let ctx = super::live_ctx(ctx_chain, store);
-            match resolve_collection(in_path, &ctx) {
+            let collection = resolve_collection(in_path, &ctx);
+            let too_many = match (&collection, max_iterations) {
+                (Ok(items), Some(cap)) if !truncate && items.len() > cap as usize => {
+                    Some(loop_bounds_error_text(loop_name, in_path, items.len(), cap))
+                }
+                _ => None,
+            };
+            if let Some(pass) = state.placed_pass {
+                let problem = collection.as_ref().err().or(too_many.as_ref());
+                let items = collection.as_ref().map_or(0, Vec::len);
+                let passes = match (problem, max_iterations) {
+                    (Some(_), _) => 0,
+                    (None, Some(cap)) => items.min(cap as usize),
+                    (None, None) => items,
+                };
+                if pass as usize >= passes {
+                    let because = problem.map_or(String::new(), |problem| format!(": {problem}"));
+                    let now = format!("It has {passes} now{because}.");
+                    return Err(no_such_pass(op, frame, pass, &now));
+                }
+            }
+            match collection {
                 Err(error_text) => {
                     state.termination_reason = "collection_unresolved".to_string();
                     if let Some(m) = meta {
@@ -877,20 +916,16 @@ async fn run_loop_body<'a>(
                     Ok(())
                 }
                 Ok(collection) => {
-                    if let Some(cap) = max_iterations {
-                        if !truncate && collection.len() > cap as usize {
-                            let bounds_text =
-                                loop_bounds_error_text(loop_name, in_path, collection.len(), cap);
-                            return handle_loop_bounds_error(
-                                store,
-                                meta,
-                                loop_name,
-                                on_error,
-                                state,
-                                bounds_text,
-                                token,
-                            );
-                        }
+                    if let Some(bounds_text) = too_many {
+                        return handle_loop_bounds_error(
+                            store,
+                            meta,
+                            loop_name,
+                            on_error,
+                            state,
+                            bounds_text,
+                            token,
+                        );
                     }
                     if flow == LoopFlow::Tree {
                         run_each_tree(
@@ -951,6 +986,12 @@ async fn run_loop_body<'a>(
             }
         }
         LoopSpec::While(cond) => {
+            if let (Some(pass), Some(cap)) = (state.placed_pass, max_iterations) {
+                if pass >= cap {
+                    let now = format!("max_iterations is {cap} now.");
+                    return Err(no_such_pass(op, frame, pass, &now));
+                }
+            }
             run_while(
                 op,
                 cond,
@@ -2039,9 +2080,9 @@ async fn run_each_tree<'a>(
         stop.hand_on();
     }
 
-    if !errors.is_empty() {
+    if !(errors.is_empty() && kept_failed.is_empty()) {
         match on_error {
-            OnError::Fail => {
+            OnError::Fail if !errors.is_empty() => {
                 state.termination_reason = "error".to_string();
                 let lowest_idx = *errors.keys().next().expect("errors is non-empty");
                 let failing = &errors[&lowest_idx];
@@ -2060,7 +2101,7 @@ async fn run_each_tree<'a>(
             OnError::Break => {
                 state.termination_reason = "error".to_string();
             }
-            OnError::Continue => {}
+            OnError::Fail | OnError::Continue => {}
             OnError::Skip => unreachable!("a loop's own on_error is never skip"),
         }
         // Every branch already finished running (tree flow dispatches

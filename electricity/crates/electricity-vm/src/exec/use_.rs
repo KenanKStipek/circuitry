@@ -1992,7 +1992,12 @@ async fn attempt_once<R: ParamsCtx>(
     // `loaded.digest` is `meta.orchestration_sha256`'s own value for this
     // run (set just above `attempt_once`'s own allowlist check).
     let resume_child = match child_resume {
-        ChildResume::No => None,
+        // Whatever becomes of this run, no step of an earlier one stays under the
+        // node: in an unnamed loop, that of the pass before.
+        ChildResume::No => {
+            clear_child_record(effect_node);
+            None
+        }
         ChildResume::Saved(saved) => {
             let taken = take_child_record(effect_node);
             (use_op.resume_mode == ResumeMode::Continue
@@ -2077,10 +2082,6 @@ async fn attempt_once<R: ParamsCtx>(
             if let Ok(Some(child_prime_node)) =
                 child_store.child(&child_store.root, &Value::Str(CHILD_ROOT.to_string()))
             {
-                if e == VmError::Stopped {
-                    // Without the steps after it that an earlier run left here.
-                    take_child_record(effect_node);
-                }
                 graft_child_record(effect_node, &child_prime_node);
             }
         }

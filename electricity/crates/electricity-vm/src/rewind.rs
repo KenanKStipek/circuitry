@@ -325,13 +325,21 @@ pub fn rewind(
         match levels {
             Ok(levels) if mode != Mode::Edit => cursor = levels.unwrap_or_default(),
             Ok(_) => {}
-            Err(sentence) if mode != Mode::Edit || sentence.contains(WRITTEN_OVER) => {
+            Err(sentence)
+                if mode != Mode::Edit
+                    || sentence.contains(WRITTEN_OVER)
+                    || starts_at_the_reflector(&sentence) =>
+            {
                 return Err(sentence);
             }
             Err(_) => {
                 // Is it a step at all, and one that the run got to?
                 let set = [(path.to_string(), value.cloned().unwrap_or(Value::None))];
-                rewind(root, saved, None, &set, load, now)?;
+                let alone = rewind(root, saved, None, &set, load, now).map(drop);
+                alone.or_else(|sentence| match starts_at_the_reflector(&sentence) {
+                    true => Ok(()),
+                    false => Err(sentence),
+                })?;
                 return Err(format!(
                     "--set {path}: The run starts at {}, and this step comes after it or is \
                      it. Set a step before it.",
@@ -370,6 +378,19 @@ fn meta_at<'a>(prime: &'a Dict, path: &str) -> Option<&'a Dict> {
 
 /// A `finally:` wrote it, so the step's value isn't there any more.
 const WRITTEN_OVER: &str = ": A step in the 'finally:' of ";
+
+/// The step is in a reflector that can only be started as a whole
+/// (`core/rewind.py::_StartAtReflectorError`).
+const NEVER_RAN: &str = " and never ran";
+const TOO_LONG: &str = " steps, and max_effects is ";
+const PLANNED_AGAIN: &str = " planned again and wrote over what was in ";
+const LEFT_IN_INNER: &str = " began on what the one before had left in ";
+
+fn starts_at_the_reflector(sentence: &str) -> bool {
+    [NEVER_RAN, TOO_LONG, PLANNED_AGAIN, LEFT_IN_INNER]
+        .iter()
+        .any(|part| sentence.contains(part))
+}
 
 /// `core/rewind.py::_has_all_writes`: an error if the steps of the group at *path* can
 /// write a node again, and its *node* doesn't say what was there before.
@@ -1203,12 +1224,13 @@ fn in_loop(
     }
     let mut level_keep = None;
     if walk.mode != Mode::Edit {
-        let finished = finished_ok(get_dict(node, "meta"));
+        // A failed pass that `on_error` let the loop go on after has ended, too.
+        let passed_over = |i: &u32| effect.on_error != OnError::Fail && failed.contains(i);
         let keep: Vec<u32> = passes
             .iter()
             .copied()
             .filter(|i| match tree {
-                true => *i != n && (ok.contains(i) || (finished && failed.contains(i))),
+                true => *i != n && (ok.contains(i) || passed_over(i)),
                 false => *i < n,
             })
             .collect();
@@ -1364,6 +1386,11 @@ fn in_use(
              true' a run records them. Start at {own}, or run it again with that setting."
         )));
     }
+    if failed_before_its_steps(node) {
+        return Err(walk.error(format!(
+            "{own} failed before its first step. Start at {own}."
+        )));
+    }
     let child = load(use_op, name, node).map_err(|sentence| walk.error(sentence))?;
     let recorded = meta(node, "orchestration_sha256")
         .and_then(Value::as_str)
@@ -1484,18 +1511,50 @@ fn has_its_planning(
 ) -> Result<(), String> {
     match plan {
         Some(plan) if begun.iteration > plan as usize => Err(walk.error(format!(
-            "After plan {plan}, {own} planned again and wrote over what was in \
-             {own}.{INNER}. Start at {own}."
+            "After plan {plan}, {own}{PLANNED_AGAIN}{own}.{INNER}. Start at {own}."
         ))),
         // The plans of before that aren't in what was left are of a run that --resume
         // took up.
         None if begun.iteration > 0 || begun.first > plans_of(left).len() => {
             Err(walk.error(format!(
-                "The last planning of {own} began on what the one before had left in \
-                 {own}.{INNER}, and wrote over it. Start at {own}."
+                "The last planning of {own}{LEFT_IN_INNER}{own}.{INNER}, and wrote over it. \
+                 Start at {own}."
             )))
         }
         _ => Ok(()),
+    }
+}
+
+/// `core/rewind.py::_failed_before_its_steps`: whether what the `use` of *node* names was
+/// refused. The steps that are there are then those of an earlier run of it.
+fn failed_before_its_steps(node: &Dict) -> bool {
+    is_truthy(meta(node, "error")) && matches!(meta(node, "inputs"), Some(Value::None))
+}
+
+/// `core/rewind.py::_why_not_in_plan`: why no run can start in the plan of *record*, or
+/// None. If it never ran, what stands in its place is from another plan.
+fn why_not_in_plan(record: &Dict, node: &Dict, max_effects: u32) -> Option<String> {
+    let error = get(record, "error").and_then(Value::as_str).unwrap_or("");
+    let refused = ["invalid_plan", "parse_failed"]
+        .iter()
+        .any(|kind| error.starts_with(kind));
+    if refused || (error.starts_with("generated_exec_failed") && failed_before_its_steps(node)) {
+        return Some(format!(
+            "was refused{NEVER_RAN}: {}",
+            error.trim_end_matches('.')
+        ));
+    }
+    if is_truthy(get(record, "stop")) {
+        return Some(match is_truthy(get(record, "done")) {
+            true => format!("said that it was done,{NEVER_RAN}"),
+            false => format!("has no steps,{NEVER_RAN}"),
+        });
+    }
+    match get(get_dict(record, "parsed")?, "effects") {
+        Some(Value::List(effects)) if effects.len() > max_effects as usize => {
+            Some(format!("has {}{TOO_LONG}{max_effects}", effects.len()))
+        }
+        _ => None,
     }
 }
 
@@ -1565,9 +1624,14 @@ fn in_reflector(
             )));
         };
         let at = begun.first + k as usize;
-        let plan = plans_of(node)
-            .get(at)
-            .and_then(Value::as_dict)
+        let record = plans_of(node).get(at).and_then(Value::as_dict);
+        let plan_node = part(&part(node, generated_key), steps[1]);
+        let why =
+            record.and_then(|record| why_not_in_plan(record, &plan_node, reflector.max_effects));
+        if let Some(why) = why {
+            return Err(walk.error(format!("The plan of {path} {why}. Start at {own}.")));
+        }
+        let plan = record
             .and_then(|record| get(record, "parsed"))
             .filter(|plan| plan.as_dict().is_some() && !has_redacted(plan))
             .cloned();

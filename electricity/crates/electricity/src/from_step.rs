@@ -5,6 +5,7 @@
 
 use electricity_bytecode::Program;
 use electricity_platform::paths::file_id;
+use electricity_redaction::{REDACTED, names_a_secret};
 use electricity_value::{Dict, Value};
 use electricity_vm::exec::use_::child_loader;
 use electricity_vm::rewind::{Start, kept_library_refs, rewind, still_runs, until_error};
@@ -69,8 +70,19 @@ pub(crate) fn parse_set(pairs: &[String], store: &Store) -> Result<Vec<(String, 
         let (path, given) = split(pair)?;
         let text = match given.strip_prefix('@') {
             None => given.to_string(),
-            Some(file) => read_value(file)
-                .map_err(|why| format!("--set {path}{VALUE}: Could not read {file}: {why}"))?,
+            Some("") => {
+                return Err(format!(
+                    "--set {path}{VALUE}: No file is named after the '@'."
+                ));
+            }
+            Some(file) => read_value(file).map_err(|why| {
+                // It can be a secret that begins with an '@'.
+                let file = match names_a_secret(path) {
+                    true => REDACTED,
+                    false => file,
+                };
+                format!("--set {path}{VALUE}: Could not read {file}: {why}")
+            })?,
         };
         let value = match step_value(store, path) {
             Some(Value::Str(_)) => Value::Str(text),

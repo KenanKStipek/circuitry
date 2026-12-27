@@ -37,7 +37,7 @@ from .decision import (
     probability_inputs,
 )
 from .disabled import is_disabled_node, is_enabled
-from .effect_identity import model_call, nested_container
+from .effect_identity import call_path, model_call, nested_container
 from .label import render_effect_label
 from .resume import (
     Cursor,
@@ -404,6 +404,8 @@ class LoopRuntime:
         # Walking those keys collected stale passes alongside this run's
         # own; this list can't, since it only ever grows during this call.
         completed_indices: list[int] = []
+        #: Those that the record of a loop without a name has from before this call.
+        passes_before = 0
 
         # ``cof run --resume``: the count of leading passes already sitting
         # on *node* (a named loop in chain flow) that finished without
@@ -540,7 +542,9 @@ class LoopRuntime:
                         store.record_node, self.record_key, kind="loop", steps=steps
                     )
                     resume_from = resume_pass = placed.level["pass"]
-                    completed_indices.extend(range((saved or {}).get("passes") or 0))
+                    passes = (saved or {}).get("passes")
+                    if type(passes) is int:  # Both are from the state, so neither makes a list.
+                        passes_before = max(0, min(passes, resume_from))
                     began = (saved or {}).get("n")
                     self._pass_n = began if type(began) is int and began > 0 else None
                 record = start_unnamed_record(
@@ -548,7 +552,7 @@ class LoopRuntime:
                     self.record_key,
                     kind="loop",
                     steps=steps,
-                    outcome={"passes": len(completed_indices), "pass": None},
+                    outcome={"passes": passes_before, "pass": None},
                 )
                 if is_parallel(self.defn) and store.noted:
                     record["n"] = next_number(store, self.record_key)
@@ -583,6 +587,8 @@ class LoopRuntime:
                     meta["each_as"] = self.defn.each_def.as_name
 
                 collection, each_error = self._resolve_collection(ctx)
+                if placed:
+                    self._has_pass(placed.level["pass"], collection, each_error, store)
 
                 if each_error is not None:
                     # An unresolved path is not an exhausted collection: the
@@ -593,20 +599,8 @@ class LoopRuntime:
                         meta["each_in_error"] = each_error
                 elif not collection:
                     termination_reason = "collection_exhausted"
-                elif (
-                    self.defn.max_iterations is not None
-                    and len(collection) > self.defn.max_iterations
-                    and not self.defn.each_def.truncate
-                ):
-                    bounds_error = LoopBoundsError(
-                        f"each loop {self.defn.name or '<unnamed>'!r} "
-                        f"({self.defn.each_def.in_path}): collection "
-                        f"has {len(collection)} items but max_iterations is "
-                        f"{self.defn.max_iterations} — raise max_iterations, bound "
-                        f"the collection, or set each.truncate: true to process "
-                        f"the first {self.defn.max_iterations} and record the "
-                        f"rest as unvisited"
-                    )
+                elif (bounds_text := self._bounds_text(len(collection))) is not None:
+                    bounds_error = LoopBoundsError(bounds_text)
                     if self.defn.on_error == "fail":
                         raise bounds_error
                     # break/continue: gated the same way a pass-level failure
@@ -949,7 +943,7 @@ class LoopRuntime:
                             last_completed = idx
                             completed_indices.append(idx)
                             if record is not None:
-                                record["passes"] = len(completed_indices)
+                                record["passes"] = passes_before + len(completed_indices)
 
                     # Truncation status is independent of whether any
                     # iteration errored — an on_error: continue run with
@@ -968,11 +962,9 @@ class LoopRuntime:
                             raise RunStopped
                         # Every pass is done: the loop ends, and what is around it stops.
                         until.hand_on()
-                    if kept_failed and not errors:
-                        failed_passes.extend(kept_failed)
-                    if errors:
+                    if errors or kept_failed:
                         failed_passes.extend(sorted({*errors, *kept_failed}))
-                        if self.defn.on_error == "fail":
+                        if errors and self.defn.on_error == "fail":
                             termination_reason = "error"
                             # `errors` fills in completion order (as_completed_promptly),
                             # not iteration order — every pass is already
@@ -1055,7 +1047,7 @@ class LoopRuntime:
                                 last_completed = idx
                                 completed_indices.append(idx)
                                 if record is not None:
-                                    record["passes"] = len(completed_indices)
+                                    record["passes"] = passes_before + len(completed_indices)
                                 prev_writes = iter_writes
                                 if meta is not None:
                                     # `idx + 1`, not `iteration_count`
@@ -1124,6 +1116,8 @@ class LoopRuntime:
                             termination_reason = "collection_exhausted"
 
             elif self.defn.while_def:
+                if placed:
+                    self._has_pass(placed.level["pass"], None, None, store)
                 # Condition-based iteration mode
                 if meta:
                     meta["mode"] = self.defn.while_def.mode
@@ -1307,7 +1301,7 @@ class LoopRuntime:
                             last_completed = iteration_count
                             completed_indices.append(iteration_count)
                             if record is not None:
-                                record["passes"] = len(completed_indices)
+                                record["passes"] = passes_before + len(completed_indices)
                             iteration_count += 1
                             prev_writes = last_writes
                             if meta is not None:
@@ -1591,6 +1585,41 @@ class LoopRuntime:
         )
         logger.warning("Loop collection %s; running zero iterations", error)
         return [], error
+
+    def _bounds_text(self, items: int) -> str | None:
+        """What is wrong with a collection of so many *items*, or None."""
+        each, cap = self.defn.each_def, self.defn.max_iterations
+        if each is None or cap is None or each.truncate or items <= cap:
+            return None
+        return (
+            f"each loop {self.defn.name or '<unnamed>'!r} ({each.in_path}): collection "
+            f"has {items} items but max_iterations is {cap} — raise max_iterations, bound "
+            f"the collection, or set each.truncate: true to process the first {cap} and "
+            "record the rest as unvisited"
+        )
+
+    def _has_pass(
+        self, index: int, collection: list[Any] | None, each_error: str | None, store: Store
+    ) -> None:
+        """Raises if the pass that the run starts in (``--from``) is none of this loop any
+        more: the inputs, or ``max_iterations``, are others than in the earlier run.
+        *collection* is that of an ``each``, None for a ``while``."""
+        cap = self.defn.max_iterations
+        if collection is None:
+            if cap is None or index < cap:
+                return
+            now = f"max_iterations is {cap} now."
+        else:
+            problem = each_error or self._bounds_text(len(collection))
+            passes = 0 if problem else len(collection[:cap])
+            if index < passes:
+                return
+            now = f"It has {passes} now" + (f": {problem}." if problem else ".")
+        from .use import ChildChangedError
+
+        path = call_path(store, self.defn.name)
+        loop = path if self.defn.name else f"the loop without a name in {path}"
+        raise ChildChangedError(f"There is no pass {index} of {loop} any more. {now}")
 
     def _record_answer(self, meta: dict[str, Any]) -> None:
         """What the model that judged this check answered, and what that and
@@ -2013,7 +2042,7 @@ Answer (yes/no):"""
             is_report = isinstance(effect, ReportDefinition)
 
             effect_key = body_keys[body_idx]
-            if not is_enabled(effect):
+            if not is_enabled(effect) and not region.reuses(body_idx, None):
                 note_writer(iter_store, getattr(effect, "name", None), effect_key)
                 _skip_disabled_effect(
                     effect,

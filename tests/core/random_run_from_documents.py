@@ -19,7 +19,8 @@ import yaml
 
 #: The inputs that the loops go over.
 INPUT = {"one": ["x"], "two": ["x", "y"]}
-#: A prompt with this in it gets no answer, and its ``on_error`` passes it over.
+#: A prompt with this in it gets no answer. Its ``on_error`` passes that over, or that of a
+#: loop or a group around it.
 NO_ANSWER = "NOBODY"
 #: One with this is in a ``finally:``. No run starts there.
 CLEANUP = "CLEANUP"
@@ -48,6 +49,8 @@ class _Place:
     #: Groups around it. (`prime.g` in a `g` would be another one.)
     groups: frozenset[str] = frozenset()
     loops: bool = True
+    #: Whether a loop or a group around it passes a failure over.
+    can_fail: bool = False
 
 
 class _Writer:
@@ -67,7 +70,12 @@ class _Writer:
         reads = self._rng.sample(_NAMES, self._rng.randint(0, 2))
         words = [f"P{self._number()}{at.passes} |"]
         words += [f"{read}=[{{{{{read}.value}}}}]" for read in reads if read not in at.beside]
-        if self._often(0.1):
+        if at.can_fail and self._often(0.25):
+            in_a_pass = self._rng.choice(["{}", "{{{{#iter.index}}}}{}{{{{/iter.index}}}}"])
+            if self._often(0.3):
+                in_a_pass = "{{{{^iter.index}}}}{}{{{{/iter.index}}}}"
+            words.append(in_a_pass.format(NO_ANSWER))
+        elif self._often(0.1):
             words.append(NO_ANSWER)
             return {"type": "prompt", "name": name, "template": " ".join(words), "on_error": "skip"}
         return {"type": "prompt", "name": name, "template": " ".join(words)}
@@ -90,6 +98,9 @@ class _Writer:
 
     def _loop(self, at: _Place, depth: int) -> dict[str, Any]:
         effect: dict[str, Any] = {"type": "loop", "max_iterations": 2}
+        if self._often(0.3):
+            effect["on_error"] = self._rng.choice(["continue", "continue", "break"])
+            at = replace(at, can_fail=True)
         if self._often(0.5):
             effect["name"] = self._name("l", at)
             at = replace(at, names=_NAMES, groups=at.groups | {effect["name"]})
@@ -102,6 +113,8 @@ class _Writer:
             at = replace(at, passes=f"{at.passes} {item}={{{{{item}}}}}")
             if self._often(0.3):
                 effect.update(_TREE)
+                # Nor is a pass, if the loop fails with it.
+                at = replace(at, can_fail="on_error" in effect)
         return {**effect, "body": self.effects(at, depth)}
 
     def _group(self, at: _Place, depth: int) -> dict[str, Any]:
@@ -109,8 +122,13 @@ class _Writer:
         at = replace(at, names=_NAMES, groups=at.groups | {effect["name"]})
         if self._often(0.15):
             effect["resume"] = "restart"
+        if self._often(0.15):
+            effect["on_error"] = "continue"
+            at = replace(at, can_fail=True)
         if self._often(0.4):
             effect.update(_TREE)
+            # If one of its branches fails, it isn't kept: the group has failed.
+            at = replace(at, can_fail=False)
             own = self._rng.sample(_NAMES, self._rng.randint(1, 4))
             branches = {}
             for name in own:
@@ -124,13 +142,13 @@ class _Writer:
             taken = {step.get("name") for step in effect["effects"]}
             free = [name for name in _NAMES if name not in taken]
             if free:
-                last = self._prompt(self._rng.choice(free), at)
+                last = self._prompt(self._rng.choice(free), replace(at, can_fail=False))
                 effect["finally"] = [{**last, "template": f"{last['template']} {CLEANUP}"}]
         return effect
 
     def _use(self, at: _Place, depth: int, folder: Path) -> dict[str, Any]:
         inputs = {name: {"type": "array"} for name in INPUT}
-        inside = _Place(passes="{{input.passes}}", loops=at.loops)
+        inside = _Place(passes="{{input.passes}}", loops=at.loops, can_fail=at.can_fail)
         child = {
             "interface": {"inputs": {**inputs, "passes": {"type": "string"}}, "outputs": {}},
             "effects": self.effects(inside, depth),
