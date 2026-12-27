@@ -264,7 +264,7 @@ pub struct Problem {
     pub message: String,
     pub document_path: String,
     pub span: Option<Span>,
-    /// Only `check` can say it: a file that isn't there, or documents that use each other.
+    /// Only `check` can say it: a file that isn't there, or a mistake in a document that this one uses.
     pub needs_disk: bool,
     /// The one edit that puts it right.
     pub fix: Option<Fix>,
@@ -819,6 +819,43 @@ mod tests {
                 .iter()
                 .any(|message| message.contains("Cycle"))
         );
+    }
+
+    /// A path is looked up from the open folder, in which the studio starts its runs.
+    #[test]
+    fn what_is_wrong_with_a_used_document_is_at_the_step_until_it_is_put_right() {
+        let folder = folder(&[]);
+        let text = "effects:\n\
+             - {type: yield, name: a, template: x}\n\
+             - {type: use, name: b, path: flows/b.yml}\n";
+        let uses = |path: &str| format!("effects: [{{type: use, name: x, path: {path}}}]");
+        let look = || check(folder.path(), "flows/a.yml", text, None).problems;
+        let write = |name: &str, text: &str| {
+            std::fs::create_dir_all(folder.path().join("flows")).unwrap();
+            std::fs::write(folder.path().join("flows").join(name), text).unwrap();
+        };
+        let shown = |code: &str, part: &str| {
+            let problems = look();
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            let problem = &problems[0];
+            assert_eq!(problem.code, code);
+            assert!(problem.message.contains(part), "{}", problem.message);
+            assert_eq!(problem.document_path, "effects[1]");
+            assert_eq!(problem.span.map(|span| span.start.line), Some(2));
+            assert!(problem.needs_disk);
+        };
+
+        shown("child-document", "path 'flows/b.yml' not found");
+        write("a.yml", text);
+        write("b.yml", &uses("flows/a.yml"));
+        shown("use-cycle", "Cycle");
+        write(
+            "b.yml",
+            "effects: [{type: tool, name: x, provider: nosuch}]",
+        );
+        shown("child-document", "nosuch");
+        write("b.yml", "effects: [{type: yield, name: x, template: x}]");
+        assert_eq!(look(), []);
     }
 
     #[test]
