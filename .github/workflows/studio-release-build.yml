@@ -142,6 +142,16 @@ jobs:
           done
           ls -l
 
+      # Before they are tried, to look at one that fails. A release waits for the
+      # whole job.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-${{ matrix.name }}
+          path: packages/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
+
       - name: Install, start, use and remove it
         if: runner.os != 'Linux'
         run: |
@@ -162,11 +172,3 @@ jobs:
           docker run --rm --env CI --volume "$PWD:/circuitry" --workdir /circuitry fedora:latest sh -c "
             dnf install -y --quiet python3 xorg-x11-server-Xvfb dbus-daemon &&
             python3 studio/scripts/try-package.py packages/*.rpm $version"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: studio-${{ matrix.name }}
-          path: packages/*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}

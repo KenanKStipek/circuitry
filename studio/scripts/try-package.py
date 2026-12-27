@@ -143,8 +143,8 @@ def try_it(computer: Computer, version: str) -> None:
     hello = REPOSITORY / "src/circuitry/curation/learn/hello.yml"
     shutil.copy(hello, folder)
     (folder / "replies.yaml").write_text(f"prime.greet:\n  - {{text: '{REPLY}'}}\n")
-    scripted = {"scripted": {"replies_file": "replies.yaml"}}
-    config = {"runtime": {"default_adapter": "scripted", "adapters": scripted}}
+    adapters = {"scripted": {"replies_file": "replies.yaml"}}
+    config = {"default_adapter": "scripted", "runtime": {"adapters": adapters}}
     (folder / "config.json").write_text(json.dumps(config))
     arguments = "-e name=World --config config.json --out state.json"
     # Two commands of their own: a Windows PowerShell has no `&&`.
