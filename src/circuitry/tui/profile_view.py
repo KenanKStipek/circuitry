@@ -209,15 +209,12 @@ class ProfileScreen(ViewScreen):
         self._rows: list[EffectNode] = []
         self._input_fields: list[InputField] = []
         self._backend_fields: list[BackendField] = []
-        #: The profile-picker value this screen last wrote, so the ``Changed``
-        #: that write echoes back is not mistaken for the user switching
-        #: profiles (which would discard the draft they are holding).
+        #: The profile that the picker shows, by the screen's choice or the
+        #: user's: the ``Changed`` that the picker sends when it appears is
+        #: not the user switching profiles.
         self._picked = NEW_PROFILE
         self.draft = ProfileDraft()
         self._status_text = EMPTY_STATE
-        #: Set while widgets are being repopulated, so the change handlers
-        #: do not mistake our own writes for the user's.
-        self._loading = False
 
     # -- composition ---------------------------------------------------------
 
@@ -362,8 +359,9 @@ class ProfileScreen(ViewScreen):
         names = sorted(self._existing_names())
         options = [(NEW_PROFILE, NEW_PROFILE), *((name, name) for name in names)]
         self._picked = self.draft.name if self.draft.name in names else NEW_PROFILE
-        picker.set_options(as_text(options))
-        picker.value = self._picked
+        with self.prevent(Select.Changed):
+            picker.set_options(as_text(options))
+            picker.value = self._picked
 
     # -- profile switching ---------------------------------------------------
 
@@ -398,11 +396,8 @@ class ProfileScreen(ViewScreen):
     async def _adopt(self, draft: ProfileDraft) -> None:
         """Make ``draft`` the working copy and repaint every panel from it."""
         self.draft = draft
-        self._loading = True
-        try:
+        with self.prevent(Input.Changed):
             self.query_one("#profile-name", Input).value = draft.name
-        finally:
-            self._loading = False
         self._sync_defaults()
         await self._render_inputs(self._input_fields)
         await self._render_tree(self._tree)
@@ -414,26 +409,22 @@ class ProfileScreen(ViewScreen):
 
     def _sync_defaults(self) -> None:
         """Repoint the adapter/model pickers at the draft and this orchestration."""
-        self._loading = True
-        try:
-            _set_picker(
-                self.query_one("#profile-adapter", Select),
-                adapter_options(self._config),
-                self.draft.adapter,
-            )
-            _set_picker(
-                self.query_one("#profile-model", Select),
-                model_options(self._config, self._orch or None),
-                self.draft.model,
-            )
+        with self.prevent(Select.Changed, Input.Changed):
+            for kind, options, current in (
+                ("adapter", adapter_options(self._config), self.draft.adapter),
+                ("model", model_options(self._config, self._orch or None), self.draft.model),
+            ):
+                _set_picker(self.query_one(f"#profile-{kind}", Select), options, current)
+                # The picker lists what was typed here, too.
+                box = self.query_one(f"#profile-{kind}-custom", Input)
+                box.display = False
+                box.value = ""
             backend = self.query_one("#persistence-backend", Select)
             backend.value = (
                 self.draft.persistence.backend
                 if self.draft.persistence is not None
                 else NO_PERSISTENCE
             )
-        finally:
-            self._loading = False
 
     def _on_default_changed(self, kind: str, value: Any) -> None:
         resolved = self._resolve_picker(f"profile-{kind}-custom", value)
@@ -452,12 +443,8 @@ class ProfileScreen(ViewScreen):
             box.focus()
             return box.value.strip() or None
         box.display = False
-        if box.value:
-            self._loading = True
-            try:
-                box.value = ""
-            finally:
-                self._loading = False
+        with self.prevent(Input.Changed):
+            box.value = ""
         return None if value in (NO_OVERRIDE, Select.BLANK) else str(value)
 
     # -- inputs panel ---------------------------------------------------------
@@ -473,19 +460,16 @@ class ProfileScreen(ViewScreen):
                 )
             )
             return
-        self._loading = True
-        try:
-            for index, spec in enumerate(fields):
-                await panel.mount(
-                    Label(spec.label, classes="form-label", markup=False),
-                    Input(
-                        value=_input_text(self.draft.inputs.get(spec.name)),
-                        placeholder=placeholder_for(spec),
-                        id=f"pin-{index}",
-                    ),
+        for index, spec in enumerate(fields):
+            # (What a widget may not send when it appears is what was prevented
+            # when it was made.)
+            with self.prevent(Input.Changed):
+                box = Input(
+                    value=_input_text(self.draft.inputs.get(spec.name)),
+                    placeholder=placeholder_for(spec),
+                    id=f"pin-{index}",
                 )
-        finally:
-            self._loading = False
+            await panel.mount(Label(spec.label, classes="form-label", markup=False), box)
 
     def _collect_inputs(self) -> dict[str, str]:
         """Whatever the input boxes currently say, keyed by input name."""
@@ -519,30 +503,28 @@ class ProfileScreen(ViewScreen):
 
         providers = adapter_options(self._config)
         models = model_options(self._config, self._orch or None)
-        self._loading = True
-        try:
-            for node in tree:
-                index = len(self._rows)
-                self._rows.append(node)
-                if node.kind == "group":
-                    await panel.mount(
-                        Static(node.row_label(), classes="row-group", markup=False)
-                    )
-                    continue
-                override = self.draft.override(node.path)
-                row_class = "row-condition" if node.kind == "condition" else ""
-                if node.is_reflector:
-                    row_class = "row-reflector"
+        for node in tree:
+            index = len(self._rows)
+            self._rows.append(node)
+            if node.kind == "group":
                 await panel.mount(
-                    Horizontal(
-                        Static(node.row_label(), markup=False),
-                        *_row_controls(index, node, override, providers, models),
-                        classes=f"effect-row {row_class}".strip(),
-                        id=f"fx-row-{index}",
-                    )
+                    Static(node.row_label(), classes="row-group", markup=False)
                 )
-        finally:
-            self._loading = False
+                continue
+            override = self.draft.override(node.path)
+            row_class = "row-condition" if node.kind == "condition" else ""
+            if node.is_reflector:
+                row_class = "row-reflector"
+            with self.prevent(Select.Changed, Input.Changed, Switch.Changed):
+                controls = _row_controls(index, node, override, providers, models)
+            await panel.mount(
+                Horizontal(
+                    Static(node.row_label(), markup=False),
+                    *controls,
+                    classes=f"effect-row {row_class}".strip(),
+                    id=f"fx-row-{index}",
+                )
+            )
 
     def _on_row_select(self, select: Select[Any], kind: str, value: Any) -> None:
         node = self._row_of(select)
@@ -582,11 +564,8 @@ class ProfileScreen(ViewScreen):
             )
 
     def _reset_switch(self, switch: Switch, value: bool) -> None:
-        self._loading = True
-        try:
+        with self.prevent(Switch.Changed):
             switch.value = value
-        finally:
-            self._loading = False
 
     def _row_of(self, widget: Any) -> EffectNode | None:
         """The tree row a row widget belongs to, or ``None`` if it is stale.
@@ -620,29 +599,27 @@ class ProfileScreen(ViewScreen):
                 )
             )
             return
-        self._loading = True
-        try:
-            for spec_field in self._backend_fields:
-                await panel.mount(
-                    Label(
-                        f"{spec_field.label}{' *' if spec_field.required else ''}",
-                        classes="form-label",
-                        markup=False,
-                    ),
-                    Input(
-                        value=current.values.get(spec_field.key, ""),
-                        placeholder=spec_field.placeholder,
-                        id=f"pers-{spec_field.key}",
-                    ),
+        for spec_field in self._backend_fields:
+            with self.prevent(Input.Changed):
+                box = Input(
+                    value=current.values.get(spec_field.key, ""),
+                    placeholder=spec_field.placeholder,
+                    id=f"pers-{spec_field.key}",
                 )
-        finally:
-            self._loading = False
+            await panel.mount(
+                Label(
+                    f"{spec_field.label}{' *' if spec_field.required else ''}",
+                    classes="form-label",
+                    markup=False,
+                ),
+                box,
+            )
 
     async def _select_backend(self, value: Any) -> None:
         current = self.draft.persistence
         selected = current.backend if current is not None else NO_PERSISTENCE
         if value == selected:
-            # Our own write echoing back (or a no-op re-pick): keep the values.
+            # The list saying what it holds when it appears: keep the values.
             await self._render_persistence()
             return
         if value == NO_PERSISTENCE:
@@ -716,12 +693,11 @@ class ProfileScreen(ViewScreen):
     # -- text boxes -------------------------------------------------------------
 
     def on_input_changed(self, event: Input.Changed) -> None:
-        if self._loading:
-            return
         widget_id = event.input.id or ""
         if widget_id == "profile-name":
             event.stop()
-            self.draft.name = event.value.strip()
+            # What the box holds now: a copy may have got its name since.
+            self.draft.name = event.input.value.strip()
             self._refresh_dirty()
         elif widget_id in ("profile-adapter-custom", "profile-model-custom"):
             event.stop()
@@ -803,11 +779,8 @@ class ProfileScreen(ViewScreen):
         """Duplicate the draft under a new name, ready to be edited and saved."""
         base = self.draft.name or DEFAULT_PROFILE_NAME
         self.draft = self.draft.duplicate(_next_name(base, self._existing_names()))
-        self._loading = True
-        try:
+        with self.prevent(Input.Changed):
             self.query_one("#profile-name", Input).value = self.draft.name
-        finally:
-            self._loading = False
         self._refresh_dirty()
         self._set_status(
             f"Duplicated as {self.draft.name} — rename it and press Ctrl-S to save."

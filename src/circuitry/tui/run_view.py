@@ -470,7 +470,8 @@ class RunScreen(ViewScreen):
             )
             self._choices = [choice, *self._choices]
             select: Select[str] = self.query_one("#run-orchestration", Select)
-            select.set_options(as_text((c.option, c.key) for c in self._choices))
+            with self.prevent(Select.Changed):
+                select.set_options(as_text((c.option, c.key) for c in self._choices))
         self._pending_trust = (choice.key, trust)
         self._pending_remote_library_source = (choice.key, remote_library_source)
         self.query_one("#run-orchestration", Select).value = choice.key
@@ -554,11 +555,12 @@ class RunScreen(ViewScreen):
         options = _model_options(
             model_options(self._config, orch, extra=self._adapter_models)
         )
-        select.set_options(as_text(options))
         values = {value for _, value in options}
         # ``set_options`` resets the selection; put the user's choice back
-        # when it survived the repaint.
-        select.value = current if current in values else NO_OVERRIDE
+        # when it survived the repaint. Neither is the user choosing.
+        with self.prevent(Select.Changed):
+            select.set_options(as_text(options))
+            select.value = current if current in values else NO_OVERRIDE
 
     # -- adapter model enumeration ------------------------------------------
 

@@ -115,6 +115,12 @@ async def _open(pilot: Pilot[Any], screen: ProfileScreen) -> ProfileScreen:
     return screen
 
 
+async def _settle(pilot: Pilot[Any]) -> None:
+    """Long enough for a message that led to another one, and that to a third."""
+    for _ in range(5):
+        await pilot.pause()
+
+
 def _row_index(screen: ProfileScreen, path: str) -> int:
     return next(i for i, node in enumerate(screen._rows) if node.path == path)
 
@@ -398,6 +404,113 @@ def test_duplicate_gives_a_fresh_unsaved_name(run_app: Any, tmp_path: Path) -> N
     assert name == "fast-copy"
     assert mapping["effects"] == {"summarize": {"model": "echo-1"}}
     assert dirty
+
+
+def _profiles(tmp_path: Path) -> dict[str, Any]:
+    files = sorted((tmp_path / "profiles").glob("*.yml"))
+    return {file.stem: yaml.safe_load(file.read_text(encoding="utf-8")) for file in files}
+
+
+def test_a_copy_made_right_after_a_save_is_the_one_that_is_edited(
+    run_app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No pause between the two: nothing that the save did may arrive later
+    and undo the copy (#1074)."""
+    orchestration = _write(tmp_path, FIXTURE)
+    (tmp_path / "profiles").mkdir()
+    fast = tmp_path / "profiles" / "fast.yml"
+    fast.write_text("model: echo-1\n", encoding="utf-8")
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[bytes, str]:
+        screen = await _open(pilot, _screen(orchestration))
+        await _set(pilot, screen.query_one("#profile-picker", Select), "fast")
+
+        def load_draft(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("a save loads nothing")
+
+        monkeypatch.setattr("circuitry.tui.profile_view.load_draft", load_draft)
+        screen.action_save()
+        saved = fast.read_bytes()
+        screen.action_save_as()
+        await _settle(pilot)
+        named = screen.query_one("#profile-name", Input).value
+        await _set(pilot, screen.query_one("#profile-model", Select), NO_OVERRIDE)
+        await _set(pilot, screen.query_one("#profile-adapter", Select), "ollama")
+        screen.action_save()
+        return saved, named
+
+    saved, named = run_app(scenario)
+    assert named == "fast-copy"
+    assert fast.read_bytes() == saved
+    assert _profiles(tmp_path) == {
+        "fast": {"model": "echo-1"},
+        "fast-copy": {"adapter": "ollama"},
+    }
+
+
+def test_a_name_typed_right_after_a_save_stays(run_app: Any, tmp_path: Path) -> None:
+    async def scenario(pilot: Pilot[Any]) -> tuple[str, str]:
+        screen = await _open(pilot, _screen(_write(tmp_path, FIXTURE)))
+        name = screen.query_one("#profile-name", Input)
+        await _set(pilot, name, "fast")
+        screen.action_save()
+        await _settle(pilot)
+        await _set(pilot, screen.query_one("#profile-model", Select), "echo-1")
+        screen.action_save()
+        name.value = "slow"
+        await _settle(pilot)
+        shown = name.value, screen.draft.name
+        screen.action_save()
+        return shown
+
+    assert run_app(scenario) == ("slow", "slow")
+    assert _profiles(tmp_path) == {"fast": {"model": "echo-1"}, "slow": {"model": "echo-1"}}
+
+
+@pytest.mark.parametrize("picker", ["profile-model", "fx-model-0"])
+def test_a_model_picked_after_a_typed_one_is_the_one_that_counts(
+    run_app: Any, tmp_path: Path, picker: str
+) -> None:
+    """Emptying the box for a typed name isn't the user emptying it."""
+    from circuitry.tui.profile_edit import CUSTOM
+
+    box_id = picker.replace("fx-model", "fx-custom")
+    box_id = box_id if box_id != picker else f"{picker}-custom"
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[dict[str, Any], str, bool]:
+        screen = await _open(pilot, _screen(_write(tmp_path, FIXTURE)))
+        await _set(pilot, screen.query_one(f"#{picker}", Select), CUSTOM)
+        box = screen.query_one(f"#{box_id}", Input)
+        await _set(pilot, box, "an-unlisted-model")
+        await _set(pilot, screen.query_one(f"#{picker}", Select), "echo-1")
+        await _settle(pilot)
+        return screen.draft.to_mapping(), box.value, box.display
+
+    mapping, typed, shown = run_app(scenario)
+    model = {"model": "echo-1"}
+    assert mapping == (model if picker == "profile-model" else {"effects": {"summarize": model}})
+    assert (typed, shown) == ("", False)
+
+
+def test_switching_profiles_puts_the_box_for_a_typed_model_away(
+    run_app: Any, tmp_path: Path
+) -> None:
+    from circuitry.tui.profile_edit import CUSTOM
+
+    orchestration = _write(tmp_path, FIXTURE)
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "fast.yml").write_text("model: echo-1\n", encoding="utf-8")
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[str, bool, dict[str, Any], bool]:
+        screen = await _open(pilot, _screen(orchestration))
+        await _set(pilot, screen.query_one("#profile-model", Select), CUSTOM)
+        box = screen.query_one("#profile-model-custom", Input)
+        await _set(pilot, box, "an-unlisted-model")
+        await _set(pilot, screen.query_one("#profile-picker", Select), "fast")
+        await _settle(pilot)
+        return box.value, box.display, screen.draft.to_mapping(), screen.draft.dirty
+
+    assert run_app(scenario) == ("", False, {"model": "echo-1"}, False)
 
 
 def test_orphan_overrides_are_listed_and_droppable_from_the_view(

@@ -921,6 +921,28 @@ def test_custom_swaps_the_dropdown_for_a_box_and_threads_the_value(
     assert captured[0].model_override == "gpt-oss:20b"
 
 
+def test_a_typed_model_survives_the_adapters_list_arriving(
+    run_app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Filling the list again is not the user leaving "custom…" (#1074)."""
+    monkeypatch.setattr("circuitry.tui.launch.list_adapter_models", lambda *a, **k: [])
+    path = _write(tmp_path, TWO_INPUTS)
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[str, bool]:
+        screen = await _open(pilot, _screen(path))
+        screen.query_one("#run-model", Select).value = CUSTOM_MODEL
+        await pilot.pause()
+        box = screen.query_one("#run-model-custom", Input)
+        box.value = "gpt-oss:20b"
+        screen._models_for = "ollama"
+        screen.post_message(screen.AdapterModelsLoaded("ollama", ["listed:7b"]))
+        for _ in range(4):
+            await pilot.pause()
+        return box.value, box.has_class("hidden")
+
+    assert run_app(scenario) == ("gpt-oss:20b", False)
+
+
 def test_an_empty_custom_box_gives_the_dropdown_back(
     run_app: Any, tmp_path: Path
 ) -> None:
