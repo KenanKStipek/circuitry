@@ -47,6 +47,11 @@ CHOOSES_ITS_OWN_MODEL: frozenset[str] = frozenset(
 #: absent otherwise. Underscore-prefixed like ``_allowlists``: set by the run.
 UNCHOSEN_MODEL_KEY = "_unchosen_model"
 
+#: ``runtime_config`` key, ``True`` when :data:`UNCHOSEN_MODEL_KEY` holds the
+#: config's own ``default_model``: nobody chose a model for the chat that answers
+#: the prompts, but a step that names another adapter still gets the config's.
+CONFIG_DEFAULT_MODEL_KEY = "_config_default_model"
+
 
 class UnchosenModel(NamedTuple):
     """What a call to one adapter uses when nobody chose a model."""
@@ -66,8 +71,11 @@ def unchosen_model(
 
     ``runtime.adapters.<name>.default_model``, else the adapter's built-in
     default (an alias has its target's), else none for an adapter that picks one
-    itself, else *global_default*.
+    itself, else *global_default*. That one comes first when it is the config's
+    own (:data:`CONFIG_DEFAULT_MODEL_KEY`).
     """
+    if (runtime or {}).get(CONFIG_DEFAULT_MODEL_KEY) is True:
+        return UnchosenModel(global_default, "config")
     name = (adapter_name or "").strip().lower()
     adapters = (runtime or {}).get("adapters")
     entry = adapters.get(name) if isinstance(adapters, Mapping) else None

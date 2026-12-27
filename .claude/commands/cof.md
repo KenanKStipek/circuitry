@@ -61,6 +61,7 @@ assigned branch.
 ## Model pin
 
 By default, `host_claude` only accepts Claude-family models (or unpinned).
+A model that only the user's config names doesn't count: it is for other runs.
 If the orchestration pins a non-Claude `model:` (e.g. `gpt-oss:20b`) and you
 still want to drive it from this chat, pass `override_model=True` to
 `run_orchestration` — Claude runs the prompts, the original pin is recorded
