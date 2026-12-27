@@ -2159,7 +2159,9 @@ Then each effect type's own extra keys, in this order:
 - **The last entry is the deciding attempt.** Its own fields equal the node's own top-level
   ones (`value`, `error`, a `use`'s `expect`/`child_errors`, a tool's `expect`, a prompt's
   `fallback_attempts`/`tokens_sent`/`tokens_received`); `meta.created_at`/`meta.completed_at`
-  tie to its first/last entry.
+  tie to its first/last entry. The token counts of a prompt that failed are the exception:
+  the entry has those of the attempt's last call, like every other entry, and the node's own
+  `tokens_sent`/`tokens_received` are `null`, because no reply was accepted.
 - **A `use`'s own retry starts from a clean node.** From the second attempt on, the previous
   attempt's child effects are removed from under the node — kept in its own `attempts` entry
   when `record_children` is on — so the final node never mixes an earlier attempt's step (an

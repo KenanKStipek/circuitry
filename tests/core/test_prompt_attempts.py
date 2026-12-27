@@ -264,8 +264,8 @@ def test_attempts_last_entry_repeats_the_node_on_a_chain_exhausted_failure(
     decode/schema) chain failure ends with the wrapped "All adapter
     attempts failed: ..." text in meta.error, never the bare per-attempt
     failure its own fallback_attempts holds -- the last attempts entry
-    must show that same wrapped text, and null tokens, like the node's
-    own (#668)."""
+    must show that same wrapped text (#668). A call that never answered
+    has no token counts."""
     _patch_sleep(monkeypatch, lambda s: None)
     root = compile_orchestration(orch=_json_retry_orch(max_attempts=2), root_name="prime")
     store = Store({})

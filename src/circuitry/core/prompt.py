@@ -1457,20 +1457,11 @@ class PromptRuntime:
                     # error — a chain-exhaustion failure's entry held only
                     # that attempt's own last fallback error, not the
                     # wrapped "All adapter attempts failed: ..." text
-                    # meta.error shows. Tokens follow meta's own
-                    # null-on-failure fields, not the last fallback try's
-                    # usage, which is still readable inside this entry's own
-                    # fallback_attempts.
+                    # meta.error shows. The tokens stay those of the
+                    # attempt's last call (#1082); meta's own stay empty,
+                    # because no reply counts as the prompt's.
                     retry_attempts[-1]["completed_at"] = meta["completed_at"]
                     retry_attempts[-1]["error"] = meta["error"]
-                    retry_attempts[-1]["tokens_sent"] = meta["tokens_sent"]
-                    retry_attempts[-1]["tokens_received"] = meta["tokens_received"]
-                    for key in ("tokens_cached_in", "tokens_cache_write"):
-                        value = meta.get(key)
-                        if value is not None:
-                            retry_attempts[-1][key] = value
-                        else:
-                            retry_attempts[-1].pop(key, None)
                 _write_attempts(meta, retry_attempts)
             if self.defn.on_error in ("skip", "continue"):
                 # A reused node (an unnamed loop's prior pass, a resume)

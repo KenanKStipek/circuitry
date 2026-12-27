@@ -1180,21 +1180,12 @@ fn finish_failure(
             // itself in the loop (#668): completed_at, and error -- a
             // chain-exhaustion failure's entry held only that attempt's
             // own last fallback error, not the wrapped "All adapter
-            // attempts failed: ..." text `message` wraps it in. Tokens
-            // follow meta's own null-on-failure fields, not the last
-            // fallback try's usage, still readable inside this entry's
-            // own fallback_attempts.
+            // attempts failed: ..." text `message` wraps it in. The tokens
+            // stay those of the attempt's last call (#1082); meta's own stay
+            // empty, because no reply counts as the prompt's.
             if let Some(last) = recorded_attempts.last_mut().and_then(Value::as_dict_mut) {
                 last.insert(key("completed_at"), completed_at);
                 last.insert(key("error"), Value::Str(redacted.clone()));
-                last.insert(key("tokens_sent"), Value::None);
-                last.insert(key("tokens_received"), Value::None);
-                // #627: follows meta's own absent-on-failure fields
-                // (never set outside the success branch), so any copy
-                // carried from the chain's last fallback entry is
-                // dropped here rather than resynced to a value.
-                last.shift_remove(&key("tokens_cached_in"));
-                last.shift_remove(&key("tokens_cache_write"));
             }
         } else {
             // This attempt never reached its own fallback chain (an
