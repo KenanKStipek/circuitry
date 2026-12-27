@@ -3531,9 +3531,9 @@ kill. A signal that arrives while that child is still being started —
 before this process has even learned its pid — ends it exactly the same
 way, for a first signal: a cancelled run never leaves a process of its
 own behind, nor waits for one with no deadline, no matter how early that
-first signal lands. A second signal ends `cof` at once instead, and a
-process (or a `service`) still starting at that moment can be left
-running.
+first signal lands. A second signal ends `cof` at once instead, and every
+process of the run with it, also one that is being started at that moment.
+Only a `service` that has its record goes on: a later `stop` finds it.
 This covers every `shell`/binary-wrapping
 tool plugin and every HTTP call that goes through curl (every model
 adapter's own prompt, `web_search`, `weather`, ComfyUI's REST calls). A

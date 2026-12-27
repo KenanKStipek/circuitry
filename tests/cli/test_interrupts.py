@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+import sys
 import threading
 import time
 from types import FrameType
@@ -298,6 +299,49 @@ def test_second_signal_inside_a_deferred_region_still_exits_at_once(
             # exception -- caught by the outer `pytest.raises` above.
 
     assert exit_codes == [130]
+
+
+def _call_inside_another_handler(outer: signal.Signals, inner: signal.Signals) -> None:
+    """Runs *outer*'s handler, and *inner*'s before the first line of it:
+    what two signals come to that are close enough."""
+    outer_handler = signal.getsignal(outer)
+    inner_handler = signal.getsignal(inner)
+    previous_trace = sys.gettrace()
+
+    def _trace(frame, event, arg):
+        if event == "call" and frame.f_code is outer_handler.__code__:
+            sys.settrace(previous_trace)
+            inner_handler(inner, frame)
+        return
+
+    sys.settrace(_trace)
+    try:
+        outer_handler(outer, None)
+    finally:
+        sys.settrace(previous_trace)
+
+
+def test_a_signal_that_interrupts_the_first_ones_handler_is_the_second(
+    monkeypatch,
+) -> None:
+    """#1083: it counted as the first, and what it raised ended the handler
+    that it had interrupted. The run went on as after one signal."""
+    exit_codes: list[int] = []
+
+    def _fake_exit(code: int) -> None:
+        exit_codes.append(code)
+        raise _FakeExit
+
+    monkeypatch.setattr(os, "_exit", _fake_exit)
+    with sigterm_as_interrupt(), pytest.raises(_FakeExit):
+        _call_inside_another_handler(signal.SIGINT, signal.SIGTERM)
+    assert exit_codes == [143]
+
+
+@requires_sighup
+def test_a_sighup_that_interrupts_the_first_ones_handler_changes_nothing() -> None:
+    with sigterm_as_interrupt(), pytest.raises(SigTermInterrupt):
+        _call_inside_another_handler(signal.SIGTERM, signal.SIGHUP)
 
 
 def test_second_signal_reaches_os_exit_without_calling_request_again(

@@ -51,17 +51,20 @@ it already passes on both engines before this change -- a baseline.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
 import conformance.harness as harness
 import pytest
-from _signal_test_support import _diagnose_and_fail, _sandboxed_env
+from _signal_test_support import _diagnose_and_fail, _sandboxed_env, _wait_for_paths
 from conformance.normalize import assert_events_equal
 
 #: Keys whose own value is expected to differ between two separate runs
@@ -147,7 +150,7 @@ def _body_and_finally(timing: str, *, indent: str) -> str:
         body_script = "touch started"
         # `$$` is this `bash -c` process's own pid -- the test asserts it
         # is dead after the run exits, proving the second signal's own
-        # `kill_cleanup_processes_too` actually reaches this step's
+        # `end_process` actually reaches this step's
         # process and not just `cleanup_two` never running (#796).
         cleanup_one_script = (
             "echo $$ > cleanup_one.pid; touch cleanup_started; "
@@ -216,7 +219,7 @@ def _write_case(shape: str, timing: str, case_dir: Path) -> None:
 
 def _assert_process_dead(pid: int, *, timeout: float, label: Any) -> None:
     """Poll *pid* until `kill(pid, 0)` reports it gone, or fail after
-    *timeout* seconds -- a second signal's own `kill_cleanup_processes_too`
+    *timeout* seconds -- a second signal's own `end_process`
     must actually reach a `finally:` step's own tracked process, not just
     leave `cleanup_two` never running (#796)."""
     deadline = time.monotonic() + timeout
@@ -1054,3 +1057,66 @@ def test_interrupt_during_finally_after_absorbed_failure_resumes(
     assert ends["prime"]["ok"] is True, ends
     assert ends["prime.work.fails"]["ok"] is False, ends
     assert ends["prime.work.cleanup"]["ok"] is True, ends
+
+
+def _processes_with(text: str) -> list[str]:
+    """The pid and command line of every process that has *text* in it."""
+    listing = subprocess.run(
+        ["ps", "-axo", "pid=,args="], capture_output=True, text=True, check=True
+    )
+    return [line.strip() for line in listing.stdout.splitlines() if text in line]
+
+
+@pytest.mark.parametrize("engine", ("cof",))
+def test_a_second_signal_right_after_the_first_leaves_no_process(
+    tmp_path: Path, electricity_binary: Path, engine: str,
+) -> None:
+    """#1083: 0 to 10 ms after the first signal, steps are being started, by
+    the body as well as by `finally:`. SIGINT and then SIGTERM, since two of
+    the same can become one before the program sees them."""
+    env = _sandboxed_env(tmp_path)
+    left: dict[int, list[str]] = {}
+    for gap_ms in range(11):
+        # In the command line of all of them: of a step, and, in the path, of
+        # the engine itself and so of what it has forked and not yet replaced.
+        mark = uuid.uuid4().hex
+        case_dir = tmp_path / mark
+        case_dir.mkdir()
+
+        def parallel_steps(name: str, mark: str = mark) -> str:
+            steps = "".join(
+                _shell_step(f"step_{n}", f"sleep 60; : {mark}", indent="      ")
+                for n in range(6)
+            )
+            return f"  - type: dynamic\n    name: {name}\n    flow: tree\n    effects:\n{steps}"
+
+        document = case_dir / "orchestration.yml"
+        document.write_text(
+            "effects:\n" + _shell_step("first", "touch started", indent="  ")
+            + parallel_steps("body") + "finally:\n" + parallel_steps("cleanup"),
+            encoding="utf-8",
+        )
+        proc = subprocess.Popen(
+            _cmd(engine, electricity_binary, [str(document)]), cwd=case_dir, env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            _wait_for_paths([case_dir / "started"])
+            proc.send_signal(signal.SIGINT)
+            second_at = time.monotonic() + gap_ms / 1000
+            while time.monotonic() < second_at:
+                pass
+            proc.send_signal(signal.SIGTERM)
+            assert proc.wait(_COMMUNICATE_TIMEOUT_SECONDS) in (130, 143)
+        finally:
+            proc.kill()
+            proc.wait()
+            deadline = time.monotonic() + 2
+            while (still := _processes_with(mark)) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            for line in still:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(int(line.split()[0]), signal.SIGKILL)
+            if still:
+                left[gap_ms] = still
+    assert not left, "by the ms between the two signals"

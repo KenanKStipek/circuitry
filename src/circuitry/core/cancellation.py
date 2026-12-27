@@ -312,6 +312,25 @@ def kill_tracked_process(proc: BaseProcess) -> None:
 #: any such patch could apply.
 _Event = threading.Event
 
+#: How long a second signal waits for processes that other threads are just
+#: starting. A start is over in milliseconds, unless its program is on a disk
+#: that doesn't answer.
+_START_WAIT_SECONDS = 5.0
+
+#: How long it goes on killing what a process group still has.
+_GROUP_END_SECONDS = 1.0
+
+
+@dataclass(frozen=True)
+class _Tracked:
+    """What a second signal, and mostly the first one already, kills."""
+
+    #: Only a second signal does: a `finally:` started it (#796), or it is a
+    #: service on its way into its record.
+    spared: bool
+    #: The group of its own that it is in, which can outlive it.
+    pgid: int | None = None
+
 
 class CancellationToken:
     """Run-wide cancellation flag plus the subprocess registry it kills.
@@ -324,31 +343,33 @@ class CancellationToken:
 
     def __init__(self) -> None:
         self._event = _Event()
-        # RLock, not a plain Lock (#356): the signal handler's
-        # own call to request() takes this same lock from the *main*
-        # thread, synchronously, wherever that thread's Python bytecode
-        # happened to be interrupted — including inside track()/reset(),
-        # both of which also take it. A plain Lock would deadlock the
-        # whole process the instant a signal lands in that window; an
-        # RLock lets the same thread reacquire it instead.
-        self._lock = threading.RLock()
-        #: Maps each tracked process to whether it was registered while
-        #: `in_cleanup()` was true (#796) -- a dict, not a plain set, so
-        #: :meth:`request` can tell a process a `finally:` started apart
-        #: from one the run's own body started, and spare the former from
-        #: its first kill (see :meth:`request`).
-        self._processes: dict[subprocess.Popen[str] | subprocess.Popen[bytes], bool] = {}
+        # No lock around any of what follows. A signal's handler reads it on
+        # the main thread, wherever that was interrupted, and for a second
+        # signal waits there for what other threads are starting: one that
+        # needed a lock which the main thread had just taken would never get
+        # there (#1083). Instead each side says what it does before it looks
+        # at what the other said (`track` and `request`, `starting` and
+        # `end_process`), and each step is a single operation on a dict, a set
+        # or an attribute, which no other thread sees the half of.
+        #: Every process that :meth:`track` has.
+        self._processes: dict[
+            subprocess.Popen[str] | subprocess.Popen[bytes], _Tracked
+        ] = {}
         #: python_eval's own sandboxed child (#357 follow-up) -- tracked
         #: separately from `_processes`, not folded into the same dict,
         #: because it is killed differently: `kill_tracked_process` (pid
-        #: only, never `killpg`) rather than `kill_process_group`. Same
-        #: cleanup-flag value as `_processes` (#796).
-        self._mp_processes: dict[BaseProcess, bool] = {}
+        #: only, never `killpg`) rather than `kill_process_group`.
+        self._mp_processes: dict[BaseProcess, _Tracked] = {}
         self._signum: int | None = None
         self._armed = False
-        #: Set once a second signal is about to end this process; what
+        #: There once a second signal is ending this process; what
         #: :meth:`_wait_for_the_end` waits for, which only :meth:`reset` sets.
         self._ending: threading.Event | None = None
+        #: One for each time that a thread is inside :meth:`starting`.
+        self._others_starting: set[object] = set()
+        self._main_starting = 0
+        #: The exit code of a second signal that found the main thread there.
+        self._exit_code_after_start: int | None = None
 
     def reset(self) -> None:
         """Clear cancellation state for a fresh run.
@@ -380,10 +401,10 @@ class CancellationToken:
         any branch exists; exit, after every one has already been joined.
         """
         self._event = _Event()
-        with self._lock:
-            self._processes.clear()
-            self._mp_processes.clear()
+        self._processes.clear()
+        self._mp_processes.clear()
         self._signum = None
+        self._exit_code_after_start = None
         ending, self._ending = self._ending, None
         if ending is not None:
             ending.set()
@@ -391,8 +412,8 @@ class CancellationToken:
     def request(self, signum: int | None = None) -> bool:
         """Request cancellation, killing every tracked process group now --
         except one a `finally:` already has running (#796; see
-        :meth:`kill_cleanup_processes_too` for how that one still goes
-        down on a genuine second signal).
+        :meth:`end_process` for how that one still goes down on a genuine
+        second signal).
 
         *signum*, when given, names the signal that caused this (SIGINT vs
         SIGTERM) — see :attr:`signum`; a :class:`RunCancelledBySignal` raised by a
@@ -417,9 +438,8 @@ class CancellationToken:
         own ``_SignalCount`` -- never calls this a second time at all
         (#404/#555: a repeated call risks the same stuck-``Condition``
         exposure this method's own ``Event.set()`` call already guards
-        against below). It calls :meth:`kill_cleanup_processes_too`
-        instead, which only ever touches :attr:`_lock`, never
-        :attr:`_event`.
+        against below). It calls :meth:`end_process`
+        instead, which never touches :attr:`_event`.
 
         Returns ``True`` the first time this is called (this call is the
         one that triggered cancellation); ``False`` if a prior call already
@@ -443,46 +463,105 @@ class CancellationToken:
             # #555 exposure against this token's own `Event` instead of
             # a `Future`'s.
             self._event.set()
-        with self._lock:
-            procs = [p for p, in_cleanup in self._processes.items() if not in_cleanup]
-            mp_procs = [
-                p for p, in_cleanup in self._mp_processes.items() if not in_cleanup
-            ]
+        procs = [p for p, known in self._processes.copy().items() if not known.spared]
+        mp_procs = [
+            p for p, known in self._mp_processes.copy().items() if not known.spared
+        ]
         for proc in procs:
             kill_process_group(proc)
         for mp_proc in mp_procs:
             kill_tracked_process(mp_proc)
         return first
 
-    def kill_cleanup_processes_too(self, *, then_exit: bool = False) -> None:
-        """Kill every process :meth:`request` is sparing because a
-        `finally:` started it -- called only by ``cli.interrupts``'s own
-        handler, only for a genuine *second* SIGINT/SIGTERM (#796).
+    def end_process(self, exit_code: int) -> None:
+        """Kill every process of the run and end this one with *exit_code*:
+        what ``cli.interrupts``'s handler does for a genuine *second*
+        SIGINT/SIGTERM (#796, #1083). Main thread only.
 
-        With *then_exit* the caller ends this process next. A step on
-        another thread whose process dies here gets no further than
+        Every process, not just the ones that :meth:`request` spares: this
+        can come before the first signal's own ``request()`` has killed the
+        others, or in the middle of it.
+
+        One that is being started isn't in the list yet, and ending now would
+        leave it running. For one that another thread starts, this waits until
+        it is; no other start begins meanwhile (see :meth:`starting`). When
+        the main thread itself is starting one, which this handler has
+        interrupted, it returns, and the end of that start calls this again.
+        One more signal waits for no start any more.
+
+        A step on another thread whose process dies here gets no further than
         :meth:`track`, so nothing records its end, or goes on after it.
 
-        Deliberately a separate method, not another call to
-        :meth:`request`: that call's own docstring explains why
-        ``cli.interrupts`` must never call it a second time at all
+        Never another call to :meth:`request`: that call's own docstring
+        explains why ``cli.interrupts`` must not call it a second time at all
         (#404/#555 -- a repeat touches :attr:`_event`'s own
         ``Condition``-backed lock, which a first signal's handler raising
-        mid-release of could leave stuck forever). This one only ever
-        takes :attr:`_lock`, an ``RLock`` the same thread can always
-        reacquire without blocking, and never touches :attr:`_event` at
-        all -- by the time a second signal's handler calls this, the
-        first one already set it.
+        mid-release of could leave stuck forever).
         """
-        if then_exit:
-            self._ending = threading.Event()
-        with self._lock:
-            procs = [p for p, in_cleanup in self._processes.items() if in_cleanup]
-            mp_procs = [p for p, in_cleanup in self._mp_processes.items() if in_cleanup]
+        if self._main_starting and self._exit_code_after_start is None:
+            self._exit_code_after_start = exit_code
+            return
+        if self._ending is None:
+            self._ending = _Event()
+            deadline = time.monotonic() + _START_WAIT_SECONDS
+            while self._others_starting and time.monotonic() < deadline:
+                time.sleep(0.001)
+        self._kill_every_process()
+        os._exit(exit_code)
+
+    def _kill_every_process(self) -> None:
+        procs = self._processes.copy()
         for proc in procs:
             kill_process_group(proc)
-        for mp_proc in mp_procs:
+        for mp_proc in self._mp_processes.copy():
             kill_tracked_process(mp_proc)
+        # One kill can miss what a member of a group is just forking (see
+        # `_repeat_group_kill`), and there is no later slice here to try
+        # again in. A group is only gone once its leader has been waited on;
+        # nobody needs that one's exit code any more.
+        groups = {known.pgid for known in procs.values() if known.pgid is not None}
+        deadline = time.monotonic() + _GROUP_END_SECONDS
+        while True:
+            for pgid in groups:
+                try:
+                    os.waitpid(pgid, os.WNOHANG)
+                except ChildProcessError:
+                    pass
+            groups = {pgid for pgid in groups if not _repeat_group_kill(pgid)}
+            if not groups or time.monotonic() >= deadline:
+                return
+            time.sleep(0.001)
+
+    @contextmanager
+    def starting(self) -> Iterator[None]:
+        """Around the start of a process, until :meth:`track` or
+        :meth:`track_process` has it: a second signal doesn't end this
+        process in between, and leave the new one running (#1083).
+
+        On the main thread the signal's handler can't wait for this to be
+        over, since it runs in the middle of it, so it only leaves word here.
+        Another thread starts nothing any more once a second signal has come.
+        """
+        if threading.current_thread() is threading.main_thread():
+            self._main_starting += 1
+            try:
+                yield
+            finally:
+                self._main_starting -= 1
+                exit_code = self._exit_code_after_start
+                if exit_code is not None and not self._main_starting:
+                    self.end_process(exit_code)
+            return
+        this_start = object()
+        self._others_starting.add(this_start)
+        while (ending := self._ending) is not None:
+            self._others_starting.discard(this_start)
+            ending.wait()
+            self._others_starting.add(this_start)
+        try:
+            yield
+        finally:
+            self._others_starting.discard(this_start)
 
     @property
     def signum(self) -> int | None:
@@ -640,9 +719,14 @@ class CancellationToken:
 
     @contextmanager
     def track(
-        self, proc: subprocess.Popen[str] | subprocess.Popen[bytes]
+        self,
+        proc: subprocess.Popen[str] | subprocess.Popen[bytes],
+        *,
+        spared: bool = False,
     ) -> Iterator[None]:
-        """Register *proc* so :meth:`request` kills it too.
+        """Register *proc* so :meth:`request` kills it too, or, when it is
+        *spared*, only :meth:`end_process`. Enter it inside
+        :meth:`starting`, together with what starts *proc*.
 
         Killed via :func:`kill_process_group`, which only ``killpg``'s
         *proc*'s whole process group when it is that group's own leader
@@ -668,17 +752,15 @@ class CancellationToken:
         the same reason), so this flag only ever matters for a signal that
         arrives *while* this process is already tracked.
         """
-        in_cleanup = self.in_cleanup()
-        with self._lock:
-            self._processes[proc] = in_cleanup
-            already_cancelled = self._event.is_set() and not in_cleanup
+        spared = spared or self.in_cleanup()
+        self._processes[proc] = _Tracked(spared, _isolated_pgid(proc))
+        already_cancelled = self._event.is_set() and not spared
         if already_cancelled:
             kill_process_group(proc)
         try:
             yield
         finally:
-            with self._lock:
-                self._processes.pop(proc, None)
+            self._processes.pop(proc, None)
             self._wait_for_the_end()
 
     @contextmanager
@@ -695,16 +777,14 @@ class CancellationToken:
         flag (#796), for the same reason.
         """
         in_cleanup = self.in_cleanup()
-        with self._lock:
-            self._mp_processes[proc] = in_cleanup
-            already_cancelled = self._event.is_set() and not in_cleanup
+        self._mp_processes[proc] = _Tracked(in_cleanup)
+        already_cancelled = self._event.is_set() and not in_cleanup
         if already_cancelled:
             kill_tracked_process(proc)
         try:
             yield
         finally:
-            with self._lock:
-                self._mp_processes.pop(proc, None)
+            self._mp_processes.pop(proc, None)
             self._wait_for_the_end()
 
     def _wait_for_the_end(self) -> None:
@@ -2055,19 +2135,20 @@ def run_tracked(
     region = deferred_signal_region()
     region.__enter__()
     try:
-        proc = subprocess.Popen(
-            cmd,
-            start_new_session=(os.name == "posix" and (token.armed or new_session)),
-            **popen_kwargs,
-        )
-        # Captured once, right after Popen, not re-derived later: a pgid
-        # can never be reused while any member of it is still alive, so
-        # this stays valid through every repeat kill below, including one
-        # needed because of a process this same pgid's own leader forked
-        # after this (#385, see _repeat_group_kill's own docstring).
-        pgid = _isolated_pgid(proc)
-        track_cm = token.track(proc)
-        track_cm.__enter__()
+        with token.starting():
+            proc = subprocess.Popen(
+                cmd,
+                start_new_session=(os.name == "posix" and (token.armed or new_session)),
+                **popen_kwargs,
+            )
+            # Captured once, right after Popen, not re-derived later: a pgid
+            # can never be reused while any member of it is still alive, so
+            # this stays valid through every repeat kill below, including one
+            # needed because of a process this same pgid's own leader forked
+            # after this (#385, see _repeat_group_kill's own docstring).
+            pgid = _isolated_pgid(proc)
+            track_cm = token.track(proc)
+            track_cm.__enter__()
     except BaseException:
         region.__exit__(*sys.exc_info())
         raise
