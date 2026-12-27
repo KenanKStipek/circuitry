@@ -80,6 +80,13 @@ def test_a_quote_names_no_step_and_no_input() -> None:
     assert render_with_composition(template, {"input": {"doc": "D"}}) == TEXT + " D"
 
 
+def test_the_scorer_takes_for_a_quote_what_everybody_else_does() -> None:
+    """It has a pattern of its own, since it can't import the module."""
+    template = "{{=<0% %0>=}}Write {{name}}: <0%input.x%0><0%={{ }}=%0> {{y}}"
+    assert quoted_at(template, 0) is None
+    assert _extract_references(template) == (["=<0% %0>=", "name", "y"], [])
+
+
 def test_a_split_changes_the_tags_and_not_the_quotes() -> None:
     template = f"{QUOTED}{{{{doc}}}}"
     assert _rewrite_exact(template, "doc", "part") == f"{QUOTED}{{{{part}}}}"

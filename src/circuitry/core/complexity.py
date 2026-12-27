@@ -210,7 +210,7 @@ _TAG_RE = re.compile(r"\{\{\{?\s*([#^/&!>]?)\s*([^{}]*?)\s*\}?\}\}")
 #: Text that is quoted (``core.template_quote``, which this module can't
 #: import): there are no tags in it.
 _QUOTE_RE = re.compile(
-    r"\{\{=<([0-9]+)% %\1>=\}\}.*?<\1%=\{\{ \}\}=%\1>", re.DOTALL
+    r"\{\{=<([0-9]+)% %\1>=\}\}(?:(?!<\1%).)*<\1%=\{\{ \}\}=%\1>", re.DOTALL
 )
 
 #: Rounding applied to every reported float. Six places is far below any

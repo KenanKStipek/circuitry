@@ -179,6 +179,15 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_in_other_delimiters_is_no_quote() {
+        let template = "{{=<0% %0>=}}Write {{name}}: <0%input.x%0><0%={{ }}=%0> {{y}}";
+        assert_eq!(
+            reference_names_sorted(template).unwrap(),
+            ["=<0% %0>=", "name", "y"]
+        );
+    }
+
+    #[test]
     fn plain_dotted_and_spaced_names_are_references() {
         assert_eq!(extract_references("{{a}} {{ a.b }}").unwrap(), (2, 0));
     }
