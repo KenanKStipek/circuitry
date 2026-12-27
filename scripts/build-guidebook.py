@@ -564,6 +564,8 @@ def _build_pdf(target: Path, work: Path, entries: Sequence[book_index.Entry], *,
     if paper:
         options.append("--variable=paper")
     latex = _run(["pandoc", "--from", "json", "--to", "latex", *options], cwd=work, stdin=json.dumps(document))
+    # With a rule only below its last page, longtable may take a last row to the next page without the table's head.
+    latex = latex.replace(r"\endlastfoot", r"\endfoot")
     (work / "book.tex").write_text(pages.show_hidden(latex, hidden), encoding="utf-8")
     _typeset(work, entries)
     shutil.copyfile(work / "book.pdf", target)
@@ -612,7 +614,7 @@ def _short_ends(work: Path) -> set[str]:
     return {name for name, height in ends if top - int(height) / 65781.76 < SHORT_END}
 
 
-SHORT_END = 100
+SHORT_END = 140
 OVERFULL = re.compile(r"Overfull \\hbox \(([\d.]+)pt too wide\)")
 
 

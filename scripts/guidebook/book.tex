@@ -45,10 +45,10 @@ $endfor$
 % The text's hyphens and periods hang a little into the margin, but not those of code.
 \SetProtrusion{encoding=*,family=guidecode}{}
 \setlength{\parindent}{0pt}
-\newcommand{\normalparskip}{\setlength{\parskip}{6.5pt plus 1.5pt minus 0.5pt}}
+\newcommand{\normalparskip}{\setlength{\parskip}{6.5pt plus 1.5pt minus 0.5pt}\def\rowspace{2.5pt}}
 \normalparskip
 % The script names the chapters that get a little less space, so that no page has only their last lines.
-\newcommand{\tighter}[1]{\@namedef{tighter@#1}{\setlength{\parskip}{5.2pt plus 0.5pt minus 0.7pt}}}
+\newcommand{\tighter}[1]{\@namedef{tighter@#1}{\setlength{\parskip}{5.2pt plus 0.5pt minus 0.7pt}\def\rowspace{1.2pt}}}
 \newcommand{\chapterbegins}[1]{\normalparskip\@nameuse{tighter@#1}}
 \newcommand{\chapterends}[1]{\par\pdfsavepos\protected@write\@auxout{}{\string\lastline{#1}{\noexpand\the\pdflastypos}}}
 \newcommand{\lastline}[2]{}
@@ -98,7 +98,7 @@ $endif$
 \setlength{\aboverulesep}{2.5pt}\setlength{\belowrulesep}{2.5pt}
 \setlength{\LTpre}{10pt}\setlength{\LTpost}{3pt}
 % A little space tells the rows of a table apart that has some of several lines.
-\newcommand{\wrappedrows}{\setlength{\extrarowheight}{2.5pt}}
+\newcommand{\wrappedrows}{\setlength{\extrarowheight}{\rowspace}}
 \setlength{\LTleft}{0pt}
 \renewcommand{\arraystretch}{1.12}
 \newcommand{\real}[1]{#1}
