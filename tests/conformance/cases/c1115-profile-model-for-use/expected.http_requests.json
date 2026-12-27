@@ -1,0 +1,198 @@
+[
+  {
+    "method": "POST",
+    "path": "/groq/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-groq-key"
+      ],
+      [
+        "content-length",
+        "82"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"openai/gpt-oss-120b\", \"messages\": [{\"role\": \"user\", \"content\": \"ask\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/groq/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-groq-key"
+      ],
+      [
+        "content-length",
+        "71"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"big\", \"messages\": [{\"role\": \"user\", \"content\": \"inherits\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/groq/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-groq-key"
+      ],
+      [
+        "content-length",
+        "78"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"small\", \"messages\": [{\"role\": \"user\", \"content\": \"names its own\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/xai/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-xai-key"
+      ],
+      [
+        "content-length",
+        "76"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"big\", \"messages\": [{\"role\": \"user\", \"content\": \"other adapter\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/groq/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-groq-key"
+      ],
+      [
+        "content-length",
+        "66"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"big\", \"messages\": [{\"role\": \"user\", \"content\": \"ask\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/xai/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-xai-key"
+      ],
+      [
+        "content-length",
+        "71"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"grok-4.3\", \"messages\": [{\"role\": \"user\", \"content\": \"ask\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/xai/v1/chat/completions",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-xai-key"
+      ],
+      [
+        "content-length",
+        "72"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"grok-mini\", \"messages\": [{\"role\": \"user\", \"content\": \"ask\"}]}"
+  }
+]

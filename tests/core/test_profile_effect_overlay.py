@@ -114,20 +114,23 @@ def test_apply_effect_overrides_no_overrides_returns_same_root() -> None:
 
 
 def test_apply_effect_overrides_ignores_attrs_the_target_does_not_have() -> None:
-    """A 'use' effect has no model/provider fields — overlay is a harmless no-op."""
-    orch = {
-        "effects": [
-            {"type": "use", "name": "child", "path": "does-not-matter.yml"},
-        ]
-    }
+    """A 'yield' effect has no model/provider fields — overlay is a harmless no-op."""
+    orch = {"effects": [{"type": "yield", "name": "text", "template": "hi"}]}
     root = compile_orchestration(orch=orch, root_name="prime")
-    new_root, matched = apply_effect_overrides(root, {"child": {"model": "x"}})
-    assert matched == {"child"}
+    new_root, matched = apply_effect_overrides(root, {"text": {"model": "x"}})
+    assert matched == {"text"}
     assert not hasattr(new_root.effects[0], "model")
 
 
+def test_apply_effect_overrides_sets_the_model_and_provider_of_a_use() -> None:
+    orch = {"effects": [{"type": "use", "name": "child", "path": "does-not-matter.yml"}]}
+    root = compile_orchestration(orch=orch, root_name="prime")
+    new_root, _ = apply_effect_overrides(root, {"child": {"model": "x", "provider": "xai"}})
+    assert (new_root.effects[0].model, new_root.effects[0].provider) == ("x", "xai")
+
+
 def test_apply_effect_overrides_ignores_routing_when_target_has_no_field() -> None:
-    """Same no-op rule as model/provider: a 'use' effect has no routing field."""
+    """A 'use' effect has no routing field."""
     orch = {
         "effects": [
             {"type": "use", "name": "child", "path": "does-not-matter.yml"},

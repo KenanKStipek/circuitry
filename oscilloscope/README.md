@@ -28,9 +28,16 @@ as a single binary for macOS (Apple silicon) and Linux (x86_64 and arm64);
 osi do-thing.yml config.json
 osi do-thing.yml -e key=value --engine cof --out-dir ./run
 osi do-thing.yml --label "ticket 42"
+osi do-thing.yml --config config.json --profile large --state inputs.json
 osi watch ./run
 osi watch ./run --plan do-thing.yml --config config.json -e key=value
 ```
+
+`--config` (or the second argument), `--profile` and `--state` are the engine's
+own options, passed on to it. `--profile large` is `profiles/large.yml`, beside
+the document or in the folder osi was started in. electricity takes only the path of
+a profile, so osi looks the name up for it, in the same places as `cof`; there, a
+path works too. The plan is compiled with the inputs of both files.
 
 `--label TEXT` passes literal text through to whichever engine
 runs the document, overriding its own `name:` template; `osi watch` has no
@@ -74,11 +81,9 @@ own `run_start`/state, which such an engine never writes it into.
   `--config`/`-e` for the same reason, independent of whatever the
   watched run itself was started with, and gets the same discovery with
   neither.
-- `--engine electricity` still needs a config on this command line: osi
-  launches it with the legacy `electricity <config.json> <orchestration.yml>`
-  form, which always takes its config as an explicit argument, rather than
-  the `electricity run` subcommand, which has the same config discovery as
-  `cof run` -- see [`electricity/README.md`](../electricity/README.md).
+- `--engine electricity` still needs a config on this command line: osi doesn't
+  use the config discovery of `electricity run` yet -- see
+  [`electricity/README.md`](../electricity/README.md).
   For a document outside electricity's current scope, it shows electricity's
   own preview-marker refusal and exit code, the same way osi shows any other
   pre-execution failure.

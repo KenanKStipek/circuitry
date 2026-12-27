@@ -1168,6 +1168,8 @@ pub(crate) fn compile_use(
         allow_tools,
         force_generated: false,
         generating_effect_path_override: None,
+        model: None,
+        provider: None,
     };
     Ok(leaf_op(
         path.clone(),

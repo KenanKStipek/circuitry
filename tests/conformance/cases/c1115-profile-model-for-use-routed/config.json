@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "adapters": {"scripted": {"replies_file": "scripted-replies.yaml"}},
+    "complexity": {
+      "scoring": {"enabled": true},
+      "routing": {"enabled": true, "bands": [{"name": "all", "model": "routed"}]}
+    }
+  }
+}

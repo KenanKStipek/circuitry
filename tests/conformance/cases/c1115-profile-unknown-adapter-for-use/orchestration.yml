@@ -1,0 +1,5 @@
+name: c1115-profile-unknown-adapter-for-use
+adapter: scripted
+model: m1
+effects:
+  - {type: use, name: sized, path: ask.yml}

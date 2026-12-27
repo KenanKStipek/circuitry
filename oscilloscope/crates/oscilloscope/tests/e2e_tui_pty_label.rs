@@ -43,7 +43,7 @@ import os, sys, time
 
 args = sys.argv[1:]
 if args[:1] == ["--help"]:
-    print("usage: --events PATH --live-state PATH --label TEXT")
+    print("usage: --events PATH --live-state PATH --label TEXT --state PATH")
     sys.exit(0)
 
 out = None

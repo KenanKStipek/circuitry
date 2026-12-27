@@ -35,6 +35,14 @@ Context fields:
   config-level half of the SQL/`surrealdb`/`clickhouse` persistence plugins'
   `store_raw` cascade (env vars still win — see
   [Runtime Plugin Catalog](runtime-plugins.md))
+- `label` — the run's label (`--label`, else the document's rendered `name:`),
+  or `None`
+
+A run that fails before its first step, for a missing input or profile, for
+example, calls `on_run_start` and then `on_run_failure` with the `error`. `state`
+is what there is by then: no effect has a node in it, and `runtime` can lack
+what the run didn't get to. When the run fails before its settings are known,
+the plugins of the config are called, not those that the document names.
 
 ## Per-effect hooks (optional)
 
@@ -151,6 +159,9 @@ If `attr` is callable, it is invoked as a zero-arg factory.
 
 Plugin load/hook failures are non-fatal by default and recorded at:
 - `runtime.plugins.events[*]`
+
+A name in `plugins` that is no plugin is also one of the run's warnings, with the
+file that names it, and `cof doctor` shows it.
 
 Each event includes:
 - `plugin`

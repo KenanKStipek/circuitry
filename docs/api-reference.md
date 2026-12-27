@@ -147,6 +147,26 @@ Public adapter factory:
 
 Use adapter factories for direct adapter wiring only when bypassing orchestration runtime.
 
+## REST trigger
+
+`circuitry.service.RestTriggerService` answers one request, `POST /v1/triggers/run`,
+for an HTTP server that you write; [Stability](stability.md) doesn't cover it. The
+request is a JSON object: `orchestration_path`, and optionally `state`, `dry_run`,
+`validate_only` and `verbose`.
+
+- **The answer** has `ok`, `status`, `run_id` (the run's, or `null` when it ended
+  before it had one), `error` after a failure, and `runtime` with the request's and
+  the run's own record. `outputs` has the values of the document's
+  `interface.outputs` by their names, when it declares some and the run ended well.
+  Nothing else of the state is in it: the caller isn't the document's owner, and
+  what a document wants to give out, its interface says.
+- **To keep the runs** is up to the service's owner, with
+  [`runtime.persistence`](postgres-persistence.md) in the service's configuration:
+  the state of each run that gets as far as its first step is saved then, under its
+  `run_id`. A request can't name a file to write. One with an `out_path` is refused with a 400 before anything runs,
+  whatever the value is, `null` too
+  ([why](threat-model.md#8-the-rest-trigger-service)).
+
 ## Architecture-to-Code Map
 
 - CLI command surface: `src/circuitry/cli/app.py`

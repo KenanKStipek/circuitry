@@ -20,7 +20,13 @@ from rich.markup import escape
 from ..adapters import Adapter
 from ..adapters._retry import RetryInfo, next_backoff_delay_ms
 from ..capability_gate import LIBRARY_ROOT_KEY, without_the_users_addresses
-from ..default_models import model_argument
+from ..default_models import (
+    CONFIG_DEFAULT_MODEL_KEY,
+    PROFILE_MODEL_KEY,
+    UNCHOSEN_MODEL_KEY,
+    model_argument,
+    unchosen_model,
+)
 from ..generated_doc import unknown_tool_errors
 from ..output import console as _console
 from .cancellation import (
@@ -788,6 +794,22 @@ class UseDefinition:
     # use's own start fires. See core.label.render_effect_label.
     label: str | None = None
 
+    #: What a profile's ``effects.<path>`` says for this step (#1115), never
+    #: the document: the model and the adapter (or ``adapter:model``) that the
+    #: called document runs with, where its own steps name none.
+    model: str | None = None
+    provider: str | None = None
+
+
+@dataclass(frozen=True)
+class _ChildModel:
+    """The adapter and the model that a called document runs with."""
+
+    adapter: Adapter
+    model: str
+    model_locked: bool
+    timeout_seconds: int
+
 
 class UseRuntime:
     """
@@ -1517,6 +1539,35 @@ class UseRuntime:
         )
         return installs
 
+    def _model_for_child(self, child_runtime_config: dict[str, Any]) -> _ChildModel:
+        """The run's own adapter and model, or what a profile says for this
+        step. A model chosen there is one the user chose, as one for the whole
+        run is; *child_runtime_config* is told so."""
+        from ..adapters.factory import build_adapter, configured_timeout_seconds
+        from ..allowlist_gate import allowed_adapters, require_adapter
+
+        adapter, model, timeout_seconds = self.adapter, self.model, self.timeout_seconds
+        adapter_name, _, named_model = (self.defn.provider or "").partition(":")
+        adapter_name = adapter_name.strip()
+        if adapter_name and adapter_name != getattr(adapter, "name", ""):
+            require_adapter(adapter_name, allowed_adapters(child_runtime_config))
+            adapter = build_adapter(adapter_name=adapter_name, runtime=child_runtime_config)
+            timeout_seconds = (
+                configured_timeout_seconds(adapter_name, child_runtime_config) or 120
+            )
+            global_default = child_runtime_config.get(UNCHOSEN_MODEL_KEY)
+            if global_default is not None:
+                model = unchosen_model(
+                    adapter_name, child_runtime_config, global_default
+                ).model
+        chosen = named_model.strip() or self.defn.model
+        if not chosen:
+            return _ChildModel(adapter, model, self.model_locked, timeout_seconds)
+        child_runtime_config.pop(UNCHOSEN_MODEL_KEY, None)
+        child_runtime_config.pop(CONFIG_DEFAULT_MODEL_KEY, None)
+        child_runtime_config[PROFILE_MODEL_KEY] = True
+        return _ChildModel(adapter, chosen, True, timeout_seconds)
+
     def _child_on_write(
         self, store: Store, node: dict[str, Any], node_path: str
     ) -> Callable[[dict[str, Any]], None] | None:
@@ -1964,6 +2015,7 @@ class UseRuntime:
                     # rendering.
                     auto_outputs = self._check_interface(child_orch, child_inputs, unresolved)
                     meta["inputs"] = copy.deepcopy(child_inputs)
+                    child_model = self._model_for_child(child_runtime_config)
                     child_state: dict[str, Any] = {"input": child_inputs}
 
                     # `cof run --resume` (#567): the saved child record comes
@@ -2022,12 +2074,12 @@ class UseRuntime:
                     with nested_container(store, self.defn.name):
                         DynamicRuntime(
                             child_root,
-                            adapter=self.adapter,
-                            model=self.model,
-                            model_locked=self.model_locked,
+                            adapter=child_model.adapter,
+                            model=child_model.model,
+                            model_locked=child_model.model_locked,
                             runtime_config=child_runtime_config,
                             dry_run=self.dry_run,
-                            timeout_seconds=self.timeout_seconds,
+                            timeout_seconds=child_model.timeout_seconds,
                             verbose=self.verbose,
                             progress_display=self.progress_display,
                             depth=self.depth + 1,

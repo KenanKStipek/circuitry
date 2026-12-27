@@ -114,6 +114,20 @@ def describe_config_sources(sources: tuple[ConfigSource, ...]) -> str:
     return ", ".join(source.describe() for source in sources)
 
 
+def where_a_plugin_is_configured(
+    plugin_id: str, cfg: CircuitryConfig, document: Path | None = None
+) -> str:
+    """The files whose ``plugins`` can have named *plugin_id*, for a message."""
+    if plugin_id not in cfg.plugins and document is not None:
+        return str(document)
+    files = [
+        source.location
+        for source in cfg.sources
+        if source.kind != "env" and "skipped" not in (source.note or "")
+    ]
+    return " or ".join(files) or "the config"
+
+
 @dataclass(frozen=True)
 class CircuitryConfig:
     """

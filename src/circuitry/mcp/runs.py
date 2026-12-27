@@ -25,14 +25,14 @@ import queue
 import threading
 import uuid
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
 from ..adapters import HostClaudeAdapter, HostPromptRequest, RunCancelled
-from ..cli.config import resolve_config
+from ..cli.config import CircuitryConfig, resolve_config
 from ..cli.runtime_shim import RunRequest
 from ..cli.runtime_shim import run as run_orchestration
 
@@ -151,7 +151,7 @@ class RunManager:
             override_model=override_model,
             override_to=override_to,
         )
-        cfg = resolve_config()
+        cfg = _without_the_config_routing(resolve_config())
 
         def _on_concurrent_dispatch(
             _effect_path: str, concurrency: int, _total: int
@@ -455,6 +455,16 @@ class RunManager:
                 if remaining <= 0:
                     return
                 run._lock.wait(timeout=min(remaining, self._worker_poll_interval))
+
+
+def _without_the_config_routing(cfg: CircuitryConfig) -> CircuitryConfig:
+    """*cfg* without the routing table: in a chat the assistant is the model, and
+    the table names the ones for the other runs. A document's own table counts."""
+    complexity = cfg.runtime.get("complexity") if cfg.runtime else None
+    if not isinstance(complexity, dict) or "routing" not in complexity:
+        return cfg
+    kept = {key: value for key, value in complexity.items() if key != "routing"}
+    return replace(cfg, runtime={**cfg.runtime, "complexity": kept})
 
 
 # Module-level shim so tests can monkeypatch it if ever needed without poking

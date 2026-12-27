@@ -109,6 +109,8 @@ fn base_use_op(source: UseSource) -> electricity_bytecode::UseOp {
         allow_tools: std::collections::BTreeSet::new(),
         force_generated: false,
         generating_effect_path_override: None,
+        model: None,
+        provider: None,
     }
 }
 

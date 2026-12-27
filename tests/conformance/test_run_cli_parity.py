@@ -827,6 +827,87 @@ def test_last_replays_the_same_run_regardless_of_which_engine_wrote_or_reads_the
     assert state["input"]["topic"] == "widgets"
 
 
+def test_a_success_with_out_prints_the_same_object_on_both_engines(
+    tmp_path: Path, electricity_binary: Path,
+) -> None:
+    """#1113: it printed nothing, and only a failure said what became of the run."""
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    case_dir = tmp_path / "case"
+    _write_last_stash_case(case_dir, LAST_STASH_ORCHESTRATION)
+    args = ["orchestration.yml", "--config", "config.json", "--out", "out.json", "-e", "topic=a"]
+    printed = {
+        engine: _run(engine, electricity_binary, case_dir, home_dir, args).stdout
+        for engine in ENGINES
+    }
+    assert printed["cof"] == printed["electricity"]
+    assert json.loads(printed["cof"]) == {
+        "ok": True, "error": None, "warnings": [], "state_out": "out.json",
+    }
+    for quiet in ([*args, "--quiet"], ["--last", "--quiet"]):
+        for engine in ENGINES:
+            assert _run(engine, electricity_binary, case_dir, home_dir, quiet).stdout == ""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_last_counts_an_option_that_says_where_the_run_is_saved(
+    tmp_path: Path, electricity_binary: Path, engine: str,
+) -> None:
+    """#1113: `--out` beside `--last` was ignored without a word."""
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    case_dir = tmp_path / "case"
+    _write_last_stash_case(case_dir, LAST_STASH_ORCHESTRATION)
+    _run(
+        "cof", electricity_binary, case_dir, home_dir,
+        ["orchestration.yml", "--config", "config.json", "-e", "topic=widgets", "--out", "out.json"],
+    )
+    (case_dir / "out.json").unlink()
+
+    replayed = _run(
+        engine, electricity_binary, case_dir, home_dir,
+        ["--last", "--out", "other.json", "--label", "again"],
+    )
+
+    assert replayed.returncode == 0, (engine, replayed.stdout, replayed.stderr)
+    assert not (case_dir / "out.json").exists()
+    state = json.loads((case_dir / "other.json").read_text(encoding="utf-8"))
+    assert state["input"]["topic"] == "widgets"
+    assert state["runtime"]["last_run"]["label"] == "again"
+    stash_path = home_dir / ".config" / "circuitry" / "last-run.json"
+    stash = json.loads(stash_path.read_text(encoding="utf-8"))
+    assert (stash["out"], stash["label"]) == ("other.json", "again")
+    assert stash["env_vars"] == ["topic=widgets"]
+
+    plain = _run(engine, electricity_binary, case_dir, home_dir, ["--last"])
+    assert plain.returncode == 0
+    assert json.loads(stash_path.read_text(encoding="utf-8")) == stash
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_last_refuses_what_would_make_it_another_run(
+    tmp_path: Path, electricity_binary: Path, engine: str,
+) -> None:
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    case_dir = tmp_path / "case"
+    _write_last_stash_case(case_dir, LAST_STASH_ORCHESTRATION)
+    result = _run(
+        engine, electricity_binary, case_dir, home_dir,
+        [
+            "other.yml", "--last", "--adapter", "ollama", "--profile", "p", "--force",
+            "-e", "topic=gadgets", "-s", "state.json", "-c", "config.json", "--out", "out.json",
+        ],
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == (
+        "Error: --last repeats the last run with its own document, inputs and settings, so it "
+        "can't be combined with other.yml, --config, --state, -e, --force, --profile, "
+        "--adapter. Run the document itself with what you want to change.\n"
+    )
+
+
 @pytest.mark.parametrize("resume_engine", ENGINES)
 @pytest.mark.parametrize("write_engine", ENGINES)
 def test_resume_last_resumes_the_same_state_regardless_of_which_engine_wrote_or_reads_the_stash(

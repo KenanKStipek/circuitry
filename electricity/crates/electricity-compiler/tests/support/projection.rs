@@ -526,6 +526,8 @@ fn project_leaf(op: &Op, leaf: &LeafKind) -> Json {
                     use_op.allow_tools.iter().cloned().map(Json::String).collect(),
                 ),
                 "force_generated": use_op.force_generated,
+                "model": use_op.model,
+                "provider": use_op.provider,
                 "generating_effect_path_override": use_op
                     .generating_effect_path_override
                     .clone()

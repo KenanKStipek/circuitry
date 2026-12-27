@@ -73,7 +73,7 @@ collapsed to one space, control characters and escape sequences dropped,
 trimmed, cut at 64 characters; empty after cleaning means no label.
 .TP
 .B --quiet
-Suppress non-essential output (accepted for parity).
+Suppress non-essential output: with --out, a run that succeeds prints nothing.
 .TP
 .B --profile
 \fIpath\fR Load a profile (adapter/model/inputs/persistence overrides, routing
@@ -98,9 +98,10 @@ the saved run (or it carries no recorded digest at all).
 .TP
 .B --last
 Replay the most recent run's own arguments from the stash cof run --last uses
-(same file, keys and redaction). Every other flag on the line is replaced from
-the stash, including the orchestration, which may then be omitted. Can't be
-combined with --resume.
+(same file, keys and redaction). The options that say how the run is shown and
+saved count beside it, for this run and the next --last: --out, --pretty,
+--live-state, --events, --label, --quiet. So does --allow-capabilities, for
+this run only. Any other option is an error, and so is an orchestration.
 .SH EXAMPLES
 .TP
 .B electricity config.json orchestration.yml -e name=world --pretty

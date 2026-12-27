@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #1115",
+  "description": "With the router on, the model that a profile names for a `use` step beats the band for the prompts in the called document, as a model for the whole run does. The step that isn't in the profile is routed.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "profile": "profiles/large.yml"
+}

@@ -216,16 +216,21 @@ pub fn write_out(path: &Path, state: &Value, pretty: bool) -> io::Result<()> {
     electricity_platform::private_files::write_whole(path, body.as_bytes())
 }
 
-/// The failure payload electricity's own non-TTY stdout contract prints
-/// (issue #431's "CLI output" decision) -- `cof run`'s own `{"ok":
-/// false, "error": ..., "warnings": [...], "state_out": ...}`, in that
-/// exact key order.
-pub fn failure_payload(error: &str, warnings: &[String], state_out: Option<&Path>) -> String {
+/// What electricity's own non-TTY stdout contract prints for a run whose
+/// state isn't printed (issue #431's "CLI output" decision, #1113): `cof
+/// run`'s own `{"ok": ..., "error": ..., "warnings": [...], "state_out":
+/// ...}`, in that exact key order. *error* is `None` for a success.
+pub fn result_payload(
+    error: Option<&str>,
+    warnings: &[String],
+    state_out: Option<&Path>,
+) -> String {
+    let ok = error.is_none();
     let mut payload = Dict::new();
-    payload.insert(Value::Str("ok".to_string()), Value::Bool(false));
+    payload.insert(Value::Str("ok".to_string()), Value::Bool(ok));
     payload.insert(
         Value::Str("error".to_string()),
-        Value::Str(error.to_string()),
+        error.map_or(Value::None, |error| Value::Str(error.to_string())),
     );
     payload.insert(
         Value::Str("warnings".to_string()),
@@ -239,7 +244,7 @@ pub fn failure_payload(error: &str, warnings: &[String], state_out: Option<&Path
         },
     );
     let body = electricity_json::dumps(&Value::Dict(payload), stdout_json_mode())
-        .unwrap_or_else(|_| "{\n  \"ok\": false\n}".to_string());
+        .unwrap_or_else(|_| format!("{{\n  \"ok\": {ok}\n}}"));
     format!("{body}\n")
 }
 
@@ -456,15 +461,15 @@ mod tests {
     }
 
     #[test]
-    fn failure_payload_has_the_cof_key_order_indent_2_and_is_never_sorted() {
+    fn result_payload_has_the_cof_key_order_indent_2_and_is_never_sorted() {
         // Rich's own `console.print_json` always re-dumps with
         // `indent=2`/`ensure_ascii=False`, and the failure branch never
         // passes `sort_keys` (`cli/app.py`'s own
         // `console.print_json(json.dumps(payload))`) -- so this stays
         // in `ok, error, warnings, state_out` order regardless of
         // `--pretty` (issue #431, PR #441).
-        let payload = failure_payload(
-            "boom",
+        let payload = result_payload(
+            Some("boom"),
             &["careful".to_string()],
             Some(Path::new("run/out.json")),
         );
@@ -476,8 +481,16 @@ mod tests {
     }
 
     #[test]
-    fn failure_payload_state_out_is_null_when_absent() {
-        let payload = failure_payload("boom", &[], None);
+    fn result_payload_of_a_success_has_the_same_keys_and_no_error() {
+        assert_eq!(
+            result_payload(None, &[], Some(Path::new("out.json"))),
+            "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"out.json\"\n}\n"
+        );
+    }
+
+    #[test]
+    fn result_payload_state_out_is_null_when_absent() {
+        let payload = result_payload(Some("boom"), &[], None);
         assert_eq!(
             payload,
             "{\n  \"ok\": false,\n  \"error\": \"boom\",\n  \"warnings\": [],\n  \"state_out\": null\n}\n"
@@ -485,11 +498,11 @@ mod tests {
     }
 
     #[test]
-    fn failure_payload_normalizes_a_leading_dot_slash_in_state_out() {
+    fn result_payload_normalizes_a_leading_dot_slash_in_state_out() {
         // PR #441: `str(Path("./x"))` is `"x"` in
         // Python; `Path::display()` on a plain Rust `PathBuf` would
         // keep the `./` instead.
-        let payload = failure_payload("boom", &[], Some(Path::new("./out.json")));
+        let payload = result_payload(Some("boom"), &[], Some(Path::new("./out.json")));
         assert!(payload.contains("\"state_out\": \"out.json\""), "{payload}");
     }
 

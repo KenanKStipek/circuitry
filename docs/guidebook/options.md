@@ -18,14 +18,14 @@ Execute an orchestration.
 | `--print` | Print resulting state JSON to stdout. |
 | `--dry-run` | Skip adapter calls; validate/plan only. |
 | `--json` | Machine-readable output only (minimal logs). |
-| `--quiet` | Suppress non-essential output. |
-| `--verbose`, `-v` | Show detailed progress. |
+| `--quiet` | Suppress non-essential output. With `--out` and without `--json`, a run that succeeds prints nothing. |
+| `--verbose`, `-v` | Show detailed progress; with `--tail`, on stderr. |
 | `--live-state` LIVE_STATE | Mirror state atomically to this file while the run goes (at most every 0.5 s, and once more when it ends). For live monitoring. |
 | `--events` EVENTS | Write a JSONL stream of effect starts and ends to this file as the run goes (created or truncated up front). Shows what `--live-state` cannot: a running tree branch, use child, or chain leaf. |
 | `-e` ENV_VARS | Inline state variable (KEY=VALUE). Repeatable. |
 | `--label` LABEL | Literal text for this run's label, shown wherever a run's label appears (e.g. `--events`' run_start, `runtime.last_run.label`). Beats the document's top-level name: template; never rendered. Cleaned the same way either way: whitespace collapsed to one space, control characters and escape sequences dropped, trimmed, and cut at 64 characters; empty after cleaning means no label. `--resume` re-renders the document's name from the same inputs unless this is given. |
 | `--tail` | Print only the final effect's value as plain text. Ideal for piping. |
-| `--last` | Re-run the most recent orchestration with the same arguments. |
+| `--last` | Re-run the most recent orchestration with the same arguments. The options that say how the run is shown and saved count beside it, for this run and the next `--last`: `--out`, `--pretty`, `--print`, `--json`, `--quiet`, `--verbose`, `--tail`, `--live-state`, `--events`, `--explain-routing`, `--decompose-out`, `--label`, `--skip-preflight`. So do `--allow-capabilities` and `--dry-run`, for this run only. A dry run beside it is a look: it writes only to a file that you name beside it, and the next `--last` is the real run again. Any other option is an error, and so is an orchestration. |
 | `--resume` RESUME | Resume an interrupted or failed run of the SAME orchestration from its saved state: 'last' (the most recent run's `--out`) or a run-id (looked up in the orchestration's configured `runtime.persistence` backend). Effects whose node already finished without error are skipped and reused; the first unfinished or failed one, and everything after it, reruns. A named loop resumes at its first unfinished pass. Combine with `--state` \<file\> to resume from a specific saved state file directly instead of 'last'/a run-id. |
 | `--force` | With `--resume`, continue even though the orchestration's content changed since the saved run. |
 | `--skip-preflight` | Bypass dependency preflight; run even if check()s reported missing deps. |
@@ -34,7 +34,7 @@ Execute an orchestration.
 | `--profile-from-state` PROFILE_FROM_STATE | Reconstruct and apply the profile recorded at `runtime.effective_settings.profile` in this state JSON (e.g. a prior `--out`), instead of discovering profiles/\<name\>.yml by name. Fails if that record was redacted. Mutually exclusive with `--profile`. |
 | `--adapter` ADAPTER | Adapter to use for this run. Beats `CIRCUITRY_ADAPTER`, `--profile`, and the orchestration. |
 | `--model` MODEL | Model to use for this run. Beats `CIRCUITRY_MODEL`, `--profile`, and the orchestration. |
-| `--explain-routing` | Print each prompt effect's complexity score, band, and model choice as it dispatches. Needs `runtime.complexity.scoring.enabled`; prints nothing if scoring is off. Suppressed by `--quiet`/`--json`. |
+| `--explain-routing` | Print each prompt effect's complexity score, band, and model choice as it dispatches. Needs `runtime.complexity.scoring.enabled`; prints nothing if scoring is off. Suppressed by `--quiet`/`--json`; with `--tail`, on stderr. |
 | `--decompose-out` DECOMPOSE_OUT | Write every triggered decomposition's generated orchestration to this directory, one file per effect (failed plans included, marked as such). Needs `runtime.complexity.decomposition.enabled`; a run that never decomposes writes nothing. |
 | `--scoring`, `--no-scoring` | Force `runtime.complexity.scoring` on/off for this run. Beats `--profile` and the orchestration/config; omit to leave it resolved as configured. |
 | `--routing`, `--no-routing` | Force `runtime.complexity.routing` on/off for this run. Beats `--profile` and the orchestration/config; `--no-routing` also drops any profile per-effect routing pin, since routing is off for the whole run either way. Requires scoring (from this flag or config) when turned on. |
@@ -139,8 +139,8 @@ Fetch and run a shared library orchestration.
 | `--print` | Print resulting state JSON to stdout. |
 | `--dry-run` | Skip adapter calls; validate/plan only. |
 | `--json` | Machine-readable output only (minimal logs). |
-| `--quiet` | Suppress non-essential output. |
-| `--verbose`, `-v` | Show detailed progress. |
+| `--quiet` | Suppress non-essential output. With `--out` and without `--json`, a run that succeeds prints nothing. |
+| `--verbose`, `-v` | Show detailed progress; with `--tail`, on stderr. |
 | `--live-state` LIVE_STATE | Mirror state atomically to this file while the run goes (at most every 0.5 s, and once more when it ends). For live monitoring. |
 | `--events` EVENTS | Write a JSONL stream of effect starts and ends to this file as the run goes (created or truncated up front). Shows what `--live-state` cannot: a running tree branch, use child, or chain leaf. |
 | `-e` ENV_VARS | Inline state variable (KEY=VALUE). Repeatable. |
@@ -150,7 +150,7 @@ Fetch and run a shared library orchestration.
 | `--profile` PROFILE | Named profile to apply (profiles/\<name\>.yml, orchestration-scoped wins over project-level). Precedence: CLI \> profile \> orchestration \> config. |
 | `--adapter` ADAPTER | Adapter to use for this run. Beats `CIRCUITRY_ADAPTER` and the orchestration. |
 | `--model` MODEL | Model to use for this run. Beats `CIRCUITRY_MODEL` and the orchestration. |
-| `--explain-routing` | Print each prompt effect's complexity score, band, and model choice as it dispatches. Needs `runtime.complexity.scoring.enabled`; prints nothing if scoring is off. Suppressed by `--quiet`/`--json`. |
+| `--explain-routing` | Print each prompt effect's complexity score, band, and model choice as it dispatches. Needs `runtime.complexity.scoring.enabled`; prints nothing if scoring is off. Suppressed by `--quiet`/`--json`; with `--tail`, on stderr. |
 | `--scoring`, `--no-scoring` | Force `runtime.complexity.scoring` on/off for this run. Beats `--profile` and the orchestration/config; omit to leave it resolved as configured. |
 | `--routing`, `--no-routing` | Force `runtime.complexity.routing` on/off for this run. Beats `--profile` and the orchestration/config; `--no-routing` also drops any profile per-effect routing pin, since routing is off for the whole run either way. Requires scoring (from this flag or config) when turned on. |
 | `--decompose`, `--no-decompose` | Force `runtime.complexity.decomposition` on/off for this run. Beats `--profile` and the orchestration/config. Requires scoring (from this flag or config) when turned on. |
