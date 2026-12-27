@@ -371,6 +371,16 @@ fn run_capabilities_case(case: &Dict) {
     );
 }
 
+fn run_host_sensitive_case(case: &Dict) {
+    let reasons = get(case, "expect").and_then(Value::as_list).unwrap();
+    assert!(reasons.len() > 500);
+    for expected in reasons {
+        let (key, expected) = expected.as_str().unwrap().split_once(": ").unwrap();
+        let reason = electricity_config::config_trust::host_sensitive_reason(key);
+        assert_eq!(reason.unwrap_or_default(), expected, "{key}");
+    }
+}
+
 fn run_complexity_case(case: &Dict) {
     let name = s(case, "name");
     let input = get(case, "input").and_then(Value::as_dict).unwrap();
@@ -445,6 +455,7 @@ fn every_case_in_the_corpus_matches_electricity_configs_own_port() {
             "resolve_config" => run_resolve_config_case(dict, &root.0),
             "effective_settings" => run_effective_settings_case(dict),
             "capabilities" => run_capabilities_case(dict),
+            "host_sensitive" => run_host_sensitive_case(dict),
             "complexity" => run_complexity_case(dict),
             "complexity_yaml" => run_complexity_yaml_case(dict),
             "persistence" => run_persistence_case(dict),
@@ -457,6 +468,7 @@ fn every_case_in_the_corpus_matches_electricity_configs_own_port() {
             "resolve_config".to_string(),
             "effective_settings".to_string(),
             "capabilities".to_string(),
+            "host_sensitive".to_string(),
             "complexity".to_string(),
             "complexity_yaml".to_string(),
             "persistence".to_string(),

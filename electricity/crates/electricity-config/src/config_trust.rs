@@ -139,6 +139,58 @@ pub fn skip_warning(path: &Path, state: TrustState) -> Option<String> {
     ))
 }
 
+/// `cli/config_trust.py::_LIMITS`: settings of an adapter or a tool that are
+/// only a limit. Whatever isn't named here counts as more than that.
+const LIMITS: [&str; 8] = [
+    "connect_timeout_s",
+    "max_in_flight",
+    "max_output_mb",
+    "max_tokens",
+    "poll_interval",
+    "poll_interval_ms",
+    "statement_timeout_ms",
+    "timeout_seconds",
+];
+
+/// `cli/config_trust.py::host_sensitive_reason`: why a setting reaches beyond
+/// the project, or `None` for an ordinary one.
+pub fn host_sensitive_reason(dotted_key: &str) -> Option<&'static str> {
+    let parts: Vec<&str> = dotted_key.split('.').collect();
+    let (section, rest) = match parts[..] {
+        ["plugins", ..] => return Some("imports Python modules as runtime plugins"),
+        ["trust_orchestration_runtime", ..] => {
+            return Some("lets orchestration documents set host settings");
+        }
+        ["runtime", section, ref rest @ ..] => (section, rest),
+        _ => return None,
+    };
+    let has = |names: &[&str]| rest.iter().skip(1).any(|part| names.contains(part));
+    let is_limit = matches!(rest, [_, name] if LIMITS.contains(name));
+    Some(match section {
+        "adapters" | "plugins" if is_limit => return None,
+        "adapters" if has(&["binary", "env", "extra_args"]) => {
+            "adapter program, its environment or arguments: what Circuitry executes"
+        }
+        "adapters" => "adapter setting: where prompts and credentials are sent",
+        // Of every tool.
+        "plugins" if rest == ["max_output_mb"] => return None,
+        "plugins" if rest.first() == Some(&"mcp") => "MCP server: a command Circuitry starts",
+        "plugins" if rest.first() == Some(&"web_search") && rest.last() == Some(&"base_url") => {
+            "search service: where searches and its key are sent"
+        }
+        "plugins" if rest.contains(&"binary") || rest.contains(&"env") => {
+            "tool binary or environment: what Circuitry executes"
+        }
+        "plugins" => "tool plugin setting",
+        "secrets" if has(&["command"]) => "secret: a command Circuitry starts to get it",
+        "secrets" => "secret: what Circuitry reads from this computer and sends along",
+        "persistence" => "persistence: where run state is written",
+        "runtime_plugins" => "persistence backend: where run state is sent",
+        "library" => "library source: where orchestrations are fetched from",
+        _ => return None,
+    })
+}
+
 /// Python's `shlex.quote`, narrowed to what a filesystem path ever
 /// needs: empty, or containing anything outside
 /// `[A-Za-z0-9_@%+=:,./-]`, is single-quoted (with any embedded `'`
