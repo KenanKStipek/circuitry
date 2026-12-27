@@ -101,14 +101,17 @@ pub fn compile_document(
 }
 
 /// [`compile_document`] for an editor: a `use: ref:` is no error, and an
-/// error comes with the path of the effect it is in, if it is in one.
+/// error knows which effect it is in.
 pub(crate) fn compile_for_inspect(
     document: &Value,
     origin: &DocumentOrigin,
-) -> Result<Program, (CompileError, Option<String>)> {
+) -> Result<Program, CompileError> {
     let mut ctx = Ctx::new(origin.clone());
     ctx.refuse_refs = false;
-    compile_with(&mut ctx, document).map_err(|err| (err, ctx.at))
+    compile_with(&mut ctx, document).map_err(|err| match &ctx.at {
+        Some(path) => err.in_step(path),
+        None => err,
+    })
 }
 
 fn compile_with(ctx: &mut Ctx, document: &Value) -> Result<Program, CompileError> {

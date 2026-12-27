@@ -80,20 +80,19 @@ impl ProcessScanner for NullProcessScanner {
 }
 
 /// [`ProcessScanner`] backed by a real `ps -ww -axo pid=,args=` call.
+/// Windows has no `ps`: only the registry finds runs there.
 pub struct RealProcessScanner;
 
 impl ProcessScanner for RealProcessScanner {
     fn scan(&self) -> Vec<(u32, String)> {
-        let Ok(output) = scan_ps_command().output() else {
-            return Vec::new();
-        };
-        parse_ps_scan(&String::from_utf8_lossy(&output.stdout))
+        crate::system::processes()
     }
 }
 
 /// The process scan's own `ps` call, with `-ww` for the same reason
 /// as [`crate::registry::liveness_ps_command`]: whole command lines,
 /// whatever `$COLUMNS` says.
+#[cfg(unix)]
 pub fn scan_ps_command() -> std::process::Command {
     let mut command = std::process::Command::new("ps");
     command.args(["-ww", "-axo", "pid=,args="]);
@@ -159,12 +158,12 @@ fn resolve_maybe_relative(path: &str, cwd: Option<&Path>) -> PathBuf {
 /// against `cwd` when given, else shown as-is.
 ///
 /// `cof run <doc> [--config <cfg>] --quiet --live-state <path> --out
-/// <path> [--events <path>] [-e k=v]... [--label TEXT]` and
-/// `electricity <config> <doc> [-e k=v]... --out <path> [--events
+/// <path> [--events <path>] [-e k=v]... [--label TEXT]`, the same with
+/// `electricity run`, and `electricity <config> <doc> [-e k=v]... --out <path> [--events
 /// <path>] [--live-state <path>] [--label TEXT]`
 /// (`oscilloscope_core::engine`'s own two `command` builders) are
-/// the only two shapes this ever needs to parse: a plain
-/// `split_whitespace` is enough for both, since osi never invokes
+/// the only shapes this ever needs to parse: a plain
+/// `split_whitespace` is enough for them, since osi never invokes
 /// either engine with a path argument containing a space -- but
 /// `--label`'s own value can be several words (issue #752), so the
 /// loop below treats every token after `--label` as part of it, up
@@ -185,15 +184,14 @@ pub fn match_scanned_process(
     cwd: Option<&Path>,
 ) -> Option<DiscoveredRun> {
     let tokens: Vec<&str> = args_line.split_whitespace().collect();
-    let (bin_engine, after_bin) = engine_invocation(&tokens)?;
-    let (engine, positional_start) = if bin_engine == "cof" {
-        if tokens.get(after_bin) != Some(&"run") {
-            return None;
-        }
-        ("cof", after_bin + 1)
-    } else {
-        ("electricity", after_bin)
-    };
+    let (engine, after_bin) = engine_invocation(&tokens)?;
+    // `electricity run` takes what `cof run` does; without the word,
+    // electricity's config comes before its document.
+    let says_run = tokens.get(after_bin) == Some(&"run");
+    if engine == "cof" && !says_run {
+        return None;
+    }
+    let positional_start = after_bin + usize::from(says_run);
 
     let mut events: Option<&str> = None;
     let mut live_state: Option<&str> = None;
@@ -211,15 +209,21 @@ pub fn match_scanned_process(
                 live_state = tokens.get(i + 1).copied();
                 i += 2;
             }
-            "--out" => {
+            "--out" | "-o" => {
                 out = tokens.get(i + 1).copied();
                 i += 2;
             }
-            "--config" => {
+            "--config" | "-c" => {
                 config_flag = tokens.get(i + 1).copied();
                 i += 2;
             }
-            "-e" => {
+            "-e"
+            | "--adapter"
+            | "--allow-capabilities"
+            | "--profile"
+            | "--state"
+            | "-s"
+            | "--resume" => {
                 i += 2;
             }
             // `--label TEXT` (issue #752): never read here (osi
@@ -255,7 +259,7 @@ pub fn match_scanned_process(
         return None;
     }
 
-    let (orchestration, config) = if engine == "cof" {
+    let (orchestration, config) = if says_run {
         (
             positionals.first().map(|s| s.to_string()),
             config_flag.map(str::to_string),
@@ -740,6 +744,27 @@ mod tests {
         assert_eq!(run.engine, Some("electricity".to_string()));
         assert_eq!(run.orchestration, Some("/work/doc.yml".to_string()));
         assert_eq!(run.config, Some("/work/cfg.json".to_string()));
+    }
+
+    #[test]
+    fn match_scanned_process_reads_an_electricity_run_line() {
+        let line = "/usr/local/bin/electricity run doc.yml --config cfg.json \
+                    --live-state /tmp/r/state.live.json --events /tmp/r/events.jsonl";
+        let run = match_scanned_process(9, line, None).unwrap();
+        assert_eq!(run.engine.as_deref(), Some("electricity"));
+        assert_eq!(run.orchestration.as_deref(), Some("doc.yml"));
+        assert_eq!(run.config.as_deref(), Some("cfg.json"));
+
+        let line = "electricity run --adapter ollama doc.yml --events /tmp/r/events.jsonl";
+        let run = match_scanned_process(9, line, None).unwrap();
+        assert_eq!(run.orchestration.as_deref(), Some("doc.yml"));
+        assert_eq!(run.config, None);
+
+        for state in ["-s", "--state"] {
+            let line = format!("electricity run {state} saved.json doc.yml --events events.jsonl");
+            let run = match_scanned_process(9, &line, None).unwrap();
+            assert_eq!(run.orchestration.as_deref(), Some("doc.yml"));
+        }
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Walking a document's nodes by key, through aliases and merge keys, with
 //! the path and the place of each.
 
+use super::{Fix, fix};
+use crate::finding::Finding;
 use electricity_value::Value;
 use electricity_yaml::{Document, Node, Span};
 use std::ops::Range;
@@ -89,6 +91,20 @@ impl<'d> At<'d> {
             Some(map) => document.span(&map.source(range)),
             None => document.span(&own),
         }
+    }
+
+    /// *new* in place of the bytes *range* of this scalar's text, if they are
+    /// written in the file as they are read, at this place alone.
+    pub fn edit(&self, range: Range<usize>, new: String) -> Option<Fix> {
+        if self.through_alias || range.is_empty() {
+            return None;
+        }
+        let read = self.text()?.get(range.clone())?;
+        let written = self.document.text_map(self.node?)?.source(range);
+        (self.document.text().get(written.clone())? == read).then(|| Fix {
+            span: self.document.span(&written),
+            text: new,
+        })
     }
 
     fn child(&self, node: &'d Node, path: String) -> At<'d> {
@@ -184,25 +200,31 @@ fn segment(name: &str, path: &str) -> String {
     }
 }
 
-/// Where a check's own *path* leads, as far as the document goes, and the
-/// place to show: that of *key* there, or of the node itself. The document
-/// as a whole has no place.
+/// Where a check's own path leads, as far as the document goes, the place to
+/// show (that of the finding's key there, or of the node itself) and the edit
+/// that puts it right. The document as a whole has no place.
 pub(super) fn problem_place(
     root: &At<'_>,
-    path: &str,
-    key: Option<&str>,
-) -> (String, Option<Span>) {
+    found: &Finding,
+    document: &Value,
+) -> (String, Option<Span>, Option<Fix>) {
     let mut at = root.clone();
-    let mut rest = path.strip_prefix("prime.").unwrap_or(path);
+    let mut rest = found.path.strip_prefix("prime.").unwrap_or(&found.path);
     while let Some((next, after)) = step_into(&at, rest) {
         at = next;
         rest = after;
     }
-    if let Some(pair) = key.and_then(|key| at.get(key)) {
-        return (pair.value.path.clone(), Some(pair.key.span()));
+    let correction = found.fix.as_ref();
+    if let Some(pair) = found.key.as_deref().and_then(|key| at.get(key)) {
+        let (key, value) = (&pair.key, &pair.value);
+        let fix = correction.and_then(|fix| fix::of_pair(&at, key, value, fix, document));
+        return (value.path.clone(), Some(key.span()), fix);
     }
     let span = (!at.path.is_empty()).then(|| at.span());
-    (at.path, span)
+    // Not on what is around the place, if that isn't there.
+    let correction = correction.filter(|_| rest.is_empty() && found.key.is_none());
+    let fix = correction.and_then(|fix| fix::of_value(&at, fix, document));
+    (at.path, span, fix)
 }
 
 /// The child of *at* that *rest* starts with, and what is left of *rest*.

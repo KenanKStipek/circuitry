@@ -4,7 +4,11 @@
 use std::path::Path;
 
 use serde::Serialize;
-use studio_core::document::{Flow, Inspection, Severity, inspect};
+use studio_core::document::{self, Flow, Inspection, Severity};
+
+fn inspect(text: &str) -> Inspection {
+    document::inspect(Path::new(""), "document.yml", text, None)
+}
 
 #[derive(Serialize)]
 struct Recorded {
@@ -48,15 +52,37 @@ fn all_documents() -> Vec<Recorded> {
     found
 }
 
-#[test]
-fn the_pages_recorded_documents_are_these() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../app/src/core/recorded-documents.json"
-    );
-    // One line for each document. What electricity can't run is said with its version, which is no
-    // reason to record everything again with every release.
-    let documents: Vec<_> = all_documents()
+/// `issue` while somebody writes in it, with the mistakes that one makes.
+fn edited_documents() -> Vec<Recorded> {
+    let issue = include_str!("drawings/issue.yml").replace("\r\n", "\n");
+    [
+        ("a misspelt key", "max_iterations: 3", "max_iteratoins: 3"),
+        ("a renamed step", "name: patch", "name: change"),
+        (
+            "half a line",
+            "max_effects: 4\n",
+            "max_effects: 4\n        effec\n",
+        ),
+    ]
+    .map(|(name, before, after)| {
+        assert_eq!(issue.matches(before).count(), 1);
+        let text = issue.replace(before, after);
+        Recorded {
+            name: name.to_string(),
+            inspection: inspect(&text),
+            text,
+        }
+    })
+    .into()
+}
+
+/// One line for each document. What electricity can't run is said with its version, which is no
+/// reason to record everything again with every release.
+fn assert_recorded(file: &str, documents: &[Recorded]) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../app/src/core")
+        .join(file);
+    let documents: Vec<_> = documents
         .iter()
         .map(|document| serde_json::to_string(document).unwrap())
         .collect();
@@ -65,12 +91,41 @@ fn the_pages_recorded_documents_are_these() {
         "electricity 0.0.0 is",
     );
     if std::env::var_os("UPDATE_RECORDED").is_some() {
+        std::fs::write(&path, &now).unwrap();
+    }
+    let recorded = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        recorded.replace("\r\n", "\n") == now,
+        "{file} isn't what `inspect` says now: UPDATE_RECORDED=1 writes it again"
+    );
+}
+
+#[test]
+fn the_pages_recorded_documents_are_these() {
+    assert_recorded("recorded-documents.json", &all_documents());
+    assert_recorded("recorded-edits.json", &edited_documents());
+}
+
+/// The keys and the examples, as the page's stand-in for the app answers with them.
+#[test]
+fn the_pages_recorded_vocabulary_is_this() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../app/src/core/recorded-vocabulary.json"
+    );
+    let now = serde_json::json!({
+        "vocabulary": studio_core::vocabulary::vocabulary(),
+        "examples": studio_core::examples::all(),
+        "empty": studio_core::examples::EMPTY,
+    });
+    let now = format!("{now}\n");
+    if std::env::var_os("UPDATE_RECORDED").is_some() {
         std::fs::write(path, &now).unwrap();
     }
     let recorded = std::fs::read_to_string(path).unwrap_or_default();
     assert!(
         recorded.replace("\r\n", "\n") == now,
-        "recorded-documents.json isn't what `inspect` says now: UPDATE_RECORDED=1 writes it again"
+        "recorded-vocabulary.json isn't what the core says now: UPDATE_RECORDED=1 writes it again"
     );
 }
 

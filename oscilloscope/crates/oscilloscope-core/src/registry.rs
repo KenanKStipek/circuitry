@@ -36,10 +36,11 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::system;
 
 /// One `osi`-launched or `osi watch`ed run, going or ended (DESIGN.md's own
 /// registry section; `tui-design.md` §7.2). `orchestration`/`config`
@@ -118,19 +119,8 @@ pub struct RealLiveness;
 
 impl Liveness for RealLiveness {
     fn check(&self, pid: u32) -> PidLiveness {
-        pid_liveness_from_ps_result(liveness_ps_command(pid).output(), kill_reports_esrch(pid))
+        system::liveness(pid)
     }
-}
-
-/// `kill(pid, 0)`'s own answer to "is this pid definitely gone" --
-/// sends no signal, and only `ESRCH` is a confirmed death (anything
-/// else, most commonly success or `EPERM`, means the pid is still
-/// held by *some* process).
-fn kill_reports_esrch(pid: u32) -> bool {
-    if unsafe { libc::kill(pid as i32, 0) } == 0 {
-        return false;
-    }
-    std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 /// The liveness check's own `ps` call. `-ww` keeps the whole command
@@ -138,6 +128,7 @@ fn kill_reports_esrch(pid: u32) -> bool {
 /// `$COLUMNS` when stdout isn't a terminal, which can drop the
 /// `cof`/`electricity` word from a long interpreter path and make a
 /// live run read as gone.
+#[cfg(unix)]
 pub fn liveness_ps_command(pid: u32) -> std::process::Command {
     let mut command = std::process::Command::new("ps");
     command.args(["-ww", "-o", "args=", "-p", &pid.to_string()]);
@@ -148,7 +139,8 @@ pub fn liveness_ps_command(pid: u32) -> std::process::Command {
 /// hand it a synthesized `ps` result (and kill answer) for every
 /// shape without touching `PATH` or any other process-wide state a
 /// parallel test run shares.
-fn pid_liveness_from_ps_result(
+#[cfg(unix)]
+pub(crate) fn pid_liveness_from_ps_result(
     result: std::io::Result<std::process::Output>,
     kill_reports_esrch: bool,
 ) -> PidLiveness {
@@ -188,6 +180,7 @@ fn pid_liveness_from_ps_result(
 /// Whether `ps` printed a placeholder name instead of a process's real
 /// command line: `(name)` from BSD `ps`, `[name]` from procps, either
 /// alone or followed by procps's ` <defunct>`.
+#[cfg(unix)]
 fn is_placeholder_command_line(command_line: &str) -> bool {
     let first = command_line.split_whitespace().next().unwrap_or("");
     (first.starts_with('(') && first.ends_with(')'))
@@ -288,10 +281,7 @@ pub fn ensure_runs_dir(dir: &Path) -> std::io::Result<()> {
     if dir.exists() {
         return Ok(());
     }
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(dir)
+    system::create_private_dir(dir)
 }
 
 /// `dir`'s own mode, when it already exists and is group- or
@@ -302,8 +292,7 @@ pub fn ensure_runs_dir(dir: &Path) -> std::io::Result<()> {
 /// inside a live redraw loop), so a warning about it can never land
 /// in the middle of the TUI's own alternate-screen output.
 pub fn insecure_runs_dir_mode(dir: &Path) -> Option<u32> {
-    let mode = fs::metadata(dir).ok()?.permissions().mode() & 0o777;
-    (mode & 0o077 != 0).then_some(mode)
+    system::open_to_others(dir)
 }
 
 /// The registry file for `run_id`.
@@ -323,12 +312,9 @@ pub fn write_entry(dir: &Path, entry: &RegistryEntry) -> std::io::Result<()> {
     let json = serde_json::to_vec_pretty(entry)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        let mut file = system::private(&mut options).open(&tmp)?;
         file.write_all(&json)?;
         file.sync_all()?;
     }
@@ -477,6 +463,7 @@ pub fn resolve_attached_config<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     /// `-ww`: Linux's `ps` otherwise cuts command lines at `$COLUMNS`
     /// when piped, which can drop the engine's name from a long path.

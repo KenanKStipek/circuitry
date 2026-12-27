@@ -98,6 +98,15 @@ fn apply_mode(dest: &Path, mode: &str) {
 #[cfg(windows)]
 fn apply_mode(_dest: &Path, _mode: &str) {}
 
+/// Whether a file of the case has a `within: /srv/...`, which is no whole path
+/// on Windows.
+#[allow(dead_code)] // Not every test file asks.
+pub fn has_a_unix_path(files: &BTreeMap<String, FileContent>) -> bool {
+    files
+        .values()
+        .any(|content| matches!(content, FileContent::Text(text) if text.contains("within: /srv")))
+}
+
 fn decode_hex(hex: &str) -> Vec<u8> {
     assert!(hex.len() % 2 == 0, "odd-length hex string: {hex:?}");
     (0..hex.len())

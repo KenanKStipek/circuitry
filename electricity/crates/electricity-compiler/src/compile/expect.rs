@@ -4,6 +4,7 @@
 use crate::CompileError;
 use crate::compile::coerce::{get_present, get_truthy, py_int};
 use crate::compile::templates::template_text;
+use crate::finding::Code;
 use crate::state_ns::{validate_cel_expr, validate_cel_syntax};
 use electricity_bytecode::{Escape, ExpectCondition, RetryPolicy};
 use electricity_value::{Dict, Value};
@@ -40,6 +41,18 @@ fn expect_roots() -> BTreeSet<String> {
     BTreeSet::from(["state".to_string(), "value".to_string(), "meta".to_string()])
 }
 
+/// The checks of a CEL `expect:`, written *at* this field of the effect.
+fn check_expect_expr(
+    expr: &str,
+    at: &str,
+    effect_path: &str,
+    loop_names: &BTreeSet<String>,
+) -> Result<(), CompileError> {
+    validate_cel_expr(expr, effect_path, loop_names, &expect_roots())
+        .and_then(|()| validate_cel_syntax(expr, effect_path, None, "expect CEL expression"))
+        .map_err(|err| err.in_field(at))
+}
+
 /// `expect:` on a `tool`/`use` effect (#273). Ports
 /// `core/compiler.py::_compile_expect`.
 pub(crate) fn compile_expect(
@@ -58,13 +71,16 @@ pub(crate) fn compile_expect(
         Value::Str(s) => {
             let expr = s.trim();
             if expr.is_empty() {
-                return Err(CompileError(format!(
-                    "{effect_type} effect at '{effect_path}': 'expect' must not be \
+                return Err(CompileError::new(
+                    Code::InvalidValue,
+                    "expect",
+                    format!(
+                        "{effect_type} effect at '{effect_path}': 'expect' must not be \
                      an empty string."
-                )));
+                    ),
+                ));
             }
-            validate_cel_expr(expr, effect_path, loop_names, &expect_roots())?;
-            validate_cel_syntax(expr, effect_path, None, "expect CEL expression")?;
+            check_expect_expr(expr, "expect", effect_path, loop_names)?;
             Ok(Some(ExpectCondition::Cel {
                 expr: expr.to_string(),
             }))
@@ -83,10 +99,14 @@ pub(crate) fn compile_expect(
                     .and_then(Value::as_str);
                 let is_non_empty = template_raw.is_some_and(|s| !s.trim().is_empty());
                 let Some(template_raw) = template_raw.filter(|_| is_non_empty) else {
-                    return Err(CompileError(format!(
-                        "{effect_type} effect at '{effect_path}': expect mode 'model' \
+                    return Err(CompileError::new(
+                        Code::MissingKey,
+                        "expect",
+                        format!(
+                            "{effect_type} effect at '{effect_path}': expect mode 'model' \
                          requires a non-empty 'template' field."
-                    )));
+                        ),
+                    ));
                 };
                 // The rendered text is the model's question -- prompt
                 // text, so `{{x}}` does not HTML-escape (#925).
@@ -105,21 +125,28 @@ pub(crate) fn compile_expect(
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
             let Some(expr) = expr else {
-                return Err(CompileError(format!(
-                    "{effect_type} effect at '{effect_path}': expect mode 'cel' \
+                return Err(CompileError::new(
+                    Code::MissingKey,
+                    "expect",
+                    format!(
+                        "{effect_type} effect at '{effect_path}': expect mode 'cel' \
                      requires a non-empty 'expr' field."
-                )));
+                    ),
+                ));
             };
-            validate_cel_expr(expr, effect_path, loop_names, &expect_roots())?;
-            validate_cel_syntax(expr, effect_path, None, "expect CEL expression")?;
+            check_expect_expr(expr, "expect.expr", effect_path, loop_names)?;
             Ok(Some(ExpectCondition::Cel {
                 expr: expr.to_string(),
             }))
         }
-        _ => Err(CompileError(format!(
-            "{effect_type} effect at '{effect_path}': 'expect' must be a CEL string \
+        _ => Err(CompileError::new(
+            Code::WrongType,
+            "expect",
+            format!(
+                "{effect_type} effect at '{effect_path}': 'expect' must be a CEL string \
              or a mapping with 'mode'."
-        ))),
+            ),
+        )),
     }
 }
 

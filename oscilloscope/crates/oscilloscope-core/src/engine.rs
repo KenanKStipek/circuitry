@@ -240,7 +240,7 @@ fn run_probe(
     cmd.stderr(Stdio::piped());
 
     let mut child = cmd.spawn()?;
-    let pid = child.id() as i32;
+    let pid = child.id();
 
     let mut stdout_pipe = child.stdout.take().expect("piped stdout");
     let mut stderr_pipe = child.stderr.take().expect("piped stderr");
@@ -266,9 +266,7 @@ fn run_probe(
             .as_deref_mut()
             .is_some_and(SignalWatcher::has_pending);
         if signalled || Instant::now() >= deadline {
-            unsafe {
-                libc::kill(-pid, libc::SIGKILL);
-            }
+            crate::system::kill_group(pid);
             let _ = child.wait();
             // Give the readers a short, bounded moment to notice their
             // pipes just closed -- never block on them past this.
@@ -324,8 +322,6 @@ impl CofEngine {
         signals: Option<&mut SignalWatcher>,
         timeout: Duration,
     ) -> Self {
-        use std::os::unix::process::CommandExt;
-
         let binary = binary.into();
         let mut cmd = std::process::Command::new(&binary);
         cmd.args(["run", "--help"]);
@@ -343,7 +339,7 @@ impl CofEngine {
         // `.unwrap_or(false)` then read as "no --events support" and
         // silently ran the real engine state-only even on a `cof` that
         // actually has the flag.
-        cmd.process_group(0);
+        crate::system::in_its_own_group(&mut cmd);
         let outcome = run_probe(cmd, timeout, signals);
         let missing = matches!(&outcome, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
         let (events, label, timed_out) = match outcome {
@@ -442,15 +438,13 @@ impl ElectricityEngine {
     /// support"). `signals`, when given, lets a Ctrl-C landing mid-probe
     /// end it immediately rather than waiting out `PROBE_TIMEOUT`.
     pub fn detect(binary: impl Into<String>, signals: Option<&mut SignalWatcher>) -> Self {
-        use std::os::unix::process::CommandExt;
-
         let binary = binary.into();
         let mut cmd = std::process::Command::new(&binary);
         cmd.arg("--help");
         // See `CofEngine::detect`'s own comment: `NO_COLOR` on the
         // probe only, never the real run.
         cmd.env("NO_COLOR", "1");
-        cmd.process_group(0);
+        crate::system::in_its_own_group(&mut cmd);
         let outcome = run_probe(cmd, PROBE_TIMEOUT, signals);
         let missing = matches!(&outcome, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
         let (events, live_state, label, timed_out) = match outcome {

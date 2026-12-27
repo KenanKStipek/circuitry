@@ -1,0 +1,157 @@
+prompts:
+  voice: |
+    Write short, plain sentences, without exclamation marks.
+    Promise nothing beyond what you are told to say.
+
+effects:
+  - type: prompt
+    name: facts
+    prompt_type: json
+    schema:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [bug, feature, question]
+        error:
+          type: string
+      required: [kind, error]
+    template: |
+      Read this issue. Return ONLY a JSON object with two fields:
+      "kind" is bug, feature or question.
+      "error" is the error message that the program printed, or ""
+      if there is none. Copy it without the name of the exception
+      and without a final period.
+
+      Issue: {{input.issue}}
+      {{#input.labels}}
+      Somebody gave it the label "{{.}}".
+      {{/input.labels}}
+
+  - type: dynamic
+    name: drafts
+    flow: tree
+    effects:
+      - type: prompt
+        name: title
+        template: |
+          {{> voice}}
+
+          Write a title for this issue, at most eight words.
+          Reply with the title only.
+
+          Issue: {{input.issue}}
+
+      - type: prompt
+        name: reply
+        template: |
+          {{> voice}}
+
+          Reply as the maintainer to whoever filed this issue
+          (it is a {{prime.facts.value.kind}}).
+          Thank them, and say that somebody will look at it this
+          week. Two sentences.
+
+          Issue: {{input.issue}}
+
+  - type: dynamic
+    name: context
+    flow: tree
+    effects:
+      - type: tool
+        name: search
+        provider: ripgrep
+        params:
+          args:
+            - --line-number
+            - --context=8
+            - --fixed-strings
+            - --
+            - {from: prime.facts.value.error}
+            - "."
+          cwd: {from: input.repo}
+          allow_nonzero: true
+
+      - type: tool
+        name: history
+        provider: git
+        params:
+          args: [log, --oneline, "-5"]
+          cwd: {from: input.repo}
+
+      - type: tool
+        name: related
+        provider: gh
+        on_error: skip
+        timeout_ms: 20000
+        params:
+          args:
+            - issue
+            - list
+            - --state=all
+            - --search
+            - {from: prime.facts.value.error}
+          cwd: {from: input.repo}
+
+  - type: dynamic
+    name: bench
+    effects:
+      - type: tool
+        name: checkout
+        provider: git
+        params:
+          args: [worktree, add, --detach, ../agent-bench]
+          cwd: {from: input.repo}
+
+      - type: tool
+        name: tests
+        provider: pytest
+        timeout_ms: 120000
+        params:
+          args: [-q, --tb=line]
+          cwd: "{{{input.repo}}}/../agent-bench"
+          allow_nonzero: true
+    finally:
+      - type: tool
+        name: clean_up
+        provider: git
+        params:
+          args: [worktree, remove, --force, ../agent-bench]
+          cwd: {from: input.repo}
+
+  - type: prompt
+    name: plan
+    template: |
+      Plan the repair of a bug, for the engineer who will do it.
+      At most three steps, one line each. Name the function and
+      the line to change. Write no code.
+
+      Issue: {{input.issue}}
+
+      Where the error comes from:
+      {{prime.context.search.value}}
+
+      The last commits:
+      {{prime.context.history.value}}
+      {{#prime.context.related.value}}
+
+      Other issues with this error:
+      {{prime.context.related.value}}
+      {{/prime.context.related.value}}
+
+      What the tests say:
+      {{prime.bench.tests.value}}
+
+  - type: yield
+    name: summary
+    template: |
+      {{prime.drafts.title.value}}
+      Kind: {{prime.facts.value.kind}}
+      {{#prime.facts.value.error}}
+      Error: {{prime.facts.value.error}}
+      {{/prime.facts.value.error}}
+
+      {{prime.drafts.reply.value}}
+
+      Plan:
+      {{prime.plan.value}}

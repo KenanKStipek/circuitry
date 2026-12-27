@@ -1,0 +1,64 @@
+{"v": 1, "seq": 0, "ts": "2026-12-27T01:21:24.711Z", "ev": "run_start", "run_id": "35d0e1f8-1dea-4574-a20a-0579256c5f53", "orchestration": "reviews.yml", "label": "Ten reviews", "config": "config.json", "engine": "electricity 0.2.2", "pid": 2000000000}
+{"v": 1, "seq": 1, "ts": "2026-12-27T01:21:24.711Z", "ev": "start", "id": 0, "path": "prime"}
+{"v": 1, "seq": 2, "ts": "2026-12-27T01:21:24.712Z", "ev": "start", "id": 1, "path": "prime.reviews"}
+{"v": 1, "seq": 3, "ts": "2026-12-27T01:21:24.712Z", "ev": "dispatch", "path": "prime.reviews", "branches": 10, "concurrency": 4}
+{"v": 1, "seq": 4, "ts": "2026-12-27T01:21:24.712Z", "ev": "pass", "path": "prime.reviews", "iteration": 0, "label": "app.py"}
+{"v": 1, "seq": 5, "ts": "2026-12-27T01:21:24.712Z", "ev": "start", "id": 2, "path": "prime.reviews.iter_0.read"}
+{"v": 1, "seq": 6, "ts": "2026-12-27T01:21:24.718Z", "ev": "pass", "path": "prime.reviews", "iteration": 1, "label": "cli.py"}
+{"v": 1, "seq": 7, "ts": "2026-12-27T01:21:24.718Z", "ev": "start", "id": 3, "path": "prime.reviews.iter_1.read"}
+{"v": 1, "seq": 8, "ts": "2026-12-27T01:21:24.725Z", "ev": "pass", "path": "prime.reviews", "iteration": 2, "label": "config.py"}
+{"v": 1, "seq": 9, "ts": "2026-12-27T01:21:24.726Z", "ev": "start", "id": 4, "path": "prime.reviews.iter_2.read"}
+{"v": 1, "seq": 10, "ts": "2026-12-27T01:21:24.733Z", "ev": "pass", "path": "prime.reviews", "iteration": 3, "label": "errors.py"}
+{"v": 1, "seq": 11, "ts": "2026-12-27T01:21:24.734Z", "ev": "start", "id": 5, "path": "prime.reviews.iter_3.read"}
+{"v": 1, "seq": 12, "ts": "2026-12-27T01:21:24.825Z", "ev": "end", "id": 2, "path": "prime.reviews.iter_0.read", "ok": true, "ms": 113}
+{"v": 1, "seq": 13, "ts": "2026-12-27T01:21:24.828Z", "ev": "start", "id": 6, "path": "prime.reviews.iter_0.review"}
+{"v": 1, "seq": 14, "ts": "2026-12-27T01:21:24.829Z", "ev": "end", "id": 6, "path": "prime.reviews.iter_0.review", "ok": true, "ms": 0, "tokens_sent": 400, "tokens_received": 6}
+{"v": 1, "seq": 15, "ts": "2026-12-27T01:21:24.829Z", "ev": "pass", "path": "prime.reviews", "iteration": 4, "label": "files.py"}
+{"v": 1, "seq": 16, "ts": "2026-12-27T01:21:24.829Z", "ev": "start", "id": 7, "path": "prime.reviews.iter_4.read"}
+{"v": 1, "seq": 17, "ts": "2026-12-27T01:21:24.833Z", "ev": "end", "id": 3, "path": "prime.reviews.iter_1.read", "ok": true, "ms": 114}
+{"v": 1, "seq": 18, "ts": "2026-12-27T01:21:24.837Z", "ev": "start", "id": 8, "path": "prime.reviews.iter_1.review"}
+{"v": 1, "seq": 19, "ts": "2026-12-27T01:21:24.837Z", "ev": "end", "id": 8, "path": "prime.reviews.iter_1.review", "ok": true, "ms": 0, "tokens_sent": 437, "tokens_received": 6}
+{"v": 1, "seq": 20, "ts": "2026-12-27T01:21:24.837Z", "ev": "pass", "path": "prime.reviews", "iteration": 5, "label": "format.py"}
+{"v": 1, "seq": 21, "ts": "2026-12-27T01:21:24.837Z", "ev": "start", "id": 9, "path": "prime.reviews.iter_5.read"}
+{"v": 1, "seq": 22, "ts": "2026-12-27T01:21:24.847Z", "ev": "end", "id": 4, "path": "prime.reviews.iter_2.read", "ok": true, "ms": 121}
+{"v": 1, "seq": 23, "ts": "2026-12-27T01:21:24.848Z", "ev": "start", "id": 10, "path": "prime.reviews.iter_2.review"}
+{"v": 1, "seq": 24, "ts": "2026-12-27T01:21:24.848Z", "ev": "end", "id": 10, "path": "prime.reviews.iter_2.review", "ok": true, "ms": 0, "tokens_sent": 474, "tokens_received": 6}
+{"v": 1, "seq": 25, "ts": "2026-12-27T01:21:24.848Z", "ev": "pass", "path": "prime.reviews", "iteration": 6, "label": "model.py"}
+{"v": 1, "seq": 26, "ts": "2026-12-27T01:21:24.848Z", "ev": "start", "id": 11, "path": "prime.reviews.iter_6.read"}
+{"v": 1, "seq": 27, "ts": "2026-12-27T01:21:24.854Z", "ev": "end", "id": 5, "path": "prime.reviews.iter_3.read", "ok": true, "ms": 120}
+{"v": 1, "seq": 28, "ts": "2026-12-27T01:21:24.855Z", "ev": "start", "id": 12, "path": "prime.reviews.iter_3.review"}
+{"v": 1, "seq": 29, "ts": "2026-12-27T01:21:24.855Z", "ev": "end", "id": 12, "path": "prime.reviews.iter_3.review", "ok": true, "ms": 0, "tokens_sent": 511, "tokens_received": 6}
+{"v": 1, "seq": 30, "ts": "2026-12-27T01:21:24.855Z", "ev": "pass", "path": "prime.reviews", "iteration": 7, "label": "parse.py"}
+{"v": 1, "seq": 31, "ts": "2026-12-27T01:21:24.855Z", "ev": "start", "id": 13, "path": "prime.reviews.iter_7.read"}
+{"v": 1, "seq": 32, "ts": "2026-12-27T01:21:24.951Z", "ev": "end", "id": 7, "path": "prime.reviews.iter_4.read", "ok": true, "ms": 121}
+{"v": 1, "seq": 33, "ts": "2026-12-27T01:21:24.951Z", "ev": "start", "id": 14, "path": "prime.reviews.iter_4.review"}
+{"v": 1, "seq": 34, "ts": "2026-12-27T01:21:24.952Z", "ev": "end", "id": 14, "path": "prime.reviews.iter_4.review", "ok": true, "ms": 0, "tokens_sent": 548, "tokens_received": 6}
+{"v": 1, "seq": 35, "ts": "2026-12-27T01:21:24.952Z", "ev": "pass", "path": "prime.reviews", "iteration": 8, "label": "state.py"}
+{"v": 1, "seq": 36, "ts": "2026-12-27T01:21:24.952Z", "ev": "start", "id": 15, "path": "prime.reviews.iter_8.read"}
+{"v": 1, "seq": 37, "ts": "2026-12-27T01:21:24.966Z", "ev": "end", "id": 9, "path": "prime.reviews.iter_5.read", "ok": true, "ms": 129}
+{"v": 1, "seq": 38, "ts": "2026-12-27T01:21:24.967Z", "ev": "start", "id": 16, "path": "prime.reviews.iter_5.review"}
+{"v": 1, "seq": 39, "ts": "2026-12-27T01:21:24.967Z", "ev": "end", "id": 16, "path": "prime.reviews.iter_5.review", "ok": true, "ms": 0, "tokens_sent": 585, "tokens_received": 6}
+{"v": 1, "seq": 40, "ts": "2026-12-27T01:21:24.967Z", "ev": "pass", "path": "prime.reviews", "iteration": 9, "label": "words.py"}
+{"v": 1, "seq": 41, "ts": "2026-12-27T01:21:24.967Z", "ev": "start", "id": 17, "path": "prime.reviews.iter_9.read"}
+{"v": 1, "seq": 42, "ts": "2026-12-27T01:21:24.972Z", "ev": "end", "id": 13, "path": "prime.reviews.iter_7.read", "ok": true, "ms": 117}
+{"v": 1, "seq": 43, "ts": "2026-12-27T01:21:24.972Z", "ev": "start", "id": 18, "path": "prime.reviews.iter_7.review"}
+{"v": 1, "seq": 44, "ts": "2026-12-27T01:21:24.973Z", "ev": "end", "id": 18, "path": "prime.reviews.iter_7.review", "ok": true, "ms": 0, "tokens_sent": 659, "tokens_received": 6}
+{"v": 1, "seq": 45, "ts": "2026-12-27T01:21:24.973Z", "ev": "end", "id": 11, "path": "prime.reviews.iter_6.read", "ok": true, "ms": 124}
+{"v": 1, "seq": 46, "ts": "2026-12-27T01:21:24.973Z", "ev": "start", "id": 19, "path": "prime.reviews.iter_6.review"}
+{"v": 1, "seq": 47, "ts": "2026-12-27T01:21:24.973Z", "ev": "end", "id": 19, "path": "prime.reviews.iter_6.review", "ok": true, "ms": 0, "tokens_sent": 622, "tokens_received": 6}
+{"v": 1, "seq": 48, "ts": "2026-12-27T01:21:25.071Z", "ev": "end", "id": 15, "path": "prime.reviews.iter_8.read", "ok": true, "ms": 118}
+{"v": 1, "seq": 49, "ts": "2026-12-27T01:21:25.071Z", "ev": "start", "id": 20, "path": "prime.reviews.iter_8.review"}
+{"v": 1, "seq": 50, "ts": "2026-12-27T01:21:25.072Z", "ev": "end", "id": 20, "path": "prime.reviews.iter_8.review", "ok": true, "ms": 0, "tokens_sent": 696, "tokens_received": 6}
+{"v": 1, "seq": 51, "ts": "2026-12-27T01:21:25.083Z", "ev": "end", "id": 17, "path": "prime.reviews.iter_9.read", "ok": true, "ms": 116}
+{"v": 1, "seq": 52, "ts": "2026-12-27T01:21:25.084Z", "ev": "start", "id": 21, "path": "prime.reviews.iter_9.review"}
+{"v": 1, "seq": 53, "ts": "2026-12-27T01:21:25.084Z", "ev": "end", "id": 21, "path": "prime.reviews.iter_9.review", "ok": true, "ms": 0, "tokens_sent": 733, "tokens_received": 6}
+{"v": 1, "seq": 54, "ts": "2026-12-27T01:21:25.084Z", "ev": "end", "id": 1, "path": "prime.reviews", "ok": true, "ms": 372}
+{"v": 1, "seq": 55, "ts": "2026-12-27T01:21:25.084Z", "ev": "start", "id": 22, "path": "prime.summary"}
+{"v": 1, "seq": 56, "ts": "2026-12-27T01:21:25.084Z", "ev": "dispatch", "path": "prime.summary", "branches": 2, "concurrency": 2}
+{"v": 1, "seq": 57, "ts": "2026-12-27T01:21:25.085Z", "ev": "start", "id": 23, "path": "prime.summary.strong"}
+{"v": 1, "seq": 58, "ts": "2026-12-27T01:21:25.085Z", "ev": "end", "id": 23, "path": "prime.summary.strong", "ok": true, "ms": 0, "tokens_sent": 210, "tokens_received": 3}
+{"v": 1, "seq": 59, "ts": "2026-12-27T01:21:25.085Z", "ev": "start", "id": 24, "path": "prime.summary.weak"}
+{"v": 1, "seq": 60, "ts": "2026-12-27T01:21:25.085Z", "ev": "end", "id": 24, "path": "prime.summary.weak", "ok": true, "ms": 0, "tokens_sent": 210, "tokens_received": 5}
+{"v": 1, "seq": 61, "ts": "2026-12-27T01:21:25.086Z", "ev": "end", "id": 22, "path": "prime.summary", "ok": true, "ms": 1}
+{"v": 1, "seq": 62, "ts": "2026-12-27T01:21:25.086Z", "ev": "end", "id": 0, "path": "prime", "ok": true, "ms": 374}
+{"v": 1, "seq": 63, "ts": "2026-12-27T01:21:25.086Z", "ev": "run_end", "ok": true}

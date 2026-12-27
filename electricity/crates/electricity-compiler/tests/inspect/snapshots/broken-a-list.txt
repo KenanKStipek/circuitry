@@ -1,1 +1,1 @@
-Error Other [] - Orchestration YAML must be a mapping/object at the root.
+Error WrongType [] - Orchestration YAML must be a mapping/object at the root.

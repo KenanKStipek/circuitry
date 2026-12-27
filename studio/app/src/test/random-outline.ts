@@ -33,6 +33,7 @@ export function aStep(kind: string, path: string, more: Partial<Step> = {}): Ste
     limits: [],
     reads: [],
     uses: null,
+    file: null,
     steps: [],
     ...more,
   };

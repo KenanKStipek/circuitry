@@ -2195,6 +2195,15 @@ fn row_kind_for_with_has_children(
     if path == "prime" {
         return RowKind::Root;
     }
+    // An `if` or a loop without a name decides at the path around it,
+    // which can be a pass: the plan's entry there is not what the row is.
+    let is_pass = path
+        .rsplit('.')
+        .next()
+        .is_some_and(|segment| segment.starts_with("iter_"));
+    if is_pass && !flat.contains_key(path) {
+        return RowKind::Pass;
+    }
     // The plan wins first: a report never has a plan entry of its
     // own at all (`plan::record_op_entry`'s own early return), so
     // checking it ahead of the report-shape guess below only ever
@@ -2212,13 +2221,6 @@ fn row_kind_for_with_has_children(
     }
     if let Some(node) = node {
         return RowKind::from_meta_shape(node, has_children);
-    }
-    if path
-        .rsplit('.')
-        .next()
-        .is_some_and(|seg| seg.starts_with("iter_"))
-    {
-        return RowKind::Pass;
     }
     RowKind::Unknown
 }
@@ -8048,5 +8050,30 @@ finally:
             ]
         );
         assert_eq!(steps("tree"), ["fan.iter_1.x Running"]);
+    }
+
+    /// Its decision stands at the pass, which is still a pass.
+    #[test]
+    fn a_pass_with_an_if_without_a_name_in_it_is_done_when_its_steps_are() {
+        let doc = "effects:
+  - name: chapters
+    type: loop
+    each: {in: input.list, as: n}
+    body:
+      - {name: x, type: tool, provider: json, params: {mode: parse, input: '1'}}
+      - type: if
+        if: {mode: cel, expr: 'true'}
+        then: [{name: y, type: tool, provider: json, params: {mode: parse, input: '1'}}]
+";
+        let mut chapters = finished_at(NOW);
+        chapters["meta"]["mode"] = json!("each");
+        chapters["iter_0"] = json!({"x": finished_at(NOW), "y": finished_at(NOW)});
+        let built = build_at_now(doc, json!({"chapters": chapters}), &[]);
+        let path = "prime.chapters.iter_0";
+        let row = built.rows.iter().find(|row| row.path == path).unwrap();
+        assert_eq!(
+            (row.kind, row.status.kind),
+            (RowKind::Pass, StatusKind::Done)
+        );
     }
 }

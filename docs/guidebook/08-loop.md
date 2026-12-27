@@ -257,7 +257,7 @@ prime.diagnoses.last.diagnose.value
 prime.diagnoses.collected.value
 ```
 
-In a saved shadow state — `--out`, `--json`, the `--live-state` mirror — `last` is not a second copy of the final pass. It is written once as a reference, `"last": {"$ref": "iter_2"}`, and every reader that loads the file links it back. [Shadow state](04-state.md) has the details. Inside the run, `prime.diagnoses.last.diagnose.value` reads the same as always.
+In a saved shadow state — `--out`, `--json`, the `--live-state` mirror — `last` is not a second copy of the final pass. It is written once as a reference, `"last": {"$ref": "iter_2"}`, and every reader that loads the file links it back. [The reference](../orchestration-reference.md#loop-iteration-paths) has the details. Inside the run, `prime.diagnoses.last.diagnose.value` reads the same as always.
 
 An **unnamed** loop is transparent: the body writes at stable paths in the enclosing scope, and each pass overwrites the last. No `iter_<N>`, no `last`, no `collected`. It is the right shape when only the final pass matters and nothing downstream needs the history. `collect` on an unnamed loop has nowhere to write, so `cof check` rejects it:
 

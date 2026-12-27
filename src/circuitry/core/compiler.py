@@ -29,6 +29,7 @@ from .decision import (
 )
 from .dynamic import DynamicDefinition
 from .expect import ExpectDef
+from .finding import Finding, in_field, in_step, mistake
 from .loop import LoopDefinition, LoopEachDef, LoopWhileDef
 from .outputs import normalize_outputs
 from .primes import REFLECTOR_PRIME_V1
@@ -164,51 +165,67 @@ def _validate_name(
     effect_path: str,
 ) -> str:
     if not isinstance(name, str):
-        raise ValueError(
-            f"{effect_type} effect at '{effect_path}' must define a string 'name'."
+        raise mistake(
+            f"{effect_type} effect at '{effect_path}' must define a string 'name'.",
+            "wrong-type",
+            "name",
         )
 
     if name.strip() == "":
-        raise ValueError(
-            f"{effect_type} effect at '{effect_path}' has an empty/whitespace-only name."
+        raise mistake(
+            f"{effect_type} effect at '{effect_path}' has an empty/whitespace-only name.",
+            "invalid-name",
+            "name",
         )
 
     if name != name.strip():
-        raise ValueError(
+        raise mistake(
             f"Invalid name '{name}' for {effect_type} at '{effect_path}': "
-            "leading/trailing whitespace is not allowed."
+            "leading/trailing whitespace is not allowed.",
+            "invalid-name",
+            "name",
         )
 
     if "." in name:
-        raise ValueError(
+        raise mistake(
             f"Invalid name '{name}' for {effect_type} at '{effect_path}': "
-            "'.' is not allowed in names."
+            "'.' is not allowed in names.",
+            "invalid-name",
+            "name",
         )
 
     if any(ch.isspace() for ch in name):
-        raise ValueError(
+        raise mistake(
             f"Invalid name '{name}' for {effect_type} at '{effect_path}': "
-            "whitespace is not allowed in names."
+            "whitespace is not allowed in names.",
+            "invalid-name",
+            "name",
         )
 
     if re.fullmatch(r"iter_\d+", name):
-        raise ValueError(
+        raise mistake(
             f"Invalid name '{name}' for {effect_type} at '{effect_path}': "
-            "reserved loop iteration segment pattern 'iter_<n>' is not allowed."
+            "reserved loop iteration segment pattern 'iter_<n>' is not allowed.",
+            "invalid-name",
+            "name",
         )
 
     if name in _RESERVED_EFFECT_NAMES:
-        raise ValueError(
+        raise mistake(
             f"Invalid name '{name}' for {effect_type} at '{effect_path}': "
             f"'{name}' is reserved — it collides with a structural slot the "
             "runtime itself writes ('value', 'meta', 'input', 'prime', "
-            "'runtime'). Choose a different name."
+            "'runtime'). Choose a different name.",
+            "invalid-name",
+            "name",
         )
 
     if not _NAME_PATTERN.fullmatch(name):
-        raise ValueError(
+        raise mistake(
             f"Invalid name '{name}' for {effect_type} at '{effect_path}': "
-            "expected pattern [A-Za-z_][A-Za-z0-9_]*."
+            "expected pattern [A-Za-z_][A-Za-z0-9_]*.",
+            "invalid-name",
+            "name",
         )
 
     # `scope_path` is included so callers can report deterministic addressing context.
@@ -231,8 +248,10 @@ def _check_templates(
     if isinstance(value, str):
         reason = template_syntax_error(value, allow_partials=allow_partials)
         if reason is not None:
-            raise ValueError(
-                f"{effect_path}.{field}: malformed Mustache template: {reason}"
+            raise mistake(
+                f"{effect_path}.{field}: malformed Mustache template: {reason}",
+                "template-syntax",
+                field,
             )
     elif isinstance(value, dict):
         for key, item in value.items():
@@ -283,17 +302,21 @@ def _compile_allow_tools(
     if raw is None:
         return frozenset()
     if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
-        raise ValueError(
+        raise mistake(
             f"{label} effect at '{effect_path}': 'allow_tools' must be a literal "
-            "list of plain strings."
+            "list of plain strings.",
+            "wrong-type",
+            "allow_tools",
         )
     normalized: set[str] = set()
-    for item in raw:
+    for index, item in enumerate(raw):
         if "{{" in item:
-            raise ValueError(
+            raise mistake(
                 f"{label} effect at '{effect_path}': 'allow_tools' must be a "
                 f"literal list of plain strings; {item!r} is a Mustache template, "
-                "never honoured here."
+                "never honoured here.",
+                "invalid-value",
+                f"allow_tools[{index}]",
             )
         # Provider names are matched case-insensitively everywhere else
         # (#772 rule 1: a tool effect's own 'provider:' dispatches the same
@@ -301,10 +324,12 @@ def _compile_allow_tools(
         # 'allow_tools' accepts and stores the same normalized form.
         name = item.strip().lower()
         if name not in SUPPORTED_PLUGINS:
-            raise ValueError(
+            raise mistake(
                 f"{label} effect at '{effect_path}': 'allow_tools' names unknown "
                 f"tool provider {item!r}. Known providers: "
-                f"{', '.join(sorted(SUPPORTED_PLUGINS))}."
+                f"{', '.join(sorted(SUPPORTED_PLUGINS))}.",
+                "unknown-tool",
+                f"allow_tools[{index}]",
             )
         normalized.add(name)
     return frozenset(normalized)
@@ -351,17 +376,22 @@ def _compile_expect(
     if isinstance(raw, str):
         expr = raw.strip()
         if not expr:
-            raise ValueError(
+            raise mistake(
                 f"{effect_type} effect at '{effect_path}': 'expect' must not be "
-                "an empty string."
+                "an empty string.",
+                "invalid-value",
+                "expect",
             )
-        validate_cel_expr(
-            expr,
-            effect_path=effect_path,
-            extra_names=loop_names,
-            roots=frozenset({"state", "value", "meta"}),
-        )
-        validate_cel_syntax(expr, effect_path=effect_path, label="expect CEL expression")
+        with in_field("expect"):
+            validate_cel_expr(
+                expr,
+                effect_path=effect_path,
+                extra_names=loop_names,
+                roots=frozenset({"state", "value", "meta"}),
+            )
+            validate_cel_syntax(
+                expr, effect_path=effect_path, label="expect CEL expression"
+            )
         return ExpectDef(mode="cel", expr=expr)
     if isinstance(raw, dict):
         mode_raw = str(raw.get("mode") or "cel").strip().lower()
@@ -369,30 +399,39 @@ def _compile_expect(
         if mode == "cel":
             expr = raw.get("expr")
             if not isinstance(expr, str) or not expr.strip():
-                raise ValueError(
+                raise mistake(
                     f"{effect_type} effect at '{effect_path}': expect mode 'cel' "
-                    "requires a non-empty 'expr' field."
+                    "requires a non-empty 'expr' field.",
+                    "missing-key",
+                    "expect",
                 )
             expr = expr.strip()
-            validate_cel_expr(
-                expr,
-                effect_path=effect_path,
-                extra_names=loop_names,
-                roots=frozenset({"state", "value", "meta"}),
-            )
-            validate_cel_syntax(expr, effect_path=effect_path, label="expect CEL expression")
+            with in_field("expect.expr"):
+                validate_cel_expr(
+                    expr,
+                    effect_path=effect_path,
+                    extra_names=loop_names,
+                    roots=frozenset({"state", "value", "meta"}),
+                )
+                validate_cel_syntax(
+                    expr, effect_path=effect_path, label="expect CEL expression"
+                )
             return ExpectDef(mode="cel", expr=expr)
         template = raw.get("template")
         if not isinstance(template, str) or not template.strip():
-            raise ValueError(
+            raise mistake(
                 f"{effect_type} effect at '{effect_path}': expect mode 'model' "
-                "requires a non-empty 'template' field."
+                "requires a non-empty 'template' field.",
+                "missing-key",
+                "expect",
             )
         _check_templates(template, effect_path=effect_path, field="expect.template")
         return ExpectDef(mode="model", template=template)
-    raise ValueError(
+    raise mistake(
         f"{effect_type} effect at '{effect_path}': 'expect' must be a CEL string "
-        "or a mapping with 'mode'."
+        "or a mapping with 'mode'.",
+        "wrong-type",
+        "expect",
     )
 
 
@@ -432,7 +471,13 @@ def _compile_effects_in_scope(
     seen_names: dict[str, str] | None = None,
 ) -> list[EffectDef]:
     if not isinstance(effects, list):
-        raise ValueError(f"{container_path} must be a list of effects.")
+        raise ValueError(
+            Finding(
+                f"{container_path} must be a list of effects.",
+                "wrong-type",
+                container_path,
+            )
+        )
 
     compiled: list[EffectDef] = []
     if seen_names is None:
@@ -440,41 +485,46 @@ def _compile_effects_in_scope(
 
     for idx, effect in enumerate(effects):
         effect_path = f"{container_path}[{idx}]"
-        if not isinstance(effect, dict):
-            raise ValueError(
-                f"Effect at '{effect_path}' must be an object/mapping, "
-                f"got {type(effect).__name__}."
-            )
-
-        effect_type = (effect.get("type") or "").strip().lower()
-        if not effect_type:
-            raise ValueError(
-                f"Effect at '{effect_path}' is missing required field 'type'."
-            )
-
-        raw_name = effect.get("name")
-        if raw_name is not None:
-            valid_name = _validate_name(
-                name=raw_name,
-                effect_type=effect_type,
-                scope_path=scope_path,
-                effect_path=effect_path,
-            )
-            if valid_name in seen_names:
-                raise ValueError(
-                    f"Duplicate effect name '{valid_name}' in scope '{scope_path}'. "
-                    f"Seen at '{seen_names[valid_name]}' and '{effect_path}'."
+        with in_step(effect_path):
+            if not isinstance(effect, dict):
+                raise mistake(
+                    f"Effect at '{effect_path}' must be an object/mapping, "
+                    f"got {type(effect).__name__}.",
+                    "wrong-type",
                 )
-            seen_names[valid_name] = effect_path
 
-        compiled.append(
-            _compile_effect(
-                effect,
-                scope_path=scope_path,
-                effect_path=effect_path,
-                loop_names=loop_names,
+            effect_type = (effect.get("type") or "").strip().lower()
+            if not effect_type:
+                raise mistake(
+                    f"Effect at '{effect_path}' is missing required field 'type'.",
+                    "missing-key",
+                )
+
+            raw_name = effect.get("name")
+            if raw_name is not None:
+                valid_name = _validate_name(
+                    name=raw_name,
+                    effect_type=effect_type,
+                    scope_path=scope_path,
+                    effect_path=effect_path,
+                )
+                if valid_name in seen_names:
+                    raise mistake(
+                        f"Duplicate effect name '{valid_name}' in scope '{scope_path}'. "
+                        f"Seen at '{seen_names[valid_name]}' and '{effect_path}'.",
+                        "duplicate-name",
+                        "name",
+                    )
+                seen_names[valid_name] = effect_path
+
+            compiled.append(
+                _compile_effect(
+                    effect,
+                    scope_path=scope_path,
+                    effect_path=effect_path,
+                    loop_names=loop_names,
+                )
             )
-        )
 
     return compiled
 
@@ -493,9 +543,11 @@ def _resume_mode(effect: dict[str, Any], *, label: str, effect_path: str) -> Res
     for mode in RESUME_MODES:
         if value == mode:
             return mode
-    raise ValueError(
+    raise mistake(
         f"{label} effect at '{effect_path}': 'resume' must be 'continue' or "
-        f"'restart', got {value!r}."
+        f"'restart', got {value!r}.",
+        "invalid-value",
+        "resume",
     )
 
 
@@ -506,7 +558,11 @@ def _normalize_flow(flow: str) -> Literal["chain", "tree"]:
     if canonical is not None:
         return canonical
     valid = ", ".join(sorted(_VALID_FLOWS.keys()))
-    raise ValueError(f"Unknown flow value {flow!r}. Valid values are: {valid}.")
+    raise mistake(
+        f"Unknown flow value {flow!r}. Valid values are: {valid}.",
+        "invalid-value",
+        "flow",
+    )
 
 
 def compile_orchestration(
@@ -566,7 +622,7 @@ def compile_orchestration(
                 file_cache=file_cache,
             )
         except PromptCompositionError as exc:
-            raise ValueError(str(exc)) from exc
+            raise ValueError(*exc.args) from exc
         composition_errors = check_prompt_composition(
             orch,
             declared=declared_prompts,
@@ -575,8 +631,12 @@ def compile_orchestration(
         )
         if composition_errors:
             raise ValueError(
-                "Prompt composition errors:\n"
-                + "\n".join(f"  - {e}" for e in composition_errors)
+                Finding(
+                    "Prompt composition errors:\n"
+                    + "\n".join(f"  - {e}" for e in composition_errors),
+                    "prompt-reference",
+                    getattr(composition_errors[0], "path", ""),
+                )
             )
 
         root_seen_names: dict[str, str] = {}
@@ -848,7 +908,7 @@ def collect_effect_groups(node: EffectDef) -> set[str]:
 
 
 def unknown_concurrency_group_errors(
-    root: EffectDef, known_groups: frozenset[str]
+    root: EffectDef, known_groups: frozenset[str], orch: Any = None
 ) -> list[str]:
     """One error per ``group:`` name under *root* that ``known_groups`` —
     ``runtime.concurrency_groups``'s own keys — doesn't define (#274)."""
@@ -857,10 +917,32 @@ def unknown_concurrency_group_errors(
         return []
     known_desc = ", ".join(sorted(known_groups)) if known_groups else "(none configured)"
     return [
-        f"group {name!r} is not defined in runtime.concurrency_groups — "
-        f"known groups: {known_desc}."
+        Finding(
+            f"group {name!r} is not defined in runtime.concurrency_groups — "
+            f"known groups: {known_desc}.",
+            "unknown-group",
+            _first_step_of_group(orch, name) or "",
+            key="group",
+        )
         for name in unknown
     ]
+
+
+def _first_step_of_group(container: Any, group: str, path: str = "") -> str | None:
+    """Where the first step under *container* with this ``group:`` is."""
+    if not isinstance(container, dict):
+        return None
+    for field in ("effects", "steps", "then", "else", "body", "finally"):
+        children = container.get(field)
+        for index, child in enumerate(children if isinstance(children, list) else ()):
+            here = f"{path}{'.' if path else ''}{field}[{index}]"
+            named = child.get("group") if isinstance(child, dict) else None
+            if isinstance(named, str) and named.strip() == group:
+                return here
+            found = _first_step_of_group(child, group, here)
+            if found is not None:
+                return found
+    return None
 
 
 def _compile_effect(
@@ -874,21 +956,26 @@ def _compile_effect(
     name = effect.get("name")
 
     if effect_type != "dynamic" and "finally" in effect:
-        raise ValueError(
+        raise mistake(
             f"{effect_type or 'unknown'} effect at '{effect_path}': 'finally' is "
-            "only allowed on a 'dynamic' effect or the document root."
+            "only allowed on a 'dynamic' effect or the document root.",
+            "misplaced-key",
+            key="finally",
         )
 
     if effect_type not in ("dynamic", "use") and "resume" in effect:
-        raise ValueError(
+        raise mistake(
             f"{effect_type or 'unknown'} effect at '{effect_path}': 'resume' is "
-            "only allowed on a 'dynamic' or 'use' effect."
+            "only allowed on a 'dynamic' or 'use' effect.",
+            "misplaced-key",
+            key="resume",
         )
 
     if effect_type == "prompt":
         if name is None:
-            raise ValueError(
-                f"Prompt effect at '{effect_path}' is missing required field 'name'."
+            raise mistake(
+                f"Prompt effect at '{effect_path}' is missing required field 'name'.",
+                "missing-key",
             )
         _validate_name(
             name=name,
@@ -900,8 +987,9 @@ def _compile_effect(
 
     if effect_type == "dynamic":
         if name is None:
-            raise ValueError(
-                f"Dynamic effect at '{effect_path}' is missing required field 'name'."
+            raise mistake(
+                f"Dynamic effect at '{effect_path}' is missing required field 'name'.",
+                "missing-key",
             )
         valid_name = _validate_name(
             name=name,
@@ -986,8 +1074,9 @@ def _compile_effect(
 
     if effect_type == "tool":
         if name is None:
-            raise ValueError(
-                f"Tool effect at '{effect_path}' is missing required field 'name'."
+            raise mistake(
+                f"Tool effect at '{effect_path}' is missing required field 'name'.",
+                "missing-key",
             )
         _validate_name(
             name=name,
@@ -1001,8 +1090,9 @@ def _compile_effect(
 
     if effect_type == "use":
         if name is None:
-            raise ValueError(
-                f"Use effect at '{effect_path}' is missing required field 'name'."
+            raise mistake(
+                f"Use effect at '{effect_path}' is missing required field 'name'.",
+                "missing-key",
             )
         _validate_name(
             name=name,
@@ -1019,8 +1109,9 @@ def _compile_effect(
 
     if effect_type == "yield":
         if name is None:
-            raise ValueError(
-                f"Yield effect at '{effect_path}' is missing required field 'name'."
+            raise mistake(
+                f"Yield effect at '{effect_path}' is missing required field 'name'.",
+                "missing-key",
             )
         _validate_name(
             name=name,
@@ -1037,8 +1128,9 @@ def _compile_effect(
 
     if effect_type == "reflector":
         if name is None:
-            raise ValueError(
-                f"Reflector effect at '{effect_path}' is missing required field 'name'."
+            raise mistake(
+                f"Reflector effect at '{effect_path}' is missing required field 'name'.",
+                "missing-key",
             )
         valid_name = _validate_name(
             name=name,
@@ -1081,12 +1173,13 @@ def _compile_effect(
                 ),
             ]
             if file_fields:
-                raise ValueError(
+                raise mistake(
                     f"Reflector effect '{valid_name}' at '{effect_path}': its plan prompt "
                     f"'{inner_effect.name}' reads {file_fields[0]} from a file named in "
                     "state ('file: {from: ...}'), but a reflector builds its planning "
                     "prompt from the prompt's own text and would drop the file. Write the "
-                    "text in the prompt, or name the file with 'file: <path>'."
+                    "text in the prompt, or name the file with 'file: <path>'.",
+                    "prompt-file",
                 )
         max_iterations = int(effect.get("max_iterations") or 1)
         generated_key = effect.get("generated_key") or "generated"
@@ -1099,7 +1192,11 @@ def _compile_effect(
             )
             placeholder_error = prime_template_str_format_error(prime_template)
             if placeholder_error is not None:
-                raise ValueError(f"{effect_path}.prime_template: {placeholder_error}")
+                raise mistake(
+                    f"{effect_path}.prime_template: {placeholder_error}",
+                    "template-syntax",
+                    "prime_template",
+                )
         # Support both 'max_effects' (spec) and 'max_steps' (legacy)
         max_effects = int(effect.get("max_effects") or effect.get("max_steps") or 8)
         allow_tools = _compile_allow_tools(effect, label="Reflector", effect_path=effect_path)
@@ -1119,7 +1216,11 @@ def _compile_effect(
             label=_compile_effect_label(effect, effect_path=effect_path),
         )
 
-    raise ValueError(f"Unsupported effect type at '{effect_path}': {effect_type!r}")
+    raise mistake(
+        f"Unsupported effect type at '{effect_path}': {effect_type!r}",
+        "unknown-type",
+        "type",
+    )
 
 
 #: The keys each mode of a condition has to itself.
@@ -1130,7 +1231,9 @@ _CONDITION_KEYS: dict[ConditionMode, tuple[str, ...]] = {
 }
 
 
-def _check_condition_keys(raw: dict[str, Any], *, mode: ConditionMode, where: str) -> None:
+def _check_condition_keys(
+    raw: dict[str, Any], *, mode: ConditionMode, where: str, field: str
+) -> None:
     """Refuse a decision's keys under another mode, and theirs under it
     (#1000). (``template`` beside ``mode: cel``, and ``expr`` beside
     ``mode: model``, have always been let through and ignored.)"""
@@ -1139,7 +1242,12 @@ def _check_condition_keys(raw: dict[str, Any], *, mode: ConditionMode, where: st
             continue
         for key in keys:
             if key in raw:
-                raise ValueError(f"{where}: '{key}' belongs to mode '{owner}', not '{mode}'.")
+                raise mistake(
+                    f"{where}: '{key}' belongs to mode '{owner}', not '{mode}'.",
+                    "misplaced-key",
+                    field,
+                    key=key,
+                )
 
 
 def _compile_decision(
@@ -1157,9 +1265,15 @@ def _compile_decision(
     for key in ("model", "question"):
         value = raw.get(key)
         if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"{where}: mode 'decision' requires a '{key}' field.")
+            raise mistake(
+                f"{where}: mode 'decision' requires a '{key}' field.",
+                "missing-key",
+                field,
+            )
     if raw.get("state") is None:
-        raise ValueError(f"{where}: mode 'decision' requires a 'state' field.")
+        raise mistake(
+            f"{where}: mode 'decision' requires a 'state' field.", "missing-key", field
+        )
     _check_templates(raw["question"], effect_path=effect_path, field=f"{field}.question")
     _check_param_secrets(
         {"state": raw["state"]}, label=where, provider=DECISION_PROVIDER, prefix=field
@@ -1184,8 +1298,10 @@ def _compile_decision(
         and set(criteria) <= {"true", "false"}
         and all(isinstance(value, str) for value in criteria.values())
     ):
-        raise ValueError(
-            f"{where}: 'criteria' says what a yes and a no mean: 'true' and 'false', each a string."
+        raise mistake(
+            f"{where}: 'criteria' says what a yes and a no mean: 'true' and 'false', each a string.",
+            "invalid-value",
+            f"{field}.criteria",
         )
     _check_templates(criteria, effect_path=effect_path, field=f"{field}.criteria")
     threshold = raw.get("threshold")
@@ -1198,7 +1314,11 @@ def _compile_decision(
     ):
         # The schema says so too, but `.nan` passes its range, and a `use`
         # with `validate: false` never meets it.
-        raise ValueError(f"{where}: 'threshold' is a number from 0 to 1.")
+        raise mistake(
+            f"{where}: 'threshold' is a number from 0 to 1.",
+            "invalid-value",
+            f"{field}.threshold",
+        )
     return DecisionDef(
         model=raw["model"].strip(),
         question=raw["question"],
@@ -1229,42 +1349,51 @@ def _compile_conditional(
     # Parse the 'if' condition
     if_def = effect.get("if")
     if not isinstance(if_def, dict):
-        raise ValueError(
+        raise mistake(
             f"Conditional at '{effect_path}' must have an 'if' field with "
-            "condition definition."
+            "condition definition.",
+            "missing-key",
+            "if",
         )
 
     mode = condition_mode(if_def)
     where = f"Conditional at '{effect_path}'"
-    _check_condition_keys(if_def, mode=mode, where=where)
+    _check_condition_keys(if_def, mode=mode, where=where, field="if")
     decision: DecisionDef | None = None
     if mode == "decision":
         if "threshold" in effect:
-            raise ValueError(
-                f"{where}: with mode 'decision', 'threshold' goes inside 'if', next to 'mode'."
+            raise mistake(
+                f"{where}: with mode 'decision', 'threshold' goes inside 'if', next to 'mode'.",
+                "misplaced-key",
+                key="threshold",
             )
         decision = _compile_decision(
             if_def, where=where, field="if", effect_path=effect_path, loop_names=loop_names
         )
 
     if mode == "model" and not if_def.get("template"):
-        raise ValueError(
-            f"Conditional at '{effect_path}': mode 'model' requires a 'template' field."
+        raise mistake(
+            f"Conditional at '{effect_path}': mode 'model' requires a 'template' field.",
+            "missing-key",
+            "if",
         )
     if mode == "model":
         _check_templates(
             if_def.get("template"), effect_path=effect_path, field="if.template"
         )
     if mode == "cel" and not if_def.get("expr"):
-        raise ValueError(
-            f"Conditional at '{effect_path}': mode 'cel' requires an 'expr' field."
+        raise mistake(
+            f"Conditional at '{effect_path}': mode 'cel' requires an 'expr' field.",
+            "missing-key",
+            "if",
         )
     if mode == "cel":
         expr = str(if_def.get("expr") or "")
-        validate_cel_expr(expr, effect_path=effect_path, extra_names=loop_names)
-        validate_cel_syntax(
-            expr, effect_path=effect_path, effect_name=validated_name
-        )
+        with in_field("if.expr"):
+            validate_cel_expr(expr, effect_path=effect_path, extra_names=loop_names)
+            validate_cel_syntax(
+                expr, effect_path=effect_path, effect_name=validated_name
+            )
 
     condition = ConditionDef(
         mode=mode,
@@ -1342,13 +1471,16 @@ def _compile_loop(
     modes = [key for key in ("while", "each") if key in effect]
     if len(modes) != 1:
         found = "both" if modes else "neither"
-        raise ValueError(
+        raise mistake(
             f"Loop at '{effect_path}' must set exactly one of 'while' or 'each' "
-            f"(found {found})."
+            f"(found {found}).",
+            "conflicting-keys",
         )
     if not isinstance(effect[modes[0]], dict):
-        raise ValueError(
-            f"Loop at '{effect_path}': '{modes[0]}' must be a mapping."
+        raise mistake(
+            f"Loop at '{effect_path}': '{modes[0]}' must be a mapping.",
+            "wrong-type",
+            modes[0],
         )
 
     # This loop's own CEL-visible bindings, added to whatever an enclosing
@@ -1386,7 +1518,7 @@ def _compile_loop(
         if isinstance(while_config, dict):
             mode = condition_mode(while_config)
             where = f"Loop while at '{effect_path}'"
-            _check_condition_keys(while_config, mode=mode, where=where)
+            _check_condition_keys(while_config, mode=mode, where=where, field="while")
             decision: DecisionDef | None = None
             if mode == "decision":
                 decision = _compile_decision(
@@ -1397,8 +1529,10 @@ def _compile_loop(
                     loop_names=body_loop_names,
                 )
             if mode == "model" and not while_config.get("template"):
-                raise ValueError(
-                    f"Loop while at '{effect_path}': mode 'model' requires a 'template' field."
+                raise mistake(
+                    f"Loop while at '{effect_path}': mode 'model' requires a 'template' field.",
+                    "missing-key",
+                    "while",
                 )
             if mode == "model":
                 _check_templates(
@@ -1407,20 +1541,23 @@ def _compile_loop(
                     field="while.template",
                 )
             if mode == "cel" and not while_config.get("expr"):
-                raise ValueError(
-                    f"Loop while at '{effect_path}': mode 'cel' requires an 'expr' field."
+                raise mistake(
+                    f"Loop while at '{effect_path}': mode 'cel' requires an 'expr' field.",
+                    "missing-key",
+                    "while",
                 )
             if mode == "cel":
                 while_expr = str(while_config.get("expr") or "")
-                validate_cel_expr(
-                    while_expr, effect_path=effect_path, extra_names=body_loop_names
-                )
-                validate_cel_syntax(
-                    while_expr,
-                    effect_path=effect_path,
-                    effect_name=validated_name,
-                    label="Loop while CEL expression",
-                )
+                with in_field("while.expr"):
+                    validate_cel_expr(
+                        while_expr, effect_path=effect_path, extra_names=body_loop_names
+                    )
+                    validate_cel_syntax(
+                        while_expr,
+                        effect_path=effect_path,
+                        effect_name=validated_name,
+                        label="Loop while CEL expression",
+                    )
             while_def = LoopWhileDef(
                 mode=mode,
                 template=while_config.get("template") if mode == "model" else None,
@@ -1433,9 +1570,10 @@ def _compile_loop(
         each_config = effect.get("each")
         if isinstance(each_config, dict):
             in_path = str(each_config.get("in") or "")
-            validate_each_in_path(
-                in_path, effect_path=effect_path, loop_names=loop_names
-            )
+            with in_field("each.in"):
+                validate_each_in_path(
+                    in_path, effect_path=effect_path, loop_names=loop_names
+                )
             each_def = LoopEachDef(
                 in_path=in_path,
                 as_name=each_as_name or "item",
@@ -1461,11 +1599,13 @@ def _compile_loop(
     collect_raw = effect.get("collect")
     collect: str | None = str(collect_raw).strip() if collect_raw is not None else None
     if collect and validated_name is None:
-        raise ValueError(
+        raise mistake(
             f"Loop at '{effect_path}' sets 'collect: {collect}' but has no "
             "'name': collected values are written under the loop's own node, "
             "which an unnamed loop has none of. Give the loop a 'name' to fix "
-            "this."
+            "this.",
+            "missing-key",
+            key="collect",
         )
 
     # Execution topology for each-loops
@@ -1482,12 +1622,13 @@ def _compile_loop(
         and each_def is not None
         and _tree_loop_prev_references(body_effects, validated_name)
     ):
-        raise ValueError(
+        raise mistake(
             f"Loop '{validated_name}' at '{effect_path}': "
             f"'prime.{validated_name}.prev' is not defined in flow: tree — "
             "tree passes run in parallel, so there is no previous pass to "
             "read. Use flow: chain (the default) if the body needs the "
-            "previous pass, or remove the reference."
+            "previous pass, or remove the reference.",
+            "loop-reference",
         )
 
     # Max parallel workers (only meaningful when flow="tree")
@@ -1536,23 +1677,27 @@ def _check_param_leaves(
     """
     ref = param_reference(value)
     if ref is not None:
-        validate_reference_path(
-            ref.path,
-            label=f"{owner} '{field}'",
-            effect_path=effect_path,
-            loop_names=loop_names,
-        )
-        validate_reference_as(
-            ref.as_format,
-            label=f"{owner} '{field}'",
-            effect_path=effect_path,
-        )
+        with in_field(f"{field}.from"):
+            validate_reference_path(
+                ref.path,
+                label=f"{owner} '{field}'",
+                effect_path=effect_path,
+                loop_names=loop_names,
+            )
+        with in_field(f"{field}.as"):
+            validate_reference_as(
+                ref.as_format,
+                label=f"{owner} '{field}'",
+                effect_path=effect_path,
+            )
         return
     if isinstance(value, str):
         reason = template_syntax_error(value, allow_partials=allow_partials)
         if reason is not None:
-            raise ValueError(
-                f"{effect_path}.{field}: malformed Mustache template: {reason}"
+            raise mistake(
+                f"{effect_path}.{field}: malformed Mustache template: {reason}",
+                "template-syntax",
+                field,
             )
     elif isinstance(value, dict):
         for key, item in value.items():
@@ -1594,19 +1739,22 @@ def _check_report_data_leaves(
     label = f"Report effect '{name}'" if name else "Report effect"
     ref_path = report_data_reference(value)
     if ref_path is not None:
-        validate_reference_path(
-            ref_path,
-            label=f"{label} data '{field}'",
-            effect_path=effect_path,
-            loop_names=loop_names,
-        )
+        with in_field(f"{field}.from"):
+            validate_reference_path(
+                ref_path,
+                label=f"{label} data '{field}'",
+                effect_path=effect_path,
+                loop_names=loop_names,
+            )
         return
     if isinstance(value, dict) and "from" in value:
         from_value = value["from"]
         if not isinstance(from_value, str):
-            raise ValueError(
+            raise mistake(
                 f"{effect_path}.{field}: a report's 'data' leaf's 'from' key "
-                "must be a string path."
+                "must be a string path.",
+                "wrong-type",
+                f"{field}.from",
             )
         # A tool param's richer `{from:, default:, as:}` form, not a
         # report's narrower one (#605) -- `default:`/`as:` are silently
@@ -1615,17 +1763,21 @@ def _check_report_data_leaves(
         # dict branch below and publish `{"from": ..., "default": ...}`
         # as a literal object, with no warning (#605).
         extra = ", ".join(sorted(str(k) for k in set(value) - {"from"}))
-        raise ValueError(
+        raise mistake(
             f"{effect_path}.{field}: a report's 'data' leaf with a 'from' key "
             f"takes no other key ({extra}) -- {{from: <path>}} is the whole "
             "form; a report never fails on an unresolved path, so there is "
-            "nothing for 'default'/'as' to do."
+            "nothing for 'default'/'as' to do.",
+            "misplaced-key",
+            field,
         )
     if isinstance(value, str):
         reason = template_syntax_error(value, allow_partials=True)
         if reason is not None:
-            raise ValueError(
-                f"{effect_path}.{field}: malformed Mustache template: {reason}"
+            raise mistake(
+                f"{effect_path}.{field}: malformed Mustache template: {reason}",
+                "template-syntax",
+                field,
             )
     elif isinstance(value, dict):
         for key, item in value.items():
@@ -1658,10 +1810,12 @@ def _check_security_sensitive_param_leaf(value: Any, *, name: str, field: str) -
     orchestration ever runs.
     """
     if param_reference(value) is not None:
-        raise ValueError(
+        raise mistake(
             f"Tool effect '{name}' param '{field}': a by-reference '{{from: ...}}' "
             "value is not honoured for this security-sensitive setting; it must "
-            "be a literal list of strings."
+            "be a literal list of strings.",
+            "invalid-params",
+            field,
         )
     if isinstance(value, dict):
         for key, item in value.items():
@@ -1684,9 +1838,15 @@ def _check_runtime_env_secrets(runtime: Any) -> None:
     for path, value in runtime_env_secret_paths(runtime):
         problem = secret_ref_error(value)
         if problem is not None:
-            raise ValueError(f"{path}: a secret reference {problem}.")
+            raise mistake(
+                f"{path}: a secret reference {problem}.", "secret-reference", path
+            )
         if not _current_document_trusted():
-            raise ValueError(_untrusted_secret_error(path, value["secret"]))
+            raise mistake(
+                _untrusted_secret_error(path, value["secret"]),
+                "secret-not-allowed",
+                path,
+            )
 
 
 def _check_param_secrets(
@@ -1708,15 +1868,25 @@ def _check_param_secrets(
         if id(value) in allowed and has_secret_key(value):
             problem = secret_ref_error(value)
             if problem is not None:
-                raise ValueError(f"{label}: {field}: a secret reference {problem}.")
+                raise mistake(
+                    f"{label}: {field}: a secret reference {problem}.",
+                    "secret-reference",
+                    field,
+                )
             if not _current_document_trusted():
-                raise ValueError(_untrusted_secret_error(label, value["secret"]))
+                raise mistake(
+                    _untrusted_secret_error(label, value["secret"]),
+                    "secret-not-allowed",
+                    field,
+                )
             return
         if is_secret_ref(value):
-            raise ValueError(
+            raise mistake(
                 f"{label}: {field} is a {{secret: ...}} value, which is allowed only "
                 "as a value in an http effect's params.headers (or a subprocess "
-                "tool's runtime.plugins.<name>.env)."
+                "tool's runtime.plugins.<name>.env).",
+                "secret-reference",
+                field,
             )
         if isinstance(value, dict):
             for key, item in value.items():
@@ -1766,12 +1936,15 @@ def _check_cel_params(
 
     problems = static_param_errors(params, has_params_json=has_params_json)
     if problems:
-        raise ValueError(
-            f"Tool effect '{name}' (cel) at '{effect_path}': " + "; ".join(problems)
+        raise mistake(
+            f"Tool effect '{name}' (cel) at '{effect_path}': " + "; ".join(problems),
+            "invalid-params",
+            "params",
         )
     expr = str(params["expr"])
-    validate_cel_expr(expr, effect_path=effect_path, extra_names=loop_names)
-    validate_cel_syntax(expr, effect_path=effect_path, effect_name=name)
+    with in_field("params.expr"):
+        validate_cel_expr(expr, effect_path=effect_path, extra_names=loop_names)
+        validate_cel_syntax(expr, effect_path=effect_path, effect_name=name)
 
 
 def _compile_tool(
@@ -1784,12 +1957,15 @@ def _compile_tool(
     """Compile a tool effect."""
     name = effect.get("name")
     if not name:
-        raise ValueError(f"Tool effect at '{effect_path}' is missing 'name'.")
+        raise mistake(
+            f"Tool effect at '{effect_path}' is missing 'name'.", "missing-key"
+        )
 
     provider = effect.get("provider")
     if not isinstance(provider, str) or not provider.strip():
-        raise ValueError(
-            f"Tool effect '{name}' at '{effect_path}' is missing required field 'provider'."
+        raise mistake(
+            f"Tool effect '{name}' at '{effect_path}' is missing required field 'provider'.",
+            "missing-key",
         )
 
     params = effect.get("params") or {}
@@ -1798,9 +1974,11 @@ def _compile_tool(
 
     params_json = effect.get("params_json")
     if params_json is not None and not isinstance(params_json, str):
-        raise ValueError(
+        raise mistake(
             f"Tool effect '{name}' at '{effect_path}' has invalid 'params_json': "
-            "expected a string (a Mustache template that renders to JSON)."
+            "expected a string (a Mustache template that renders to JSON).",
+            "wrong-type",
+            "params_json",
         )
 
     prompt = effect.get("prompt")
@@ -1819,8 +1997,11 @@ def _compile_tool(
 
         problems = agent_param_errors(params)
         if problems:
-            raise ValueError(
-                f"Tool effect '{name}' (agent) at '{effect_path}': " + "; ".join(problems)
+            raise mistake(
+                f"Tool effect '{name}' (agent) at '{effect_path}': "
+                + "; ".join(problems),
+                "invalid-params",
+                "params",
             )
     _check_param_secrets(
         params,
@@ -1862,8 +2043,11 @@ def _compile_tool(
             params, params_json=params_json, trusted=_current_document_trusted()
         )
         if problems:
-            raise ValueError(
-                f"Tool effect '{name}' (http) at '{effect_path}': " + "; ".join(problems)
+            raise mistake(
+                f"Tool effect '{name}' (http) at '{effect_path}': "
+                + "; ".join(problems),
+                "invalid-params",
+                "params",
             )
 
     # A network-tagged tool that can also write a local file (#604): only
@@ -1873,16 +2057,21 @@ def _compile_tool(
 
         problems = comfyui_param_errors(params, trusted=_current_document_trusted())
         if problems:
-            raise ValueError(
-                f"Tool effect '{name}' (comfyui) at '{effect_path}': " + "; ".join(problems)
+            raise mistake(
+                f"Tool effect '{name}' (comfyui) at '{effect_path}': "
+                + "; ".join(problems),
+                "invalid-params",
+                "params",
             )
     if provider.strip().lower() == "s3":
         from ..plugins.s3_tool import static_param_errors as s3_param_errors
 
         problems = s3_param_errors(params, trusted=_current_document_trusted())
         if problems:
-            raise ValueError(
-                f"Tool effect '{name}' (s3) at '{effect_path}': " + "; ".join(problems)
+            raise mistake(
+                f"Tool effect '{name}' (s3) at '{effect_path}': " + "; ".join(problems),
+                "invalid-params",
+                "params",
             )
 
     # The document's trust, whatever the provider: a profile may switch a
@@ -1909,8 +2098,11 @@ def _compile_tool(
             confine_to=confine_to,
         )
         if problems:
-            raise ValueError(
-                f"Tool effect '{name}' (systemone) at '{effect_path}': " + "; ".join(problems)
+            raise mistake(
+                f"Tool effect '{name}' (systemone) at '{effect_path}': "
+                + "; ".join(problems),
+                "invalid-params",
+                "params",
             )
 
     timeout_ms = compile_timeout_ms(
@@ -1996,7 +2188,9 @@ def _compile_agent_prompt_file(
             try:
                 reject_overlay_prompt(overlay, prompt_from_file=prompt_file is not None)
             except ValueError as exc:
-                raise ValueError(f"{effect_path}: {exc}") from exc
+                raise mistake(
+                    f"{effect_path}: {exc}", "invalid-params", "params_json"
+                ) from exc
     return prompt_file
 
 
@@ -2012,7 +2206,9 @@ def _compile_use(
 
     name = effect.get("name")
     if not name:
-        raise ValueError(f"Use effect at '{effect_path}' is missing 'name'.")
+        raise mistake(
+            f"Use effect at '{effect_path}' is missing 'name'.", "missing-key"
+        )
     resume = _resume_mode(effect, label="Use", effect_path=effect_path)
 
     ref = effect.get("ref")
@@ -2035,15 +2231,17 @@ def _compile_use(
     ]
 
     if not set_fields:
-        raise ValueError(
+        raise mistake(
             f"Use effect '{name}' at '{effect_path}' requires exactly one of "
             "'ref' (curation library lookup), 'path' (filesystem), "
-            "'orchestration' (deprecated), or 'inline' (Mustache template yielding YAML)."
+            "'orchestration' (deprecated), or 'inline' (Mustache template yielding YAML).",
+            "missing-key",
         )
     if len(set_fields) > 1:
-        raise ValueError(
+        raise mistake(
             f"Use effect '{name}' at '{effect_path}' has multiple reference fields set "
-            f"({', '.join(set_fields)}). Specify exactly one of ref/path/orchestration/inline."
+            f"({', '.join(set_fields)}). Specify exactly one of ref/path/orchestration/inline.",
+            "conflicting-keys",
         )
 
     if has_orch:
@@ -2076,25 +2274,30 @@ def _compile_use(
     for input_name, value in (inputs or {}).items():
         label = f"Use effect '{name}' input '{input_name}'"
         if reference_with_default_mistake(value):
-            raise ValueError(
+            raise mistake(
                 f"{label} at '{effect_path}': a use input's reference is "
                 "{from: <path>}, optionally with 'as'; it takes no 'default' -- "
                 "a path that resolves to nothing passes null, and fails the use "
-                "when the child's interface marks the input 'required'."
+                "when the child's interface marks the input 'required'.",
+                "misplaced-key",
+                f"inputs.{input_name}",
+                key="default",
             )
         from_path = reference_path(value)
         if from_path is not None:
-            validate_reference_path(
-                from_path,
-                label=label,
-                effect_path=effect_path,
-                loop_names=loop_names,
-            )
-            validate_reference_as(
-                reference_as(value),
-                label=label,
-                effect_path=effect_path,
-            )
+            with in_field(f"inputs.{input_name}.from"):
+                validate_reference_path(
+                    from_path,
+                    label=label,
+                    effect_path=effect_path,
+                    loop_names=loop_names,
+                )
+            with in_field(f"inputs.{input_name}.as"):
+                validate_reference_as(
+                    reference_as(value),
+                    label=label,
+                    effect_path=effect_path,
+                )
 
     # Canonical form is `name: {path: ...}`; the bare-string shorthand
     # `name: prime.x.value` normalizes to the same thing (see core.outputs).
@@ -2146,19 +2349,21 @@ def _compile_yield(effect: dict[str, Any], *, effect_path: str) -> YieldDefiniti
     """Compile a ``yield`` effect — a prompt as a value, no model call (#396)."""
     name = effect.get("name")
     if not name:
-        raise ValueError("Yield effect is missing 'name'.")
+        raise mistake("Yield effect is missing 'name'.", "missing-key")
 
     forbidden = [key for key in _YIELD_FORBIDDEN_KEYS if key in effect]
     if forbidden:
-        raise ValueError(
+        raise mistake(
             f"Yield effect '{name}' does not accept "
             f"{', '.join(repr(k) for k in forbidden)} — a yield effect never "
-            "calls a model."
+            "calls a model.",
+            "misplaced-key",
+            key=forbidden[0],
         )
 
     template_raw = effect.get("template")
     if template_raw is None:
-        raise ValueError(f"Yield effect '{name}' must have 'template'.")
+        raise mistake(f"Yield effect '{name}' must have 'template'.", "missing-key")
     template = resolve_text_or_file(
         template_raw,
         field=f"{effect_path}.template",
@@ -2167,7 +2372,11 @@ def _compile_yield(effect: dict[str, Any], *, effect_path: str) -> YieldDefiniti
         file_cache=_current_file_cache(),
     )
     if not template.strip():
-        raise ValueError(f"Yield effect '{name}': 'template' must not be empty.")
+        raise mistake(
+            f"Yield effect '{name}': 'template' must not be empty.",
+            "invalid-value",
+            "template",
+        )
     _check_templates(template, effect_path=effect_path, field="template", allow_partials=True)
 
     inputs = effect.get("inputs")
@@ -2216,24 +2425,32 @@ def _compile_report(
 
     message = effect.get("message")
     if not isinstance(message, str) or not message.strip():
-        raise ValueError(
-            f"Report effect at '{effect_path}' must have a non-empty 'message'."
+        raise mistake(
+            f"Report effect at '{effect_path}' must have a non-empty 'message'.",
+            "missing-key",
+            "message",
         )
     _check_templates(message, effect_path=effect_path, field="message", allow_partials=True)
 
     level_raw = effect.get("level", "info")
     level = str(level_raw).strip().lower()
     if level not in ("info", "warning"):
-        raise ValueError(
+        raise mistake(
             f"Report effect at '{effect_path}' has invalid 'level' {level_raw!r} "
-            "-- expected 'info' or 'warning'."
+            "-- expected 'info' or 'warning'.",
+            "invalid-value",
+            "level",
         )
 
     data_raw = effect.get("data")
     data: dict[str, Any] | None = None
     if data_raw is not None:
         if not isinstance(data_raw, dict):
-            raise ValueError(f"Report effect at '{effect_path}': 'data' must be an object.")
+            raise mistake(
+                f"Report effect at '{effect_path}': 'data' must be an object.",
+                "wrong-type",
+                "data",
+            )
         _check_report_data_leaves(
             data_raw,
             name=valid_name,
@@ -2275,7 +2492,7 @@ def _compile_dispatch_file(
             trusted=_current_document_trusted(),
         )
     except PromptFileError as exc:
-        raise ValueError(str(exc)) from exc
+        raise ValueError(*exc.args) from exc
 
 
 def _compile_prompt(
@@ -2287,16 +2504,18 @@ def _compile_prompt(
     """Compile a prompt effect with full spec support."""
     name = effect.get("name")
     if not name:
-        raise ValueError("Prompt effect is missing 'name'.")
+        raise mistake("Prompt effect is missing 'name'.", "missing-key")
 
     # Prompt type (read early — affects input form requirements)
     prompt_type_raw = str(effect.get("prompt_type") or "text").strip().lower()
 
     if prompt_type_raw == "image":
-        raise ValueError(
+        raise mistake(
             f"Prompt '{name}': prompt_type 'image' is no longer supported. "
             "Use a tool effect with provider: comfyui instead. "
-            "See the orchestration reference for migration instructions."
+            "See the orchestration reference for migration instructions.",
+            "invalid-value",
+            "prompt_type",
         )
 
     # Primary input form: template or messages
@@ -2359,7 +2578,9 @@ def _compile_prompt(
         messages = tuple(compiled_messages)
 
     if not template and template_file is None and not messages:
-        raise ValueError(f"Prompt '{name}' must have 'template' or 'messages'.")
+        raise mistake(
+            f"Prompt '{name}' must have 'template' or 'messages'.", "missing-key"
+        )
     _check_templates(template, effect_path=effect_path, field="template", allow_partials=True)
     for index, message in enumerate(messages or ()):
         if message.file is not None:
@@ -2388,8 +2609,9 @@ def _compile_prompt(
         schema = None
 
     if prompt_type in ("json", "object", "array") and schema is None:
-        raise ValueError(
-            f"Prompt '{name}': prompt_type '{prompt_type}' requires a 'schema' field."
+        raise mistake(
+            f"Prompt '{name}': prompt_type '{prompt_type}' requires a 'schema' field.",
+            "missing-key",
         )
 
     if schema is not None:
@@ -2397,7 +2619,11 @@ def _compile_prompt(
 
         malformed = schema_well_formedness_error(schema)
         if malformed is not None:
-            raise ValueError(f"Prompt '{name}': schema is not a valid JSON Schema: {malformed}")
+            raise mistake(
+                f"Prompt '{name}': schema is not a valid JSON Schema: {malformed}",
+                "invalid-schema",
+                "schema",
+            )
 
     # Model configuration
     model = effect.get("model")

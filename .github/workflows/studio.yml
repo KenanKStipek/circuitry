@@ -20,6 +20,11 @@ on:
       - master
     paths: *paths
 
+# A push ends the run for the commit before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -103,7 +108,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: studio
+          workspaces: |
+            studio
+            electricity
 
       # The app holds the built page, so the page comes first.
       - name: build the page
@@ -115,6 +122,14 @@ jobs:
       - run: cargo fmt --check
 
       - run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # The tests of the runs start a real one, where electricity runs.
+      - name: build electricity
+        if: runner.os != 'Windows'
+        working-directory: electricity
+        run: |
+          cargo build -p electricity-cli
+          echo "STUDIO_TEST_ELECTRICITY=$PWD/target/debug/electricity" >> "$GITHUB_ENV"
 
       # On Windows the test program of a crate that links Tauri doesn't start:
       # it lacks the manifest that the app itself gets. The core has none of that.

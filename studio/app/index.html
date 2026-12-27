@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width" />
-    <!-- Without a nonce, UI SDK adds its styles as style sheet objects, which the policy allows. -->
-    <meta property="csp-nonce" />
+    <!-- The editor adds its styles as an element. Tauri puts the number here that the policy lets in with. -->
+    <meta property="csp-nonce" nonce="__TAURI_STYLE_NONCE__" />
     <title>Circuitry Studio</title>
   </head>
   <body>
