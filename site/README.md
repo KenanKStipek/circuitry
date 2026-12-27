@@ -2,7 +2,7 @@
 
 <https://kenankstipek.github.io/circuitry/>
 
-One page: `index.html`, `style.css`, and three small scripts that it also works without. There is nothing to build. `scripts/build-site.sh` puts it together with what it links to: the installer, the guidebook's PDF and EPUB, the icons and the social picture from `docs/assets/brand`, and the video, which is an asset of the release `site-assets` so that the repository stays small.
+One page: `index.html`, `style.css`, and two small scripts that it also works without. There is nothing to build. `scripts/build-site.sh` puts it together with what it links to: the installer, the guidebook's PDF and EPUB, the icons and the social picture from `docs/assets/brand`, and the video, which is an asset of the release `site-assets` so that the repository stays small.
 
 To look at it:
 
