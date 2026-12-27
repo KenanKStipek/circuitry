@@ -11,13 +11,13 @@ Requires pandoc (3.x) and, for the two PDFs, xelatex; docs/guidebook/build.md
 says with which packages and fonts.
 
 The chapters stay ordinary GitHub-flavoured markdown; this script only
-assembles them: the dedication, the acknowledgements and the preface of
-`front.md`, the first chapter, the parts (Part II with its opening), the
-appendices, and the index of `index-entries.yml`. It shifts every chapter
-heading down one level so the parts are on top, and rewrites cross-chapter
-links into in-book anchors and repo-relative links into GitHub URLs. A
-picture's text in brackets becomes its caption. The page itself is
-`guidebook/book.tex`.
+assembles them: the dedication, the acknowledgements, the preface and the
+drawing of the language of `front.md`, the first chapter, the parts (Part II
+with its opening), the appendices, and the index of `index-entries.yml`. It
+shifts every chapter heading down one level so the parts are on top, and
+rewrites cross-chapter links into in-book anchors and repo-relative links into
+GitHub URLs. A picture's text in brackets becomes its caption. The page itself
+is `guidebook/book.tex`.
 """
 
 from __future__ import annotations
@@ -42,7 +42,6 @@ from guidebook import pages, pictures
 
 ROOT = Path(__file__).resolve().parent.parent
 GUIDEBOOK = ROOT / "docs" / "guidebook"
-FIGURE = ROOT / "docs" / "assets" / "shape-of-the-language.svg"
 ASSETS = ROOT / "docs" / "assets" / "guidebook"
 COVER = ASSETS / "cover.png"
 INDEX = GUIDEBOOK / "index-entries.yml"
@@ -59,7 +58,7 @@ ISBN = ""
 
 FRONT = "front.md"
 # What `front.md` consists of, as its comments name them, in this order.
-FRONT_PIECES = ("dedication", "acknowledgements", "preface")
+FRONT_PIECES = ("dedication", "acknowledgements", "preface", "shape")
 
 # The chapters by part; the first one stands before Part I. A part's opening,
 # where it has one, is a file of its own whose first heading is the part's.
@@ -297,7 +296,6 @@ def _unnumbered(md: str) -> str:
 
 
 def assemble(
-    include_figure: Path | None,
     *,
     for_epub: bool = False,
     paper: bool = False,
@@ -345,10 +343,7 @@ def assemble(
     out.append(front_piece("preface"))
     if paper:
         out.append(f"{WHERE_THE_FILES_ARE}\n\n")
-    if include_figure is not None and for_epub:
-        out.append(f"![Circuitry — the shape of the language]({include_figure})\n\n")
-    elif include_figure is not None:
-        out.append(_latex(f"\\sidewayspage{{{include_figure}}}"))
+    out.append(front_piece("shape"))
     if not for_epub:
         out.append(_latex("\\mainmatter"))
 
@@ -444,63 +439,6 @@ h1 { page-break-before: always; }
 """
 
 
-def _find_chrome() -> str | None:
-    for name in ("chromium", "chromium-browser", "google-chrome", "chrome"):
-        found = shutil.which(name)
-        if found:
-            return found
-    for candidate in sorted(
-        Path("/opt/pw-browsers").glob("chromium-*/chrome-linux/chrome")
-    ):
-        return str(candidate)
-    return None
-
-
-def _rasterise(svg: Path, png: Path) -> bool:
-    """SVG → PNG via rsvg-convert, else headless Chromium (trimmed), else give up."""
-    rsvg = shutil.which("rsvg-convert")
-    if rsvg:
-        subprocess.run(
-            [rsvg, "-z", "2", "-o", str(png), str(svg)],
-            check=False,
-            capture_output=True,
-        )
-        return png.exists()
-    chrome = _find_chrome()
-    if chrome is None:
-        return False
-    width, height = 1548, 729
-    match = re.search(
-        r'viewBox="([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+)"',
-        svg.read_text(encoding="utf-8"),
-    )
-    if match:
-        width, height = int(float(match.group(3))), int(float(match.group(4)))
-    subprocess.run(
-        [
-            chrome,
-            "--headless",
-            "--no-sandbox",
-            "--disable-gpu",
-            "--hide-scrollbars",
-            "--force-device-scale-factor=2",
-            f"--window-size={width + 40},{height + 40}",
-            f"--screenshot={png}",
-            svg.resolve().as_uri(),
-        ],
-        check=False,
-        capture_output=True,
-    )
-    convert = shutil.which("magick") or shutil.which("convert")
-    if png.exists() and convert:
-        subprocess.run(
-            [convert, str(png), "-trim", "+repage", str(png)],
-            check=False,
-            capture_output=True,
-        )
-    return png.exists()
-
-
 def _run(command: list[str], *, cwd: Path | None = None, stdin: str | None = None) -> str:
     done = subprocess.run(command, cwd=cwd, input=stdin, capture_output=True, text=True, check=False)
     if done.returncode:
@@ -515,11 +453,7 @@ def _read_by_pandoc(md: str, work: Path) -> pages.Node:
 
 
 def _build_epub(target: Path, work: Path, entries: Sequence[book_index.Entry]) -> None:
-    figure: Path | None = work / "shape-of-the-language.png"
-    if figure is not None and not _rasterise(FIGURE, figure):
-        figure = None
-        print("figure: skipped (no rsvg-convert or Chromium found)", file=sys.stderr)
-    document = _read_by_pandoc(assemble(figure, for_epub=True, entries=entries), work)
+    document = _read_by_pandoc(assemble(for_epub=True, entries=entries), work)
     document = pages.with_marks(document, lambda number: {"t": "Span", "c": [[f"ix{number}", [], []], []]})
     css = work / "epub.css"
     css.write_text(EPUB_CSS, encoding="utf-8")
@@ -540,14 +474,14 @@ def _build_pdf(target: Path, work: Path, entries: Sequence[book_index.Entry], *,
         if source.suffix != ".svg":
             pictures.photo_to_gray(source, made)
         else:
-            pictures.to_pdf(source, made)
+            drawing = work / source.name
+            drawing.write_text(pictures.for_paper(source.read_text(encoding="utf-8")), encoding="utf-8")
+            pictures.to_pdf(drawing, made)
             if paper:
                 pictures.to_gray(made)
         return made.name
 
-    figure = work / FIGURE.name
-    figure.write_text(pictures.for_paper(FIGURE.read_text(encoding="utf-8"), gray=paper), encoding="utf-8")
-    text = room_for_blocks(assemble(Path(picture(figure)), paper=paper, entries=entries))
+    text = room_for_blocks(assemble(paper=paper, entries=entries))
     hidden: list[str] = []
     document = pages.for_pages(
         _read_by_pandoc(text, work),
@@ -568,7 +502,10 @@ def _build_pdf(target: Path, work: Path, entries: Sequence[book_index.Entry], *,
     latex = latex.replace(r"\endlastfoot", r"\endfoot")
     (work / "book.tex").write_text(pages.show_hidden(latex, hidden), encoding="utf-8")
     _typeset(work, entries)
-    shutil.copyfile(work / "book.pdf", target)
+    if paper:
+        pictures.without_metadata(work / "book.pdf", target)
+    else:
+        shutil.copyfile(work / "book.pdf", target)
 
 
 def _typeset(work: Path, entries: Sequence[book_index.Entry]) -> None:

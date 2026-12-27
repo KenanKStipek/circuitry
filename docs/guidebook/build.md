@@ -10,11 +10,11 @@ python scripts/build-guidebook.py --print    # circuitry-guidebook-print.pdf, th
 python scripts/build-guidebook.py --out DIR  # somewhere else
 ```
 
-The PDF for the screen and the one for print have the same page, 7 x 10 inches, and the same text. `--print` differs in what a printer needs: everything is black or gray, nothing is a link, and where a link would lead stands in brackets behind it. The script then reads the finished file and says what a printer would send back: a wrong size, color, see-through parts, fonts that aren't in the file, pictures of less than 300 dots per inch, lines thinner than half a point, an odd number of pages. The file isn't kept in the repository.
+The PDF for the screen and the one for print have the same page, 7 x 10 inches, and the same text. `--print` differs in what a printer needs: everything is black or gray, nothing is a link, and where a link would lead stands in brackets behind it. The script then reads the finished file and says what a printer would send back: a wrong size, color, see-through parts, fonts that aren't in the file, pictures of less than 300 dots per inch, lines thinner than 0.75 points, letters smaller than 7 points, gray areas lighter than 10 %, anything on its side, a title or an author in the file's metadata, an odd number of pages. The measures are those of [Amazon's KDP](https://kdp.amazon.com/en_US/help/topic/G201857950), read on December 27, 2026. The file isn't kept in the repository.
 
 You need:
 
-- [pandoc](https://pandoc.org/) 3.x for everything, and `rsvg-convert` for the figures, which are SVG files in `docs/assets/guidebook/`. (Without it, the EPUB's figure of the whole language is made by a Chromium on your `PATH`, or left out.)
+- [pandoc](https://pandoc.org/) 3.x for everything, and for the two PDFs `rsvg-convert`, which reads the figures. They are SVG files in `docs/assets/guidebook/`, at most 525 pixels wide, with letters of 9.5 pixels or more: a pixel is 0.75 points on the page. The build makes lines thinner than one pixel, and grays lighter than 10 %, as strong as a printer needs them.
 - `xelatex`, Charter (`XCharter`) and DejaVu for the two PDFs. On Debian and Ubuntu: `texlive-xetex texlive-latex-extra texlive-fonts-extra fonts-dejavu librsvg2-bin`. With TinyTeX, add what it lacks: `tlmgr install xcharter titlesec fvextra newunicodechar caption`, and install the DejaVu fonts.
 - the Python packages `pypdf` and `pillow` for `--print`; `requirements-dev.txt` has them, for Python 3.11 or newer.
 
@@ -28,7 +28,7 @@ The page itself is in `scripts/guidebook/`: `book.tex` is the template with face
 
 ## What the assembly does
 
-It puts the dedication, the acknowledgements and the preface of [`front.md`](front.md) at the front, and the version of Circuitry on the page behind the title; shifts every chapter heading down one level so that the parts are on top; begins Part II with [its opening](part-2.md); rewrites links between chapters into in-book anchors and links into the rest of the repository into GitHub URLs; makes the text of a figure its caption; and adds the appendices and the index. The chapters themselves are not modified, and this folder's index page is not in the book.
+It puts the dedication, the acknowledgements, the preface and the drawing of the whole language, all from [`front.md`](front.md), at the front, and the version of Circuitry on the page behind the title; shifts every chapter heading down one level so that the parts are on top; begins Part II with [its opening](part-2.md); rewrites links between chapters into in-book anchors and links into the rest of the repository into GitHub URLs; makes the text of a figure its caption; and adds the appendices and the index. The chapters themselves are not modified, and this folder's index page is not in the book.
 
 ## The appendices from the code
 
