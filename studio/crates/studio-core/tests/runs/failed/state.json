@@ -1,0 +1,153 @@
+{
+ "input": {},
+ "runtime": {
+  "last_run": {
+   "run_id": "c03253e1-337d-49e1-81d8-d58e8377b562",
+   "orchestration_path": "checks.yml",
+   "document_hash": "24ee9c5fb36ee45fea2207a8d95339d1fb63ae5cd02c3a78c325d577cbb36263",
+   "dry_run": false,
+   "validate_only": false,
+   "verbose": false,
+   "started_at": "2026-12-27T01:21:24.243542+00:00",
+   "completed_at": "2026-12-27T01:21:24.415123+00:00",
+   "totals": {
+    "wall_time_s": 0.196140208,
+    "effects_run": 6,
+    "tokens_sent": 58,
+    "tokens_received": 5,
+    "cost_usd": null
+   }
+  },
+  "plugins": {
+   "contract_version": "1",
+   "configured": [],
+   "loaded": [],
+   "events": []
+  }
+ },
+ "_run_id": "c03253e1-337d-49e1-81d8-d58e8377b562",
+ "_timestamp": "20261227_012124",
+ "prime": {
+  "value": false,
+  "meta": {
+   "created_at": "2026-12-27T01:21:24.288316+00:00",
+   "completed_at": "2026-12-27T01:21:24.413011+00:00",
+   "adapter": "scripted",
+   "model": "scripted-model",
+   "tokens_sent": null,
+   "tokens_received": null,
+   "error": "prime.check: check.coverage: /bin/ls failed (exit 1): ls: there-is-no-report: No such file or directory",
+   "flow": "chain",
+   "dry_run": false,
+   "labels": null
+  },
+  "intake": {
+   "value": "Format and coverage.",
+   "meta": {
+    "created_at": "2026-12-27T01:21:24.288772+00:00",
+    "completed_at": "2026-12-27T01:21:24.290000+00:00",
+    "adapter": "scripted",
+    "model": "scripted-model",
+    "model_reason": "default",
+    "prompt_type": "text",
+    "prompt_sent": "Which checks does this change need?",
+    "prompt_sent_sha256": "e85ae5461d15066fb5096e32350f705ca0009c093d4078bdeab81223cabf5630",
+    "prompt_chars": 35,
+    "tokens_sent": 58,
+    "tokens_received": 5,
+    "tokens_sent_total": 58,
+    "tokens_received_total": 5,
+    "error": null,
+    "dry_run": false,
+    "fallback_attempts": [
+     {
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "status": "succeeded",
+      "error": null,
+      "tokens_sent": 58,
+      "tokens_received": 5
+     }
+    ],
+    "fallback_recovered": false,
+    "waiting_for": null
+   }
+  },
+  "check": {
+   "value": false,
+   "meta": {
+    "created_at": "2026-12-27T01:21:24.290147+00:00",
+    "completed_at": "2026-12-27T01:21:24.412830+00:00",
+    "adapter": "scripted",
+    "model": "scripted-model",
+    "tokens_sent": null,
+    "tokens_received": null,
+    "error": "check.coverage: /bin/ls failed (exit 1): ls: there-is-no-report: No such file or directory",
+    "flow": "tree",
+    "dry_run": false,
+    "labels": null
+   },
+   "format": {
+    "value": "",
+    "meta": {
+     "created_at": "2026-12-27T01:21:24.290671+00:00",
+     "completed_at": "2026-12-27T01:21:24.412572+00:00",
+     "provider": "shell",
+     "error": null,
+     "stdout": "",
+     "stderr": "",
+     "exit_code": 0,
+     "waiting_for": null,
+     "params_rendered": {
+      "command": "sleep",
+      "args": [
+       "0.1"
+      ],
+      "allowed_commands": [
+       "sleep"
+      ]
+     },
+     "binary": "/bin/sleep",
+     "raw": {
+      "args": [
+       "0.1"
+      ],
+      "cwd": null,
+      "binary": "/bin/sleep"
+     }
+    }
+   },
+   "coverage": {
+    "value": null,
+    "meta": {
+     "created_at": "2026-12-27T01:21:24.299210+00:00",
+     "completed_at": "2026-12-27T01:21:24.312738+00:00",
+     "provider": "shell",
+     "error": "/bin/ls failed (exit 1): ls: there-is-no-report: No such file or directory",
+     "stdout": null,
+     "stderr": null,
+     "exit_code": 1,
+     "waiting_for": null,
+     "params_rendered": {
+      "command": "ls",
+      "args": [
+       "there-is-no-report"
+      ],
+      "allowed_commands": [
+       "ls"
+      ]
+     }
+    }
+   }
+  },
+  "cleaned_up": {
+   "value": "The folder is empty again.",
+   "meta": {
+    "created_at": "2026-12-27T01:21:24.412929+00:00",
+    "completed_at": "2026-12-27T01:21:24.412975+00:00",
+    "error": null,
+    "dry_run": false
+   }
+  }
+ }
+}

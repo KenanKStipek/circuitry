@@ -1,0 +1,662 @@
+{
+ "input": {
+  "issue": "parse_duration(\"1h30m\") raises ValueError: invalid duration. \"90m\" works.\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    m = re.fullmatch(r\"(\\d+)([hms])\", text)\n    if not m:\n        raise ValueError(f\"invalid duration: {text}\")\n    return int(m[1]) * UNIT[m[2]]\n"
+ },
+ "runtime": {
+  "last_run": {
+   "run_id": "c23f7201-39ad-44f1-926e-c994e67b4651",
+   "orchestration_path": "issue.yml",
+   "document_hash": "f6dfaae6184fc4993603b2c45e82f2c0669d7a01da979834fcd73eb69e52ee04",
+   "dry_run": false,
+   "validate_only": false,
+   "verbose": false,
+   "started_at": "2026-12-24T21:09:43.442321+00:00",
+   "completed_at": "2026-12-24T21:11:05.502070+00:00",
+   "label": "parse_duration",
+   "totals": {
+    "wall_time_s": 82.07198841683567,
+    "effects_run": 19,
+    "tokens_sent": 63496,
+    "tokens_received": 3768,
+    "tokens_cached_in": 9735,
+    "tokens_cache_write": 53731,
+    "cost_usd": 0.1997199
+   }
+  },
+  "plugins": {
+   "contract_version": "1",
+   "configured": [],
+   "loaded": [],
+   "events": []
+  }
+ },
+ "_run_id": "c23f7201-39ad-44f1-926e-c994e67b4651",
+ "_timestamp": "20261224_210943",
+ "prime": {
+  "value": true,
+  "meta": {
+   "created_at": "2026-12-24T21:09:43.520010+00:00",
+   "completed_at": "2026-12-24T21:11:05.501850+00:00",
+   "adapter": "claude_code",
+   "model": "sonnet",
+   "tokens_sent": null,
+   "tokens_received": null,
+   "error": null,
+   "flow": "chain",
+   "dry_run": false,
+   "labels": null
+  },
+  "goal": {
+   "value": "Resolve this issue: parse_duration(\"1h30m\") raises ValueError: invalid duration. \"90m\" works.\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    m = re.fullmatch(r\"(\\d+)([hms])\", text)\n    if not m:\n        raise ValueError(f\"invalid duration: {text}\")\n    return int(m[1]) * UNIT[m[2]]\n",
+   "meta": {
+    "created_at": "2026-12-24T21:09:43.520253+00:00",
+    "completed_at": "2026-12-24T21:09:43.520622+00:00",
+    "error": null,
+    "dry_run": false
+   }
+  },
+  "triage": {
+   "value": {
+    "result": true,
+    "branch": "then",
+    "effects": [
+     {
+      "index": 0,
+      "type": "LoopDefinition",
+      "name": "fix"
+     },
+     {
+      "index": 1,
+      "type": "ReflectorDefinition",
+      "name": "follow_up"
+     }
+    ]
+   },
+   "meta": {
+    "created_at": "2026-12-24T21:09:43.520977+00:00",
+    "completed_at": "2026-12-24T21:11:05.501163+00:00",
+    "error": null,
+    "mode": "model",
+    "threshold": 0.5,
+    "labels": null,
+    "condition_result": true,
+    "branch": "then",
+    "answer": "yes",
+    "adapter": "claude_code",
+    "model": "sonnet",
+    "tokens_sent": 3903,
+    "tokens_received": 4,
+    "tokens_cached_in": 649,
+    "tokens_cache_write": 3252
+   },
+   "fix": {
+    "value": {
+     "iterations": 3,
+     "termination": {
+      "reason": "condition_false"
+     },
+     "effects_by_iteration": [
+      {
+       "executed_effects": [
+        {
+         "type": "PromptDefinition",
+         "name": "patch"
+        },
+        {
+         "type": "PromptDefinition",
+         "name": "review"
+        }
+       ],
+       "count": 2
+      },
+      {
+       "executed_effects": [
+        {
+         "type": "PromptDefinition",
+         "name": "patch"
+        },
+        {
+         "type": "PromptDefinition",
+         "name": "review"
+        }
+       ],
+       "count": 2
+      },
+      {
+       "executed_effects": [
+        {
+         "type": "PromptDefinition",
+         "name": "patch"
+        },
+        {
+         "type": "PromptDefinition",
+         "name": "review"
+        }
+       ],
+       "count": 2
+      }
+     ]
+    },
+    "meta": {
+     "created_at": "2026-12-24T21:09:48.881161+00:00",
+     "completed_at": "2026-12-24T21:10:44.308689+00:00",
+     "error": null,
+     "max_iterations": 5,
+     "min_iterations": 1,
+     "labels": null,
+     "mode": "model",
+     "progress": {
+      "done": 3,
+      "total": 5,
+      "elapsed_s": 51.50439962488599,
+      "eta_s": 34.33626641659066
+     },
+     "answer": "no",
+     "adapter": "claude_code",
+     "model": "sonnet",
+     "tokens_sent": 3875,
+     "tokens_received": 3,
+     "tokens_cached_in": 649,
+     "tokens_cache_write": 3224,
+     "tokens_sent_total": 11954,
+     "tokens_received_total": 59,
+     "tokens_cached_in_total": 1947,
+     "tokens_cache_write_total": 10001,
+     "completed_passes": [
+      0,
+      1,
+      2
+     ]
+    },
+    "iter_0": {
+     "patch": {
+      "value": "```python\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    if not re.fullmatch(r\"(\\d+[hms])+\", text):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n```",
+      "meta": {
+       "created_at": "2026-12-24T21:09:48.881925+00:00",
+       "completed_at": "2026-12-24T21:09:54.145929+00:00",
+       "adapter": "claude_code",
+       "model": "sonnet",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "Patch this. Reply with the code only.\nparse_duration(\"1h30m\") raises ValueError: invalid duration. \"90m\" works.\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    m = re.fullmatch(r\"(\\d+)([hms])\", text)\n    if not m:\n        raise ValueError(f\"invalid duration: {text}\")\n    return int(m[1]) * UNIT[m[2]]\n\n\n\n",
+       "prompt_sent_sha256": "4b28dbf2bd574b7a1d9135e4f0e015b00fab178e1a00654c546f2f43e3f53766",
+       "prompt_chars": 325,
+       "tokens_sent": 3870,
+       "tokens_received": 131,
+       "tokens_cached_in": 649,
+       "tokens_cache_write": 3219,
+       "tokens_sent_total": 3870,
+       "tokens_received_total": 131,
+       "tokens_cached_in_total": 649,
+       "tokens_cache_write_total": 3219,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "claude_code",
+         "model": "sonnet",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 3870,
+         "tokens_received": 131,
+         "tokens_cached_in": 649,
+         "tokens_cache_write": 3219
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null,
+       "finish_reason": "end_turn",
+       "cost_usd": 0.014254900000000001
+      }
+     },
+     "review": {
+      "value": "**One change requested: please add a docstring and a test.** The patch as shown has neither, and we need both to merge.\n\nFor example:\n\n```python\ndef parse_duration(text):\n    \"\"\"Convert a duration such as \"1h30m\" to seconds.\n\n    Accepts one or more <integer><unit> pairs, with units h, m or s.\n    Pairs may appear in any order, and repeated units are added together.\n    Raises ValueError for any other input.\n    \"\"\"\n```\n\n```python\nimport pytest\n\ndef test_parse_duration():\n    assert parse_duration(\"45s\") == 45\n    assert parse_duration(\"1h30m\") == 5400\n    assert parse_duration(\"1m1m\") == 120\n    for bad in (\"\", \"10\", \"1d\", \"1h 30m\", \"-5s\"):\n        with pytest.raises(ValueError):\n            parse_duration(bad)\n```\n\nThe docstring and test describe what the code does now, including accepting `1m1m`. I haven't run the test. If the snippet is the whole file, it also needs `import re`.",
+      "meta": {
+       "created_at": "2026-12-24T21:09:54.146616+00:00",
+       "completed_at": "2026-12-24T21:10:01.989698+00:00",
+       "adapter": "claude_code",
+       "model": "sonnet",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "We merge a patch that has a docstring and a test.\nAsk for one change, or approve it.\n```python\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    if not re.fullmatch(r\"(\\d+[hms])+\", text):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n```\n",
+       "prompt_sent_sha256": "eacf7bf11f3d491a15321c060f9a47698ca465ab6d40d477f2d958c387b8a252",
+       "prompt_chars": 342,
+       "tokens_sent": 3875,
+       "tokens_received": 542,
+       "tokens_cached_in": 649,
+       "tokens_cache_write": 3224,
+       "tokens_sent_total": 3875,
+       "tokens_received_total": 542,
+       "tokens_cached_in_total": 649,
+       "tokens_cache_write_total": 3224,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "claude_code",
+         "model": "sonnet",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 3875,
+         "tokens_received": 542,
+         "tokens_cached_in": 649,
+         "tokens_cache_write": 3224
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null,
+       "finish_reason": "end_turn",
+       "cost_usd": 0.0183849
+      }
+     }
+    },
+    "iter_1": {
+     "patch": {
+      "value": "```python\nimport re\n\nimport pytest\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    \"\"\"Convert a duration such as \"1h30m\" to seconds.\n\n    Accepts one or more <integer><unit> pairs, with units h, m or s.\n    Pairs may appear in any order, and repeated units are added together.\n    Raises ValueError for any other input.\n    \"\"\"\n    if not re.fullmatch(r\"(\\d+[hms])+\", text):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n\ndef test_parse_duration():\n    assert parse_duration(\"45s\") == 45\n    assert parse_duration(\"90m\") == 5400\n    assert parse_duration(\"1h30m\") == 5400\n    assert parse_duration(\"1m1m\") == 120\n    for bad in (\"\", \"10\", \"1d\", \"1h 30m\", \"-5s\"):\n        with pytest.raises(ValueError):\n            parse_duration(bad)\n```",
+      "meta": {
+       "created_at": "2026-12-24T21:10:06.377328+00:00",
+       "completed_at": "2026-12-24T21:10:15.545667+00:00",
+       "adapter": "claude_code",
+       "model": "sonnet",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "Patch this. Reply with the code only.\nparse_duration(\"1h30m\") raises ValueError: invalid duration. \"90m\" works.\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    m = re.fullmatch(r\"(\\d+)([hms])\", text)\n    if not m:\n        raise ValueError(f\"invalid duration: {text}\")\n    return int(m[1]) * UNIT[m[2]]\n\n```python\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    if not re.fullmatch(r\"(\\d+[hms])+\", text):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n```\n**One change requested: please add a docstring and a test.** The patch as shown has neither, and we need both to merge.\n\nFor example:\n\n```python\ndef parse_duration(text):\n    \"\"\"Convert a duration such as \"1h30m\" to seconds.\n\n    Accepts one or more <integer><unit> pairs, with units h, m or s.\n    Pairs may appear in any order, and repeated units are added together.\n    Raises ValueError for any other input.\n    \"\"\"\n```\n\n```python\nimport pytest\n\ndef test_parse_duration():\n    assert parse_duration(\"45s\") == 45\n    assert parse_duration(\"1h30m\") == 5400\n    assert parse_duration(\"1m1m\") == 120\n    for bad in (\"\", \"10\", \"1d\", \"1h 30m\", \"-5s\"):\n        with pytest.raises(ValueError):\n            parse_duration(bad)\n```\n\nThe docstring and test describe what the code does now, including accepting `1m1m`. I haven't run the test. If the snippet is the whole file, it also needs `import re`.\n",
+       "prompt_sent_sha256": "426376e6ff0cdcf2030123cd407ff6fbb5a002fa1c5358dfb84b6e4804f5743d",
+       "prompt_chars": 1476,
+       "tokens_sent": 4330,
+       "tokens_received": 780,
+       "tokens_cached_in": 649,
+       "tokens_cache_write": 3679,
+       "tokens_sent_total": 4330,
+       "tokens_received_total": 780,
+       "tokens_cached_in_total": 649,
+       "tokens_cache_write_total": 3679,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "claude_code",
+         "model": "sonnet",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 4330,
+         "tokens_received": 780,
+         "tokens_cached_in": 649,
+         "tokens_cache_write": 3679
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null,
+       "finish_reason": "end_turn",
+       "cost_usd": 0.022584899999999998
+      }
+     },
+     "review": {
+      "value": "**One change:** pass `flags=re.ASCII` to `re.fullmatch`.\n\n```python\nif not re.fullmatch(r\"(\\d+[hms])+\", text, flags=re.ASCII):\n```\n\nIn a `str` pattern, `\\d` matches any Unicode decimal digit, and `int()` converts those too. So `parse_duration(\"١h\")` (Arabic-Indic one) returns `3600`, although the docstring promises `ValueError` for anything other than `<integer><unit>` pairs, where a reader would expect ordinary 0–9. Adding `\"١h\"` to the `bad` tuple will keep it that way.",
+      "meta": {
+       "created_at": "2026-12-24T21:10:15.547597+00:00",
+       "completed_at": "2026-12-24T21:10:22.769986+00:00",
+       "adapter": "claude_code",
+       "model": "sonnet",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "We merge a patch that has a docstring and a test.\nAsk for one change, or approve it.\n```python\nimport re\n\nimport pytest\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    \"\"\"Convert a duration such as \"1h30m\" to seconds.\n\n    Accepts one or more <integer><unit> pairs, with units h, m or s.\n    Pairs may appear in any order, and repeated units are added together.\n    Raises ValueError for any other input.\n    \"\"\"\n    if not re.fullmatch(r\"(\\d+[hms])+\", text):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n\ndef test_parse_duration():\n    assert parse_duration(\"45s\") == 45\n    assert parse_duration(\"90m\") == 5400\n    assert parse_duration(\"1h30m\") == 5400\n    assert parse_duration(\"1m1m\") == 120\n    for bad in (\"\", \"10\", \"1d\", \"1h 30m\", \"-5s\"):\n        with pytest.raises(ValueError):\n            parse_duration(bad)\n```\n",
+       "prompt_sent_sha256": "e6fa0dba487a58a45e4fcad6332209238f14820ac752eb56b911d33259d47bba",
+       "prompt_chars": 931,
+       "tokens_sent": 4111,
+       "tokens_received": 461,
+       "tokens_cached_in": 649,
+       "tokens_cache_write": 3460,
+       "tokens_sent_total": 4111,
+       "tokens_received_total": 461,
+       "tokens_cached_in_total": 649,
+       "tokens_cache_write_total": 3460,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "claude_code",
+         "model": "sonnet",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 4111,
+         "tokens_received": 461,
+         "tokens_cached_in": 649,
+         "tokens_cache_write": 3460
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null,
+       "finish_reason": "end_turn",
+       "cost_usd": 0.018518899999999998
+      }
+     }
+    },
+    "iter_2": {
+     "patch": {
+      "value": "```python\nimport re\n\nimport pytest\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    \"\"\"Convert a duration such as \"1h30m\" to seconds.\n\n    Accepts one or more <integer><unit> pairs, with units h, m or s.\n    Pairs may appear in any order, and repeated units are added together.\n    Raises ValueError for any other input.\n    \"\"\"\n    if not re.fullmatch(r\"(\\d+[hms])+\", text, flags=re.ASCII):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n\ndef test_parse_duration():\n    assert parse_duration(\"45s\") == 45\n    assert parse_duration(\"90m\") == 5400\n    assert parse_duration(\"1h30m\") == 5400\n    assert parse_duration(\"1m1m\") == 120\n    for bad in (\"\", \"10\", \"1d\", \"1h 30m\", \"-5s\", \"١h\"):\n        with pytest.raises(ValueError):\n            parse_duration(bad)\n```",
+      "meta": {
+       "created_at": "2026-12-24T21:10:26.755859+00:00",
+       "completed_at": "2026-12-24T21:10:34.382532+00:00",
+       "adapter": "claude_code",
+       "model": "sonnet",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "Patch this. Reply with the code only.\nparse_duration(\"1h30m\") raises ValueError: invalid duration. \"90m\" works.\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    m = re.fullmatch(r\"(\\d+)([hms])\", text)\n    if not m:\n        raise ValueError(f\"invalid duration: {text}\")\n    return int(m[1]) * UNIT[m[2]]\n\n```python\nimport re\n\nimport pytest\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    \"\"\"Convert a duration such as \"1h30m\" to seconds.\n\n    Accepts one or more <integer><unit> pairs, with units h, m or s.\n    Pairs may appear in any order, and repeated units are added together.\n    Raises ValueError for any other input.\n    \"\"\"\n    if not re.fullmatch(r\"(\\d+[hms])+\", text):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n\ndef test_parse_duration():\n    assert parse_duration(\"45s\") == 45\n    assert parse_duration(\"90m\") == 5400\n    assert parse_duration(\"1h30m\") == 5400\n    assert parse_duration(\"1m1m\") == 120\n    for bad in (\"\", \"10\", \"1d\", \"1h 30m\", \"-5s\"):\n        with pytest.raises(ValueError):\n            parse_duration(bad)\n```\n**One change:** pass `flags=re.ASCII` to `re.fullmatch`.\n\n```python\nif not re.fullmatch(r\"(\\d+[hms])+\", text, flags=re.ASCII):\n```\n\nIn a `str` pattern, `\\d` matches any Unicode decimal digit, and `int()` converts those too. So `parse_duration(\"١h\")` (Arabic-Indic one) returns `3600`, although the docstring promises `ValueError` for anything other than `<integer><unit>` pairs, where a reader would expect ordinary 0–9. Adding `\"١h\"` to the `bad` tuple will keep it that way.\n",
+       "prompt_sent_sha256": "a1274d6a1ff79233097fb7e238aef50ef4b2768b5249471bb0ea806763869b9f",
+       "prompt_chars": 1646,
+       "tokens_sent": 4441,
+       "tokens_received": 654,
+       "tokens_cached_in": 649,
+       "tokens_cache_write": 3790,
+       "tokens_sent_total": 4441,
+       "tokens_received_total": 654,
+       "tokens_cached_in_total": 649,
+       "tokens_cache_write_total": 3790,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "claude_code",
+         "model": "sonnet",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 4441,
+         "tokens_received": 654,
+         "tokens_cached_in": 649,
+         "tokens_cache_write": 3790
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null,
+       "finish_reason": "end_turn",
+       "cost_usd": 0.0217689
+      }
+     },
+     "review": {
+      "value": "**Approve.** The implementation matches the docstring: `fullmatch` rejects partial matches and trailing newlines, `re.ASCII` excludes non-ASCII digits, and repeated units are summed. The tests cover the main accept and reject cases. I reviewed this by reading it and haven't run it.",
+      "meta": {
+       "created_at": "2026-12-24T21:10:34.387316+00:00",
+       "completed_at": "2026-12-24T21:10:40.385631+00:00",
+       "adapter": "claude_code",
+       "model": "sonnet",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "We merge a patch that has a docstring and a test.\nAsk for one change, or approve it.\n```python\nimport re\n\nimport pytest\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    \"\"\"Convert a duration such as \"1h30m\" to seconds.\n\n    Accepts one or more <integer><unit> pairs, with units h, m or s.\n    Pairs may appear in any order, and repeated units are added together.\n    Raises ValueError for any other input.\n    \"\"\"\n    if not re.fullmatch(r\"(\\d+[hms])+\", text, flags=re.ASCII):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n\ndef test_parse_duration():\n    assert parse_duration(\"45s\") == 45\n    assert parse_duration(\"90m\") == 5400\n    assert parse_duration(\"1h30m\") == 5400\n    assert parse_duration(\"1m1m\") == 120\n    for bad in (\"\", \"10\", \"1d\", \"1h 30m\", \"-5s\", \"١h\"):\n        with pytest.raises(ValueError):\n            parse_duration(bad)\n```\n",
+       "prompt_sent_sha256": "13a2fab04519ff77ba5c1a1d82a85fe6b05b8215efe3be2733c6bd54bfe488d4",
+       "prompt_chars": 953,
+       "tokens_sent": 4125,
+       "tokens_received": 307,
+       "tokens_cached_in": 649,
+       "tokens_cache_write": 3474,
+       "tokens_sent_total": 4125,
+       "tokens_received_total": 307,
+       "tokens_cached_in_total": 649,
+       "tokens_cache_write_total": 3474,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "claude_code",
+         "model": "sonnet",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 4125,
+         "tokens_received": 307,
+         "tokens_cached_in": 649,
+         "tokens_cache_write": 3474
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null,
+       "finish_reason": "end_turn",
+       "cost_usd": 0.0170349
+      }
+     }
+    },
+    "last": {
+     "$ref": "iter_2"
+    }
+   },
+   "follow_up": {
+    "value": true,
+    "meta": {
+     "iterations": [
+      {
+       "i": 0,
+       "plan_from_step": "propose_steps",
+       "done": false,
+       "stop": false,
+       "parsed": {
+        "effects": [
+         {
+          "type": "prompt",
+          "name": "changelog_entry",
+          "template": "Write one changelog entry for a merged bug fix. Before the fix, parse_duration(\"1h30m\") raised ValueError. A single unit, such as \"90m\", worked. After the fix, the function accepts \"1h30m\". Write one sentence of 25 words or fewer. Do not claim other new input formats."
+         },
+         {
+          "type": "prompt",
+          "name": "issue_reply",
+          "template": "Write a short reply for the issue report about parse_duration. The report said that parse_duration(\"1h30m\") raised ValueError: invalid duration. Say that the fix is merged. Say that the fix includes a docstring and a test. Do not give a version number or a release date. Use 3 sentences or fewer."
+         },
+         {
+          "type": "prompt",
+          "name": "release_note",
+          "template": "Write a release note for users of parse_duration. Say that the function now accepts combined units, such as \"1h30m\". Say that earlier code raised ValueError for this input. Do not give a version number. Do not claim other new input formats. Use 2 sentences."
+         }
+        ]
+       },
+       "error": null,
+       "plan_text": "done: false\neffects:\n  - type: prompt\n    name: changelog_entry\n    template: \"Write one changelog entry for a merged bug fix. Before the fix, parse_duration(\\\"1h30m\\\") raised ValueError. A single unit, such as \\\"90m\\\", worked. After the fix, the function accepts \\\"1h30m\\\". Write one sentence of 25 words or fewer. Do not claim other new input formats.\"\n\n  - type: prompt\n    name: issue_reply\n    template: \"Write a short reply for the issue report about parse_duration. The report said that parse_duration(\\\"1h30m\\\") raised ValueError: invalid duration. Say that the fix is merged. Say that the fix includes a docstring and a test. Do not give a version number or a release date. Use 3 sentences or fewer.\"\n\n  - type: prompt\n    name: release_note\n    template: \"Write a release note for users of parse_duration. Say that the function now accepts combined units, such as \\\"1h30m\\\". Say that earlier code raised ValueError for this input. Do not give a version number. Do not claim other new input formats. Use 2 sentences.\""
+      },
+      {
+       "i": 1,
+       "plan_from_step": "propose_steps",
+       "done": true,
+       "stop": true,
+       "parsed": {
+        "effects": []
+       },
+       "error": null,
+       "plan_text": "done: true\neffects: []"
+      }
+     ],
+     "error": null,
+     "completed_at": "2026-12-24T21:11:05.501061+00:00"
+    },
+    "generated": {
+     "iter_0": {
+      "value": null,
+      "meta": {
+       "created_at": "2026-12-24T21:10:51.588821+00:00",
+       "completed_at": "2026-12-24T21:11:01.876815+00:00",
+       "orchestration": null,
+       "inline": true,
+       "resolved_path": null,
+       "validation_errors": null,
+       "error": null,
+       "child_errors": null,
+       "inputs": {},
+       "orchestration_sha256": "5a8e01f59ea378652044777efd385fb5642e0dea188d55526dccf88b345c7f8b"
+      },
+      "changelog_entry": {
+       "value": "Fixed a bug where `parse_duration` raised `ValueError` for the combined input `\"1h30m\"`, which it now accepts.",
+       "meta": {
+        "created_at": "2026-12-24T21:10:51.592967+00:00",
+        "completed_at": "2026-12-24T21:10:54.667375+00:00",
+        "adapter": "claude_code",
+        "model": "sonnet",
+        "model_reason": "default",
+        "prompt_type": "text",
+        "prompt_sent": "Write one changelog entry for a merged bug fix. Before the fix, parse_duration(\"1h30m\") raised ValueError. A single unit, such as \"90m\", worked. After the fix, the function accepts \"1h30m\". Write one sentence of 25 words or fewer. Do not claim other new input formats.",
+        "prompt_sent_sha256": "c37887e3b688d89ccfd64152e079b859e5c6284abca9a8228263a135c3dad2c1",
+        "prompt_chars": 268,
+        "tokens_sent": 3814,
+        "tokens_received": 46,
+        "tokens_cached_in": 649,
+        "tokens_cache_write": 3163,
+        "tokens_sent_total": 3814,
+        "tokens_received_total": 46,
+        "tokens_cached_in_total": 649,
+        "tokens_cache_write_total": 3163,
+        "error": null,
+        "dry_run": false,
+        "fallback_attempts": [
+         {
+          "adapter": "claude_code",
+          "model": "sonnet",
+          "status": "succeeded",
+          "error": null,
+          "tokens_sent": 3814,
+          "tokens_received": 46,
+          "tokens_cached_in": 649,
+          "tokens_cache_write": 3163
+         }
+        ],
+        "fallback_recovered": false,
+        "waiting_for": null,
+        "finish_reason": "end_turn",
+        "cost_usd": 0.0131809
+       }
+      },
+      "issue_reply": {
+       "value": "Thanks for the report: the fix for `parse_duration(\"1h30m\")` raising `ValueError: invalid duration` has been merged. It includes a docstring and a test.",
+       "meta": {
+        "created_at": "2026-12-24T21:10:54.667966+00:00",
+        "completed_at": "2026-12-24T21:10:58.327712+00:00",
+        "adapter": "claude_code",
+        "model": "sonnet",
+        "model_reason": "default",
+        "prompt_type": "text",
+        "prompt_sent": "Write a short reply for the issue report about parse_duration. The report said that parse_duration(\"1h30m\") raised ValueError: invalid duration. Say that the fix is merged. Say that the fix includes a docstring and a test. Do not give a version number or a release date. Use 3 sentences or fewer.",
+        "prompt_sent_sha256": "15f332364e4b13c3aa264c6c03d5915e7570fbb0248f1946fba23be72cdd4a06",
+        "prompt_chars": 296,
+        "tokens_sent": 3813,
+        "tokens_received": 57,
+        "tokens_cached_in": 649,
+        "tokens_cache_write": 3162,
+        "tokens_sent_total": 3813,
+        "tokens_received_total": 57,
+        "tokens_cached_in_total": 649,
+        "tokens_cache_write_total": 3162,
+        "error": null,
+        "dry_run": false,
+        "fallback_attempts": [
+         {
+          "adapter": "claude_code",
+          "model": "sonnet",
+          "status": "succeeded",
+          "error": null,
+          "tokens_sent": 3813,
+          "tokens_received": 57,
+          "tokens_cached_in": 649,
+          "tokens_cache_write": 3162
+         }
+        ],
+        "fallback_recovered": false,
+        "waiting_for": null,
+        "finish_reason": "end_turn",
+        "cost_usd": 0.013286899999999999
+       }
+      },
+      "release_note": {
+       "value": "parse_duration now accepts combined units in a single string, such as \"1h30m\". Earlier code raised ValueError for this input.",
+       "meta": {
+        "created_at": "2026-12-24T21:10:58.328508+00:00",
+        "completed_at": "2026-12-24T21:11:01.876391+00:00",
+        "adapter": "claude_code",
+        "model": "sonnet",
+        "model_reason": "default",
+        "prompt_type": "text",
+        "prompt_sent": "Write a release note for users of parse_duration. Say that the function now accepts combined units, such as \"1h30m\". Say that earlier code raised ValueError for this input. Do not give a version number. Do not claim other new input formats. Use 2 sentences.",
+        "prompt_sent_sha256": "9f4845f83daaacf0a155ea8aeb5f041f186fc2d43b7242656779bb609415a4ae",
+        "prompt_chars": 257,
+        "tokens_sent": 3800,
+        "tokens_received": 42,
+        "tokens_cached_in": 649,
+        "tokens_cache_write": 3149,
+        "tokens_sent_total": 3800,
+        "tokens_received_total": 42,
+        "tokens_cached_in_total": 649,
+        "tokens_cache_write_total": 3149,
+        "error": null,
+        "dry_run": false,
+        "fallback_attempts": [
+         {
+          "adapter": "claude_code",
+          "model": "sonnet",
+          "status": "succeeded",
+          "error": null,
+          "tokens_sent": 3800,
+          "tokens_received": 42,
+          "tokens_cached_in": 649,
+          "tokens_cache_write": 3149
+         }
+        ],
+        "fallback_recovered": false,
+        "waiting_for": null,
+        "finish_reason": "end_turn",
+        "cost_usd": 0.0130849
+       }
+      }
+     }
+    },
+    "inner": {
+     "value": true,
+     "meta": {
+      "created_at": "2026-12-24T21:11:01.877502+00:00",
+      "completed_at": "2026-12-24T21:11:05.500410+00:00",
+      "adapter": "claude_code",
+      "model": "sonnet",
+      "tokens_sent": null,
+      "tokens_received": null,
+      "error": null,
+      "flow": "chain",
+      "dry_run": false,
+      "labels": null
+     },
+     "propose_steps": {
+      "value": "done: true\neffects: []",
+      "meta": {
+       "created_at": "2026-12-24T21:11:01.878128+00:00",
+       "completed_at": "2026-12-24T21:11:05.500131+00:00",
+       "adapter": "claude_code",
+       "model": "sonnet",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "CRITICAL: The next system will parse your response as YAML. If you include ANY markdown (like **bold**, *italics*, backticks, or headings), parsing fails.\nDo not output any '*' characters except as plain text INSIDE a YAML quoted string.\nNever use *, **, backticks, headings, or bullet prose outside YAML.\nEvery line must be valid YAML.\nCRITICAL: Your output will be parsed by a YAML parser and then validated as a Circuitry orchestration.\n\nYou MUST output ONE valid YAML document, and NOTHING ELSE.\nDo NOT wrap in ``` fences.\nDo NOT output '---' or multiple YAML documents.\nDo NOT include any markdown formatting (no **, *, backticks, headings, bullet prose).\n\nOUTPUT SHAPE (required):\ndone: <true|false>\neffects:\n  - type: prompt\n    name: <snake_case>\n    template: <string>\n  - type: dynamic\n    name: <snake_case>\n    flow: chain\n    effects: [ ... ]\n  - type: use\n    name: <snake_case>\n    ref: <library_name>\n    inputs: { ... }\n\nHARD RULES:\n- The top-level YAML MUST be a dict with these keys: done, effects.\n- effects MUST be a YAML list.\n- Each effect MUST be a YAML dict containing at minimum:\n  - type (one of: prompt, dynamic, loop, if, use, tool)\n  - name (snake_case, letters/numbers/underscore only)\n  - AND the required fields for that type:\n    - prompt: template (non-empty string)\n    - dynamic: effects (a list), optional flow (chain|tree)\n    - loop: body (a list of effects), plus each or while\n    - if: if (condition), then (effects list)\n    - use: ref (library name) or path (filesystem) or inline (YAML template)\n    - tool: provider (plugin name)\n- NEVER emit alternative schemas such as:\n  - plan:\n  - plan: { effects: ... }\n  - step_1:\n  - id/action/description-only effects\n- NEVER include '*' characters outside of a YAML quoted string (single or double quotes).\n- Keep descriptions inside YAML strings only.\n\n=== LANGUAGE: SIMPLIFIED TECHNICAL ENGLISH ===\nWrite the plan's step descriptions and every effect's `template` in\nSimplified Technical English (ASD-STE100 style). Small models and humans\nread this text next — short, imperative, unambiguous sentences carry\nfurther than free-register prose.\n- One instruction per sentence. Do not join two instructions with \"and\" or\n  \"then\" — write two sentences instead.\n- Active voice. Imperative mood for instructions: \"Write the summary.\",\n  not \"The summary should be written.\"\n- Procedural sentences (instructions, steps): 20 words or fewer.\n- Descriptive sentences (facts, context): 25 words or fewer.\n- One meaning per word. Use the same word for the same thing every time —\n  never swap \"step\" for \"phase\" for \"stage\".\n- No noun cluster longer than 3 words. Write \"the user login form\", not\n  \"the user account login authentication form\".\n- No vague verbs. \"handle\", \"manage\", \"process\", and \"deal with\" name\n  nothing — name the actual action: \"validate\", \"write\", \"delete\", \"send\".\n- Do not drop articles: write \"the file\", \"a question\" — never \"file\" or\n  \"question\" alone as a noun phrase.\nThese rules govern every `template` you generate, not just this prompt's\nown prose.\n\nCONTEXT:\nGoal:\nResolve this issue: parse_duration(\"1h30m\") raises ValueError: invalid duration. \"90m\" works.\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    m = re.fullmatch(r\"(\\d+)([hms])\", text)\n    if not m:\n        raise ValueError(f\"invalid duration: {text}\")\n    return int(m[1]) * UNIT[m[2]]\n\nAdditional Context (may be empty):\n{\n  \"adapter\": \"claude_code\",\n  \"model\": \"sonnet\",\n  \"plugins\": []\n}\n\nTASK:\nGenerate Circuitry effects to advance the Goal.\n- Keep the total number of top-level effects <= 4.\n- Prefer a small number of high-leverage effects.\n- Use prompts to ask for missing info or to produce artifacts.\n- Use dynamics to group related prompts.\n- Use `use` to invoke existing orchestrations by name.\n\nEXAMPLE (this is the exact style you must follow, in Simplified Technical\nEnglish; do not copy the content literally):\ndone: false\neffects:\n  - type: prompt\n    name: clarify_requirements\n    template: \"Ask 3 short questions about the goal. Ask about the missing constraints.\"\n\n  - type: dynamic\n    name: draft_plan\n    flow: chain\n    effects:\n      - type: prompt\n        name: propose_architecture\n        template: \"Propose a minimal architecture. List the key components.\"\n\n      - type: prompt\n        name: define_milestones\n        template: \"List 3 milestones. Give one acceptance criterion for each milestone.\"\n\n  - type: prompt\n    name: summarize_next_actions\n    template: \"Summarize the next actions. Write 5 bullets in one YAML string.\"\n\nEND. Output YAML only.\n\nThe fix is merged, with a docstring and a test.\nPlan the texts that go out with it, one prompt for each.\nWritten so far: done: false\neffects:\n  - type: prompt\n    name: changelog_entry\n    template: \"Write one changelog entry for a merged bug fix. Before the fix, parse_duration(\\\"1h30m\\\") raised ValueError. A single unit, such as \\\"90m\\\", worked. After the fix, the function accepts \\\"1h30m\\\". Write one sentence of 25 words or fewer. Do not claim other new input formats.\"\n\n  - type: prompt\n    name: issue_reply\n    template: \"Write a short reply for the issue report about parse_duration. The report said that parse_duration(\\\"1h30m\\\") raised ValueError: invalid duration. Say that the fix is merged. Say that the fix includes a docstring and a test. Do not give a version number or a release date. Use 3 sentences or fewer.\"\n\n  - type: prompt\n    name: release_note\n    template: \"Write a release note for users of parse_duration. Say that the function now accepts combined units, such as \\\"1h30m\\\". Say that earlier code raised ValueError for this input. Do not give a version number. Do not claim other new input formats. Use 2 sentences.\"\nWhen nothing is missing, say done: true with no effects.\n",
+       "prompt_sent_sha256": "1c7b1f4cad50f9d0d1ca84b1f8144dad7b2c016677375ea954fd898315079eee",
+       "prompt_chars": 5789,
+       "tokens_sent": 5910,
+       "tokens_received": 103,
+       "tokens_cached_in": 649,
+       "tokens_cache_write": 5259,
+       "tokens_sent_total": 5910,
+       "tokens_received_total": 103,
+       "tokens_cached_in_total": 649,
+       "tokens_cache_write_total": 5259,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "claude_code",
+         "model": "sonnet",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 5910,
+         "tokens_received": 103,
+         "tokens_cached_in": 649,
+         "tokens_cache_write": 5259
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null,
+       "finish_reason": "end_turn",
+       "cost_usd": 0.0221349
+      }
+     }
+    }
+   }
+  }
+ }
+}

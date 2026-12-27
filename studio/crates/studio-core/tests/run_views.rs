@@ -1,0 +1,298 @@
+//! Recorded runs, played: what the page gets of each at every moment.
+
+mod playback;
+
+use playback::{Player, Recording, UTC};
+use studio_core::run_view::{Moment, PassWord, RunStatus, RunView, StepRow, StepStatus, StorySign};
+
+/// The changes, one after the other, give the page the same as the whole view would.
+#[test]
+fn a_run_that_is_played_changes_the_view_only_where_something_happened() {
+    for name in playback::all() {
+        let mut player = Player::new(&name);
+        let mut shown: Option<RunView> = None;
+        for at in player.recording.moments() {
+            let view = player.at(at).view();
+            if let Some(shown) = &mut shown {
+                if let Some(change) = shown.change_to(&view) {
+                    shown.apply(&change);
+                }
+                assert_eq!(*shown, view, "{name} after {at} ms");
+                assert!(shown.change_to(&view).is_none());
+            }
+            shown = Some(view);
+        }
+    }
+}
+
+fn step<'a>(view: &'a RunView, id: &str) -> &'a StepRow {
+    view.steps.iter().find(|step| step.id == id).unwrap()
+}
+
+#[test]
+fn a_view_says_what_runs_and_how_far_a_loop_is() {
+    let mut player = Player::new("issue");
+    let view = player.at(36_000).view();
+    let review = step(&view, "prime.triage.fix.iter_1.review");
+    assert_eq!(review.status, StepStatus::Running);
+    assert_eq!(review.line.as_deref(), Some("thinking"));
+    assert_eq!(review.step.as_deref(), Some("effects[1].then[0].body[1]"));
+    assert_eq!(review.pass.as_deref(), Some("pass 2"));
+    let patch = step(&view, "prime.triage.fix.iter_1.patch");
+    assert_eq!(patch.line.as_deref(), Some("9.2s · 5.1 kt"));
+    assert_eq!(
+        step(&view, "prime.triage.answer").status,
+        StepStatus::NotTaken
+    );
+    let fix = &view.passes[0];
+    assert_eq!((fix.now, fix.of, fix.word), (2, Some(5), PassWord::Pass));
+    let open = view.timeline.iter().filter(|bar| bar.end.is_none());
+    assert_eq!(open.map(|bar| &bar.row).collect::<Vec<_>>(), [&review.id]);
+    // After the review the loop's own question is asked.
+    let view = player.at(40_000).view();
+    assert_eq!(
+        step(&view, "prime.triage.fix").line.as_deref(),
+        Some("deciding")
+    );
+}
+
+#[test]
+fn a_decision_has_what_it_read_and_both_ways() {
+    let view = Player::new("issue").end().view();
+    let [triage, fix, follow_up] = &view.decisions[..] else {
+        panic!("{:?}", view.decisions);
+    };
+    assert_eq!(triage.times[0].followed, "then · fix, follow_up");
+    assert_eq!(triage.times[0].otherwise, "else · answer");
+    let answers: Vec<_> = fix.times.iter().map(|time| time.answer.as_str()).collect();
+    assert_eq!(answers, ["yes", "yes", "no"]);
+    let last = &fix.times[2];
+    assert_eq!(
+        last.read[0].row.as_deref(),
+        Some("prime.triage.fix.iter_2.review")
+    );
+    assert_eq!(
+        (last.followed.as_str(), last.otherwise.as_str()),
+        ("ends after 3 passes", "pass 4")
+    );
+    let answers: Vec<_> = follow_up
+        .times
+        .iter()
+        .map(|time| time.answer.as_str())
+        .collect();
+    assert_eq!(answers, ["not done", "done"]);
+}
+
+#[test]
+fn a_plan_is_there_as_soon_as_its_steps_run() {
+    let mut player = Player::new("issue");
+    assert!(player.at(66_000).view().written.is_empty());
+    let while_it_runs = player.at(69_000).view().written;
+    let end = player.end().view();
+    assert_eq!(while_it_runs[0], end.written[0]);
+    let names = end.written[0]
+        .steps
+        .iter()
+        .map(|step| step.name.as_deref().unwrap());
+    let names: Vec<_> = names.collect();
+    assert_eq!(names, ["changelog_entry", "issue_reply", "release_note"]);
+    let first = step(&end, "prime.triage.follow_up.generated.iter_0.issue_reply");
+    assert_eq!(
+        first.step.as_deref(),
+        Some("effects[1].then[1]/issue_reply")
+    );
+    assert!(end.written[1].is_done);
+}
+
+#[test]
+fn a_run_that_ended_has_osis_figures_and_its_story() {
+    let view = Player::new("issue").end().view();
+    assert_eq!(view.run.status, RunStatus::Ended);
+    assert_eq!(view.run.time.as_deref(), Some("1m22s"));
+    let totals = &view.run.totals;
+    assert_eq!(
+        (totals.tokens.as_str(), totals.effects.as_str()),
+        ("67.3 kt", "19/19")
+    );
+    assert_eq!(totals.cost.as_deref(), Some("≥$0.20"));
+    assert_eq!(
+        story(&view),
+        [
+            "run started · issue.yml",
+            "triage → then · “yes”",
+            "fix · again · “yes”",
+            "fix · again · “yes”",
+            "fix · ends · “no”",
+            "follow_up · 3 new steps, checked",
+            "follow_up · done",
+            "run ended · 19/19 effects",
+        ]
+    );
+    assert_eq!(view.story[1].clock, "21:09:48");
+}
+
+#[test]
+fn a_step_and_a_value_can_be_opened() {
+    let mut player = Player::new("issue");
+    let writing = player
+        .at(37_300)
+        .detail("prime.triage.fix.iter_1.review")
+        .unwrap();
+    assert!(writing.is_part && !writing.reply.unwrap().text.is_empty());
+    let end = player.end();
+    let review = end.detail("prime.triage.fix.iter_1.review").unwrap();
+    assert_eq!(review.names, ["triage", "fix", "pass 2", "review"]);
+    assert!(review.prompt.unwrap().starts_with("We merge a patch"));
+    assert!(!review.is_part && review.reply.unwrap().text.starts_with("**One change:**"));
+    assert_eq!(
+        review.reads[0].row.as_deref(),
+        Some("prime.triage.fix.iter_1.patch")
+    );
+    let values = end.values("2026-12-25T00:00:00Z");
+    assert_eq!(values.count, 13);
+    let ids = values.rows.iter().filter_map(|row| row.id.as_deref());
+    let ids: Vec<_> = ids.collect();
+    assert!(ids.contains(&"prime.triage.fix.iter_1.review"), "{ids:?}");
+    let value = end
+        .value("prime.triage.fix.iter_1.review", "2026-12-25T00:00:00Z")
+        .unwrap();
+    assert_eq!(
+        value.reference.unwrap(),
+        "{{prime.triage.fix.iter_1.review.value}}"
+    );
+    assert!(end.value("prime.nothing", "2026-12-25T00:00:00Z").is_none());
+}
+
+fn story(view: &RunView) -> Vec<&str> {
+    view.story.iter().map(|line| line.text.as_str()).collect()
+}
+
+#[test]
+fn a_failure_that_is_handled_is_no_failure_of_the_run() {
+    let view = Player::new("handled").end().view();
+    assert_eq!(view.run.status, RunStatus::Ended);
+    assert_eq!(step(&view, "prime.spelling").status, StepStatus::Handled);
+    assert_eq!(view.story[1].sign, StorySign::Handled);
+    // Both branches have a step of this name, and only the one that ran is it.
+    let verdict = step(&view, "prime.looks_fine.verdict");
+    assert_eq!(verdict.kind, "prompt");
+    assert_eq!(verdict.step.as_deref(), Some("effects[2].else[0]"));
+    let read = &view.decisions[0].times[0].read[0];
+    assert_eq!(read.row.as_deref(), Some("prime.spelling"));
+}
+
+#[test]
+fn a_failure_that_ends_the_run_is_told_once_and_the_rest_did_not_run() {
+    let view = Player::new("failed").end().view();
+    assert_eq!(view.run.status, RunStatus::Failed);
+    assert!(view.run.error.as_deref().unwrap().contains("coverage"));
+    let ids = view.steps.iter().map(|step| step.name.as_str());
+    let ids: Vec<_> = ids.collect();
+    let expected = [
+        "intake",
+        "check",
+        "format",
+        "coverage",
+        "ship",
+        "cleaned_up",
+    ];
+    assert_eq!(ids, expected);
+    assert_eq!(step(&view, "prime.check").status, StepStatus::Failed);
+    assert_eq!(step(&view, "prime.ship").status, StepStatus::Skipped);
+    assert_eq!(step(&view, "prime.cleaned_up").status, StepStatus::Done);
+    let story = story(&view);
+    let [_, failure, end] = story[..] else {
+        panic!("{story:?}");
+    };
+    assert!(failure.starts_with("check › coverage · "));
+    assert_eq!(end, "run failed");
+}
+
+#[test]
+fn lanes_beside_each_other_have_the_names_of_their_items() {
+    let mut player = Player::new("lanes");
+    let view = player.at(60).view();
+    let running = view.timeline.iter().filter(|bar| bar.end.is_none());
+    assert_eq!(running.count(), 4);
+    let view = player.end().view();
+    let lanes = view.steps.iter().filter(|step| step.depth == 1);
+    let lanes: Vec<_> = lanes.map(|step| step.name.as_str()).collect();
+    assert_eq!(lanes[..2], ["app.py", "cli.py"]);
+    assert_eq!(lanes.len(), 12);
+    assert_eq!((view.passes[0].now, view.passes[0].of), (10, Some(10)));
+}
+
+#[test]
+fn a_loop_in_a_loop_and_decisions_without_a_name_say_where_they_are() {
+    let view = Player::new("nested").end().view();
+    let sea = step(&view, "prime.rounds.iter_1.chapters.iter_0");
+    assert_eq!((sea.name.as_str(), sea.kind.as_str()), ("The Sea", "pass"));
+    assert_eq!(sea.status, StepStatus::Done);
+    let story = story(&view);
+    assert!(story.contains(&"The Sea › if → then"), "{story:?}");
+    assert!(story.contains(&"loop · ends"), "{story:?}");
+    let first = &view.decisions[1];
+    let (step, time) = (first.step.as_deref(), &first.times[0]);
+    assert_eq!(step, Some("effects[0].body[0].body[1]"));
+    assert_eq!(time.pass.as_deref(), Some("The Sea"));
+    assert_eq!(time.followed, "then · shortened");
+}
+
+#[test]
+fn a_run_that_was_stopped_says_what_it_was_doing_and_what_still_ran() {
+    let view = Player::new("stopped").end().view();
+    assert_eq!(view.run.status, RunStatus::Stopped);
+    let work = step(&view, "prime.long_work");
+    assert_eq!(work.status, StepStatus::Cancelled);
+    assert_eq!(step(&view, "prime.tidy").status, StepStatus::Done);
+    assert_eq!(story(&view), ["run started · wait.yml", "run stopped"]);
+}
+
+#[test]
+fn a_plan_that_was_refused_is_kept_beside_the_one_after_it() {
+    let mut player = Player::new("refused");
+    // The second one runs: it isn't told of yet.
+    let post = |event: &serde_json::Value| {
+        event["path"] == "prime.texts.generated.iter_0.post" && event["ev"] == "end"
+    };
+    let at = player.recording.when(post);
+    let plans = player.at(at).view().written;
+    assert_eq!(plans.len(), 2);
+    assert!(plans[0].refused.as_ref().unwrap().contains("notes.yml"));
+    assert_eq!((plans[1].steps.len(), &plans[1].refused), (2, &None));
+    let view = player.end().view();
+    assert_eq!(view.written[..2], plans);
+    assert!(view.written[2].is_done);
+    let failed = view
+        .story
+        .iter()
+        .filter(|line| line.sign == StorySign::Failed);
+    assert_eq!(failed.count(), 0);
+}
+
+#[test]
+fn a_run_without_events_has_its_decisions_from_its_state() {
+    let mut player = Player::new("handled");
+    let end = *player.recording.moments().last().unwrap();
+    player.recording.write(end, player.folder.path());
+    std::fs::remove_file(player.folder.path().join("events.jsonl")).unwrap();
+    player.reader.read(false);
+    player.known.status = RunStatus::Ended;
+    let now = player.recording.clock(end);
+    let view = Moment::new(&mut player.reader, &player.known, &*UTC, &now).view();
+    assert_eq!(view.decisions[0].times[0].followed, "else · verdict");
+    assert_eq!(view.steps.len(), 4);
+}
+
+#[test]
+fn a_run_stays_as_it_was_when_a_later_one_writes_over_its_files() {
+    let mut player = Player::new("issue");
+    let before = player.at(36_000).view();
+    let later = Recording::open("failed");
+    later.write(*later.moments().last().unwrap(), player.folder.path());
+    assert!(player.reader.read(true));
+    assert!(player.reader.is_whole() && !player.reader.has_ended());
+    let now = player.recording.clock(36_000);
+    let after = Moment::new(&mut player.reader, &player.known, &*UTC, &now).view();
+    assert_eq!(before, after);
+}

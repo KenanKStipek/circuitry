@@ -1,0 +1,34 @@
+# A loop in a loop, a loop and a question without names.
+name: Two chapters
+adapter: scripted
+model: scripted-model
+effects:
+  - type: loop
+    name: rounds
+    max_iterations: 3
+    while: {mode: cel, expr: "state.iter.count < 2"}
+    body:
+      - type: loop
+        name: chapters
+        each: {in: input.chapters, as: chapter}
+        label: "{{chapter}}"
+        body:
+          - type: prompt
+            name: draft
+            template: "Write the chapter “{{chapter}}”. Before: {{prime.chapters.prev.draft.value}}"
+          - type: if
+            if: {mode: cel, expr: "state.prime.draft.value.size() > 20"}
+            then:
+              - type: yield
+                name: shortened
+                template: "Shorter: {{prime.draft.value}}"
+  - type: loop
+    while: {mode: cel, expr: "state.iter.count < 2"}
+    max_iterations: 4
+    body:
+      - type: yield
+        name: proof
+        template: "Read once more."
+interface:
+  inputs:
+    chapters: {type: array, default: [The Sea, The Shore]}

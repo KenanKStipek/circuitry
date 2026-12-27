@@ -44,6 +44,10 @@ impl Studio {
         })
     }
 
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
     pub fn has_unsaved(&self) -> bool {
         self.unsaved.load(Ordering::Relaxed)
     }

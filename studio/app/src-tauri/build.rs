@@ -21,6 +21,17 @@ const COMMANDS: &[&str] = &[
     "set_unsaved",
     "leave",
     "page_ready",
+    "engines",
+    "choose_electricity",
+    "start_run",
+    "stop_run",
+    "show_runs",
+    "open_run",
+    "close_run",
+    "choose_run",
+    "run_step",
+    "run_values",
+    "run_value",
 ];
 
 fn main() {

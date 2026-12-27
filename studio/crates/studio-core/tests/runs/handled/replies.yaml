@@ -1,0 +1,2 @@
+prime.looks_fine.verdict:
+  - {text: "The release can go out, and somebody should read its notes once more.", tokens_sent: 96, tokens_received: 17}

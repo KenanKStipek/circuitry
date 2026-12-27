@@ -5,11 +5,12 @@
 
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde_json::Value;
+
+use crate::system::file_identity;
 
 pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
@@ -17,8 +18,7 @@ pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(
 struct FileFingerprint {
     mtime: Option<SystemTime>,
     len: u64,
-    ino: u64,
-    dev: u64,
+    identity: (u64, u64),
 }
 
 fn fingerprint(path: &Path) -> Option<FileFingerprint> {
@@ -26,8 +26,7 @@ fn fingerprint(path: &Path) -> Option<FileFingerprint> {
     Some(FileFingerprint {
         mtime: meta.modified().ok(),
         len: meta.len(),
-        ino: meta.ino(),
-        dev: meta.dev(),
+        identity: file_identity(&meta),
     })
 }
 
@@ -191,7 +190,7 @@ impl EventsTailer {
         let Ok(meta) = file.metadata() else {
             return Vec::new();
         };
-        let identity = (meta.dev(), meta.ino());
+        let identity = file_identity(&meta);
         const FIRST_LINE_CAP: usize = 4096;
         let first_line = read_first_line(&mut file, FIRST_LINE_CAP);
         let first_line_changed =

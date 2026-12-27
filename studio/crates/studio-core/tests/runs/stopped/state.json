@@ -1,0 +1,108 @@
+{
+ "input": {},
+ "runtime": {
+  "last_run": {
+   "run_id": "15276f13-075b-493f-883f-c1bd256d43df",
+   "orchestration_path": "wait.yml",
+   "document_hash": "7ca4726c93c8e21c50dcfd7dec853e94d4e27e01614fbb5b3938bf14edd6a819",
+   "dry_run": false,
+   "validate_only": false,
+   "verbose": false,
+   "started_at": "2026-12-27T01:21:25.328059+00:00",
+   "completed_at": "2026-12-27T01:21:26.313050+00:00",
+   "totals": {
+    "wall_time_s": 0.989569584,
+    "effects_run": 3,
+    "tokens_sent": 31,
+    "tokens_received": 6,
+    "cost_usd": null
+   }
+  },
+  "plugins": {
+   "contract_version": "1",
+   "configured": [],
+   "loaded": [],
+   "events": []
+  }
+ },
+ "_run_id": "15276f13-075b-493f-883f-c1bd256d43df",
+ "_timestamp": "20261227_012125",
+ "prime": {
+  "value": false,
+  "meta": {
+   "created_at": "2026-12-27T01:21:25.357292+00:00",
+   "completed_at": "2026-12-27T01:21:26.312806+00:00",
+   "adapter": "scripted",
+   "model": "scripted-model",
+   "tokens_sent": null,
+   "tokens_received": null,
+   "error": "Interrupted (Ctrl-C/SIGINT)",
+   "flow": "chain",
+   "dry_run": false,
+   "labels": null
+  },
+  "plan": {
+   "value": "Wait, and look again.",
+   "meta": {
+    "created_at": "2026-12-27T01:21:25.357396+00:00",
+    "completed_at": "2026-12-27T01:21:25.357634+00:00",
+    "adapter": "scripted",
+    "model": "scripted-model",
+    "model_reason": "default",
+    "prompt_type": "text",
+    "prompt_sent": "What is there to do?",
+    "prompt_sent_sha256": "2515baf717bbe351fb7c8bad6f208d4e8260e3e9a920bd6843bea24693b30300",
+    "prompt_chars": 20,
+    "tokens_sent": 31,
+    "tokens_received": 6,
+    "tokens_sent_total": 31,
+    "tokens_received_total": 6,
+    "error": null,
+    "dry_run": false,
+    "fallback_attempts": [
+     {
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "status": "succeeded",
+      "error": null,
+      "tokens_sent": 31,
+      "tokens_received": 6
+     }
+    ],
+    "fallback_recovered": false,
+    "waiting_for": null
+   }
+  },
+  "long_work": {
+   "value": null,
+   "meta": {
+    "created_at": "2026-12-27T01:21:25.357788+00:00",
+    "completed_at": null,
+    "provider": "shell",
+    "error": null,
+    "stdout": null,
+    "stderr": null,
+    "exit_code": null,
+    "waiting_for": null,
+    "params_rendered": {
+     "command": "sleep",
+     "args": [
+      "30"
+     ],
+     "allowed_commands": [
+      "sleep"
+     ]
+    }
+   }
+  },
+  "tidy": {
+   "value": "Nothing is left behind.",
+   "meta": {
+    "created_at": "2026-12-27T01:21:26.312394+00:00",
+    "completed_at": "2026-12-27T01:21:26.312692+00:00",
+    "error": null,
+    "dry_run": false
+   }
+  }
+ }
+}

@@ -1,0 +1,26 @@
+# A failure that ends the run, after its `finally:`.
+adapter: scripted
+model: scripted-model
+effects:
+  - type: prompt
+    name: intake
+    template: "Which checks does this change need?"
+  - type: dynamic
+    name: check
+    flow: tree
+    effects:
+      - type: tool
+        name: format
+        provider: shell
+        params: {command: sleep, args: ["0.1"], allowed_commands: ["sleep"]}
+      - type: tool
+        name: coverage
+        provider: shell
+        params: {command: ls, args: ["there-is-no-report"], allowed_commands: ["ls"]}
+  - type: prompt
+    name: ship
+    template: "Write the message."
+finally:
+  - type: yield
+    name: cleaned_up
+    template: "The folder is empty again."

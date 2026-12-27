@@ -1,0 +1,23 @@
+prime.texts.inner.propose_steps:
+  - text: |
+      done: false
+      effects:
+        - {type: use, name: notes, path: notes.yml}
+    tokens_sent: 120
+    tokens_received: 24
+  - text: |
+      done: false
+      effects:
+        - {type: prompt, name: notes, template: "Write the release notes."}
+        - {type: prompt, name: post, template: "Announce it: {{prime.notes.value}}"}
+    tokens_sent: 188
+    tokens_received: 41
+  - text: |
+      done: true
+      effects: []
+    tokens_sent: 214
+    tokens_received: 6
+prime.texts.generated.iter_0.notes:
+  - {text: "Durations with minutes are read again.", tokens_sent: 33, tokens_received: 8}
+prime.texts.generated.iter_0.post:
+  - {text: "1h30m works again.", tokens_sent: 47, tokens_received: 6}
