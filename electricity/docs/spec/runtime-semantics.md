@@ -2042,7 +2042,10 @@ its record (#1116, `core/resume.py` `start_unnamed_record`,
                              completed_at, error}
 ```
 
-A loop's record also has `pass`, the pass that began last. After `--until` ended a
+A loop's record also has `pass`, the pass that began last, and in a group that has
+`meta.writes` (below) `n`, the number that the first step of that pass gets; in an unnamed
+`flow: tree` loop, the number of the first step of all. A run that starts in the pass keeps
+it. After `--until` ended a
 run in an `if`, its record has `next`, too (see below).
 
 - `<key>` is the effect's index in a group's `effects`; `then.0`/`else.0` in a
@@ -2081,8 +2084,8 @@ loop that can write a node more than once has
   group has `writes`.
 - `<place>` is the `<key>` that `meta.unnamed` would have there, and `finally` for the
   steps of a `finally:`, which are all noted when it begins. The passes of an unnamed
-  `flow: tree` loop run at the same time: their steps have the loop's own place, and are
-  noted when it begins. In a named loop, the name is `iter_<N>.<name>`, and `n` counts for
+  `flow: tree` loop run at the same time: their steps have the loop's own place, and each
+  name is noted once, by the first pass that gets to it. In a named loop, the name is `iter_<N>.<name>`, and `n` counts for
   each pass.
 - `writes` is `{}` when the group begins, whatever nodes are left from before. The entry is
   written when the step begins, also if it is disabled, but not if it goes on in what an
@@ -2090,7 +2093,8 @@ loop that can write a node more than once has
 - A version was there from its `n` to `to`, where the next step wrote over it. `by` null
   and `n` 0: it is from before the group began. No `node`: nothing was there. `before` has
   the versions with the newest first, and keeps one only if a step's last `n` is in
-  (`n`, `to`]. (When a `finally:` begins, the step that it writes over counts, too: a run can
+  (`n`, `to`]. (For a step of an unnamed `flow: tree` loop, the `n` of the loop's record
+  counts, since the loop starts again as a whole. When a `finally:` begins, the step that it writes over counts, too: a run can
   start from that one.) No `before` at all: nothing was there before the step.
 - `--resume`: a node belongs to the step at `by`. A step at an earlier place of the same
   name has ended, and its version says how, if it is there; one at a later place hasn't
@@ -2162,11 +2166,20 @@ its form), and what is reused. A corpus that Python writes compares the two
   group with an `n` from there on goes back to the version that was there then. If that one
   isn't kept, the start is refused, and so is every start in a group that can write a node
   again and has no `writes`. A group that begins again in an unnamed loop begins on what the
-  pass before left in it, so what isn't noted there goes back to that.
+  pass before left in it, so what isn't noted there goes back to that. What a group began on
+  has to be there, too: in its entry, `to` of the first version is `n`.
+- An entry with an `n` below that of the loop's record is from an earlier pass, and a node
+  that is the same as before its group began is from before it. The start is refused.
+- These start again as a whole, with a warning, and `--set` in them is refused: a group with
+  `resume: restart`; an unnamed `flow: tree` loop; a `flow: tree` group or loop that began on
+  nodes from before (a branch begins with an empty state, so entering one would need both);
+  a `flow: tree` group with one name in several branches (the merge keeps one node). The
+  whole path has to be there. If it is the root, the start is refused.
 - The run got to the step only if every effect before it in its list has ended (with an
   error only if its `on_error` passes it over), none of them has begun again since, and,
   in a named loop, every pass before has finished. Otherwise the error names the effect
-  that the run ended at. The branches of a `flow: tree` don't wait for each other.
+  that the run ended at. The branches of a `flow: tree` don't wait for each other: those
+  that have ended, in the same sense, are kept, and all that another one wrote is dropped.
 - What comes after the step is dropped from the state: nodes, passes,
   `completed_passes`, `failed_passes`, `pass_labels`, `last`, `collected`,
   records of `meta.unnamed`, plans, and in `runtime.library_refs` the entries that only

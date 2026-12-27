@@ -3844,7 +3844,15 @@ cof run bug.yml --state run.json --profile try --out try.json \
 run then starts at the first step of the group, and a warning says so:
 
 - a `dynamic` or `use` with [`resume: restart`](#resume-restart);
-- a loop without a name whose passes run at the same time (`flow: tree`).
+- a loop without a name whose passes run at the same time (`flow: tree`);
+- a `flow: tree` group or loop that began on what was left there before, for example in the
+  second pass of a loop without a name around it. A branch begins with nothing in it, so
+  the state doesn't say what each of them had found;
+- a `flow: tree` group in which more than one branch has a step of the same name. The state
+  has only one of the two.
+
+The step that you name has to be in the group all the same. `--set` in such a group is an
+error, since its value would be lost.
 
 In any other loop without a name, the passes write over each other, so a step in
 it is always the one of the last pass. It finds what it found then, also what a later
@@ -3857,7 +3865,8 @@ A step in a `use` can only be named if the
 state has the steps of its document
 ([`runtime.state.record_children: true`](#complete-record-opt-in)), and if
 that document hasn't changed. In a `flow: tree` group or loop, the other branches
-that finished are kept, and the ones after the group run.
+that finished are kept, also with a failure that `on_error` passed over. The ones that
+didn't finish run again from their start, and then what comes after the group.
 
 **`finally:` runs as always**, also after `--until`, and can't be named in any of the three
 options. That matters for a step that uses what the group's own `finally:` removes, such
