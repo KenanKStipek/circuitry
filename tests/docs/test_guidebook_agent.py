@@ -694,3 +694,61 @@ def test_the_profile_gives_the_easy_steps_the_small_model() -> None:
     assert (settings["model"], settings["sources"]["model"]) == ("qwen4", "profile")
     for step in (prime["facts"], prime["drafts"]["title"], prime["drafts"]["reply"]):
         assert step["meta"]["model"] == "molmo3:8b"
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="the script needs jq")
+def test_the_script_gives_the_agent_an_issue_from_github(
+    repo: Path, tmp_path: Path
+) -> None:
+    """In the chapter as in the file. The issue's own title is no duplicate, and
+    what looks like a command in its text stays text."""
+    script = (EXAMPLES / "issue.sh").read_text("utf-8")
+    assert script in _blocks("15-running", "bash")
+
+    issue = {
+        "title": "1h30m is refused",
+        "body": f"{ISSUE} `touch oops` $(touch oops)",
+        "labels": [{"name": "parser"}],
+    }
+    issues = [{"number": 3, "title": "4m5s fails"}, {"number": 7, "title": "1h30m"}]
+    (tmp_path / "view.json").write_text(json.dumps(issue), encoding="utf-8")
+    (tmp_path / "list.json").write_text(json.dumps(issues), encoding="utf-8")
+    programs = {
+        "gh": f'[ "$3" = --state=all ] && exit 1; exec cat "{tmp_path}/$2.json"',
+        "cof": f'exec "{sys.executable}" -c '
+        '"from circuitry.cli.app import app; app()" "$@"',
+    }
+    for name, body in programs.items():
+        (tmp_path / "bin" / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        (tmp_path / "bin" / name).chmod(0o755)
+
+    shutil.copy(EXAMPLES / "14-decomposition.yml", tmp_path / "triage.yml")
+    shutil.copytree(EXAMPLES / "agent", tmp_path / "agent")
+    replies = {
+        **REPLIES,
+        "prime.duplicates.same": "[3]",
+        "prime.repair.attempts.iter_0.code": REPAIRED,
+    }
+    (tmp_path / "scripted-replies.yaml").write_text(
+        yaml.safe_dump({path: [{"text": text}] for path, text in replies.items()}),
+        encoding="utf-8",
+    )
+    done = subprocess.run(
+        ["sh", str((EXAMPLES / "issue.sh").resolve()), "7", "--adapter", "scripted"],
+        cwd=tmp_path,
+        env={**os.environ, "HOME": str(tmp_path / "home")},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "Reported before: 3" in done.stdout
+    state = json.loads((tmp_path / "runs" / "7.json").read_text(encoding="utf-8"))
+    assert state["input"] == {
+        "issue": f"{issue['title']}\n\n{issue['body']}",
+        "labels": ["parser"],
+        "open": ["3: 4m5s fails"],
+        "repo": "durations",
+    }
+    assert state["prime"]["repair"]["value"]["passed"] is True
+    assert not list(tmp_path.rglob("oops"))

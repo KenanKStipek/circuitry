@@ -78,10 +78,11 @@ From [`src/circuitry/plugins/__init__.py`](../src/circuitry/plugins/__init__.py)
 
 ### 2. The `cof` CLI
 
-Every subcommand and every flag documented in the Guidebook's chapters on
-[running](guidebook/15-running.md#the-cli-cof),
+Every flag of [`cof run`](guidebook/options.md#cof-run), and every
+subcommand and flag that the Guidebook's chapters on
+[running](guidebook/15-running.md),
 [watching](guidebook/16-watching.md) and
-[resuming](guidebook/17-resuming.md) a run is covered. The contract
+[resuming](guidebook/17-resuming.md) a run show, is covered. The contract
 covers:
 
 - The subcommand name (`run`, `check`, `validate`, `inspect`, `list`,

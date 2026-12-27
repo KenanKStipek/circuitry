@@ -1,96 +1,263 @@
 # Running
 
-You start a run from the command line or from the terminal UI; both are in this chapter. A program, a Claude session or a web service can start one too, which is [Embedding](19-embedding.md). One runtime sits under all of them, so an orchestration behaves identically whichever door it came in by (except for the host settings in its `runtime:` block: a file you name by path applies them, a document a library, tool or network caller hands in does not — see [Trust](12-trust.md#the-settings-in-a-document)) — and one record comes out of all of them: the state graph, which is the complete decision record of the run.
+So far you have typed every run by hand, and read the result on the screen. At the end of this chapter a script gives the agent an issue from GitHub and keeps what comes out. You can use the result of a run in a program of your own, work with Circuitry without remembering its options, and have a model write the first draft of a document.
 
-## The CLI: `cof`
+## Getting things in
 
-| Command | What it does |
-| --- | --- |
-| `cof setup` | Interactive first-run: detect local backends, pick a model, write the global config. |
-| `cof init` | Write a project config and a `hello.yml` in the current directory, and trust the config. `--yes` skips every prompt (scripted use). |
-| `cof trust [path]` | Show what a project config sets, flag the host-sensitive settings, and — after you confirm (`--yes` to skip) — trust it so runs apply it. `--list` shows every trusted file and whether it still matches. A `.yml`/`.yaml` PATH instead shows the capabilities an orchestration document needs and consents to them. See [Trust](12-trust.md#the-settings-in-a-document) and [Capability consent](12-trust.md#when-you-are-asked). |
-| `cof untrust [path]` | Stop applying a project config you trusted. |
-| `cof doctor` | Run every extension's preflight `check()` and report, including the project config and its trust state; `--generate` also makes a live model call. Non-zero exit when anything fails. |
-| `cof run <name-or-path>` | Execute an orchestration. Library entries by slash name (`learn/hello`), files by path. |
-| `cof check <path>` | Validate against the schema and the static rules, then preflight the extensions it references. `validate` is the same command. `--skip-preflight` for structure only. |
-| `cof score <name-or-path>` | Static per-effect complexity preview; no model calls. |
-| `cof list` | Browse the library. `--extensions` lists compiled-in adapters, tool plugins, and runtime plugins; `--models <adapter>` asks an adapter what it can serve. |
-| `cof info <name>` | An entry's description, interface, and resolved complexity settings with provenance. |
-| `cof eject <name>` | Copy a library entry into the working directory for editing. |
-| `cof inspect <path>` | Static metadata: effect counts and types, declared runtime hints. |
-| `cof gen <name> "<goal>"` | Generate an orchestration from a sentence, single-shot: one turn of `agents/wizard` that always drafts. |
-| `cof wizard --goal "…"` | Build one by conversation — clarifying questions, then a validated draft — via `agents/wizard`. |
-| `cof library refresh <source>` | Fetch a remote library source into the local cache. The only library command that touches the network. |
-| `cof fetch` / `cof run-library` | Retrieve and run a shared-library asset by id and version. `cof run-library` (and a `use: ref:` child of any document) asks before a first run that can shell out, evaluate Python, read, write or delete a file, read the environment, or reach the network — `--allow-capabilities` for a scripted/CI run. See [Capability consent](12-trust.md#when-you-are-asked). |
-| `cof mcp` | Run the MCP server on stdio (also `circuitry-mcp`). |
-| `cof tui` | Launch the terminal UI (needs the `tui` extra). |
-| `cof version` | Also `cof --version`, at the root command. |
-| `cof man [command]` | Show a command's own manual page through `man`, or print its roff when piped or given `--roff`. `cof`'s pages also install into `share/man/man1` on `pip install`, so plain `man cof` finds them too. |
+You know `-e`, which gives a document one input. For a word or a number that is all you need. The text of an issue is another matter. It has several lines, quotation marks, and often backticks, and in a command line all of these mean something. Between double quotes, your shell takes what stands in backticks for a command, and runs it. So don't paste a text that somebody else has written into a command line. Put it into a file.
 
-### `cof run`
+`--state` takes a file with the inputs in it, as JSON:
+
+```json
+{
+  "repo": "durations",
+  "issue": "1h30m is refused\n\nparse_duration fails on ...",
+  "labels": ["parser"]
+}
+```
 
 ```bash
-cof run learn/hello -e name=World                      # inline inputs, repeatable
-cof run triage.yml --state issue.json                   # inputs from a file
-cof run triage.yml -e issue="parse_duration fails on 1h30m" --tail   # print only the final effect's value
-cof run triage.yml --json | jq '.prime.reply.value'     # machine-readable state (automatic when piped)
-cof run triage.yml --out state.json --pretty            # write the finished state
-cof run issue_to_pr.yml --live-state agent.live.json    # mirror the state while it runs (≤ every 0.5 s, and at the end)
-cof run issue_to_pr.yml --events agent.events.jsonl      # a JSONL stream of effect starts/ends, written as they happen
-cof run issue_to_pr.yml --label "PR #412"               # literal text for this run's label; beats the document's own name:
-cof run issue_to_pr.yml --dry-run                       # no model calls; rendered prompts and shapes
-cof run issue_to_pr.yml --verbose                       # a start and a result line per effect, pass tags, timing
-cof run --last                                          # re-run the previous invocation, without its --allow-capabilities
-cof run issue_to_pr.yml --profile local                 # apply profiles/local.yml
-cof run issue_to_pr.yml --profile-from-state runs/local.json  # reconstruct the profile a past run recorded
-cof run triage.yml --adapter ollama --model llama3.2    # the run default, highest-priority layer
-cof run issue_to_pr.yml --scoring --routing --explain-routing
-cof run issue_to_pr.yml --scoring --decompose --decompose-out ./plans
-cof run issue_to_pr.yml --skip-preflight                # run even if a check() reported not-ready
+cof run triage.yml --state issue.json
 ```
 
-On a terminal, a run that went well ends with its result, between `Run succeeded` and the totals:
+You can use both. Where the file and `-e` name the same input, `-e` wins. So the file can have what stays the same, and the command line what you want to try:
 
-```
-Run succeeded
-
-prime.reply.value
-Thanks for the clear report. I'll reproduce the failure on `1h30m` and post a fix here.
-
-Totals: 4.1s  ·  3 effects  ·  ↑118 ↓61 tok
+```bash
+cof run triage.yml --state issue.json -e repo=../other
 ```
 
-With a declared [`interface.outputs`](10-composition.md) it is each output under its name; without one, the value of the last effect that ran and has a value, under its path in the shadow state. Inside an `if`, a loop, a dynamic or a reflector, that is the last effect that ran in it; a `report` doesn't count, and an effect under `finally:`, which cleans up, counts only when nothing else has a value. Text is shown as it is, a list or an object as YAML. After 40 lines of a value, `cof run` says how many more there are; `--out <file>` or `--print` gives everything. A failed run shows its error instead, and with `--print`, `--json`, `--quiet` or `--tail` there is only what the flag asks for.
+`-e` also takes a list or an object, if you write it as JSON: `-e 'labels=["parser", "urgent"]'`. An input that is declared as a `string` stays the text that you typed, even if it looks like a number.
 
-When stdout is not a terminal, `cof run` switches to `--json` with quiet output on its own, so it composes with `jq` and with scripts without flags. `--tail` overrides that when you want the raw final value. `--quiet` suppresses prose; `--config <path>` (or `CIRCUITRY_CONFIG`) points at a specific config file.
+## Getting things out
 
-A `--state` path that doesn't exist is an error (`state file not found: ...`), not empty input, and the document's own `interface.inputs` are checked before anything runs: a missing `required: true` input fails the same way it would as a `use` child's input, a declared `type` is checked (and a `-e`/`--state` string coerced to it), and a `default:` fills in an omitted input. [Composition](10-composition.md#calling-it) covers the full contract — it applies the same way here as it does to a `use` child.
+On a terminal, a run ends with its result: the outputs, if the document has an interface, and otherwise the value of the last step. A long value is cut off after 40 lines. That is for you. A program needs something else, and there are three ways to get it.
 
-### `cof gen` and `cof wizard`
+**The whole state, in a file.** `--out run.json` writes it at the end, also when the run has failed. This is the one to use when in doubt. Everything is in it, and you can look again tomorrow.
 
-Two ways to write an orchestration without writing YAML, and they are different artifacts. `cof gen` is single-shot: one goal in, one document out, from one turn of the `wizard` agent with `always_draft` set, so it drafts without asking, validates the draft and repairs it. A draft that still fails validation prints the errors and exits 1, writing nothing; a valid one is checked again exactly as `cof check` would before it is written, as the wizard returned it for `--format yaml` and converted for `json` and `toon`, and `gen` prints the path with the wizard's message, which names the assumptions it drafted on; `--out` names where the generated orchestration lands (default `./<name>.<ext>`), and `--live-state` separately mirrors the generation run's own state JSON while it's in progress. `cof wizard` is a conversation: the `wizard` agent handles one turn at a time — *interpret → ask-or-draft → validate → revise → gate* — and hands back either a question or a validated draft, with `done` true only when it is finished *and* the draft passed validation, so it cannot finish on invalid YAML. A turn whose own orchestration run fails (e.g. a small model returning non-JSON) prints a clean `Error:` line and exits 1, not a traceback. `--reply answers.txt` drives it headlessly. [The Wizard](../wizard.md) documents the turn contract.
+**The whole state, on the spot.** If the output of `cof run` goes to another program and not to a terminal, it prints the state as JSON, without being told. `--json` says so for certain:
 
-## The TUI
+```bash
+cof run agent/tests.yml -e folder=durations --json |
+  jq .prime.passed.value
+```
 
-`cof tui` is the same runtime with a keyboard: eight views, reachable by number (`3`, Inspect, is still a placeholder screen), every widget focusable without a mouse.
+```
+false
+```
 
-| Key | View | |
+`jq` is a small program that picks something out of JSON. The path is the one that you know from the document, with a dot in front.
+
+**Only the last value.** With `--tail --quiet`, you get the value of the last step and nothing around it. That suits a document that ends with a text:
+
+```bash
+cof run title.yml -e issue="1h30m is refused" --tail --quiet
+```
+
+**Did it work?** The exit code says so, as with every program: 0 if the run succeeded, 1 if it failed. In JSON, a failed run gives you no state, but this:
+
+```json
+{
+  "ok": false,
+  "error": "missing required input 'folder' declared in ...",
+  "warnings": [],
+  "state_out": null
+}
+```
+
+So a script should look at the exit code first, and then at the values. What had been done before the failure is in the file, if you asked for one with `--out`.
+
+"Succeeded" means that every step has done its work. It doesn't mean that you like the result. A run in which the agent has tried three times and not repaired the bug has succeeded too, and `prime.repair.value.passed` is `false`.
+
+## An issue from GitHub
+
+Now put it together. The agent wants the text of an issue, its labels, and a list of the other open issues. GitHub has all of it, and its program `gh` prints it as JSON. This is `issue.sh`:
+
+```bash
+#!/bin/sh
+# Give the agent one issue from GitHub:  sh issue.sh 7
+set -eu
+repo=durations
+number=$1
+shift
+mkdir -p runs
+
+(cd "$repo" && gh issue view "$number" \
+  --json title,body,labels) > "runs/$number.issue.json"
+(cd "$repo" && gh issue list --limit 200 \
+  --json number,title) > runs/open.json
+
+jq --argjson number "$number" --slurpfile open runs/open.json '{
+  issue: "\(.title)\n\n\(.body)",
+  labels: [.labels[].name],
+  open: [$open[0][] | select(.number != $number)
+    | "\(.number): \(.title)"]
+}' "runs/$number.issue.json" > "runs/$number.in.json"
+
+cof run triage.yml --state "runs/$number.in.json" \
+  -e repo="$repo" --out "runs/$number.json" --quiet "$@"
+jq -r .prime.summary.value "runs/$number.json"
+```
+
+`gh` writes two files, `jq` makes one of them with the names that the agent's interface has, and `cof` reads that one. The issue itself is on the list of open issues, too. `select` takes it out, or the agent would find that it has been reported before. `set -eu` ends the script when one of its lines fails, so the last one is only reached after a run that succeeded.
+
+The text of the issue goes from file to file. No shell ever reads it, so whatever is in it stays text.
+
+For this you need `jq`, and a repository on GitHub. Write its folder in the place of `durations`, and read the issue before you hand it over, as chapter 12 says:
+
+```bash
+gh issue view 7
+sh issue.sh 7 --profile laptop
+```
+
+What you write after the number goes to `cof run`. After a minute, with the profile from chapter 11, there it was:
+
+```
+Duration Parsing Fails for 1h30m
+Kind: bug
+Error: invalid duration
+Reported before: 103
+Reported before: 121
+...
+```
+
+The change below that passed all four tests. And the folder `runs` now holds, for each issue, what the agent was given and all that it did. You will be glad of that when somebody asks why.
+
+## The same run again
+
+`cof run --last` repeats the last run, with all its options, when you are in the same folder. It is what you need while you work on a document: change a line, `cof run --last`, look. Other options beside it don't count. If you want something different, type it out.
+
+A run from last week is harder. Who knows which profile it had, or whether somebody has changed that since? The state knows. If a run had a profile, its content is in the state, and you can use it again:
+
+```bash
+cof run triage.yml --state runs/9.in.json \
+  --profile-from-state runs/7.json
+```
+
+This gives issue 9 to the same models that issue 7 had, even if `laptop.yml` has changed or is gone.
+
+## When nobody is there
+
+`sh issue.sh 7` also works when a timer starts it, at night. Four things are different then:
+
+- **Nobody answers a question.** A document that needs a yes stops the run. Say it in advance, once, with `cof trust` (chapter 12).
+- **Nothing is where you think.** A timer such as `cron` starts in your home folder and knows few programs. Begin the script with a `cd` to its folder, and set the `PATH` so that `cof`, `rg`, `git`, `gh` and `jq` are on it.
+- **Your terminal's variables are missing.** Put the keys for your models into `~/.config/circuitry/.env` (chapter 11). They are found from everywhere.
+- **Nobody reads along.** Look at the exit code, and send yourself a message if it isn't 0. The next chapter shows how a run can tell others what it does.
+
+There is a fifth, and it is the important one: nobody has read the issue. This agent isn't made for that. It lets a model plan searches outside of any container. Chapter 20 builds one that can be left alone.
+
+## Before you spend anything
+
+Some commands tell you about a document without running it. `cof check` you know. `cof info` shows the inputs of a document from the library, and `cof score` how hard its prompts are (chapter 13). `cof run --dry-run` goes through the document without a model and without tools, and shows which prompts it would send. Chapter 18 is about that.
+
+All commands with all their options are in the appendix, [Commands and options](options.md). On your screen, `cof run --help` prints those of one command, and `cof man run` opens its page in the manual.
+
+## The terminal UI
+
+If you'd rather choose than type, `cof tui` opens Circuitry as a set of screens in your terminal. It needs one more package. If you have installed `cof` as in chapter 1, the first line adds it:
+
+```bash
+pipx inject circuitry-cof textual
+cof tui
+```
+
+Each screen has a number, and that number is its key:
+
+| Key | Screen | What you do there |
 | --- | --- | --- |
-| `1` | Library | browse entries, filter, read an interface, launch |
-| `2` | Run | the launch form — inputs, profile, adapter and model, the four complexity switches as tri-state dropdowns — then live progress with a complexity column |
-| `4` | Runs | the state inspector: a tree of every node in a finished run, values and `meta` side by side |
-| `5` / `6` | Doctor / Settings | preflight results; the resolved config and where each value came from |
-| `7` | Validate | `cof check` with the warnings channel visible |
-| `8` | Chat | the wizard, conversationally |
-| `9` | Profiles | edit a named profile: the effect tree with a picker and a toggle per row |
+| `1` | Library | look for a document, read its interface, start it |
+| `2` | Run | fill in the inputs, choose a model, watch the run |
+| `4` | Runs | look through the state of a run that is over |
+| `5`, `6` | Doctor, Settings | see what is missing, and where each setting comes from |
+| `7` | Validate | check a document |
+| `8` | Chat | have a document written |
+| `9` | Profiles | choose a model for each step from a list |
 
-`?` shows the help overlay; `q` goes back, then quits; `Ctrl-C` quits from anywhere. [Terminal UI](../tui.md) is the full tour.
+(3 is still empty.) `Ctrl-N` moves to the next field, `Ctrl-R` starts the run, `q` goes back, and `?` shows the keys of the screen that you are on.
 
-## Anti-patterns
+On the screen Run, every input of the interface gets a field, with its description. That is one more reason to write descriptions. While the document runs, you see its steps as a tree, each with a mark for waiting, running, done or failed.
 
-**Parsing prose output.** `cof run` prints for humans on a terminal and JSON when piped. Scripts read `--json` or `--tail`; nothing else is stable.
+For looking at a state, the screen Runs is better than `jq`. `o` opens a file, such as `runs/7.json`. Go through the tree, and on the right is the value of the entry that you are on, with its model, its tokens and its time. `y` copies the path, ready for a template.
 
-## See also
+The [page about the terminal UI](../tui.md) describes each screen.
 
-- [Terminal UI](../tui.md) · [The Wizard](../wizard.md).
-- [Commands and options](options.md) — every option of every command.
+## Having a document written
+
+A model can write documents, too. Circuitry's library has one for this, `agents/wizard`, and two commands run it. `cof gen` takes a name and one sentence:
+
+```bash
+cof gen changelog "Read the last ten commits of the Git \
+repository in a folder, and write a changelog entry of three \
+sentences for the users of the program."
+```
+
+```
+Warning: effects[1]: unknown key 'expect' on a 'prompt' effect is
+ignored. ...
+Generated: changelog.yml (checked: Valid)
+wizard  I wrote a single-chain orchestration: one deterministic
+`shell` step that asks git for the last commits, ... Two
+defaults I assumed since nothing was specified: ...
+```
+
+It wrote `changelog.yml`, 80 lines with an interface and comments, and says what it has assumed. This was our larger model, and it took two and a half minutes. The small one didn't manage it: after two minutes there was an error and no file. `cof gen` never writes a document that isn't valid.
+
+Valid isn't the same as good. We ran it on our repository, which has two commits, one with the function and one with its tests:
+
+```
+Users can now specify durations using two different units, making
+it easier to express and compare time spans. Parsing of duration
+inputs has been improved, resulting in faster and more reliable
+processing of time-related data. Previously problematic edge
+cases in duration parsing have been fixed, ensuring more accurate
+results.
+```
+
+Not one of these sentences is true. The second commit has only added tests that fail. The prompt in the document shows why it went wrong:
+
+```
+Write exactly three sentences, in plain prose, for the PEOPLE
+WHO USE THE PROGRAM: what they can now do that they could not
+before, what became better or faster, and what was fixed.
+```
+
+It asks for something new, something faster and something repaired, whether there was anything of the kind or not. You have seen this before, in chapter 1: the answer was wrong because of the question. So take what you get as a draft. Read every prompt, repair it, and check it with `cof check`. And read what the tools do before you run it. You run this file by its name, so nobody will ask you about it.
+
+If you can't say in one sentence what you want, use the other command. `cof wizard` is a conversation. The model can ask you something before it writes, and you answer until it is done:
+
+```bash
+cof wizard --goal "Write a changelog" --out changelog.yml
+```
+
+It decides by itself whether it has to ask. From these three words our larger model made a document of 197 lines, without a question. It gets pull requests from GitHub, and adds a text to a file. We had said nothing about either. The screen Chat of the terminal UI holds the same conversation and shows you the draft beside it, so there you see earlier what you are getting.
+
+## The agent so far
+
+The documents haven't changed. New is the script [`examples/issue.sh`](examples/issue.sh), which brings the agent an issue and keeps the record of the run. You start it once for each issue, and look at what it prints.
+
+## What goes wrong
+
+**Two agents at the same time.** Each makes its copy of the repository in `../agent-bench`. We started two runs at once. The second one couldn't make its copy, because there was one already. Then its `finally` cleaned up, and removed the copy of the first one, in the middle of its tests. Both runs failed:
+
+```
+fatal: '../agent-bench' already exists
+fatal: '../agent-bench' is not a working tree
+```
+
+Run this agent on one issue after the other. When a document has to run beside itself, every folder and file that it writes needs a name of its own. In chapter 20 the agent gets one.
+
+**A script reads what is meant for people.** The text that `cof run` prints on a terminal can change with every version. The state is made for programs, and the page on [stability](../stability.md) says which of its paths stay. Use `--out` or `--json`.
+
+**A script prints `null`.** The run failed, and the script went on. The state of a failed run is a file like any other, and `jq` prints `null` for what isn't in it. Ask for the exit code before you read on, or use `set -e` as above.
+
+**The secret comes back.** The options of every run are kept in the file `~/.config/circuitry/last-run.json`, for `--last`. Circuitry leaves out what it recognizes as a key or a password by its name, and `--last` then refuses to run. Don't count on that. A secret doesn't belong after `-e` at all (chapter 12).
+
+**The list of issues is too short.** `gh issue list` gives 30 issues if you say nothing. That is why the script has `--limit 200`. Every program that fetches a list has such a limit somewhere, and it is seldom mentioned in the output.
+
+## In short
+
+- Text by somebody else goes into a file, and the file into `--state`. Never paste it into a command line.
+- `--out` keeps everything. `--json` is for programs, and the terminal is for you.
+- The exit code says whether the run worked. Whether the result is good, the state says.
+- `cof run --last` repeats a run. `cof tui` has a screen for most things.
+- `cof gen` and `cof wizard` write drafts. Read them as you'd read a stranger's document.
