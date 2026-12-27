@@ -224,13 +224,21 @@ pub fn match_scanned_process(
                 as_path = tokens.get(i + 1).copied();
                 i += 2;
             }
+            // Every other option of `cof run` with a value:
+            // `tests/test_osi_process_scan.py` finds one that is missing.
             "-e"
             | "--adapter"
             | "--allow-capabilities"
+            | "--decompose-out"
+            | "--from"
+            | "--model"
             | "--profile"
+            | "--profile-from-state"
+            | "--resume"
+            | "--set"
             | "--state"
             | "-s"
-            | "--resume" => {
+            | "--until" => {
                 i += 2;
             }
             // `--label TEXT` (issue #752): never read here (osi
@@ -783,6 +791,22 @@ mod tests {
                 assert_eq!(run.orchestration.as_deref(), Some("issue.yml"), "{line}");
                 assert_eq!(run.config.as_deref(), Some("cfg.json"), "{line}");
             }
+        }
+    }
+
+    #[test]
+    fn match_scanned_process_never_takes_the_value_of_an_option_for_the_document() {
+        for option in [
+            "--decompose-out parts.json",
+            "--from prime.b",
+            "--model qwen4",
+            "--profile-from-state saved.json",
+            "--set prime.b.value=x",
+            "--until prime.c",
+        ] {
+            let line = format!("cof run {option} doc.yml --events events.jsonl");
+            let run = match_scanned_process(9, &line, None).unwrap();
+            assert_eq!(run.orchestration.as_deref(), Some("doc.yml"), "{line}");
         }
     }
 
