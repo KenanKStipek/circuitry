@@ -62,9 +62,14 @@ The installer is for you alone and needs no administrator rights. It puts the St
 ```sh
 sudo apt install ./circuitry-studio-*.deb   # Debian, Ubuntu
 sudo dnf install ./circuitry-studio-*.rpm   # Fedora
+sudo zypper install ./circuitry-studio-*.rpm   # openSUSE
 ```
 
-RPMTEXT
+The `.rpm` has no signature yet:
+
+- `dnf` installs it, with the line `Warning: skipped OpenPGP checks for 1 package from repository: @commandline`.
+- `zypper` says `Package header is not signed!` and asks `Abort, retry, ignore? [a/r/i] (a):`. Answer `i`.
+- `rpm -i` refuses it with `does not verify: no signature`, unless you add `--nosignature`.
 
 They need glibc 2.35 or newer and WebKitGTK 4.1: Debian 12, Ubuntu 22.04, and anything newer. `electricity` goes to `/usr/bin`, with its man pages.
 

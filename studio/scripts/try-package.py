@@ -27,16 +27,19 @@ def run(*command: object, env: dict[str, str] | None = None, check: bool = True)
     """What *command* prints, errors and all. It is shown too."""
     words = [str(word) for word in command]
     print("$", subprocess.list2cmdline(words), flush=True)
-    done = subprocess.run(
-        words,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        timeout=600,
-        check=False,
-    )
-    text = done.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+    # Not a pipe: what the desktop starts for the Studio would keep it open, and stay.
+    with tempfile.TemporaryFile() as printed:
+        done = subprocess.run(
+            words,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=printed,
+            stderr=subprocess.STDOUT,
+            timeout=600,
+            check=False,
+        )
+        printed.seek(0)
+        text = printed.read().decode("utf-8", "replace").replace("\r\n", "\n")
     print(text, flush=True)
     if check and done.returncode:
         sys.exit(f"exit code {done.returncode}")
