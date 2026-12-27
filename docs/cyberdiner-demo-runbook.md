@@ -194,7 +194,10 @@ cof run learn/cyberdiner_hello -c circuitry.config.json --print --pretty
 
 Other ways to watch the same run:
 
-- `--tail` — stream effects as they finish, instead of one dump at the end.
+- `--verbose` — show each step as it begins and ends.
+- `--events run.jsonl` — stream the start and end of each step to a file while the
+  run goes.
+- `--tail` — print the last value and nothing else.
 - `--out state.json` — write the final state to a file.
 - `--live-state live.json` — atomic incremental writes while the run goes (at
   most every 0.5 s, and a final one when it ends), for external watchers.
