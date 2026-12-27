@@ -71,6 +71,7 @@ __all__ = [
     "own_node",
     "place_order",
     "saved_unnamed_record",
+    "sort_notes",
     "start_unnamed_record",
     "start_writes",
     "started_at",
@@ -517,6 +518,25 @@ def place_order(place: str) -> tuple[float, ...]:
     if place == "finally":
         return (float("inf"),)
     return tuple(float(part) for part in place.split(".") if part.isdigit())
+
+
+def sort_notes(node: Mapping[str, Any]) -> None:
+    """Put what *node* has noted of its branches or passes in their order. They ran at the
+    same time, and each noted what it did when it got to it: ``meta.unnamed``, and
+    ``meta.writes`` by the last writer."""
+    meta = node.get("meta")
+    if not isinstance(meta, dict):
+        return
+    if isinstance(records := meta.get("unnamed"), dict):
+        meta["unnamed"] = dict(sorted(records.items(), key=lambda note: _part_of(note[0])))
+    if isinstance(writes := meta.get("writes"), dict):
+        meta["writes"] = dict(sorted(writes.items(), key=lambda note: _part_of(note[1]["by"])))
+
+
+def _part_of(place: str) -> float:
+    """The number of the branch or pass that *place* is in."""
+    number = place.partition(".")[0].removeprefix("iter_")
+    return int(number) if number.isdigit() else float("inf")
 
 
 def take_back(

@@ -2055,6 +2055,9 @@ async fn run_each_tree<'a>(
     // failure -- every in-flight branch has already drained above, so
     // there is nothing left to lose by keeping whatever every branch
     // (refused or not) already wrote.
+    if is_named {
+        super::noted::sort(store, write_parent);
+    }
     store.merge(write_parent, branches).map_err(store_err)?;
     observer.write();
 

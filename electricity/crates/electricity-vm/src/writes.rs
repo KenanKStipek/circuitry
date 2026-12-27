@@ -302,6 +302,13 @@ pub(crate) fn place_order(place: &str) -> Vec<u64> {
         .collect()
 }
 
+/// `core/resume.py::_part_of`: the number of the branch or pass that *place* is in.
+pub(crate) fn part_of(place: &str) -> u64 {
+    let first = place.split_once('.').map_or(place, |(first, _)| first);
+    let number = first.strip_prefix("iter_").unwrap_or(first);
+    number.parse().unwrap_or(u64::MAX)
+}
+
 /// What [`take_back`] found.
 pub(crate) enum TakenBack {
     /// Nothing was written later.

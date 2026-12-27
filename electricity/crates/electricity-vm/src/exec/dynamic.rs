@@ -961,6 +961,7 @@ fn execute_tree<'a>(
         // failure -- every in-flight branch has already drained above,
         // so there is nothing left to lose by keeping whatever every
         // branch (refused or not) already wrote.
+        super::noted::sort(store, dyn_node);
         store.merge(dyn_node, branches).map_err(store_err)?;
         // `core/dynamic.py`'s own tree-flow merge loop ends with one
         // more `store.on_write(...)`, after every branch has landed.
