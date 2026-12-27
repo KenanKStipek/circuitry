@@ -54,8 +54,8 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     saving = saving.then(() => core.saveSettings(next)).catch(failed);
   };
 
-  const writing = createWriting({ core, failed });
   const watching = createWatching({ core, failed });
+  const writing = createWriting({ core, failed, lastRun: watching.lastRun });
   const [leavingRuns, setLeavingRuns] = createSignal<string[] | null>(null);
   const [leaving, setLeaving] = createSignal<Leaving | null>(null);
   const [newDocumentOpen, setNewDocumentOpen] = createSignal(false);

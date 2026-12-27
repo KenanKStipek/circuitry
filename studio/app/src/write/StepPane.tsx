@@ -1,12 +1,14 @@
 import { createMemo, For, Show } from "solid-js";
 import { Pane } from "../frame/Pane";
 import { Button } from "../kit/button";
+import { quoted } from "../flow/decision-words";
 import { useStudio } from "../studio";
+import { lastOf } from "./last-run";
 import { allSteps, nameOf, readersOf, readsOf } from "./steps";
 
-/** What the selected step reads, and who reads it. */
+/** What the selected step reads, who reads it, and what it did in the latest run. */
 export function StepPane() {
-  const { writing } = useStudio();
+  const { writing, watching } = useStudio();
   const step = createMemo(() => {
     const id = writing.selected();
     return allSteps(writing.inspection()?.outline.steps ?? []).find(({ step }) => step.document_path === id)?.step;
@@ -17,6 +19,8 @@ export function StepPane() {
     const here = step();
     return outline && here ? readersOf(outline, here.document_path) : [];
   });
+  const last = createMemo(() => step() && lastOf(watching.lastRun(), step()!));
+  const runWords = () => (watching.lastRun()?.is_going ? "This run" : "Last run");
   return (
     <Pane title="Step" about={step() && nameOf(step()!)}>
       <Show when={step()} fallback={<p class="muted">Select a step in the text, the outline or the drawing.</p>}>
@@ -47,6 +51,19 @@ export function StepPane() {
               )}
             </For>
           </section>
+          <Show when={last()?.lines.length}>
+            <section aria-label={runWords()}>
+              <h3 class="sub">{runWords()}</h3>
+              <For each={last()!.lines}>{(line) => <span class="reader">{line}</span>}</For>
+              <Show when={last()!.value}>
+                {(value) => (
+                  <span class="reader muted" title={value()}>
+                    {quoted(value())}
+                  </span>
+                )}
+              </Show>
+            </section>
+          </Show>
         </div>
       </Show>
     </Pane>

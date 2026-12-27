@@ -65,6 +65,8 @@ export function App(props: AppProps) {
     run(command.id, "keys", ignored);
   };
 
+  /** The document in the Write screen, while that is shown. */
+  const shownDocument = () => (studio.screen() === "write" ? studio.writing.documentPath() : null);
   const press = createPressSwitch();
   /** The news of the runs are heard, so they can be asked for. */
   let isReady = false;
@@ -89,10 +91,21 @@ export function App(props: AppProps) {
       .then(() => props.core.pageReady())
       .catch((error: unknown) => toast.error(String(error)));
     // Another program can change a file while this window has the focus, but mostly it did before.
-    const look = () => void (document.hasFocus() && studio.writing.look());
+    const lookAtLastRun = () => {
+      const shown = shownDocument();
+      if (shown !== null) studio.watching.lookAtLastRun(shown);
+    };
+    const look = () => {
+      if (!document.hasFocus()) return;
+      studio.writing.look();
+      if (studio.watching.lastRun()?.is_going) lookAtLastRun();
+    };
     const looking = setInterval(look, LOOK_EVERY_MS);
     window.addEventListener("focus", look);
+    // A run can have been started in a terminal.
+    window.addEventListener("focus", lookAtLastRun);
     return () => {
+      window.removeEventListener("focus", lookAtLastRun);
       clearInterval(looking);
       window.removeEventListener("focus", look);
       press.set(false);
@@ -116,6 +129,13 @@ export function App(props: AppProps) {
     (screen) => {
       if (isReady) studio.watching.showList(screen === "runs");
       studio.watching.showStore(screen === "store");
+    },
+  );
+
+  createEffect(
+    () => [shownDocument(), studio.watching.canFollow()] as const,
+    ([document]) => {
+      if (document !== null) studio.watching.lookAtLastRun(document);
     },
   );
 

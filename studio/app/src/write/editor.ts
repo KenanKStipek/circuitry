@@ -13,7 +13,7 @@ import {
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
-import type { FileKind, Inspection, Vocabulary } from "../core/core";
+import type { FileKind, Inspection, LastRun, Vocabulary } from "../core/core";
 import type { StepId } from "../drawing/overlay";
 import { completions } from "./completion";
 import { foundField, foundIn, foundInText } from "./found";
@@ -22,6 +22,7 @@ import { painting } from "./paint";
 export type EditorParts = {
   vocabulary: () => Vocabulary;
   inspection: () => Inspection | null;
+  lastRun: () => LastRun | null;
   /** The person wants to see a step that the text names. */
   onGoTo: (id: StepId) => void;
 };
@@ -123,7 +124,11 @@ export function editorFor(path: string, kind: FileKind, text: string, parts: Edi
           foundInText,
           foldSteps,
           goToReads(parts.onGoTo),
-          autocompletion({ override: [completions(parts.vocabulary, parts.inspection)], icons: false, defaultKeymap: false }),
+          autocompletion({
+            override: [completions(parts.vocabulary, parts.inspection, parts.lastRun)],
+            icons: false,
+            defaultKeymap: false,
+          }),
         ]
       : [],
   ];

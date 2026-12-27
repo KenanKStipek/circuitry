@@ -63,6 +63,7 @@ export function createWatching({ core, failed }: WatchingStart) {
   let storeShown = false;
   let valueId: string | null = null;
   let searched = "";
+  let lastPath: string | null = null;
   /** The runs that the Studio started, as far as it was told. */
   const own = new Set<string>();
 
@@ -249,9 +250,10 @@ export function createWatching({ core, failed }: WatchingStart) {
     /** What the document in the Write screen did in its latest run. */
     lastRun,
     lookAtLastRun(path: string | null) {
-      if (path !== null) return lastRuns.want(path);
-      lastRuns.drop();
-      setLastRun(null);
+      if (path !== lastPath) setLastRun(null);
+      lastPath = path;
+      if (path === null) lastRuns.drop();
+      else lastRuns.want(path);
     },
     asked,
     /** What just happened, in words, for a screen reader. */
