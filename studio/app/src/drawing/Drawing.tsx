@@ -36,6 +36,8 @@ export type DrawingProps = {
 export type DrawingControls = {
   /** Whether it is larger than its pane, so that it can be made to fit. */
   isLarger: () => boolean;
+  /** Gives the keys to the step that is selected. */
+  focus: () => void;
   /** As small as it must be to be seen whole, or, if it is, in its own size again. */
   toggleFit: () => void;
 };
@@ -175,7 +177,11 @@ export function Drawing(props: DrawingProps) {
     // Not onWheel: only a listener that says so may keep the page from zooming.
     initialPane.addEventListener("wheel", onWheel, { passive: false });
     if (!props.measure) void drawingFontsLoaded().then(() => setMeasure(() => canvasMeasure()));
-    props.onControls?.({ isLarger, toggleFit: () => setZoom(scale() > fitting() ? fitting() : 1) });
+    props.onControls?.({
+      isLarger,
+      focus: () => elementOf(tabStop() ?? "")?.focus({ preventScroll: true }),
+      toggleFit: () => setZoom(scale() > fitting() ? fitting() : 1),
+    });
     return () => {
       watcher.disconnect();
       initialPane.removeEventListener("wheel", onWheel);

@@ -6,7 +6,7 @@ import { recorded } from "../test/recorded";
 import { editorFor } from "./editor";
 import { applyFix, fixHere, foundIn, nextProblem, setInspection } from "./found";
 
-const parts = { vocabulary: () => ({}), inspection: () => null, onGoTo: () => {} };
+const parts = { vocabulary: () => ({}), inspection: () => null, lastRun: () => null, onGoTo: () => {} };
 
 /** A document in the editor, once the core has read it. */
 function written(name: string, settled = true) {

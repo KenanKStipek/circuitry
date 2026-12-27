@@ -1,0 +1,76 @@
+name: c1093-output-limit-programs
+interface:
+  inputs:
+    limit: {type: string, default: "0.0009765625"}
+    sizes: {type: array, default: ["2000", "3"]}
+effects:
+  - type: tool
+    name: endless
+    provider: shell
+    on_error: continue
+    retries: {max_attempts: 3, backoff_ms: 1}
+    params: {command: printer, allowed_commands: [printer], max_output_mb: 0.0001}
+  - type: tool
+    name: at_the_limit
+    provider: shell
+    params:
+      command: printer
+      allowed_commands: [printer]
+      args: ["--bytes", "1024"]
+      max_output_mb: 0.0009765625
+  - type: tool
+    name: one_byte_over
+    provider: shell
+    on_error: continue
+    params:
+      command: printer
+      allowed_commands: [printer]
+      args: ["--bytes", "1025"]
+      max_output_mb: 0.0009765625
+  - type: tool
+    name: stderr_at_the_limit
+    provider: shell
+    params:
+      command: printer
+      allowed_commands: [printer]
+      args: ["--bytes", "1024", "--to", "stderr"]
+      max_output_mb: "{{input.limit}}"
+  - type: tool
+    name: stderr_over
+    provider: shell
+    on_error: continue
+    params:
+      command: printer
+      allowed_commands: [printer]
+      args: ["--bytes", "1025", "--to", "stderr", "--exit", "3"]
+      allow_nonzero: true
+      max_output_mb: "{{input.limit}}"
+  - type: tool
+    name: json_over
+    provider: shell
+    on_error: continue
+    params:
+      command: printer
+      allowed_commands: [printer]
+      args: ["--start", '{"half": "of it"']
+      parse: json
+      max_output_mb: 0.0001
+  - type: loop
+    name: loop
+    each: {in: "input.sizes", as: "size"}
+    body:
+      - type: tool
+        name: some
+        provider: shell
+        on_error: continue
+        params:
+          command: printer
+          allowed_commands: [printer]
+          args: ["--bytes", "{{size}}"]
+          max_output_mb: 0.0001
+  - type: tool
+    name: no_number
+    provider: shell
+    on_error: continue
+    retries: {max_attempts: 3, backoff_ms: 1}
+    params: {command: printer, allowed_commands: [printer], max_output_mb: 0}

@@ -1,0 +1,205 @@
+/* The Runs screen, and what is said of a run in the window's first line and before it starts. */
+@layer components {
+  .is-running {
+    color: var(--c-accent-primary);
+  }
+  .is-done {
+    color: var(--c-status-done);
+  }
+  .is-failed {
+    color: var(--c-error);
+  }
+  .is-stopped {
+    color: var(--c-fg-muted);
+  }
+  .top .run-state {
+    flex: none;
+  }
+  .top .run-state b {
+    font-weight: 600;
+  }
+  .top .run-state span {
+    color: var(--c-text);
+  }
+  .top .clock {
+    flex: none;
+    color: var(--c-fg-muted);
+  }
+  /* In a small window the tabs and the button come first. */
+  @media (width < 1280px) {
+    .top .clock {
+      display: none;
+    }
+    .top:has(.run-state) {
+      gap: 9px;
+    }
+    .top:has(.run-state) .screen-tab {
+      padding-inline: 9px;
+    }
+  }
+  .main-button {
+    margin-left: 6px;
+  }
+  .totals .totals-part {
+    margin-right: 28px;
+  }
+
+  .runs {
+    outline: none;
+    font: 450 14.2px/30px var(--mono);
+  }
+  .runs .sub {
+    margin: 16px 0 7px;
+  }
+  .runs > :first-child .sub {
+    margin-top: 2px;
+  }
+  .run-line {
+    display: grid;
+    grid-template-columns: 22px minmax(120px, 2.4fr) minmax(90px, 2fr) 76px 86px 86px 84px minmax(150px, 2.6fr);
+    gap: 4px;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 4px;
+    color: var(--c-fg-muted);
+    white-space: nowrap;
+  }
+  .run-line > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .run-line:hover {
+    background: color-mix(in oklab, var(--c-selection-bg) 35%, var(--c-background));
+  }
+  .run.selected .run-line {
+    background: var(--c-selection-bg);
+    color: var(--c-selection-fg);
+  }
+  .runs:focus-visible .run.selected .run-line {
+    outline: 2px solid var(--c-border-focused);
+    outline-offset: -2px;
+  }
+  .run-sign {
+    text-align: center;
+  }
+  .run.is-running .run-sign,
+  .run.is-running .run-name {
+    color: var(--c-accent-primary);
+  }
+  .run.is-done .run-sign {
+    color: var(--c-status-done);
+  }
+  .run.is-failed .run-sign,
+  .run.is-failed:not(.earlier) .run-name {
+    color: var(--c-error);
+  }
+  .run-name {
+    color: var(--c-text);
+    font: 600 15px/30px var(--sans);
+  }
+  .run.earlier .run-name {
+    color: inherit;
+    font-weight: 450;
+  }
+  /* On the selection the signs have its color: theirs can be too close to it. */
+  .runs .run.selected .run-line :is(.run-sign, .run-name) {
+    color: inherit;
+  }
+  .run-number {
+    text-align: right;
+  }
+  .run-end {
+    padding-left: 26px;
+  }
+  .run-phases {
+    display: flex;
+    flex-wrap: wrap;
+    margin: 2px 0 13px 34px;
+    color: var(--c-text);
+    line-height: 22px;
+  }
+  .run-phases li {
+    display: flex;
+    white-space: nowrap;
+  }
+  .run-phases li:not(:last-child)::after {
+    margin: 0 9px;
+    color: var(--c-dim);
+    content: "──";
+    font-weight: 450;
+  }
+  .run-phases li small {
+    display: block;
+    min-height: 22px;
+    color: var(--c-dim);
+    font: inherit;
+    font-weight: 450;
+  }
+  .run-phases :is(.waiting, .skipped, .not-taken) {
+    color: var(--c-fg-muted);
+  }
+  .run-phases .running {
+    color: var(--c-accent-primary);
+    font-weight: 600;
+  }
+  .run-phases .done .phase-sign {
+    color: var(--c-status-done);
+  }
+  .run-phases .failed .phase-sign {
+    color: var(--c-error);
+  }
+  .run-phases .handled .phase-sign {
+    color: var(--c-warning);
+  }
+  .run-documents {
+    margin-bottom: 16px;
+  }
+  .run-documents .tree-row {
+    width: 100%;
+    text-align: left;
+  }
+
+  .run-dialog {
+    width: 640px;
+  }
+  .run-dialog form {
+    display: grid;
+    gap: 14px;
+    /* The ring around a field has its room in what scrolls. */
+    max-height: calc(100vh - 140px);
+    overflow-y: auto;
+    margin: 0 -6px;
+    padding: 0 6px;
+  }
+  .run-title {
+    font-family: var(--mono);
+  }
+  .run-needs {
+    display: grid;
+    gap: 5px;
+    margin-bottom: 9px;
+    font-size: 15px;
+  }
+  .run-needs > div {
+    display: grid;
+    grid-template-columns: 130px 1fr;
+  }
+  .run-needs dt {
+    color: var(--c-warning);
+    font-family: var(--mono);
+    font-size: 14px;
+  }
+  .run-input {
+    margin-bottom: 11px;
+  }
+  .run-input label {
+    display: block;
+    margin-bottom: 5px;
+    font: 500 14px/1.4 var(--mono);
+  }
+  .run-input textarea {
+    display: block;
+    font: 450 14px/1.5 var(--mono);
+    resize: vertical;
+  }
+}

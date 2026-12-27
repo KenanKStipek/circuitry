@@ -27,6 +27,7 @@ marker.
 from __future__ import annotations
 
 import base64
+import contextlib
 import threading
 import time
 from dataclasses import dataclass
@@ -62,6 +63,7 @@ _RESPONSE_ALLOWED_KEYS = frozenset(
         "delay_ms",
         "close_without_response",
         "truncate_after_bytes",
+        "framing",
     }
 )
 
@@ -94,6 +96,8 @@ class _Matcher:
     #: promised) go out normally, then only the first *this many* bytes of
     #: ``body`` are written before the socket closes.
     truncate_after_bytes: int | None = None
+    #: How the client learns where the body ends.
+    framing: str = "content_length"
 
 
 @dataclass(frozen=True)
@@ -211,6 +215,12 @@ def _load_fixture(path: Path) -> list[_Matcher]:
                     f"{path}: entry {i}'s 'response.truncate_after_bytes' must be "
                     "between 0 and the body's own length, exclusive"
                 )
+        framing = str(resp.get("framing", "content_length"))
+        if framing not in ("content_length", "chunked", "close"):
+            raise MockHttpFixtureError(
+                f"{path}: entry {i}'s 'response.framing' must be content_length, chunked or "
+                f"close, got {framing!r}"
+            )
         matchers.append(
             _Matcher(
                 method=str(req["method"]).upper(),
@@ -222,6 +232,7 @@ def _load_fixture(path: Path) -> list[_Matcher]:
                 delay_ms=delay_ms,
                 close_without_response=close_without_response,
                 truncate_after_bytes=truncate_after_bytes,
+                framing=framing,
             )
         )
     return matchers
@@ -347,10 +358,22 @@ def _make_handler(server: MockHttpServer) -> type[BaseHTTPRequestHandler]:
             self.send_response_only(matcher.status, matcher.reason)
             for k, v in matcher.headers:
                 self.send_header(k, v)
-            self.send_header("Content-Length", str(len(matcher.body)))
+            if matcher.framing == "chunked":
+                self.send_header("Transfer-Encoding", "chunked")
+            elif matcher.framing == "content_length":
+                self.send_header("Content-Length", str(len(matcher.body)))
+            else:
+                self.close_connection = True
             self.end_headers()
             if write_body:
-                if matcher.truncate_after_bytes is not None:
+                if matcher.framing == "chunked":
+                    # A client that stops reading may close in between.
+                    with contextlib.suppress(OSError):
+                        for start in range(0, len(matcher.body), 50):
+                            chunk = matcher.body[start : start + 50]
+                            self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+                        self.wfile.write(b"0\r\n\r\n")
+                elif matcher.truncate_after_bytes is not None:
                     self.wfile.write(matcher.body[: matcher.truncate_after_bytes])
                     self.wfile.flush()
                     self.close_connection = True

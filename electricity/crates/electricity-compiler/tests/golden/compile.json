@@ -2738,7 +2738,7 @@
     }
   },
   {
-    "name": "use_ref_rejected_as_electricity_divergence",
+    "name": "use_ref",
     "files": {
       "doc.yml": "effects:\n  - type: use\n    name: x\n    ref: some/library\n"
     },

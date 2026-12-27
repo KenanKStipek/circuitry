@@ -1,0 +1,42 @@
+# CyberDiner hello — one prompt routed through the CyberDiner job queue.
+#
+# CyberDiner is a job-queue broker: the adapter submits the prompt as a job
+# and polls until it reaches a terminal status, then returns the text. From
+# the orchestration's point of view it's an ordinary prompt effect — the
+# queue is entirely inside the adapter.
+#
+# `model:` selects a capability tier, not a provider model name. The network
+# owns the tier vocabulary; CyberDiner's seeded tiers today are cheap,
+# fast-cheap, fast, good-cheap, good, good-fast, alpha.
+#
+# Config (config.json — NOT this YAML; the token is a secret):
+#   {"runtime": {"adapters": {"cyberdiner": {
+#     "expo_url": "https://expo.example.com",
+#     "token": "ck_..."
+#   }}}}
+#
+# Caveat: expo's `/beta` API is pre-stability and may change.
+#
+# Usage:
+#   cof run learn/cyberdiner_hello -e question="What is cybernetics?"
+#   cof run learn/cyberdiner_hello -e question="What is cybernetics?" --tail
+#
+# State path: prime.ask.value
+
+name: cyberdiner_hello
+description: One prompt sent through the CyberDiner job queue, at a capability tier rather than a named model.
+
+adapter: cyberdiner
+model: cheap
+
+interface:
+  inputs:
+    question:
+      type: string
+      required: true
+      description: The question to answer.
+
+effects:
+  - type: prompt
+    name: ask
+    template: "Answer in two sentences, plainly: {{input.question}}"

@@ -81,6 +81,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import http_conventions
+from ..core.output_limit import OutputLimitExceeded, read_limited_body
 from ..core.prompt_files import followed, leads_into
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool, http_error_excerpt
@@ -215,7 +216,7 @@ class _RedirectPolicy(urllib.request.HTTPRedirectHandler):
         new.remove_header("Proxy-authorization")
         http_conventions.apply_request_proxy(new)
 
-        fp.read()
+        read_limited_body(fp, f"HTTP {code}: the response body")
         fp.close()
 
         return self.parent.open(new, timeout=req.timeout)
@@ -616,7 +617,7 @@ class HttpPlugin:
                 status = int(resp.status)
                 resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                 if save is None:
-                    text = resp.read().decode("utf-8", errors="replace")
+                    text = read_limited_body(resp).decode("utf-8", errors="replace")
                 elif 200 <= status < 300:
                     saved = _save_body(resp, save, url)
         except urllib.error.HTTPError as exc:
@@ -624,7 +625,10 @@ class HttpPlugin:
             status = int(exc.code)
             resp_headers = {k.lower(): v for k, v in (exc.headers or {}).items()}
             try:
-                text = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+                body = read_limited_body(exc.fp, f"HTTP {status}: the response body") if exc.fp else b""
+                text = body.decode("utf-8", errors="replace")
+            except OutputLimitExceeded:
+                raise
             except Exception:
                 text = ""
             stderr = f"HTTP {status}: {exc.reason}"

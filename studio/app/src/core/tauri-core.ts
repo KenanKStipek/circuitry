@@ -13,6 +13,10 @@ export const tauriCore: Core = {
   openLastFolder: () => commands.openLastFolder(),
   recentFolders: () => commands.recentFolders(),
   openRecentFolder: (path) => commands.openRecentFolder(path),
+  recentDocuments: () => commands.recentDocuments(),
+  async rememberDocument(path) {
+    await commands.rememberDocument(path);
+  },
   look: (open) => commands.look(open),
   readFile: (path) => commands.readFile(path),
   writeFile: (path, text, seen) => commands.writeFile(path, text, seen),
@@ -29,13 +33,16 @@ export const tauriCore: Core = {
     await commands.setUnsaved(unsaved);
   },
   async onLeave(asked) {
-    await events.leaveAsked.listen(() => asked());
+    await events.leaveAsked.listen((event) => asked(event.payload.runs));
   },
   async leave() {
     await commands.leave();
   },
   async pageReady() {
     await commands.pageReady();
+  },
+  async openLink(url) {
+    await commands.openLink(url);
   },
   lookAtThemes: () => commands.lookAtThemes(),
   drawTheme: (draft) => commands.drawTheme(draft),
@@ -47,10 +54,16 @@ export const tauriCore: Core = {
   chooseElectricity: () => commands.chooseElectricity(),
   lookForElectricity: () => commands.lookForElectricity(),
   replaceElectricity: (asked, replace) => commands.replaceElectricity(asked, replace),
+  beforeRun: (document) => commands.beforeRun(document),
   startRun: (document, inputs, options) => commands.startRun(document, inputs, options),
   async stopRun(id) {
     await commands.stopRun(id);
   },
+  goingRuns: () => commands.goingRuns(),
+  async dismissRun(id) {
+    await commands.dismissRun(id);
+  },
+  lastRun: (document) => commands.lastRun(document),
   async showRuns(shown) {
     await commands.showRuns(shown);
   },
@@ -61,9 +74,11 @@ export const tauriCore: Core = {
     await commands.closeRun();
   },
   chooseRun: () => commands.chooseRun(),
+  runDocument: (run) => commands.runDocument(run),
   runStep: (run, id) => commands.runStep(run, id),
-  runValues: (run) => commands.runValues(run),
+  runValues: (run, search) => commands.runValues(run, search),
   runValue: (run, id) => commands.runValue(run, id),
+  runImage: (run, id, which) => commands.runImage(run, id, which),
   async onRunNews(hear) {
     await events.runNews.listen((event) => hear(event.payload));
   },

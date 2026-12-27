@@ -31,6 +31,7 @@ use crate::fs::{as_bool, get, value_error};
 use crate::http_client::{self, ConnectTarget, RawRequest, Scheme, SendError, TimeoutModel};
 use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_compiler::bundled::{file_size, read_start};
 use electricity_compiler::prompt_files::{followed, real_path};
 use electricity_platform::errors::strerror;
 use electricity_platform::paths::is_elsewhere;
@@ -886,8 +887,8 @@ fn read_state_file(
     // (One that wasn't followed to its end can still lead out.)
     let found = found
         .map_err(|stopped| stopped.why)
-        .and_then(|resolved| Ok((resolved.metadata()?, resolved)));
-    let (metadata, resolved) = match found {
+        .and_then(|resolved| Ok((file_size(&resolved)?, resolved)));
+    let (size, resolved) = match found {
         Ok(found) => found,
         Err(err) => {
             return Err(StateFailure::Error(value_error(format!(
@@ -897,19 +898,19 @@ fn read_state_file(
             ))));
         }
     };
-    if !metadata.is_file() {
+    let Some(size) = size else {
         return Err(StateFailure::Error(value_error(format!(
             "systemone: params.state_file {} is not a regular file",
             Value::Str(path_text.to_string()).py_repr()
         ))));
-    }
-    if metadata.len() > MAX_BODY_BYTES as u64 {
+    };
+    if size > MAX_BODY_BYTES as u64 {
         return Err(StateFailure::TooLarge(format!(
             "systemone: params.state_file {} is over the {MAX_BODY_BYTES}-byte request limit",
             Value::Str(path_text.to_string()).py_repr()
         )));
     }
-    let bytes = match std::fs::read(&resolved) {
+    let bytes = match read_start(&resolved, u64::MAX) {
         Ok(b) => b,
         Err(err) => {
             return Err(StateFailure::Error(value_error(format!(
@@ -1510,6 +1511,7 @@ mod tests {
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         }
     }
 

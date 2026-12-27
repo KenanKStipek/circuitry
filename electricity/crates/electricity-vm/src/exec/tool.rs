@@ -166,6 +166,12 @@ pub async fn run_tool(
 ) -> Result<electricity_tools::ToolResult, electricity_tools::ToolError> {
     let normalized = electricity_value::pycompat::py_strip(provider).to_lowercase();
     let config = electricity_tools::registry::plugin_config_slice(runtime_config, &normalized);
+    let output_limit = electricity_tools::output_limit::resolve_output_limit(
+        &params,
+        &normalized,
+        runtime_config,
+        limited,
+    )?;
     let call = ToolCall {
         timeout_seconds,
         config: &config,
@@ -179,6 +185,7 @@ pub async fn run_tool(
         agent_earlier_attempts,
         limited,
         confine_to,
+        output_limit: Some(&output_limit),
     };
     let result = plugin.as_dyn().execute(params, &call).await;
     // `core/tool.py::_USERS_SERVERS`, of which electricity has this one.
@@ -1644,7 +1651,15 @@ pub async fn execute_tool<R: ParamsCtx>(
                                     biased;
                                     result = async {
                                         if is_cel {
-                                            evaluate_cel_tool(&dispatch_value, ctx)
+                                            // Its value isn't held to the limit, but a
+                                            // setting that is no number fails it too.
+                                            electricity_tools::output_limit::resolve_output_limit(
+                                                &dispatch_value,
+                                                &normalized_provider,
+                                                &effective_runtime_config,
+                                                tool.limited,
+                                            )
+                                            .and_then(|_| evaluate_cel_tool(&dispatch_value, ctx))
                                         } else {
                                             run_tool(
                                                 &resolved,
@@ -2175,6 +2190,12 @@ pub async fn execute_tool<R: ParamsCtx>(
                         Value::from(i64::from(*exit_code)),
                     );
                 }
+                electricity_tools::ErrorCause::OutputLimit(Some(printed)) => {
+                    let (stdout, stderr) =
+                        printed.recorded(|text| dispatch_secrets.scrub_cut(text));
+                    set_leaf(store, &meta_node, "stdout", Value::Str(stdout));
+                    set_leaf(store, &meta_node, "stderr", Value::Str(stderr));
+                }
                 _ => {}
             }
             retry_attempts.push(attempt_entry(
@@ -2198,6 +2219,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                 && !secret_unresolved
                 && !prompt_file_unread
                 && !dispatch_refused
+                && !matches!(failure.cause, electricity_tools::ErrorCause::OutputLimit(_))
                 && crate::retry::is_tool_failure_retryable(
                     &tool.provider,
                     http_status_for_retry,

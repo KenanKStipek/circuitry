@@ -1,0 +1,16 @@
+{
+  "runtime": {
+    "library": {
+      "sources": [
+        {
+          "type": "folder",
+          "name": "shelf",
+          "path": "__CASE_DIR__/shelf"
+        },
+        {
+          "type": "curation"
+        }
+      ]
+    }
+  }
+}

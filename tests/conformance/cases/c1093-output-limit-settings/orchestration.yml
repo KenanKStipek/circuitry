@@ -1,0 +1,60 @@
+name: c1093-output-limit-settings
+interface:
+  inputs:
+    plan:
+      type: string
+      default: |
+        effects:
+        - type: tool
+          name: raised
+          provider: fs
+          on_error: continue
+          params: {mode: read, path: 1100.txt, max_output_mb: 5}
+        - type: tool
+          name: lowered
+          provider: fs
+          on_error: continue
+          params: {mode: read, path: 105.txt, max_output_mb: 0.0001}
+        - type: tool
+          name: as_large
+          provider: fs
+          on_error: continue
+          params: {mode: read, path: 1100.txt, max_output_mb: 0.001}
+effects:
+  - type: tool
+    name: of_the_tool
+    provider: shell
+    on_error: continue
+    params: {command: printer, allowed_commands: [printer], args: ["--bytes", "105"]}
+  - type: tool
+    name: of_the_step
+    provider: shell
+    on_error: continue
+    params: {command: printer, allowed_commands: [printer], args: ["--bytes", "1100"], max_output_mb: 0.01}
+  - type: tool
+    name: of_every_tool
+    provider: fs
+    on_error: continue
+    params: {mode: read, path: 1100.txt}
+  - type: tool
+    name: of_the_step_again
+    provider: fs
+    on_error: continue
+    params: {mode: read, path: 1100.txt, max_output_mb: 1}
+  - type: tool
+    name: at_the_limit
+    provider: fs
+    params: {mode: read, path: 104.txt, max_output_mb: 0.0001}
+  - type: tool
+    name: one_byte_over
+    provider: fs
+    on_error: continue
+    params: {mode: read, path: 105.txt, max_output_mb: 0.0001}
+  - type: tool
+    name: no_number
+    provider: cel
+    on_error: continue
+    params: {expr: "1 + 1"}
+  - type: use
+    name: child
+    inline: "{{{input.plan}}}"

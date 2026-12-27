@@ -21,6 +21,7 @@
 use crate::config_trust::{self, TrustState};
 use crate::util::{get, is_truthy};
 use electricity_json::ReadError;
+use electricity_platform::run_place;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::HashMap;
@@ -650,7 +651,8 @@ pub fn resolve_config_for_run(
         let file_dict = load_config_file(path, None)?;
         deep_merge(&sane_defaults(), &file_dict)
     } else if let Some(env_path) = env_config {
-        let file_dict = load_config_file(Path::new(env_path), Some("CIRCUITRY_CONFIG"))?;
+        let env_path = run_place::from_working_dir(Path::new(env_path));
+        let file_dict = load_config_file(&env_path, Some("CIRCUITRY_CONFIG"))?;
         deep_merge(&sane_defaults(), &file_dict)
     } else {
         let mut merged = sane_defaults();

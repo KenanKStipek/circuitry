@@ -1,5 +1,6 @@
 import type {
   AppInfo as BoundAppInfo,
+  BeforeRun_Serialize,
   Changes_Serialize,
   Condition_Serialize,
   DraftTheme,
@@ -10,13 +11,16 @@ import type {
   FileText,
   Inspection_Serialize,
   Key_Serialize,
+  LastRun_Serialize,
   Look_Serialize,
   MenuCommand_Deserialize,
   OlderElectricity,
   OpenedFolder_Serialize,
   OpenFile,
   Outline_Serialize,
+  RecentDocument,
   RunChange_Serialize,
+  RunDocument_Serialize,
   RunInput,
   RunLine_Serialize,
   RunList_Serialize,
@@ -28,6 +32,7 @@ import type {
   Settings_Serialize,
   Step_Serialize,
   StepDetail_Serialize,
+  StepRow_Serialize,
   Theme_Serialize,
   Themes_Serialize,
   ValueDetail_Serialize,
@@ -50,6 +55,7 @@ export type {
   OpenFile,
   Platform,
   ProjectFile,
+  RecentDocument,
   RunInput,
   RunStatus,
   StepStatus,
@@ -72,6 +78,12 @@ export type Written = Written_Serialize;
 export type Engines = Engines_Serialize;
 export type ElectricityReport = ElectricityReport_Serialize;
 export type RunOptions = RunOptions_Serialize;
+/** What there is to say and to ask before a document runs. */
+export type BeforeRun = BeforeRun_Serialize;
+/** The document that a run is of, as it was then, and its path in the open folder. */
+export type RunDocument = RunDocument_Serialize;
+/** What each step did in the latest run of a document. */
+export type LastRun = LastRun_Serialize;
 export type RunNews = RunNews_Serialize;
 export type RunView = RunView_Serialize;
 export type RunChange = RunChange_Serialize;
@@ -79,7 +91,9 @@ export type RunList = RunList_Serialize;
 export type RunListChange = RunListChange_Serialize;
 export type RunLine = RunLine_Serialize;
 export type Changes<T> = Changes_Serialize<T>;
+export type StepRow = StepRow_Serialize;
 export type StepDetail = StepDetail_Serialize;
+export type ValueRow = Values["rows"][number];
 export type Values = Values_Serialize;
 export type ValueDetail = ValueDetail_Serialize;
 /** The keys of the document (`document`), of each type of step (`loop`), and of what is in them (`loop.while`). */
@@ -99,6 +113,10 @@ export interface Core {
   /** The short paths of the folders opened lately, the last one first. */
   recentFolders(): Promise<string[]>;
   openRecentFolder(path: string): Promise<OpenedFolder>;
+  /** The documents opened lately, the last one first, each in one of `recentFolders`. */
+  recentDocuments(): Promise<RecentDocument[]>;
+  /** Somebody opened a document of the open folder. */
+  rememberDocument(path: string): Promise<void>;
   /** What changed on the disk since the last look: in the folder, and in the files that are open. */
   look(open: OpenFile[]): Promise<Look>;
   readFile(path: string): Promise<FileText>;
@@ -116,12 +134,14 @@ export interface Core {
   setMenu(commands: MenuCommand[], onChosen: (id: string) => void): Promise<void>;
   /** Whether something isn't saved. While that is so, closing the window or quitting asks the page first. */
   setUnsaved(unsaved: boolean): Promise<void>;
-  /** The window should close, or the app quit, while something isn't saved. */
-  onLeave(asked: () => void): Promise<void>;
+  /** The window should close, or the app quit, while something isn't saved or, when it quits, while these runs go. */
+  onLeave(asked: (runs: string[]) => void): Promise<void>;
   /** Goes on with what `onLeave` told of, without asking again. */
   leave(): Promise<void>;
   /** The page is drawn and can be used. */
   pageReady(): Promise<void>;
+  /** Opens a web address (`http` or `https`, nothing else) in the system's browser. */
+  openLink(url: string): Promise<void>;
   /** The themes, if a file of them changed since the page got them, and null otherwise. */
   lookAtThemes(): Promise<Themes | null>;
   /** How a theme of the person's own looks while it's being changed. */
@@ -141,10 +161,21 @@ export interface Core {
   lookForElectricity(): Promise<ElectricityReport>;
   /** Whether the app's own replaces the older one that the report `asked` about. */
   replaceElectricity(asked: OlderElectricity, replace: boolean): Promise<ElectricityReport>;
-  /** Starts a run of a document of the open folder, by its path in it. Answers with the run's id. */
+  /** What a document of the open folder needs and takes. Nothing of it is run. */
+  beforeRun(document: string): Promise<BeforeRun>;
+  /**
+   * Starts a run of a document of the open folder, by its path in it. Answers with the run's id. One
+   * that needs more than a model is refused until somebody said yes (`allow`) to what `beforeRun` told (`asks`).
+   */
   startRun(document: string, inputs: RunInput[], options: RunOptions): Promise<string>;
   /** Asks a run that the Studio started to stop. The second time it ends at once. */
   stopRun(id: string): Promise<void>;
+  /** The runs that the Studio started and that go. */
+  goingRuns(): Promise<string[]>;
+  /** Takes a finished run out of the list. */
+  dismissRun(id: string): Promise<void>;
+  /** What each step of a document of the open folder did in the latest run of it. */
+  lastRun(document: string): Promise<LastRun | null>;
   /** While the list of runs is shown, the news tell it, and then what changes in it. */
   showRuns(shown: boolean): Promise<void>;
   /** Opens a run: the news tell it, and then what changes in it, until another one is opened or it is closed. */
@@ -152,12 +183,16 @@ export interface Core {
   closeRun(): Promise<void>;
   /** Asks for the files of a run with the system's dialog. Answers with the id to open it by, or null for "never mind". */
   chooseRun(): Promise<string | null>;
+  /** The document of the open run, or null if its text is gone. */
+  runDocument(run: string): Promise<RunDocument | null>;
   /** All of one step of the open run, or null if it isn't there. */
   runStep(run: string, id: string): Promise<StepDetail | null>;
-  /** Everything the open run has written, each value in a line. */
-  runValues(run: string): Promise<Values>;
+  /** Everything the open run has written, each value in a line, or only what has the text `search` in it. */
+  runValues(run: string, search: string | null): Promise<Values>;
   /** One of them, whole. */
   runValue(run: string, id: string): Promise<ValueDetail | null>;
+  /** One of the `images` that a value names, as a `data:` address, or null if it is gone. */
+  runImage(run: string, id: string, which: number): Promise<string | null>;
   /** Hears of the open run and of the list, in the order in which it happened. `run-changes.ts` applies what changed. */
   onRunNews(hear: (news: RunNews) => void): Promise<void>;
 }

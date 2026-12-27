@@ -21,6 +21,8 @@ async function open({ settings = firstSettings, core = {} }: { settings?: Settin
   const all: Core = {
     ...standInCore(new URLSearchParams("platform=linux")),
     saveSettings: saved,
+    // Without runs, as at a first start.
+    showRuns: async () => {},
     setMenu: async (_commands, onChosen) => void (menu = onChosen),
     ...core,
   };
@@ -71,8 +73,7 @@ describe("the screens", () => {
     const chooseFolder = vi.fn(() => standInCore(new URLSearchParams()).chooseFolder());
     const { press } = await open({ core: { chooseFolder } });
     fireEvent.click(screen.getByRole("button", { name: "Open a Folder to Begin…" }));
-    await settle();
-    expect(heading()).toBe("issue.yml");
+    await vi.waitFor(() => expect(heading()).toBe("issue.yml"));
     expect(screen.getByText("~/code/parse-duration/issue.yml")).toBeTruthy();
     chooseFolder.mockResolvedValue(null);
     await press("o", { ctrlKey: true });
@@ -92,9 +93,8 @@ describe("the screens", () => {
     const recentFolders = async () => ["~/one", "~/two"];
     const { press } = await open({ core: { openRecentFolder, recentFolders } });
     fireEvent.click(within(screen.getByRole("region", { name: "Opened Lately" })).getByText("~/one"));
-    await settle();
+    await vi.waitFor(() => expect(heading()).toBe("issue.yml"));
     expect(openRecentFolder).toHaveBeenCalledWith("~/one");
-    expect(heading()).toBe("issue.yml");
     await press("0");
     expect(within(screen.getByRole("region", { name: "Opened Lately" })).queryByText("~/one")).toBeNull();
     await press("k", { ctrlKey: true });
@@ -118,9 +118,10 @@ describe("leaving the window", () => {
     let ask = () => {};
     const leave = vi.fn(async () => {});
     const setUnsaved = vi.fn(async (_unsaved: boolean) => {});
-    const onLeave: Core["onLeave"] = async (asked) => void (ask = asked);
+    const onLeave: Core["onLeave"] = async (asked) => void (ask = () => asked([]));
     const { studio, press } = await open({ core: { leave, setUnsaved, onLeave } });
     await press("o", { ctrlKey: true });
+    await vi.waitFor(() => expect(heading()).toBe("issue.yml"));
     const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
     view.dispatch({ changes: { from: 0, insert: "# mine\n" } });
     await settle();
@@ -325,9 +326,10 @@ describe("a theme that is being changed", () => {
   });
 
   it("stays on show when a file can't be saved and the window doesn't close", async () => {
-    let ask = () => {};
+    let ask = (_runs: string[]) => {};
     const { press, studio } = await open({ core: { onLeave: async (asked) => void (ask = asked) } });
     await press("o", { ctrlKey: true });
+    await vi.waitFor(() => expect(heading()).toBe("issue.yml"));
     const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
     view.dispatch({ changes: { from: 0, insert: "# mine\n" } });
     await settle();
@@ -342,7 +344,7 @@ describe("a theme that is being changed", () => {
     expect([studio.own.edited(), studio.usedTheme()]).toEqual(["paper", "catppuccin-mocha"]);
 
     (window as unknown as { studioDisk: Map<string, string> }).studioDisk.set("issue.yml", "theirs");
-    ask();
+    ask([]);
     await settle();
     fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Save" }));
     await settle();
@@ -462,8 +464,12 @@ describe("the commands", () => {
       for (const [index, word] of name.split(" ").entries())
         expect(/^[A-Z]/.test(word) || (index > 0 && small.test(word)), name).toBe(true);
     expect(new Set(COMMANDS.map(({ id }) => id)).size).toBe(COMMANDS.length);
-    const keys = COMMANDS.flatMap(({ keys }) => keys ?? []);
-    expect(new Set(keys).size).toBe(keys.length);
+    // No key does two things on one screen, but the part of it that has the focus takes some before the others.
+    for (const here of new Set(COMMANDS.map(({ screen }) => screen))) {
+      const own = COMMANDS.filter(({ keys, screen }) => keys && (screen === undefined || screen === here));
+      const keys = own.map(({ keys, run, screen }) => (run ? keys : `${screen} ${keys}`));
+      expect(new Set(keys).size, here).toBe(keys.length);
+    }
   });
 
   it("wait for the release of the mouse button when they are marked so", () => {

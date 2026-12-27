@@ -6,13 +6,19 @@ import { HelpSheet } from "./commands/HelpSheet";
 import { isFunctionKey, isTyping, matchesKeys } from "./commands/keys";
 import type { Core } from "./core/core";
 import { ElectricityDialogs, ElectricityLine } from "./electricity/ElectricityLine";
+import { FlowScreen } from "./flow/FlowScreen";
 import { KeyLine } from "./frame/KeyLine";
 import { TopBar } from "./frame/TopBar";
 import { createPressSwitch } from "./kit/press";
 import { Tabs, TabsPanel } from "./kit/tabs";
 import { toast, Toasts } from "./kit/toast";
+import { LeaveRunsDialog } from "./runs/LeaveRunsDialog";
+import { RunDialog } from "./runs/RunDialog";
+import { RunsScreen } from "./runs/RunsScreen";
+import { RunTotals } from "./runs/RunTotals";
 import { EmptyScreen } from "./screens/EmptyScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
+import { StoreScreen } from "./store/StoreScreen";
 import { TABS, useStudio, type Tab } from "./studio";
 import { ThemeDialog } from "./themes/ThemeDialog";
 import { applyTheme } from "./themes/theme-vars";
@@ -61,7 +67,11 @@ export function App(props: AppProps) {
     run(command.id, "keys", ignored);
   };
 
+  /** The document in the Write screen, while that is shown. */
+  const shownDocument = () => (studio.screen() === "write" ? studio.writing.documentPath() : null);
   const press = createPressSwitch();
+  /** The news of the runs are heard, so they can be asked for. */
+  let isReady = false;
   onSettled(() => {
     document.addEventListener("keydown", onKeyDown);
     const width = matchMedia(NARROW);
@@ -73,20 +83,34 @@ export function App(props: AppProps) {
     width.addEventListener("change", onWidth);
     props.core
       .setMenu(menuCommands(), (id) => run(id, "menu"))
-      .then(() => props.core.onLeave(() => studio.leaveWindow()))
+      .then(() => props.core.onLeave((runs) => studio.leaveWindow(runs)))
+      .then(() => studio.watching.begin())
+      .then(() => {
+        isReady = true;
+        studio.watching.showList(studio.screen() === "runs");
+      })
       .then(() => studio.openLastFolder())
       .then(() => props.core.pageReady())
       .then(() => studio.electricity.look())
       .catch((error: unknown) => toast.error(String(error)));
     // Another program can change a file while this window has the focus, but mostly it did before.
+    const lookAtLastRun = () => {
+      const shown = shownDocument();
+      if (shown !== null) studio.watching.lookAtLastRun(shown);
+    };
     const look = () => {
-      if (document.hasFocus()) void studio.writing.look();
       // One changes a theme's file with this window beside the editor.
       if (!document.hidden) void studio.own.look();
+      if (!document.hasFocus()) return;
+      void studio.writing.look();
+      if (studio.watching.lastRun()?.is_going) lookAtLastRun();
     };
     const looking = setInterval(look, LOOK_EVERY_MS);
     window.addEventListener("focus", look);
+    // A run can have been started in a terminal.
+    window.addEventListener("focus", lookAtLastRun);
     return () => {
+      window.removeEventListener("focus", lookAtLastRun);
       clearInterval(looking);
       window.removeEventListener("focus", look);
       press.set(false);
@@ -106,9 +130,32 @@ export function App(props: AppProps) {
   );
 
   createEffect(
+    () => studio.screen(),
+    (screen) => {
+      if (isReady) studio.watching.showList(screen === "runs");
+      if (screen === "runs") studio.lookAtRecentDocuments();
+      studio.watching.showStore(screen === "store");
+    },
+  );
+
+  createEffect(
+    () => [shownDocument(), studio.watching.canFollow()] as const,
+    ([document]) => {
+      if (document !== null) studio.watching.lookAtLastRun(document);
+    },
+  );
+
+  createEffect(
     () => studio.settings().press_on_mouse_down,
     (on) => press.set(on),
   );
+
+  const screenOf = (tab: Tab): (() => JSX.Element) | null | undefined => {
+    if (tab === "runs") return RunsScreen;
+    if (tab === "flow") return FlowScreen;
+    if (tab === "store") return StoreScreen;
+    return tab === "write" ? (props.write ?? (studio.folder() && WriteScreen)) : null;
+  };
 
   return (
     <Tabs
@@ -121,11 +168,8 @@ export function App(props: AppProps) {
         <For each={TABS}>
           {(tab) => (
             <TabsPanel class="tab-panel" value={tab}>
-              <Show
-                when={tab === "write" && (props.write ?? (studio.folder() && WriteScreen))}
-                fallback={<EmptyScreen tab={tab} />}
-              >
-                {(write) => write()()}
+              <Show when={screenOf(tab)} fallback={<EmptyScreen tab={tab} />}>
+                {(content) => content()()}
               </Show>
             </TabsPanel>
           )}
@@ -138,14 +182,7 @@ export function App(props: AppProps) {
         <Show
           when={studio.screen() === "settings"}
           fallback={
-            <Show
-              when={studio.screen() === "write" && studio.writing.active()}
-              fallback={
-                <>
-                  <b>Totals</b> <span class="muted">no run yet</span>
-                </>
-              }
-            >
+            <Show when={studio.screen() === "write" && studio.writing.active()} fallback={<RunTotals />}>
               {(path) => (
                 <span class="muted">
                   {studio.folder()?.path}/{path()}
@@ -175,7 +212,12 @@ export function App(props: AppProps) {
       <NewDocument />
       <Difference />
       <LeaveDialog />
+      <LeaveRunsDialog />
+      <RunDialog />
       <ElectricityDialogs />
+      <p class="sr-only" role="status" aria-label="What the Run Does">
+        {studio.watching.told()}
+      </p>
       <ThemeDialog />
       <Toasts />
     </Tabs>

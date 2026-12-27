@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..core.output_limit import held_to_limit
 from ..preflight import CheckResult
 from .base import ToolResult
 
@@ -70,7 +71,7 @@ class PdfExtractPlugin:
                     per_page_text.append(page.extract_text() or "")
 
         if mode == "text":
-            value: Any = "\n".join(per_page_text)
+            value: Any = held_to_limit("\n".join(per_page_text), "pdf_extract: the text")
         elif mode == "per_page":
             value = per_page_text
         else:

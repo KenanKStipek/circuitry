@@ -27,6 +27,8 @@ fn page_interface() -> Builder<tauri::Wry> {
             commands::open_last_folder,
             commands::recent_folders,
             commands::open_recent_folder,
+            commands::recent_documents,
+            commands::remember_document,
             commands::look,
             commands::read_file,
             commands::write_file,
@@ -38,6 +40,7 @@ fn page_interface() -> Builder<tauri::Wry> {
             commands::set_menu,
             commands::set_unsaved,
             commands::leave,
+            commands::open_link,
             commands::page_ready,
             commands::look_at_themes,
             commands::draw_theme,
@@ -51,6 +54,7 @@ fn page_interface() -> Builder<tauri::Wry> {
             runs::replace_electricity,
             runs::start_run,
             runs::stop_run,
+            runs::going_runs,
             runs::show_runs,
             runs::open_run,
             runs::close_run,
@@ -58,6 +62,11 @@ fn page_interface() -> Builder<tauri::Wry> {
             runs::run_step,
             runs::run_values,
             runs::run_value,
+            runs::run_image,
+            runs::before_run,
+            runs::dismiss_run,
+            runs::run_document,
+            runs::last_run,
         ])
         .events(collect_events![
             menu::MenuChosen,
@@ -168,6 +177,25 @@ fn main() -> ExitCode {
 mod tests {
     use specta_typescript::Typescript;
 
+    #[test]
+    fn only_web_addresses_are_opened() {
+        use super::commands::is_web_address;
+        for url in ["https://circuitry.dev", "HTTP://a.example/b?c=d&e#f"] {
+            assert!(is_web_address(url), "{url}");
+        }
+        for url in [
+            "file:///etc/passwd",
+            "https:///etc/passwd",
+            "javascript:alert(1)",
+            "https://",
+            "https://a.example/\" & calc",
+            "https://a.example/\nb",
+            "ö",
+        ] {
+            assert!(!is_web_address(url), "{url}");
+        }
+    }
+
     /// The page's types for the shell are generated and committed. After a change here:
     /// `UPDATE_BINDINGS=1 cargo test -p circuitry-studio`.
     #[test]
@@ -184,5 +212,23 @@ mod tests {
         }
         let committed = std::fs::read_to_string(committed).unwrap_or_default();
         assert_eq!(committed.replace("\r\n", "\n"), now);
+    }
+
+    /// The app refuses a command without a permission, and the page's own tests don't meet that:
+    /// they have a stand-in for the app. The build fails for a permission that `build.rs` has no
+    /// command for, so this holds for its list too.
+    #[test]
+    fn the_page_may_use_every_command() {
+        let bindings = include_str!("../../src/core/bindings.ts");
+        let calls = bindings.split("__TAURI_INVOKE<").skip(1);
+        let name = |call: &'static str| call.split_once(">(\"")?.1.split_once('"');
+        let commands: Vec<&str> = calls.map(|call| name(call).expect("a name").0).collect();
+        assert!(commands.contains(&"going_runs"), "{commands:?}");
+        let allowed = include_str!("../capabilities/main.json");
+        let refused = commands.into_iter().filter(|command| {
+            let permission = format!("\"allow-{}\"", command.replace('_', "-"));
+            !allowed.contains(&permission)
+        });
+        assert_eq!(refused.collect::<Vec<_>>(), Vec::<&str>::new());
     }
 }

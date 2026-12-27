@@ -13,7 +13,7 @@ const PATCH = "effects[1].then[0].body[0]";
 async function open(answers: Partial<Core> = {}) {
   const core: Core = { ...standInCore(new URLSearchParams()), ...answers };
   const failed = vi.fn<(error: unknown) => void>();
-  const writing = createWriting({ core, failed });
+  const writing = createWriting({ core, failed, lastRun: () => null });
   const place = document.body.appendChild(document.createElement("div"));
   const detach = writing.attach(place);
   await writing.openFolder((await core.chooseFolder())!);

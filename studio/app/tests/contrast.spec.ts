@@ -149,3 +149,58 @@ for (const run of ["review", "plan", "ended"])
     await open(page, `&drawing=issue&run=${run}`);
     await expectAllListed(page, run);
   });
+
+test("and of every text on the screens for runs", async ({ page }) => {
+  // At its own speed the run stays where it is while one looks; the second is over at once.
+  await open(page, "&needs=yes");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("treeitem", { name: "review" })).toBeVisible();
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("dialog")).toContainText("It uses:");
+  await expectAllListed(page, "what a document needs");
+  await page.getByRole("button", { name: "Allow and Run" }).click();
+  await expect(page.getByRole("banner")).toContainText("Running");
+  await expectAllListed(page, "a run that begins");
+  await page.keyboard.press("0");
+  await expect(page.getByRole("group", { name: "Running" })).toBeVisible();
+  await expectAllListed(page, "the runs");
+  await page.getByRole("option", { name: /budding-desert/ }).dblclick();
+  await expect(page.getByRole("tab", { name: "Flow" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("region", { name: "Step", exact: true })).toContainText("coverage");
+  await expectAllListed(page, "a run that failed");
+  await page.keyboard.press("3");
+  await page.getByRole("treeitem", { name: /^coverage|failed coverage/ }).click();
+  await expect(page.getByRole("region", { name: "Value", exact: true })).toContainText("nothing: the step failed");
+  await expectAllListed(page, "a value that failed");
+});
+
+test("and of a run that has ended", async ({ page }) => {
+  await open(page, "&speed=400");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("treeitem", { name: "review" })).toBeVisible();
+  await page.keyboard.press("Control+Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Run" }).click();
+  await expect(page.getByRole("banner")).toContainText("Ended");
+  await page.getByRole("button", { name: /3 new steps/ }).click();
+  await expect(page.getByRole("region", { name: "Plan 1" })).toBeVisible();
+  await expectAllListed(page, "a plan");
+  const step = page.getByRole("region", { name: "Step", exact: true });
+  await page
+    .getByRole("listbox", { name: "Steps of the run" })
+    .getByRole("option", { name: /review/ })
+    .click();
+  for (const tab of ["Prompt", "Reply", "Reads", "Record"]) {
+    await step.getByRole("tab", { name: tab }).click();
+    await expectAllListed(page, `a step's ${tab}`);
+  }
+  await page.locator('[data-step="effects[1].then[0].while"]').click();
+  await expect(page.getByRole("region", { name: "Decision" })).toBeVisible();
+  await expectAllListed(page, "a decision");
+  await page.keyboard.press("3");
+  await page
+    .getByRole("treeitem", { name: /^review/ })
+    .nth(1)
+    .click();
+  await expect(page.getByRole("region", { name: "Value", exact: true })).toContainText("Holds");
+  await expectAllListed(page, "a value");
+});

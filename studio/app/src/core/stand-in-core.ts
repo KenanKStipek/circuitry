@@ -114,10 +114,11 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
     setUnsaved: async () => {},
     onLeave: async () => {},
     leave: async () => {},
+    openLink: async () => {},
     async pageReady() {
       document.documentElement.dataset.ready = "true";
     },
-    ...standInRuns(address),
+    ...standInRuns(address, async (path) => (await inspectLikeRecorded((await folder.readFile(path)).text)).inputs),
     lookForElectricity: async () => electricityReports[address.get("electricity") ?? "none"] ?? NO_REPORT,
     replaceElectricity: async (_asked, replace) => ({
       ...(replace ? electricityReports.new! : electricityReports.older!),

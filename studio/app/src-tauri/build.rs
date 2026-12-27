@@ -9,6 +9,8 @@ const COMMANDS: &[&str] = &[
     "open_last_folder",
     "recent_folders",
     "open_recent_folder",
+    "recent_documents",
+    "remember_document",
     "look",
     "read_file",
     "write_file",
@@ -20,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "set_menu",
     "set_unsaved",
     "leave",
+    "open_link",
     "page_ready",
     "look_at_themes",
     "draw_theme",
@@ -33,6 +36,7 @@ const COMMANDS: &[&str] = &[
     "replace_electricity",
     "start_run",
     "stop_run",
+    "going_runs",
     "show_runs",
     "open_run",
     "close_run",
@@ -40,6 +44,11 @@ const COMMANDS: &[&str] = &[
     "run_step",
     "run_values",
     "run_value",
+    "run_image",
+    "before_run",
+    "dismiss_run",
+    "run_document",
+    "last_run",
 ];
 
 fn main() {

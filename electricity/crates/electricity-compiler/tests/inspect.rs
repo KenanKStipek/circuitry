@@ -259,26 +259,7 @@ fn the_problems_are_what_a_check_of_the_file_says() {
             let problems = found.problems.iter().filter(|p| p.severity == severity);
             problems.map(|p| p.message.clone()).collect()
         };
-        let mut errors = said(Severity::Error);
-        // A check is refused for the first `ref:` it meets; that is no
-        // mistake in the document.
-        let refused = |item: &&_| -> bool {
-            let item: &&electricity_compiler::inspect::Unsupported = item;
-            item.kind == UnsupportedKind::Field && item.name == "ref"
-        };
-        if errors.is_empty() {
-            errors.extend(
-                found
-                    .unsupported
-                    .iter()
-                    .find(refused)
-                    .map(|r| r.message.clone()),
-            );
-            if !errors.is_empty() {
-                assert_eq!(errors, report.errors, "{name}");
-                continue;
-            }
-        }
+        let errors = said(Severity::Error);
         assert_eq!(errors, report.errors, "{name}");
         assert_eq!(said(Severity::Warning), report.warnings, "{name}");
     }
@@ -491,6 +472,28 @@ effects:
     let problems = inspect(text, &options).problems;
     assert!(problems[0].message.contains("'tone.md' does not exist"));
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// (`tests/core/test_problems.py` has `cof`'s own.)
+#[test]
+fn a_library_that_is_wrong_is_a_mistake_in_the_settings() {
+    let path = Path::new(CRATE).join("tests/inspect/documents/broken-warnings.yml");
+    let runtime = electricity_yaml::load_yaml("library: {sources: [{type: nope}]}").unwrap();
+    let options = InspectOptions {
+        path: Some(path),
+        read_files: true,
+        config_runtime: Some(runtime),
+        ..InspectOptions::default()
+    };
+    let text = "effects:\n  - {type: use, name: a, ref: utilities/critique}\n";
+    let problems = inspect(text, &options).problems;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].code, Code::InvalidConfig);
+    assert!(
+        problems[0]
+            .message
+            .starts_with("Unknown library source type")
+    );
 }
 
 #[test]

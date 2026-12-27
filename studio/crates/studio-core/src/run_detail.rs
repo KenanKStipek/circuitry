@@ -137,6 +137,8 @@ pub struct ValueDetail {
     /// The step that a later one has to wait for.
     pub usable_after: Option<String>,
     pub value: Option<Shown>,
+    /// The pictures that it names, as `run_image` counts them.
+    pub images: Vec<String>,
     /// The step in the state, as JSON.
     pub record: Option<String>,
 }
@@ -205,7 +207,7 @@ impl Moment<'_> {
         pretty(&node.unwrap_or(Value::Null))
     }
 
-    fn store(&self, selected: Option<&str>, now: &str) -> data_store::DataStoreScreen {
+    fn store(&self, view: StoreView<'_>, now: &str) -> data_store::DataStoreScreen {
         // osi folds its groups to fit a terminal. The page folds them itself.
         let paths = self
             .flat
@@ -223,15 +225,19 @@ impl Moment<'_> {
             now,
             &BTreeMap::new(),
             StoreView {
-                selected,
                 by_hand: Some(&open),
-                ..StoreView::default()
+                ..view
             },
         )
     }
 
-    pub fn values(&self, now: &str) -> Values {
-        let store = self.store(None, now);
+    /// All of them, or those that have the text *search* in their name or anywhere in their value.
+    pub fn values(&self, search: Option<&str>, now: &str) -> Values {
+        let view = StoreView {
+            search,
+            ..StoreView::default()
+        };
+        let store = self.store(view, now);
         let list = store.lists.into_iter().next();
         let rows = list.map(|list| list.rows).unwrap_or_default().into_iter();
         let rows = rows.map(|row| ValueRow {
@@ -260,7 +266,11 @@ impl Moment<'_> {
     }
 
     pub fn value(&self, id: &str, now: &str) -> Option<ValueDetail> {
-        let store = self.store(Some(id), now);
+        let view = StoreView {
+            selected: Some(id),
+            ..StoreView::default()
+        };
+        let store = self.store(view, now);
         let entry = store.selected.filter(|entry| entry.path == id)?;
         Some(ValueDetail {
             names: entry.names,
@@ -288,6 +298,11 @@ impl Moment<'_> {
                     _ => None,
                 },
             },
+            images: self
+                .images(id)
+                .into_iter()
+                .map(|image| image.name)
+                .collect(),
             record: self.flat.contains_key(id).then(|| self.record(id)),
             id: entry.path,
         })

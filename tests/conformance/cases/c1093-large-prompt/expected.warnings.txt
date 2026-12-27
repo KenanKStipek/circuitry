@@ -1,0 +1,4 @@
+WARNING: prompt 'from_a_file': the prompt has 1.0 MB of text, more than most models read; the largest value in it is the file that input.file names, with 1.0 MB
+WARNING: prompt 'from_a_file': adapter 'scripted' ignored: messages (roles flattened into one prompt)
+WARNING: prompt 'from_a_value': the prompt has 1.0 MB of text, more than most models read; the largest value in it is input.text, with 0.1 MB
+WARNING: prompt 'from_a_value': adapter 'scripted' ignored: messages (roles flattened into one prompt)

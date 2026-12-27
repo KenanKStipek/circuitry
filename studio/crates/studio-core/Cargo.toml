@@ -7,10 +7,12 @@ publish.workspace = true
 description = "Circuitry Studio without its window: documents, runs, themes and settings"
 
 [dependencies]
+base64 = "0.22"
 # The local clock.
 chrono = "0.4"
 electricity-compiler = { path = "../../../electricity/crates/electricity-compiler" }
 electricity-config = { path = "../../../electricity/crates/electricity-config" }
+electricity-platform = { path = "../../../electricity/crates/electricity-platform" }
 electricity-value = { path = "../../../electricity/crates/electricity-value" }
 electricity-yaml = { path = "../../../electricity/crates/electricity-yaml" }
 # Runs, their numbers and their words, as osi has them.

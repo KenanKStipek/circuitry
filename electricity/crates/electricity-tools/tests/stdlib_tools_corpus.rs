@@ -152,6 +152,7 @@ fn call<'a>(token: &'a CancellationToken, config: &'a Value) -> ToolCall<'a> {
         agent_earlier_attempts: None,
         limited: false,
         confine_to: None,
+        output_limit: None,
     }
 }
 

@@ -695,7 +695,7 @@ pub(crate) fn execute_op<'a>(
                             Some(use_op) => {
                                 let live_root = live_scope::LiveRoot::new(ctx_chain, store, frame);
                                 use_::use_rerun_for_changed_inputs(
-                                    use_op, name, &existing, store, &live_root, run_ctx,
+                                    use_op, name, &existing, store, &live_root, frame, run_ctx,
                                 )
                                 .await
                             }

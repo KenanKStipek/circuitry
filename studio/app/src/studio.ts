@@ -1,8 +1,14 @@
-import { createContext, createSignal, useContext, type Accessor } from "solid-js";
-import type { AppInfo, Core, OpenedFolder, Settings, Theme, Themes } from "./core/core";
+import { createContext, createSignal, flush, useContext, type Accessor } from "solid-js";
+import type { AppInfo, Core, OpenedFolder, RecentDocument, RunInput, Settings, Theme, Themes } from "./core/core";
 import type { DrawingControls } from "./drawing/Drawing";
+import type { StepId } from "./drawing/overlay";
 import { createElectricity } from "./electricity/electricity";
+import { nextNumbers, type Numbers } from "./flow/outline-rows";
 import { toast } from "./kit/toast";
+import { wordsOf } from "./kit/words-of";
+import type { StoreControls } from "./store/ValuesPane";
+import { isGoing } from "./runs/on-document";
+import { createWatching } from "./runs/watching";
 import { createWriting } from "./write/writing";
 import { nextTheme, themeInUse, themeNamed, withFollowSystem, withTheme, withThemeInstead } from "./themes/choose-theme";
 import { createOwnThemes } from "./themes/own-themes";
@@ -24,6 +30,9 @@ export const SCREEN_NAMES: Record<Screen, string> = {
 /** What the person is about to leave while these files, or a theme, have changes that aren't saved. */
 export type Leaving = { files: string[]; theme: string | null; go: () => void };
 
+/** The runs that go while the app quits, and why they couldn't be stopped, if that was tried. */
+export type LeavingRuns = { runs: string[]; problem: string | null };
+
 export type StudioStart = { core: Core; themes: Themes; settings: Settings; info: AppInfo; systemDark: Accessor<boolean> };
 
 /** What is on screen, and what a person can do to it. */
@@ -34,6 +43,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const [folder, setFolder] = createSignal<OpenedFolder | null>(null);
   /** The folders opened lately, the last one first. */
   const [recent, setRecent] = createSignal<string[]>([]);
+  const [recentDocuments, setRecentDocuments] = createSignal<RecentDocument[]>([]);
   const [previewed, setPreviewed] = createSignal<string | null>(null);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [helpOpen, setHelpOpen] = createSignal(false);
@@ -41,8 +51,9 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const [drawerOpen, setDrawerOpen] = createSignal(false);
   // A drawing takes its controls back while it is taken off the page.
   const [drawing, setDrawing] = createSignal<DrawingControls | null>(null, { ownedWrite: true });
+  const [storeControls, setStoreControls] = createSignal<StoreControls | null>(null, { ownedWrite: true });
 
-  const failed = (error: unknown) => toast.error(String(error instanceof Error ? error.message : error));
+  const failed = (error: unknown) => toast.error(wordsOf(error));
   // One save after the other, so that the last change is the one that stays.
   let saving: Promise<unknown> = Promise.resolve();
   const change = (next: Settings) => {
@@ -50,8 +61,10 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     saving = saving.then(() => core.saveSettings(next)).catch(failed);
   };
 
-  const writing = createWriting({ core, failed });
+  const watching = createWatching({ core, failed });
+  const writing = createWriting({ core, failed, lastRun: watching.lastRun });
   const electricity = createElectricity({ core, failed });
+  const [leavingRuns, setLeavingRuns] = createSignal<LeavingRuns | null>(null);
   const [leaving, setLeaving] = createSignal<Leaving | null>(null);
   const [newDocumentOpen, setNewDocumentOpen] = createSignal(false);
   const [differenceOpen, setDifferenceOpen] = createSignal(false);
@@ -78,13 +91,34 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       const opened = await opening;
       if (opened) setFolder(opened);
       core.recentFolders().then(setRecent, failed);
-      if (!opened) return;
+      if (!opened) return false;
       if (byHand) showTab("write");
       await writing.openFolder(opened);
+      return true;
     } catch (error) {
       failed(error);
+      return false;
     }
   };
+
+  const openElsewhere = async (its: string, path: string) => {
+    if (await showFolder(core.openRecentFolder(its), true)) await writing.openFile(path);
+  };
+
+  const copyText = (text: string, what: string) =>
+    void navigator.clipboard.writeText(text).then(() => toast(`Copied ${what}`), failed);
+  const leaveApp = () => void core.leave().catch(failed);
+  /** The document that the button runs here: the one that is written, or that of the run that is open. */
+  const documentToRun = () => {
+    if (screen() === "write") return writing.documentPath();
+    const isRunShown = screen() === "flow" || screen() === "store";
+    return isRunShown && !isGoing(watching.run()?.run.status) ? (watching.document()?.file ?? null) : null;
+  };
+  const openRun = async (id: string) => {
+    if (await watching.open(id)) showTab("flow");
+  };
+
+  const [numbers, setNumbers] = createSignal<Numbers>("time");
 
   const used = () => themeInUse(settings(), systemDark());
   /** A theme with changes that aren't saved is always the one shown, so that they can't be lost out of sight. */
@@ -126,7 +160,13 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     /** What is in the drawer: this screen's left pane, in a window that has no room for it. */
     drawerTitle: () => {
       if (!narrow()) return null;
-      return screen() === "settings" ? "Themes" : screen() === "write" && folder() ? "Files" : null;
+      return screen() === "settings"
+        ? "Themes"
+        : screen() === "write" && folder()
+          ? "Files"
+          : screen() === "flow" && watching.document()
+            ? "Document"
+            : null;
     },
     /** The drawing on this screen, if there is one. */
     drawing,
@@ -139,6 +179,85 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     /** The files that are open for writing. */
     writing,
     electricity,
+    /** The runs, and the one that is open. */
+    watching,
+    engines: () => core.engines(),
+    documentToRun,
+    /** Saves it first, for what runs is the file. */
+    async runDocument() {
+      const path = documentToRun();
+      if (path === null) return;
+      // The question about a file that changed on the disk is in the text.
+      if (!(await writing.savePath(path))) return showTab("write");
+      if (await watching.beginRun(path)) showTab("flow");
+    },
+    /** Runs what was asked about. Fails with the core's words. */
+    async startAsked(inputs: RunInput[], engine: "cof" | null) {
+      if (await watching.startAsked(inputs, engine)) showTab("flow");
+    },
+    openRun,
+    /** What the numbers in the Flow's outline are. */
+    numbers,
+    nextNumbers: () => setNumbers(nextNumbers),
+    /** Opens the document of the run that is open, at one of its steps. */
+    async showInText(step: StepId) {
+      const file = watching.document()?.file;
+      if (!file) return;
+      showTab("write");
+      await writing.openFile(file);
+      writing.select(step);
+      await writing.enter(step);
+    },
+    /** Goes to a step of the open run in the Flow, or to the question of a loop. */
+    showInFlow(step: StepId) {
+      watching.select(step);
+      showTab("flow");
+    },
+    /** Copies the value that is selected in the Store. */
+    copyValue() {
+      const value = watching.value();
+      if (value?.value) copyText(value.value.text, value.names.join(" › "));
+    },
+    /** A picture that a value of the open run names, as a `data:` address. */
+    runImage: (run: string, id: string, which: number) => core.runImage(run, id, which),
+    storeControls,
+    setStoreControls,
+    /** A link in what a model wrote, by a click on it. */
+    openLink: (url: string) => void core.openLink(url).catch(failed),
+    copyText,
+    /** How another step names what is selected: `{{prime.review.value}}`. */
+    async copyReference() {
+      const run = watching.run()?.run.id;
+      const id = screen() === "store" ? watching.selectedValue() : (watching.selected()?.row ?? null);
+      if (run === undefined || id === null) return;
+      const reference = await core.runValue(run, id).then((value) => value?.reference, failed);
+      if (reference) copyText(reference, reference);
+      else toast("Another step can’t read this one");
+    },
+    async openRunFiles() {
+      const id = await core.chooseRun().catch(failed);
+      if (typeof id === "string") await openRun(id);
+    },
+    /** The runs that go while the app quits. */
+    leavingRuns,
+    stayWithRuns: () => setLeavingRuns(null),
+    /** Quits. A run that couldn't be stopped is asked about again: the second time it ends at once. */
+    async leaveRuns(how: "going" | "stop") {
+      const runs = leavingRuns()?.runs ?? [];
+      setLeavingRuns(null);
+      if (how === "stop") {
+        const problems = new Map<string, string>();
+        await Promise.all(runs.map((id) => core.stopRun(id).catch((error: unknown) => problems.set(id, wordsOf(error)))));
+        // One that ended meanwhile can't be stopped either.
+        const going = problems.size === 0 ? [] : await core.goingRuns().catch(() => runs);
+        const left = going.filter((id) => problems.has(id));
+        if (left.length > 0) {
+          const problem = [...new Set(left.map((id) => problems.get(id)))].join("\n");
+          return void setLeavingRuns({ runs: left, problem });
+        }
+      }
+      leaveApp();
+    },
     /** What is asked before unsaved changes are left. */
     leaving,
     stay: () => setLeaving(null),
@@ -158,13 +277,17 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       if (asked?.theme) own.discard();
       asked?.go();
     },
-    leaveWindow: () => leave(allFiles(), own.edited(), () => void core.leave().catch(failed)),
+    leaveWindow: (runs: string[]) =>
+      leave(allFiles(), own.edited(), () => (runs.length > 0 ? setLeavingRuns({ runs, problem: null }) : leaveApp())),
     closeFile: (path: string) => leave([path], null, () => writing.close(path)),
     newDocumentOpen,
     setNewDocumentOpen,
     newDocument: () =>
       leaveTheme(() => {
         showTab("write");
+        // The screen first, with its Run button: a dialog that opens in the same update as a button is put
+        // on the page can be shown again and again, without end (UI SDK 0.1.0-beta.20).
+        flush();
         setNewDocumentOpen(true);
       }),
     differenceOpen,
@@ -188,6 +311,14 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     openRecentFolder: (path: string) => leave(allFiles(), own.edited(), () => void showFolder(core.openRecentFolder(path), true)),
     /** The other folders that were opened lately. */
     recentFolders: () => recent().filter((path) => path !== folder()?.path),
+    /** The documents opened lately, of any folder. */
+    recentDocuments,
+    lookAtRecentDocuments: () => void core.recentDocuments().then(setRecentDocuments, failed),
+    async openRecentDocument({ folder: its, path }: RecentDocument) {
+      if (its !== folder()?.path) return leave(allFiles(), own.edited(), () => void openElsewhere(its, path));
+      showTab("write");
+      await writing.openFile(path);
+    },
     documentExamples: () => core.documentExamples(),
     /** Shows a theme without choosing it. */
     preview(theme: Theme) {
