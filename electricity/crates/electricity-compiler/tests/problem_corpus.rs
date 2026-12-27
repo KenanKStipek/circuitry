@@ -93,13 +93,22 @@ fn problems(path: &Path, root: &Path) -> Vec<Value> {
             json!({
                 "code": problem.code,
                 "severity": problem.severity,
-                "message": support::reference::normalize(&problem.message, root),
+                "message": with_slashes_in_its_label(&support::reference::normalize(&problem.message, root)),
                 "document_path": problem.document_path,
                 "span": place(problem.span),
                 "fix": problem.fix.map(|fix| (place(Some(fix.span)), fix.text)),
             })
         })
         .collect()
+}
+
+/// A problem of a used document begins with that document's path, as the system
+/// writes it: `sub\d.yml: ...` on Windows, where the corpus has `sub/d.yml: ...`.
+fn with_slashes_in_its_label(message: &str) -> String {
+    match message.split_once(": ") {
+        Some((label, rest)) if cfg!(windows) => format!("{}: {rest}", label.replace('\\', "/")),
+        _ => message.to_string(),
+    }
 }
 
 /// Whether the sentence has the words of a parser, which each engine has its
