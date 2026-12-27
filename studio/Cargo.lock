@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "circuitry-studio"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "rfd",
  "serde",
@@ -996,7 +996,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "electricity-bytecode"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "electricity-json",
  "electricity-value",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-config"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "electricity-bytecode",
  "electricity-json",
@@ -1053,7 +1053,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-json"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "electricity-value",
 ]
@@ -1064,7 +1064,7 @@ version = "0.2.2"
 
 [[package]]
 name = "electricity-redaction"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "electricity-value",
  "regex",
@@ -1093,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "electricity-value"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "indexmap 2.15.0",
@@ -3615,7 +3615,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "studio-core"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "electricity-compiler",
  "electricity-config",
