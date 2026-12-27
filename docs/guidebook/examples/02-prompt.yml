@@ -1,0 +1,37 @@
+prompts:
+  voice: |
+    Write short, plain sentences, without exclamation marks.
+    Promise nothing beyond what you are told to say.
+
+effects:
+  - type: prompt
+    name: facts
+    prompt_type: json
+    schema:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [bug, feature, question]
+        error:
+          type: string
+      required: [kind, error]
+    template: |
+      Read this issue. Return ONLY a JSON object with two fields:
+      "kind" is bug, feature or question.
+      "error" is the error message, without the name of the
+      exception. When the issue shows no error, it is "".
+
+      Issue: {{input.issue}}
+
+  - type: prompt
+    name: reply
+    template: |
+      {{> voice}}
+
+      Reply as the maintainer to whoever filed this issue
+      (it is a {{prime.facts.value.kind}}).
+      Thank them, and say that somebody will look at it this week.
+      Two sentences.
+
+      Issue: {{input.issue}}
