@@ -26,13 +26,16 @@ const PATH = "~/code/parse-duration";
  * files as another program would, with `studioDisk` on the page's window.
  */
 export function standInFolder(documents: () => Promise<{ name: string; text: string }[]>): FolderCore {
-  let disk: Map<string, string> | undefined;
+  let disk: Promise<Map<string, string>> | undefined;
   let shown = "";
-  const files = async () => {
-    if (disk) return disk;
+  const files = () => (disk ??= fill());
+  const fill = async () => {
     const all = await documents();
     const text = (name: string) => all.find((document) => document.name === name)?.text ?? "";
-    disk = new Map([...Object.entries(DOCUMENTS).map(([path, name]) => [path, text(name)] as const), ...Object.entries(PROMPTS)]);
+    const disk = new Map([
+      ...Object.entries(DOCUMENTS).map(([path, name]) => [path, text(name)] as const),
+      ...Object.entries(PROMPTS),
+    ]);
     if (typeof window !== "undefined") Object.assign(window, { studioDisk: disk });
     return disk;
   };

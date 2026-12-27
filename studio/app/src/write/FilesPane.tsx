@@ -72,7 +72,7 @@ export function FilesPane() {
         }}
       >
         <TreeItem class="tree-branch" value={FOLDER} branch>
-          <div class="tree-row" style={{ "--level": 0 }}>
+          <div class="tree-row">
             <TreeItemIndicator class="tree-sign tree-arrow" />
             <TreeItemLabel class="tree-name">{writing.folder()?.name}</TreeItemLabel>
           </div>

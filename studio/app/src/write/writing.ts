@@ -5,7 +5,7 @@ import { createSignal } from "solid-js";
 import type { Core, FileKind, FileText, Folder, Inspection, OpenedFolder, Version, Vocabulary } from "../core/core";
 import type { StepId } from "../drawing/overlay";
 import { applyFix, fixHere, foundIn, nextProblem, selectStep, setInspection } from "./found";
-import { editorFor, readAt } from "./editor";
+import { editorFor, noFile, readAt } from "./editor";
 import { changeBetween } from "./places";
 import { allSteps, withoutPlaces, withUsedSteps } from "./steps";
 
@@ -161,9 +161,9 @@ export function createWriting({ core, failed }: WritingStart) {
     if (file === shown) return publish();
     if (view && shown) shown.scroll = view.scrollSnapshot();
     shown = file;
-    if (view && file) {
-      view.setState(file.state);
-      if (file.scroll) view.dispatch({ effects: file.scroll });
+    if (view) {
+      view.setState(file?.state ?? noFile());
+      if (file?.scroll) view.dispatch({ effects: file.scroll });
     }
     if (file ? file.kind === "document" : files.length === 0) document = file;
     publishDocument();
@@ -395,7 +395,7 @@ export function createWriting({ core, failed }: WritingStart) {
     attach(parent: HTMLElement): () => void {
       const editor = new EditorView({
         parent,
-        ...(shown ? { state: shown.state } : {}),
+        state: shown?.state ?? noFile(),
         dispatchTransactions(transactions, editor) {
           editor.update(transactions);
           if (!shown) return;

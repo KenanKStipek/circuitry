@@ -106,6 +106,9 @@ function common(): Extension {
   ];
 }
 
+/** Of no file. The first editor on the page brings the styles, so it needs the nonce already. */
+export const noFile = (): EditorState => EditorState.create({ extensions: EditorView.cspNonce.of(nonce()) });
+
 /** The editor of a file: of a document with all that is known of it, of any other text only its templates. */
 export function editorFor(path: string, kind: FileKind, text: string, parts: EditorParts): EditorState {
   const isYaml = /\.(ya?ml|json)$/i.test(path);
