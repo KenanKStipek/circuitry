@@ -1,0 +1,86 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/agent",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-perplexity-key"
+      ],
+      [
+        "content-length",
+        "300"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"system\", \"content\": \"be terse\"}, {\"type\": \"message\", \"role\": \"user\", \"content\": \"when is high tide?\"}], \"tools\": [{\"type\": \"web_search\", \"filters\": {\"search_recency_filter\": \"month\"}}], \"temperature\": 0.2, \"max_output_tokens\": 200}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-perplexity-key"
+      ],
+      [
+        "content-length",
+        "198"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"model\": \"perplexity/sonar\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"What is 2 + 2? Not from https://harbour.example/tides?year=2026&lang=en\"}], \"tools\": [{\"type\": \"web_search\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "authorization",
+        "Bearer circuitry-test-fake-perplexity-key"
+      ],
+      [
+        "content-length",
+        "125"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ]
+    ],
+    "body": "{\"effort\": \"high\", \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"Why are there tides?\"}], \"max_output_tokens\": 3}"
+  }
+]

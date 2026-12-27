@@ -1,0 +1,27 @@
+name: perplexity-sources-mock
+adapter: perplexity
+model: sonar
+effects:
+  - type: prompt
+    name: ask
+    messages:
+      - role: system
+        content: "be terse"
+      - role: user
+        content: "when is high tide?"
+    params: {temperature: 0.2, max_tokens: 200, search_recency_filter: month}
+  - type: prompt
+    name: add
+    template: "What is 2 + 2? Not from {{prime.ask.meta.citations.0.url}}"
+  - type: if
+    name: searched
+    if:
+      mode: cel
+      expr: "size(state.prime.ask.meta.citations) == 2 && size(state.prime.add.meta.citations) == 0"
+    then:
+      - type: prompt
+        name: more
+        model: sonar-deep-research
+        params: {max_tokens: 3}
+        template: "Why are there tides?"
+    else: []

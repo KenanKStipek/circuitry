@@ -1,0 +1,13 @@
+{"v":1,"seq":0,"ts":"2026-12-27T02:40:18.212Z","ev":"run_start","run_id":"0dab8ea8-1208-46dc-8fc6-402513183f14","orchestration":"orchestration.yml","label":"perplexity-sources-mock","config":"materialized-config.json","engine":"cof 0.3.0","pid":82258}
+{"v":1,"seq":1,"ts":"2026-12-27T02:40:18.215Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-27T02:40:18.216Z","ev":"start","id":1,"path":"prime.ask"}
+{"v":1,"seq":3,"ts":"2026-12-27T02:40:18.261Z","ev":"end","id":1,"path":"prime.ask","ok":true,"ms":45,"tokens_sent":1200,"tokens_received":14,"tokens_cached_in":1000,"tokens_cache_write":50,"cost_usd":0.0031}
+{"v":1,"seq":4,"ts":"2026-12-27T02:40:18.261Z","ev":"start","id":2,"path":"prime.add"}
+{"v":1,"seq":5,"ts":"2026-12-27T02:40:18.282Z","ev":"end","id":2,"path":"prime.add","ok":true,"ms":20,"tokens_sent":20,"tokens_received":1,"tokens_cached_in":0,"tokens_cache_write":0,"cost_usd":0.0001}
+{"v":1,"seq":6,"ts":"2026-12-27T02:40:18.282Z","ev":"start","id":3,"path":"prime.searched"}
+{"v":1,"seq":7,"ts":"2026-12-27T02:40:18.284Z","ev":"decision","path":"prime.searched","kind":"if","mode":"cel","branch":"then","values":{"state.prime.ask.meta.citations":[{"id":1,"title":"The harbour's tide tables","url":"https://harbour.example/tides?year=2026&lang=en","date":"2026-05-01","last_updated":"2026-05-02"},{"id":2,"title":"Tides, explained","url":"https://tides.example/why","last_updated":"2026-03-30"}],"state.prime.add.meta.citations":[]}}
+{"v":1,"seq":8,"ts":"2026-12-27T02:40:18.284Z","ev":"start","id":4,"path":"prime.searched.more"}
+{"v":1,"seq":9,"ts":"2026-12-27T02:40:18.306Z","ev":"end","id":4,"path":"prime.searched.more","ok":true,"ms":22,"tokens_sent":900,"tokens_received":3,"tokens_cached_in":0,"tokens_cache_write":0,"cost_usd":0.02}
+{"v":1,"seq":10,"ts":"2026-12-27T02:40:18.307Z","ev":"end","id":3,"path":"prime.searched","ok":true,"ms":24}
+{"v":1,"seq":11,"ts":"2026-12-27T02:40:18.307Z","ev":"end","id":0,"path":"prime","ok":true,"ms":92}
+{"v":1,"seq":12,"ts":"2026-12-27T02:40:18.307Z","ev":"run_end","ok":true}

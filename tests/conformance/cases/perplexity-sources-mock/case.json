@@ -1,0 +1,14 @@
+{
+  "spec_case": "issue #1064 (perplexity on the Agent API: the request, the sources)",
+  "description": "`model: sonar` becomes perplexity/sonar with the web_search tool, a search filter of the older API moves into it, and the sources of both searches land in meta.citations by their id. A later step reads one; a reply without a search has an empty list, which an expression can ask about.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml",
+  "fake_credentials": {
+    "PERPLEXITY_API_KEY": "circuitry-test-fake-perplexity-key"
+  }
+}

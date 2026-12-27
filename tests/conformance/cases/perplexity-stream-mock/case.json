@@ -1,0 +1,14 @@
+{
+  "spec_case": "issue #1064 (perplexity on the Agent API: streaming)",
+  "description": "`sonar-pro` asks for the effort level fast, streamed. The first stream ends with response.failed for a limit and is retried; the second gives text, sources, usage and cost. The third is one whose last event holds no output, so the text and the sources come from their own events.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml",
+  "fake_credentials": {
+    "PERPLEXITY_API_KEY": "circuitry-test-fake-perplexity-key"
+  }
+}
