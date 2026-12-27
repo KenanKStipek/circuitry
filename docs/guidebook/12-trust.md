@@ -205,7 +205,7 @@ with open("../support.txt", "w") as f:
         f.write(name + "\n")
 ```
 
-There was a new file beside our repository, with the names of 73 variables. The values would have been as easy to get. The copy of the repository was gone after the run, as it should be. The file was not in it.
+After the run there was a new file beside our repository, with the names of 73 variables. The values would have been as easy to get. The copy of the repository was gone, as it should be. The file was not in it.
 
 No wording of a prompt prevents this for certain, and no check of the answer does. Two things help. Don't give a step more than it needs. In the agent, a stranger's text becomes a word to search for, or a text for you to read, and only in one place something that runs. And in that one place, lock it in.
 
@@ -340,7 +340,13 @@ If you don't have Docker, keep the old one, and run the agent on issues whose te
 
 **A yes out of habit.** The question comes once for each document, so it is worth a minute. If a document needs `shell` or `network` and you can't say what for, the answer is no.
 
-**The protection is switched off.** `trust_orchestration_runtime: true` in the configuration makes the settings of every document count, whoever wrote it. `CIRCUITRY_TRUST_PROJECT_CONFIG=1` does the same for every project's configuration. The second one is meant for a server that only ever sees your own repositories. Don't put either into the configuration of the computer that you work on.
+**The protection is switched off.** With `trust_orchestration_runtime: true` in your configuration, the settings of every document count, whoever wrote it. And this does the same for the configuration of every project:
+
+```bash
+export CIRCUITRY_TRUST_PROJECT_CONFIG=1
+```
+
+It is meant for a server that only ever sees your own repositories. Use neither on the computer that you work on.
 
 **A list of tools is taken for a lock.** `enabled_tools` (chapter 11) says which tools there are at all. That is a good limit, but with `pytest` on the list any code can run. The same is true of the commands for the tool `shell`. You can limit them for all documents:
 
@@ -378,6 +384,5 @@ Write `{secret: tracker, prefix: "Bearer "}`. If a key has been in a state file,
 - `cof run` with a file asks nothing. `cof trust` with a file tells you what it needs.
 - You are asked about documents called by `ref` and about libraries on GitHub, once, until they change. A yes is for a kind of thing, not for one action.
 - The settings in a document count only if you run its file, and a project's configuration only after `cof trust`.
-- Steps that a model writes get the tools of the document around them. What they do with the tools isn't checked.
-- A stranger's text can become an instruction. Run the code that comes out of it in a container.
+- A model's steps get the tools of the document around them, and a stranger's text can become an instruction. Run the code that comes out of it in a container.
 - A secret has a name in the document and a place in your configuration.
