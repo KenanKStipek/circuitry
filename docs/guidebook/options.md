@@ -39,7 +39,7 @@ Execute an orchestration.
 | `--scoring`, `--no-scoring` | Force `runtime.complexity.scoring` on/off for this run. Beats `--profile` and the orchestration/config; omit to leave it resolved as configured. |
 | `--routing`, `--no-routing` | Force `runtime.complexity.routing` on/off for this run. Beats `--profile` and the orchestration/config; `--no-routing` also drops any profile per-effect routing pin, since routing is off for the whole run either way. Requires scoring (from this flag or config) when turned on. |
 | `--decompose`, `--no-decompose` | Force `runtime.complexity.decomposition` on/off for this run. Beats `--profile` and the orchestration/config. Requires scoring (from this flag or config) when turned on. |
-| `--split`, `--no-split` | Force `runtime.complexity.splitting` on/off for this run. Beats `--profile` and the orchestration/config. Needs no scoring: an effect's `split.budget_tokens` still splits even with this off, and `--no-split` does not stop it either — only an effect's `split.enabled`: false opts it out. |
+| `--split`, `--no-split` | Force `runtime.complexity.splitting` on/off for this run. Beats `--profile` and the orchestration/config. Needs no scoring: an effect's `split.budget_tokens` still splits even with this off, and `--no-split` does not stop it either — only an effect's `split.enabled: false` opts it out. |
 
 ## `cof validate`
 
@@ -154,7 +154,7 @@ Fetch and run a shared library orchestration.
 | `--scoring`, `--no-scoring` | Force `runtime.complexity.scoring` on/off for this run. Beats `--profile` and the orchestration/config; omit to leave it resolved as configured. |
 | `--routing`, `--no-routing` | Force `runtime.complexity.routing` on/off for this run. Beats `--profile` and the orchestration/config; `--no-routing` also drops any profile per-effect routing pin, since routing is off for the whole run either way. Requires scoring (from this flag or config) when turned on. |
 | `--decompose`, `--no-decompose` | Force `runtime.complexity.decomposition` on/off for this run. Beats `--profile` and the orchestration/config. Requires scoring (from this flag or config) when turned on. |
-| `--split`, `--no-split` | Force `runtime.complexity.splitting` on/off for this run. Beats `--profile` and the orchestration/config. Needs no scoring: an effect's `split.budget_tokens` still splits even with this off, and `--no-split` does not stop it either — only an effect's `split.enabled`: false opts it out. |
+| `--split`, `--no-split` | Force `runtime.complexity.splitting` on/off for this run. Beats `--profile` and the orchestration/config. Needs no scoring: an effect's `split.budget_tokens` still splits even with this off, and `--no-split` does not stop it either — only an effect's `split.enabled: false` opts it out. |
 
 ## `cof library`
 

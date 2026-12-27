@@ -622,6 +622,8 @@ def build(out_dir: Path, *, pdf: bool, epub: bool, paper: bool = False) -> None:
     for program, needed in (("pandoc", True), ("xelatex", pdf or paper), ("rsvg-convert", pdf or paper)):
         if needed and shutil.which(program) is None:
             sys.exit(f"{program} is required: docs/guidebook/build.md says for what")
+    # pandoc and XeTeX run in a folder of their own, so a relative path would lead elsewhere.
+    out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     entries = book_index.load(INDEX)
     wrong = book_index.problems(entries, {path.stem: path.read_text(encoding="utf-8") for path in GUIDEBOOK.glob("*.md")})
@@ -633,7 +635,7 @@ def build(out_dir: Path, *, pdf: bool, epub: bool, paper: bool = False) -> None:
         # XeTeX's files stay for a look when this is set.
         kept = os.environ.get("GUIDEBOOK_WORK")
         with tempfile.TemporaryDirectory() as tmp:
-            work = Path(kept or tmp)
+            work = Path(kept or tmp).resolve()
             work.mkdir(parents=True, exist_ok=True)
             if name.endswith(".epub"):
                 _build_epub(out_dir / name, work, entries)

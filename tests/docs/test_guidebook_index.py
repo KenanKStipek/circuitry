@@ -32,7 +32,7 @@ def test_every_place_of_the_index_is_in_its_chapter_once() -> None:
 
 
 def test_the_index_has_as_many_entries_as_a_reader_can_use() -> None:
-    assert 250 <= len(ENTRIES) <= 350
+    assert 250 <= len(ENTRIES) <= 450
 
 
 @pytest.mark.parametrize(

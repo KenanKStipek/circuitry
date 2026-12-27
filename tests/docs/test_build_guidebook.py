@@ -7,7 +7,9 @@ neither pandoc nor LaTeX.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -209,3 +211,34 @@ def test_asking_for_room_changes_nothing_else(script: ModuleType) -> None:
     asked = re.compile(r"\n```\{=latex\}\n\\roomfor\{\d+\}\n```\n\n")
     assert asked.sub("", script.room_for_blocks(book)) == book
     assert len(asked.findall(script.room_for_blocks(book))) > 100
+
+
+@pytest.mark.parametrize("kept", [None, "work"], ids=["a temporary folder", "GUIDEBOOK_WORK"])
+def test_a_relative_folder_is_the_one_where_the_script_was_started(
+    script: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kept: str | None,
+) -> None:
+    """pandoc runs in a folder of its own, where a relative path would lead elsewhere."""
+
+    def pandoc(command: list[str], *, cwd: Path, stdin: str) -> str:
+        for option in command:
+            if option.startswith("--css="):
+                assert (cwd / option.removeprefix("--css=")).is_file()
+        if "-o" in command:
+            target = cwd / command[command.index("-o") + 1]
+            target.parent.mkdir(parents=True, exist_ok=True)  # as pandoc does
+            target.write_text("the book", encoding="utf-8")
+        return json.dumps({"pandoc-api-version": [1, 23], "meta": {}, "blocks": []})
+
+    monkeypatch.setattr(script, "_run", pandoc)
+    monkeypatch.setattr(script, "_rasterise", lambda svg, png: False)
+    monkeypatch.setattr(shutil, "which", lambda program: program)
+    if kept is None:
+        monkeypatch.delenv("GUIDEBOOK_WORK", raising=False)
+    else:
+        monkeypatch.setenv("GUIDEBOOK_WORK", kept)
+    monkeypatch.chdir(tmp_path)
+    script.build(Path("out"), pdf=False, epub=True)
+    assert (tmp_path / "out" / "circuitry-guidebook.epub").read_text("utf-8") == "the book"
