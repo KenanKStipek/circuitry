@@ -1,6 +1,6 @@
 //! What the page can ask for. A command takes no path from the page.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use specta::Type;
@@ -27,6 +27,10 @@ impl Studio {
             home,
             smoke,
         })
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.home
     }
 }
 

@@ -140,6 +140,11 @@ impl RunReader {
         }
         let state = self.live.poll();
         let events = self.tail.poll();
+        if self.tail.restart_pending() {
+            // A later run writes to the same files: there is nothing more to learn of this one.
+            self.is_whole = true;
+            return true;
+        }
         let mut is_new = state.is_some() || !events.is_empty();
         if state.is_some() {
             self.model.state_changed();

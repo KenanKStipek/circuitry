@@ -131,8 +131,11 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
-The page's types for the app (`src/core/bindings.ts`) and its recorded themes
-(`src/core/recorded-themes.json`) are written by the Rust tests:
+The tests that start a run need an electricity, and do nothing without it:
+`STUDIO_TEST_ELECTRICITY=<its path>`. The studio builds on `oscilloscope-core`
+and `electricity/crates/`, so a change there needs the studio's Rust tests too.
+The page's types for the app (`src/core/bindings.ts`) and what it runs on without
+it (`src/core/recorded-*.json`) are written by the Rust tests:
 `UPDATE_BINDINGS=1 UPDATE_RECORDED=1 cargo test --workspace`. The workspace
 `version` in `studio/Cargo.toml` must always equal `pyproject.toml`'s, like the
 other two; bump all four together.

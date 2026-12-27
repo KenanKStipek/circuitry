@@ -114,7 +114,7 @@ pub struct Watched {
     pub reader: RunReader,
     process: Option<Process>,
     pub status: RunStatus,
-    /// Why it never began.
+    /// Why it failed, as the engine printed it: a run that never began has no other place for it.
     error: Option<String>,
 }
 
@@ -151,7 +151,7 @@ impl Watched {
         let status = self.status_now(is_there);
         let is_other = status != self.status;
         self.status = status;
-        if status == RunStatus::Failed && self.reader.state.is_none() {
+        if status == RunStatus::Failed && self.error.is_none() {
             let folder = self.reader.files.folder.clone();
             let note = self.source.note.clone();
             let folder = folder

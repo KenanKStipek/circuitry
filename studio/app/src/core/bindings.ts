@@ -19,11 +19,42 @@ export const commands = {
 	setMenu: (commands: MenuCommand_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_menu", { commands }, options),
 	/** The page is drawn and can be used. */
 	pageReady: (options?: InvokeOptions) => __TAURI_INVOKE<void>("page_ready", undefined, options),
+	/** Which engines there are. It takes a moment: each one is asked for its version. */
+	engines: (options?: InvokeOptions) => __TAURI_INVOKE<Engines_Serialize>("engines", undefined, options),
+	/**
+	 * Asks for the electricity to use, with the system's own dialog. Answers with nothing when the
+	 * person changed their mind.
+	 */
+	chooseElectricity: (options?: InvokeOptions) => __TAURI_INVOKE<Engines_Serialize | null>("choose_electricity", undefined, options),
+	/** Starts a run of a document of the open folder. Answers with the run's id. */
+	startRun: (document: string, inputs: RunInput[], options: RunOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<string>("start_run", { document, inputs, options }, _options),
+	/** Asks a run that the Studio started to stop. The second time it ends at once. */
+	stopRun: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("stop_run", { id }, options),
+	/** While the list of runs is shown, `RunNews` tells it, and then what changes in it. */
+	showRuns: (shown: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_runs", { shown }, options),
+	/**
+	 * Opens a run of the list, or one that was just started. `RunNews` tells it, and then what changes
+	 * in it, until another one is opened.
+	 */
+	openRun: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_run", { id }, options),
+	closeRun: (options?: InvokeOptions) => __TAURI_INVOKE<void>("close_run", undefined, options),
+	/**
+	 * Asks for a file of a run, its state or its events, with the system's own dialog. Answers with the
+	 * id to open the run by, or with nothing when the person changed their mind.
+	 */
+	chooseRun: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("choose_run", undefined, options),
+	/** All of one step of the open run: its prompt, its reply, what it read. */
+	runStep: (run: string, id: string, options?: InvokeOptions) => __TAURI_INVOKE<StepDetail_Serialize | null>("run_step", { run, id }, options),
+	/** Everything that the open run has written. */
+	runValues: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<Values_Serialize>("run_values", { run }, options),
+	/** One of the values of the open run, whole. */
+	runValue: (run: string, id: string, options?: InvokeOptions) => __TAURI_INVOKE<ValueDetail_Serialize | null>("run_value", { run, id }, options),
 };
 
 /** Events */
 export const events = {
 	menuChosen: makeEvent<MenuChosen, MenuChosen>("menu-chosen"),
+	runNews: makeEvent<RunNews_Serialize, RunNews_Deserialize>("run-news"),
 };
 
 /** Built-in Tauri events */
@@ -63,6 +94,40 @@ export const tauriEvents = {
 };
 
 /* Types */
+export type Answer = Answer_Serialize | Answer_Deserialize;
+
+export type Answer_Deserialize = {
+	/**  The pass it was asked in or after. */
+	pass?: string | null,
+	at?: number | null,
+	read: ReadValue_Deserialize[],
+	/**  `yes`, `no`, `true`, `false`, `done`, `not done`. */
+	answer: string,
+	/**  Whether it leads into the loop again, or into `then`. */
+	is_yes: boolean,
+	/**  `0.83`, from a decision model. */
+	probability?: string | null,
+	followed: string,
+	/**  What would have followed another answer. */
+	otherwise: string,
+};
+
+export type Answer_Serialize = {
+	/**  The pass it was asked in or after. */
+	pass: string | null,
+	at: number | null,
+	read: ReadValue_Serialize[],
+	/**  `yes`, `no`, `true`, `false`, `done`, `not done`. */
+	answer: string,
+	/**  Whether it leads into the loop again, or into `then`. */
+	is_yes: boolean,
+	/**  `0.83`, from a decision model. */
+	probability: string | null,
+	followed: string,
+	/**  What would have followed another answer. */
+	otherwise: string,
+};
+
 export type AppInfo = AppInfo_Serialize | AppInfo_Deserialize;
 
 export type AppInfo_Deserialize = {
@@ -77,6 +142,77 @@ export type AppInfo_Serialize = {
 	platform: Platform,
 	/**  The folder that is open, with `~` for the home folder. */
 	folder: string | null,
+};
+
+export type Attempt = Attempt_Serialize | Attempt_Deserialize;
+
+export type Attempt_Deserialize = {
+	provider?: string | null,
+	model?: string | null,
+	succeeded: boolean,
+	error?: string | null,
+	tokens?: string | null,
+};
+
+export type Attempt_Serialize = {
+	provider: string | null,
+	model: string | null,
+	succeeded: boolean,
+	error: string | null,
+	tokens: string | null,
+};
+
+/**  A call, or the asking of a question. */
+export type Bar = Bar_Serialize | Bar_Deserialize;
+
+export type BarKind = "call" | "decision" | "plan";
+
+/**  A call, or the asking of a question. */
+export type Bar_Deserialize = {
+	id: string,
+	row: string,
+	name: string,
+	kind: BarKind,
+	start: number,
+	/**  Not there while it runs. */
+	end?: number | null,
+	status: StepStatus,
+};
+
+/**  A call, or the asking of a question. */
+export type Bar_Serialize = {
+	id: string,
+	row: string,
+	name: string,
+	kind: BarKind,
+	start: number,
+	/**  Not there while it runs. */
+	end: number | null,
+	status: StepStatus,
+};
+
+/**
+ *  First what is `gone` is taken out. Then each of `put`, in order, takes the place of the one with
+ *  its key, or, if there is none, comes after the one that `after` names, or first without it.
+ */
+export type Changes<T> = Changes_Serialize<T> | Changes_Deserialize<T>;
+
+/**
+ *  First what is `gone` is taken out. Then each of `put`, in order, takes the place of the one with
+ *  its key, or, if there is none, comes after the one that `after` names, or first without it.
+ */
+export type Changes_Deserialize<T> = {
+	gone: string[],
+	put: Put_Deserialize<T>[],
+};
+
+/**
+ *  First what is `gone` is taken out. Then each of `put`, in order, takes the place of the one with
+ *  its key, or, if there is none, comes after the one that `after` names, or first without it.
+ */
+export type Changes_Serialize<T> = {
+	gone: string[],
+	put: Put_Serialize<T>[],
 };
 
 /**  A role is what a colour is for, never which colour it is. */
@@ -97,6 +233,80 @@ export type Colors = {
 	status_info: string,
 	warning: string,
 	error: string,
+};
+
+/**  A question that decides what runs, with every time it was asked. */
+export type Decision = Decision_Serialize | Decision_Deserialize;
+
+export type DecisionKind = "if" | "while" | 
+/**  Whether a reflector's model said that it is done. */
+"done";
+
+/**  A question that decides what runs, with every time it was asked. */
+export type Decision_Deserialize = {
+	id: string,
+	/**  The row it is about: the `if`, the loop, or the reflector. */
+	row: string,
+	step?: string | null,
+	name: string,
+	kind: DecisionKind,
+	/**  `cel`, `model` or `decision`. */
+	mode: string,
+	/**  The question or the expression, as the document has it. */
+	question?: string | null,
+	times: Answer_Deserialize[],
+};
+
+/**  A question that decides what runs, with every time it was asked. */
+export type Decision_Serialize = {
+	id: string,
+	/**  The row it is about: the `if`, the loop, or the reflector. */
+	row: string,
+	step: string | null,
+	name: string,
+	kind: DecisionKind,
+	/**  `cel`, `model` or `decision`. */
+	mode: string,
+	/**  The question or the expression, as the document has it. */
+	question: string | null,
+	times: Answer_Serialize[],
+};
+
+export type EngineInfo = EngineInfo_Serialize | EngineInfo_Deserialize;
+
+export type EngineInfo_Deserialize = {
+	/**  `0.3.0`, if it says so. */
+	version?: string | null,
+	/**  The Studio can run documents with it. */
+	new_enough: boolean,
+	/**  Where it is, with `~` for the home folder. */
+	place: string,
+};
+
+export type EngineInfo_Serialize = {
+	/**  `0.3.0`, if it says so. */
+	version: string | null,
+	/**  The Studio can run documents with it. */
+	new_enough: boolean,
+	/**  Where it is, with `~` for the home folder. */
+	place: string,
+};
+
+export type EngineName = "electricity" | "cof";
+
+/**  The engines on this computer. */
+export type Engines = Engines_Serialize | Engines_Deserialize;
+
+/**  The engines on this computer. */
+export type Engines_Deserialize = {
+	electricity?: EngineInfo_Deserialize | null,
+	cof?: EngineInfo_Deserialize | null,
+};
+
+/**  The engines on this computer. */
+export type Engines_Serialize = {
+	electricity: EngineInfo_Serialize | null,
+	cof: EngineInfo_Serialize | null,
 };
 
 /**  The person chose a command in the native menu. */
@@ -133,8 +343,394 @@ export type MenuPlace =
 /**  The app's own menu on macOS, and File elsewhere. */
 "app" | "file" | "view" | "help";
 
+/**  What the page is told, in this order: something whole, then its changes. */
+export type News = News_Serialize | News_Deserialize;
+
+/**  What the page is told, in this order: something whole, then its changes. */
+export type News_Deserialize = 
+/**  The run that was opened. */
+({ run: RunView_Deserialize }) & { run_change?: never; runs?: never; runs_change?: never } | ({ run_change: RunChange_Deserialize }) & { run?: never; runs?: never; runs_change?: never } | 
+/**  The list that was asked for. */
+({ runs: RunList_Deserialize }) & { run?: never; run_change?: never; runs_change?: never } | ({ runs_change: RunListChange_Deserialize }) & { run?: never; run_change?: never; runs?: never };
+
+/**  What the page is told, in this order: something whole, then its changes. */
+export type News_Serialize = 
+/**  The run that was opened. */
+({ run: RunView_Serialize }) & { run_change?: never; runs?: never; runs_change?: never } | ({ run_change: RunChange_Serialize }) & { run?: never; runs?: never; runs_change?: never } | 
+/**  The list that was asked for. */
+({ runs: RunList_Serialize }) & { run?: never; run_change?: never; runs_change?: never } | ({ runs_change: RunListChange_Serialize }) & { run?: never; run_change?: never; runs?: never };
+
+export type PassWord = "pass" | "plan";
+
+/**  How far a loop or a reflector is. */
+export type Passes = Passes_Serialize | Passes_Deserialize;
+
+/**  How far a loop or a reflector is. */
+export type Passes_Deserialize = {
+	id: string,
+	step?: string | null,
+	now: number,
+	/**  How many there can be, if there is a limit. */
+	of?: number | null,
+	word: PassWord,
+};
+
+/**  How far a loop or a reflector is. */
+export type Passes_Serialize = {
+	id: string,
+	step: string | null,
+	now: number,
+	/**  How many there can be, if there is a limit. */
+	of: number | null,
+	word: PassWord,
+};
+
+export type Phase = Phase_Serialize | Phase_Deserialize;
+
+export type Phase_Deserialize = {
+	/**  The step of the view that it is. */
+	id: string,
+	name: string,
+	status: StepStatus,
+	/**  Milliseconds after the run's start. */
+	started?: number | null,
+	/**  `46.9s`, once it has ended. */
+	time?: string | null,
+	/**  `~17s` */
+	usual?: string | null,
+};
+
+export type Phase_Serialize = {
+	/**  The step of the view that it is. */
+	id: string,
+	name: string,
+	status: StepStatus,
+	/**  Milliseconds after the run's start. */
+	started: number | null,
+	/**  `46.9s`, once it has ended. */
+	time: string | null,
+	/**  `~17s` */
+	usual: string | null,
+};
+
+export type PlannedStep = PlannedStep_Serialize | PlannedStep_Deserialize;
+
+export type PlannedStep_Deserialize = {
+	name?: string | null,
+	kind: string,
+};
+
+export type PlannedStep_Serialize = {
+	name: string | null,
+	kind: string,
+};
+
 /**  Which system it is, for its keys and its window buttons. */
 export type Platform = "macos" | "windows" | "linux";
+
+export type Put<T> = Put_Serialize<T> | Put_Deserialize<T>;
+
+export type Put_Deserialize<T> = {
+	after?: string | null,
+	item: T,
+};
+
+export type Put_Serialize<T> = {
+	after: string | null,
+	item: T,
+};
+
+export type ReadValue = ReadValue_Serialize | ReadValue_Deserialize;
+
+export type ReadValue_Deserialize = {
+	/**  `prime.review.value`, as the document has it. */
+	reference: string,
+	/**  The row that wrote it. */
+	row?: string | null,
+	/**  In one line, and cut. */
+	short: string,
+	/**  `1.2 kB` */
+	size: string,
+};
+
+export type ReadValue_Serialize = {
+	/**  `prime.review.value`, as the document has it. */
+	reference: string,
+	/**  The row that wrote it. */
+	row: string | null,
+	/**  In one line, and cut. */
+	short: string,
+	/**  `1.2 kB` */
+	size: string,
+};
+
+/**  What is different from the last time. What isn't there is as it was. */
+export type RunChange = RunChange_Serialize | RunChange_Deserialize;
+
+/**  What is different from the last time. What isn't there is as it was. */
+export type RunChange_Deserialize = {
+	id: string,
+	run?: RunHead_Deserialize | null,
+	steps?: Changes_Deserialize<StepRow_Deserialize> | null,
+	passes?: Changes_Deserialize<Passes_Deserialize> | null,
+	decisions?: Changes_Deserialize<Decision_Deserialize> | null,
+	written?: Changes_Deserialize<WrittenPlan_Deserialize> | null,
+	story?: Changes_Deserialize<StoryLine_Deserialize> | null,
+	timeline?: Changes_Deserialize<Bar_Deserialize> | null,
+};
+
+/**  What is different from the last time. What isn't there is as it was. */
+export type RunChange_Serialize = {
+	id: string,
+	run: RunHead_Serialize | null,
+	steps: Changes_Serialize<StepRow_Serialize> | null,
+	passes: Changes_Serialize<Passes_Serialize> | null,
+	decisions: Changes_Serialize<Decision_Serialize> | null,
+	written: Changes_Serialize<WrittenPlan_Serialize> | null,
+	story: Changes_Serialize<StoryLine_Serialize> | null,
+	timeline: Changes_Serialize<Bar_Serialize> | null,
+};
+
+export type RunGroup = "running" | 
+/**  Ended, and nobody has dismissed it in osi. */
+"finished" | 
+/**  From the history. */
+"earlier";
+
+/**  The run itself. Every other time is in milliseconds after `started`. */
+export type RunHead = RunHead_Serialize | RunHead_Deserialize;
+
+/**  The run itself. Every other time is in milliseconds after `started`. */
+export type RunHead_Deserialize = {
+	id: string,
+	/**  Its label, or the name that osi gives it too, `misty-spruce`. */
+	name: string,
+	label?: string | null,
+	/**  The document's file name. */
+	document: string,
+	engine: string,
+	status: RunStatus,
+	/**  As ISO 8601. */
+	started?: string | null,
+	ended?: string | null,
+	/**  How long it took, once it has ended. */
+	time?: string | null,
+	error?: string | null,
+	totals: Totals_Deserialize,
+};
+
+/**  The run itself. Every other time is in milliseconds after `started`. */
+export type RunHead_Serialize = {
+	id: string,
+	/**  Its label, or the name that osi gives it too, `misty-spruce`. */
+	name: string,
+	label: string | null,
+	/**  The document's file name. */
+	document: string,
+	engine: string,
+	status: RunStatus,
+	/**  As ISO 8601. */
+	started: string | null,
+	ended: string | null,
+	/**  How long it took, once it has ended. */
+	time: string | null,
+	error: string | null,
+	totals: Totals_Serialize,
+};
+
+/**  An input's name and its value, as text. */
+export type RunInput = {
+	name: string,
+	value: string,
+};
+
+export type RunLine = RunLine_Serialize | RunLine_Deserialize;
+
+export type RunLine_Deserialize = {
+	id: string,
+	group: RunGroup,
+	/**  Its label, or `misty-spruce`, told apart from the others of its group. */
+	name: string,
+	/**
+	 *  The document's file name, with its folder where another run has a different file of that
+	 *  name.
+	 */
+	document: string,
+	engine: string,
+	status: RunStatus,
+	/**  As ISO 8601, for the clock of a run that goes. */
+	started?: string | null,
+	/**  `17:48:52`, with the day when it isn't today. */
+	ended?: string | null,
+	/**  How long it took, once it has ended. */
+	time?: string | null,
+	/**  `1.7 Mt` */
+	tokens: string,
+	/**  `≥$1.79` */
+	cost?: string | null,
+	/**  `90/98` */
+	effects: string,
+	/**  When it is likely to end, by the clock. */
+	eta?: string | null,
+	/**  `check › coverage`: the step that failed. */
+	failed_in?: string | null,
+	/**  The document's own steps, one after the other. An earlier run has none. */
+	phases: Phase_Deserialize[],
+	/**  Its files are still there. */
+	can_open: boolean,
+	/**  The Studio started it, and it goes. */
+	can_stop: boolean,
+};
+
+export type RunLine_Serialize = {
+	id: string,
+	group: RunGroup,
+	/**  Its label, or `misty-spruce`, told apart from the others of its group. */
+	name: string,
+	/**
+	 *  The document's file name, with its folder where another run has a different file of that
+	 *  name.
+	 */
+	document: string,
+	engine: string,
+	status: RunStatus,
+	/**  As ISO 8601, for the clock of a run that goes. */
+	started: string | null,
+	/**  `17:48:52`, with the day when it isn't today. */
+	ended: string | null,
+	/**  How long it took, once it has ended. */
+	time: string | null,
+	/**  `1.7 Mt` */
+	tokens: string,
+	/**  `≥$1.79` */
+	cost: string | null,
+	/**  `90/98` */
+	effects: string,
+	/**  When it is likely to end, by the clock. */
+	eta: string | null,
+	/**  `check › coverage`: the step that failed. */
+	failed_in: string | null,
+	/**  The document's own steps, one after the other. An earlier run has none. */
+	phases: Phase_Serialize[],
+	/**  Its files are still there. */
+	can_open: boolean,
+	/**  The Studio started it, and it goes. */
+	can_stop: boolean,
+};
+
+export type RunList = RunList_Serialize | RunList_Deserialize;
+
+/**  What is different from the last time. */
+export type RunListChange = RunListChange_Serialize | RunListChange_Deserialize;
+
+/**  What is different from the last time. */
+export type RunListChange_Deserialize = {
+	totals: RunListTotals_Deserialize,
+	lines: Changes_Deserialize<RunLine_Deserialize>,
+};
+
+/**  What is different from the last time. */
+export type RunListChange_Serialize = {
+	totals: RunListTotals_Serialize,
+	lines: Changes_Serialize<RunLine_Serialize>,
+};
+
+/**  Of the runs that go and the ones that ended lately, together. */
+export type RunListTotals = RunListTotals_Serialize | RunListTotals_Deserialize;
+
+/**  Of the runs that go and the ones that ended lately, together. */
+export type RunListTotals_Deserialize = {
+	runs: number,
+	/**  `5.7 Mt` */
+	tokens: string,
+	/**  `≥$5.90` */
+	cost?: string | null,
+};
+
+/**  Of the runs that go and the ones that ended lately, together. */
+export type RunListTotals_Serialize = {
+	runs: number,
+	/**  `5.7 Mt` */
+	tokens: string,
+	/**  `≥$5.90` */
+	cost: string | null,
+};
+
+export type RunList_Deserialize = {
+	totals: RunListTotals_Deserialize,
+	/**
+	 *  The ones that go first, the one started first at the top. Then the others, the latest end
+	 *  first.
+	 */
+	lines: RunLine_Deserialize[],
+};
+
+export type RunList_Serialize = {
+	totals: RunListTotals_Serialize,
+	/**
+	 *  The ones that go first, the one started first at the top. Then the others, the latest end
+	 *  first.
+	 */
+	lines: RunLine_Serialize[],
+};
+
+/**  What a run or the list of runs has to say, in the order in which it happened. */
+export type RunNews = RunNews_Serialize | RunNews_Deserialize;
+
+/**  What a run or the list of runs has to say, in the order in which it happened. */
+export type RunNews_Deserialize = News_Deserialize;
+
+/**  What a run or the list of runs has to say, in the order in which it happened. */
+export type RunNews_Serialize = News_Serialize;
+
+/**  What the page says of a run it wants. */
+export type RunOptions = RunOptions_Serialize | RunOptions_Deserialize;
+
+/**  What the page says of a run it wants. */
+export type RunOptions_Deserialize = {
+	/**  The run's name, instead of the one that the document gives it. */
+	label?: string | null,
+	/**  electricity, if nothing is said. */
+	engine?: EngineName | null,
+};
+
+/**  What the page says of a run it wants. */
+export type RunOptions_Serialize = {
+	/**  The run's name, instead of the one that the document gives it. */
+	label: string | null,
+	/**  electricity, if nothing is said. */
+	engine: EngineName | null,
+};
+
+export type RunStatus = 
+/**  The engine reads the document. Nothing of it has run. */
+"starting" | "running" | 
+/**  Asked to stop: `finally:` runs. */
+"stopping" | "ended" | "failed" | "stopped" | 
+/**  The engine is gone, and nobody asked it to stop. */
+"lost";
+
+export type RunView = RunView_Serialize | RunView_Deserialize;
+
+export type RunView_Deserialize = {
+	run: RunHead_Deserialize,
+	steps: StepRow_Deserialize[],
+	passes: Passes_Deserialize[],
+	decisions: Decision_Deserialize[],
+	written: WrittenPlan_Deserialize[],
+	story: StoryLine_Deserialize[],
+	timeline: Bar_Deserialize[],
+};
+
+export type RunView_Serialize = {
+	run: RunHead_Serialize,
+	steps: StepRow_Serialize[],
+	passes: Passes_Serialize[],
+	decisions: Decision_Serialize[],
+	written: WrittenPlan_Serialize[],
+	story: StoryLine_Serialize[],
+	timeline: Bar_Serialize[],
+};
 
 /**  What the person chose in the page. */
 export type Settings = Settings_Serialize | Settings_Deserialize;
@@ -151,6 +747,8 @@ export type Settings_Deserialize = {
 	press_on_mouse_down?: boolean,
 	/**  The sizes of each group of panes, in percent. */
 	panes?: { [key in string]: number[] },
+	/**  How many of the runs that the Studio started are kept, at least one. */
+	keep_runs?: number,
 };
 
 /**  What the person chose in the page. */
@@ -165,7 +763,179 @@ export type Settings_Serialize = {
 	press_on_mouse_down: boolean,
 	/**  The sizes of each group of panes, in percent. */
 	panes: { [key in string]: number[] },
+	/**  How many of the runs that the Studio started are kept, at least one. */
+	keep_runs: number,
 };
+
+/**  A value in full. */
+export type Shown = {
+	text: string,
+	/**  It is JSON, not a text. */
+	is_json: boolean,
+};
+
+/**  All of one step. */
+export type StepDetail = StepDetail_Serialize | StepDetail_Deserialize;
+
+/**  All of one step. */
+export type StepDetail_Deserialize = {
+	row: StepRow_Deserialize,
+	/**  `triage`, `fix`, `pass 2`, `patch`. */
+	names: string[],
+	description?: string | null,
+	/**  The adapter, or the tool. */
+	provider?: string | null,
+	model?: string | null,
+	/**  `↑4.3k` */
+	sent?: string | null,
+	/**  `(649 t cached)`, of what was sent. */
+	cached?: string | null,
+	/**  `↓780` */
+	received?: string | null,
+	/**  Why the model stopped, `end_turn`. */
+	finish?: string | null,
+	/**  The prompt as it was sent. */
+	prompt?: string | null,
+	/**  The reply, or the end of it while it is written. */
+	reply?: Shown | null,
+	/**  The reply is still written, and this is what there is of its end. */
+	is_part: boolean,
+	reads: ReadValue_Deserialize[],
+	attempts: Attempt_Deserialize[],
+	/**  What a tool was given, as JSON. */
+	parameters?: string | null,
+	/**  What a tool printed or gave back. */
+	output?: Shown | null,
+	/**  The step in the state, as JSON. */
+	record?: string | null,
+};
+
+/**  All of one step. */
+export type StepDetail_Serialize = {
+	row: StepRow_Serialize,
+	/**  `triage`, `fix`, `pass 2`, `patch`. */
+	names: string[],
+	description: string | null,
+	/**  The adapter, or the tool. */
+	provider: string | null,
+	model: string | null,
+	/**  `↑4.3k` */
+	sent: string | null,
+	/**  `(649 t cached)`, of what was sent. */
+	cached: string | null,
+	/**  `↓780` */
+	received: string | null,
+	/**  Why the model stopped, `end_turn`. */
+	finish: string | null,
+	/**  The prompt as it was sent. */
+	prompt: string | null,
+	/**  The reply, or the end of it while it is written. */
+	reply: Shown | null,
+	/**  The reply is still written, and this is what there is of its end. */
+	is_part: boolean,
+	reads: ReadValue_Serialize[],
+	attempts: Attempt_Serialize[],
+	/**  What a tool was given, as JSON. */
+	parameters: string | null,
+	/**  What a tool printed or gave back. */
+	output: Shown | null,
+	/**  The step in the state, as JSON. */
+	record: string | null,
+};
+
+/**  One step, in the order of the document. A pass is a row too. */
+export type StepRow = StepRow_Serialize | StepRow_Deserialize;
+
+/**  One step, in the order of the document. A pass is a row too. */
+export type StepRow_Deserialize = {
+	/**  Its place in the state, `prime.triage.fix.iter_1.patch`. */
+	id: string,
+	/**
+	 *  The outline's step (its `document_path`) that this is. For a step that a model wrote it is
+	 *  the reflector's, a slash and the name.
+	 */
+	step?: string | null,
+	depth: number,
+	/**  `patch`, `pass 2`, or the pass's own name. */
+	name: string,
+	kind: string,
+	/**  The name of the pass it is in. */
+	pass?: string | null,
+	status: StepStatus,
+	started?: number | null,
+	ended?: number | null,
+	/**  `5.3s`, once it has ended. The page counts while it runs. */
+	time?: string | null,
+	tokens?: string | null,
+	cost?: string | null,
+	/**  `~24s`: what it usually takes, until it has ended. */
+	usual?: string | null,
+	/**  While it runs what it does (`thinking`, `writing`, an agent's tool), then `5.3s · 4.0 kt`. */
+	line?: string | null,
+	error?: string | null,
+};
+
+/**  One step, in the order of the document. A pass is a row too. */
+export type StepRow_Serialize = {
+	/**  Its place in the state, `prime.triage.fix.iter_1.patch`. */
+	id: string,
+	/**
+	 *  The outline's step (its `document_path`) that this is. For a step that a model wrote it is
+	 *  the reflector's, a slash and the name.
+	 */
+	step: string | null,
+	depth: number,
+	/**  `patch`, `pass 2`, or the pass's own name. */
+	name: string,
+	kind: string,
+	/**  The name of the pass it is in. */
+	pass: string | null,
+	status: StepStatus,
+	started: number | null,
+	ended: number | null,
+	/**  `5.3s`, once it has ended. The page counts while it runs. */
+	time: string | null,
+	tokens: string | null,
+	cost: string | null,
+	/**  `~24s`: what it usually takes, until it has ended. */
+	usual: string | null,
+	/**  While it runs what it does (`thinking`, `writing`, an agent's tool), then `5.3s · 4.0 kt`. */
+	line: string | null,
+	error: string | null,
+};
+
+export type StepStatus = "waiting" | "running" | "done" | "failed" | 
+/**  Failed, and the run went on: `on_error`. */
+"handled" | "skipped" | 
+/**  In the branch that wasn't chosen. */
+"not-taken" | "cancelled";
+
+/**  Something worth telling of the run. */
+export type StoryLine = StoryLine_Serialize | StoryLine_Deserialize;
+
+/**  Something worth telling of the run. */
+export type StoryLine_Deserialize = {
+	id: string,
+	sign: StorySign,
+	/**  `13:10:05` */
+	clock: string,
+	at: number,
+	text: string,
+	row?: string | null,
+};
+
+/**  Something worth telling of the run. */
+export type StoryLine_Serialize = {
+	id: string,
+	sign: StorySign,
+	/**  `13:10:05` */
+	clock: string,
+	at: number,
+	text: string,
+	row: string | null,
+};
+
+export type StorySign = "start" | "end" | "decision" | "loop" | "plan" | "failed" | "handled" | "report" | "warning";
 
 /**  One theme, as the page gets it: its colours are `#rrggbb`, under osi's names for the roles. */
 export type Theme = {
@@ -176,6 +946,214 @@ export type Theme = {
 	/**  Whether it belongs to the system's dark appearance: its background is darker than its text. */
 	dark: boolean,
 	colors: Colors,
+};
+
+/**  osi's Totals line. */
+export type Totals = Totals_Serialize | Totals_Deserialize;
+
+/**  osi's Totals line. */
+export type Totals_Deserialize = {
+	/**  `↑63.5k` */
+	sent: string,
+	/**  `↓3.8k` */
+	received: string,
+	/**  `(9.7 kt cached)`, of what was sent. */
+	cached?: string | null,
+	/**  `67.3 kt`, both together. */
+	tokens: string,
+	/**  Some of it is an estimate for what runs now. */
+	is_estimate: boolean,
+	/**  `≥$0.20` while more can come. */
+	cost?: string | null,
+	/**  `90% unpriced` */
+	unpriced?: string | null,
+	/**  `19/19` */
+	effects: string,
+	effects_done: number,
+	effects_known?: number | null,
+	/**  Against the usual tokens, `+12%`. */
+	usual?: string | null,
+	/**  When it is likely to end, by the clock. */
+	eta?: string | null,
+};
+
+/**  osi's Totals line. */
+export type Totals_Serialize = {
+	/**  `↑63.5k` */
+	sent: string,
+	/**  `↓3.8k` */
+	received: string,
+	/**  `(9.7 kt cached)`, of what was sent. */
+	cached: string | null,
+	/**  `67.3 kt`, both together. */
+	tokens: string,
+	/**  Some of it is an estimate for what runs now. */
+	is_estimate: boolean,
+	/**  `≥$0.20` while more can come. */
+	cost: string | null,
+	/**  `90% unpriced` */
+	unpriced: string | null,
+	/**  `19/19` */
+	effects: string,
+	effects_done: number,
+	effects_known: number | null,
+	/**  Against the usual tokens, `+12%`. */
+	usual: string | null,
+	/**  When it is likely to end, by the clock. */
+	eta: string | null,
+};
+
+/**  One value. */
+export type ValueDetail = ValueDetail_Serialize | ValueDetail_Deserialize;
+
+/**  One value. */
+export type ValueDetail_Deserialize = {
+	id: string,
+	/**  `fix`, `pass 2`, `review`. */
+	names: string[],
+	/**  `prompt · claude_code · sonnet` */
+	by?: string | null,
+	written?: string | null,
+	/**  `7.2s` */
+	took?: string | null,
+	failed: boolean,
+	/**  `text · 1.2 kB` */
+	holds: string,
+	/**  What another step names it by, `{{prime.review.value}}`. */
+	reference?: string | null,
+	/**  No template can name it, only an expression. */
+	only_in_expressions: boolean,
+	/**  The step that a later one has to wait for. */
+	usable_after?: string | null,
+	value?: Shown | null,
+	/**  The step in the state, as JSON. */
+	record?: string | null,
+};
+
+/**  One value. */
+export type ValueDetail_Serialize = {
+	id: string,
+	/**  `fix`, `pass 2`, `review`. */
+	names: string[],
+	/**  `prompt · claude_code · sonnet` */
+	by: string | null,
+	written: string | null,
+	/**  `7.2s` */
+	took: string | null,
+	failed: boolean,
+	/**  `text · 1.2 kB` */
+	holds: string,
+	/**  What another step names it by, `{{prime.review.value}}`. */
+	reference: string | null,
+	/**  No template can name it, only an expression. */
+	only_in_expressions: boolean,
+	/**  The step that a later one has to wait for. */
+	usable_after: string | null,
+	value: Shown | null,
+	/**  The step in the state, as JSON. */
+	record: string | null,
+};
+
+export type ValueRow = ValueRow_Serialize | ValueRow_Deserialize;
+
+export type ValueRow_Deserialize = {
+	/**  What [`Moment::value`] finds it by. A heading has none. */
+	id?: string | null,
+	depth: number,
+	name: string,
+	sign: ValueSign,
+	/**  `13:10:05`, or `3s ago`. */
+	written?: string | null,
+	size?: string | null,
+	short: string,
+	/**  It has others in it. */
+	is_group: boolean,
+};
+
+export type ValueRow_Serialize = {
+	/**  What [`Moment::value`] finds it by. A heading has none. */
+	id: string | null,
+	depth: number,
+	name: string,
+	sign: ValueSign,
+	/**  `13:10:05`, or `3s ago`. */
+	written: string | null,
+	size: string | null,
+	short: string,
+	/**  It has others in it. */
+	is_group: boolean,
+};
+
+export type ValueSign = "stored" | "running" | "failed" | "handled" | "decision" | "group" | "file";
+
+/**  Everything the run has written, in the order of the document. */
+export type Values = Values_Serialize | Values_Deserialize;
+
+/**  Everything the run has written, in the order of the document. */
+export type Values_Deserialize = {
+	/**  How many there are. */
+	count: number,
+	/**  `38.1 kB`, all together. */
+	size: string,
+	rows: ValueRow_Deserialize[],
+};
+
+/**  Everything the run has written, in the order of the document. */
+export type Values_Serialize = {
+	/**  How many there are. */
+	count: number,
+	/**  `38.1 kB`, all together. */
+	size: string,
+	rows: ValueRow_Serialize[],
+};
+
+/**  Steps that a model wrote while the run went. */
+export type WrittenPlan = WrittenPlan_Serialize | WrittenPlan_Deserialize;
+
+/**  Steps that a model wrote while the run went. */
+export type WrittenPlan_Deserialize = {
+	id: string,
+	/**  The reflector's row. */
+	row: string,
+	step?: string | null,
+	/**  `follow_up` */
+	name: string,
+	/**  `plan 1` */
+	pass: string,
+	at?: number | null,
+	/**  The plan as the model wrote it. */
+	text: string,
+	steps: PlannedStep_Deserialize[],
+	/**  The model said that nothing is missing any more. */
+	is_done: boolean,
+	/**  Why it wasn't run. */
+	refused?: string | null,
+	/**  The step that asked for it. */
+	by?: string | null,
+	model?: string | null,
+};
+
+/**  Steps that a model wrote while the run went. */
+export type WrittenPlan_Serialize = {
+	id: string,
+	/**  The reflector's row. */
+	row: string,
+	step: string | null,
+	/**  `follow_up` */
+	name: string,
+	/**  `plan 1` */
+	pass: string,
+	at: number | null,
+	/**  The plan as the model wrote it. */
+	text: string,
+	steps: PlannedStep_Serialize[],
+	/**  The model said that nothing is missing any more. */
+	is_done: boolean,
+	/**  Why it wasn't run. */
+	refused: string | null,
+	/**  The step that asked for it. */
+	by: string | null,
+	model: string | null,
 };
 
 /* Tauri Specta runtime */

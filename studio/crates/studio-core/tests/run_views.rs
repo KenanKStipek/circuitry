@@ -2,80 +2,13 @@
 
 mod playback;
 
-use std::sync::Arc;
-
-use chrono::{FixedOffset, Offset, Utc};
-use playback::Recording;
-use studio_core::places::Places;
-use studio_core::run_reader::{Computer, RunFiles, RunReader};
-use studio_core::run_view::{
-    Known, Moment, PassWord, RunStatus, RunView, StepRow, StepStatus, StorySign,
-};
-use studio_core::shell::Environment;
-
-/// A recording that is being played.
-struct Player {
-    recording: Recording,
-    folder: tempfile::TempDir,
-    reader: RunReader,
-    known: Known,
-}
-
-impl Player {
-    fn new(name: &str) -> Self {
-        let recording = Recording::open(name);
-        let folder = tempfile::tempdir().unwrap();
-        let home = folder.path().join("home");
-        let computer = Computer {
-            places: Places::new(&home, |_| None),
-            environment: Environment::default(),
-        };
-        let files = RunFiles {
-            document: Some(recording.document()),
-            ..RunFiles::in_folder(folder.path())
-        };
-        Player {
-            recording,
-            reader: RunReader::new(files, Arc::new(computer)),
-            folder,
-            known: Known {
-                id: name.to_string(),
-                name: name.to_string(),
-                status: RunStatus::Running,
-                error: None,
-                started: None,
-                ended: None,
-            },
-        }
-    }
-
-    fn at(&mut self, after: i64) -> Moment<'_> {
-        self.recording.write(after, self.folder.path());
-        self.reader.read(true);
-        if self.reader.has_ended() {
-            let ok = self.reader.model.run_end_ok();
-            self.known.status = match (ok, self.reader.model.run_end_signal()) {
-                (Some(true), _) => RunStatus::Ended,
-                (_, Some(_)) => RunStatus::Stopped,
-                _ => RunStatus::Failed,
-            };
-        }
-        let now = self.recording.clock(after);
-        Moment::new(&mut self.reader, &self.known, &*UTC, &now)
-    }
-
-    fn end(&mut self) -> Moment<'_> {
-        let end = *self.recording.moments().last().unwrap();
-        self.at(end)
-    }
-}
-
-static UTC: std::sync::LazyLock<FixedOffset> = std::sync::LazyLock::new(|| Utc.fix());
+use playback::{Player, Recording, UTC};
+use studio_core::run_view::{Moment, PassWord, RunStatus, RunView, StepRow, StepStatus, StorySign};
 
 /// The changes, one after the other, give the page the same as the whole view would.
 #[test]
 fn a_run_that_is_played_changes_the_view_only_where_something_happened() {
-    for name in playback::names() {
+    for name in playback::all() {
         let mut player = Player::new(&name);
         let mut shown: Option<RunView> = None;
         for at in player.recording.moments() {
@@ -349,4 +282,17 @@ fn a_run_without_events_has_its_decisions_from_its_state() {
     let view = Moment::new(&mut player.reader, &player.known, &*UTC, &now).view();
     assert_eq!(view.decisions[0].times[0].followed, "else · verdict");
     assert_eq!(view.steps.len(), 4);
+}
+
+#[test]
+fn a_run_stays_as_it_was_when_a_later_one_writes_over_its_files() {
+    let mut player = Player::new("issue");
+    let before = player.at(36_000).view();
+    let later = Recording::open("failed");
+    later.write(*later.moments().last().unwrap(), player.folder.path());
+    assert!(player.reader.read(true));
+    assert!(player.reader.is_whole() && !player.reader.has_ended());
+    let now = player.recording.clock(36_000);
+    let after = Moment::new(&mut player.reader, &player.known, &*UTC, &now).view();
+    assert_eq!(before, after);
 }

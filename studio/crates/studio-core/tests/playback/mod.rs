@@ -1,16 +1,25 @@
 //! Plays a recorded run: writes its files as they were at any moment of it, from the result and the
 //! events. What the engine kept only while a step ran is made up: a reply grows evenly.
 
-use std::path::{Path, PathBuf};
+// Each test file that plays uses a part of it.
+#![allow(dead_code)]
 
-use chrono::{DateTime, FixedOffset, SubsecRound};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use chrono::{DateTime, FixedOffset, Offset, SubsecRound, Utc};
+use oscilloscope_core::names;
 use serde_json::{Map, Value, json};
+use studio_core::places::Places;
+use studio_core::run_reader::{Computer, RunFiles, RunReader};
+use studio_core::run_view::{Known, Moment, RunStatus};
+use studio_core::shell::Environment;
 
 type Instant = DateTime<FixedOffset>;
 
 pub struct Recording {
     pub folder: PathBuf,
-    state: Value,
+    pub state: Value,
     events: Vec<(Instant, Value)>,
     start: Instant,
 }
@@ -30,7 +39,7 @@ fn meta_at(node: &Value, name: &str) -> Option<Instant> {
 }
 
 /// Every recording there is.
-pub fn names() -> Vec<String> {
+pub fn all() -> Vec<String> {
     let folders = std::fs::read_dir(recordings()).unwrap().flatten();
     let mut names: Vec<String> = folders
         .map(|folder| folder.file_name().into_string().unwrap())
@@ -264,3 +273,65 @@ impl Recording {
         meta.insert("live".into(), live);
     }
 }
+
+/// A recording that is being played.
+pub struct Player {
+    pub recording: Recording,
+    pub folder: tempfile::TempDir,
+    pub reader: RunReader,
+    pub known: Known,
+}
+
+impl Player {
+    pub fn new(name: &str) -> Self {
+        let recording = Recording::open(name);
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path().join("home");
+        let computer = Computer {
+            places: Places::new(&home, |_| None),
+            environment: Environment::default(),
+        };
+        let files = RunFiles {
+            document: Some(recording.document()),
+            ..RunFiles::in_folder(folder.path())
+        };
+        let about = |place: &str| recording.state.pointer(place).and_then(Value::as_str);
+        let label = about("/runtime/last_run/label");
+        let shown = names::display_name(label, about("/_run_id"));
+        Player {
+            recording,
+            reader: RunReader::new(files, Arc::new(computer)),
+            folder,
+            known: Known {
+                id: name.to_string(),
+                name: shown.unwrap(),
+                status: RunStatus::Running,
+                error: None,
+                started: None,
+                ended: None,
+            },
+        }
+    }
+
+    pub fn at(&mut self, after: i64) -> Moment<'_> {
+        self.recording.write(after, self.folder.path());
+        self.reader.read(true);
+        if self.reader.has_ended() {
+            let ok = self.reader.model.run_end_ok();
+            self.known.status = match (ok, self.reader.model.run_end_signal()) {
+                (Some(true), _) => RunStatus::Ended,
+                (_, Some(_)) => RunStatus::Stopped,
+                _ => RunStatus::Failed,
+            };
+        }
+        let now = self.recording.clock(after);
+        Moment::new(&mut self.reader, &self.known, &*UTC, &now)
+    }
+
+    pub fn end(&mut self) -> Moment<'_> {
+        let end = *self.recording.moments().last().unwrap();
+        self.at(end)
+    }
+}
+
+pub static UTC: std::sync::LazyLock<FixedOffset> = std::sync::LazyLock::new(|| Utc.fix());

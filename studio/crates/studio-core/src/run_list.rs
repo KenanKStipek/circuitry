@@ -151,7 +151,7 @@ struct Entry {
 
 impl Moment<'_> {
     /// Where the run is, in one line. Its place in the list and its name come later.
-    fn line(&self) -> RunLine {
+    pub fn line(&self) -> RunLine {
         let head = self.head();
         let steps = self.steps();
         // A failure is in everything around the step that failed: the innermost one says where.

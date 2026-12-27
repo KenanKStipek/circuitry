@@ -82,10 +82,14 @@ impl RunFolder {
             .take_while(|c| *c != '.')
             .filter(char::is_ascii_alphanumeric)
             .collect();
-        let folder = tempfile::Builder::new()
-            .prefix(&format!("{time}-"))
-            .tempdir_in(&runs)
-            .map_err(failed)?;
+        let mut folder = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            folder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        let folder = folder.prefix(&format!("{time}-")).tempdir_in(&runs);
+        let folder = folder.map_err(failed)?;
         let private = |path: &Path| {
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);
@@ -179,9 +183,16 @@ impl RunFolder {
         run_id_in(&self.files().events)
     }
 
-    /// The end of what the engine printed: why a run never began.
+    /// What the engine printed of a failure: the error of its report, or else the end of its output.
     pub fn printed(&self) -> Option<String> {
         let read = |name: &str| std::fs::read(self.path.join(name)).ok();
+        let report = read(STDOUT).and_then(|text| serde_json::from_slice::<Value>(&text).ok());
+        let error = report
+            .as_ref()
+            .and_then(|report| report.get("error")?.as_str());
+        if let Some(error) = error {
+            return Some(error.to_string());
+        }
         let text = |name: &str| {
             let text = String::from_utf8_lossy(&read(name)?).into_owned();
             let text = oscilloscope_core::engine::strip_ansi_escapes(&text);

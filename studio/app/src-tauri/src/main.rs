@@ -3,6 +3,7 @@
 
 mod commands;
 mod menu;
+mod runs;
 mod window;
 
 use tauri::Manager;
@@ -19,8 +20,19 @@ fn page_interface() -> Builder<tauri::Wry> {
             commands::choose_folder,
             commands::set_menu,
             commands::page_ready,
+            runs::engines,
+            runs::choose_electricity,
+            runs::start_run,
+            runs::stop_run,
+            runs::show_runs,
+            runs::open_run,
+            runs::close_run,
+            runs::choose_run,
+            runs::run_step,
+            runs::run_values,
+            runs::run_value,
         ])
-        .events(collect_events![menu::MenuChosen])
+        .events(collect_events![menu::MenuChosen, runs::RunNews])
 }
 
 /// Windows gives a program with a window no console, not even the one it was started from. Output
@@ -71,7 +83,9 @@ fn main() {
         .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()))
         .setup(move |app| {
             interface.mount_events(app)?;
-            app.manage(commands::Studio::new(smoke)?);
+            let studio = commands::Studio::new(smoke)?;
+            app.manage(runs::StudioRuns::new(studio.home()));
+            app.manage(studio);
             window::open(app, smoke)?;
             Ok(())
         })

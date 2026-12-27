@@ -211,6 +211,23 @@ impl Runs {
         }
     }
 
+    /// From now on the electricity at *program* is used, which somebody chose.
+    pub fn use_electricity(&self, program: &Path) -> Result<Engines, String> {
+        let Computer {
+            places,
+            environment,
+        } = &*self.computer;
+        let name = EngineName::Electricity;
+        let found = engine::find(name, Some(program), environment, &places.home);
+        let is_one = |engine: &Engine| engine.path == program && engine.version.is_some();
+        if !found.as_ref().is_some_and(is_one) {
+            let place = short_path(program, &places.home);
+            return Err(format!("{place} isn't an electricity that runs here"));
+        }
+        self.shared.state().settings.save_electricity(program)?;
+        Ok(self.engines())
+    }
+
     /// Starts a run of *document*, which is in the open *folder* or somewhere else. Answers with the
     /// run's id.
     pub fn start(
@@ -496,10 +513,14 @@ impl State {
             let is_there = own.process.is_there();
             own.register(computer, is_there);
             if is_there {
-                let told = own.told_twice;
-                if told.is_some_and(|told| told.elapsed() >= LAST_WAIT) {
-                    let _ = system::end_now(own.folder.note.pid);
-                }
+                // Two signals that come close together can be one for the engine. It ends its tools
+                // too when it hears it again, and leaves them behind when it is killed.
+                let pid = own.folder.note.pid;
+                let _ = match own.told_twice.map(|told| told.elapsed() >= LAST_WAIT) {
+                    None => Ok(()),
+                    Some(false) => system::ask_to_stop(pid),
+                    Some(true) => system::end_now(pid),
+                };
                 continue;
             }
             self.records.extend(own.end(computer));
