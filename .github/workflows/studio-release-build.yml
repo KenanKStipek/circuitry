@@ -130,12 +130,13 @@ jobs:
           pnpm tauri build --config src-tauri/tauri.packages.conf.json \
             --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
+      # Without the version in the name, releases/latest/download/<name> is always the newest one.
       - name: Name them, and write their checksums
         run: |
           shopt -s nullglob
           mkdir packages
           for file in studio/target/${{ matrix.target }}/release/bundle/*/*.{dmg,exe,deb,rpm,AppImage}; do
-            cp "$file" "packages/circuitry-studio-$version-${{ matrix.name }}.${file##*.}"
+            cp "$file" "packages/circuitry-studio-${{ matrix.name }}.${file##*.}"
           done
           cd packages
           for file in *; do
