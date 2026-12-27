@@ -151,6 +151,23 @@ pub fn is_whole(path: &Path) -> bool {
     )
 }
 
+/// `Path(folder) / path`: *path* as it is seen from *folder*. Where that is on
+/// drive `C:`, `C:x` is the `x` in it, as in Python. (`Path::join` has it lead
+/// from the drive's own working directory, whatever the folder.)
+pub fn seen_from_folder(folder: &Path, path: &Path) -> PathBuf {
+    let drive = |path: &Path| match path.components().next() {
+        Some(Component::Prefix(prefix)) => Some(prefix.as_os_str().to_ascii_lowercase()),
+        _ => None,
+    };
+    let its_drive = drive(path).filter(|_| !path.has_root());
+    if its_drive.is_none() || its_drive != drive(folder) {
+        return folder.join(path);
+    }
+    let mut names = path.components();
+    names.next();
+    folder.join(names.as_path())
+}
+
 /// Whether to look at *path* would mean to ask another computer, which gets to
 /// know who asks, or a device. A share that *root* is on is neither.
 pub fn is_elsewhere(path: &Path, root: &Path) -> bool {
@@ -383,6 +400,24 @@ mod tests {
         let len = unsafe { GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), 1024) };
         let short = PathBuf::from(OsString::from_wide(&short[..len as usize]));
         (len > 0 && short != path).then_some(short)
+    }
+
+    /// What `PureWindowsPath(folder) / path` gives in Python.
+    #[test]
+    fn a_path_with_a_drive_only_is_seen_from_a_folder_on_that_drive() {
+        for (folder, path, seen) in [
+            (r"C:\flows", "C:x.yml", r"C:\flows\x.yml"),
+            (r"C:\flows", r"c:sub\x.yml", r"C:\flows\sub\x.yml"),
+            (r"C:\flows", r"C:..\x.yml", r"C:\flows\..\x.yml"),
+            (r"C:\flows", "D:x.yml", "D:x.yml"),
+            (r"C:\flows", r"C:\x.yml", r"C:\x.yml"),
+            (r"C:\flows", "x.yml", r"C:\flows\x.yml"),
+            (r"\\host\share\flows", "C:x.yml", "C:x.yml"),
+            ("", "C:x.yml", "C:x.yml"),
+        ] {
+            let found = seen_from_folder(Path::new(folder), Path::new(path));
+            assert_eq!(found, Path::new(seen), "{path} from {folder}");
+        }
     }
 
     #[test]

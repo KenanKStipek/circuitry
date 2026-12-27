@@ -475,8 +475,12 @@ pub async fn execute_root_until(
         );
     let get = |from: &Value, key: &str| from.as_dict()?.get(&Value::from(key)).cloned();
     let saved_pins = get(ctx, "runtime").and_then(|runtime| get(&runtime, "library_refs"));
+    let document = program.document.as_ref();
     let frame = frame.with_library_pins(frame::LibraryPins::going_on_from(
         saved_pins.as_ref().filter(|_| resume != Resume::No),
+        document.map(|document| {
+            electricity_compiler::prompt_files::document_path(Path::new(&document.path_as_given))
+        }),
     ));
     let result = exec::dynamic::execute_dynamic(
         &program.root,

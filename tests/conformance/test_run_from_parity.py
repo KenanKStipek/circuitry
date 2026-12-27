@@ -190,6 +190,7 @@ class Engines:
             timeout=60,
             check=False,
         )
+        self.stderr = result.stderr
         told = json.loads(result.stdout)
         saved = json.loads(out.read_text(encoding="utf-8"))
         return self._told(saved, told["error"], told["warnings"], events)
@@ -539,3 +540,32 @@ def test_a_used_file_that_changed_has_no_step_to_start_from(
     whole = engines.both(first["state"], from_path="prime.child")
     assert whole["error"] is None, whole["error"]
     assert whole["prime"]["child"]["one"]["value"] == "c"
+
+
+def test_a_run_from_a_step_warns_once_that_a_path_is_two_files(
+    tmp_path: Path, electricity_binary: Path, ollama: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The place of the step is looked for in the used documents before the run
+    reads them itself."""
+    kid = "effects: [{type: yield, name: a, template: a}, {type: yield, name: b, template: b}]"
+    engines = Engines(
+        tmp_path,
+        electricity_binary,
+        ollama,
+        """
+runtime: {state: {record_children: true}}
+effects:
+  - {type: use, name: child, path: parts/child.yml}
+""",
+        files={
+            "parts/child.yml": "effects: [{type: use, name: kid, path: kid.yml}]",
+            "parts/kid.yml": kid,
+            "kid.yml": kid,
+        },
+    )
+    first = engines.both({})
+    caplog.clear()
+    again = engines.both(first["state"], from_path="prime.child.kid.b")
+    assert again["error"] is None, again["error"]
+    for said in (caplog.text, engines.stderr):
+        assert said.count("use 'kid': 'kid.yml' is beside") == 1

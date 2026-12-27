@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1123",
+  "description": "A `use`'s relative `path` that is one file beside the document and another in the working directory: the one beside it runs, from the document's subfolder too (`../`), and for the older `orchestration` field. One warning for each `use`, also for one in a loop. A child's own `path` leads from the child's folder.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "orchestration": "flows/orchestration.yml"
+}

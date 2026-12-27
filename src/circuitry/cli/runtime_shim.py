@@ -55,7 +55,7 @@ from ..core.library_ref import LibraryPins
 from ..core.outputs import normalize_outputs
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.problems import finding_of, problems
-from ..core.prompt_files import document_folder
+from ..core.prompt_files import document_folder, document_path
 from ..core.prompt_record import prompt_sent_errors
 from ..core.provider_names import misspelled_adapters, unknown_tool_findings
 from ..core.report import build_report_payload
@@ -81,7 +81,7 @@ from ..core.stop_after import RUNTIME_CONFIG_KEY as STOP_AFTER_KEY
 from ..core.stop_after import RunStopped, StopAfter
 from ..core.store import Store, build_persistence_backend
 from ..core.store.persistence import PersistenceBackend
-from ..core.use import ChildChangedError, child_loader
+from ..core.use import DOCUMENT_PATH_KEY, ChildChangedError, child_loader
 from ..default_models import (
     CONFIG_DEFAULT_MODEL_KEY,
     UNCHOSEN_MODEL_KEY,
@@ -859,12 +859,12 @@ def run(req: RunRequest) -> RunResult:
         for _internal_key in [key for key in runtime_config if key.startswith("_")]:
             del runtime_config[_internal_key]
         runtime_config[_CONCURRENCY_LIMITER_KEY] = concurrency_limiter
-        # Root directory a `path:`-resolving `use` effect falls back to when
-        # its target isn't absolute or cwd-relative — see `UseRuntime`, which
-        # rewrites this per-child as composition descends into subdirectories.
-        runtime_config["_orchestration_dir"] = str(
-            document_folder(req.orchestration_path)
-        )
+        # Where the `path:` of a `use` effect leads from first, and the
+        # document that names it — see `UseRuntime`, which rewrites both
+        # per-child as composition descends into subdirectories.
+        _document_path = document_path(req.orchestration_path)
+        runtime_config["_orchestration_dir"] = str(_document_path.parent)
+        runtime_config[DOCUMENT_PATH_KEY] = str(_document_path)
         # What every nested runtime builds — `use` children, generated plans,
         # profile provider overrides — is checked against these as it is
         # built; the document check above only sees the document's text.
@@ -1061,6 +1061,7 @@ def run(req: RunRequest) -> RunResult:
                 APPROVED_FILES_KEY,
                 UNCHOSEN_MODEL_KEY,
                 LIBRARY_PINS_KEY,
+                DOCUMENT_PATH_KEY,
                 CONFIG_DEFAULT_MODEL_KEY,
             )
             and (not _hides_settings or k in ORCHESTRATION_RUNTIME_KEYS)
@@ -1972,10 +1973,14 @@ def _use_path_child_check_errors(
 
     def render(found: list[ChildProblem]) -> list[str]:
         return [
-            Finding(
-                f"{_relative_to_root(label, root_dir)}: {message}", "child-document", place
+            Finding(problem.message, "ambiguous-path", problem.place, key=problem.key)
+            if problem.is_about_two_files
+            else Finding(
+                f"{_relative_to_root(problem.label, root_dir)}: {problem.message}",
+                "child-document",
+                problem.place,
             )
-            for label, message, place in found
+            for problem in found
         ]
 
     return render(failures), render(soft)
@@ -2400,13 +2405,13 @@ def _validate(
             known_groups=frozenset(groups),
             file_cache=file_cache,
         )
+        lint_warnings = [*lint_warnings, *child_check_warnings]
         if child_check_errors:
             return {
                 "ok": False,
                 "errors": child_check_errors,
                 "warnings": lint_warnings,
             }
-        lint_warnings = [*lint_warnings, *child_check_warnings]
 
         # Preflight gate (Story 1). Same gating policy as allowlist — only
         # runs when the caller supplied a config so programmatic callers

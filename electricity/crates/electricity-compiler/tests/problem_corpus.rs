@@ -7,6 +7,7 @@ mod support;
 
 use electricity_compiler::inspect::{Code, Format};
 use electricity_compiler::{InspectOptions, inspect};
+use electricity_platform::test_support::with_slashes;
 use electricity_yaml::Span;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -93,7 +94,10 @@ fn problems(path: &Path, root: &Path) -> Vec<Value> {
             json!({
                 "code": problem.code,
                 "severity": problem.severity,
-                "message": with_slashes_in_its_label(&support::reference::normalize(&problem.message, root)),
+                "message": with_slashes_in_its_paths(
+                    problem.code,
+                    &support::reference::normalize(&problem.message, root),
+                ),
                 "document_path": problem.document_path,
                 "span": place(problem.span),
                 "fix": problem.fix.map(|fix| (place(Some(fix.span)), fix.text)),
@@ -104,7 +108,11 @@ fn problems(path: &Path, root: &Path) -> Vec<Value> {
 
 /// A problem of a used document begins with that document's path, as the system
 /// writes it: `sub\d.yml: ...` on Windows, where the corpus has `sub/d.yml: ...`.
-fn with_slashes_in_its_label(message: &str) -> String {
+/// One about two files names both in its sentence.
+fn with_slashes_in_its_paths(code: Code, message: &str) -> String {
+    if code == Code::AmbiguousPath {
+        return with_slashes(message);
+    }
     match message.split_once(": ") {
         Some((label, rest)) if cfg!(windows) => format!("{}: {rest}", label.replace('\\', "/")),
         _ => message.to_string(),

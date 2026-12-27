@@ -1,0 +1,11 @@
+effects:
+  - type: loop
+    name: twice
+    each: {in: input.passes, as: pass}
+    body:
+      - {type: use, name: step, path: parts/step.yml}
+  - {type: use, name: above, path: ../above.yml, outputs: {said: prime.said.value}}
+  - {type: use, name: older, orchestration: older.yml, outputs: {said: prime.said.value}}
+interface:
+  inputs:
+    passes: {type: array, default: [1, 2]}

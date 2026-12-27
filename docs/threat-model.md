@@ -480,6 +480,16 @@ supplied or skipped — never a value. Implementation:
 [`src/circuitry/cli/config.py`](../src/circuitry/cli/config.py) (`load_user_env`).
 (#348)
 
+**A document in the working directory.** A relative `use: path:` leads to the
+file beside the document that names it. A file of the same name in the working
+directory can't take its place, and `cof check` and the run warn that there are
+two (`core.use.two_files_warning`). Only where there is none beside the document
+does the run take the one in the working directory, with the trust of the
+document that names it. So in a folder where others can write, whoever puts a
+file there can still stand in for one that is missing: run documents whose files
+are all beside them, or name the others by an absolute path. (A library's
+document takes a file of its own from either place first, see section 9.)
+
 ### 8. The REST trigger service
 
 `circuitry.service.RestTriggerService` is a building block for embedding a
@@ -594,10 +604,12 @@ something because it was approved, a file or library entry that wasn't approved
 with it, as it was, doesn't run, not even one that needs nothing itself: its
 text could tell an approved step what to do. (One that only a template names is
 such a file.) It runs where everything the document may do was given to this one
-run (`--allow-capabilities`). A file is looked for in the document's own folder
-first, so that one of the same name where the user happens to be is never taken
-for it, and what isn't there gets one answer, whether the user has such a file
-or not. A path that comes back to that folder by way of another one
+run (`--allow-capabilities`). A file of the document's own, beside it or else
+from the working directory, goes before any of the user's, wherever that one is.
+So a file of the user's is never taken for it, and what runs doesn't tell the
+document whether they have one at the path that it names. A path to a file that
+isn't its own gets one answer, whether the user has such a file or not. A path
+that comes back to that folder by way of another one
 (`../notes/../<its folder>/x.yml`) doesn't lead to a file of its own: the system
 follows it only where `notes` is there. An error that the document can read (`meta.error`) names none of the
 user's libraries or MCP servers, and leaves out where their model provider or

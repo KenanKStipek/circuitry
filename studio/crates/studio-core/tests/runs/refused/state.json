@@ -64,7 +64,7 @@
         }
        ]
       },
-      "error": "generated_exec_failed: use 'iter_0' -> inline: Use effect 'notes': path 'notes.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
+      "error": "generated_exec_failed: use 'iter_0' -> inline: Use effect 'notes': path 'notes.yml' not found (checked absolute, parent-orchestration-relative, and cwd-relative).",
       "plan_text": "done: false\neffects:\n  - {type: use, name: notes, path: notes.yml}"
      },
      {
@@ -208,8 +208,8 @@
       "model": "scripted-model",
       "model_reason": "default",
       "prompt_type": "text",
-      "prompt_sent": "CRITICAL: The next system will parse your response as YAML. If you include ANY markdown (like **bold**, *italics*, backticks, or headings), parsing fails.\nDo not output any '*' characters except as plain text INSIDE a YAML quoted string.\nNever use *, **, backticks, headings, or bullet prose outside YAML.\nEvery line must be valid YAML.\nPlan the texts of the release.\n\nWhich texts are missing? Refused: generated_exec_failed: use 'iter_0' -> inline: Use effect 'notes': path 'notes.yml' not found (checked absolute, cwd-relative, and parent-orchestration-relative).",
-      "prompt_sent_sha256": "e28fa3ddcda31b38face607bc11f701d4c62ee511918b3a48b6b531fd14a881e",
+      "prompt_sent": "CRITICAL: The next system will parse your response as YAML. If you include ANY markdown (like **bold**, *italics*, backticks, or headings), parsing fails.\nDo not output any '*' characters except as plain text INSIDE a YAML quoted string.\nNever use *, **, backticks, headings, or bullet prose outside YAML.\nEvery line must be valid YAML.\nPlan the texts of the release.\n\nWhich texts are missing? Refused: generated_exec_failed: use 'iter_0' -> inline: Use effect 'notes': path 'notes.yml' not found (checked absolute, parent-orchestration-relative, and cwd-relative).",
+      "prompt_sent_sha256": "5c90677ca39ce594830a11ac0d5e11e67f27de8cb7e39186b32505738200181a",
       "prompt_chars": 565,
       "tokens_sent": 214,
       "tokens_received": 6,

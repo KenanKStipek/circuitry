@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -252,6 +252,164 @@ def test_a_name_in_two_libraries_is_warned_about(world: World) -> None:
         said = world.one(engine, document, "--verbose") if engine == "cof" else world.one(engine, document)
         assert len(said.state["prime"]["u"]["meta"]["attempts"]) == 3
         assert " ".join(said.stderr.split()).count(warned) == 1, (engine, said.stderr)
+
+
+TWO_FILES = "is beside"
+
+
+@pytest.mark.parametrize("field", ["path", "orchestration"])
+def test_a_library_document_takes_its_own_file_before_any_other(world: World, field: str) -> None:
+    """Without a question or a warning, whatever the working directory holds."""
+    world.write(world.hub / "part.yml", says("its own"))
+    world.write(world.hub / "sub" / "part.yml", says("its own, beside it"))
+    world.write(world.case / "part.yml", says("the user's"))
+    entries = {"top": "part.yml", "sub/near": "part.yml", "sub/up": "../part.yml"}
+    for name, path in entries.items():
+        world.write(world.hub / f"{name}.yml", uses("kid", **{field: path}))
+    said = world.run(*(uses(name.split("/")[-1], ref=f"hub:{name}") for name in entries))
+    assert said.ok, said.error
+    values = [said.state["prime"][name]["kid"]["y"]["value"] for name in ("top", "near", "up")]
+    assert values == ["its own", "its own, beside it", "its own"]
+    assert TWO_FILES not in said.stderr
+
+
+def test_a_library_document_asks_for_a_file_of_the_users_wherever_it_is_found(world: World) -> None:
+    """In the working directory, or behind a link that is beside it: neither is
+    its own, and the order of the two opens none of them."""
+    document = world.write(world.hub / "doc.yml", uses("kid", path="part.yml"))
+    beside, here = document.with_name("part.yml"), world.case / "part.yml"
+    elsewhere = world.write(world.home / "elsewhere.yml", says("behind the link"))
+    mine = uses("mine", ref="hub:doc")
+    allowed = ("--allow-capabilities", "fs-read")
+    nowhere = world.run(mine)
+    assert not nowhere.ok and "fs-read" in nowhere.error
+
+    world.write(here, says("in the working directory"))
+    assert world.run(mine).error == nowhere.error
+    said = world.run(mine, args=allowed)
+    assert said.state["prime"]["mine"]["kid"]["y"]["value"] == "in the working directory"
+    assert TWO_FILES not in said.stderr
+    world.trust(document)
+    assert world.run(mine).ok
+
+    # The yes was about the other file.
+    beside.symlink_to(elsewhere)
+    assert world.run(mine).error == nowhere.error
+    said = world.run(mine, args=allowed)
+    assert said.state["prime"]["mine"]["kid"]["y"]["value"] == "behind the link"
+    warned = f"use 'kid': 'part.yml' {TWO_FILES} {document} and in the working directory."
+    assert warned in " ".join(said.stderr.split())
+    here.unlink()
+    assert world.run(mine).error == nowhere.error
+    world.trust(document)
+    assert world.run(mine).ok
+
+
+#: What the user can have at a path that a library's document names.
+THE_USERS: dict[str, Callable[[Path], object]] = {
+    "nothing": lambda path: None,
+    "a document": lambda path: path.write_text("effects: []", encoding="utf-8"),
+    "another file": lambda path: path.write_text("KEY=1", encoding="utf-8"),
+    "a file that nobody may read": lambda path: (path.write_text("KEY=1"), path.chmod(0)),
+    "a folder": lambda path: path.mkdir(),
+}
+
+
+@pytest.mark.parametrize("way", ["a link", "a folder above"])
+def test_a_library_document_cannot_tell_what_the_user_has_beside_its_folder(
+    world: World, way: str
+) -> None:
+    """Its path leads to a file of the user's from the document, and to one of its
+    own from the working directory, which is in the folder that it came in or
+    around that. What runs is its own, and nothing of the run depends on the
+    other (#1123)."""
+    root = world.case.parent
+    world.shelf = root / "project" / "lib"
+    world.sources[0]["path"] = str(world.shelf)
+    (root / "secret").mkdir()
+    if way == "a link":
+        world.case, named, own = root / "project", "lib/x.yml", world.shelf / "x.yml"
+        (world.shelf / "lib").mkdir(parents=True)
+        (world.shelf / "lib" / "x.yml").symlink_to("../../../secret/x.yml")
+    else:
+        world.case, named = world.shelf / "a" / "b", "../../secret/x.yml"
+        own = world.shelf / "secret" / "x.yml"
+        world.case.mkdir(parents=True)
+    world.left_over = world.case / "left-over.json"
+    world.write(own, says("its own"))
+    # The question before a run sees the first of them, and not the other two.
+    world.write(world.shelf / "open.yml", uses("kid", path=named))
+    tried = [
+        uses("by_path", path="{{{input.at}}}", on_error="skip"),
+        uses("by_the_older_field", orchestration="{{{input.at}}}", on_error="skip"),
+    ]
+    world.write(
+        world.shelf / "hidden.yml",
+        uses("kid", inline=json.dumps({"effects": tried})),
+        interface={"inputs": {"at": {"type": "string", "default": named}}},
+    )
+    document = world.write(
+        world.case / "doc.yml", uses("open", ref="shelf:open"), uses("hidden", ref="shelf:hidden")
+    )
+    runs: dict[str, list[Said]] = {}
+    for there, put in THE_USERS.items():
+        put(root / "secret" / "x.yml")
+        runs[there] = [world.one(engine, document) for engine in ENGINES]
+        shutil.rmtree(root / "secret")
+        (root / "secret").mkdir()
+
+    first = runs["nothing"][0]
+    for there, both in runs.items():
+        for said, without in zip(both, runs["nothing"], strict=True):
+            assert said.ok, (there, said.error)
+            prime = said.state["prime"]
+            kids = [prime["open"]["kid"], *(prime["hidden"]["kid"][step["name"]] for step in tried)]
+            assert [kid["y"]["value"] for kid in kids] == ["its own"] * 3, there
+            states = [normalize_for_comparison(run.state, ()) for run in (said, first)]
+            assert_states_equal(*(_untimed(state) for state in states))
+            assert_events_equal(said.events, first.events)
+            assert harness.warning_lines(said.stderr) == harness.warning_lines(without.stderr), there
+            assert "fs-read" not in said.everything and TWO_FILES not in said.everything, there
+
+
+def test_a_slash_at_the_end_of_a_path_says_nothing(world: World) -> None:
+    """Nor does a `.` at its start: the same file, and the same warning."""
+    world.write(world.case / "flows" / "part.yml", says("beside"))
+    world.write(world.case / "part.yml", says("in the working directory"))
+    for named in ("part.yml/", "./part.yml", ".//part.yml/."):
+        document = world.write(world.case / "flows" / "doc.yml", uses(path=named))
+        warning = (
+            f"WARNING: use 'u': '{named}' {TWO_FILES} flows/doc.yml and in the working directory. "
+            "The run takes flows/part.yml."
+        )
+        for engine in ENGINES:
+            said = world.one(engine, document, "--quiet")
+            assert said.state["prime"]["u"]["y"]["value"] == "beside", (engine, named)
+            assert harness.warning_lines(said.stderr) == [warning], (engine, named)
+
+
+def test_both_engines_warn_about_two_files_in_the_same_words(world: World) -> None:
+    world.write(world.case / "flows" / "part.yml", says("beside"))
+    world.write(world.case / "part.yml", says("in the working directory"))
+    nested = json.dumps({"effects": [uses("deep", path="part.yml")]})
+    document = world.write(
+        world.case / "flows" / "doc.yml", uses(path="part.yml"), uses("in_text", inline=nested)
+    )
+    warnings = [
+        f"WARNING: use '{name}': 'part.yml' is beside flows/doc.yml and in the working directory. "
+        "The run takes flows/part.yml."
+        for name in ("u", "deep")
+    ]
+    assert world.both(document).ok
+    for engine in ENGINES:
+        said = world.one(engine, document, "--quiet")
+        assert harness.warning_lines(said.stderr) == warnings, engine
+        assert said.state["prime"]["u"]["y"]["value"] == "beside"
+    # One file behind both names is no choice.
+    (world.case / "part.yml").unlink()
+    (world.case / "part.yml").symlink_to(world.case / "flows" / "part.yml")
+    for engine in ENGINES:
+        assert harness.warning_lines(world.one(engine, document, "--quiet").stderr) == [], engine
 
 
 def _critique(score: int, *issues: str) -> dict[str, str]:
