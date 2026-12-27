@@ -38,6 +38,8 @@ from textual.widgets import Select
 from circuitry.tui.app import CircuitryApp
 from circuitry.tui.screens import VIEWS
 
+pytestmark = pytest.mark.alone
+
 #: Ceiling for building and painting one view, in seconds. A person notices
 #: about 100ms; this leaves headroom for a shared CI runner and still fails
 #: loudly if a view starts blocking on the network. Measured on an idle box,

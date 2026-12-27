@@ -216,6 +216,7 @@ Changelog = "https://github.com/kenankstipek/circuitry/blob/main/CHANGELOG.md"
 testpaths = ["tests"]
 markers = [
     "integration: marks tests that require local runtime dependencies (opt-in)",
+    "alone: marks tests that measure how long something takes; left out beside other tests (`-n`), run them with `pytest -m alone`",
     "live_network: marks tests that make a real request to a live, metered network service (opt-in via CIRCUITRY_LIVE_TESTS=1, beyond -m integration)",
 ]
 addopts = ["--strict-markers"]

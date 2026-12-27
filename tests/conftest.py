@@ -39,6 +39,13 @@ def pytest_addoption(parser: Any) -> None:
     )
 
 
+def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
+    """Beside the other processes of ``pytest -n``, a test that measures time
+    measures them too: those marked ``alone`` run in a pass of their own."""
+    if hasattr(config, "workerinput"):
+        items[:] = [item for item in items if item.get_closest_marker("alone") is None]
+
+
 def pytest_runtest_setup(item: Any) -> None:
     global _CURRENT_TEST_ID
     _CURRENT_TEST_ID = item.nodeid
