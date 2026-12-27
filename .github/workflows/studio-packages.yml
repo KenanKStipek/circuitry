@@ -9,9 +9,16 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: &paths
       - "studio/Cargo.toml"
+      # A new Tauri comes with one of these two, and it is what breaks packages.
+      - "studio/Cargo.lock"
+      - "studio/app/pnpm-lock.yaml"
       - "studio/app/src-tauri/tauri*.json"
       - "studio/app/src-tauri/windows/**"
       - "studio/app/src-tauri/src/main.rs"
+      # try-package.py reads what these two print.
+      - "studio/app/src-tauri/src/commands.rs"
+      - "studio/app/src-tauri/src/runs.rs"
+      - "studio/crates/studio-core/src/engine.rs"
       - "studio/crates/studio-core/src/own_electricity.rs"
       - "studio/crates/studio-core/src/shell.rs"
       - "studio/scripts/try-package.py"
