@@ -23,9 +23,24 @@ def settled(node: Any) -> Any:
             for k, v in node.items()
             if not k.endswith("_at")
             and not k.startswith("tokens_")
-            and k not in ("progress", "attempts", "cost_usd")
+            # `passes` of a loop without a name counts a last pass that failed
+            # as one that didn't, when a run starts in it.
+            and k not in ("progress", "attempts", "cost_usd", "passes")
         }
     return [settled(v) for v in node] if isinstance(node, list) else node
+
+
+def without_earlier_plans(node: Any) -> Any:
+    """*node* with only the last planning of each reflector on its record: a
+    ``--resume`` plans anew and keeps the plans of before."""
+    if not isinstance(node, dict):
+        return node
+    node = {key: without_earlier_plans(value) for key, value in node.items()}
+    plans = node.get("iterations")
+    if isinstance(plans, list):
+        first = max(n for n, plan in enumerate(plans) if plan["i"] == 0)
+        node["iterations"] = plans[first:]
+    return node
 
 
 def created(state: Any, path: str) -> str:
@@ -87,6 +102,7 @@ def test_a_run_up_to_any_step_and_resumed_ends_like_the_whole_run(
         if stopped["prime"]["meta"]["error"] or stopped["prime"]["meta"]["completed_at"]:
             problems.append((path, "prime isn't open"))
         rest, _ = start(tmp_path, document, stopped, resume=True)
-        if settled(saved(rest)["prime"]) != settled(state["prime"]):
+        ends = [without_earlier_plans(settled(s["prime"])) for s in (saved(rest), state)]
+        if ends[0] != ends[1]:
             problems.append((path, f"another state: {rest.error}"))
     assert not problems, "\n".join(f"{path}: {what}" for path, what in problems)

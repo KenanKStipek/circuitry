@@ -10,7 +10,8 @@
 use crate::Level;
 use crate::exec::dynamic::{names_of_ops, region_ops};
 use crate::exec::is_truthy;
-use crate::exec::reflector::plan_use_op;
+use crate::exec::reflector::{plan_ended, plan_use_op};
+use crate::frame::same_entry;
 use crate::totals::effect_totals_fields;
 use electricity_bytecode::{
     LeafKind, LoopFlow, LoopSpec, NodeKind, Op, ReflectorOp, Region, ResumeMode, UseOp,
@@ -27,9 +28,9 @@ pub struct Child {
     pub load: Rc<ChildLoader>,
 }
 
-/// Gives the child of the `use` with this name, or the sentence that says why
-/// it can't be had.
-pub type ChildLoader = dyn Fn(&UseOp, &str) -> Result<Child, String>;
+/// Gives the child of the `use` with this name, whose node is the third
+/// argument, or the sentence that says why it can't be had.
+pub type ChildLoader = dyn Fn(&UseOp, &str, &Dict) -> Result<Child, String>;
 
 /// `core/rewind.py::Rewound`.
 #[derive(Debug)]
@@ -145,7 +146,7 @@ fn remove(dict: &mut Dict, name: &str) -> Option<Value> {
 }
 
 /// `core/resume.py::effect_completed_ok` for a node's `meta`, or a record.
-fn finished_ok(meta: Option<&Dict>) -> bool {
+pub(crate) fn finished_ok(meta: Option<&Dict>) -> bool {
     meta.is_some_and(|meta| is_truthy(get(meta, "completed_at")) && !is_truthy(get(meta, "error")))
 }
 
@@ -437,7 +438,13 @@ fn in_effects(
     }
     if walk.mode == Mode::From {
         let kept = names_without(effects, &[index]);
+        let earlier = earlier_plans(effect, list.nodes());
         drop_effect(&mut list, effect, index, &kept);
+        if !earlier.is_empty() {
+            let node = dict_mut(list.nodes_mut(), name);
+            node.insert(key("value"), Value::None);
+            meta_mut(node).insert(key("iterations"), Value::List(earlier));
+        }
         return Ok(vec![level(false)]);
     }
     let is_group = match &effect.kind {
@@ -931,7 +938,7 @@ fn in_use(
              true' a run records them. Start at {own}, or run it again with that setting."
         )));
     }
-    let child = load(use_op, name).map_err(|sentence| walk.error(sentence))?;
+    let child = load(use_op, name, node).map_err(|sentence| walk.error(sentence))?;
     let recorded = meta(node, "orchestration_sha256")
         .and_then(Value::as_str)
         .map(str::to_string);
@@ -966,6 +973,77 @@ fn has_redacted(value: &Value) -> bool {
 /// The reflector's own `effects:`, which Python compiles as a group of this name.
 const INNER: &str = "inner";
 
+fn plans_of(node: &Dict) -> &[Value] {
+    match meta(node, "iterations") {
+        Some(Value::List(plans)) => plans,
+        _ => &[],
+    }
+}
+
+/// What a reflector planned before its last planning. In a loop without a name
+/// it plans in the same node in each pass, and its planner may read what became
+/// of the last plan.
+fn earlier_plans(effect: &Op, nodes: &Dict) -> Vec<Value> {
+    let (NodeKind::Leaf(leaf), Some(name)) = (&effect.kind, effect.name.as_deref()) else {
+        return Vec::new();
+    };
+    match (leaf.as_ref(), get_dict(nodes, name)) {
+        (LeafKind::Reflector(reflector), Some(node)) => {
+            plans_of(node)[..Planning::last_of(reflector, node).first].to_vec()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// `core/rewind.py::_Planning`: where the last planning of a reflector is on its
+/// record. In a loop without a name, and after a `--resume`, the record also has
+/// the plans of before.
+struct Planning {
+    /// The place of iteration 0.
+    first: usize,
+    iteration: usize,
+    /// How many plans come before this one.
+    records: usize,
+}
+
+impl Planning {
+    fn last_of(reflector: &ReflectorOp, node: &Dict) -> Self {
+        let plans = plans_of(node);
+        let of = |plan: &Value, name: &str| get(plan.as_dict()?, name).cloned();
+        let first = plans
+            .iter()
+            .rposition(|plan| of(plan, "i") == Some(Value::from(0)))
+            .unwrap_or(0);
+        let inner = get_dict(node, INNER).and_then(|inner| get_dict(inner, "meta"));
+        let failed_inside = meta(node, "error")
+            .and_then(Value::as_str)
+            .is_some_and(|error| error.starts_with("inner_failed"));
+        if finished_ok(inner) || failed_inside {
+            // It has a record. One of an older version may have none.
+            let last = first.max(plans.len().saturating_sub(1));
+            return Planning {
+                first,
+                iteration: last - first,
+                records: last,
+            };
+        }
+        // The run ended in this planning, which has no record yet.
+        let records = plans.len();
+        let iteration = records - first;
+        let goes_on = plans.last().is_none_or(|last| {
+            !is_truthy(of(last, "error").as_ref())
+                && !is_truthy(of(last, "stop").as_ref())
+                && plan_ended(last, get_dict(node, &reflector.generated_key))
+                && iteration < reflector.max_iterations as usize
+        });
+        Planning {
+            first: if goes_on { first } else { records },
+            iteration: if goes_on { iteration } else { 0 },
+            records,
+        }
+    }
+}
+
 fn in_reflector(
     walk: &mut Walk<'_>,
     reflector: &ReflectorOp,
@@ -975,10 +1053,7 @@ fn in_reflector(
     load: &ChildLoader,
 ) -> Result<Vec<Level>, String> {
     meta_mut(node);
-    let plans = match meta(node, "iterations") {
-        Some(Value::List(plans)) => plans.clone(),
-        _ => Vec::new(),
-    };
+    let begun = Planning::last_of(reflector, node);
     let generated_key = reflector.generated_key.as_str();
     let mut iterations: Vec<u32> = get_dict(node, generated_key)
         .into_iter()
@@ -992,21 +1067,9 @@ fn in_reflector(
         ))
     };
 
-    let (k, planning, inner) = if steps[0] == INNER && get_dict(node, INNER).is_some() {
+    let (k, planning, kept_plans, inner) = if steps[0] == INNER && get_dict(node, INNER).is_some() {
         let path = format!("{own}.{INNER}");
         let inner_node = dict_mut(node, INNER);
-        let failed_inside = plans
-            .last()
-            .and_then(Value::as_dict)
-            .and_then(|plan| get(plan, "error"))
-            .and_then(Value::as_str)
-            .is_some_and(|error| error.starts_with("inner_failed"));
-        let in_planning = !finished_ok(get_dict(inner_node, "meta")) && !failed_inside;
-        let k = if in_planning {
-            plans.len()
-        } else {
-            plans.len().saturating_sub(1)
-        };
         let inner = if steps.len() == 1 {
             if walk.mode != Mode::From {
                 return Err(only_a_step(walk, &path));
@@ -1016,7 +1079,7 @@ fn in_reflector(
         } else {
             in_group(walk, &reflector.inner, inner_node, &steps[1..], &path, load)?
         };
-        (k as u32, true, inner)
+        (begun.iteration as u32, true, begun.records, inner)
     } else if steps[0] == generated_key && steps.len() > 1 {
         let place = format!("{own}.{generated_key}");
         let path = format!("{place}.{}", steps[1]);
@@ -1033,11 +1096,13 @@ fn in_reflector(
                 there_are(&there, &place)
             )));
         };
-        let plan = plans
-            .get(k as usize)
+        let at = begun.first + k as usize;
+        let plan = plans_of(node)
+            .get(at)
             .and_then(Value::as_dict)
             .and_then(|record| get(record, "parsed"))
-            .filter(|plan| plan.as_dict().is_some() && !has_redacted(plan));
+            .filter(|plan| plan.as_dict().is_some() && !has_redacted(plan))
+            .cloned();
         let Some(plan) = plan else {
             return Err(walk.error(format!(
                 "The state doesn't have all of the plan of {path}. Start at {own}."
@@ -1051,11 +1116,11 @@ fn in_reflector(
             remove(generated, steps[1]);
             Vec::new()
         } else {
-            let use_op = plan_use_op(reflector, plan.clone(), None);
+            let use_op = plan_use_op(reflector, plan, None);
             let plan_node = dict_mut(generated, steps[1]);
             in_use(walk, &use_op, steps[1], plan_node, &steps[2..], &path, load)?
         };
-        (k, false, inner)
+        (k, false, at + 1, inner)
     } else {
         let inner = get_dict(node, INNER).map(|_| INNER.to_string());
         let there: Vec<String> = inner
@@ -1075,7 +1140,7 @@ fn in_reflector(
 
     if walk.mode != Mode::Edit {
         if let Some(Value::List(plans)) = meta_mut(node).get_mut(&key("iterations")) {
-            plans.truncate(k as usize + usize::from(!planning));
+            plans.truncate(kept_plans);
         }
         if let Some(generated) = node
             .get_mut(&key(generated_key))
@@ -1190,6 +1255,58 @@ fn what_is_reused(root_name: &str, prime: &Dict, decisions: &[Dict]) -> (Value, 
         }
     }
     (Value::Dict(totals), reused.steps)
+}
+
+/// `core/rewind.py::kept_library_refs`: those of `runtime.library_refs` that the
+/// reused steps have used. *saved* and *rewound* are the root's node before and
+/// after [`rewind`].
+pub fn kept_library_refs(entries: &[Value], saved: &Value, rewound: &Value) -> Vec<Value> {
+    let mut before = LibraryRefs::default();
+    before.visit(saved);
+    let mut after = LibraryRefs::default();
+    after.visit(rewound);
+    let names =
+        |refs: &LibraryRefs<'_>, entry: &Value| refs.found.iter().any(|pin| same_entry(entry, pin));
+    entries
+        .iter()
+        .filter(|entry| entry.as_dict().is_some())
+        .filter(|entry| names(&after, entry) || (after.hidden && !names(&before, entry)))
+        .cloned()
+        .collect()
+}
+
+/// The library entries that steps name, and whether a `use` that finished is
+/// there without its own steps.
+#[derive(Default)]
+struct LibraryRefs<'a> {
+    found: Vec<&'a Value>,
+    hidden: bool,
+}
+
+impl<'a> LibraryRefs<'a> {
+    fn visit(&mut self, node: &'a Value) {
+        let Some(node) = node.as_dict() else {
+            return;
+        };
+        let children: Vec<&Value> = node
+            .iter()
+            .filter(|(name, value)| {
+                !matches!(name.as_str(), Some("meta" | "value" | "collected"))
+                    && value.as_dict().is_some()
+            })
+            .map(|(_, value)| value)
+            .collect();
+        if let Some(meta) = get_dict(node, "meta") {
+            self.found
+                .extend(get(meta, "library_ref").filter(|pin| pin.as_dict().is_some()));
+            self.hidden |= children.is_empty()
+                && is_truthy(get(meta, "orchestration_sha256"))
+                && is_truthy(get(meta, "completed_at"));
+        }
+        for child in children {
+            self.visit(child);
+        }
+    }
 }
 
 /// What the run of [`until_error`] starts with.
@@ -1366,7 +1483,7 @@ fn resume_keeps_inside(
             if use_op.resume_mode == ResumeMode::Restart {
                 return false;
             }
-            let Ok(child) = load(use_op, name) else {
+            let Some(Ok(child)) = node.map(|node| load(use_op, name, node)) else {
                 return false;
             };
             if child.sha256.as_deref() != get(meta, "orchestration_sha256").and_then(Value::as_str)

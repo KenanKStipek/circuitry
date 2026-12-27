@@ -34,13 +34,22 @@ from typing import Any
 from .conditional import ConditionalDefinition
 from .disabled import is_enabled
 from .dynamic import DynamicDefinition, region_effect_names
+from .library_ref import same_entry
 from .loop import LoopDefinition
-from .reflector import ReflectorDefinition
+from .reflector import ReflectorDefinition, plan_ended
 from .report import ReportDefinition
 from .resume import effect_completed_ok, saved_unnamed_record
 from .use import UseDefinition
 
-__all__ = ["Child", "ChildLoader", "RewindError", "Rewound", "rewind", "until_error"]
+__all__ = [
+    "Child",
+    "ChildLoader",
+    "RewindError",
+    "Rewound",
+    "kept_library_refs",
+    "rewind",
+    "until_error",
+]
 
 _REDACTED = "***REDACTED***"
 _PASS = re.compile(r"iter_(0|[1-9][0-9]*)\Z")
@@ -288,7 +297,13 @@ def _in_effects(
             [e for i, e in enumerate(effects) if i != index]
         )
         for dropped in region_effect_names([effect]) - before:
-            nodes.pop(dropped, None)
+            node = nodes.pop(dropped, None)
+            if isinstance(effect, ReflectorDefinition) and isinstance(node, dict):
+                # In a loop without a name it plans in the same node in each
+                # pass, and its planner may read what became of the last plan.
+                earlier = _plans(node)[: _planning(effect, node).first]
+                if earlier:
+                    nodes[dropped] = {"value": None, "meta": {"iterations": earlier}}
         _forget_records(holder, key)
         return [level]
 
@@ -677,6 +692,46 @@ def _in_use(
     ]
 
 
+def _plans(node: dict[str, Any]) -> list[Any]:
+    plans = _meta(node).get("iterations")
+    return plans if isinstance(plans, list) else []
+
+
+@dataclass(frozen=True)
+class _Planning:
+    """Where the last planning of a reflector is on its record. In a loop without
+    a name, and after a ``--resume``, the record also has the plans of before."""
+
+    #: The place of iteration 0.
+    first: int
+    iteration: int
+    #: How many plans come before this one.
+    records: int
+
+
+def _planning(effect: ReflectorDefinition, node: dict[str, Any]) -> _Planning:
+    plans = [plan if isinstance(plan, dict) else {} for plan in _plans(node)]
+    first = max((n for n, plan in enumerate(plans) if plan.get("i") == 0), default=0)
+    error = str(_meta(node).get("error") or "")
+    if effect_completed_ok(node.get(effect.inner.name)) or error.startswith("inner_failed"):
+        # It has a record. One of an older version may have none.
+        last = max(first, len(plans) - 1)
+        return _Planning(first=first, iteration=last - first, records=last)
+    # The run ended in this planning, which has no record yet.
+    iteration = len(plans) - first
+    if plans:
+        last_plan = plans[-1]
+        goes_on = (
+            not last_plan.get("error")
+            and not last_plan.get("stop")
+            and plan_ended(last_plan, node.get(effect.generated_key) or {})
+            and iteration < effect.max_iterations
+        )
+        if not goes_on:
+            first, iteration = len(plans), 0
+    return _Planning(first=first, iteration=iteration, records=len(plans))
+
+
 def _in_reflector(
     walk: _Walk,
     effect: ReflectorDefinition,
@@ -685,9 +740,7 @@ def _in_reflector(
     own: str,
     load: ChildLoader,
 ) -> list[dict[str, Any]]:
-    meta = _meta(node)
-    plans = meta.get("iterations")
-    plans = plans if isinstance(plans, list) else []
+    plans = _plans(node)
     generated = node.get(effect.generated_key)
     generated = generated if isinstance(generated, dict) else {}
     iterations = [
@@ -696,11 +749,8 @@ def _in_reflector(
     inner_node = node.get(effect.inner.name)
 
     if steps[0] == effect.inner.name and isinstance(inner_node, dict):
-        last = plans[-1] if plans and isinstance(plans[-1], dict) else {}
-        in_planning = not effect_completed_ok(inner_node) and not str(
-            last.get("error") or ""
-        ).startswith("inner_failed")
-        k = len(plans) if in_planning else max(0, len(plans) - 1)
+        begun = _planning(effect, node)
+        k, kept_plans = begun.iteration, begun.records
         if len(steps) == 1:
             if walk.mode != "from":
                 raise walk.error(
@@ -718,7 +768,8 @@ def _in_reflector(
         match = _PASS.match(steps[1])
         k = int(match.group(1)) if match else -1
         plan_node = generated.get(steps[1])
-        record = plans[k] if 0 <= k < len(plans) else None
+        kept_plans = _planning(effect, node).first + k + 1
+        record = plans[kept_plans - 1] if k >= 0 and kept_plans <= len(plans) else None
         plan = record.get("parsed") if isinstance(record, dict) else None
         where = f"{own}.{effect.generated_key}"
         if not isinstance(plan_node, dict) or k < 0:
@@ -760,8 +811,7 @@ def _in_reflector(
         raise walk.error(f"There is no step {steps[0]!r} in {own}." + _there_are(there, own))
 
     if walk.mode != "edit":
-        if plans:
-            del plans[k if planning else k + 1 :]
+        del plans[kept_plans:]
         for n in iterations:
             if n > k or (planning and n == k):
                 generated.pop(f"iter_{n}", None)
@@ -830,6 +880,54 @@ def _what_is_reused(
         **fields,
     }
     return totals, steps
+
+
+def kept_library_refs(
+    entries: Iterable[Any], saved: Any, rewound: Any
+) -> list[dict[str, Any]]:
+    """Those of ``runtime.library_refs`` that the reused steps have used.
+
+    *saved* and *rewound* are the root's node before and after ``rewind``. A
+    ``use`` whose own steps aren't in the state hides which documents they
+    used, so while one is reused an entry that no step names is kept.
+    """
+    before, _ = _library_refs_of(saved)
+    after, hidden = _library_refs_of(rewound)
+    return [
+        entry
+        for entry in entries
+        if isinstance(entry, dict)
+        and (
+            any(same_entry(entry, pin) for pin in after)
+            or (hidden and not any(same_entry(entry, pin) for pin in before))
+        )
+    ]
+
+
+def _library_refs_of(node: Any) -> tuple[list[dict[str, Any]], bool]:
+    """The library entries that the steps in *node* name, and whether a ``use``
+    that finished is there without its own steps."""
+    if not isinstance(node, dict):
+        return [], False
+    found: list[dict[str, Any]] = []
+    meta = node.get("meta")
+    children = [
+        value
+        for key, value in node.items()
+        if key not in ("meta", "value", "collected") and isinstance(value, dict)
+    ]
+    hidden = False
+    if isinstance(meta, dict):
+        pin = meta.get("library_ref")
+        if isinstance(pin, dict):
+            found.append(pin)
+        hidden = bool(meta.get("orchestration_sha256") and meta.get("completed_at"))
+        hidden = hidden and not children
+    for child in children:
+        inner, inner_hidden = _library_refs_of(child)
+        found += inner
+        hidden = hidden or inner_hidden
+    return found, hidden
 
 
 def until_error(

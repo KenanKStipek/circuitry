@@ -22,7 +22,7 @@ from ..cli.redaction import redact
 from .effect_identity import call_path
 from .label import render_effect_label
 from .primes import REFLECTOR_PRIME_V1
-from .resume import Cursor, Resume
+from .resume import Cursor, Resume, effect_completed_ok
 from .stop_after import RunStopped, stop_after
 from .store import Store
 from .template_quote import as_template
@@ -147,10 +147,10 @@ class ReflectorRuntime:
         node = store.ensure_dict(self.defn.name)
         node.setdefault("value", None)
         meta = _ensure_dict(node, "meta")
-        if not self._cursor or not isinstance(meta.get("iterations"), list):
-            # It plans anew: what an earlier run planned isn't on its record.
-            meta["iterations"] = []
-        node.setdefault(self.defn.generated_key, {})
+        plans = meta.setdefault("iterations", [])
+        generated = node.setdefault(self.defn.generated_key, {})
+        if not self._cursor and plans and not plan_ended(plans[-1], generated):
+            del plans[-1]  # The run ended in this plan, and now another one is made.
         # A rerun (resumed after an earlier failed attempt, or any other
         # reason this reflector runs again) starts with a clean slate:
         # `effect_completed_ok` cares about *this* attempt's own outcome,
@@ -233,7 +233,7 @@ class ReflectorRuntime:
             levels = self._cursor.rest
             if not self._cursor.level["planning"]:
                 # Its plan is made: it goes on in there.
-                rec = plans[i]
+                rec = plans[-1]
                 rec["error"] = None
                 return self._run_plan(
                     rec, store=store, reflector_store=reflector_store, resume=levels
@@ -404,6 +404,15 @@ class ReflectorRuntime:
             return rec
 
         return rec
+
+
+def plan_ended(record: dict[str, Any], generated: dict[str, Any]) -> bool:
+    """Whether a plan in ``meta.iterations`` got to its end, or to an error."""
+    return bool(
+        record.get("error")
+        or record.get("stop")
+        or effect_completed_ok(generated.get(f"iter_{record.get('i')}"))
+    )
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────

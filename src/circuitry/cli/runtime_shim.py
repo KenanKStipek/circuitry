@@ -58,7 +58,7 @@ from ..core.prompt_files import document_folder
 from ..core.prompt_record import prompt_sent_errors
 from ..core.report import build_report_payload
 from ..core.resume import Cursor
-from ..core.rewind import RewindError, Rewound, rewind, until_error
+from ..core.rewind import RewindError, Rewound, kept_library_refs, rewind, until_error
 from ..core.runtime_plugins import (
     PLUGIN_CONTRACT_VERSION,
     PluginContext,
@@ -1339,6 +1339,12 @@ def run(req: RunRequest) -> RunResult:
                 load_child=load_child,
                 now=_now_iso(),
             )
+            library_refs = kept_library_refs(
+                state["runtime"].pop(LIBRARY_REFS_KEY, None) or [],
+                state.get(root_def.name),
+                rewound.state[root_def.name],
+            )
+            runtime_config[LIBRARY_PINS_KEY] = LibraryPins(library_refs)
             state[root_def.name] = rewound.state[root_def.name]
             warnings.extend(rewound.notes)
             state["runtime"]["last_run"]["from"] = {

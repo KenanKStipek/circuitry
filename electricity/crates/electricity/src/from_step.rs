@@ -6,7 +6,7 @@
 use electricity_bytecode::Program;
 use electricity_value::{Dict, Value};
 use electricity_vm::exec::use_::child_loader;
-use electricity_vm::rewind::{Start, rewind, until_error};
+use electricity_vm::rewind::{Start, kept_library_refs, rewind, until_error};
 use electricity_vm::{Cursor, Resume, StopAfter, Store, hydrate_resumed_state};
 use indexmap::IndexMap;
 use std::path::Path;
@@ -147,6 +147,7 @@ pub(crate) fn prepare(
             .map_or(Value::None, |prime| store.saved(&prime));
         let from = steps.from.as_deref();
         let rewound = rewind(&program.root, &prime, from, set, load.as_ref(), now)?;
+        keep_library_refs(store, &prime, &rewound.prime);
         let node = hydrate_resumed_state(rewound.prime);
         let slot = electricity_vm::Slot::Node(node);
         store.root.borrow_mut().insert(root_key.clone(), slot);
@@ -182,6 +183,26 @@ pub(crate) fn prepare(
         prepared.stop_after = Some(StopAfter::new(until.clone(), already_set));
     }
     Ok(prepared)
+}
+
+/// `runtime.library_refs` goes on with what the reused steps have used.
+fn keep_library_refs(store: &Store, saved: &Value, rewound: &Value) {
+    let Some(runtime) = store
+        .child(&store.root, &Value::from("runtime"))
+        .ok()
+        .flatten()
+    else {
+        return;
+    };
+    let key = Value::from("library_refs");
+    let removed = runtime.borrow_mut().shift_remove(&key);
+    let Some(electricity_vm::Slot::Value(Value::List(entries))) = &removed else {
+        return;
+    };
+    let kept = kept_library_refs(entries, saved, rewound);
+    if !kept.is_empty() {
+        store.set_leaf(&runtime, key, Value::List(kept));
+    }
 }
 
 fn first_step<'a>(steps: &'a StepRange, set: &'a [(String, Value)]) -> &'a str {

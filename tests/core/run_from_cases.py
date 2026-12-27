@@ -161,6 +161,28 @@ effects:
       - {type: prompt, name: propose, template: "PLAN"}
   - {type: prompt, name: z, template: "z"}
 """
+#: Each pass plans in the same node, whose planner reads what became of the last
+#: plan. The first one is refused.
+REFLECTOR_IN_AN_UNNAMED_LOOP = """
+effects:
+  - type: loop
+    max_iterations: 5
+    each: {in: input.files, as: file}
+    on_error: continue
+    body:
+      - type: reflector
+        name: plan
+        prime_template: "Make it."
+        plan_from_step: propose
+        max_effects: 2
+        effects:
+          - {type: prompt, name: look, template: "look {{file}}"}
+          - type: prompt
+            name: propose
+            template: "{{^meta.iterations}}PLAN of three{{/meta.iterations}}{{#meta.iterations}}{{#error}}PLAN, it was refused{{/error}}{{/meta.iterations}}"
+      - {type: prompt, name: check, template: "check {{prime.plan.generated.iter_0.p2.value}}"}
+  - {type: prompt, name: z, template: "z"}
+"""
 DOCUMENTS = {
     "chain": CHAIN,
     "group and tree": GROUP_AND_TREE,
@@ -173,6 +195,7 @@ DOCUMENTS = {
     "a loop without a name": UNNAMED_LOOP,
     "use": USE,
     "reflector": REFLECTOR,
+    "reflector in a loop without a name": REFLECTOR_IN_AN_UNNAMED_LOOP,
 }
 
 #: A document, the step that a run ends after, and what it asks (``?`` is a
@@ -349,6 +372,8 @@ class Replies:
                 "  - {type: prompt, name: p1, template: 'p1'}\n"
                 "  - {type: prompt, name: p2, template: 'p2'}\n"
             )
+            if "of three" in prompt:
+                text += "  - {type: prompt, name: p3, template: 'p3'}\n"
         return GenerateResult(text=text, raw={}, tokens_sent=10, tokens_received=1)
 
 

@@ -1456,7 +1456,7 @@ pub fn child_loader(
     let orchestration_dir = orchestration_dir.to_path_buf();
     let declared_prompts = program.prompts.clone();
     let effect_names = program.effect_names.clone();
-    Rc::new(move |use_op, name| {
+    Rc::new(move |use_op, name, node| {
         let around = Surroundings {
             runtime_config: &runtime_config,
             orchestration_dir: &orchestration_dir,
@@ -1484,7 +1484,7 @@ pub fn child_loader(
             limits.as_ref().unwrap_or(&runtime_config),
             &loaded.document_dir,
             &program,
-            Rc::clone(&state),
+            Rc::new(state_of_child(node)),
         );
         // A plan comes from the state itself, and only its values can differ.
         let is_plan = matches!(use_op.source, UseSource::InlineDocument(_));
@@ -1494,6 +1494,26 @@ pub fn child_loader(
             load,
         })
     })
+}
+
+/// What the templates of a child's own document read: its inputs, and the steps
+/// that it left in *node*.
+fn state_of_child(node: &Dict) -> Value {
+    let text = |name: &str| Value::Str(name.to_string());
+    let inputs = node
+        .get(&text("meta"))
+        .and_then(|meta| meta.as_dict()?.get(&text("inputs")).cloned())
+        .filter(|inputs| inputs.as_dict().is_some())
+        .unwrap_or_else(|| Value::Dict(Dict::new()));
+    let steps = node
+        .iter()
+        .filter(|(name, _)| !matches!(name.as_str(), Some("value" | "meta")))
+        .map(|(name, step)| (name.clone(), step.clone()))
+        .collect();
+    let mut state = Dict::new();
+    state.insert(text("input"), inputs);
+    state.insert(text(CHILD_ROOT), Value::Dict(steps));
+    Value::Dict(state)
 }
 
 /// Whether a finished `use` *op*'s inputs, resolved now against *ctx*,

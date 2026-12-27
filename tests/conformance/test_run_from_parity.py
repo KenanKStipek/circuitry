@@ -14,7 +14,7 @@ import os
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -79,8 +79,22 @@ def electricity_binary() -> Path:
     return binary
 
 
+@pytest.fixture(autouse=True)
+def _in_its_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+
 class Engines:
-    def __init__(self, folder: Path, binary: Path, url: str, document: str) -> None:
+    def __init__(
+        self,
+        folder: Path,
+        binary: Path,
+        url: str,
+        document: str,
+        *,
+        files: Mapping[str, str] = {},
+        library: Sequence[Mapping[str, str]] = (),
+    ) -> None:
         self.folder = folder
         self.binary = binary
         (folder / "home").mkdir()
@@ -88,16 +102,33 @@ class Engines:
         config = {
             "default_adapter": "ollama",
             "default_model": "m",
-            "runtime": {"adapters": {"ollama": adapter}},
+            "runtime": {
+                "adapters": {"ollama": adapter},
+                **({"library": {"sources": list(library)}} if library else {}),
+            },
         }
         (folder / "config.json").write_text(json.dumps(config), encoding="utf-8")
-        (folder / "doc.yml").write_text(document, encoding="utf-8")
+        for name, text in {"doc.yml": document, **files}.items():
+            (folder / name).parent.mkdir(exist_ok=True)
+            (folder / name).write_text(text, encoding="utf-8")
+
+    def both(self, state: Any, **how: Any) -> Any:
+        """What both engines tell of a run ``from_path``, ``set_values`` or
+        ``until_path``, once it is the same."""
+        options = [
+            *(["--from", how["from_path"]] if "from_path" in how else []),
+            *(o for path, value in how.get("set_values", ()) for o in ("--set", f"{path}.value={value}")),
+            *(["--until", how["until_path"]] if "until_path" in how else []),
+        ]
+        cof = self.cof(state, **how)
+        assert not list(_differences(cof, self.electricity(state, *options)))
+        return cof
 
     def cof(self, state: Any, **how: Any) -> Any:
         events = self.folder / "cof.jsonl"
         result = run(
             RunRequest(
-                orchestration_path=self.folder / "doc.yml",
+                orchestration_path=Path("doc.yml"),
                 config=resolve_config(explicit_path=self.folder / "config.json"),
                 initial_state=json.loads(json.dumps(state)),
                 state_path=None,
@@ -198,3 +229,98 @@ def test_a_run_from_and_up_to_any_step(
             )
             problems += [f"until {path}, then --resume: {found}" for found in found]
     assert not problems, f"{len(problems)} differences\n" + "\n".join(problems[:6])
+
+
+def _library_refs(told: Any) -> list[str]:
+    return [pin["ref"] for pin in told["state"]["runtime"].get("library_refs", [])]
+
+
+def test_the_record_of_library_documents_goes_on_with_those_of_the_reused_steps(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    one = "effects: [{type: yield, name: a, template: a}]"
+    outer = "effects: [{type: use, name: deep, ref: 'shelf:inner'}]"
+    document = "effects:\n" + "".join(
+        f"  - {{type: use, name: {name}, ref: 'shelf:{name}'}}\n"
+        for name in ("one", "outer", "three")
+    )
+    engines = Engines(
+        tmp_path,
+        electricity_binary,
+        ollama,
+        document,
+        files={
+            "shelf/one.yml": one,
+            "shelf/outer.yml": outer,
+            "shelf/inner.yml": one,
+            "shelf/three.yml": one,
+        },
+        library=[{"type": "folder", "name": "shelf", "path": str(tmp_path / "shelf")}],
+    )
+    first = engines.both({})
+    assert first["error"] is None, first["error"]
+    everything = ["shelf:one", "shelf:outer", "shelf:inner", "shelf:three"]
+    assert _library_refs(first) == everything
+
+    def refs(**how: Any) -> list[str]:
+        told = engines.both(first["state"], **how)
+        assert told["error"] is None, told["error"]
+        return _library_refs(told)
+
+    # What `outer` used inside isn't among its steps, and stays while it does.
+    assert refs(from_path="prime.three", until_path="prime.three") == everything
+    assert refs(from_path="prime.one", until_path="prime.one") == ["shelf:one"]
+    assert refs(from_path="prime.outer") == everything
+    only_one = engines.both(first["state"], set_values=[("prime.one", "x")], until_path="prime.one")
+    assert _library_refs(only_one) == ["shelf:one"]
+
+
+CHILD = """
+prompts: {style: "the style of {{input.word}} after {{prime.one.value}}"}
+interface: {inputs: {word: {type: string}}, outputs: {out: prime.deep.value.out}}
+effects:
+  - {type: yield, name: one, template: "one"}
+  - type: use
+    name: deep
+    inline: |
+      interface: {inputs: {}, outputs: {out: prime.b.value}}
+      effects:
+        - {type: yield, name: a, template: "a in {{> style}}"}
+        - {type: yield, name: b, template: "b {{prime.a.value}}"}
+"""
+USES_A_FILE = """
+runtime: {state: {record_children: true}}
+effects:
+  - {type: use, name: child, path: child.yml, inputs: {word: w}}
+  - {type: yield, name: z, template: "z {{prime.child.value.out}}"}
+"""
+
+
+def test_a_step_in_a_nested_use_whose_text_has_a_prompt_and_values_of_its_own_document(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    engines = Engines(
+        tmp_path, electricity_binary, ollama, USES_A_FILE, files={"child.yml": CHILD}
+    )
+    first = engines.both({})
+    assert first["prime"]["z"]["value"] == "z b a in the style of w after one"
+    again = engines.both(first["state"], set_values=[("prime.child.deep.a", "mine")])
+    assert again["error"] is None, again["error"]
+    assert again["prime"]["z"]["value"] == "z b mine"
+
+
+def test_a_used_file_that_changed_has_no_step_to_start_from(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    child = "effects: [{type: yield, name: one, template: a}, {type: yield, name: two, template: b}]"
+    engines = Engines(
+        tmp_path, electricity_binary, ollama, USES_A_FILE, files={"child.yml": child}
+    )
+    first = engines.both({})
+    assert first["error"] is None, first["error"]
+    (tmp_path / "child.yml").write_text(child.replace("a}", "c}"), encoding="utf-8")
+    within = engines.both(first["state"], from_path="prime.child.two")
+    assert "What prime.child runs has changed since" in within["error"]
+    whole = engines.both(first["state"], from_path="prime.child")
+    assert whole["error"] is None, whole["error"]
+    assert whole["prime"]["child"]["one"]["value"] == "c"

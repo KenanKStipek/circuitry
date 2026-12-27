@@ -2419,9 +2419,13 @@ def child_loader(runtime_config: dict[str, Any], ctx: dict[str, Any]) -> ChildLo
     loaded as a run would, with what the state has for the values in it, and
     nothing of it runs."""
     from .compiler import compile_orchestration
+    from .library_ref import PINS_KEY, LibraryPins
     from .prompt_compose import EFFECT_NAMES_RUNTIME_KEY
     from .prompt_compose import RUNTIME_CONFIG_KEY as PROMPTS_KEY
     from .rewind import Child
+
+    # What is only looked at here isn't used by the run.
+    runtime_config = {**runtime_config, PINS_KEY: LibraryPins()}
 
     def load(effect: UseDefinition, node: Mapping[str, Any]) -> Child | str:
         runtime = UseRuntime(
@@ -2457,8 +2461,14 @@ def child_loader(runtime_config: dict[str, Any], ctx: dict[str, Any]) -> ChildLo
             config[EFFECT_NAMES_RUNTIME_KEY] = root.effect_names
         except Exception as e:
             return f"What {effect.name!r} runs can't be read: {e}"
+        # What its own templates read: its inputs, and the steps that it left.
+        meta = node.get("meta")
+        child_ctx = {
+            "input": (meta.get("inputs") if isinstance(meta, dict) else None) or {},
+            _CHILD_ROOT: {k: v for k, v in node.items() if k not in ("value", "meta")},
+        }
         # A plan comes from the state itself, and only its values can differ.
         sha256 = None if effect.inline_document is not None else digest
-        return Child(root=root, sha256=sha256, load=child_loader(config, ctx))
+        return Child(root=root, sha256=sha256, load=child_loader(config, child_ctx))
 
     return load

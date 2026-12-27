@@ -223,6 +223,13 @@ fn pin_field<'a>(pin: &'a Value, key: &str) -> Option<&'a Value> {
     pin.as_dict()?.get(&Value::from(key))
 }
 
+/// `core/library_ref.py::same_entry`.
+pub(crate) fn same_entry(one: &Value, other: &Value) -> bool {
+    ["ref", "source", "path", "sha"]
+        .iter()
+        .all(|key| pin_field(one, key) == pin_field(other, key))
+}
+
 fn pin_text(pin: &Value, key: &str) -> Option<String> {
     match pin_field(pin, key)? {
         Value::Str(text) => Some(text.clone()),
@@ -271,9 +278,7 @@ impl LibraryPins {
                 ));
             }
         }
-        let what =
-            |pin: &Value| ["ref", "source", "path", "sha"].map(|key| pin_field(pin, key).cloned());
-        if !pins.entries.iter().any(|known| what(known) == what(&pin)) {
+        if !pins.entries.iter().any(|known| same_entry(known, &pin)) {
             pins.entries.push(pin);
         }
     }
