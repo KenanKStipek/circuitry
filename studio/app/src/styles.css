@@ -52,6 +52,7 @@
 }
 
 @import "./kit/kit.css";
+@import "./drawing/drawing.css";
 
 @layer base {
   html,

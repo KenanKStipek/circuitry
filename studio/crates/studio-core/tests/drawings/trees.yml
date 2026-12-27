@@ -1,0 +1,34 @@
+name: trees
+effects:
+  - type: dynamic
+    name: readings
+    flow: tree
+    effects:
+      - {type: prompt, name: summary, template: "Sum up."}
+      - {type: prompt, name: analogy, template: "Find an analogy."}
+      - type: if
+        if: {mode: cel, expr: "state.input.long"}
+        then:
+          - {type: prompt, name: outline, template: "Outline it."}
+  # Too many to stand side by side.
+  - type: dynamic
+    name: judges
+    flow: tree
+    max_concurrency: 4
+    effects:
+      - {type: prompt, name: first, template: "Judge."}
+      - {type: prompt, name: second, template: "Judge."}
+      - {type: prompt, name: third, template: "Judge."}
+      - {type: prompt, name: fourth, template: "Judge."}
+      - {type: prompt, name: fifth, template: "Judge."}
+      - {type: prompt, name: sixth, template: "Judge."}
+      - type: dynamic
+        name: seventh
+        effects:
+          - {type: prompt, name: read, template: "Read."}
+          - {type: prompt, name: judge, template: "Judge."}
+  - type: dynamic
+    name: verdict
+    effects:
+      - {type: prompt, name: count, template: "Count."}
+      - {type: prompt, name: say, template: "Say it."}

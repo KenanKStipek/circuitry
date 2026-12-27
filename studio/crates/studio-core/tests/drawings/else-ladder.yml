@@ -1,0 +1,25 @@
+# Each `else` holds the next `if`.
+name: else-ladder
+effects:
+  - type: if
+    if: {mode: cel, expr: "state.input.kind == 'bug'"}
+    then:
+      - {type: prompt, name: bug, template: "Fix it."}
+    else:
+      - type: if
+        if: {mode: cel, expr: "state.input.kind == 'question'"}
+        then:
+          - {type: prompt, name: question, template: "Answer it."}
+        else:
+          - type: if
+            if: {mode: cel, expr: "state.input.kind == 'idea'"}
+            then:
+              - {type: prompt, name: idea, template: "Weigh it."}
+            else:
+              - type: if
+                if: {mode: cel, expr: "state.input.kind == 'praise'"}
+                then:
+                  - {type: prompt, name: praise, template: "Say thanks."}
+                else:
+                  - {type: report, name: unknown, message: "What is this?"}
+  - {type: report, name: done, message: "Done"}

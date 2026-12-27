@@ -14,6 +14,15 @@ const CANDIDATES: [&str; 2] = ["weasyprint", "wkhtmltopdf"];
 
 pub struct PdfRenderPlugin;
 
+/// Which of the commands *binary* is: on Windows its file is `weasyprint.exe`.
+fn program_name(binary: &str) -> String {
+    let name = match cfg!(windows) {
+        true => Path::new(binary).file_stem(),
+        false => Path::new(binary).file_name(),
+    };
+    name.unwrap_or_default().to_string_lossy().into_owned()
+}
+
 #[async_trait(?Send)]
 impl ToolPlugin for PdfRenderPlugin {
     fn name(&self) -> &str {
@@ -45,10 +54,7 @@ impl ToolPlugin for PdfRenderPlugin {
             std::fs::write(&file, input).map_err(|err| os_error(&err, &name))?;
             name
         };
-        let program = Path::new(&binary)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let program = program_name(&binary);
         let mut cmd = vec![binary.clone()];
         if let (true, Some(Value::Str(url))) = (program == "weasyprint", get(&params, "base_url")) {
             cmd.extend(["--base-url".to_string(), url.clone()]);
@@ -85,5 +91,20 @@ impl ToolPlugin for PdfRenderPlugin {
             missing: vec!["binary:weasyprint".to_string()],
             message: Some("install weasyprint (preferred) or wkhtmltopdf.".to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only `weasyprint` gets `--base-url`, and errors name the command.
+    #[test]
+    fn the_command_has_one_name_on_every_system() {
+        let binary = match cfg!(windows) {
+            true => r"C:\bin\weasyprint.EXE",
+            false => "/bin/weasyprint",
+        };
+        assert_eq!(program_name(binary), "weasyprint");
     }
 }
