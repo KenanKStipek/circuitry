@@ -157,7 +157,7 @@ class ReflectorRuntime:
         # untouched, a reflector that failed, then succeeded on resume,
         # would still read as failed on every later resume.
         meta["error"] = None
-        meta["completed_at"] = None
+        meta.pop("completed_at", None)
 
         reflector_store = store.child(self.defn.name)
 
