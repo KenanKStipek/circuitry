@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="236" viewBox="0 0 480 236" role="img" aria-labelledby="t d">
+<title id="t">Three plans, one after the other</title>
+<desc id="d">The first plan has three steps with the tool ripgrep and one with bash. It stops at the last step, because there is no tool called bash. The second plan has one step with ripgrep and three with git. It is refused before it runs, because git is not allowed. The third plan has four steps with ripgrep. It runs, and the next steps read what it has found. An arrow goes from each failure to the next plan: the reason goes into the next goal.</desc>
+<rect width="480" height="236" fill="#ffffff"/>
+<rect x="4" y="28" width="140" height="104" fill="none" stroke="#8a8a8a"/>
+<rect x="12" y="36" width="124" height="19" fill="#e4e4e4" stroke="#1a1a1a"/>
+<rect x="12" y="59" width="124" height="19" fill="#e4e4e4" stroke="#1a1a1a"/>
+<rect x="12" y="82" width="124" height="19" fill="#e4e4e4" stroke="#1a1a1a"/>
+<rect x="12" y="105" width="124" height="19" fill="#ffffff" stroke="#1a1a1a" stroke-dasharray="3 2"/>
+<rect x="4" y="152" width="140" height="52" fill="#ffffff" stroke="#1a1a1a"/>
+<rect x="171" y="28" width="140" height="104" fill="none" stroke="#8a8a8a"/>
+<rect x="179" y="36" width="124" height="19" fill="#e4e4e4" stroke="#1a1a1a"/>
+<rect x="179" y="59" width="124" height="19" fill="#ffffff" stroke="#1a1a1a" stroke-dasharray="3 2"/>
+<rect x="179" y="82" width="124" height="19" fill="#ffffff" stroke="#1a1a1a" stroke-dasharray="3 2"/>
+<rect x="179" y="105" width="124" height="19" fill="#ffffff" stroke="#1a1a1a" stroke-dasharray="3 2"/>
+<rect x="171" y="152" width="140" height="52" fill="#ffffff" stroke="#1a1a1a"/>
+<rect x="338" y="28" width="140" height="104" fill="none" stroke="#8a8a8a"/>
+<rect x="346" y="36" width="124" height="19" fill="#e4e4e4" stroke="#1a1a1a"/>
+<rect x="346" y="59" width="124" height="19" fill="#e4e4e4" stroke="#1a1a1a"/>
+<rect x="346" y="82" width="124" height="19" fill="#e4e4e4" stroke="#1a1a1a"/>
+<rect x="346" y="105" width="124" height="19" fill="#e4e4e4" stroke="#1a1a1a"/>
+<rect x="338" y="152" width="140" height="52" fill="#e4e4e4" stroke="#1a1a1a"/>
+<g font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#1a1a1a">
+  <text x="4" y="18" font-weight="bold" font-size="12">first plan</text>
+  <text x="11" y="168">stops at the last step:</text>
+  <text x="11" y="182">there is no tool</text>
+  <text x="11" y="196">called bash</text>
+  <text x="171" y="18" font-weight="bold" font-size="12">second plan</text>
+  <text x="178" y="168">refused before it runs:</text>
+  <text x="178" y="182">git is not allowed</text>
+  <text x="178" y="196"></text>
+  <text x="338" y="18" font-weight="bold" font-size="12">third plan</text>
+  <text x="345" y="168">runs, and the next</text>
+  <text x="345" y="182">steps read what it</text>
+  <text x="345" y="196">has found</text>
+  <text x="74" y="226">The arrows between the plans: the reason goes into the next goal.</text>
+</g>
+<g font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10" fill="#1a1a1a">
+  <text x="19" y="49">ripgrep</text>
+  <text x="19" y="72">ripgrep</text>
+  <text x="19" y="95">ripgrep</text>
+  <text x="19" y="118">bash</text>
+  <text x="121" y="118">&#215;</text>
+  <text x="186" y="49">ripgrep</text>
+  <text x="186" y="72">git</text>
+  <text x="288" y="72">&#215;</text>
+  <text x="186" y="95">git</text>
+  <text x="288" y="95">&#215;</text>
+  <text x="186" y="118">git</text>
+  <text x="288" y="118">&#215;</text>
+  <text x="353" y="49">ripgrep</text>
+  <text x="353" y="72">ripgrep</text>
+  <text x="353" y="95">ripgrep</text>
+  <text x="353" y="118">ripgrep</text>
+</g>
+<g stroke="#1a1a1a" stroke-width="0.9" fill="none">
+  <path d="M74.0 133V150"/><path d="M71.0 145L74.0 150L77.0 145"/>
+  <path d="M144 178H157.5V80H169"/><path d="M164 77L169 80L164 83"/>
+  <path d="M241.0 133V150"/><path d="M238.0 145L241.0 150L244.0 145"/>
+  <path d="M311 178H324.5V80H336"/><path d="M331 77L336 80L331 83"/>
+  <path d="M408.0 133V150"/><path d="M405.0 145L408.0 150L411.0 145"/>
+</g>
+</svg>

@@ -764,7 +764,7 @@ Repeats a `body` of effects for each element of a collection (`each`) or while a
 | `while.model`, `while.question`, `while.state`, `while.threshold`, `while.criteria` | | decision only | | As the same fields of [`if`](#if); *yes* means another pass. The node keeps the last check's `meta.probability` and tokens, and `meta.tokens_sent_total`/`meta.tokens_received_total` over every check |
 | `max_iterations` | integer | no | — (no cap) | Hard cap on iterations. Unset means the loop runs until its collection is exhausted (`each`) or its condition is false (`while`). For `each`, when set, the collection must not be longer than it unless `each.truncate: true` is set — see [Loop termination](#loop-termination). |
 | `min_iterations` | integer | no | `0` | Minimum iterations to run before the condition is checked at all. A forced pass does not evaluate the condition and discard the answer — it never evaluates it. `while` loops only; on an `each` loop it has no effect and `cof check` warns. |
-| `on_error` | string | no | `fail` | `fail`, `break`, `continue` |
+| `on_error` | string | no | `fail` | `fail`, `break`, `continue`. With `flow: tree` every pass is already running, so `break` and `continue` both let the others finish and leave out the failed ones, and `fail` raises the failure of the lowest pass |
 | `label` | string | no | — | Mustache template rendered at the start of *every pass*, against that pass's own bindings (`each.as`, `iter.index`) — names the pass, not the loop; the loop's own `start` line carries no label of its own. See [Labelling an effect](#labelling-an-effect) |
 | `labels` | object | no | — | Arbitrary metadata annotations, recorded on `meta.labels` (named only — an unnamed loop has no node to carry it) |
 
@@ -969,7 +969,8 @@ The bare form above (`{{<step>.value}}` for `{{prime.<step>.value}}`) works
 the same way in *every* container, not only inside a loop body or an `if`
 branch: at the document root, inside a `dynamic` (`chain` or `tree`), inside
 a `use` effect's own child document, in a `finally:` block, and inside a
-reflector's or a decomposition plan's own generated effects. "The
+decomposition plan's own generated effects. (Not in a reflector's plan: its
+Mustache tags are rendered before it starts, see [`reflector`](#reflector).) "The
 container's own effects" includes an unnamed (transparent) `if`'s own
 branches and an unnamed loop's own body, at any depth through further
 unnamed nesting — they write their own effects straight into the enclosing
@@ -981,12 +982,12 @@ A bare head naming an effect of the nearest enclosing container resolves
 exactly as the dotted form at that point would — live, after `resume:
 restart`, with saved or resumed state, and inside a `flow: tree` branch's
 own snapshot. A nested container (any `dynamic` but the document's own
-root, a `use`/reflector/decomposition child's own root) resolves through
+root, a `use`/decomposition child's own root) resolves through
 its own self-alias — its declared name, always a live top-level context key
 while it renders its own children's templates — rather than a dotted path
 computed from its place in the chain, which would not be live while a loop
 body, an `if` branch or a tree branch is running it; the document's own
-root and a `use`/reflector/decomposition child's own root resolve through
+root and a `use`/decomposition child's own root resolve through
 `prime` the same way, since that is their own self-alias too.
 
 This is the same lookup consulted only once Mustache's own scope chain has
@@ -1011,11 +1012,11 @@ bare at all from there (write `{{input.<name>}}`). It is a hard error from
 
 ### `reflector`
 
-A planning-time effect. Instead of executing a fixed set of effects, the reflector reads state, generates a Dynamic plan, and executes it. It can run multiple planning cycles (`max_iterations`). Used for adaptive, open-ended tasks where the number of steps is not known ahead of time.
+A planning-time effect. Instead of executing a fixed set of effects, the reflector asks a model for a plan, checks it, and executes it. It can run multiple planning cycles (`max_iterations`). Used for adaptive, open-ended tasks where the number of steps is not known ahead of time.
 
 The built-in prime constrains the plan's step descriptions and every generated effect's `template` to ASD-STE100 Simplified Technical English — short, imperative, unambiguous sentences — so generated steps read consistently for the small models and humans that consume them next. A custom `prime_template` opts out of this constraint; it is the author's choice to keep it or not.
 
-**State output path:** `prime.<name>.plan.*` (runtime-generated keys)
+**State output paths:** `prime.<name>.generated.iter_<cycle>.<effect>.value` for what an effect of a plan left, `prime.<name>.inner.<plan_from_step>.value` for the last plan as the model wrote it, and `prime.<name>.meta.iterations` for one record per cycle (`done`, `stop`, `parsed`, `plan_text`, `error`). `prime.<name>.value` is `true` when planning finished, and `false` when a cycle failed, which fails the reflector and with it the run: it has no `on_error` of its own.
 
 | Field | Type | Required | Default | Constraints |
 |-------|------|----------|---------|-------------|
@@ -1035,18 +1036,34 @@ The built-in prime constrains the plan's step descriptions and every generated e
 
 **Example:**
 ```yaml
+- type: yield
+  name: goal          # the planner reads its goal from prime.goal.value
+  template: "{{input.user_goal}}"
+
 - type: reflector
-  name: goal
+  name: research
   max_iterations: 3
   effects:
     - type: prompt
       name: propose_steps
-      prompt_type: json
-      template: "Given the goal '{{input.user_goal}}', what are the next steps?"
-    - type: prompt
-      name: execute
-      template: "Execute: {{prime.goal.propose_steps.value}}"
+      template: "Write the plan now."
 ```
+
+**The plan** is a YAML document with a `done` flag and a list of `effects`; code
+fences around it are tolerated. An empty `effects` list ends the reflector. So does
+`done: true`, without running the effects beside it, unless `stop_on_done: false`.
+
+**What the planner sees.** The built-in planning text with the goal in it (below),
+and the template of the planning prompt, which renders against the reflector's own
+node and not against the run's root: `{{input.x}}` and `{{prime.x.value}}` are
+empty there, and `{{generated.iter_0.<effect>.value}}` is what an earlier cycle's
+effect left.
+
+**What the plan sees.** It runs as a child document with its own state, so it
+reads neither the parent's `input` nor its `prime`. Its strings are rendered once,
+against the reflector's surroundings, before the child starts. A Mustache tag in a
+plan that names another effect of the same plan is therefore empty; `{from: <path>}`
+and CEL expressions are resolved while the plan runs, and do read it.
 
 **A plan is checked before it runs.** One that isn't a valid orchestration, or
 that has a `use` of a document that can't be found (`ref:`, `path:` or
@@ -1062,7 +1079,7 @@ one whose name still has a Mustache tag in it, and one whose failure an
 path in a later one, unless that `use` has such an `on_error`.
 
 A reflector is the effect most worth switching off for a single run: a profile
-with `effects.goal.enabled: false` turns agentic planning off while leaving the
+with `effects.research.enabled: false` turns agentic planning off while leaving the
 rest of the orchestration intact — see [Disabling Effects](#disabling-effects).
 
 **`prime_template` renders with Mustache** — the same rule as any other prompt
