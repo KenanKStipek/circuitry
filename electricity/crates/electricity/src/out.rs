@@ -26,24 +26,7 @@ use std::path::Path;
 /// `effective_settings.out`, exactly as a real `cof run` of the same
 /// argument would.
 pub fn python_path_str(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    let absolute = text.starts_with('/');
-    let segments: Vec<&str> = text
-        .split('/')
-        .filter(|segment| !segment.is_empty() && *segment != ".")
-        .collect();
-    if segments.is_empty() {
-        return if absolute {
-            "/".to_string()
-        } else {
-            ".".to_string()
-        };
-    }
-    if absolute {
-        format!("/{}", segments.join("/"))
-    } else {
-        segments.join("/")
-    }
+    electricity_platform::paths::written_by_python(&path.to_string_lossy())
 }
 
 /// *state*'s saved-form JSON text, plus a trailing newline -- the exact
@@ -230,7 +213,7 @@ pub fn write_out(path: &Path, state: &Value, pretty: bool) -> io::Result<()> {
     }
     let body = render_state(state, pretty)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
-    fs::write(path, body)
+    electricity_platform::private_files::write_whole(path, body.as_bytes())
 }
 
 /// The failure payload electricity's own non-TTY stdout contract prints
@@ -488,6 +471,7 @@ mod tests {
         assert_eq!(
             payload,
             "{\n  \"ok\": false,\n  \"error\": \"boom\",\n  \"warnings\": [\n    \"careful\"\n  ],\n  \"state_out\": \"run/out.json\"\n}\n"
+                .replace('/', if cfg!(windows) { r"\\" } else { "/" })
         );
     }
 
@@ -511,17 +495,19 @@ mod tests {
 
     #[test]
     fn python_path_str_matches_pythons_own_normalization() {
-        assert_eq!(python_path_str(Path::new("./x")), "x");
-        assert_eq!(python_path_str(Path::new("a/./b")), "a/b");
-        assert_eq!(python_path_str(Path::new("a//b")), "a/b");
-        assert_eq!(python_path_str(Path::new("./a/../b")), "a/../b");
-        assert_eq!(python_path_str(Path::new(".")), ".");
-        assert_eq!(python_path_str(Path::new("a/")), "a");
-        assert_eq!(python_path_str(Path::new("/a/./b")), "/a/b");
-        assert_eq!(python_path_str(Path::new("")), ".");
-        assert_eq!(
-            python_path_str(Path::new("orchestration.yml")),
-            "orchestration.yml"
-        );
+        for (given, written) in [
+            ("./x", "x"),
+            ("a/./b", "a/b"),
+            ("a//b", "a/b"),
+            ("./a/../b", "a/../b"),
+            (".", "."),
+            ("a/", "a"),
+            ("/a/./b", "/a/b"),
+            ("", "."),
+            ("orchestration.yml", "orchestration.yml"),
+        ] {
+            let written = written.replace('/', std::path::MAIN_SEPARATOR_STR);
+            assert_eq!(python_path_str(Path::new(given)), written);
+        }
     }
 }

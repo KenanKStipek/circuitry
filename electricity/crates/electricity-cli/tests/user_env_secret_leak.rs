@@ -5,6 +5,7 @@
 //! way to see what a panicking `std::env::set_var` (no custom hook)
 //! would have put on a real process's stderr.
 
+use electricity_platform::test_support::only_home;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -35,14 +36,16 @@ impl Drop for TempHome {
     }
 }
 
-#[cfg(unix)]
 fn write_user_env(home: &std::path::Path, text: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = home.join(".config").join("circuitry");
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join(".env");
     fs::write(&path, text).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
 }
 
 fn run(home_dir: &std::path::Path, case_dir: &std::path::Path) -> std::process::Output {
@@ -54,15 +57,13 @@ fn run(home_dir: &std::path::Path, case_dir: &std::path::Path) -> std::process::
     fs::write(case_dir.join("config.json"), "{}").unwrap();
 
     let mut cmd = Command::new(bin());
-    cmd.env_clear();
-    cmd.env("HOME", home_dir);
+    only_home(&mut cmd, home_dir);
     cmd.env("PATH", env::var("PATH").unwrap_or_default());
     cmd.current_dir(case_dir);
     cmd.arg("config.json").arg("orchestration.yml");
     cmd.output().expect("electricity should run")
 }
 
-#[cfg(unix)]
 #[test]
 fn a_single_quoted_key_containing_equals_never_prints_its_value() {
     let home = TempHome::new("key-equals");
@@ -89,7 +90,6 @@ fn a_single_quoted_key_containing_equals_never_prints_its_value() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn a_nul_byte_in_a_value_never_prints_its_value() {
     let home = TempHome::new("nul-value");

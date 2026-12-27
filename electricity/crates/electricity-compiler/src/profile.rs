@@ -55,29 +55,7 @@ fn name_repr(name: &str) -> String {
 /// `--profile` paths this double-slash-prefixed are not a realistic
 /// case to begin with, so this isn't corrected.
 fn pathlib_str(path: &Path) -> String {
-    use std::path::Component;
-    let mut is_absolute = false;
-    let mut parts: Vec<String> = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::RootDir => is_absolute = true,
-            Component::CurDir => {}
-            Component::ParentDir => parts.push("..".to_string()),
-            Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
-            Component::Prefix(prefix) => {
-                parts.push(prefix.as_os_str().to_string_lossy().into_owned())
-            }
-        }
-    }
-    if parts.is_empty() {
-        return ".".to_string();
-    }
-    let joined = parts.join("/");
-    if is_absolute {
-        format!("/{joined}")
-    } else {
-        joined
-    }
+    electricity_platform::paths::written_by_python(&path.to_string_lossy())
 }
 
 /// `\r\n` and a lone `\r` both become `\n` -- `read_text`'s own
@@ -270,6 +248,7 @@ pub fn load_profile(path: &Path, document: &Value) -> Result<ProfileSettings, Pr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_platform::test_support::with_slashes;
     use std::fs;
     use std::ops::Deref;
     use std::path::PathBuf;
@@ -320,7 +299,7 @@ mod tests {
 
     #[test]
     fn pathlib_str_collapses_repeated_slashes() {
-        assert_eq!(pathlib_str(Path::new("a//b")), "a/b");
+        assert_eq!(with_slashes(&pathlib_str(Path::new("a//b"))), "a/b");
     }
 
     #[test]
@@ -330,12 +309,12 @@ mod tests {
 
     #[test]
     fn pathlib_str_strips_a_trailing_slash() {
-        assert_eq!(pathlib_str(Path::new("a/b/")), "a/b");
+        assert_eq!(with_slashes(&pathlib_str(Path::new("a/b/"))), "a/b");
     }
 
     #[test]
     fn pathlib_str_keeps_parent_dir_segments_unresolved() {
-        assert_eq!(pathlib_str(Path::new("a/../b")), "a/../b");
+        assert_eq!(with_slashes(&pathlib_str(Path::new("a/../b"))), "a/../b");
     }
 
     #[test]
@@ -344,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     fn unreadable_file_reports_the_io_error_reason() {
         use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new("unreadable");

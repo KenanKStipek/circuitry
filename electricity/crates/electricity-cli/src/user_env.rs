@@ -77,6 +77,7 @@ pub fn user_env_path() -> Option<PathBuf> {
 
 /// Python's `oct(mode)` -- `0o`, then the permission bits in octal, no
 /// leading zero-padding.
+#[cfg(unix)]
 fn mode_octal(mode: u32) -> String {
     format!("0o{mode:o}")
 }
@@ -103,13 +104,6 @@ fn invalid_entry_warning(path: &Path, key: &str) -> String {
     )
 }
 
-/// POSIX ownership/mode bits are meaningless on a non-Unix target
-/// (there is no `getuid`, and a file's reported mode there doesn't
-/// reflect a real ACL) -- `cli/config.py::load_user_env`'s own
-/// `hasattr(os, "getuid")` branch. electricity has no Windows support
-/// at all today (DESIGN.md's M1 decisions), but this split is kept the
-/// same shape as the reference's own for any other non-Unix target a
-/// future cross-compile might add.
 /// The pure part of [`permission_refusal`]'s check -- *mode* already
 /// masked to the low 12 bits, *file_uid*/*current_uid* already read
 /// (by [`permission_refusal`]'s own `stat`/`getuid`, or a test's
@@ -159,6 +153,9 @@ fn readable_by_others_warning(metadata: &std::fs::Metadata, path: &Path) -> Opti
     }
 }
 
+/// On Windows a file has no mode, and this one is private by the folder it is
+/// in, the user's own -- `cli/config.py::load_user_env`'s own `hasattr(os,
+/// "getuid")` branch.
 #[cfg(not(unix))]
 fn permission_refusal(_metadata: &std::fs::Metadata, _path: &Path) -> Option<String> {
     None
@@ -435,7 +432,7 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn group_or_world_writable_is_refused() {
         let _guard = ENV_MUTATION_LOCK.lock().unwrap();
@@ -452,7 +449,7 @@ mod tests {
         assert!(std::env::var("FOO").is_err());
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn group_only_writable_is_refused() {
         let _guard = ENV_MUTATION_LOCK.lock().unwrap();
@@ -466,7 +463,7 @@ mod tests {
         assert!(std::env::var("FOO").is_err());
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn world_only_writable_is_refused() {
         let _guard = ENV_MUTATION_LOCK.lock().unwrap();
@@ -480,7 +477,7 @@ mod tests {
         assert!(std::env::var("FOO").is_err());
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn unsafe_reason_refuses_an_owner_mismatch_even_at_a_safe_mode() {
         // #471/#468 requires this case,
@@ -492,7 +489,7 @@ mod tests {
         assert!(reason.unwrap().contains("not safe to load"));
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn unsafe_reason_refuses_group_only_writable() {
         let path = Path::new("/home/someone/.config/circuitry/.env");
@@ -500,7 +497,7 @@ mod tests {
         assert!(reason.unwrap().contains("not safe to load"));
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn unsafe_reason_refuses_world_only_writable() {
         let path = Path::new("/home/someone/.config/circuitry/.env");
@@ -508,14 +505,14 @@ mod tests {
         assert!(reason.unwrap().contains("not safe to load"));
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn unsafe_reason_allows_an_owned_unwritable_file() {
         let path = Path::new("/home/someone/.config/circuitry/.env");
         assert_eq!(unsafe_reason(0o600, 1000, 1000, path), None);
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn group_or_world_readable_loads_with_a_softer_warning() {
         let _guard = ENV_MUTATION_LOCK.lock().unwrap();
@@ -533,7 +530,7 @@ mod tests {
         unsafe { std::env::remove_var("READABLE_WARN_468") };
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn an_unreadable_file_is_skipped_with_a_warning() {
         let _guard = ENV_MUTATION_LOCK.lock().unwrap();
@@ -550,7 +547,7 @@ mod tests {
         assert!(std::env::var("FOO").is_err());
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no file modes.
     #[test]
     fn a_directory_at_the_path_parses_as_empty_not_an_os_error() {
         let _guard = ENV_MUTATION_LOCK.lock().unwrap();
@@ -753,7 +750,7 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has a variable as Unicode.
     #[test]
     fn a_real_non_utf8_value_still_wins_over_the_file() {
         // The real environment wins on
