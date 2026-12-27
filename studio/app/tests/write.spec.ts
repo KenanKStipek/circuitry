@@ -121,7 +121,7 @@ test("everything fits in the smallest window, with the files in a drawer", async
   await misspellHere(page);
   await expect(page.getByRole("button", { name: "✗ 1 Problem" })).toBeInViewport({ ratio: 1 });
   for (const name of ["Runs", "Compare"]) await expect(page.getByRole("tab", { name })).toBeInViewport({ ratio: 1 });
-  for (const name of [/Help$/, /Save$/, /Commands$/])
+  for (const name of [/Help$/, /Save$/, /Fix the Problem$/, /Commands$/])
     await expect(page.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
   await page.keyboard.press("Meta+b");
   await drawer.getByRole("treeitem", { name: "triage.yml" }).click();
