@@ -174,6 +174,7 @@ pub mod structural;
 pub mod use_children;
 
 pub use compile::compile_document;
+pub use compose::inline_as_written;
 pub use digest::{document_content_digest, legacy_document_sha256};
 pub use inspect::{InspectOptions, Inspection, inspect};
 pub use lint::lint_warnings;

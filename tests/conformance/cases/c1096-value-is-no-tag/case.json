@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1096",
+  "description": "A value that the first rendering of an inline child puts in stays text, whatever tags it looks like, also two children deep. Only the tags of steps that a value brings are the child's own.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

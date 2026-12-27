@@ -141,13 +141,18 @@ fn unescape_variable_tags(text: &str, label: &str) -> Result<String, String> {
 /// [`expand`] call a render makes -- `core/prompt_compose.py`'s own
 /// *counter*/*extra*/*budget* trio, each threaded the same way through
 /// `_expand`'s own recursion.
-struct ExpandState {
+struct ExpandState<'k> {
     counter: u64,
     extra: IndexMap<String, String>,
     budget: usize,
+    keep: Option<KeepPartial<'k>>,
 }
 
-impl ExpandState {
+/// Gets each `{{> name}}` as it is written, its name and whether a declared
+/// prompt has that name, and can say what to put there instead.
+pub(crate) type KeepPartial<'k> = &'k mut dyn FnMut(&str, &str, bool) -> Option<String>;
+
+impl ExpandState<'_> {
     fn charge(&mut self, size: usize, where_label: &str) -> Result<(), String> {
         self.budget += size;
         if self.budget > MAX_EXPANDED_CHARS {
@@ -238,7 +243,7 @@ fn expand<R: ScopeRoot>(
     known_names: &BTreeSet<String>,
     label: &str,
     seen: &BTreeSet<String>,
-    state: &mut ExpandState,
+    state: &mut ExpandState<'_>,
 ) -> Result<String, String> {
     let bytes = template.as_bytes();
     let mut out = String::with_capacity(template.len());
@@ -273,8 +278,16 @@ fn expand<R: ScopeRoot>(
                 if bytes.get(brace_idx + 1) == Some(&b'}') {
                     let raw_name = &template[after..brace_idx];
                     let name = electricity_value::pycompat::py_strip(raw_name);
-                    let replacement =
-                        replace_one(name, ctx, declared, known_names, label, seen, state)?;
+                    let is_declared = !name.contains('.') && declared.contains_key(name);
+                    let tag = &template[start..brace_idx + 2];
+                    let kept = match &mut state.keep {
+                        Some(keep) if is_valid_name(name) => keep(tag, name, is_declared),
+                        _ => None,
+                    };
+                    let replacement = match kept {
+                        Some(kept) => kept,
+                        None => replace_one(name, ctx, declared, known_names, label, seen, state)?,
+                    };
                     out.push_str(&replacement);
                     i = brace_idx + 2;
                 } else {
@@ -303,7 +316,7 @@ fn replace_one<R: ScopeRoot>(
     known_names: &BTreeSet<String>,
     label: &str,
     seen: &BTreeSet<String>,
-    state: &mut ExpandState,
+    state: &mut ExpandState<'_>,
 ) -> Result<String, String> {
     if !is_valid_name(name) {
         return Err(format!("{label}: '{{{{> {name}}}}}' is not a valid name."));
@@ -466,6 +479,7 @@ pub fn render_with_composition<R: ScopeRoot>(
         counter: 0,
         extra: IndexMap::new(),
         budget: 0,
+        keep: None,
     };
     let seen = BTreeSet::new();
     let rewritten = expand(
@@ -477,19 +491,60 @@ pub fn render_with_composition<R: ScopeRoot>(
         &seen,
         &mut state,
     )?;
-    if state.extra.is_empty() {
-        electricity_template::render_template_with_root_and_escape(&rewritten, ctx, label, escape)
+    render_expanded(&rewritten, ctx, &state.extra, label, escape)
+}
+
+/// Renders a template whose `{{> name}}` are expanded, with the variables that
+/// this put into it.
+pub(crate) fn render_expanded<R: ScopeRoot>(
+    expanded: &str,
+    ctx: &R,
+    extra: &IndexMap<String, String>,
+    label: &str,
+    escape: bool,
+) -> Result<String, String> {
+    if extra.is_empty() {
+        electricity_template::render_template_with_root_and_escape(expanded, ctx, label, escape)
             .map_err(|err| err.to_string())
     } else {
         let overlay = HiddenOverlay {
-            hidden: &state.extra,
+            hidden: extra,
             inner: ctx,
         };
         electricity_template::render_template_with_root_and_escape(
-            &rewritten, &overlay, label, escape,
+            expanded, &overlay, label, escape,
         )
         .map_err(|err| err.to_string())
     }
+}
+
+/// `core/prompt_compose.py::expand_partials` -- *template* with every
+/// `{{> name}}` expanded, and the variables that this put into it.
+pub(crate) fn expand_partials<R: ScopeRoot>(
+    template: &str,
+    ctx: &R,
+    declared_prompts: &IndexMap<String, String>,
+    effect_names: &BTreeSet<String>,
+    label: &str,
+    keep: KeepPartial<'_>,
+) -> Result<(String, IndexMap<String, String>), String> {
+    let mut state = ExpandState {
+        counter: 0,
+        extra: IndexMap::new(),
+        budget: 0,
+        keep: Some(keep),
+    };
+    let seen = BTreeSet::new();
+    let expanded = expand(
+        template,
+        ctx,
+        declared_prompts,
+        effect_names,
+        label,
+        &seen,
+        &mut state,
+    )?;
+    Ok((expanded, state.extra))
 }
 
 /// `core/decompose.py::_expand_sources` (issue #682): every *sources*
@@ -510,6 +565,7 @@ pub(crate) fn expand_sources<R: ScopeRoot>(
         counter: 0,
         extra: IndexMap::new(),
         budget: 0,
+        keep: None,
     };
     let seen = BTreeSet::new();
     let mut expanded = Vec::with_capacity(sources.len());

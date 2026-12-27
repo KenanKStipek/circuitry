@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1096",
+  "description": "A tag of an inline child that names one of its steps is filled in when its step runs; one that names the document around it before.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

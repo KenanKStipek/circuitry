@@ -8,6 +8,7 @@
 //! conventions) -- shared, rather than duplicated, between
 //! `dynamic.rs` and `conditional.rs`.
 
+pub(crate) mod child_templates;
 pub mod condition_model;
 pub mod conditional;
 pub(crate) mod decision;

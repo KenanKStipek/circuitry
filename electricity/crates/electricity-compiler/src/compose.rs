@@ -28,7 +28,9 @@ use crate::prompt_files::resolve_text_or_file;
 use crate::{CompileError, DocumentOrigin};
 use electricity_value::Value;
 use indexmap::IndexMap;
+use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 /// A `{{> name}}` name: a declared prompt or effect name, optionally
 /// dotted (`pipeline.outline`) to reach a nested/composed effect's
@@ -228,6 +230,34 @@ pub(crate) fn all_effect_names(document: &Value) -> BTreeSet<String> {
     }
 
     names
+}
+
+/// `core/prompt_compose.py::inline_as_written` -- the document of an `inline:`
+/// text before it is rendered, as far as it is one: something stands where a
+/// value goes. Tells the names of its steps.
+pub fn inline_as_written(text: &str) -> Option<Value> {
+    // The group is there for a tag that puts in no value.
+    static ANY_TAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\{\{\{[^{}]*\}\}\}|\{\{([#^/!=]?)[^{}]*\}\}").expect("a valid pattern")
+    });
+    let without_tags = ANY_TAG.replace_all(text, |tag: &regex::Captures<'_>| {
+        let puts_in_nothing = tag.get(1).is_some_and(|sigil| !sigil.is_empty());
+        if puts_in_nothing { "" } else { "0" }
+    });
+    electricity_yaml::load_yaml(&without_tags).ok()
+}
+
+/// The steps of the `inline:` child that *text* is, if it is one: a
+/// `{{> name}}` in it that names one is left for its own steps.
+fn names_of_child(effect: &Value, text: &str) -> BTreeSet<String> {
+    let inline = effect
+        .as_dict()
+        .and_then(|effect| effect.get(&Value::Str("inline".to_string())))
+        .and_then(Value::as_str);
+    if inline != Some(text) || partial_references(text).is_empty() {
+        return BTreeSet::new();
+    }
+    inline_as_written(text).map_or_else(BTreeSet::new, |child| all_effect_names(&child))
 }
 
 /// One node of the document's own effect tree, as
@@ -1067,7 +1097,11 @@ fn walk_effects(
     for (idx, effect) in effects.iter().enumerate() {
         let effect_path = format!("{container_path}[{idx}]");
         for text in composable_strings(effect, ctx.origin) {
+            let own = names_of_child(effect, &text);
             for name in partial_references(&text) {
+                if own.contains(name.split('.').next().unwrap_or(&name)) {
+                    continue;
+                }
                 if !name_shape_matches(&name) {
                     errors.push(Finding::at(
                         &effect_path,

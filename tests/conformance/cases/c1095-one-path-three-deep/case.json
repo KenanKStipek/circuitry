@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1095",
+  "description": "A value is read by its full path from every place that may read it: from its own group, an unnamed branch, a group in that branch, a loop's body and a group in it, a step after the groups and the end; in a tag, a section, a partial, {from: ...}, CEL and a condition.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}
