@@ -337,16 +337,15 @@ class AnthropicAdapter:
         (defaults to ANTHROPIC_API_KEY)
     """
 
-    #: Current models, most capable first, then the built-in default. Static
-    #: on purpose: the picker should not need an API key or a round trip just
-    #: to offer suggestions. Each name is one fixed model, so a new release
-    #: needs an entry here. Any string still passes through to the API.
+    #: Current models, most capable first, the built-in default among them.
+    #: Static on purpose: the picker should not need an API key or a round
+    #: trip just to offer suggestions. Each name is one fixed model, so a new
+    #: release needs an entry here. Any string still passes through to the API.
     KNOWN_MODELS: ClassVar[tuple[str, ...]] = (
         "claude-fable-5-2",
         "claude-opus-5-6",
         "claude-sonnet-5-6",
         "claude-haiku-5-5",
-        DEFAULT_MODELS["anthropic"],
     )
 
     accepts_images: ClassVar[bool] = True
