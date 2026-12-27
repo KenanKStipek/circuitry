@@ -1126,10 +1126,10 @@ terminals, fill the clipboard.
 **Mitigation.** cof, its TUI, electricity and osi leave control characters out of
 what they show, but for a line break and a tab
 (`circuitry.output.without_controls`), and the characters that have the text
-after them written the other way round. That goes for the value that `--tail`
-prints on a terminal, too. Brackets in such a text are only that: they don't
-start a colour, a link or something to click on. JSON, files and what `--tail`
-gives another program keep the text as it is.
+after them written the other way round. That goes for the result that a run ends
+with and the value that `--tail` prints on a terminal, too. Brackets in such a
+text are only that: they don't start a colour, a link or something to click on.
+JSON, files and what `--tail` gives another program keep the text as it is.
 
 ## What Circuitry does NOT defend against
 

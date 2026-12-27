@@ -49,6 +49,19 @@ cof run issue_to_pr.yml --scoring --decompose --decompose-out ./plans
 cof run issue_to_pr.yml --skip-preflight                # run even if a check() reported not-ready
 ```
 
+On a terminal, a run that went well ends with its result, between `Run succeeded` and the totals:
+
+```
+Run succeeded
+
+prime.reply.value
+Thanks for the clear report. I'll reproduce the failure on `1h30m` and post a fix here.
+
+Totals: 4.1s  ·  3 effects  ·  ↑118 ↓61 tok
+```
+
+With a declared [`interface.outputs`](09-composition.md) it is each output under its name; without one, the value of the last effect that ran and has a value, under its path in the shadow state. Inside an `if`, a loop, a dynamic or a reflector, that is the last effect that ran in it; a `report` doesn't count, and an effect under `finally:`, which cleans up, counts only when nothing else has a value. Text is shown as it is, a list or an object as YAML. After 40 lines of a value, `cof run` says how many more there are; `--out <file>` or `--print` gives everything. A failed run shows its error instead, and with `--print`, `--json`, `--quiet` or `--tail` there is only what the flag asks for.
+
 When stdout is not a terminal, `cof run` switches to `--json` with quiet output on its own, so it composes with `jq` and with scripts without flags. `--tail` overrides that when you want the raw final value. `--quiet` suppresses prose; `--config <path>` (or `CIRCUITRY_CONFIG`) points at a specific config file.
 
 A `--state` path that doesn't exist is an error (`state file not found: ...`), not empty input, and the document's own `interface.inputs` are checked before anything runs: a missing `required: true` input fails the same way it would as a `use` child's input, a declared `type` is checked (and a `-e`/`--state` string coerced to it), and a `default:` fills in an omitted input. [Composition](09-composition.md#use--the-composition-effect) covers the full contract — it applies the same way here as it does to a `use` child.
