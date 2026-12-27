@@ -282,7 +282,7 @@ effects:
     );
     let out = home.path.join("out.json");
     let mut child = spawn(&home, &config, &doc, &["--out", out.to_str().unwrap()]);
-    wait_until_running(&home);
+    wait_until_started(&home, &["prime.slow"]);
     child.send(libc::SIGINT);
     let status = child
         .wait_timeout(Duration::from_secs(10))
