@@ -128,7 +128,7 @@ It is also the only way to tell the planner about the run. The prompt inside a r
 
 **What the plan can use.** It runs as a document of its own, and doesn't see your state either. What its steps need has to stand in the plan itself, and the planner can only write down what it has read in the goal. That is why the folder is in the example.
 
-**What its steps know of each other.** As much as yours do. A prompt in the plan that says `{{prime.uses_of_seconds.value}}` gets what that search has found. A path to a step of the plan is filled in when it is needed, and everything else before the plan begins. If your document has a step of the same name, the plan means its own, and a warning on the terminal says so.
+**What its steps know of each other.** As much as yours do. A prompt in the plan that says `{{prime.uses_of_seconds.value}}` gets what that search has found. A path to a step of the plan is filled in when it is needed, and everything else before the plan begins. If there is a step of the same name beside the reflector, the plan means its own, and a warning on the terminal says so.
 
 We still let the plan only find things, and do the thinking about them in a step of our own, after the reflector. That step is `answer`. It has the question word for word, and we wrote it, not the model.
 

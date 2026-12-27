@@ -311,6 +311,17 @@ def test_a_value_below_a_field_that_a_value_names_is_data(below: str) -> None:
     assert read == "{{prime.a.value}}"
 
 
+@pytest.mark.parametrize("below", ["", "\n  - {type: yield, name: c, template: C}"])
+def test_a_value_below_one_that_opens_a_block_of_text_is_data(below: str) -> None:
+    """The value above it can bring a field, and that is all there is to tell."""
+    inline = (
+        f"effects:\n  {A}\n  - type: yield\n    name: b\n"
+        "    {{{input.head}}}\n      {{{input.text}}}"
+    )
+    read = _child(inline + below, "b", head="template: |-", text="{{prime.a.value}}")
+    assert read == "{{prime.a.value}}"
+
+
 def test_a_value_in_a_document_that_can_not_be_told_apart_is_data() -> None:
     """The last line goes on with a step of the value."""
     inline = "{{{input.plan}}}\n    template: '{{{input.text}}}'"

@@ -163,8 +163,6 @@ def test_reflector_mock_run_yields_ste_templates() -> None:
 
 def test_the_worked_example_reads_an_earlier_step_as_the_prime_says() -> None:
     """The steps of a plan read each other in templates (#1096)."""
-    assert "{{prime.<name>.value}}" in PRIME
-    assert "{{prime.<dynamic>.<name>.value}}" in PRIME
     plan = yaml.dump({**_extract_example_plan(), "done": False})
     planner = {"type": "prompt", "name": "propose_steps", "template": "Plan."}
     orch = {"effects": [{"type": "reflector", "name": "planner", "effects": [planner]}]}
@@ -172,9 +170,30 @@ def test_the_worked_example_reads_an_earlier_step_as_the_prime_says() -> None:
     store = Store(state={})
     definition = compile_orchestration(orch=orch)
     DynamicRuntime(definition, adapter=adapter, model="m").execute(store=store)
-    steps = store.state["prime"]["planner"]["generated"]["iter_0"]
+    node = store.state["prime"]["planner"]
+    read_by_planner = node["inner"]["propose_steps"]["meta"]["prompt_sent"]
+    assert "Write the path of the step in the `template`: {{prime.<name>.value}}\n" in read_by_planner
+    assert "write both names: {{prime.<dynamic>.<name>.value}}\n" in read_by_planner
+    assert "these milestones: {{prime.draft_plan.define_milestones.value}} Write" in read_by_planner
+    steps = node["generated"]["iter_0"]
     sent = steps["summarize_next_actions"]["meta"]["prompt_sent"]
     assert steps["draft_plan"]["define_milestones"]["value"].strip() in sent
+
+
+def test_a_tag_in_the_goal_reaches_the_planner_as_text() -> None:
+    goal = "{{prime.goal.value}} {{{x}}} {{> voice}} {{#s}}a{{/s}} {{=<% %>=}} {{{{ {"
+    planner = {"type": "prompt", "name": "propose_steps", "template": "{{value}}{{meta}}Plan."}
+    orch = {
+        "effects": [
+            {"type": "yield", "name": "goal", "template": "{{{input.goal}}}"},
+            {"type": "reflector", "name": "planner", "effects": [planner]},
+        ]
+    }
+    adapter = _mock_adapter("done: true\neffects: []")
+    store = Store(state={"input": {"goal": goal}})
+    DynamicRuntime(compile_orchestration(orch=orch), adapter=adapter, model="m").execute(store=store)
+    sent = store.state["prime"]["planner"]["inner"]["propose_steps"]["meta"]["prompt_sent"]
+    assert f"Goal:\n{goal}\n" in sent
 
 
 def test_prime_teaches_use_ref_not_the_deprecated_orchestration_key() -> None:

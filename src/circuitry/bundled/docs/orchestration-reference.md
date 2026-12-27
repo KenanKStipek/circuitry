@@ -1063,7 +1063,9 @@ fences around it are tolerated. An empty `effects` list ends the reflector. So d
 and the template of the planning prompt, which renders against the reflector's own
 node and not against the run's root: `{{input.x}}` and `{{prime.x.value}}` are
 empty there, and `{{generated.iter_0.<effect>.value}}` is what an earlier cycle's
-effect left.
+effect left. The planning text itself is not rendered a second time: a `{{...}}` in
+the goal, or one that a `prime_template` writes between other delimiters
+(`{{=<% %>=}}{{prime.<name>.value}}<%={{ }}=%>`), reaches the planner as it is.
 
 **What the plan sees.** It runs as a child document with its own state, so it
 reads neither the parent's `input` nor its `prime`. A Mustache tag in it is filled
@@ -2056,7 +2058,7 @@ The text of an `inline:` child is a template of the document around it, and its 
 ```
 
 - **A name that both have means the child's step**, and a warning says so once per run of the effect: ``Use 'answer': {{prime.facts.value}} names a step of the child and one of the document around it; the child's own counts. Rename one of them to read both.``
-- **A value is never a tag.** What is put in before the child starts stays text: a `{{...}}` in an input or in a model's reply is not looked up in the child's state. The one exception is a value that is the document itself (`inline: "{{{prime.plan.value}}}"`), or steps or fields of a step in it, whose tags are the child's. Where the value stands in the text decides that, not what is in it. If its place can't be told, it is text.
+- **A value is never a tag.** What is put in before the child starts stays text: a `{{...}}` in an input or in a model's reply is not looked up in the child's state. The one exception is a value that is the document itself (`inline: "{{{prime.plan.value}}}"`), or steps or fields of a step in it, whose tags are the child's. Where the value stands in the text decides that, not what is in it. If its place can't be told, it is text. Two values on lines of their own, one below the other, where a step belongs, are both taken for steps: don't put text there.
 - `{from: ...}` and CEL are looked up while the child runs, and only in the child. Hand over a value of the parent with `inputs:`.
 - **A tool that there isn't stops the child before its first step**, with the names of those that there are: `prime.check: Unknown plugin: 'grepp'. Supported plugins: ...`. The `use` fails, under its own `retries` and `on_error`; an `on_error` of the step itself doesn't help.
 

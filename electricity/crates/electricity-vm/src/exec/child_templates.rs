@@ -61,6 +61,19 @@ fn quoted(braces: &str) -> String {
     format!("{QUOTE_OPENS}{braces}{QUOTE_CLOSES}")
 }
 
+/// The template that renders to *text*, whatever tags there are in it.
+pub(crate) fn as_template(text: &str) -> String {
+    let mut template = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("{{") {
+        let after = rest[at..].trim_start_matches('{');
+        template.push_str(&rest[..at]);
+        template.push_str(&quoted(&rest[at..rest.len() - after.len()]));
+        rest = after;
+    }
+    template + rest
+}
+
 /// The length of a [`quoted`] that *text* starts with.
 fn quoted_len(text: &str) -> Option<usize> {
     let braces = text.strip_prefix(QUOTE_OPENS)?;
@@ -585,9 +598,14 @@ impl Places {
                 .as_str()
                 .and_then(|key| key.strip_suffix(self.marks.brace));
             if let Some(field) = tried_as_field {
-                // Below it can be more steps of its last list.
-                if matches!(value, Value::None | Value::List(_)) {
+                // Below it can be more steps of its last list. Values with
+                // nothing else there can as well be its text.
+                let text = self.only_values(value);
+                if !text.is_empty() || matches!(value, Value::None | Value::List(_)) {
                     self.own.extend(self.marks.numbers(field).0);
+                }
+                self.data.extend(text);
+                if matches!(value, Value::List(_)) {
                     self.add_steps(value);
                 }
                 continue;

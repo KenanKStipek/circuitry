@@ -26,7 +26,7 @@ from .prompt_compose import expand_partials, inline_as_written
 from .templates import TemplateError, render_template
 from .yaml_load import load_yaml
 
-__all__ = ["ChildDocument", "render_child_document", "render_child_text"]
+__all__ = ["ChildDocument", "as_template", "render_child_document", "render_child_text"]
 
 #: What a path that starts at the top of the state starts with.
 _ROOTS = frozenset({"prime", "input", "runtime"})
@@ -63,6 +63,11 @@ _QUOTED = re.compile(r"\{\{=<% %>=\}\}(\{+)<%=\{\{ \}\}=%>")
 
 def _quoted(braces: str) -> str:
     return "{{=<% %>=}}" + braces + "<%={{ }}=%>"
+
+
+def as_template(text: str) -> str:
+    """The template that renders to *text*, whatever tags there are in it."""
+    return re.sub(r"\{\{+", lambda braces: _quoted(braces.group()), text)
 
 
 @dataclass(frozen=True)
@@ -611,8 +616,12 @@ def _places(document: Any, marks: _Marks) -> tuple[set[int], set[int]]:
         for key, value in node.items():
             if isinstance(key, str) and key.endswith(marks.brace):
                 # Tried as a field. Below it can be more steps of its last list.
-                if value is None or isinstance(value, list):
+                # Values with nothing else there can as well be its text.
+                text = only_values(value)
+                data.update(text)
+                if text or value is None or isinstance(value, list):
                     own.update(only_values(key[:-1]))
+                if isinstance(value, list):
                     steps(value)
             elif value is None and only_values(key):
                 own.update(only_values(key))

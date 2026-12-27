@@ -42,6 +42,16 @@ effects:
             mode: stringify
             {{{input.param}}}
     outputs: {b: prime.b.value, last: prime.last.value}
+  - type: use
+    name: opened
+    inline: |
+      effects:
+        - {type: yield, name: a, template: "SECRET"}
+        - type: yield
+          name: b
+          {{{input.head}}}
+            {{{input.text}}}
+    outputs: {b: prime.b.value}
 interface:
   inputs:
     plan:
@@ -50,4 +60,5 @@ interface:
     more: {type: string, default: "- {type: yield, name: c, template: 'C {{prime.b.value}}'}"}
     template: {type: string, default: "template: '{{prime.a.value}}'"}
     param: {type: string, default: "input: '{{prime.a.value}}'"}
+    head: {type: string, default: "template: |-"}
     text: {type: string, default: "{{prime.a.value}}"}
