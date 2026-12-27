@@ -642,7 +642,8 @@ Consent is about *capability class*, not about what a specific call does
 with it — approving `network` for a document approves every networked tool
 it uses, not just the one the user had in mind. Whether `embed` and `rerank` ask
 for `python_eval` depends on whether the model's name is a folder where the run
-starts. A tool that logs in somewhere
+starts. On Windows, a path through a link outside the library's folder is asked
+about only where it ends outside. A tool that logs in somewhere
 does there what that login may: with `postgres`, a database superuser's can read
 files and run programs on the database's own machine, and `comfyui` runs the
 document's own workflow with every node that server has. What a document asks the
