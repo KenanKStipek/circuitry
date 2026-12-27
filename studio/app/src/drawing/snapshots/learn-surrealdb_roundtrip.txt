@@ -1,0 +1,6 @@
+930x86
+step effects[0] at 10,14 206x62 "create_record" "tool · surrealdb"
+step effects[1] at 268,14 204x62 "select_record" "tool · surrealdb"
+step effects[2] at 524,14 194x62 "result" "tool · cel"
+wire effects[0] next effects[1]: 216,45 265,45
+wire effects[1] next effects[2]: 472,45 521,45

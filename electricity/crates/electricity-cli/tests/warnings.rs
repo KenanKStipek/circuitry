@@ -11,6 +11,7 @@
 //! verbatim) never depends on a temporary-directory name and needs no
 //! normalization.
 
+use electricity_platform::test_support::only_home;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -118,8 +119,7 @@ fn electricity_reproduces_cof_runs_own_stderr_warning_lines() {
         }
 
         let mut cmd = Command::new(bin());
-        cmd.env_clear();
-        cmd.env("HOME", &home_dir);
+        only_home(&mut cmd, &home_dir);
         cmd.env("PATH", env::var("PATH").unwrap_or_default());
         cmd.current_dir(&case_dir);
         cmd.arg("config.json").arg("orchestration.yml");

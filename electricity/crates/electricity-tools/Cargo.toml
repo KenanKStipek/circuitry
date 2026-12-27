@@ -27,6 +27,7 @@ electricity-bytecode = { path = "../electricity-bytecode" }
 # `electricity-schema` -- moved out of this crate (PR #502) so both can depend on it without `electricity-schema`
 # needing every other tool plugin's own dependency tree.
 electricity-pyre = { path = "../electricity-pyre" }
+electricity-platform = { path = "../electricity-platform" }
 # `http_error_excerpt`'s own `redact()` call (`plugins/base.py::
 # http_error_excerpt`'s own doc comment: the deny-list, not an
 # unredacted raw body, ever reaches a failure message) -- the same
@@ -62,7 +63,6 @@ fancy-regex = "0.14"
 # `http_client`'s own connect/read/cancellation-abort plumbing (#485)
 # needs `net` (raw `TcpStream`) on top of the process/io-util/time/rt set added for #459.
 tokio = { version = "1", features = ["process", "io-util", "time", "rt", "net"] }
-libc = "0.2"
 # The shared HTTP client (`http_client/`, #448 decision 1 and #485): `hyper`'s own low-level client,
 # never `reqwest` -- `reqwest::Client` always inserts an `Accept: */*`
 # default header (confirmed empirically against a loopback server: the
@@ -133,6 +133,9 @@ jiff = "0.2"
 # `%Z` CPython pre-processes itself -- #448 decision 8) go to the
 # platform's own C `strftime`, not a pure-Rust reimplementation of it.
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "process", "io-util", "time", "test-util"] }

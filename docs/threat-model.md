@@ -200,7 +200,7 @@ text, so both adapters set `CLAUDE_CODE_DISABLE_ATTACHMENTS=1` (pi can be
 running a Claude Code of its own) and `claude_code` passes
 `--disable-slash-commands`. Which binary runs is
 `runtime.adapters.<name>.binary`, a host setting a limited document cannot
-set (see [What a document can set](guidebook/04-configuration.md#what-a-document-can-set)).
+set (see [What a document can set](guidebook/12-trust.md#what-a-document-can-set)).
 An alias of either adapter (`runtime.adapters.<alias>.adapter`) can add
 variables to that child's environment (`env`), for instance a config
 directory that selects another login. An alias's target is not limited to
@@ -465,7 +465,7 @@ supplied or skipped — never a value. Implementation:
 ### 8. The REST trigger service
 
 `circuitry.service.RestTriggerService` is a building block for embedding a
-network-reachable trigger into a host's own HTTP stack ([Surfaces](guidebook/12-surfaces.md#rest-and-scheduling)) — it is not a deployment
+network-reachable trigger into a host's own HTTP stack ([Embedding](guidebook/19-embedding.md#rest-and-scheduling)) — it is not a deployment
 by itself, but a host that wires it up is exposing `orchestration_path` (and
 optionally `out_path`) to whoever can reach the endpoint.
 

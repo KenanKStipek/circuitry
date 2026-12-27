@@ -1,0 +1,7 @@
+930x382
+step effects[0] at 10,14 194x62 "styles" "prompt"
+frame effects[1] at 10,132 910x122 "variants" "each angle in prime.styles.value, side by side"
+step effects[1].body[0] in effects[1] at 38,164 194x62 "candidate" "prompt"
+step effects[2] at 10,310 194x62 "pick" "use · judge"
+wire effects[0] next effects[1]: 107,76 107,104 474,104 474,129
+wire effects[1] next effects[2]: 107,254 107,307

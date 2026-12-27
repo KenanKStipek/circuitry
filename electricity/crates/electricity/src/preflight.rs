@@ -638,7 +638,7 @@ mod tests {
         let mut scripted_cfg = Dict::new();
         scripted_cfg.insert(
             Value::Str("replies_file".to_string()),
-            Value::from("/does/not/exist/replies.yaml"),
+            Value::from("no-such-replies.yaml"),
         );
         adapters_cfg.insert(
             Value::Str("scripted".to_string()),
@@ -659,7 +659,7 @@ mod tests {
                 .message
                 .as_deref()
                 .unwrap()
-                .contains("/does/not/exist/replies.yaml")
+                .contains("no-such-replies.yaml")
         );
     }
 

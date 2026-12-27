@@ -14,6 +14,7 @@ use crate::use_children::{
     iter_own_files, iter_use_children, names_a_library_entry, names_a_missing_file, own_files,
 };
 use electricity_config::required_capabilities;
+use electricity_platform::environment::variable_name;
 use electricity_value::{Dict, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -34,7 +35,10 @@ pub fn came_in(runtime_config: &Value) -> Option<&Path> {
 
 fn env_vars() -> HashMap<String, String> {
     std::env::vars_os()
-        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .filter_map(|(key, value)| {
+            let key = variable_name(key.into_string().ok()?);
+            Some((key, value.into_string().ok()?))
+        })
         .collect()
 }
 
@@ -143,7 +147,7 @@ pub fn approval_for(
 /// could tell what is in such a file.
 pub fn file_digest(path: &Path, document: &Value, came_in: &Path) -> Result<String, CompileError> {
     let data = crate::file_cache::read_cached(path)
-        .map_err(|err| CompileError(format!("could not read {}: {err}", path.display())))?;
+        .map_err(|err| CompileError::other(format!("could not read {}: {err}", path.display())))?;
     let folder = folder_of(path);
     let mut leads_to: Vec<Vec<u8>> = Vec::new();
     let suffix = path.extension().map(|suffix| suffix.to_string_lossy());

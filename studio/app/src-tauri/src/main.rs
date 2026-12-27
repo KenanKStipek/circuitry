@@ -18,7 +18,20 @@ fn page_interface() -> Builder<tauri::Wry> {
             commands::save_settings,
             commands::app_info,
             commands::choose_folder,
+            commands::open_last_folder,
+            commands::recent_folders,
+            commands::open_recent_folder,
+            commands::look,
+            commands::read_file,
+            commands::write_file,
+            commands::create_document,
+            commands::document_examples,
+            commands::vocabulary,
+            commands::check_document,
+            commands::inspect,
             commands::set_menu,
+            commands::set_unsaved,
+            commands::leave,
             commands::page_ready,
             runs::engines,
             runs::choose_electricity,
@@ -32,7 +45,11 @@ fn page_interface() -> Builder<tauri::Wry> {
             runs::run_values,
             runs::run_value,
         ])
-        .events(collect_events![menu::MenuChosen, runs::RunNews])
+        .events(collect_events![
+            menu::MenuChosen,
+            runs::RunNews,
+            window::LeaveAsked
+        ])
 }
 
 /// Windows gives a program with a window no console, not even the one it was started from. Output
@@ -81,6 +98,13 @@ fn main() {
     }
     app.invoke_handler(interface.invoke_handler())
         .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window::asks_the_page(window.app_handle())
+            {
+                api.prevent_close();
+            }
+        })
         .setup(move |app| {
             interface.mount_events(app)?;
             let studio = commands::Studio::new(smoke)?;

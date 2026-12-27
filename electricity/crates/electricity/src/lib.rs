@@ -1321,7 +1321,7 @@ fn signal_from_token(token: &CancellationToken) -> Option<Signal> {
 fn current_env_vars() -> std::collections::HashMap<String, String> {
     std::env::vars_os()
         .filter_map(|(key, value)| {
-            let key = key.into_string().ok()?;
+            let key = electricity_platform::environment::variable_name(key.into_string().ok()?);
             let value = value.into_string().ok()?;
             Some((key, value))
         })

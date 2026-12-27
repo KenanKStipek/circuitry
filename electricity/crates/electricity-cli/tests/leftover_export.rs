@@ -28,6 +28,7 @@
 //! instance, full queues, nothing consumed) -- the exact functions
 //! `cof run`'s own preflight and `atexit` hook call.
 
+use electricity_platform::test_support::only_home;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -67,8 +68,7 @@ impl Drop for TempHome {
 fn command(tag: &str, export_path: &PathBuf) -> (Command, TempHome) {
     let home = TempHome::new(tag);
     let mut cmd = Command::new(bin());
-    cmd.env_clear();
-    cmd.env("HOME", &home.path);
+    only_home(&mut cmd, &home.path);
     cmd.env("PATH", env::var("PATH").unwrap_or_default());
     cmd.env("CIRCUITRY_TEST_SCRIPTED_LEFTOVER_REPLIES_FILE", export_path);
     (cmd, home)

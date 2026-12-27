@@ -1,0 +1,11 @@
+# More steps than fit in a row, of every kind that holds no others.
+name: chain
+effects:
+  - {type: yield, name: goal, template: "{{input.goal}}"}
+  - {type: tool, name: page, provider: web_fetch, params: {url: "{{input.url}}"}}
+  - {type: prompt, name: facts, template: "List the facts in {{prime.page.value}}"}
+  - {type: prompt, name: one, template: "Say one of them."}
+  - {type: report, message: "Read {{input.url}}"}
+  - {type: use, name: critique, ref: utilities/critique, inputs: {text: {from: prime.facts.value}}}
+  - {type: use, name: brief, path: ./brief.yml}
+  - {type: prompt, name: answer, template: "Answer {{prime.goal.value}} with {{prime.facts.value}}"}

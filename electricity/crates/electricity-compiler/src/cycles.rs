@@ -26,6 +26,7 @@
 //!   rather than propagating a hard error.
 
 use crate::CompileError;
+use crate::finding::Code;
 use crate::prompt_files::document_path;
 use crate::use_children::{collect_use_paths, follow_use, load_child, start_folder};
 use electricity_value::Value;
@@ -115,7 +116,11 @@ pub fn detect_cycles(
         ..Search::default()
     };
     if let Some(cycle) = search.visit(document, &root_identity, folder.as_deref(), came_in) {
-        return Err(CompileError(format!("Cycle: {}", cycle.join(" → "))));
+        return Err(CompileError::new(
+            Code::UseCycle,
+            "",
+            format!("Cycle: {}", cycle.join(" → ")),
+        ));
     }
     Ok(())
 }

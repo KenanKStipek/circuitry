@@ -43,6 +43,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import re
 from collections import Counter
 from collections.abc import Sequence
@@ -162,7 +163,7 @@ def _normalize_leaf(key: str, value: Any, *, field_path: str | None) -> Any:
     if kind == "path_basename":
         if not isinstance(value, str) or not value:
             raise NormalizationError(f"{key!r}: expected a non-empty path string, got {value!r}")
-        return value.rsplit("/", 1)[-1]
+        return os.path.basename(value)
     if kind == "pid":
         # `value.pgid` is `None` on a `service` stop that found nothing
         # running (`_stop`'s own no-record branch) -- a real absence, not
@@ -269,8 +270,23 @@ def redact_runtime_strings(value: Any, replacements: Sequence[tuple[str, str]]) 
     if isinstance(value, str):
         for literal, placeholder in replacements:
             value = value.replace(literal, placeholder)
-        return value
+        return _as_on_posix(value) if os.name == "nt" else value
     return value
+
+
+#: A path behind one of `harness.case_redaction_replacements`' placeholders.
+_REDACTED_PATH = re.compile(r"<(?:CASE|FAKES)_DIR>[^\s'\"]*")
+
+
+def _as_on_posix(text: str) -> str:
+    """*text* from a run on Windows with the paths it has behind a placeholder
+    as the expected files have them, which a POSIX run wrote: with `/`, and a
+    fake by its own name rather than its `.exe` (`harness.make_windows_fakes`)."""
+
+    def as_posix(match: re.Match[str]) -> str:
+        return re.sub(r"\.exe$", "", _with_slashes(match[0]), flags=re.IGNORECASE)
+
+    return _REDACTED_PATH.sub(as_posix, text)
 
 
 def apply_known_divergence(state: Any, *, location: str, value: Any) -> Any:
@@ -1092,6 +1108,19 @@ def canonicalize_http_requests(
     return canonical
 
 
+def _is_same(actual: Any, expected: Any) -> bool:
+    """`==`. For a run on Windows, a path that it writes with `\\` is the one
+    that a POSIX run, which the expected files are from, wrote with `/`, and a
+    program named `pi.exe` is `pi`."""
+    if os.name != "nt" or not isinstance(actual, str) or not isinstance(expected, str):
+        return bool(actual == expected)
+    return _with_slashes(actual) == _with_slashes(expected)
+
+
+def _with_slashes(text: str) -> str:
+    return re.sub(r"\.exe\b", "", re.sub(r"\\+", "/", text), flags=re.IGNORECASE)
+
+
 def assert_states_equal(actual: Any, expected: Any, *, path: str = "$") -> None:
     """Order-sensitive structural equality after `normalize()`. Raises
     `AssertionError` naming the first differing path."""
@@ -1125,7 +1154,7 @@ def assert_states_equal(actual: Any, expected: Any, *, path: str = "$") -> None:
         and math.isnan(expected)
     ):
         return
-    if actual != expected:
+    if not _is_same(actual, expected):
         raise AssertionError(f"{path}: {actual!r} != {expected!r}")
 
 
@@ -1179,7 +1208,7 @@ def assert_errors_equal(
     the message (prefix, location, effect name) masking never touches,
     and the fallback's own weaker rule would let it through unnoticed."""
     if byte_for_byte:
-        if actual != expected:
+        if not _is_same(actual, expected):
             raise AssertionError(
                 f"error text differs:\n  actual:   {actual!r}\n  expected: {expected!r}"
             )
@@ -1190,7 +1219,7 @@ def assert_errors_equal(
         raise AssertionError("fixture's expected error message is empty")
     masked_actual = mask_known_third_party_text(actual)
     masked_expected = mask_known_third_party_text(expected)
-    if masked_actual == masked_expected:
+    if _is_same(masked_actual, masked_expected):
         return
     shape_recognised = masked_actual != actual or masked_expected != expected
     if location_pattern is None or shape_recognised:
@@ -1687,6 +1716,11 @@ def assert_events_equal(actual_text: str, expected_text: str) -> None:
     asserted for one of those."""
     _assert_compact_wire_format(actual_text, label="actual")
     _assert_compact_wire_format(expected_text, label="expected")
+    if os.name == "nt":  # See `_is_same`: a line is JSON, with nothing else escaped by `\\`.
+        actual_text, expected_text = (
+            re.sub(r"\.exe\b", "", re.sub(r"(?:\\\\)+", "/", text), flags=re.IGNORECASE)
+            for text in (actual_text, expected_text)
+        )
     actual = parse_event_lines(actual_text)
     expected = parse_event_lines(expected_text)
     actual_start, actual_middle, actual_end = _split_and_check_order(actual, label="actual")

@@ -1,0 +1,16 @@
+# Written once, used twice.
+name: aliases
+effects:
+  - &both
+    type: dynamic
+    name: both
+    flow: tree
+    effects:
+      - {type: prompt, name: left, template: "Left."}
+      - {type: prompt, name: right, template: "Right."}
+  - type: dynamic
+    name: again
+    effects:
+      - *both
+  - <<: *both
+    name: once_more

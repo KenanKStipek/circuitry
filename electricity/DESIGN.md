@@ -187,6 +187,9 @@ electricity-runtime-plugins  persistence backends, OTel, progress (live state an
 electricity-redaction    the shared deny-list redaction + capability tags (used by tools,
                           adapters, and runtime plugins alike)
 electricity-config       config.json parsing, the merged runtime: view
+electricity-platform     what the operating system does differently: where a path leads, private
+                         files, ending a program with all it started, stopping a run; one
+                         interface each, with a Unix and a Windows implementation
 electricity              the public library crate (`lib.rs`: `run_orchestration`, embedding API)
 electricity-cli           the binary — argument parsing, signal handling, process exit codes
 ```
@@ -3273,7 +3276,7 @@ electricity against a frozen `cof` snapshot.
   crates.io for now (Decisions, §1): every crate is `publish = false`, and an embedder depends on
   the repository's git tag.
 - **CI.** A workflow of its own runs `cargo fmt --check`, `cargo clippy --all-targets -- -D
-  warnings` and `cargo test --workspace` on Linux and macOS whenever `electricity/**` changes,
+  warnings` and `cargo test --workspace` on Linux, macOS and Windows whenever `electricity/**` changes,
   plus the MSRV check below. The conformance suite (§12), with its differential corpora, runs as
   a separate, longer job whenever either engine, the shared schema or the suite changes: it
   generates expected state with the Python engine and checks electricity against it on the same

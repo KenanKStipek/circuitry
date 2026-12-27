@@ -767,7 +767,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1017,6 +1017,7 @@ dependencies = [
  "electricity-compiler",
  "electricity-config",
  "electricity-json",
+ "electricity-platform",
  "electricity-redaction",
  "electricity-template",
  "electricity-tools",
@@ -1038,6 +1039,7 @@ dependencies = [
  "base64 0.22.1",
  "electricity-config",
  "electricity-json",
+ "electricity-platform",
  "electricity-redaction",
  "electricity-tools",
  "electricity-value",
@@ -1075,6 +1077,7 @@ dependencies = [
  "electricity-cel",
  "electricity-config",
  "electricity-json",
+ "electricity-platform",
  "electricity-pyre",
  "electricity-schema",
  "electricity-template",
@@ -1104,10 +1107,10 @@ version = "0.3.0"
 dependencies = [
  "electricity-bytecode",
  "electricity-json",
+ "electricity-platform",
  "electricity-redaction",
  "electricity-value",
  "indexmap 2.15.0",
- "libc",
  "log",
  "regex",
  "sha2 0.10.9",
@@ -1118,6 +1121,14 @@ name = "electricity-json"
 version = "0.3.0"
 dependencies = [
  "electricity-value",
+]
+
+[[package]]
+name = "electricity-platform"
+version = "0.3.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1166,6 +1177,7 @@ dependencies = [
  "electricity-bytecode",
  "electricity-compiler",
  "electricity-json",
+ "electricity-platform",
  "electricity-pyre",
  "electricity-redaction",
  "electricity-schema",
@@ -1216,6 +1228,7 @@ dependencies = [
  "electricity-complexity",
  "electricity-config",
  "electricity-json",
+ "electricity-platform",
  "electricity-pyre",
  "electricity-redaction",
  "electricity-schema",
@@ -3592,9 +3605,9 @@ dependencies = [
 
 [[package]]
 name = "saphyr-parser"
-version = "0.1.0"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7429158804c36e705d9423b7848018e535b3e92d439a763e364ee12670ef473b"
+checksum = "f54c7c96aa2abeb55dbdcda75287722d5e454f020aaa817895d4d62b9785073a"
 dependencies = [
  "arraydeque",
  "thiserror 2.0.24",
@@ -4058,6 +4071,8 @@ dependencies = [
  "chrono",
  "electricity-compiler",
  "electricity-config",
+ "electricity-value",
+ "electricity-yaml",
  "libc",
  "oscilloscope-core",
  "serde",

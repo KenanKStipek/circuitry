@@ -7,6 +7,8 @@
 //! a per-call *timeout* still applies independently.
 
 use crate::PyExc;
+use electricity_platform::errors::{errno, strerror};
+use electricity_platform::process as platform;
 use electricity_value::{CancellationToken, Value};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -164,7 +166,9 @@ impl KillGroupOnDrop {
             }
             self.cleanup_registered = false;
         }
-        self.pid = None;
+        if let Some(pid) = self.pid.take() {
+            platform::let_go(pid);
+        }
     }
 }
 
@@ -191,6 +195,7 @@ impl Drop for KillGroupOnDrop {
         } else if !self.reaped.get() {
             kill_process_group(pid);
         }
+        platform::forget(pid);
     }
 }
 
@@ -473,8 +478,7 @@ pub async fn run_tracked(
         });
     };
 
-    let mut command = Command::new(program);
-    command.args(&cmd[1..]);
+    let mut command = Command::from(platform::command(cmd, false));
     if let Some(cwd) = &opts.cwd {
         command.current_dir(cwd);
     }
@@ -499,45 +503,7 @@ pub async fn run_tracked(
         // equivalent of `subprocess.Popen` leaving `stdin` unset.
         command.stdin(Stdio::inherit());
     }
-    #[cfg(unix)]
-    {
-        // A `pre_exec` closure is installed unconditionally, not only
-        // while `opts.new_session` -- Rust's std only takes its
-        // `posix_spawn(2)` fast path when it's absent, and that fast
-        // path can only report a generic `ENOENT` for *any*
-        // `current_dir` failure on at least one platform this crate
-        // runs on (confirmed directly: an identical `Command` whose
-        // `cwd` names a plain file reports `NotFound`/`ENOENT` via
-        // `posix_spawn`, but `NotADirectoryError`/`ENOTDIR` -- the
-        // real reason -- once *any* `pre_exec` forces plain `fork`+
-        // `exec` instead, the only path that actually runs `chdir` and
-        // reports its own real errno). `describe_spawn_error` needs the
-        // latter, in both the isolated and non-isolated case, to match
-        // Python's own `_posixsubprocess` (which never takes a
-        // `posix_spawn` shortcut for this).
-        //
-        // `setsid()`, not merely `process_group(0)`, while isolated
-        // (PR #467) -- Python's own
-        // `start_new_session=True` calls `setsid()`, detaching the
-        // child from any controlling terminal entirely.
-        // `process_group(0)` alone only calls `setpgid`: the child
-        // stays in the *session* of whatever terminal started this
-        // run, in a background process group, so a child that reads or
-        // writes the inherited tty (`ffmpeg`'s own startup `tcsetattr`,
-        // a `cat` reading stdin) is stopped by `SIGTTOU`/`SIGTTIN`
-        // until this call's own timeout kills it -- invisible in CI (no
-        // tty) but reproducible with any real terminal, or a pty in a
-        // test.
-        let new_session = opts.new_session;
-        unsafe {
-            command.pre_exec(move || {
-                if new_session && libc::setsid() == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-    }
+    platform::prepare(command.as_std_mut(), opts.new_session);
 
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -551,7 +517,13 @@ pub async fn run_tracked(
     };
 
     let pid = child.id();
-    // `setsid()` above makes the child its own session **and** process
+    if let Some(pid) = pid {
+        platform::started(pid).map_err(|err| ProcError::Other {
+            py_class: PyExc::OSError,
+            message: format!("{program}: {err}"),
+        })?;
+    }
+    // `setsid()` makes the child its own session **and** process
     // group leader, so its pgid is its own pid -- captured once, right
     // after spawn, exactly like `core/cancellation.py::_isolated_pgid`:
     // a pgid can never be reused while any member of the group is still
@@ -785,22 +757,8 @@ pub async fn run_tracked(
     Ok(Completed {
         stdout,
         stderr,
-        exit_code: exit_code_from_status(&status),
+        exit_code: platform::exit_code(&status),
     })
-}
-
-#[cfg(unix)]
-fn exit_code_from_status(status: &std::process::ExitStatus) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
-    match status.code() {
-        Some(code) => code,
-        None => status.signal().map(|signal| -signal).unwrap_or(-1),
-    }
-}
-
-#[cfg(not(unix))]
-fn exit_code_from_status(status: &std::process::ExitStatus) -> i32 {
-    status.code().unwrap_or(-1)
 }
 
 /// Strict UTF-8 decode plus universal-newline translation (`\r\n` and a
@@ -943,69 +901,8 @@ pub fn kill_every_cleanup_process() {
     std::mem::forget(registry);
 }
 
-/// `core/cancellation.py::kill_process_group` -- best-effort `SIGKILL`
-/// of *pid*'s whole process group; a no-op once the group has already
-/// exited. POSIX only, matching the Python reference -- Windows gets no
-/// process-group isolation (M1's own out-of-scope list).
-pub fn kill_process_group(pid: u32) {
-    #[cfg(unix)]
-    {
-        let pid = pid as libc::pid_t;
-        // SAFETY: plain libc getpgid/kill/killpg calls on a pid this
-        // crate itself spawned (or the no-op early return below if it's
-        // already gone) -- no raw pointers, no aliasing.
-        unsafe {
-            let pgid = libc::getpgid(pid);
-            if pgid == -1 {
-                // ESRCH (or any other errno): already gone -- no-op,
-                // matching `proc.poll() is not None` returning early.
-                return;
-            }
-            if pgid == libc::getpgrp() {
-                // The child shares this interpreter's own process
-                // group -- `killpg` here would take this process down
-                // with it, so kill just the child (#357).
-                libc::kill(pid, libc::SIGKILL);
-                return;
-            }
-            // `ESRCH`/`EPERM` both ignored -- the macOS zombie case:
-            // once a first `SIGKILL` has killed the group's last live
-            // member, a second `killpg` at the same, still-correctly-
-            // owned pgid can raise `EPERM` before anything reaps it.
-            libc::killpg(pgid, libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-    }
-}
-
-/// `core/cancellation.py::_repeat_group_kill` -- a raw `killpg` on the
-/// remembered, already-isolated *pgid* (`pid == pgid`, since `setsid`
-/// made the child its own session/group leader) -- bypasses
-/// [`kill_process_group`]'s own `getpgid(pid)` precheck entirely,
-/// deliberately: once the group's own leader has been reaped, that
-/// lookup always reports ESRCH, even while a grandchild forked into the
-/// same, still-valid pgid keeps the whole group alive -- a pgid can
-/// never be reused while any member of it still lives, so repeating the
-/// exact same `killpg` call is always safe and never reaches a
-/// different, unrelated process.
-fn repeat_group_kill(pgid: u32) {
-    #[cfg(unix)]
-    {
-        // SAFETY: a plain libc `killpg` on a pgid this crate itself
-        // isolated at spawn time; errors (`ESRCH`/`EPERM`) are both
-        // ignored, same as `kill_process_group`'s own last call.
-        unsafe {
-            libc::killpg(pgid as libc::pid_t, libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pgid;
-    }
-}
+pub use platform::kill_group as kill_process_group;
+use platform::kill_own_group as repeat_group_kill;
 
 /// `OSError.__str__`'s own `[Errno {n}] {strerror}: {filename!r}` shape
 /// (or, with no `filename`, just `[Errno {n}] {strerror}`) -- for a
@@ -1032,8 +929,8 @@ pub(crate) fn describe_spawn_error(
     } else {
         program.to_string()
     };
-    let strerror = strerror_text(err);
-    let message = match err.raw_os_error() {
+    let strerror = strerror(err);
+    let message = match errno(err) {
         Some(errno) => format!(
             "[Errno {errno}] {strerror}: {}",
             Value::Str(filename).py_repr()
@@ -1041,18 +938,6 @@ pub(crate) fn describe_spawn_error(
         None => strerror,
     };
     (py_class, message)
-}
-
-/// `exc.strerror`: the bare OS error message, without Rust's own
-/// `io::Error::to_string()` " (os error N)" suffix -- the same small
-/// helper `electricity_config::config::strerror` carries; this crate
-/// keeps its own copy rather than reaching across crates for it.
-fn strerror_text(err: &io::Error) -> String {
-    let text = err.to_string();
-    match text.rfind(" (os error ") {
-        Some(idx) if text.ends_with(')') => text[..idx].to_string(),
-        _ => text,
-    }
 }
 
 /// `plugins/_subprocess.py::resolve_binary` -- the first of *candidates*
@@ -1097,44 +982,21 @@ pub fn which(name: &str) -> Option<String> {
         .parent()
         .is_some_and(|parent| !parent.as_os_str().is_empty())
     {
-        return if is_executable_file(path) {
-            Some(name.to_string())
-        } else {
-            None
-        };
+        return platform::file_names(name)
+            .into_iter()
+            .find(|name| platform::is_executable(std::path::Path::new(name)));
     }
     let path_var = std::env::var_os("PATH").unwrap_or_else(|| std::ffi::OsString::from(DEFPATH));
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if is_executable_file(&candidate) {
-            return Some(candidate.to_string_lossy().into_owned());
+    let names = platform::file_names(name);
+    for dir in platform::folders_in(&path_var) {
+        for name in &names {
+            let candidate = dir.join(name);
+            if platform::is_executable(&candidate) {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
         }
     }
     None
-}
-
-/// `shutil.which`'s own `_access_check`: exists, `os.access(path,
-/// os.X_OK)`, and not a directory -- `os.access` (PR #467),
-/// not a manual permission-bit check: it asks the kernel
-/// directly, honouring ACLs/setuid/filesystem mount flags a plain
-/// `mode & 0o111` check can't see.
-fn is_executable_file(path: &std::path::Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        if path.is_dir() {
-            return false;
-        }
-        let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-            return false;
-        };
-        // SAFETY: a plain libc `access` syscall on a NUL-free path.
-        unsafe { libc::access(c_path.as_ptr(), libc::X_OK) == 0 }
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
 }
 
 #[cfg(test)]
@@ -1781,7 +1643,7 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // It ends by its pid what is left; `electricity-cli/tests/windows.rs` has the like.
     #[tokio::test]
     async fn a_background_process_survives_a_step_that_finishes_normally() {
         // Issue #519: `sh`'s own `sleep 8473 &` keeps running in the
@@ -1850,10 +1712,12 @@ mod tests {
     /// drop -- same shape as [`ScratchBinDir`] above, kept separate
     /// because this one holds a pidfile a background shell writes into,
     /// not a `PATH` candidate.
+    #[cfg(unix)]
     struct ScratchPidDir {
         dir: std::path::PathBuf,
     }
 
+    #[cfg(unix)]
     impl ScratchPidDir {
         fn new(name: &str) -> Self {
             let dir = std::env::temp_dir().join(format!(
@@ -1870,13 +1734,14 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     impl Drop for ScratchPidDir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // About a process group; `electricity-cli/tests/windows.rs` has the like.
     #[tokio::test]
     async fn in_loop_cancellation_kills_a_background_process_when_new_session_is_set() {
         // Unlike `dropping_the_future_mid_run_kills_the_child_the_drop_guard`

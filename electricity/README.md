@@ -97,8 +97,9 @@ subset of the language:
   when it is loaded.
 - **Versioning.** electricity shares the Python package's version and
   release tags. Each [release](https://github.com/KenanKStipek/circuitry/releases)
-  has its binaries for macOS (Apple silicon) and Linux (x86_64 and arm64)
-  beside the Python wheel, marked as a preview, and the container image is
+  has its binaries for macOS (Apple silicon), Linux (x86_64 and arm64) and
+  Windows (x86_64 and arm64) beside the Python wheel, marked as a preview,
+  and the container image is
   `ghcr.io/kenankstipek/electricity:<version>`. Progress is tracked in
   issue #358.
 
@@ -138,13 +139,87 @@ subset of the language:
   `--skip-preflight`; `--model`, `--explain-routing`, `--decompose-out`,
   and the four complexity switches `--scoring`/`--routing`/`--decompose`/
   `--split` (each with its own `--no-...` form). `.toon` documents and
-  `use: {ref: ...}` are refused. Windows isn't supported.
+  `use: {ref: ...}` are refused.
 - **Known gaps, tracked:** schema error wording and order (#528); rare
   JSON Schema shapes (#507); a reflector plan containing a date (#512).
 
 `electricity man [run]` shows electricity(1)/electricity-run(1) through `man` on a
 terminal, or prints its roff when piped or given `--roff` -- it works even where
 `MANPATH` doesn't reach the release archive's own `man/man1/`.
+
+## On Windows
+
+electricity runs on Windows 10 and later. Releases after 0.3.0 have an archive
+for it. In PowerShell, this installs the newest release for the machine's
+processor into
+`%LOCALAPPDATA%\Programs\Circuitry\bin`, after a look at its checksum, and puts
+that folder on your `Path`:
+
+```powershell
+irm https://raw.githubusercontent.com/kenankstipek/circuitry/main/scripts/install.ps1 | iex
+```
+
+A document gives the same values there as elsewhere, with Windows line ends or
+with Unix ones. What is different:
+
+- **Programs.** A tool finds a program as Windows does, by `PATH` and `PATHEXT`,
+  but never in the working directory: a file that lies beside a document can't
+  take the place of a program. `shell` starts one program and is no shell, on any
+  system. Its default allowlist (`ls`, `cat`, `head`, `tail`, `wc`, `echo`,
+  `pwd`, `date`) has names of Unix programs. Windows has none of them as a
+  program (`echo` and `date` are part of `cmd.exe`), so a step with one of them
+  works where [Git for Windows](https://gitforwindows.org) or the like is
+  installed and its `usr\bin` is on `PATH`; so does `awk`. A document that
+  is meant for Windows alone can allow a program of its own, like `powershell`.
+- **Batch files.** `cmd.exe` runs a `.bat` or `.cmd`. electricity quotes the
+  arguments so that each stays one, and one that it can't quote (with a line
+  break) fails the step. What a batch file then does with them is up to the file.
+- **`service`** with `shell: true` has `cmd.exe /d /s /c` run its command, where
+  a Unix has `/bin/sh -c`. A service ends with the run that started it. `stop`
+  ends it at once, whatever `grace_ms` says, and says `SIGKILL`: Windows can't
+  ask a program without a window to end.
+- **What a step starts** has no console window. When a step is cancelled or over
+  its time, all it started ends with it. What a finished step left running ends
+  with the run.
+- **Stopping a run.** Ctrl+C and Ctrl+Break in its console do what Ctrl+C does
+  elsewhere: `finally:` runs, the state is saved, and the exit code is 130. The
+  closing of the console counts as a hangup (129). A program can stop a run
+  that has no console by setting the event `Local\circuitry-stop-<pid>`, with the
+  `pid` that `run_start` has in `--events`; set again, it ends the run at once.
+  Only the same user can. In Rust that is `electricity_platform::stop::request`.
+- **Files.** Settings, consent and logs are where `cof` has them,
+  `%USERPROFILE%\.config\circuitry`. Where electricity makes a file readable for
+  its owner only on a Unix (mode `0600`), the file is private on Windows because
+  it is in the user's profile folder, which other users can't read. One that you
+  put elsewhere (`--live-state D:\shared\x.json`) has the rights of that folder.
+- **Paths** in a document can have `/` or `\`, and a whole one needs its drive:
+  `within: /srv/work` is an error. A path that decides what a document
+  may read is compared by the name that Windows itself has for what is there. A
+  library's document can't name another computer (`\\server\share`), a device
+  (`NUL`, `COM1`), a file's stream (`a.yml:x`), or a name that Windows would read
+  as another one (`a.yml.`).
+- **Errors** that have a number (`[Errno 2] No such file or directory`), as a
+  step that reads a file or connects to a server gives them, have Linux's number
+  and words, whatever language Windows is in. Where a message has only the
+  system's own words in it, like that of a prompt file that can't be read or a
+  download that can't be saved, those are Windows' own.
+- **`clock`** gives an error for a `format` directive that Windows doesn't have
+  (`%-d`, `%s`), as Python does there.
+
+CI runs the conformance cases on Windows as well. These can't run there; each says
+so in its own `case.json` (`windows_skip`):
+
+<!-- windows-skips -->
+- `c-ffmpeg-failure`: the command in its message has no quotes, which a path with `\` gets.
+- `c-shell-background-survives-normal-exit`: its fake asks by a signal whether a process is there; `windows.rs` tests the same.
+- `c1045-command-tool-params`: Windows says `Not a directory` of a missing one too, so its last step has another error.
+- `c1045-command-tools-not-installed`: its path, /nonexistent/mediainfo, names no drive, so it is no absolute path.
+- `c772-author-service-shell-by-reference-accepted`: it expects a service to be ended by SIGTERM.
+- `c772-reflector-plan-runs-a-command-the-document-allows`: it expects the path that printf has on a Unix.
+- `env-vars-get-and-list`: Windows keeps an environment in an order of its own.
+- `preflight-adapter-and-tool-joined`: its path, /does/not/exist/awk, names no drive, so it is no absolute path.
+- `preflight-tool-binary-not-executable`: its path, /does/not/exist/awk, names no drive, so it is no absolute path.
+<!-- /windows-skips -->
 
 ## Build and test
 

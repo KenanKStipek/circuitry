@@ -792,7 +792,9 @@ fn normalize_temp_paths(value: &mut Value, replacements: &[String]) {
     ordered.sort_by_key(|s| std::cmp::Reverse(s.len()));
     match value {
         Value::Str(s) => {
+            *s = electricity_platform::test_support::with_slashes(s);
             for old in ordered {
+                let old = electricity_platform::test_support::with_slashes(old);
                 if s.contains(old.as_str()) {
                     *s = s.replace(old.as_str(), "<temp>");
                 }
@@ -825,7 +827,7 @@ async fn golden_corpus_end_to_end() {
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     write_fixtures(&tmp);
-    let resolved_tmp = tmp.canonicalize().unwrap_or_else(|_| tmp.clone());
+    let resolved_tmp = electricity_platform::paths::canonical(&tmp).unwrap_or_else(|_| tmp.clone());
     let replacements = vec![
         tmp.display().to_string(),
         resolved_tmp.display().to_string(),

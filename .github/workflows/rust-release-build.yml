@@ -1,7 +1,8 @@
 name: rust release build
 
 # Reusable workflow: builds a Rust workspace's release archives (musl Linux
-# x86_64/aarch64 via cargo-zigbuild, macOS aarch64 natively). Generalized
+# x86_64/aarch64 via cargo-zigbuild, macOS aarch64 natively, and with
+# `inputs.windows` Windows x86_64/aarch64 natively). Generalized
 # from electricity's own build (issue #420) so oscilloscope's `osi` reuses
 # it unchanged — `inputs.build-image` keeps the container-image job
 # electricity-only, since osi ships no image. This workflow never pushes
@@ -29,6 +30,10 @@ on:
         description: "Also build (never push) a container image from the two musl binaries"
         type: boolean
         default: true
+      windows:
+        description: "Also build the two Windows archives"
+        type: boolean
+        default: false
     outputs:
       version:
         description: "Workspace version that was built"
@@ -126,6 +131,89 @@ jobs:
           path: |
             ${{ inputs.workspace-dir }}/${{ inputs.binary-name }}-*.tar.gz
             ${{ inputs.workspace-dir }}/${{ inputs.binary-name }}-*.tar.gz.sha256
+          if-no-files-found: error
+
+  build-windows:
+    name: build (${{ matrix.target }})
+    if: inputs.windows
+    needs: version
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # A new Windows doesn't have the C runtime's DLLs.
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.workspace-dir }}
+          key: ${{ inputs.workspace-dir }}-${{ matrix.target }}
+
+      - name: Build
+        working-directory: ${{ inputs.workspace-dir }}
+        run: cargo build --release --target ${{ matrix.target }} -p ${{ inputs.binary-crate }}
+
+      - name: Package archive
+        working-directory: ${{ inputs.workspace-dir }}
+        run: |
+          $stage = "${{ inputs.binary-name }}-${{ needs.version.outputs.version }}-${{ matrix.target }}"
+          New-Item -ItemType Directory $stage | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/${{ inputs.binary-name }}.exe", ../LICENSE, README.md $stage
+          Compress-Archive $stage "$stage.zip"
+          $hash = (Get-FileHash "$stage.zip" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD/$stage.zip.sha256", "$hash  $stage.zip`n")
+
+      - name: Install it with scripts/install.ps1 (electricity only) and start it
+        # As a user has it: Windows PowerShell, twice, the second time over the first and as
+        # the release notes write it. Then with an archive that has no program in it, which
+        # has to leave the installed one as it is.
+        if: inputs.binary-name == 'electricity'
+        shell: powershell
+        working-directory: ${{ inputs.workspace-dir }}
+        run: |
+          $version = "${{ needs.version.outputs.version }}"
+          ../scripts/install.ps1 -Version $version -From $PWD
+          & ([scriptblock]::Create((Get-Content ../scripts/install.ps1 -Raw))) -Version $version -From $PWD
+          $name = "electricity-0.0.0-${{ matrix.target }}"
+          $empty = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP "empty/$name")
+          Copy-Item README.md $empty
+          $zip = Join-Path $empty.Parent.FullName "$name.zip"
+          Compress-Archive $empty.FullName $zip
+          Set-Content "$zip.sha256" "$((Get-FileHash $zip -Algorithm SHA256).Hash)  $name.zip"
+          $failed = $false
+          try { ../scripts/install.ps1 -Version 0.0.0 -From $empty.Parent.FullName } catch { $failed = $true; "As it should: $_" }
+          if (-not $failed) { throw 'an archive without a program was installed' }
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User')
+          (Get-Command electricity).Source
+          $folders = $env:Path -split ';' -like '*\Circuitry\bin'
+          if ($folders.Count -ne 1) { throw "$($folders.Count) entries on Path" }
+          electricity --help | Select-Object -First 3
+          if ($LASTEXITCODE) { throw "electricity --help: $LASTEXITCODE" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.binary-name }}-${{ matrix.target }}
+          path: |
+            ${{ inputs.workspace-dir }}/${{ inputs.binary-name }}-*.zip
+            ${{ inputs.workspace-dir }}/${{ inputs.binary-name }}-*.zip.sha256
           if-no-files-found: error
 
   build-image:

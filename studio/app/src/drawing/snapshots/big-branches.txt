@@ -1,0 +1,52 @@
+930x1442
+step effects[0] at 10,16 194x62 "goal" "yield"
+question effects[1] at 256,14 321x66 "Is this about code?" "kind · if"
+frame effects[1].then[0] at 10,136 870x166 "fix" "up to 3 passes" passes 3
+question effects[1].then[0].while in effects[1].then[0] at 38,168 330x66 "test.value != 'passed'" "while"
+step effects[1].then[0].body[0] in effects[1].then[0] at 420,170 190x62 "patch" "prompt"
+step effects[1].then[0].body[1] in effects[1].then[0] at 662,170 190x62 "test" "tool · pytest"
+step effects[1].then[1] at 10,358 194x62 "explain" "prompt"
+step effects[1].else[0] at 50,500 210x62 "search" "tool · web_search"
+frame effects[1].else[1] at 50,618 870x194 "views" "side by side"
+step effects[1].else[1].effects[0] in effects[1].else[1] at 78,689 194x62 "for" "prompt"
+step effects[1].else[1].effects[1] in effects[1].else[1] at 294,689 194x62 "against" "prompt"
+bar effects[1].else[1].start in effects[1].else[1] at 78,650 410x5 "" ""
+bar effects[1].else[1].end in effects[1].else[1] at 78,779 410x5 "" ""
+step effects[1].else[2] at 50,868 194x62 "weigh" "prompt"
+step effects[2] at 10,1014 194x62 "title" "prompt"
+question effects[3] at 256,1012 280x66 "Is it long?" "long · if"
+step effects[3].then[0] at 10,1134 150x62 "shorten" "prompt"
+step effects[3].then[1] at 212,1134 160x62 "shorten_more" "prompt"
+step effects[3].then[2] at 424,1134 150x62 "polish" "prompt"
+step effects[3].then[3] at 626,1134 150x62 "check" "prompt"
+step effects[3].then[4] at 10,1252 150x62 "sign" "prompt"
+step effects[4] at 10,1370 194x62 "done" "report"
+wire effects[0] next effects[1]: 204,47 253,47
+wire effects[1].then[0].while yes effects[1].then[0].body[0]: 368,201 417,201
+wire effects[1].then[0].body[0] next effects[1].then[0].body[1]: 610,201 659,201
+wire effects[1].then[0].body[1] again effects[1].then[0].while: 757,232 757,276 203,276 203,237
+wire effects[1].then[0] next effects[1].then[1]: 107,302 107,355
+wire effects[1] yes effects[1].then[0]: 416.5,80 416.5,133
+wire effects[1].else[1].start next effects[1].else[1].effects[0]: 175,655 175,686
+wire effects[1].else[1].effects[0] next effects[1].else[1].end: 175,751 175,779
+wire effects[1].else[1].start next effects[1].else[1].effects[1]: 391,655 391,686
+wire effects[1].else[1].effects[1] next effects[1].else[1].end: 391,751 391,779
+wire effects[1].else[0] next effects[1].else[1]: 155,562 155,590 268.5,590 268.5,615
+wire effects[1].else[1] next effects[1].else[2]: 147,812 147,865
+wire effects[1] no effects[1].else[0]: 577,47 900,47 900,474 155,474 155,497
+wire effects[1].then[1] next effects[2]: 107,420 107,444 30,444 30,1011
+wire effects[1].else[2] next effects[2]: 147,930 147,984 30,984 30,1011
+wire effects[2] next effects[3]: 204,1045 253,1045
+wire effects[3].then[0] next effects[3].then[1]: 160,1165 209,1165
+wire effects[3].then[1] next effects[3].then[2]: 372,1165 421,1165
+wire effects[3].then[2] next effects[3].then[3]: 574,1165 623,1165
+wire effects[3].then[3] next effects[3].then[4]: 701,1196 701,1224 85,1224 85,1249
+wire effects[3] yes effects[3].then[0]: 396,1078 396,1106 85,1106 85,1131
+wire effects[3].then[4] next effects[4]: 85,1314 85,1367
+wire effects[3] no effects[4]: 536,1045 796,1045 796,1342 85,1342 85,1367
+label yes of effects[1].then[0].while at 388,192
+label again of effects[1].then[0].body[1] again effects[1].then[0].while at 480,281
+label yes of effects[1] at 439,103
+label no of effects[1] at 597,38
+label yes of effects[3] at 418,1101
+label no of effects[3] at 556,1036

@@ -22,6 +22,7 @@ electricity-redaction = { path = "../electricity-redaction" }
 # http_client`, the same client/proxy-convention/cancellation stack
 # the `http` tool already uses.
 electricity-tools = { path = "../electricity-tools" }
+electricity-platform = { path = "../electricity-platform" }
 async-trait = "0.1"
 # `ollama.rs`'s own image-to-base64 encoding (`adapters/base.py::
 # ImageInput.base64_data`) and `watsonx.rs`'s own `Authorization:

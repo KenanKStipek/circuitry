@@ -13,11 +13,13 @@ and `oscilloscope/DESIGN.md`).
 ```
 pip install -e ".[tools]" -c electricity/scripts/generator-constraints.txt && pip install -r requirements-dev.txt
 pytest -q -n auto -m 'not integration'
+pytest -q -m 'alone and not integration'  # those that measure time; -n leaves them out
 ruff check .
 mypy src
 bash scripts/smoke-curation.sh
 python scripts/sync-bundled-docs.py --check
 python scripts/sync-doc-counts.py --check
+python scripts/generate-guidebook-appendices.py --check
 python scripts/generate-conformance-cases.py --check
 python scripts/generate-man-pages.py --check
 for g in electricity/scripts/generate_*.py; do python "$g" --check || echo "STALE: $g"; done
@@ -134,9 +136,12 @@ cargo test --workspace
 The tests that start a run need an electricity, and do nothing without it:
 `STUDIO_TEST_ELECTRICITY=<its path>`. The studio builds on `oscilloscope-core`
 and `electricity/crates/`, so a change there needs the studio's Rust tests too.
-The page's types for the app (`src/core/bindings.ts`) and what it runs on without
-it (`src/core/recorded-*.json`) are written by the Rust tests:
-`UPDATE_BINDINGS=1 UPDATE_RECORDED=1 cargo test --workspace`. The workspace
+The page's types for the app (`src/core/bindings.ts`), and its recorded themes,
+documents and runs (`src/core/recorded-*.json`), are written by the Rust tests:
+`UPDATE_BINDINGS=1 UPDATE_RECORDED=1 cargo test --workspace`. A change to a
+bundled document in `src/circuitry/curation` makes the recorded documents stale
+too, and the drawing's snapshots with them (`pnpm exec vitest run -u`, from
+`studio/app`). The workspace
 `version` in `studio/Cargo.toml` must always equal `pyproject.toml`'s, like the
 other two; bump all four together.
 

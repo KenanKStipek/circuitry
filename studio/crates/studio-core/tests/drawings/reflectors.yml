@@ -1,0 +1,15 @@
+name: reflectors
+effects:
+  - {type: yield, name: goal, template: "{{input.goal}}"}
+  - type: reflector
+    name: plan
+    effects:
+      - {type: prompt, name: propose_steps, template: "Write the plan."}
+  # The planning itself takes more than one step.
+  - type: reflector
+    name: search
+    max_iterations: 4
+    effects:
+      - {type: tool, name: files, provider: fs, params: {mode: list, path: .}}
+      - {type: prompt, name: propose, template: "Plan with {{inner.files.value}}"}
+  - {type: prompt, name: answer, template: "Answer."}

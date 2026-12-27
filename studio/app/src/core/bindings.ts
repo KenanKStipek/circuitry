@@ -9,14 +9,42 @@ export const commands = {
 	themes: (options?: InvokeOptions) => __TAURI_INVOKE<Theme[]>("themes", undefined, options),
 	settings: (options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("settings", undefined, options),
 	saveSettings: (settings: Settings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_settings", { settings }, options),
-	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo_Serialize>("app_info", undefined, options),
+	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
 	/**
-	 * Asks for a folder with the system's own dialog, and remembers it. Nothing in it is read or
-	 * run. Answers with its short path, or with nothing when the person changed their mind.
+	 * Asks for a folder with the system's own dialog, opens it and remembers it. Nothing in it is run.
+	 * Answers with nothing when the person changed their mind.
 	 */
-	chooseFolder: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("choose_folder", undefined, options),
+	chooseFolder: (options?: InvokeOptions) => __TAURI_INVOKE<OpenedFolder_Serialize | null>("choose_folder", undefined, options),
+	/** Opens the folder again that was open at the last end, if it is still there. */
+	openLastFolder: (options?: InvokeOptions) => __TAURI_INVOKE<OpenedFolder_Serialize | null>("open_last_folder", undefined, options),
+	/** The folders opened lately, the last one first. */
+	recentFolders: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("recent_folders", undefined, options),
+	/** Opens one of `recent_folders`, by the path that it has there. */
+	openRecentFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedFolder_Serialize>("open_recent_folder", { path }, options),
+	/** What changed on the disk: in the folder, and in the files that are open. */
+	look: (open: OpenFile[], options?: InvokeOptions) => __TAURI_INVOKE<Look_Serialize>("look", { open }, options),
+	readFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<FileText>("read_file", { path }, options),
+	/** Writes a file if it still is what the page has seen; without `seen`, if there is none. */
+	writeFile: (path: string, text: string, seen: Version | null, options?: InvokeOptions) => __TAURI_INVOKE<Written_Serialize>("write_file", { path, text, seen }, options),
+	/** Makes a new document, empty or from an example. Answers with its path in the folder. */
+	createDocument: (path: string, example: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("create_document", { path, example }, options),
+	/** What a new document can start from. */
+	documentExamples: (options?: InvokeOptions) => __TAURI_INVOKE<Example[]>("document_examples", undefined, options),
+	/** The keys that a document can have. */
+	vocabulary: (options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: Key_Serialize[] }>("vocabulary", undefined, options),
+	/** The full check of a document's text, with what needs the disk: the files it names. It runs nothing. */
+	checkDocument: (path: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<Inspection_Serialize>("check_document", { path, text }, options),
+	/**
+	 * What is in a document's text: its steps, inputs and problems. It runs nothing, and reads no file but
+	 * the config.
+	 */
+	inspect: (path: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<Inspection_Serialize>("inspect", { path, text }, options),
 	/** The page's commands become the native menu. */
 	setMenu: (commands: MenuCommand_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_menu", { commands }, options),
+	/** Whether something isn't saved. While that is so, the page is asked before the window closes. */
+	setUnsaved: (unsaved: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_unsaved", { unsaved }, options),
+	/** Ends the app. The page calls it once it has been asked, and the person has answered. */
+	leave: (options?: InvokeOptions) => __TAURI_INVOKE<void>("leave", undefined, options),
 	/** The page is drawn and can be used. */
 	pageReady: (options?: InvokeOptions) => __TAURI_INVOKE<void>("page_ready", undefined, options),
 	/** Which engines there are. It takes a moment: each one is asked for its version. */
@@ -53,6 +81,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	leaveAsked: makeEvent<LeaveAsked, LeaveAsked>("leave-asked"),
 	menuChosen: makeEvent<MenuChosen, MenuChosen>("menu-chosen"),
 	runNews: makeEvent<RunNews_Serialize, RunNews_Deserialize>("run-news"),
 };
@@ -128,20 +157,9 @@ export type Answer_Serialize = {
 	otherwise: string,
 };
 
-export type AppInfo = AppInfo_Serialize | AppInfo_Deserialize;
-
-export type AppInfo_Deserialize = {
+export type AppInfo = {
 	version: string,
 	platform: Platform,
-	/**  The folder that is open, with `~` for the home folder. */
-	folder?: string | null,
-};
-
-export type AppInfo_Serialize = {
-	version: string,
-	platform: Platform,
-	/**  The folder that is open, with `~` for the home folder. */
-	folder: string | null,
 };
 
 export type Attempt = Attempt_Serialize | Attempt_Deserialize;
@@ -191,6 +209,23 @@ export type Bar_Serialize = {
 	status: StepStatus,
 };
 
+/**  Which list of the step around it (or of the document) a step is in. */
+export type Branch = "effects" | "finally" | "then" | "else" | "body";
+
+export type ChangedFile = ChangedFile_Serialize | ChangedFile_Deserialize;
+
+export type ChangedFile_Deserialize = {
+	path: string,
+	/**  What is in it now. Nothing if it is gone, or isn't text any more. */
+	now?: FileText | null,
+};
+
+export type ChangedFile_Serialize = {
+	path: string,
+	/**  What is in it now. Nothing if it is gone, or isn't text any more. */
+	now: FileText | null,
+};
+
 /**
  *  First what is `gone` is taken out. Then each of `put`, in order, takes the place of the one with
  *  its key, or, if there is none, comes after the one that `after` names, or first without it.
@@ -235,6 +270,28 @@ export type Colors = {
 	error: string,
 };
 
+export type Condition = Condition_Serialize | Condition_Deserialize;
+
+export type Condition_Deserialize = {
+	/**  `if` or `while`. */
+	field: string,
+	/**  `cel`, `model` or `decision`. */
+	mode: string,
+	/**  The expression, or the question. */
+	text?: Text | null,
+	span: Span,
+};
+
+export type Condition_Serialize = {
+	/**  `if` or `while`. */
+	field: string,
+	/**  `cel`, `model` or `decision`. */
+	mode: string,
+	/**  The expression, or the question. */
+	text: Text | null,
+	span: Span,
+};
+
 /**  A question that decides what runs, with every time it was asked. */
 export type Decision = Decision_Serialize | Decision_Deserialize;
 
@@ -272,6 +329,23 @@ export type Decision_Serialize = {
 	times: Answer_Serialize[],
 };
 
+/**  `each: {in: input.languages, as: language}` */
+export type Each = Each_Serialize | Each_Deserialize;
+
+/**  `each: {in: input.languages, as: language}` */
+export type Each_Deserialize = {
+	/**  The path of the list. `None` for anything else that is written there. */
+	in?: string | null,
+	as: string,
+};
+
+/**  `each: {in: input.languages, as: language}` */
+export type Each_Serialize = {
+	/**  The path of the list. `None` for anything else that is written there. */
+	in: string | null,
+	as: string,
+};
+
 export type EngineInfo = EngineInfo_Serialize | EngineInfo_Deserialize;
 
 export type EngineInfo_Deserialize = {
@@ -307,6 +381,182 @@ export type Engines_Deserialize = {
 export type Engines_Serialize = {
 	electricity: EngineInfo_Serialize | null,
 	cof: EngineInfo_Serialize | null,
+};
+
+export type Example = {
+	/**  `learn/loop` */
+	name: string,
+	/**  `learn`, `patterns`, ...: the first part of its name. */
+	category: string,
+	/**  What it does, in a sentence. */
+	about: string,
+};
+
+/**  A key of a step and its value. */
+export type Field = {
+	name: string,
+	key: Span,
+	value: Span,
+	alias: boolean,
+};
+
+export type FileKind = 
+/**  It has `effects`. */
+"document" | 
+/**  Text that a document names with `file:`, or that is in a folder `prompts`. */
+"prompt" | 
+/**  Any other YAML or JSON in a folder `tests`. */
+"test";
+
+/**  A file's text as the editor has it: every line ends with `\n`. */
+export type FileText = {
+	text: string,
+	version: Version,
+};
+
+/**  `text` in place of what `span` covers. */
+export type Fix = {
+	span: Span,
+	text: string,
+};
+
+/**  One after the other, or side by side. */
+export type Flow = "chain" | "tree";
+
+export type Folder = Folder_Serialize | Folder_Deserialize;
+
+export type Folder_Deserialize = {
+	/**  The last part of its path. */
+	name: string,
+	/**  The branch, when it is in a Git repository. */
+	branch?: string | null,
+	/**  By path, as they are listed: the files of a folder before the folders in it. */
+	files: ProjectFile[],
+	/**  There is more in the folder than is looked at. */
+	cut: boolean,
+};
+
+export type Folder_Serialize = {
+	/**  The last part of its path. */
+	name: string,
+	/**  The branch, when it is in a Git repository. */
+	branch: string | null,
+	/**  By path, as they are listed: the files of a folder before the folders in it. */
+	files: ProjectFile[],
+	/**  There is more in the folder than is looked at. */
+	cut: boolean,
+};
+
+export type Input = Input_Serialize | Input_Deserialize;
+
+export type Input_Deserialize = {
+	name: string,
+	/**  Whether it is under `interface.inputs`, or only read. */
+	declared: boolean,
+	type?: string | null,
+	required: boolean,
+	/**  As JSON. */
+	default?: string | null,
+	description?: string | null,
+	document_path: string,
+	span: Span,
+};
+
+export type Input_Serialize = {
+	name: string,
+	/**  Whether it is under `interface.inputs`, or only read. */
+	declared: boolean,
+	type: string | null,
+	required: boolean,
+	/**  As JSON. */
+	default: string | null,
+	description: string | null,
+	document_path: string,
+	span: Span,
+};
+
+export type Inspection = Inspection_Serialize | Inspection_Deserialize;
+
+export type Inspection_Deserialize = {
+	outline: Outline_Deserialize,
+	inputs: Input_Deserialize[],
+	/**  What a check says: its errors, then its warnings. */
+	problems: Problem_Deserialize[],
+	/**  What `cof` runs and electricity can't. */
+	unsupported: Unsupported_Deserialize[],
+};
+
+export type Inspection_Serialize = {
+	outline: Outline_Serialize,
+	inputs: Input_Serialize[],
+	/**  What a check says: its errors, then its warnings. */
+	problems: Problem_Serialize[],
+	/**  What `cof` runs and electricity can't. */
+	unsupported: Unsupported_Serialize[],
+};
+
+export type Key = Key_Serialize | Key_Deserialize;
+
+export type Key_Deserialize = {
+	name: string,
+	/**  What it is for. Not every key says it. */
+	about?: string | null,
+	/**  A step or a document isn't complete without it. */
+	required: boolean,
+	/**  The texts that can be its value, if it can only be one of a few. */
+	values: string[],
+	/**  The keys that its value has, or each item of its list: their name in the vocabulary. */
+	keys?: string | null,
+	/**  Whether its value is a list. */
+	list: boolean,
+};
+
+export type Key_Serialize = {
+	name: string,
+	/**  What it is for. Not every key says it. */
+	about: string | null,
+	/**  A step or a document isn't complete without it. */
+	required: boolean,
+	/**  The texts that can be its value, if it can only be one of a few. */
+	values: string[],
+	/**  The keys that its value has, or each item of its list: their name in the vocabulary. */
+	keys: string | null,
+	/**  Whether its value is a list. */
+	list: boolean,
+};
+
+/**
+ *  The window should close, or the app quit, while the page has changes that aren't saved. The page
+ *  asks the person, and calls `leave`.
+ */
+export type LeaveAsked = null;
+
+export type Limit = {
+	/**  The key, `max_iterations`. */
+	name: string,
+	value: number,
+	span: Span,
+};
+
+/**  What is different from what the page knows. */
+export type Look = Look_Serialize | Look_Deserialize;
+
+/**  What is different from what the page knows. */
+export type Look_Deserialize = {
+	/**  The folder, if what is shown of it changed. */
+	folder?: Folder_Deserialize | null,
+	/**  Whether what is in one of the folder's files changed, open or not: a document may use it. */
+	contents_changed: boolean,
+	changed: ChangedFile_Deserialize[],
+};
+
+/**  What is different from what the page knows. */
+export type Look_Serialize = {
+	/**  The folder, if what is shown of it changed. */
+	folder: Folder_Serialize | null,
+	/**  Whether what is in one of the folder's files changed, open or not: a document may use it. */
+	contents_changed: boolean,
+	changed: ChangedFile_Serialize[],
 };
 
 /**  The person chose a command in the native menu. */
@@ -359,6 +609,50 @@ export type News_Serialize =
 ({ run: RunView_Serialize }) & { run_change?: never; runs?: never; runs_change?: never } | ({ run_change: RunChange_Serialize }) & { run?: never; runs?: never; runs_change?: never } | 
 /**  The list that was asked for. */
 ({ runs: RunList_Serialize }) & { run?: never; run_change?: never; runs_change?: never } | ({ runs_change: RunListChange_Serialize }) & { run?: never; run_change?: never; runs?: never };
+
+/**  A file that is open in the page, as it was read or written last. */
+export type OpenFile = {
+	path: string,
+	version: Version,
+};
+
+export type OpenedFolder = OpenedFolder_Serialize | OpenedFolder_Deserialize;
+
+export type OpenedFolder_Deserialize = {
+	/**  With `~` for the home folder. */
+	path: string,
+	folder: Folder_Deserialize,
+};
+
+export type OpenedFolder_Serialize = {
+	/**  With `~` for the home folder. */
+	path: string,
+	folder: Folder_Serialize,
+};
+
+export type Outline = Outline_Serialize | Outline_Deserialize;
+
+export type Outline_Deserialize = {
+	name?: Text | null,
+	/**  How the document's own steps run. */
+	flow: Flow,
+	fields: Field[],
+	steps: Step_Deserialize[],
+	reads: Read_Deserialize[],
+	/**  How far a text was read that doesn't parse. */
+	read_to?: Position | null,
+};
+
+export type Outline_Serialize = {
+	name: Text | null,
+	/**  How the document's own steps run. */
+	flow: Flow,
+	fields: Field[],
+	steps: Step_Serialize[],
+	reads: Read_Serialize[],
+	/**  How far a text was read that doesn't parse. */
+	read_to: Position | null,
+};
 
 export type PassWord = "pass" | "plan";
 
@@ -428,6 +722,55 @@ export type PlannedStep_Serialize = {
 /**  Which system it is, for its keys and its window buttons. */
 export type Platform = "macos" | "windows" | "linux";
 
+/**  Lines and columns count from 0, columns in characters; `offset` is in bytes. */
+export type Position = {
+	line: number,
+	column: number,
+	offset: number,
+};
+
+export type Problem = Problem_Serialize | Problem_Deserialize;
+
+export type Problem_Deserialize = {
+	/**
+	 *  What kind of problem it is, in the word that `cof check --json` has for it:
+	 *  `unknown-key`. Later versions have more of them, so one that isn't known
+	 *  is like `other`.
+	 */
+	code: string,
+	severity: Severity,
+	message: string,
+	document_path: string,
+	span?: Span | null,
+	/**  Only `check` can say it: a file that isn't there, or documents that use each other. */
+	needs_disk: boolean,
+	/**  The one edit that puts it right. */
+	fix?: Fix | null,
+};
+
+export type Problem_Serialize = {
+	/**
+	 *  What kind of problem it is, in the word that `cof check --json` has for it:
+	 *  `unknown-key`. Later versions have more of them, so one that isn't known
+	 *  is like `other`.
+	 */
+	code: string,
+	severity: Severity,
+	message: string,
+	document_path: string,
+	span: Span | null,
+	/**  Only `check` can say it: a file that isn't there, or documents that use each other. */
+	needs_disk: boolean,
+	/**  The one edit that puts it right. */
+	fix: Fix | null,
+};
+
+export type ProjectFile = {
+	/**  Its path in the folder, with `/` on every system: what the page calls it by. */
+	path: string,
+	kind: FileKind,
+};
+
 export type Put<T> = Put_Serialize<T> | Put_Deserialize<T>;
 
 export type Put_Deserialize<T> = {
@@ -439,6 +782,8 @@ export type Put_Serialize<T> = {
 	after: string | null,
 	item: T,
 };
+
+export type Read = Read_Serialize | Read_Deserialize;
 
 export type ReadValue = ReadValue_Serialize | ReadValue_Deserialize;
 
@@ -462,6 +807,24 @@ export type ReadValue_Serialize = {
 	short: string,
 	/**  `1.2 kB` */
 	size: string,
+};
+
+export type Read_Deserialize = {
+	/**  As it is written, `prime.fetch.value`. */
+	path: string,
+	/**  The step whose result it is. `None` for an input, and for what no step writes. */
+	step?: string | null,
+	document_path: string,
+	span: Span,
+};
+
+export type Read_Serialize = {
+	/**  As it is written, `prime.fetch.value`. */
+	path: string,
+	/**  The step whose result it is. `None` for an input, and for what no step writes. */
+	step: string | null,
+	document_path: string,
+	span: Span,
 };
 
 /**  What is different from the last time. What isn't there is as it was. */
@@ -767,12 +1130,22 @@ export type Settings_Serialize = {
 	keep_runs: number,
 };
 
+export type Severity = "error" | "warning";
+
 /**  A value in full. */
 export type Shown = {
 	text: string,
 	/**  It is JSON, not a text. */
 	is_json: boolean,
 };
+
+/**  From `start` up to, not including, `end`. */
+export type Span = {
+	start: Position,
+	end: Position,
+};
+
+export type Step = Step_Serialize | Step_Deserialize;
 
 /**  All of one step. */
 export type StepDetail = StepDetail_Serialize | StepDetail_Deserialize;
@@ -910,6 +1283,76 @@ export type StepStatus = "waiting" | "running" | "done" | "failed" |
 /**  In the branch that wasn't chosen. */
 "not-taken" | "cancelled";
 
+export type Step_Deserialize = {
+	/**  Its `type`, or empty for a step without one. */
+	kind: string,
+	name?: Text | null,
+	branch: Branch,
+	/**  Where it is in the document, `effects[1].then[0]`: the step's id. */
+	document_path: string,
+	/**  Where its result is in the state, `prime.triage.fix`. */
+	state_path?: string | null,
+	span: Span,
+	/**  Whether it is written elsewhere and only used here. */
+	alias: boolean,
+	fields: Field[],
+	/**  How the steps in it run, or a loop's passes. */
+	flow: Flow,
+	/**  What a loop goes over. */
+	each?: Each_Deserialize | null,
+	/**  The passes that a loop makes before its `while` is asked. `None` if that isn't written. */
+	min_iterations?: number | null,
+	/**  The tool that a `tool` runs. */
+	provider?: string | null,
+	/**  What an `if` or a `while` asks. */
+	condition?: Condition_Deserialize | null,
+	limits: Limit[],
+	reads: Read_Deserialize[],
+	/**  The document that a `use` runs. */
+	uses?: Used | null,
+	/**
+	 *  The file of the open folder that the step is written in, if it isn't the document itself but
+	 *  one that it uses. Its places are in that file. `../a.yml` is outside the folder.
+	 */
+	file?: string | null,
+	steps: Step_Deserialize[],
+};
+
+export type Step_Serialize = {
+	/**  Its `type`, or empty for a step without one. */
+	kind: string,
+	name: Text | null,
+	branch: Branch,
+	/**  Where it is in the document, `effects[1].then[0]`: the step's id. */
+	document_path: string,
+	/**  Where its result is in the state, `prime.triage.fix`. */
+	state_path: string | null,
+	span: Span,
+	/**  Whether it is written elsewhere and only used here. */
+	alias: boolean,
+	fields: Field[],
+	/**  How the steps in it run, or a loop's passes. */
+	flow: Flow,
+	/**  What a loop goes over. */
+	each: Each_Serialize | null,
+	/**  The passes that a loop makes before its `while` is asked. `None` if that isn't written. */
+	min_iterations: number | null,
+	/**  The tool that a `tool` runs. */
+	provider: string | null,
+	/**  What an `if` or a `while` asks. */
+	condition: Condition_Serialize | null,
+	limits: Limit[],
+	reads: Read_Serialize[],
+	/**  The document that a `use` runs. */
+	uses: Used | null,
+	/**
+	 *  The file of the open folder that the step is written in, if it isn't the document itself but
+	 *  one that it uses. Its places are in that file. `../a.yml` is outside the folder.
+	 */
+	file: string | null,
+	steps: Step_Serialize[],
+};
+
 /**  Something worth telling of the run. */
 export type StoryLine = StoryLine_Serialize | StoryLine_Deserialize;
 
@@ -936,6 +1379,11 @@ export type StoryLine_Serialize = {
 };
 
 export type StorySign = "start" | "end" | "decision" | "loop" | "plan" | "failed" | "handled" | "report" | "warning";
+
+export type Text = {
+	text: string,
+	span: Span,
+};
 
 /**  One theme, as the page gets it: its colours are `#rrggbb`, under osi's names for the roles. */
 export type Theme = {
@@ -1002,6 +1450,38 @@ export type Totals_Serialize = {
 	/**  When it is likely to end, by the clock. */
 	eta: string | null,
 };
+
+export type Unsupported = Unsupported_Serialize | Unsupported_Deserialize;
+
+export type UnsupportedKind = "tool" | "adapter" | "field" | "format";
+
+export type Unsupported_Deserialize = {
+	kind: UnsupportedKind,
+	name: string,
+	/**  The sentence that a run is refused with. */
+	message: string,
+	document_path: string,
+	span?: Span | null,
+};
+
+export type Unsupported_Serialize = {
+	kind: UnsupportedKind,
+	name: string,
+	/**  The sentence that a run is refused with. */
+	message: string,
+	document_path: string,
+	span: Span | null,
+};
+
+export type Used = {
+	by: UsedBy,
+	/**  The path, or the library's name for it. */
+	document: Text,
+};
+
+export type UsedBy = "path" | "ref" | 
+/**  The old name for either. */
+"orchestration" | "inline";
 
 /**  One value. */
 export type ValueDetail = ValueDetail_Serialize | ValueDetail_Deserialize;
@@ -1107,6 +1587,15 @@ export type Values_Serialize = {
 	rows: ValueRow_Serialize[],
 };
 
+/**
+ *  Which content a file had: a digest of its bytes, so that a file that was only touched, or changed
+ *  and changed back, is still the same.
+ */
+export type Version = string;
+
+/**  What came of a write. */
+export type Written = Written_Serialize | Written_Deserialize;
+
 /**  Steps that a model wrote while the run went. */
 export type WrittenPlan = WrittenPlan_Serialize | WrittenPlan_Deserialize;
 
@@ -1155,6 +1644,22 @@ export type WrittenPlan_Serialize = {
 	by: string | null,
 	model: string | null,
 };
+
+/**  What came of a write. */
+export type Written_Deserialize = { result: "saved"; version: Version } | 
+/**
+ *  Nothing was written: the file isn't what the page has seen. `now` is what is there, or
+ *  nothing if the file is gone.
+ */
+{ result: "changed"; now?: FileText | null };
+
+/**  What came of a write. */
+export type Written_Serialize = { result: "saved"; version: Version } | 
+/**
+ *  Nothing was written: the file isn't what the page has seen. `now` is what is there, or
+ *  nothing if the file is gone.
+ */
+{ result: "changed"; now: FileText | null };
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

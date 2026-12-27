@@ -10,7 +10,7 @@
 
 The model can decide what happens next: which branch to take, whether to try again, what to plan next. But every run starts from the same place, can only go where you drew the paths, and records each decision at the same spot in the [shadow state](#shadow-state). Circuitry puts the nondeterministic parts of an agent inside a deterministic frame.
 
-This page is the short tour. The **[Guidebook](docs/guidebook/README.md)** covers everything in fourteen chapters, also as a [PDF](docs/guidebook/circuitry-guidebook.pdf) and an [EPUB](docs/guidebook/circuitry-guidebook.epub).
+This page is the short tour. The **[Guidebook](docs/guidebook/README.md)** starts with a first run and covers everything in twenty chapters, also as a [PDF](docs/guidebook/circuitry-guidebook.pdf) and an [EPUB](docs/guidebook/circuitry-guidebook.epub).
 
 ## Install and run
 
@@ -33,7 +33,11 @@ Hello, World. I've been told I have a personality. …
 Totals: 2.6s  ·  2 effects  ·  ↑17 ↓79 tok
 ```
 
-The script installs the newest `main`. [Releases](https://github.com/KenanKStipek/circuitry/releases) have a wheel of each version, and two previews as single binaries for macOS and Linux: `osi`, which shows a run in the terminal, and `electricity`, which runs many orchestrations without Python.
+The script installs the newest `main`. [Releases](https://github.com/KenanKStipek/circuitry/releases) have a wheel of each version, and two previews as single binaries: `osi`, which shows a run in the terminal, for macOS and Linux, and `electricity`, which runs many orchestrations without Python, for macOS, Linux and, after 0.3.0, Windows. On Windows, this installs the newest `electricity` in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/kenankstipek/circuitry/main/scripts/install.ps1 | iex
+```
 
 `man cof` (or `cof man [COMMAND]`, which works even where `MANPATH` doesn't reach the installed pages) has the full reference: every command's own page, with its options, environment variables, files, exit status, and examples.
 
@@ -115,7 +119,7 @@ effects:
 cof run fix.yml -e repo=. -e issue="parse_duration fails on 1h30m"   # it edits files: use a branch
 ```
 
-The model sees the real test output, and the loop's condition reads the latest test result from the shadow state to decide whether to go again. [Chapter 14](docs/guidebook/14-issue-to-pull-request.md) grows this into the whole agent: triage, context gathering, a plan, and a pull request.
+The model sees the real test output, and the loop's condition reads the latest test result from the shadow state to decide whether to go again. [Chapter 20](docs/guidebook/20-issue-to-pull-request.md) grows this into the whole agent: triage, context gathering, a plan, and a pull request.
 
 ## The language
 
@@ -138,13 +142,13 @@ result = run_orchestration(orchestration_path="triage.yml", state={"issue": "par
 print(result.ok, result.state["prime"]["reply"]["value"])
 ```
 
-`circuitry-mcp` serves the same runtime over MCP, so a Claude Code or Claude Desktop session can run an orchestration and act as its model. See [Surfaces](docs/guidebook/12-surfaces.md).
+`circuitry-mcp` serves the same runtime over MCP, so a Claude Code or Claude Desktop session can run an orchestration and act as its model. See [Embedding](docs/guidebook/19-embedding.md).
 
 ## Read next
 
 | | |
 | --- | --- |
-| [Guidebook](docs/guidebook/README.md) | every primitive in three acts: [Basics](docs/guidebook/README.md#part-i--basics-the-machine), [Cybernetics](docs/guidebook/README.md#part-ii--cybernetics-the-machine-steering-itself), [The machine in the world](docs/guidebook/README.md#part-iii--the-machine-in-the-world) |
+| [Guidebook](docs/guidebook/README.md) | the whole language, one part at a time: [First run](docs/guidebook/01-first-run.md), [The machine](docs/guidebook/README.md#part-i-the-machine), [The machine steering itself](docs/guidebook/README.md#part-ii-the-machine-steering-itself), [Documents and models](docs/guidebook/README.md#part-iii-documents-and-models), [Running it](docs/guidebook/README.md#part-iv-running-it) |
 | [Orchestration reference](docs/orchestration-reference.md) | every field of every effect |
 | [Grammar](docs/guidebook/grammar.md) | the formal grammar |
 | [Architecture](docs/architecture.md) | how it is built, design principles, and where the code lives |

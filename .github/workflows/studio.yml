@@ -11,12 +11,19 @@ on:
       - "electricity/crates/**"
       - "electricity/Cargo.toml"
       - "electricity/vendor/**"
+      # The page's tests use recordings of the bundled documents.
+      - "src/circuitry/curation/**"
       - ".github/workflows/studio.yml"
   push:
     branches:
       - main
       - master
     paths: *paths
+
+# A push ends the run for the commit before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

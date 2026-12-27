@@ -46,13 +46,26 @@ pub enum ReadError {
     },
     /// A JSON object defines the same key twice — `message` matches
     /// `core/json_load.py`'s `DuplicateKeyError` word for word.
-    DuplicateKey { message: String },
+    DuplicateKey {
+        message: String,
+        /// In a box: every level of nesting has room for a whole `ReadError`
+        /// on the stack.
+        place: Box<DuplicateKeyPlace>,
+    },
     /// Nesting beyond [`crate::MAX_DEPTH`] `{`/`[` levels deep. `pos` is
     /// the index of the opening bracket that would have exceeded the
     /// limit. Distinct from [`ReadError::Syntax`] on purpose — see the
     /// crate's module docs on why a caller must not treat the two the
     /// same way CPython's `RecursionError` and `JSONDecodeError` differ.
     Depth { pos: usize },
+}
+
+/// The object at `path` (`effects[0]`, empty for the text itself) has `key`
+/// twice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateKeyPlace {
+    pub path: String,
+    pub key: String,
 }
 
 impl fmt::Display for ReadError {
@@ -64,7 +77,7 @@ impl fmt::Display for ReadError {
                 lineno,
                 colno,
             } => write!(f, "{message}: line {lineno} column {colno} (char {pos})"),
-            ReadError::DuplicateKey { message } => write!(f, "{message}"),
+            ReadError::DuplicateKey { message, .. } => write!(f, "{message}"),
             ReadError::Depth { pos } => write!(
                 f,
                 "exceeded the maximum nesting depth of {} at char {pos}",
@@ -188,12 +201,7 @@ fn materialize_duplicate_checked(raw: Raw, path: &str) -> Result<Value, ReadErro
             let mut result: Dict = Dict::new();
             for (key, value) in pairs {
                 if result.contains_key(&Value::Str(key.clone())) {
-                    let location = if path.is_empty() { "top level" } else { path };
-                    let message = format!(
-                        "duplicate key {} in {location}; JSON would silently keep only the last one",
-                        Value::Str(key).py_repr(),
-                    );
-                    return Err(ReadError::DuplicateKey { message });
+                    return Err(duplicate_key(path, key));
                 }
                 let child_path = if path.is_empty() {
                     key.clone()
@@ -205,6 +213,22 @@ fn materialize_duplicate_checked(raw: Raw, path: &str) -> Result<Value, ReadErro
             }
             Ok(Value::Dict(result))
         }
+    }
+}
+
+/// Out of the recursion, whose frames would have room for all of its parts.
+fn duplicate_key(path: &str, key: String) -> ReadError {
+    let location = if path.is_empty() { "top level" } else { path };
+    let message = format!(
+        "duplicate key {} in {location}; JSON would silently keep only the last one",
+        Value::Str(key.clone()).py_repr(),
+    );
+    ReadError::DuplicateKey {
+        message,
+        place: Box::new(DuplicateKeyPlace {
+            path: path.to_string(),
+            key,
+        }),
     }
 }
 

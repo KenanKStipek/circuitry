@@ -3252,7 +3252,7 @@ def init_cmd(
 
     # No model, no network, no API key: `regex` is a bundled zero-dependency
     # plugin, so this runs immediately regardless of what adapter/model was
-    # just configured above. See docs/guidebook/04-configuration.md.
+    # just configured above. See docs/guidebook/11-configuration.md.
     hello_yaml = """interface:
   inputs:
     name:

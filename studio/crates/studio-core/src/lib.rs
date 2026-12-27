@@ -2,9 +2,13 @@
 //! shell (`app/src-tauri`) turns it into commands for the page.
 
 pub mod changes;
+pub mod document;
 pub mod engine;
+pub mod examples;
+pub mod files;
 mod palettes;
 pub mod places;
+pub mod project;
 pub mod run_detail;
 mod run_document;
 mod run_folder;
@@ -16,3 +20,4 @@ pub mod runs;
 pub mod settings;
 pub mod shell;
 pub mod themes;
+pub mod vocabulary;

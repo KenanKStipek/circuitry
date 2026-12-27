@@ -65,7 +65,7 @@ Key parameters:
   reached from this document may need — gated regardless of `trust_document` (#275). This
   call's own consent, never persisted to `cof trust`'s store; without it, a
   covered document refuses unless its digest was already consented there.
-  See [Capability consent](./guidebook/04-configuration.md#capability-consent-for-a-fetched-or-referenced-document).
+  See [Capability consent](./guidebook/12-trust.md#capability-consent-for-a-fetched-or-referenced-document).
 
 ### `run_shared_orchestration`
 
@@ -85,7 +85,7 @@ Key parameters:
   asset (or a `use: ref:` child it reaches) may need — this call's own
   consent, never persisted. Without it, the asset refuses unless its digest
   was already consented via `cof trust`. See
-  [Capability consent](./guidebook/04-configuration.md#capability-consent-for-a-fetched-or-referenced-document).
+  [Capability consent](./guidebook/12-trust.md#capability-consent-for-a-fetched-or-referenced-document).
 
 A fetched asset is limited: it may only set `runtime.complexity` and
 `runtime.state` (unless config sets `trust_orchestration_runtime`).

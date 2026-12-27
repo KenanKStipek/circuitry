@@ -12,9 +12,12 @@
 
 use crate::{CheckResult, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_platform::errors::{errno, strerror};
+use electricity_platform::paths::expanded_by_python;
+use electricity_platform::private_files::{is_link_loop, modified, st_mode};
 use electricity_value::{Dict, Value};
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------
 // Shared helpers (used by this file and env_vars.rs/hash.rs/uuid.rs)
@@ -75,18 +78,6 @@ pub(crate) fn as_bool(value: Option<&Value>, default: bool) -> bool {
     }
 }
 
-/// `exc.strerror`: the bare OS error message, without Rust's own
-/// `io::Error::to_string()` " (os error N)" suffix -- the same
-/// technique `electricity-config::config::strerror` uses (duplicated
-/// here: that crate isn't a dependency of this one).
-fn strerror(err: &io::Error) -> String {
-    let text = err.to_string();
-    match text.rfind(" (os error ") {
-        Some(idx) if text.ends_with(')') => text[..idx].to_string(),
-        _ => text,
-    }
-}
-
 /// CPython's `OSError.__str__` for an errno-carrying exception:
 /// `[Errno N] <strerror>: '<path>'`. The `py_class` this maps to is
 /// reproduced exactly for `ENOENT`/`EACCES`/`EISDIR`/`ENOTDIR`
@@ -95,7 +86,7 @@ fn strerror(err: &io::Error) -> String {
 /// issue #460's own acceptance text: "Reproduce ENOENT/EISDIR/EACCES/
 /// ENOTDIR exactly; compare the rest by location."
 pub(crate) fn os_error(err: &io::Error, path_display: &str) -> ToolError {
-    let errno = err.raw_os_error().unwrap_or(0);
+    let errno = errno(err).unwrap_or(0);
     let py_class = match errno {
         1 => PyExc::PermissionError,     // EPERM
         2 => PyExc::FileNotFoundError,   // ENOENT
@@ -127,55 +118,13 @@ pub(crate) struct FsPath {
     pub(crate) display: String,
 }
 
-fn split_components(raw: &str) -> (bool, Vec<String>) {
-    let mut absolute = false;
-    let mut parts = Vec::new();
-    for component in Path::new(raw).components() {
-        match component {
-            Component::RootDir => absolute = true,
-            Component::CurDir => {}
-            Component::ParentDir => parts.push("..".to_string()),
-            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
-            Component::Prefix(_) => {}
-        }
-    }
-    (absolute, parts)
-}
-
-fn render_path(absolute: bool, parts: &[String]) -> String {
-    if absolute {
-        if parts.is_empty() {
-            "/".to_string()
-        } else {
-            format!("/{}", parts.join("/"))
-        }
-    } else if parts.is_empty() {
-        ".".to_string()
-    } else {
-        parts.join("/")
-    }
-}
-
 /// `Path(raw).expanduser()` -- only the plain `~` (current user's own
 /// `$HOME`) form is substituted; a `~username` form is left unchanged
 /// (a documented, narrow divergence from `pwd`-backed resolution of
 /// another account's home directory, never exercised by a hermetic
 /// test run under a temp `$HOME`).
 pub(crate) fn expand_user_path(raw: &str) -> FsPath {
-    let (mut absolute, mut parts) = split_components(raw);
-    if !absolute && parts.first().map(String::as_str) == Some("~") {
-        if let Ok(home) = std::env::var("HOME") {
-            if !home.is_empty() {
-                let (home_absolute, home_parts) = split_components(&home);
-                parts.remove(0);
-                let mut merged = home_parts;
-                merged.extend(parts);
-                parts = merged;
-                absolute = home_absolute;
-            }
-        }
-    }
-    let display = render_path(absolute, &parts);
+    let display = expanded_by_python(raw);
     FsPath {
         buf: PathBuf::from(&display),
         display,
@@ -541,7 +490,6 @@ pub(crate) fn universal_newlines(text: &str) -> String {
 }
 
 fn stat_dict(path: &Path, display: &str, metadata: &std::fs::Metadata) -> Result<Value, ToolError> {
-    use std::os::unix::fs::MetadataExt;
     let mut dict = Dict::new();
     dict.insert(
         Value::Str("size".to_string()),
@@ -553,7 +501,7 @@ fn stat_dict(path: &Path, display: &str, metadata: &std::fs::Metadata) -> Result
     );
     dict.insert(
         Value::Str("mode".to_string()),
-        Value::from(metadata.mode() as i64),
+        Value::from(st_mode(path, metadata) as i64),
     );
     dict.insert(
         Value::Str("is_dir".to_string()),
@@ -569,12 +517,12 @@ fn stat_dict(path: &Path, display: &str, metadata: &std::fs::Metadata) -> Result
 /// `int(st_mtime)` -- Python's own truncation toward zero of the
 /// *float* seconds-since-epoch, which for a pre-1970 timestamp with a
 /// nonzero fractional (nanosecond) part gives a *less* negative result
-/// than `st_mtime`'s own whole-seconds part (`MetadataExt::mtime()`,
-/// always rounded toward negative infinity: the kernel's `tv_nsec` is
-/// never negative, so `tv_sec` alone floors the true value).
+/// than the whole-seconds part alone (always rounded toward negative
+/// infinity: the kernel's `tv_nsec` is never negative, so `tv_sec` alone
+/// floors the true value).
 fn py_mtime(metadata: &std::fs::Metadata) -> i64 {
-    use std::os::unix::fs::MetadataExt;
-    truncate_toward_zero(metadata.mtime(), metadata.mtime_nsec())
+    let (seconds, nanos) = modified(metadata);
+    truncate_toward_zero(seconds, nanos)
 }
 
 /// The pure arithmetic `py_mtime` applies -- split out so a test can
@@ -590,23 +538,25 @@ fn truncate_toward_zero(seconds: i64, nanos: i64) -> i64 {
     }
 }
 
+/// The numbers of a [`errno`] that say that nothing is there.
+const ENOENT: i32 = 2;
+const EBADF: i32 = 9;
+const ENOTDIR: i32 = 20;
+
 /// The errno set `pathlib.Path.exists`/`is_file`/`is_dir` (CPython
 /// 3.11/3.12; 3.13 swallows every `OSError` instead, a documented
 /// narrowing -- `docs/spec/tools-adapters-plugins.md` §2.3) re-raise
 /// *through*, rather than reporting `False` for: everything except a
 /// missing path, a path through a non-directory, a bad descriptor or
 /// too many symlink levels.
-fn ignorable_stat_errno(errno: i32) -> bool {
-    matches!(
-        errno,
-        libc::ENOENT | libc::ENOTDIR | libc::EBADF | libc::ELOOP
-    )
+fn ignorable_stat_error(err: &io::Error) -> bool {
+    matches!(errno(err), Some(ENOENT | ENOTDIR | EBADF)) || is_link_loop(err)
 }
 
 pub(crate) fn py_exists(path: &Path, display: &str) -> Result<bool, ToolError> {
     match std::fs::metadata(path) {
         Ok(_) => Ok(true),
-        Err(err) if ignorable_stat_errno(err.raw_os_error().unwrap_or(-1)) => Ok(false),
+        Err(err) if ignorable_stat_error(&err) => Ok(false),
         Err(err) => Err(os_error(&err, display)),
     }
 }
@@ -614,7 +564,7 @@ pub(crate) fn py_exists(path: &Path, display: &str) -> Result<bool, ToolError> {
 pub(crate) fn py_is_dir(path: &Path, display: &str) -> Result<bool, ToolError> {
     match std::fs::metadata(path) {
         Ok(metadata) => Ok(metadata.is_dir()),
-        Err(err) if ignorable_stat_errno(err.raw_os_error().unwrap_or(-1)) => Ok(false),
+        Err(err) if ignorable_stat_error(&err) => Ok(false),
         Err(err) => Err(os_error(&err, display)),
     }
 }
@@ -622,7 +572,7 @@ pub(crate) fn py_is_dir(path: &Path, display: &str) -> Result<bool, ToolError> {
 pub(crate) fn py_is_file(path: &Path, display: &str) -> Result<bool, ToolError> {
     match std::fs::metadata(path) {
         Ok(metadata) => Ok(metadata.is_file()),
-        Err(err) if ignorable_stat_errno(err.raw_os_error().unwrap_or(-1)) => Ok(false),
+        Err(err) if ignorable_stat_error(&err) => Ok(false),
         Err(err) => Err(os_error(&err, display)),
     }
 }
@@ -639,7 +589,7 @@ pub(crate) fn mkdir_parents(path: &Path) -> Result<(), ToolError> {
     let display = path.to_string_lossy().into_owned();
     match std::fs::create_dir(path) {
         Ok(()) => Ok(()),
-        Err(err) if err.raw_os_error() == Some(libc::ENOENT) => match path.parent() {
+        Err(err) if errno(&err) == Some(ENOENT) => match path.parent() {
             Some(parent) if parent != path && !parent.as_os_str().is_empty() => {
                 mkdir_parents(parent)?;
                 match std::fs::create_dir(path) {
@@ -856,6 +806,7 @@ impl ToolPlugin for FsPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_platform::test_support::{HOME_VARIABLE, symlink};
     use electricity_value::CancellationToken;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -1122,7 +1073,7 @@ mod tests {
         let dir = TempDir::new();
         let target = dir.0.join("target");
         let link = dir.0.join("link");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
+        symlink(&target, &link);
         let path_str = link.to_str().unwrap().to_string();
         let result = run(dict(vec![
             ("mode", Value::from("exists")),
@@ -1139,7 +1090,7 @@ mod tests {
         let target = dir.0.join("target");
         std::fs::create_dir(&target).unwrap();
         let link = dir.0.join("link");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
+        symlink(&target, &link);
         let path_str = link.to_str().unwrap().to_string();
         let err = run(dict(vec![
             ("mode", Value::from("delete")),
@@ -1208,25 +1159,23 @@ mod tests {
         // of the suite (or another thread) might read concurrently in
         // a way this test would otherwise race.
         let dir = TempDir::new();
-        let previous = std::env::var("HOME").ok();
+        let previous = std::env::var(HOME_VARIABLE).ok();
         unsafe {
-            std::env::set_var("HOME", &dir.0);
+            std::env::set_var(HOME_VARIABLE, &dir.0);
         }
         let resolved = expand_user_path("~/x.txt");
         match previous {
-            Some(home) => unsafe { std::env::set_var("HOME", home) },
-            None => unsafe { std::env::remove_var("HOME") },
+            Some(home) => unsafe { std::env::set_var(HOME_VARIABLE, home) },
+            None => unsafe { std::env::remove_var(HOME_VARIABLE) },
         }
-        assert_eq!(
-            resolved.display,
-            format!("{}/x.txt", dir.0.to_str().unwrap())
-        );
+        assert_eq!(resolved.display, dir.0.join("x.txt").display().to_string());
     }
 
     #[test]
     fn normalize_path_drops_dot_segments_and_trailing_slash() {
         let resolved = expand_user_path("foo/./bar/");
-        assert_eq!(resolved.display, "foo/bar");
+        let written = resolved.display.replace(std::path::MAIN_SEPARATOR, "/");
+        assert_eq!(written, "foo/bar");
     }
 
     #[test]
@@ -1251,6 +1200,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)] // Windows says that such a folder isn't there, so its file is blamed.
     #[tokio::test]
     async fn mkdir_dash_p_through_a_file_names_the_directory_that_actually_failed() {
         // `<root>/file.txt` is a regular file; `mkdir -p

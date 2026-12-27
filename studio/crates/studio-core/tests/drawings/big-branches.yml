@@ -1,0 +1,36 @@
+# Both branches contain a lot, and something comes after them.
+name: big-branches
+effects:
+  - {type: yield, name: goal, template: "{{input.goal}}"}
+  - type: if
+    name: kind
+    if: {mode: model, template: "Is this about code?"}
+    then:
+      - type: loop
+        name: fix
+        max_iterations: 3
+        while: {mode: cel, expr: "state.prime.test.value != 'passed'"}
+        body:
+          - {type: prompt, name: patch, template: "Patch {{input.goal}}"}
+          - {type: tool, name: test, provider: pytest}
+      - {type: prompt, name: explain, template: "Explain the patch."}
+    else:
+      - {type: tool, name: search, provider: web_search, params: {query: "{{input.goal}}"}}
+      - type: dynamic
+        name: views
+        flow: tree
+        effects:
+          - {type: prompt, name: for, template: "Argue for it."}
+          - {type: prompt, name: against, template: "Argue against it."}
+      - {type: prompt, name: weigh, template: "Weigh them."}
+  - {type: prompt, name: title, template: "Give it a title."}
+  - type: if
+    name: long
+    if: {mode: model, template: "Is it long?"}
+    then:
+      - {type: prompt, name: shorten, template: "Shorten it."}
+      - {type: prompt, name: shorten_more, template: "Shorten it more."}
+      - {type: prompt, name: polish, template: "Polish it."}
+      - {type: prompt, name: check, template: "Check it."}
+      - {type: prompt, name: sign, template: "Sign it."}
+  - {type: report, name: done, message: "Done"}

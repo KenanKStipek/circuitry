@@ -33,6 +33,8 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple
 
+from .finding import Finding, Replace
+
 __all__ = [
     "CANONICAL_EFFECT_TYPES",
     "DEPRECATED_EFFECT_TYPE_ALIASES",
@@ -198,10 +200,18 @@ def _check_prompt_needs_merge_template(
         else "this prompt's own split.budget_tokens splits it"
     )
     warnings.append(
-        f"{label}: {reason} and prompt_type "
-        f"'{prompt_type}' has no split.merge.template — a split over budget will "
-        "record no_merge and run as-is (or fail under on_failure: fail)."
+        Finding(
+            f"{label}: {reason} and prompt_type "
+            f"'{prompt_type}' has no split.merge.template — a split over budget will "
+            "record no_merge and run as-is (or fail under on_failure: fail).",
+            "missing-merge-template",
+            where,
+        )
     )
+
+
+def _path(where: str) -> str:
+    return "" if where == "top level" else where
 
 
 def _is_loop(effect: Mapping[str, Any]) -> bool:
@@ -355,7 +365,7 @@ def _check_loop_references(
                 )
                 if warning is not None:
                     seen.add(key)
-                    warnings.append(warning)
+                    warnings.append(Finding(warning, "loop-reference", where))
 
         for name in partial_references(text):
             head, sep, rest = name.partition(".")
@@ -377,7 +387,7 @@ def _check_loop_references(
                 )
                 if warning is not None:
                     seen.add(key)
-                    warnings.append(warning)
+                    warnings.append(Finding(warning, "loop-reference", where))
 
 
 def _check_effect(
@@ -393,8 +403,14 @@ def _check_effect(
     canonical = DEPRECATED_EFFECT_TYPE_ALIASES.get(effect_type)
     if canonical is not None:
         warnings.append(
-            f"{where}: type '{effect_type}' is a deprecated alias — "
-            f"write 'type: {canonical}'. Both parse; only '{canonical}' is documented."
+            Finding(
+                f"{where}: type '{effect_type}' is a deprecated alias — "
+                f"write 'type: {canonical}'. Both parse; only '{canonical}' is documented.",
+                "deprecated",
+                where,
+                key="type",
+                fix=Replace(canonical),
+            )
         )
 
     _check_flow(effect.get("flow"), where=where, warnings=warnings)
@@ -402,10 +418,15 @@ def _check_effect(
     name = effect.get("name")
     if isinstance(name, str) and name.strip().lower() in TYPE_KEYWORDS:
         warnings.append(
-            f"{where}: effect is named '{name}', which is an effect-type keyword. "
-            "Name effects after the job they do (e.g. 'summarize_article'), not "
-            "after their type — generic names collide when two of them end up "
-            "siblings in the same scope."
+            Finding(
+                f"{where}: effect is named '{name}', which is an effect-type keyword. "
+                "Name effects after the job they do (e.g. 'summarize_article'), not "
+                "after their type — generic names collide when two of them end up "
+                "siblings in the same scope.",
+                "generic-name",
+                where,
+                key="name",
+            )
         )
 
     _check_loop_references(effect, where=where, warnings=warnings, loops=loops)
@@ -415,20 +436,30 @@ def _check_effect(
 
     if effect_type == "loop" and "min_iterations" in effect and isinstance(effect.get("each"), Mapping):
         warnings.append(
-            f"{where}: 'min_iterations' has no effect on an 'each' loop; it "
-            "only forces extra passes before a 'while' loop's condition is "
-            "checked. An 'each' loop always runs once per collection element."
+            Finding(
+                f"{where}: 'min_iterations' has no effect on an 'each' loop; it "
+                "only forces extra passes before a 'while' loop's condition is "
+                "checked. An 'each' loop always runs once per collection element.",
+                "no-effect",
+                where,
+                key="min_iterations",
+            )
         )
 
     if effect_type in ("if", "conditional") and "threshold" in effect:
         warnings.append(
-            f"{where}: 'threshold' has no effect — the built-in evaluator "
-            "reads a categorical yes/no with no calibrated confidence to cut, "
-            "so it is recorded on meta.threshold and never consulted. "
-            "Deprecated: kept schema-valid only so existing documents that "
-            "set it keep passing; new documents should not set it. A decision "
-            "model's answer can be cut: 'mode: decision' takes a 'threshold' "
-            "inside the condition."
+            Finding(
+                f"{where}: 'threshold' has no effect — the built-in evaluator "
+                "reads a categorical yes/no with no calibrated confidence to cut, "
+                "so it is recorded on meta.threshold and never consulted. "
+                "Deprecated: kept schema-valid only so existing documents that "
+                "set it keep passing; new documents should not set it. A decision "
+                "model's answer can be cut: 'mode: decision' takes a 'threshold' "
+                "inside the condition.",
+                "no-effect",
+                where,
+                key="threshold",
+            )
         )
 
 
@@ -448,10 +479,14 @@ def _check_tool_args(params: Any, *, where: str, warnings: list[str]) -> None:
         if arg is None or isinstance(arg, (bool, int, float)):
             kind = "null" if arg is None else type(arg).__name__
             warnings.append(
-                f"{where}: params.args[{index}] is not a string — YAML read it "
-                f"as the {kind} {arg!r}, so the tool receives the text "
-                f"'{arg}'. Quote it to pass exactly what you wrote (unquoted, "
-                "YAML turns 0x1 into 1, off into false and -0 into 0)."
+                Finding(
+                    f"{where}: params.args[{index}] is not a string — YAML read it "
+                    f"as the {kind} {arg!r}, so the tool receives the text "
+                    f"'{arg}'. Quote it to pass exactly what you wrote (unquoted, "
+                    "YAML turns 0x1 into 1, off into false and -0 into 0).",
+                    "not-a-string",
+                    f"{where}.params.args[{index}]",
+                )
             )
 
 
@@ -461,6 +496,12 @@ def _check_flow(flow: Any, *, where: str, warnings: list[str]) -> None:
     canonical = DEPRECATED_FLOW_ALIASES.get(flow.strip().lower())
     if canonical is not None:
         warnings.append(
-            f"{where}: flow '{flow}' is a deprecated alias — write "
-            f"'flow: {canonical}'. Both parse; only '{canonical}' is documented."
+            Finding(
+                f"{where}: flow '{flow}' is a deprecated alias — write "
+                f"'flow: {canonical}'. Both parse; only '{canonical}' is documented.",
+                "deprecated",
+                _path(where),
+                key="flow",
+                fix=Replace(canonical),
+            )
         )

@@ -5,6 +5,7 @@
 //! by path.
 
 use electricity_compiler::{DocumentOrigin, compile::compile_document};
+use electricity_platform::test_support::{whole, with_slashes};
 use std::path::PathBuf;
 
 fn document(within: &str) -> electricity_value::Value {
@@ -16,7 +17,7 @@ fn document(within: &str) -> electricity_value::Value {
 }
 
 fn project() -> PathBuf {
-    PathBuf::from("/project")
+    PathBuf::from(whole("/project"))
 }
 
 fn limited() -> DocumentOrigin {
@@ -28,14 +29,15 @@ fn limited() -> DocumentOrigin {
 
 #[test]
 fn a_limited_documents_within_must_stay_inside_its_project() {
-    let err = compile_document(&document("/elsewhere"), &limited()).unwrap_err();
+    let err = compile_document(&document(&whole("/elsewhere")), &limited()).unwrap_err();
     assert_eq!(
-        err.0,
+        with_slashes(&err.0).replace("C://", "/").replace("C:", ""),
         "prime.effects[0].params.prompt: 'within' '/elsewhere' resolves outside the project \
          (/project) — a limited document's 'within' must stay inside it."
     );
-    let program = compile_document(&document("/project/data"), &limited()).unwrap();
+    let program = compile_document(&document(&whole("/project/data")), &limited()).unwrap();
     let json = serde_json::to_string(&program).unwrap();
+    let json = json.replace(r"C:\\", "/").replace(r"\\", "/");
     assert!(
         json.contains(
             "\"prompt_file\":{\"path_from\":\"input.f\",\"within\":\"/project/data\",\
@@ -51,12 +53,13 @@ fn a_document_run_by_path_may_name_any_within() {
         document_dir: project(),
         confinement_root: project(),
     };
-    assert!(compile_document(&document("/elsewhere"), &origin).is_ok());
+    assert!(compile_document(&document(&whole("/elsewhere")), &origin).is_ok());
 }
 
 #[test]
 fn a_generated_document_cannot_use_it() {
-    let err = compile_document(&document("/project"), &DocumentOrigin::Generated).unwrap_err();
+    let err =
+        compile_document(&document(&whole("/project")), &DocumentOrigin::Generated).unwrap_err();
     assert_eq!(
         err.0,
         "prime.effects[0].params.prompt: 'file:' cannot be used here — this document has no \

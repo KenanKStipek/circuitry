@@ -1,0 +1,26 @@
+# An `if` between other steps, with and without `else`, and one at the end.
+name: ifs
+effects:
+  - {type: yield, name: goal, template: "{{input.goal}}"}
+  - type: if
+    name: known
+    if: {mode: cel, expr: "state.input.answer != ''"}
+    then:
+      - {type: yield, name: answer, template: "{{input.answer}}"}
+    else:
+      - {type: prompt, name: answer, template: "Answer {{input.goal}}"}
+  - {type: prompt, name: check, template: "Is {{prime.known.answer.value}} right?"}
+  - type: if
+    if: {mode: cel, expr: "state.input.long == true"}
+    then:
+      - {type: prompt, name: longer, template: "Make it longer: {{prime.check.value}}"}
+  - type: if
+    if: {mode: cel, expr: "state.input.polite == true && state.prime.known.answer.value.startsWith('Please') == false"}
+    then:
+      - {type: prompt, name: rude, template: "Make it shorter: {{prime.check.value}}"}
+  - {type: report, name: progress, message: "Nearly there"}
+  - type: if
+    name: send
+    if: {mode: decision, model: yes-or-no, state: "{{prime.check.value}}", question: "Should this be sent?"}
+    then:
+      - {type: tool, name: mail, provider: http, params: {url: "{{input.url}}"}}

@@ -1,0 +1,9 @@
+930x287
+frame effects[0] at 10,14 910x263 "with_server" "one after the other"
+step effects[0].effects[0] in effects[0] at 38,46 194x62 "start" "tool · service"
+step effects[0].effects[1] in effects[0] at 284,46 194x62 "page" "tool · http"
+line effects[0].finally in effects[0] at 38,138 440x1 "" ""
+step effects[0].finally[0] in effects[0] at 38,187 194x62 "stop" "tool · service"
+wire effects[0].effects[0] next effects[0].effects[1]: 232,77 281,77
+wire effects[0].finally next effects[0].finally[0]: 135,139 135,184
+label always, at the end of effects[0].finally at 211,162

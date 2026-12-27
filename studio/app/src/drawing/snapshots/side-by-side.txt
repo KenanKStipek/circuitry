@@ -1,0 +1,13 @@
+930x299
+step effects[0] at 10,53 194x62 "left" "prompt"
+step effects[1] at 226,53 194x62 "right" "prompt"
+bar .start at 10,14 410x5 "" ""
+bar .end at 10,143 410x5 "" ""
+line .finally at 10,178 410x1 "" ""
+step finally[0] at 10,227 194x62 "done" "report"
+wire .start next effects[0]: 107,19 107,50
+wire effects[0] next .end: 107,115 107,143
+wire .start next effects[1]: 323,19 323,50
+wire effects[1] next .end: 323,115 323,143
+wire .finally next finally[0]: 107,179 107,224
+label always, at the end of .finally at 183,202

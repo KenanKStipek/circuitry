@@ -1,7 +1,12 @@
-#!/bin/sh
-# Stands in for patch: shows the patch it was given, and what for.
-echo "$1 $2 $4"
-cat "$3"
-case "$4" in
-  *missing*) echo "can't find file to patch" >&2; exit 1 ;;
-esac
+#!/usr/bin/env python3
+"""Stands in for patch: shows the patch it was given, and what for."""
+
+import sys
+
+strip, option, patch, target = sys.argv[1:]
+print(strip, option, target)
+with open(patch, encoding="utf-8") as file:
+    sys.stdout.write(file.read())
+if "missing" in target:
+    print("can't find file to patch", file=sys.stderr)
+    sys.exit(1)

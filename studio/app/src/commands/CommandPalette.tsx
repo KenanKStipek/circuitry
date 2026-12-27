@@ -5,7 +5,9 @@ import { useStudio } from "../studio";
 import { COMMANDS, isAvailable, pressOf, runCommand } from "./commands";
 import { showKeys } from "./keys";
 
-/** Every command that can be done now, found by typing some of its letters. */
+const FOLDER = "folder:";
+
+/** Every command that can be done now, and the folders opened lately, found by typing some of their letters. */
 export function CommandPalette() {
   const studio = useStudio();
   const commands = () =>
@@ -14,7 +16,8 @@ export function CommandPalette() {
     studio.setPaletteOpen(false);
     // Nothing else can be started before the palette is closed.
     flush();
-    runCommand(id, studio);
+    if (id.startsWith(FOLDER)) studio.openRecentFolder(id.slice(FOLDER.length));
+    else runCommand(id, studio);
   };
   return (
     <Dialog open={studio.paletteOpen()} onClose={() => studio.setPaletteOpen(false)} title="Commands" class="palette">
@@ -27,6 +30,13 @@ export function CommandPalette() {
               <CommandItem class="palette-item" value={command.id} label={command.name} data-press={pressOf(command) ?? ""}>
                 <span>{command.name}</span>
                 <Show when={command.keys}>{(keys) => <kbd>{showKeys(keys(), studio.info.platform)}</kbd>}</Show>
+              </CommandItem>
+            )}
+          </For>
+          <For each={studio.recentFolders()}>
+            {(path) => (
+              <CommandItem class="palette-item" value={FOLDER + path} label={`Open ${path}`} data-press="">
+                Open {path}
               </CommandItem>
             )}
           </For>

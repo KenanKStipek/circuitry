@@ -7,7 +7,9 @@ import { useStudio } from "../studio";
 /** The last line: what the keys do on this screen. Each can be clicked too. */
 export function KeyLine() {
   const studio = useStudio();
-  const at = (end: boolean) => keyLineCommands(studio).filter((command) => (command.keyLine === "end") === end);
+  // What has no room is left out from the right on, but not the palette: it has all of that.
+  const isAtEnd = ({ id, keyLine }: Command) => keyLine === "end" || (studio.narrow() && id === "palette.open");
+  const at = (end: boolean) => keyLineCommands(studio).filter((command) => isAtEnd(command) === end);
   const keys = (command: Command) => <kbd>{showKeys(command.keys ?? "", studio.info.platform)}</kbd>;
   const entry = (command: Command) => (
     <Show
@@ -27,8 +29,9 @@ export function KeyLine() {
   );
   return (
     <footer class="keys" aria-label="Keys">
-      <For each={at(false)}>{entry}</For>
-      <span class="grow" />
+      <div class="keys-here">
+        <For each={at(false)}>{entry}</For>
+      </div>
       <For each={at(true)}>{entry}</For>
     </footer>
   );

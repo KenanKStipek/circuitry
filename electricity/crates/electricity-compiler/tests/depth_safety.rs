@@ -18,7 +18,7 @@
 
 use electricity_compiler::{CheckOptions, check_report, load_document, structural_errors};
 
-const SMALL_STACK: usize = 2 * 1024 * 1024;
+const SMALL_STACK: usize = if cfg!(windows) { 4 } else { 2 } * 1024 * 1024;
 
 /// `n` levels of a single-child `dynamic` effect nested under the
 /// previous one's own `effects:` list -- each level costs two

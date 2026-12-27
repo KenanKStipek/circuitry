@@ -63,6 +63,16 @@ def test_the_notes_are_the_versions_section_and_how_to_install_it() -> None:
     assert "`ghcr.io/kenankstipek/electricity:0.2.0`" in notes
 
 
+def test_the_notes_say_how_to_install_electricity_on_windows() -> None:
+    changelog = CHANGELOG.replace("[0.2.0] —", "[0.2.0rc1] —")
+    notes = release_notes.release_notes(changelog, "0.2.0rc1")
+    assert "and `electricity` also for Windows (x86_64 and arm64)." in notes
+    # The version is named: a release candidate is never the newest release.
+    script = "https://raw.githubusercontent.com/KenanKStipek/circuitry/v0.2.0rc1/scripts/install.ps1"
+    assert f"\n& ([scriptblock]::Create((irm {script}))) -Version 0.2.0rc1\n" in notes
+    assert (SCRIPT.parent / "install.ps1").is_file()
+
+
 def test_the_last_versions_section_ends_ahead_of_the_link_definitions() -> None:
     assert release_notes.changelog_section(CHANGELOG, "0.1.0") == "First."
 

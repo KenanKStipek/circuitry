@@ -120,7 +120,7 @@ DuckDuckGo's Instant Answers need no key, but they only answer some questions:
 what something is, for example. For most others every field of the answer is
 empty. The effect then succeeds with that answer and says so: in the log, in
 `meta.warnings`, and as `warnings` on its `end` line in
-[`--events`](../orchestration-reference.md#watching-a-run).
+[`--events`](../orchestration-reference.md#watching-a-run-cof-run---events).
 
 `value` is the answer as DuckDuckGo gives it (`AbstractText`, `RelatedTopics`,
 ...), not a list of results.

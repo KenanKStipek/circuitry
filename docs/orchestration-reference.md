@@ -25,11 +25,11 @@ Top-level fields of an orchestration YAML file:
 |-------|------|----------|---------|-------------|
 | `effects` | array | **yes** | — | Ordered list of top-level effects to execute |
 | `adapter` | string | no | from config.json | Adapter: e.g. `ollama`, `openai`, `anthropic`, `litellm`, `cyberdiner` (job queue; `model:` is a tier), `pi` / `claude_code` (a coding-agent CLI through its own login — see [below](#coding-agent-cli-adapters-pi-and-claude_code)), `host_claude` (MCP-only — see below), `scripted` (deterministic, no-network replies for testing — see below). Full compiled-in list: `cof list --extensions` |
-| `model` | string | no | from config.json | Model identifier (e.g. `llama3.1:8b`, `gpt-6-luna`, `claude-sonnet-5-6`). With none here, in config or on the command line, each adapter uses [its own default](./guidebook/04-configuration.md#when-nobody-chooses-a-model) |
+| `model` | string | no | from config.json | Model identifier (e.g. `llama3.1:8b`, `gpt-6-luna`, `claude-sonnet-5-6`). With none here, in config or on the command line, each adapter uses [its own default](./guidebook/11-configuration.md#when-nobody-chooses-a-model) |
 | `flow` | string | no | `chain` | Top-level flow for the implicit root dynamic. `chain` or `tree` |
 | `version` | string | no | — | Free-form version string for **this document**, e.g. `"1.2.0"` |
 | `interface` | object | no | — | Declared `inputs` / `outputs` — see [Interface](#interface) |
-| `finally` | array | no | — | Cleanup effects, run after `effects` completes — success, failure or cancellation alike. The first signal that arrives while one of these is itself running does not cut it short — see [Resuming a Run](#resuming-a-run-cof-run---resume) below. Also legal on a `dynamic` effect, nowhere else — see [`dynamic`](#dynamic) and [Errors](./guidebook/05-errors.md) |
+| `finally` | array | no | — | Cleanup effects, run after `effects` completes — success, failure or cancellation alike. The first signal that arrives while one of these is itself running does not cut it short — see [Resuming a Run](#resuming-a-run-cof-run---resume) below. Also legal on a `dynamic` effect, nowhere else — see [`dynamic`](#dynamic) and [Errors](./guidebook/06-errors.md) |
 | `prompts` | object | no | — | Declared prompts — named text any template in the document can splice in with `{{> name}}`. See [Prompt composition](#prompt-composition) |
 | `name` | string | no | — | What this orchestration is called: a Mustache template rendered once when the run starts, against `{{input.*}}` only, into the run's label — see [Labelling a Run](#labelling-a-run) |
 | `description` | string | no | — | Plain text saying what this orchestration does. It changes nothing about a run |
@@ -39,7 +39,7 @@ Two other top-level keys feed the run's configuration, `runtime:` and `plugins:`
 - **`runtime:`** — `runtime.complexity` (see [Complexity Configuration](./complexity-config.md)) and `runtime.state` (e.g. `record_children`, see [Complete record](#complete-record-opt-in)) always apply; each replaces the config-level block of the same name. Every other key — `adapters`, `plugins`, `persistence`, `library`, `mcp`, `max_concurrency`, `concurrency_groups` (see [Concurrency Limits](#concurrency-limits)), anything else — is a host setting.
 - **`plugins:`** — runtime-plugin modules to load. An entry config.json already lists in `plugins` or `enabled_plugins` always loads; any other is a host setting too.
 
-config.json itself is documented in [Configuration](./guidebook/04-configuration.md); [`config.example.json`](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/bundled/examples/config.example.json) shows the documented keys, and [`.env.example`](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/bundled/examples/.env.example) shows every hosted adapter's and tool plugin's credential/endpoint environment variable, with realistic placeholders (runtime plugins' own env vars are documented per plugin in the [Runtime Plugin Catalog](./runtime-plugins.md)). The private `.env` `cof setup` writes at `~/.config/circuitry/.env` is loaded automatically, before config resolution, by every host entry point — the `cof` CLI, the TUI, the MCP server, and the REST trigger service; see [Configuration](./guidebook/04-configuration.md) for exactly how.
+config.json itself is documented in [Configuration](./guidebook/11-configuration.md); [`config.example.json`](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/bundled/examples/config.example.json) shows the documented keys, and [`.env.example`](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/bundled/examples/.env.example) shows every hosted adapter's and tool plugin's credential/endpoint environment variable, with realistic placeholders (runtime plugins' own env vars are documented per plugin in the [Runtime Plugin Catalog](./runtime-plugins.md)). The private `.env` `cof setup` writes at `~/.config/circuitry/.env` is loaded automatically, before config resolution, by every host entry point — the `cof` CLI, the TUI, the MCP server, and the REST trigger service; see [Configuration](./guidebook/11-configuration.md) for exactly how.
 
 **A file you run by path is trusted**, like a script you run: `cof run ./my.yml`, `cof check` / `cof score` on a path, a local file picked in the TUI Run view, the SDK's `run_orchestration(orchestration_path=...)` and scheduler jobs apply the document's whole `runtime:` block and `plugins:` list — unless that path resolves (symlinks followed) inside a refreshable (e.g. `github`) library source's own cache directory, which is fetched content regardless of what string named it and stays limited like a bare library-name run, on every surface (CLI, TUI, SDK, MCP, REST). When a trusted document includes host settings, `cof run` prints one line on stderr naming them (keys only, never values), and `cof check` shows the same line:
 
@@ -51,7 +51,7 @@ Warning: Applied host settings from my.yml: runtime.adapters.openai.base_url, pl
 
 **A document that arrives any other way is limited** to `runtime.complexity` and `runtime.state`: `cof run <library name>` (bundled, folder and github sources), `cof run-library` and `run_shared_orchestration`, the MCP `run_orchestration` / `validate_orchestration` tools, the REST trigger, and plans a model generates. The TUI's Library view's "run this entry" is limited the same way whatever the source, and its Chat view's "run it now" is limited too — saving a model-generated draft to disk does not make it a file you named by path. Run that saved file with `cof run f.yml`, or pick it from the Run view's own local-file list, to trust it like any other local file. Every limited document's host settings are ignored, with a warning from `cof run` (on stderr) and `cof check` naming each key, and an unlisted `plugins:` entry is skipped. `use:` children never contribute their own `runtime:` or `plugins:` — they run on the parent's settings.
 
-This is the trust boundary for someone else's orchestration: the document decides what the run does, never where an adapter sends prompts and credentials, which binaries a tool runs, or where state is stored. `cof fetch` followed by `cof run ./fetched.yml` is running the file by path, so read a fetched file before you run it that way — unless the saved copy's path itself lands inside a configured library source's cache directory, which stays limited for the reason above. A host that only ever runs its own documents can trust every document with `trust_orchestration_runtime: true` in config.json (or `CIRCUITRY_TRUST_ORCHESTRATION_RUNTIME=1`) — see [Configuration](./guidebook/04-configuration.md) for what that exposes. See the [threat model](./threat-model.md) for the risk.
+This is the trust boundary for someone else's orchestration: the document decides what the run does, never where an adapter sends prompts and credentials, which binaries a tool runs, or where state is stored. `cof fetch` followed by `cof run ./fetched.yml` is running the file by path, so read a fetched file before you run it that way — unless the saved copy's path itself lands inside a configured library source's cache directory, which stays limited for the reason above. A host that only ever runs its own documents can trust every document with `trust_orchestration_runtime: true` in config.json (or `CIRCUITRY_TRUST_ORCHESTRATION_RUNTIME=1`) — see [Trust](./guidebook/12-trust.md#what-a-document-can-set) for what that exposes. See the [threat model](./threat-model.md) for the risk.
 
 **About `version`.** It is the author's own version string for the file — a changelog handle, nothing more. It is **not** a schema version and **not** a feature gate: the runtime reads it and ignores it, and no behaviour anywhere keys off its value. Numbers are still accepted for back-compat with files written before this was pinned down, but a string is canonical. Omit the field entirely unless you are actually versioning the document.
 
@@ -83,6 +83,75 @@ effects:
 `cof check` lists every schema violation sorted by its path and then its message, never by the order the underlying JSON Schema library happened to raise them in, and a non-string mapping key in a violation's path (a float/bool/null YAML read as a key) renders as the key's own text rather than dropping that violation from the list.
 
 `cof check` also **warns** when a tool's `params.args` holds a value YAML read as a number, boolean or null: the tool receives `str()` of it, so an unquoted `0x1` arrives as `1`, `off` as `False`, `-0` as `0`. Quote the argument.
+
+### Problems as data
+
+`cof check --json` has every error and warning a second time under `problems`, the errors first, for a program that shows them in the text of the document:
+
+```json
+{
+  "code": "unknown-key",
+  "severity": "error",
+  "message": "effects[0]: unknown key 'templte' on a 'yield' effect — did you mean 'template'? As written it is ignored.",
+  "document_path": "effects[0].templte",
+  "span": {"start": {"line": 3, "column": 4, "offset": 44}, "end": {"line": 3, "column": 11, "offset": 51}},
+  "fix": {
+    "span": {"start": {"line": 3, "column": 4, "offset": 44}, "end": {"line": 3, "column": 11, "offset": 51}},
+    "text": "template"
+  }
+}
+```
+
+`message` is the sentence that `errors` or `warnings` has. `span` is where it is in the file: a key, a value or a whole step, from `start` up to, not including, `end`; `null` for the document as a whole and for a problem outside of it. `line` and `column` count from 0, `column` in characters, and `offset` is in bytes of the file. A problem in something used through an alias (`*name`, `<<`) has the place where it is used. A TOON document has no places.
+
+`fix` is the one edit that puts the problem right: `text` in place of what its own `span` covers. It is there only if there is a single clear one, such as the known key for a misspelled one, the new name for an old one, or a missing `state.` or `input.`, and `null` for everything else.
+
+A program should treat a code it doesn't know like `other`: later versions may have more.
+
+| Code | |
+|---|---|
+| `yaml-syntax` | the text isn't YAML |
+| `json-syntax` | the text isn't JSON |
+| `duplicate-key` | a mapping has the same key twice |
+| `empty-document` | there is nothing in the file |
+| `unsupported-format` | the file isn't YAML, JSON or TOON |
+| `unknown-key` | nothing reads this key |
+| `renamed-key` | the key has another name now |
+| `misplaced-key` | the key is known, but not here |
+| `missing-key` | something the step or the document needs isn't there |
+| `conflicting-keys` | two keys that exclude each other, or neither of them |
+| `wrong-type` | the value is of the wrong kind, such as a list for a text |
+| `invalid-value` | the value isn't one of those allowed |
+| `invalid-name` | a step can't have this name |
+| `duplicate-name` | two steps of the same scope have this name |
+| `unknown-type` | there is no such kind of step |
+| `invalid-schema` | a prompt's `schema` is no JSON Schema |
+| `invalid-params` | a tool's `params` are wrong |
+| `unknown-tool` | there is no such tool |
+| `template-syntax` | a template is malformed |
+| `cel-syntax` | an expression is malformed |
+| `unknown-state-path` | a path or a name that is nowhere in the state |
+| `bare-input` | a template reads an input without `input.` |
+| `prompt-reference` | `{{> name}}` or a declared prompt is wrong |
+| `prompt-file` | the file of a prompt can't be used |
+| `secret-reference` | a `{secret: ...}` is wrong, or in the wrong place |
+| `secret-not-allowed` | this document may not name a secret |
+| `unknown-group` | a concurrency group that isn't configured |
+| `invalid-config` | a setting is wrong, or the file it is in isn't used |
+| `use-cycle` | documents use each other in a circle |
+| `child-document` | a document that a `use` step runs has a problem |
+| `not-allowed` | the configuration doesn't allow a tool or an adapter |
+| `not-ready` | something a run needs isn't there on this machine |
+| `deprecated` | an old spelling that still works |
+| `generic-name` | a step is named after a kind of step |
+| `loop-reference` | a path into a loop that doesn't mean what it looks like |
+| `sibling-reference` | a step reads another that runs at the same time |
+| `no-effect` | the setting does nothing here |
+| `not-a-string` | YAML reads an argument as something other than text |
+| `missing-merge-template` | a prompt that may be split can't be merged |
+| `image-not-sent` | the adapter can't send the picture |
+| `host-setting` | the document changes, or tries to change, a host setting |
+| `other` | every other problem |
 
 ---
 
@@ -372,6 +441,7 @@ A config can give an adapter a name of its own, with settings of its own: a diff
 - **Secrecy.** `env` values are blanked in the `runtime.effective_settings` snapshot of the saved state (the variable names stay) and appear in no event, log, error message or "Applied host settings" line (which lists key paths, such as `runtime.adapters.claude_alt.env`, never values). Treat `env` as host configuration all the same: put a secret in a file the CLI reads, not in a value that config.json holds.
 - **Trust.** An alias is adapter configuration, so the trust boundary is unchanged. A document run by path may define aliases in its `runtime.adapters`, and they are listed in "Applied host settings"; a limited document's `runtime.adapters` is ignored, so an effect of it that names an alias only that document defines fails as an unknown adapter. With `enabled_adapters` set, though, a document — trusted or not — can no longer define or retarget an adapter alias at all: its own `runtime.adapters.<name>.adapter` key is ignored, with the warning `runtime.adapters.<name>.adapter from <document> ignored: with enabled_adapters set, only config defines adapter aliases`; other keys in the same block (a `base_url` override, say) still apply. Without `enabled_adapters`, a document keeps the power described above.
 
+<a id="optional-adapters"></a>
 **`on_error` and preflight — optional adapters:** `cof check`/`cof run` walk every `adapter`/`provider` an orchestration references and check its credentials before anything runs (`check()`, see the plugins pages). By default that's a **hard** dependency: a missing credential fails preflight for the whole file, even if only one effect needs it. Set `on_error: skip` (or `continue`) on every `prompt` effect that uses a given adapter and preflight reclassifies it as **soft** — a missing credential downgrades to a warning and the run proceeds. The warning says what each of those effects does: one whose later attempts (the run's own adapter behind its `provider:`, then its `provider_fallbacks`) include an adapter preflight did not find unavailable falls back to the first such adapter (`adapter 'anthropic' unavailable; effects ['headline'] will fall back to 'scripted'`), and one with no attempt left skips, leaving its `value` as `null` (`effects ['headline'] will skip`). Preflight checks the adapters a document names; the config's `default_adapter` and a `--adapter` it does not name count as available. An adapter a prompt reaches only after an attempt on an adapter preflight did not find unavailable is a **spare** for that prompt: the earlier attempt answers first, so a spare never makes the adapter a dependency, whatever the prompt's `on_error`, and the warning lists the prompt as losing it as a fallback (`adapter 'openai' unavailable; effects ['headline'] lose it as a fallback`). An adapter that is a prompt's first attempt, or that comes after only unavailable attempts, is a dependency of that prompt as above. One warning names every group an adapter has, in the order fall back, skip, lose it as a fallback, joined with `; `. An adapter is soft only when *every* effect that depends on it tolerates failure; one effect without `on_error` handling makes the whole adapter a hard dependency again, and preflight's error names that effect specifically. This looks at each `prompt` effect's own `on_error`, not an enclosing `dynamic`/`loop`/`if` container's — a `prompt` effect nested in a container that tolerates failure still needs its own `on_error: skip`/`continue` to be classified as soft. `cof run --skip-preflight` bypasses preflight entirely (hard and soft alike) — unrelated to this classification.
 
 ---
@@ -391,7 +461,7 @@ A named container that executes child effects sequentially (`chain`) or in paral
 | `description` | string | no | — | |
 | `max_concurrency` | integer | no | unbounded (every child at once) | Max parallel workers when `flow: tree`. No meaning on `flow: chain`, which always runs one child at a time. |
 | `stop_on_error` | boolean | no | `false` | `flow: tree` only. `true` cancels every child that has not started yet as soon as one fails; a child already running cannot be cancelled, finishes on its own, and its failure (if any) is not added to the dynamic's `meta.error` — only the triggering failure is. A cancelled child leaves no node and fires no hooks. No effect on `flow: chain`, where a failing child already stops the ones after it. |
-| `on_error` | string | no | `fail` | `fail`, `skip`, `continue` — same meaning as on a leaf effect (see [Errors](guidebook/05-errors.md)): governs whether a failure anywhere inside this dynamic propagates to *its own* parent (`fail`) or is recorded on this dynamic's own `meta.error` and swallowed there, letting the parent continue (`skip`/`continue`, the same degradation for both). |
+| `on_error` | string | no | `fail` | `fail`, `skip`, `continue` — same meaning as on a leaf effect (see [Errors](guidebook/06-errors.md)): governs whether a failure anywhere inside this dynamic propagates to *its own* parent (`fail`) or is recorded on this dynamic's own `meta.error` and swallowed there, letting the parent continue (`skip`/`continue`, the same degradation for both). |
 | `label` | string | no | — | Mustache template rendered when this dynamic starts, against the same context its own children see — see [Labelling an effect](#labelling-an-effect) |
 | `resume` | string | no | `continue` | `continue` or `restart`: what [`cof run --resume`](#resume-restart) does with this dynamic when its saved node did not finish without error. `continue` goes on at its first unfinished effect; `restart` runs it from its first effect in a fresh state, `finally` as usual. A finished one is skipped either way. Only `dynamic` and `use` take this key. |
 | `labels` | object | no | — | Arbitrary metadata annotations, recorded on `meta.labels` |
@@ -1070,7 +1140,7 @@ Tool providers reference a *tool plugin*, not an *adapter*, so the `prompt`-effe
 <a id="tool-expect"></a>
 **`expect`.** An output check run once an attempt otherwise succeeds. Either a CEL expression — a bare string is shorthand for `{mode: cel, expr: <string>}` — evaluated over this effect's own `value` and `meta` (bound directly, not under `state.`) plus `state` (bound the usual way), e.g. `expect: "has(value.prompt_id)"`; or `{mode: model, template: ...}`, which asks yes/no the same way a model-mode `if` does, on the run's own adapter/model, and records its tokens. A false or unreadable expectation fails the attempt with `expect failed: <expr or template summary>`, after which `retries` and `on_error` apply exactly like any other failure — an expect failure is always worth retrying, since (unlike an HTTP status) it carries no classification of its own. The outcome lands at `meta.expect` (`{mode, result, expr|template, error?, tokens_sent?, tokens_received?, tokens_cached_in?, tokens_cache_write?, cost_usd?}`, the last three present only when the reply carried them).
 
-**Timeout:** `timeout_ms` on the effect wins, rounded up to the next whole second — a sub-second budget (e.g. `250`) never floors to a 0-second timeout, which some plugins would treat as "fail instantly" and others (curl-based ones) as "no limit at all". Unset, the tool's own default comes from `runtime.tools.timeout_seconds` in config (300s if that's unset too) — independent of `runtime.adapters.<name>.timeout_seconds`, the LLM adapter's socket timeout; a tool-only run, or one on the no-op adapter, still gets a real budget. See [Timeouts](./guidebook/04-configuration.md#timeouts).
+**Timeout:** `timeout_ms` on the effect wins, rounded up to the next whole second — a sub-second budget (e.g. `250`) never floors to a 0-second timeout, which some plugins would treat as "fail instantly" and others (curl-based ones) as "no limit at all". Unset, the tool's own default comes from `runtime.tools.timeout_seconds` in config (300s if that's unset too) — independent of `runtime.adapters.<name>.timeout_seconds`, the LLM adapter's socket timeout; a tool-only run, or one on the no-op adapter, still gets a real budget. See [Timeouts](./guidebook/11-configuration.md#timeouts).
 
 Not every plugin can actually be bounded by it:
 
@@ -1098,10 +1168,10 @@ for the parallel rule on host settings), only about what it uses from a
 library: a `use: ref:` child, or a file inside a refreshable source's cache
 directory, which is fetched content regardless of what string names it, a
 `use: path:` or the command line. The gate is the same on every surface — CLI, TUI, SDK, MCP, REST (#334) — see
-[Surfaces](./guidebook/12-surfaces.md) for how each one reaches it, and a
+[Trust](./guidebook/12-trust.md#from-the-tui-python-mcp-and-rest) for how each one reaches it, and a
 `cof run-library` run replayed via `cof run --last` or the TUI Runs view
 carries the same classification into the replay (#337). See [Threat Model §9](./threat-model.md#9-capability-consent-for-a-document-that-is-not-the-users-own)
-for the full gate and [Configuration](./guidebook/04-configuration.md#capability-consent-for-a-fetched-or-referenced-document)
+for the full gate and [Trust](./guidebook/12-trust.md#capability-consent-for-a-fetched-or-referenced-document)
 for the CLI walkthrough. Each provider's capability tag
 (`circuitry.plugins.capabilities.PLUGIN_CAPABILITIES`):
 
@@ -1770,7 +1840,7 @@ because `params_json` is runtime-built and can carry model-generated content
 The same key is also rejected in `params:` itself when any of its string
 entries is still a Mustache tag (e.g. `allowed_commands: ["{{cmd}}"]`)
 rather than a plain, written-down value — only a literal list counts. See
-[Tools and persistence](guidebook/13-tools-and-persistence.md).
+[Trust](guidebook/12-trust.md#what-a-tool-may-run).
 
 ---
 

@@ -2,10 +2,20 @@
 //! with a temporary `HOME` and no credential environment variables, per the
 //! repository's rule for subprocess tests (never touch the real `HOME`).
 
+use electricity_platform::test_support::only_home;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+
+/// *path* as a message has it in a command: in quotes when a shell would read
+/// it as something else, as every one with a `\`.
+fn quoted(path: &std::path::Path) -> String {
+    match path.to_str().unwrap() {
+        text if text.contains('\\') => format!("'{text}'"),
+        text => text.to_string(),
+    }
+}
 
 fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_electricity"))
@@ -54,8 +64,7 @@ impl Drop for TempHome {
 fn command(tag: &str) -> (Command, TempHome) {
     let home = TempHome::new(tag);
     let mut cmd = Command::new(bin());
-    cmd.env_clear();
-    cmd.env("HOME", &home.path);
+    only_home(&mut cmd, &home.path);
     cmd.env("PATH", env::var("PATH").unwrap_or_default());
     (cmd, home)
 }
@@ -711,8 +720,7 @@ fn a_circuitry_env_overlay_outranks_the_config_files_own_default_model() {
     fs::write(&doc, "{}\n").unwrap();
     let out = home.path.join("out.json");
     let mut cmd = Command::new(bin());
-    cmd.env_clear();
-    cmd.env("HOME", &home.path);
+    only_home(&mut cmd, &home.path);
     cmd.env("PATH", env::var("PATH").unwrap_or_default());
     cmd.env("CIRCUITRY_MODEL", "from-env-overlay");
     let output = cmd
@@ -1044,7 +1052,7 @@ fn run_subcommand_refuses_a_shell_document_inside_the_library_cache_path() {
              review and approve it, or pass `--allow-capabilities shell` for a scripted/CI \
              run.",
             doc.display(),
-            doc.display(),
+            quoted(&doc),
         )
     );
 }
@@ -1385,12 +1393,16 @@ fn run_subcommand_skips_an_untrusted_discovered_project_config() {
     // in the path (e.g. macOS's `/var` -> `/private/var`), so the
     // message's own path is compared against the canonicalized form,
     // not the possibly-unresolved one this test built *cwd* from.
-    let resolved = fs::canonicalize(&project_config).unwrap();
+    // (Windows leaves it as it was given.)
+    let resolved = match cfg!(windows) {
+        true => project_config,
+        false => fs::canonicalize(&project_config).unwrap(),
+    };
     let expected = format!(
         "Skipped project config {}: it is not trusted, so none of its settings apply. Review \
          it, then run `cof trust {}` to apply it.",
         resolved.display(),
-        resolved.display(),
+        quoted(&resolved),
     );
     assert!(stderr.contains(&expected), "{stderr}");
     // The skip isn't merely reported -- the skipped file's setting must
@@ -1531,8 +1543,7 @@ fn run_subcommand_accepts_short_state_alias() {
     };
 
     let mut cmd2 = Command::new(bin());
-    cmd2.env_clear();
-    cmd2.env("HOME", &home.path);
+    only_home(&mut cmd2, &home.path);
     cmd2.env("PATH", env::var("PATH").unwrap_or_default());
     let resumed_out = home.path.join("resumed.json");
     let second = cmd2
@@ -1589,8 +1600,7 @@ fn run_subcommand_resume_with_no_out_writes_back_to_the_state_file() {
     let first_mtime = fs::metadata(&state_path).unwrap().modified().unwrap();
 
     let mut cmd2 = Command::new(bin());
-    cmd2.env_clear();
-    cmd2.env("HOME", &home.path);
+    only_home(&mut cmd2, &home.path);
     cmd2.env("PATH", env::var("PATH").unwrap_or_default());
     let second = cmd2
         .args([
@@ -1707,8 +1717,7 @@ fn run_subcommand_last_replays_without_rewriting_the_stash() {
     let stash_before = fs::read_to_string(&stash_path).unwrap();
 
     let mut cmd2 = Command::new(bin());
-    cmd2.env_clear();
-    cmd2.env("HOME", &home.path);
+    only_home(&mut cmd2, &home.path);
     cmd2.env("PATH", env::var("PATH").unwrap_or_default());
     let replayed = cmd2.args(["run", "--last"]).output().unwrap();
     assert_eq!(replayed.status.code(), Some(0), "{:?}", replayed.stderr);
@@ -2159,8 +2168,7 @@ fn resume_with_no_saved_input_mapping_still_warns_with_none_as_old() {
     fs::write(&state_path, serde_json::to_string(&state).unwrap()).unwrap();
 
     let mut cmd2 = Command::new(bin());
-    cmd2.env_clear();
-    cmd2.env("HOME", &home.path);
+    only_home(&mut cmd2, &home.path);
     cmd2.env("PATH", env::var("PATH").unwrap_or_default());
     let second = cmd2
         .args([

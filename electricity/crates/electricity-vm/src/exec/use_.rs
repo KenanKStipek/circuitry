@@ -86,6 +86,7 @@ use electricity_bytecode::{
 };
 use electricity_compiler::library;
 use electricity_compiler::use_children::NamedUse;
+use electricity_platform::paths::stays_here;
 use electricity_value::pycompat::PyExc;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
@@ -705,8 +706,12 @@ fn resolve_path_child(
         return Ok(own);
     }
     let path = electricity_compiler::use_children::python_path(raw);
+    // (What a library's document names is not looked at where that would mean to
+    // ask another computer or a device.)
+    let may_look = came_in.is_none_or(|root| stays_here(&path, root));
     let candidates = [path.clone(), orchestration_dir.join(path)];
-    let found = candidates.into_iter().find(|path| path.is_file());
+    let mut candidates = candidates.into_iter().filter(|_| may_look);
+    let found = candidates.find(|path| path.is_file());
     if came_in.is_some() {
         // `_check_file_reach`: a file outside the folder that a library
         // document came in is one of the user's, so before it is opened, the
@@ -3956,7 +3961,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             ));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            let dir = std::fs::canonicalize(&dir).unwrap();
+            let dir = electricity_platform::paths::canonical(&dir).unwrap();
             std::fs::write(dir.join("config.json"), "{}").unwrap();
             std::fs::write(dir.join("child.yml"), "effects: []\n").unwrap();
             ChildProject(dir)
@@ -4007,7 +4012,9 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             let plan = format!("effects: [{{type: use, name: later, path: '{file}'}}]");
             let plan = electricity_yaml::load_yaml(&plan).unwrap();
             let told = check_plan_documents(&plan, &library, config).err();
-            told.map(|told| told.replace(&file, "<file>"))
+            // (One message has it as Python writes a string, `\` twice.)
+            let written = Value::Str(file.clone()).py_repr();
+            told.map(|told| told.replace(&written, "'<file>'").replace(&file, "<file>"))
         };
         let (here, nowhere) = (project.0.join("child.yml"), project.0.join("nowhere.yml"));
         let told = refusal(&here, &limited).unwrap();

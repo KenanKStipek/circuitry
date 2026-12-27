@@ -1,0 +1,282 @@
+<!-- Written by scripts/generate-guidebook-appendices.py. Edit it there. -->
+
+# Commands and options
+
+Every command of `cof`, with its options. [Running](15-running.md) shows the ones you need most. `cof <command> --help` prints the same on your screen, and `cof man <command>` opens the manual page.
+
+## `cof run`
+
+Execute an orchestration.
+
+| Option | What it does |
+| --- | --- |
+| `ORCHESTRATION` | Path to orchestration file, or name of a bundled orchestration. |
+| `--config`, `-c` CONFIG | Path to config JSON (or use CIRCUITRY_CONFIG). |
+| `--state`, `-s` STATE | Optional input state JSON. |
+| `--out`, `-o` OUT | Write resulting state JSON to this path. |
+| `--pretty` | Pretty-print JSON when writing/printing. |
+| `--print` | Print resulting state JSON to stdout. |
+| `--dry-run` | Skip adapter calls; validate/plan only. |
+| `--json` | Machine-readable output only (minimal logs). |
+| `--quiet` | Suppress non-essential output. |
+| `--verbose`, `-v` | Show detailed progress. |
+| `--live-state` LIVE_STATE | Mirror state atomically to this file while the run goes (at most every 0.5 s, and once more when it ends). For live monitoring. |
+| `--events` EVENTS | Write a JSONL stream of effect starts and ends to this file as the run goes (created or truncated up front). Shows what --live-state cannot: a running tree branch, use child, or chain leaf. |
+| `-e` ENV_VARS | Inline state variable (KEY=VALUE). Repeatable. |
+| `--label` LABEL | Literal text for this run's label, shown wherever a run's label appears (e.g. --events' run_start, runtime.last_run.label). Beats the document's top-level name: template; never rendered. Cleaned the same way either way: whitespace collapsed to one space, control characters and escape sequences dropped, trimmed, and cut at 64 characters; empty after cleaning means no label. --resume re-renders the document's name from the same inputs unless this is given. |
+| `--tail` | Print only the final effect's value as plain text. Ideal for piping. |
+| `--last` | Re-run the most recent orchestration with the same arguments. |
+| `--resume` RESUME | Resume an interrupted or failed run of the SAME orchestration from its saved state: 'last' (the most recent run's --out) or a run-id (looked up in the orchestration's configured runtime.persistence backend). Effects whose node already finished without error are skipped and reused; the first unfinished or failed one, and everything after it, reruns. A named loop resumes at its first unfinished pass. Combine with --state \<file\> to resume from a specific saved state file directly instead of 'last'/a run-id. |
+| `--force` | With --resume, continue even though the orchestration's content changed since the saved run. |
+| `--skip-preflight` | Bypass dependency preflight; run even if check()s reported missing deps. |
+| `--allow-capabilities` ALLOW_CAPABILITIES | Comma-separated capabilities (shell,python_eval,fs-write,fs-read,network,env) to approve for this run without prompting — a scripted/CI escape hatch for a use: ref: child that needs fresh consent. Not persisted; see `cof trust` to approve a document permanently. |
+| `--profile` PROFILE | Named profile to apply (profiles/\<name\>.yml, orchestration-scoped wins over project-level). Precedence: CLI \> profile \> orchestration \> config. |
+| `--profile-from-state` PROFILE_FROM_STATE | Reconstruct and apply the profile recorded at runtime.effective_settings.profile in this state JSON (e.g. a prior --out), instead of discovering profiles/\<name\>.yml by name. Fails if that record was redacted. Mutually exclusive with --profile. |
+| `--adapter` ADAPTER | Adapter to use for this run. Beats CIRCUITRY_ADAPTER, --profile, and the orchestration. |
+| `--model` MODEL | Model to use for this run. Beats CIRCUITRY_MODEL, --profile, and the orchestration. |
+| `--explain-routing` | Print each prompt effect's complexity score, band, and model choice as it dispatches. Needs runtime.complexity.scoring.enabled; prints nothing if scoring is off. Suppressed by --quiet/--json. |
+| `--decompose-out` DECOMPOSE_OUT | Write every triggered decomposition's generated orchestration to this directory, one file per effect (failed plans included, marked as such). Needs runtime.complexity.decomposition.enabled; a run that never decomposes writes nothing. |
+| `--scoring`, `--no-scoring` | Force runtime.complexity.scoring on/off for this run. Beats --profile and the orchestration/config; omit to leave it resolved as configured. |
+| `--routing`, `--no-routing` | Force runtime.complexity.routing on/off for this run. Beats --profile and the orchestration/config; --no-routing also drops any profile per-effect routing pin, since routing is off for the whole run either way. Requires scoring (from this flag or config) when turned on. |
+| `--decompose`, `--no-decompose` | Force runtime.complexity.decomposition on/off for this run. Beats --profile and the orchestration/config. Requires scoring (from this flag or config) when turned on. |
+| `--split`, `--no-split` | Force runtime.complexity.splitting on/off for this run. Beats --profile and the orchestration/config. Needs no scoring: an effect's split.budget_tokens still splits even with this off, and --no-split does not stop it either — only an effect's split.enabled: false opts it out. |
+
+## `cof validate`
+
+Validate an orchestration file against the schema. (alias: check)
+
+| Option | What it does |
+| --- | --- |
+| `ORCHESTRATION` | Path to orchestration file. |
+| `--json` | Output machine-readable JSON only. |
+| `--config`, `-c` CONFIG | Path to config JSON (or use CIRCUITRY_CONFIG). |
+| `--skip-preflight` | Skip dependency-readiness checks; only verify structure / schema. |
+
+## `cof check`
+
+Validate an orchestration file against the schema. (alias of `validate`)
+
+| Option | What it does |
+| --- | --- |
+| `ORCHESTRATION` | Path to orchestration file. |
+| `--json` | Output machine-readable JSON only. |
+| `--config`, `-c` CONFIG | Path to config JSON (or use CIRCUITRY_CONFIG). |
+| `--skip-preflight` | Skip dependency-readiness checks; only verify structure / schema. |
+
+## `cof inspect`
+
+Show orchestration metadata.
+
+| Option | What it does |
+| --- | --- |
+| `ORCHESTRATION` | Path to orchestration file. |
+
+## `cof list`
+
+List available bundled orchestrations (compiled-in extensions with --extensions, an adapter's models with --models \<adapter\>).
+
+| Option | What it does |
+| --- | --- |
+| `--category`, `-C` CATEGORY | Filter by category (agents, learn, patterns, recipes, utilities). |
+| `--json` | Output machine-readable JSON only. |
+| `--extensions`, `-x` | List compiled-in adapters / tool plugins / runtime plugins with allowlist status. |
+| `--models`, `-M` MODELS | List the models an adapter offers (e.g. --models ollama). Same data the TUI's model picker uses. |
+| `--source`, `-S` SOURCE | Only list entries from this library source. |
+| `--config`, `-c` CONFIG | Path to config JSON (or use CIRCUITRY_CONFIG). |
+
+## `cof info`
+
+Show details for a bundled orchestration.
+
+| Option | What it does |
+| --- | --- |
+| `NAME` | Name of the orchestration. |
+| `--json` | Output machine-readable JSON only. |
+| `--config`, `-c` CONFIG | Path to config JSON (or use CIRCUITRY_CONFIG). |
+| `--profile` PROFILE | Named profile to layer in when resolving the complexity block, as `cof run --profile` would (see `cof run --help`). |
+| `--scoring`, `--no-scoring` | Preview runtime.complexity.scoring forced on/off, as `cof run --scoring` would resolve it. |
+| `--routing`, `--no-routing` | Preview runtime.complexity.routing forced on/off, as `cof run --routing` would resolve it. |
+| `--decompose`, `--no-decompose` | Preview runtime.complexity.decomposition forced on/off, as `cof run --decompose` would resolve it. |
+| `--split`, `--no-split` | Preview runtime.complexity.splitting forced on/off, as `cof run --split` would resolve it. |
+
+## `cof eject`
+
+Copy a bundled orchestration to the current directory for editing.
+
+| Option | What it does |
+| --- | --- |
+| `NAME` | Name of the orchestration to eject. |
+| `--out`, `-o` OUT | Output path. Defaults to ./\<name\>.yml, in the category's folder for one that ships with Circuitry. |
+| `--config`, `-c` CONFIG | Path to config JSON (or use CIRCUITRY_CONFIG). |
+
+## `cof fetch`
+
+Fetch a shared library orchestration.
+
+| Option | What it does |
+| --- | --- |
+| `ASSET_ID` | Shared library asset identifier. |
+| `--version`, `-V` VERSION | Specific asset version. Defaults to latest. |
+| `--out`, `-o` OUT | Output path for fetched orchestration. |
+| `--config`, `-c` CONFIG | Path to config JSON (or use CIRCUITRY_CONFIG). |
+| `--auth-token` AUTH_TOKEN | Shared library auth token (or set CIRCUITRY_LIBRARY_TOKEN). |
+| `--json` | Machine-readable output only (minimal logs). |
+
+## `cof run-library`
+
+Fetch and run a shared library orchestration.
+
+| Option | What it does |
+| --- | --- |
+| `ASSET_ID` | Shared library asset identifier. |
+| `--version`, `-V` VERSION | Specific asset version. Defaults to latest. |
+| `--config`, `-c` CONFIG | Path to config JSON (or use CIRCUITRY_CONFIG). |
+| `--auth-token` AUTH_TOKEN | Shared library auth token (or set CIRCUITRY_LIBRARY_TOKEN). |
+| `--service-profile` SERVICE_PROFILE | Apply runtime overrides from runtime.library.service_profiles.\<name\>. |
+| `--state`, `-s` STATE | Optional input state JSON. |
+| `--out`, `-o` OUT | Write resulting state JSON to this path. |
+| `--pretty` | Pretty-print JSON when writing/printing. |
+| `--print` | Print resulting state JSON to stdout. |
+| `--dry-run` | Skip adapter calls; validate/plan only. |
+| `--json` | Machine-readable output only (minimal logs). |
+| `--quiet` | Suppress non-essential output. |
+| `--verbose`, `-v` | Show detailed progress. |
+| `--live-state` LIVE_STATE | Mirror state atomically to this file while the run goes (at most every 0.5 s, and once more when it ends). For live monitoring. |
+| `--events` EVENTS | Write a JSONL stream of effect starts and ends to this file as the run goes (created or truncated up front). Shows what --live-state cannot: a running tree branch, use child, or chain leaf. |
+| `-e` ENV_VARS | Inline state variable (KEY=VALUE). Repeatable. |
+| `--tail` | Print only the final effect's value as plain text. Ideal for piping. |
+| `--skip-preflight` | Bypass dependency preflight; run even if check()s reported missing deps. |
+| `--allow-capabilities` ALLOW_CAPABILITIES | Comma-separated capabilities (shell,python_eval,fs-write,fs-read,network,env) to approve for this run without prompting — a scripted/CI escape hatch. Not persisted; see `cof trust` to approve a document permanently. |
+| `--profile` PROFILE | Named profile to apply (profiles/\<name\>.yml, orchestration-scoped wins over project-level). Precedence: CLI \> profile \> orchestration \> config. |
+| `--adapter` ADAPTER | Adapter to use for this run. Beats CIRCUITRY_ADAPTER and the orchestration. |
+| `--model` MODEL | Model to use for this run. Beats CIRCUITRY_MODEL and the orchestration. |
+| `--explain-routing` | Print each prompt effect's complexity score, band, and model choice as it dispatches. Needs runtime.complexity.scoring.enabled; prints nothing if scoring is off. Suppressed by --quiet/--json. |
+| `--scoring`, `--no-scoring` | Force runtime.complexity.scoring on/off for this run. Beats --profile and the orchestration/config; omit to leave it resolved as configured. |
+| `--routing`, `--no-routing` | Force runtime.complexity.routing on/off for this run. Beats --profile and the orchestration/config; --no-routing also drops any profile per-effect routing pin, since routing is off for the whole run either way. Requires scoring (from this flag or config) when turned on. |
+| `--decompose`, `--no-decompose` | Force runtime.complexity.decomposition on/off for this run. Beats --profile and the orchestration/config. Requires scoring (from this flag or config) when turned on. |
+| `--split`, `--no-split` | Force runtime.complexity.splitting on/off for this run. Beats --profile and the orchestration/config. Needs no scoring: an effect's split.budget_tokens still splits even with this off, and --no-split does not stop it either — only an effect's split.enabled: false opts it out. |
+
+## `cof library`
+
+Manage library sources (`runtime.library.sources`).
+
+## `cof library refresh`
+
+Fetch remote library sources into the local cache. This is the only command that touches the network for a library source.
+
+| Option | What it does |
+| --- | --- |
+| `SOURCE` | Source to refresh. Omit to refresh every configured source. |
+| `--json` | Output machine-readable JSON only. |
+| `--config`, `-c` CONFIG | Path to config JSON (or use CIRCUITRY_CONFIG). |
+
+## `cof gen`
+
+Generate an orchestration from a natural language prompt, single-shot. Runs one turn of `agents/wizard.yml` that drafts without asking, validates the draft and repairs it; a draft that still fails validation exits 1 and writes nothing. For a multi-turn, clarifying-questions build instead, see `cof wizard`.
+
+| Option | What it does |
+| --- | --- |
+| `NAME` | Name for the generated orchestration (used as filename). |
+| `PROMPT` | Natural language description of the orchestration to generate. |
+| `--out`, `-o` OUT | Write the generated orchestration here (default: ./\<name\>.\<ext\>). |
+| `--live-state` LIVE_STATE | Mirror the generation run's state JSON to this file while it goes. For live monitoring — not the generated orchestration. |
+| `--config`, `-c` CONFIG | Path to config JSON. |
+| `--verbose`, `-v` | Show detailed progress. |
+| `--format`, `-f` OUTPUT_FORMAT | Output format: yaml, json, or toon. \[default: yaml\] |
+| `--retries`, `-r` RETRIES | Max retry attempts per prompt on failure. \[default: 3\] |
+
+## `cof wizard`
+
+Build an orchestration by talking to the wizard, headlessly; unlike `cof gen`, it asks clarifying questions.
+
+| Option | What it does |
+| --- | --- |
+| `--goal`, `-g` GOAL | One-line description of what the orchestration should do. |
+| `--name`, `-n` NAME | Name for the result (used for the filename / library slug). Derived from --goal if omitted. |
+| `--category` CATEGORY | One of: recipes, patterns, utilities, agents, learn. \[default: recipes\] |
+| `--reply`, `-r` REPLY | File of scripted replies, one per line, used instead of stdin. |
+| `--out`, `-o` OUT | Write the final YAML here (default: stdout). |
+| `--library` | Also save into the local library, indexed like a bundled entry. |
+| `--max-turns` MAX_TURNS | Stop after this many turns. \[default: 10\] |
+| `--config`, `-c` CONFIG | Path to config JSON. |
+| `--verbose`, `-v` | Show orchestration execution logs. |
+
+## `cof init`
+
+Initialize a new circuitry project in the current directory.
+
+| Option | What it does |
+| --- | --- |
+| `--yes`, `-y` | Non-interactive: accept defaults (or --adapter/--adapter-url/--model) without prompting. |
+| `--adapter` ADAPTER | Adapter to configure (default: ollama). |
+| `--adapter-url` ADAPTER_URL | Adapter base URL (default: http://localhost:11434). |
+| `--model` MODEL | Default model (default: llama3.1:8b). |
+
+## `cof doctor`
+
+System diagnostics — check backends, config, and connectivity.
+
+| Option | What it does |
+| --- | --- |
+| `--config`, `-c` CONFIG | Path to config JSON (or use CIRCUITRY_CONFIG). |
+| `--orch` ORCHESTRATION | Optional orchestration file to include in effective settings. |
+| `--generate` | Also run a tiny generate call to test the adapter. |
+
+## `cof score`
+
+Preview per-effect complexity scores for an orchestration without running it.
+
+| Option | What it does |
+| --- | --- |
+| `ORCHESTRATION` | Path to orchestration file. |
+| `--config`, `-c` CONFIG | Path to config JSON (or use CIRCUITRY_CONFIG). |
+| `--profile` PROFILE | Named profile to preview under (profiles/\<name\>.yml). Applies the same model/provider overrides and disabled effects a run would. |
+| `--json` | Output machine-readable JSON only. |
+
+## `cof setup`
+
+Interactive setup wizard — detect backends, configure model, and create config.
+
+| Option | What it does |
+| --- | --- |
+| `--json` | Output detection results as JSON (non-interactive). |
+
+## `cof trust`
+
+Trust a project config file, or consent to an orchestration document's capabilities. A .yml/.yaml/.toon PATH, or a .json one with effects, is a document (shows the capabilities it needs and asks); anything else is a project config file (shows what it sets and asks).
+
+| Option | What it does |
+| --- | --- |
+| `PATH` | Config file or orchestration document to trust (default: circuitry.config.json or config.json in the current directory). |
+| `--yes`, `-y` | Trust without asking. |
+| `--list` | List trusted files and whether each still matches. |
+| `--config`, `-c` CONFIG | Config to resolve library sources from, for a document's use: ref: children (or use CIRCUITRY_CONFIG). |
+
+## `cof untrust`
+
+Stop applying a project config file you trusted.
+
+| Option | What it does |
+| --- | --- |
+| `PATH` | Config file to untrust (default: circuitry.config.json or config.json in the current directory). |
+
+## `cof version`
+
+Print version. (also: `cof --version`)
+
+## `cof mcp`
+
+Run the circuitry MCP server (stdio transport).
+
+## `cof tui`
+
+Launch the terminal UI (requires the 'tui' extra).
+
+## `cof man`
+
+Show a cof man page through man, or print its roff when piped or given --roff.
+
+| Option | What it does |
+| --- | --- |
+| `COMMAND` | Command to show the page for (default: cof itself). |
+| `--roff` | Print the page's roff instead of showing it through man. |

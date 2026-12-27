@@ -43,7 +43,9 @@ use std::process::ExitCode;
 
 use electricity::CancellationToken;
 use electricity::run::{RunRequest, RunResult, Signal};
+use signals::{SIGHUP, SIGINT, SIGTERM, Signals};
 
+mod signals;
 mod user_env;
 
 const USAGE_PREAMBLE: &str = "\
@@ -995,20 +997,11 @@ fn join_resolved_names(names: &[&str]) -> String {
 /// (issue #760) -- otherwise `./doc.yml` and `doc.yml` stash and compare
 /// as different orchestrations when `cof run` would treat them the same.
 fn normalize_path_str(raw: &str) -> String {
-    let double_slash_prefix = raw.starts_with("//") && !raw.starts_with("///");
-    let is_absolute = raw.starts_with('/');
-    let joined = raw
-        .split('/')
-        .filter(|part| !part.is_empty() && *part != ".")
-        .collect::<Vec<_>>()
-        .join("/");
-    match (is_absolute, double_slash_prefix, joined.is_empty()) {
-        (true, true, true) => "//".to_string(),
-        (true, true, false) => format!("//{joined}"),
-        (true, false, true) => "/".to_string(),
-        (true, false, false) => format!("/{joined}"),
-        (false, _, true) => ".".to_string(),
-        (false, _, false) => joined,
+    let written = electricity_platform::paths::written_by_python(raw);
+    let has_two = raw.starts_with("//") && !raw.starts_with("///");
+    match has_two && std::path::MAIN_SEPARATOR == '/' {
+        true => format!("/{written}"),
+        false => written,
     }
 }
 
@@ -1499,36 +1492,6 @@ fn classify_run(args: &[String]) -> Action {
     }
 }
 
-/// The POSIX signal number [`arm_signals`]'s own task calls
-/// [`CancellationToken::request`] with for each signal it watches --
-/// stable across Linux and macOS (`man 7 signal`), and the same three
-/// numbers [`electricity::run::Signal::events_name`]/[`Signal::
-/// exit_code`] key off of.
-const SIGINT: i32 = 2;
-const SIGHUP: i32 = 1;
-const SIGTERM: i32 = 15;
-
-/// Whether SIGHUP is already ignored (`SIG_IGN`) on entry -- a caller
-/// that launched `electricity` under `nohup` means it, and this task
-/// must never install its own handler over that (issue #431's Signals
-/// section: "honours `SIG_IGN` at start"). Queried directly via
-/// `sigaction`, never changing the disposition itself (the *old*
-/// argument is `null`).
-fn sighup_is_already_ignored() -> bool {
-    #[cfg(unix)]
-    unsafe {
-        let mut current: libc::sigaction = std::mem::zeroed();
-        if libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut current) != 0 {
-            return false;
-        }
-        current.sa_sigaction == libc::SIG_IGN
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
-}
-
 /// A dedicated OS thread, with its own minimal Tokio runtime, watching
 /// SIGINT/SIGTERM/SIGHUP from the moment it's installed (PR #441) --
 /// installed *before* config load, so this stays
@@ -1540,8 +1503,8 @@ fn sighup_is_already_ignored() -> bool {
 /// a second SIGINT/SIGTERM exits the whole process immediately with its
 /// own conventional code (no `--out`, no `run_end` -- issue #431's
 /// Signals section). SIGHUP is never treated as that second signal, and
-/// is never even watched for at all when [`sighup_is_already_ignored`]
-/// says it already is -- both rules live in
+/// is never even watched for at all when it already is ignored
+/// ([`signals`]) -- both rules live in
 /// [`CancellationToken::request`]'s own "first signal wins" semantics
 /// (any later call, same or different signum, returns `false`) plus
 /// this function's own `continue` on a not-first SIGHUP, so a SIGHUP
@@ -1592,36 +1555,14 @@ fn arm_signals(token: CancellationToken) -> SignalGuard {
                 .build()
                 .expect("could not start the signal-handling thread's own runtime");
             runtime.block_on(async move {
-                use tokio::signal::unix::{SignalKind, signal};
-                let mut sigint =
-                    signal(SignalKind::interrupt()).expect("could not install a SIGINT handler");
-                let mut sigterm =
-                    signal(SignalKind::terminate()).expect("could not install a SIGTERM handler");
-                let mut sighup = if sighup_is_already_ignored() {
-                    None
-                } else {
-                    Some(signal(SignalKind::hangup()).expect("could not install a SIGHUP handler"))
-                };
-                // Every `sigaction` above has now run -- safe to let
+                let mut signals = Signals::watch();
+                // Every handler is in place now -- safe to let
                 // `arm_signals` return.
                 let _ = ready_tx.send(());
                 loop {
-                    let signum = match sighup.as_mut() {
-                        Some(sighup) => {
-                            tokio::select! {
-                                _ = stop_for_thread.notified() => return,
-                                _ = sigint.recv() => SIGINT,
-                                _ = sigterm.recv() => SIGTERM,
-                                _ = sighup.recv() => SIGHUP,
-                            }
-                        }
-                        None => {
-                            tokio::select! {
-                                _ = stop_for_thread.notified() => return,
-                                _ = sigint.recv() => SIGINT,
-                                _ = sigterm.recv() => SIGTERM,
-                            }
-                        }
+                    let signum = tokio::select! {
+                        _ = stop_for_thread.notified() => return,
+                        signum = signals.next() => signum,
                     };
                     let first = token.request(signum);
                     if !first {

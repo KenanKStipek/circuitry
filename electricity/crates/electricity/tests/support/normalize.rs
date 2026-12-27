@@ -122,6 +122,8 @@ pub fn normalize(key: Option<&str>, value: &Value, root: &str) -> Value {
     match value {
         Value::String(s) => {
             let replaced = s.replace(root, "<root>");
+            let replaced =
+                electricity_platform::test_support::with_slashes_behind(&replaced, "<root>");
             if let Some(placeholder) = key.and_then(placeholder_for) {
                 if looks_environment_dependent(&Value::String(replaced.clone())) {
                     return Value::String(placeholder.to_string());

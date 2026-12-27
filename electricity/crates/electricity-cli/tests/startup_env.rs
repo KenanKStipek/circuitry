@@ -7,13 +7,15 @@
 //! `var_os()`. `cof` never had this problem: Python decodes
 //! `os.environ` with `surrogateescape`, never raising.
 
+// Windows has its variables as Unicode.
+#![cfg(unix)]
+
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 
 fn bin() -> PathBuf {
@@ -41,7 +43,6 @@ impl Drop for TempHome {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn electricity_does_not_panic_on_a_non_utf8_environment_variable() {
     let home = TempHome::new("non-utf8-value");
@@ -89,7 +90,6 @@ fn electricity_does_not_panic_on_a_non_utf8_environment_variable() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn a_non_utf8_environment_variable_does_not_stop_the_dump_ir_path_either() {
     let home = TempHome::new("non-utf8-dump-ir");
@@ -132,7 +132,6 @@ fn a_non_utf8_environment_variable_does_not_stop_the_dump_ir_path_either() {
     assert!(output.status.success(), "stderr: {stderr}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_non_utf8_environment_variable_does_not_stop_the_private_dotenv_from_loading() {
     // Every test above leaves no `.env` in its

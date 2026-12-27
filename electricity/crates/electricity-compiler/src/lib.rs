@@ -246,7 +246,7 @@ impl DocumentOrigin {
 /// A compile-time error from [`compile_document`] — Circuitry's own
 /// message, word for word (issue #408's Goal).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompileError(pub String);
+pub struct CompileError(pub String, pub(crate) Box<finding::Mistake>);
 
 impl fmt::Display for CompileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

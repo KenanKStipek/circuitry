@@ -49,8 +49,9 @@ pub fn document_content_digest(
     // document's bytes get in the whole load/consent/compile cycle they
     // belong to, while a cache is active on this thread -- see its own doc
     // comment.
-    let unreadable =
-        |err: io::Error| CompileError(format!("could not read {}: {err}", resolved_path.display()));
+    let unreadable = |err: io::Error| {
+        CompileError::other(format!("could not read {}: {err}", resolved_path.display()))
+    };
     let document_bytes = crate::file_cache::read_cached(resolved_path).map_err(unreadable)?;
     let mut hasher = Sha256::new();
     hasher.update(&document_bytes);
@@ -249,10 +250,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "electricity-digest-test-{tag}-{}-{:?}",
             std::process::id(),
-            std::time::SystemTime::now()
+            std::time::UNIX_EPOCH.elapsed().unwrap()
         ));
         fs::create_dir_all(&root).unwrap();
-        TempDir(fs::canonicalize(&root).unwrap())
+        TempDir(electricity_platform::paths::canonical(&root).unwrap())
     }
 
     fn file_value_dict(path: &str) -> Value {

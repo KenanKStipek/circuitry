@@ -7,7 +7,7 @@
 # `annotate.value` left `null`. Without `on_error: skip` the same missing
 # credentials are a hard preflight failure. Read by
 # tests/cli/test_preflight.py; the lesson itself is in
-# docs/guidebook/05-errors.md.
+# docs/guidebook/06-errors.md.
 
 adapter: cyberdiner
 model: cheap
