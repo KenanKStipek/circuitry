@@ -88,6 +88,7 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
     setUnsaved: async () => {},
     onLeave: async () => {},
     leave: async () => {},
+    openLink: async () => {},
     async pageReady() {
       document.documentElement.dataset.ready = "true";
     },

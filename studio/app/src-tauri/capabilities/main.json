@@ -23,6 +23,7 @@
     "allow-set-menu",
     "allow-set-unsaved",
     "allow-leave",
+    "allow-open-link",
     "allow-page-ready",
     "allow-engines",
     "allow-choose-electricity",

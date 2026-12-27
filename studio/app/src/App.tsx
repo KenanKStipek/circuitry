@@ -5,6 +5,7 @@ import { CommandPalette } from "./commands/CommandPalette";
 import { HelpSheet } from "./commands/HelpSheet";
 import { isFunctionKey, isTyping, matchesKeys } from "./commands/keys";
 import type { Core } from "./core/core";
+import { FlowScreen } from "./flow/FlowScreen";
 import { KeyLine } from "./frame/KeyLine";
 import { TopBar } from "./frame/TopBar";
 import { createPressSwitch } from "./kit/press";
@@ -124,6 +125,7 @@ export function App(props: AppProps) {
 
   const screenOf = (tab: Tab): (() => JSX.Element) | null | undefined => {
     if (tab === "runs") return RunsScreen;
+    if (tab === "flow") return FlowScreen;
     return tab === "write" ? (props.write ?? (studio.folder() && WriteScreen)) : null;
   };
 

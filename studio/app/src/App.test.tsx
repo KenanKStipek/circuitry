@@ -326,9 +326,12 @@ describe("the commands", () => {
       for (const [index, word] of name.split(" ").entries())
         expect(/^[A-Z]/.test(word) || (index > 0 && small.test(word)), name).toBe(true);
     expect(new Set(COMMANDS.map(({ id }) => id)).size).toBe(COMMANDS.length);
-    // The part of a screen that has the focus takes the plain keys without a `run`, each screen for its own.
-    const keys = COMMANDS.flatMap(({ keys, run, screen }) => (keys ? [run ? keys : `${screen} ${keys}`] : []));
-    expect(new Set(keys).size).toBe(keys.length);
+    // No key does two things on one screen, but the part of it that has the focus takes some before the others.
+    for (const here of new Set(COMMANDS.map(({ screen }) => screen))) {
+      const own = COMMANDS.filter(({ keys, screen }) => keys && (screen === undefined || screen === here));
+      const keys = own.map(({ keys, run, screen }) => (run ? keys : `${screen} ${keys}`));
+      expect(new Set(keys).size, here).toBe(keys.length);
+    }
   });
 
   it("wait for the release of the mouse button when they are marked so", () => {

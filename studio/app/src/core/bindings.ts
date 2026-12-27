@@ -45,6 +45,8 @@ export const commands = {
 	setUnsaved: (unsaved: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_unsaved", { unsaved }, options),
 	/** Ends the app. The page calls it once it has been asked, and the person has answered. */
 	leave: (options?: InvokeOptions) => __TAURI_INVOKE<void>("leave", undefined, options),
+	/** Opens a link of a text that a model wrote, by a click on it, in the system's browser. */
+	openLink: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_link", { url }, options),
 	/** The page is drawn and can be used. */
 	pageReady: (options?: InvokeOptions) => __TAURI_INVOKE<void>("page_ready", undefined, options),
 	/** Which engines there are. It takes a moment: each one is asked for its version. */

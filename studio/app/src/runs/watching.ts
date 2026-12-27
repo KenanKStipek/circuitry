@@ -208,6 +208,8 @@ export function createWatching({ core, failed }: WatchingStart) {
     clock,
     /** Milliseconds since a run started. */
     since: (started: string | null) => (started === null ? 0 : Math.max(clock() - Date.parse(started), 0)),
+    /** Whether there is work to go with. */
+    canFollow: () => isGoing(run()?.run.status),
     canStop: () => {
       const head = run()?.run;
       return head !== undefined && isGoing(head.status) && own.has(head.id);

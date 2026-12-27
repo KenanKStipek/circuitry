@@ -1,6 +1,8 @@
 import { createContext, createSignal, useContext, type Accessor } from "solid-js";
 import type { AppInfo, Core, OpenedFolder, RunInput, Settings, Theme } from "./core/core";
 import type { DrawingControls } from "./drawing/Drawing";
+import type { StepId } from "./drawing/overlay";
+import { nextNumbers, type Numbers } from "./flow/outline-rows";
 import { toast } from "./kit/toast";
 import { isGoing } from "./runs/on-document";
 import { createWatching } from "./runs/watching";
@@ -83,6 +85,8 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     }
   };
 
+  const copy = (text: string, what: string) =>
+    void navigator.clipboard.writeText(text).then(() => toast(`Copied ${what}`), failed);
   const leaveApp = () => void core.leave().catch(failed);
   /** The document that the button runs here: the one that is written, or that of the run that is open. */
   const documentToRun = () => {
@@ -93,6 +97,8 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const openRun = async (id: string) => {
     if (await watching.open(id)) showTab("flow");
   };
+
+  const [numbers, setNumbers] = createSignal<Numbers>("time");
 
   const used = () => themeInUse(settings(), systemDark());
   const shownName = () => previewed() ?? used();
@@ -115,7 +121,13 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     /** What is in the drawer: this screen's left pane, in a window that has no room for it. */
     drawerTitle: () => {
       if (!narrow()) return null;
-      return screen() === "settings" ? "Themes" : screen() === "write" && folder() ? "Files" : null;
+      return screen() === "settings"
+        ? "Themes"
+        : screen() === "write" && folder()
+          ? "Files"
+          : screen() === "flow" && watching.document()
+            ? "Document"
+            : null;
     },
     /** The drawing on this screen, if there is one. */
     drawing,
@@ -147,6 +159,30 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       if (await watching.start(asked.document, inputs, { label: null, engine, allow: true })) showTab("flow");
     },
     openRun,
+    /** What the numbers in the Flow's outline are. */
+    numbers,
+    nextNumbers: () => setNumbers(nextNumbers),
+    /** Opens the document of the run that is open, at one of its steps. */
+    async showInText(step: StepId) {
+      const file = watching.document()?.file;
+      if (!file) return;
+      showTab("write");
+      await writing.openFile(file);
+      writing.select(step);
+      await writing.enter(step);
+    },
+    /** A link in what a model wrote, by a click on it. */
+    openLink: (url: string) => void core.openLink(url).catch(failed),
+    copy,
+    /** How another step names what is selected: `{{prime.review.value}}`. */
+    async copyReference() {
+      const run = watching.run()?.run.id;
+      const id = screen() === "store" ? watching.selectedValue() : (watching.selected()?.row ?? null);
+      if (run === undefined || id === null) return;
+      const reference = await core.runValue(run, id).then((value) => value?.reference, failed);
+      if (reference) copy(reference, reference);
+      else toast("Another step can’t read this one");
+    },
     async openRunFiles() {
       const id = await core.chooseRun().catch(failed);
       if (typeof id === "string") await openRun(id);

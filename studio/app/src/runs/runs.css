@@ -28,14 +28,6 @@
   .main-button {
     margin-left: 6px;
   }
-  .main-button.stop {
-    border-color: var(--c-error);
-    background: transparent;
-    color: var(--c-error);
-  }
-  .main-button.stop:hover {
-    background: color-mix(in oklab, var(--c-error) 12%, var(--c-background));
-  }
   .totals .totals-part {
     margin-right: 28px;
   }

@@ -275,6 +275,28 @@ pub fn leave(app: AppHandle, studio: State<'_, Studio>) {
     app.exit(0);
 }
 
+/// Opens a link of a text that a model wrote, by a click on it, in the system's browser.
+#[tauri::command]
+pub async fn open_link(url: String) -> Result<(), String> {
+    if !is_web_address(&url) {
+        return Err(format!("Only a web address can be opened, not {url}"));
+    }
+    open::that_detached(&url).map_err(|error| format!("The browser can't be opened: {error}"))
+}
+
+/// Anything else, such as `file:` or the address of another app, could start a program.
+pub fn is_web_address(url: &str) -> bool {
+    let rest = ["https://", "http://"].iter().find_map(|scheme| {
+        let start = url.get(..scheme.len())?;
+        start
+            .eq_ignore_ascii_case(scheme)
+            .then(|| &url[scheme.len()..])
+    });
+    let is_plain = !url
+        .contains(|sign: char| sign.is_control() || sign.is_whitespace() || "\"<>`".contains(sign));
+    is_plain && rest.is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+}
+
 /// The page is drawn and can be used.
 #[tauri::command]
 pub fn page_ready(app: AppHandle) {

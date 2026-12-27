@@ -32,6 +32,7 @@ fn page_interface() -> Builder<tauri::Wry> {
             commands::set_menu,
             commands::set_unsaved,
             commands::leave,
+            commands::open_link,
             commands::page_ready,
             runs::engines,
             runs::choose_electricity,
@@ -124,6 +125,25 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use specta_typescript::Typescript;
+
+    #[test]
+    fn only_web_addresses_are_opened() {
+        use super::commands::is_web_address;
+        for url in ["https://circuitry.dev", "HTTP://a.example/b?c=d&e#f"] {
+            assert!(is_web_address(url), "{url}");
+        }
+        for url in [
+            "file:///etc/passwd",
+            "https:///etc/passwd",
+            "javascript:alert(1)",
+            "https://",
+            "https://a.example/\" & calc",
+            "https://a.example/\nb",
+            "ö",
+        ] {
+            assert!(!is_web_address(url), "{url}");
+        }
+    }
 
     /// The page's types for the shell are generated and committed. After a change here:
     /// `UPDATE_BINDINGS=1 cargo test -p circuitry-studio`.

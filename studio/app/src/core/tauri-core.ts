@@ -37,6 +37,9 @@ export const tauriCore: Core = {
   async pageReady() {
     await commands.pageReady();
   },
+  async openLink(url) {
+    await commands.openLink(url);
+  },
   engines: () => commands.engines(),
   chooseElectricity: () => commands.chooseElectricity(),
   beforeRun: (document) => commands.beforeRun(document),

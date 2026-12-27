@@ -118,6 +118,8 @@ export interface Core {
   leave(): Promise<void>;
   /** The page is drawn and can be used. */
   pageReady(): Promise<void>;
+  /** Opens a web address (`http` or `https`, nothing else) in the system's browser. */
+  openLink(url: string): Promise<void>;
   /** Which engines there are. It takes a moment. */
   engines(): Promise<Engines>;
   /** Asks for the electricity to use, with the system's dialog. Answers with null for "never mind". */

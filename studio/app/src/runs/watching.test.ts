@@ -17,8 +17,11 @@ async function watch(address = "", core: Partial<Core> = {}) {
   await watching.begin();
   const pass = async (milliseconds: number) => {
     await vi.advanceTimersByTimeAsync(milliseconds);
-    // The recording is read as a module, which takes a few turns.
-    for (let turn = 0; turn < 5; turn++) await vi.advanceTimersByTimeAsync(0);
+    // The recording is read as a module, and what is asked for may ask for more.
+    for (let turn = 0; turn < 5; turn++) {
+      await vi.dynamicImportSettled();
+      await vi.advanceTimersByTimeAsync(0);
+    }
     flush();
   };
   const start = async () => {

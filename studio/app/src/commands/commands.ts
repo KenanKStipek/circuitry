@@ -18,7 +18,7 @@ export type Command = {
   menu?: MenuPlace;
   /** Whether it's in the key line: on every screen, or only on those with a tab. */
   keyLine?: "always" | "tabs" | "end";
-  /** It leaves the key line to the screen's own commands while a file is open there. */
+  /** It leaves the key line to the screen's own commands while a file or a run is open there. */
   givesWay?: true;
   /** It runs, stops or deletes something, or can't be undone: the mouse acts when its button comes up. */
   waitsForRelease?: true;
@@ -28,6 +28,7 @@ export type Command = {
   run?: (studio: Studio) => void;
 };
 
+const isRunOpen = ({ watching }: Pick<Studio, "watching">) => watching.run() !== null;
 const hasRuns = ({ watching }: Studio) => (watching.list()?.lines.length ?? 0) > 0;
 
 export const COMMANDS: Command[] = [
@@ -102,6 +103,37 @@ export const COMMANDS: Command[] = [
     run: ({ watching }) => void watching.dismiss(watching.line()!),
   },
   { id: "runs.files", name: "Open a Run’s Files…", menu: "file", run: (studio) => void studio.openRunFiles() },
+  { id: "flow.in", name: "In", keys: "enter", screen: "flow", keyLine: "always", when: isRunOpen },
+  { id: "flow.out", name: "Out", keys: "escape", screen: "flow", keyLine: "always", when: isRunOpen },
+  ...(["flow", "store"] as const).flatMap((screen): Command[] => [
+    {
+      id: `${screen}.follow`,
+      name: "Follow",
+      keys: "f",
+      screen,
+      keyLine: "always",
+      when: isRunOpen,
+      run: ({ watching }) => watching.toggleFollowing(),
+    },
+    {
+      id: `${screen}.reference`,
+      name: "Copy Reference",
+      keys: "y",
+      screen,
+      keyLine: "always",
+      when: ({ watching }) =>
+        isRunOpen({ watching }) && (screen === "flow" ? watching.selected() : watching.selectedValue()) !== null,
+      run: (studio) => void studio.copyReference(),
+    },
+  ]),
+  {
+    id: "flow.numbers",
+    name: "Switch Time, Tokens and Cost",
+    keys: "n",
+    screen: "flow",
+    when: isRunOpen,
+    run: (studio) => studio.nextNumbers(),
+  },
   {
     id: "text.find",
     name: "Find and Replace",
@@ -233,13 +265,15 @@ export function runCommand(id: string, studio: Studio) {
 
 /** The commands in the key line now. */
 export function keyLineCommands(studio: Studio): Command[] {
-  const [isSettings, isWriting] = [studio.screen() === "settings", studio.screen() === "write" && studio.writing.active()];
+  const isSettings = studio.screen() === "settings";
+  const isWriting = studio.screen() === "write" && studio.writing.active() !== null;
+  const isWatching = (studio.screen() === "flow" || studio.screen() === "store") && isRunOpen(studio);
   return COMMANDS.filter(
     (command) =>
       command.keyLine &&
       isAvailable(command, studio) &&
       !(command.keyLine === "tabs" && isSettings) &&
-      !(command.givesWay && isWriting),
+      !(command.givesWay && (isWriting || isWatching)),
   );
 }
 

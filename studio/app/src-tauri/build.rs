@@ -20,6 +20,7 @@ const COMMANDS: &[&str] = &[
     "set_menu",
     "set_unsaved",
     "leave",
+    "open_link",
     "page_ready",
     "engines",
     "choose_electricity",
