@@ -1158,3 +1158,213 @@ def test_without_trust_only_the_settings_of_a_document_are_ignored(
     result = run_orchestration(orchestration_path=file, trust_document=False)
     assert result.ok
     assert target.exists()
+
+
+FINISHED = EXAMPLES / "issue-to-pr"
+FINISHED_REPLIES: dict[str, str | None] = {
+    "prime.facts": REPLIES["prime.facts"],
+    "prime.title": "1h30m is refused",
+    "prime.look.bug.reasons.iter_0.reason": "It reads one unit only.",
+    "prime.look.bug.reasons.iter_1.reason": "It stops after the minutes.",
+    "prime.look.bug.plan": "1. Allow more than one unit.",
+    "prime.work.repair.attempts.iter_0.code": REPAIRED,
+    "prime.pull_request.publish.description": "Two units are read now.",
+}
+
+
+@pytest.fixture
+def fork(repo: Path) -> Path:
+    """The documents of the finished agent, beside a clone whose `origin` is a fork.
+    Every hook of Git's that would run the new code leaves a line, as does `gh`."""
+    folder = repo.parent
+    shutil.copytree(FINISHED, folder, dirs_exist_ok=True)
+    subprocess.run(["git", "branch", "--move", "--force", "main"], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "clone", "--quiet", "--bare", str(repo), "fork.git"],
+        cwd=folder, check=True,
+    )
+    subprocess.run(
+        ["git", "remote", "add", "origin", str(folder / "fork.git")],
+        cwd=repo, check=True,
+    )
+    for hook in ("pre-commit", "commit-msg", "post-commit", "pre-push"):
+        file = repo / ".git" / "hooks" / hook
+        file.parent.mkdir(exist_ok=True)
+        file.write_text(f'#!/bin/sh\necho {hook} >> "{folder}/hooks.log"\n', "utf-8")
+        file.chmod(0o755)
+    (folder / "bin" / "gh").write_text(
+        f'#!/bin/sh\nfor a; do printf "%s\\036" "$a"; done >> "{folder}/gh.log"\n'
+        "echo https://github.com/you/durations/pull/12\n",
+        "utf-8",
+    )
+    return folder
+
+
+def _finished_inputs(repo: Path, publish: bool) -> dict[str, Any]:
+    return {
+        "number": 7, "issue": ISSUE, "repo": str(repo), "publish": publish,
+        "target": "you/durations", "account": "durations-agent",
+    }
+
+
+def _branches(repository: Path) -> list[str]:
+    done = subprocess.run(
+        ["git", "branch", "--format=%(refname:short) %(authorname) %(subject)"],
+        cwd=repository, check=True, capture_output=True, text=True,
+    )
+    return [line for line in done.stdout.splitlines() if line.startswith("agent/")]
+
+
+def test_the_last_chapter_shows_its_documents() -> None:
+    chapter = "20-issue-to-pull-request"
+    shown = [yaml.safe_load(block) for block in _blocks(chapter, "yaml")]
+    documents = {
+        path.name: yaml.safe_load(path.read_text("utf-8"))
+        for path in FINISHED.glob("*.yml")
+    }
+    assert len(documents) == 7
+    for part in (
+        [documents["repair.yml"]["effects"][-1]],
+        {"effects": documents["publish.yml"]["effects"]},
+        [documents["agent.yml"]["effects"][-2]],
+    ):
+        assert part in shown
+    assert (FINISHED / "night.sh").read_text("utf-8") in _blocks(chapter, "bash")
+    for name in ("duplicates.yml", "voice.md"):
+        same = (EXAMPLES / "agent" / name).read_text("utf-8")
+        assert (FINISHED / name).read_text("utf-8") == same
+    assert f"```\n{(FINISHED / 'Dockerfile').read_text('utf-8')}```" in (
+        GUIDEBOOK / "12-trust.md"
+    ).read_text("utf-8")
+
+
+@pytest.mark.parametrize("publish", [True, False])
+def test_the_finished_agent_opens_a_pull_request_if_it_may(
+    publish: bool, repo: Path, fork: Path
+) -> None:
+    result = _continue(
+        fork / "agent.yml", FINISHED_REPLIES, _finished_inputs(repo, publish)
+    )
+    assert result.ok, result.error
+    kept = ["agent/issue-7 Issue agent 1h30m is refused"]
+    assert _branches(repo) == kept
+    assert _branches(fork / "fork.git") == (kept if publish else [])
+    assert not (fork / "agent-7").exists()
+    # The new code is on the branch: a hook would run it outside of the container.
+    assert not (fork / "hooks.log").exists()
+
+    summary = result.state["prime"]["summary"]["value"]
+    assert ("pull/12" in summary) is publish
+    assert (fork / "gh.log").exists() is publish
+    if publish:
+        *args, body, _ = (fork / "gh.log").read_text("utf-8").split("\036")
+        assert args == [
+            "pr", "create", "--draft", "--repo", "you/durations",
+            "--head", "durations-agent:agent/issue-7",
+            "--title", "1h30m is refused", "--body",
+        ]
+        assert body.startswith("Refs #7\n\nTwo units are read now.\n")
+        assert "Nobody has read" in body
+
+
+def test_the_finished_agent_publishes_no_repair_that_fails(
+    repo: Path, fork: Path
+) -> None:
+    broken = (EXAMPLES / "durations" / "durations.py").read_text(encoding="utf-8")
+    code = {f"prime.work.repair.attempts.iter_{n}.code": broken for n in range(3)}
+    result = _continue(
+        fork / "agent.yml", {**FINISHED_REPLIES, **code}, _finished_inputs(repo, True)
+    )
+    assert result.ok, result.error
+    assert _branches(repo) == _branches(fork / "fork.git") == []
+    assert not (fork / "gh.log").exists()
+
+
+def _tool_steps(node: Any) -> list[dict[str, Any]]:
+    if isinstance(node, list):
+        return [step for each in node for step in _tool_steps(each)]
+    if not isinstance(node, dict):
+        return []
+    own = [node] if node.get("type") == "tool" else []
+    return own + [step for each in node.values() for step in _tool_steps(each)]
+
+
+def test_a_stranger_can_add_no_command_to_the_finished_agent(
+    repo: Path, fork: Path
+) -> None:
+    """What the last chapter promises: no steps that a model writes, no code outside
+    of the container, no option that comes out of an issue, no search on GitHub."""
+    steps = {}
+    for path in FINISHED.glob("*.yml"):
+        text = path.read_text("utf-8")
+        assert "type: reflector" not in text
+        assert "inline:" not in text
+        steps[path.name] = _tool_steps(yaml.safe_load(text))
+    found = {name: {step["provider"] for step in each} for name, each in steps.items()}
+    assert found == {
+        "agent.yml": {"cel"},
+        "bug.yml": {"ripgrep", "git", "cel", "regex"},
+        "duplicates.yml": set(),
+        "lookup.yml": {"ripgrep"},
+        "publish.yml": {"git", "gh"},
+        "repair.yml": {"git", "cel", "fs"},
+        "tests.yml": {"docker", "cel", "regex"},
+    }
+    for step in (step for each in steps.values() for step in each):
+        args = step["params"].get("args", [])
+        if step["provider"] == "ripgrep":
+            assert args.index("--") == len(args) - 3
+        if step["provider"] == "git" and {"switch", "commit", "push"} & set(map(str, args)):
+            assert args[:2] == ["-c", "core.hooksPath=/dev/null"]
+
+    # A word that looks like an option is a word to look for.
+    (fork / "bin" / "rg").write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{fork}/rg.log"\n', "utf-8"
+    )
+    result = _continue(
+        fork / "agent.yml",
+        {
+            "prime.facts": '{"kind": "question", "error": ""}',
+            "prime.title": "A question",
+            "prime.look.lookup.words": '["--pre=sh"]',
+            "prime.look.lookup.answer": "It does not say.",
+        },
+        _finished_inputs(repo, True),
+    )
+    assert result.ok, result.error
+    assert (fork / "rg.log").read_text("utf-8").endswith(" -- --pre=sh .\n")
+    assert not (fork / "gh.log").exists()
+
+
+@needs_jq
+def test_the_agent_gets_five_new_issues_a_night(repo: Path, fork: Path) -> None:
+    issues = [
+        {"number": n, "title": f"Issue {n}", "body": "`touch oops`", "labels": []}
+        for n in range(1, 9)
+    ]
+    (fork / "list.json").write_text(json.dumps(issues), encoding="utf-8")
+    # `cof` fails for issue 3, and writes down what it got.
+    programs = {
+        "gh": f'exec cat "{fork}/list.json"',
+        "cof": f'echo "$*" >> "{fork}/cof.log"; case "$*" in *runs/3.in*) exit 1;; esac',
+    }
+    for name, body in programs.items():
+        (fork / "bin" / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        (fork / "bin" / name).chmod(0o755)
+    subprocess.run(
+        ["git", "remote", "add", "upstream", str(fork / "fork.git")], cwd=repo, check=True
+    )
+    (fork / "runs").mkdir()
+    (fork / "runs" / "2.json").write_text("{}", encoding="utf-8")
+
+    done = _sh(fork, "night.sh", "--profile", "laptop")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "Issue 3 failed: see runs/3.log\n"
+    started = (fork / "cof.log").read_text("utf-8").splitlines()
+    assert [re.findall(r"runs/(\d+)\.in", line)[0] for line in started] == list("13456")
+    assert all("--profile laptop" in line and "publish=true" in line for line in started)
+    given = json.loads((fork / "runs" / "1.in.json").read_text("utf-8"))
+    assert given["issue"] == "Issue 1\n\n`touch oops`"
+    assert (given["number"], len(given["open"])) == (1, 7)
+    assert not list(fork.rglob("oops"))

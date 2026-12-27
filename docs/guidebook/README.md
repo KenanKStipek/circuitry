@@ -41,7 +41,7 @@ The book is also a [PDF](circuitry-guidebook.pdf) and an [EPUB](circuitry-guideb
 17. [Resuming a run](17-resuming.md): go on where a run stopped, and keep every run.
 18. [Testing](18-testing.md): runs without a model, steps that check themselves, and how to find out whether a prompt is good.
 19. [Embedding](19-embedding.md): run documents from your own program, from a chat with Claude, or without Python.
-20. [Issue to pull request](20-issue-to-pull-request.md): the whole agent in one document.
+20. [Issue to pull request](20-issue-to-pull-request.md): the whole agent, made so that it can be left alone.
 
 ## Appendices
 

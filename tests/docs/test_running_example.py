@@ -1,8 +1,7 @@
 """The README and the guidebook share one running example: an issue-to-fix agent.
 
 These tests hold the pieces that span files together: the README's first
-orchestration and the last chapter's documents validate as the files a reader would
-save, the book build lists every chapter, and every relative link and anchor in
+orchestration validates as the file a reader would save, the book build lists every chapter, and every relative link and anchor in
 the README and in `docs/` resolves (a stale one fails silently on GitHub).
 """
 
@@ -18,7 +17,6 @@ from circuitry import validate_orchestration
 
 README = Path("README.md")
 GUIDEBOOK = Path("docs/guidebook")
-CAPSTONE = GUIDEBOOK / "20-issue-to-pull-request.md"
 FENCE = re.compile(r"^```yaml[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 ANY_FENCE = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
 LINK = re.compile(r"\]\(([^)\s]+)\)")
@@ -44,15 +42,6 @@ def test_readme_first_orchestration_is_triage_and_validates(tmp_path: Path) -> N
     report = validate_orchestration(orchestration_path=target)
     assert report["ok"], report["errors"]
     assert "cof run triage.yml" in README.read_text(encoding="utf-8")
-
-
-def test_capstone_documents_validate_side_by_side(tmp_path: Path) -> None:
-    """issue_to_pr.yml calls run_tests.yml by path; saved together, both validate."""
-    for name in ("run_tests.yml", "issue_to_pr.yml"):
-        (tmp_path / name).write_text(_named_block(CAPSTONE, name), encoding="utf-8")
-    for name in ("run_tests.yml", "issue_to_pr.yml"):
-        report = validate_orchestration(orchestration_path=tmp_path / name)
-        assert report["ok"], (name, report["errors"])
 
 
 def _build_script_parts() -> list[str]:
@@ -92,6 +81,7 @@ NAMED_BY_NUMBER = {
     "17-resuming.md": ["decomposition", "watching", "composition", "errors", "running", "watching", "watching"],
     "18-testing.md": ["errors", "prompt", "decomposition", "configuration"],
     "19-embedding.md": ["resuming", "trust", "tools", "trust", "testing"],
+    "20-issue-to-pull-request.md": ["testing", "trust", "trust", "reflector", "trust", "trust", "tools"],
 }
 MENTION = re.compile(r"\bchapters? (\d+(?:(?:, | and |, and )\d+)*)", re.IGNORECASE)
 

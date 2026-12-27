@@ -38,7 +38,11 @@
 
 **Fallback.** Another model or provider that is asked when the first one fails, or answers in the wrong form.
 
+**Fork.** A copy of a repository on GitHub that belongs to another account. It can suggest changes, and has no rights in the original.
+
 **Group.** A `dynamic`: a step that holds other steps, and says how they run.
+
+**Hook.** A program that Git starts by itself, for instance before each commit.
 
 **Input.** A value that the run gets from outside, for instance with `-e name=World`. A document reads it as `{{input.name}}`.
 
