@@ -1,40 +1,61 @@
 #!/usr/bin/env python3
-"""Build the Guidebook (docs/guidebook/) as one PDF and one EPUB.
+"""Build the Guidebook (docs/guidebook/) as one PDF and one EPUB, and as a file for print.
 
     python scripts/build-guidebook.py            # writes docs/guidebook/circuitry-guidebook.{pdf,epub}
     python scripts/build-guidebook.py --epub     # just the EPUB
     python scripts/build-guidebook.py --pdf      # just the PDF
+    python scripts/build-guidebook.py --print    # just circuitry-guidebook-print.pdf, which it then checks
     python scripts/build-guidebook.py --out DIR  # somewhere else
 
-Requires pandoc (3.x) and, for the PDF, xelatex with the DejaVu fonts.
+Requires pandoc (3.x) and, for the two PDFs, xelatex; docs/guidebook/build.md
+says with which packages and fonts.
 
 The chapters stay ordinary GitHub-flavoured markdown; this script only
 assembles them: the dedication, the acknowledgements and the preface of
-`front.md`, the first chapter, the parts (Part II with its opening), and the
-appendices. It shifts every chapter heading down one level so the parts are on
-top, and rewrites cross-chapter links into in-book anchors and repo-relative
-links into GitHub URLs. A picture's text in brackets becomes its caption;
-pandoc needs rsvg-convert to put a chapter's pictures into the PDF.
+`front.md`, the first chapter, the parts (Part II with its opening), the
+appendices, and the index of `index-entries.yml`. It shifts every chapter
+heading down one level so the parts are on top, and rewrites cross-chapter
+links into in-book anchors and repo-relative links into GitHub URLs. A
+picture's text in brackets becomes its caption. The page itself is
+`guidebook/book.tex`.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import math
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
+from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from guidebook import index as book_index
+from guidebook import pages, pictures
 
 ROOT = Path(__file__).resolve().parent.parent
 GUIDEBOOK = ROOT / "docs" / "guidebook"
 FIGURE = ROOT / "docs" / "assets" / "shape-of-the-language.svg"
-COVER = ROOT / "docs" / "assets" / "guidebook" / "cover.png"
+ASSETS = ROOT / "docs" / "assets" / "guidebook"
+COVER = ASSETS / "cover.png"
+INDEX = GUIDEBOOK / "index-entries.yml"
+PARTS_OF_THIS = Path(__file__).resolve().parent / "guidebook"
 REPO_URL = "https://github.com/KenanKStipek/circuitry/blob/main/"
 
 TITLE = "The Circuitry Guidebook"
 SUBTITLE = "Cybernetic orchestration, one primitive at a time"
+
+AUTHOR = "Kenan Stipek"
+HOME_PAGE = "https://kenankstipek.github.io/circuitry/"
+#: Stands on the page with the rights when the edition has one; its line is free until then.
+ISBN = ""
 
 FRONT = "front.md"
 # What `front.md` consists of, as its comments name them, in this order.
@@ -85,9 +106,14 @@ APPENDICES = ["grammar.md", "options.md", "catalog.md", "glossary.md"]
 ROMAN = ("I", "II", "III", "IV")
 
 #: How many lines of a block stay together on a page of the PDF, see `room_for_blocks`.
+#: Fifty-seven lines of code fill a page.
 WHOLE, BEGINNING = 18, 8
-#: About as many characters stand in a line of the PDF's text.
-LINE = 80
+#: How much higher a line of a table is than a line of code.
+TABLE_LINE = 1.2
+#: The signs that the text's face or that of the headings lacks.
+SIGNS = "✗⚠✓≥∈⇒⇔⊕→↑↓▸◆"
+
+Places = dict[str, list[book_index.Place]]
 
 HEADING = re.compile(r"^(#{1,5})\s")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -184,9 +210,15 @@ def version() -> str:
     return match.group(1)
 
 
-def front_matter() -> dict[str, str]:
+def _read(name: str, places: Places | None = None) -> str:
+    """The file *name* of the guidebook, with the marks of the index at its *places*."""
+    text = (GUIDEBOOK / name).read_text(encoding="utf-8")
+    return book_index.mark(text, places.get(Path(name).stem, [])) if places else text
+
+
+def front_matter(places: Places | None = None) -> dict[str, str]:
     """The pieces of `front.md`: each follows a comment with its name."""
-    text = (GUIDEBOOK / FRONT).read_text(encoding="utf-8")
+    text = _read(FRONT, places)
     parts = re.split(r"^<!-- (\w+) -->\n", text, flags=re.MULTILINE)
     pieces = {
         name: body.strip() for name, body in zip(parts[1::2], parts[2::2], strict=True)
@@ -214,18 +246,16 @@ def _ask_for_room(out: list[str], start: int, lines: int) -> None:
 
 
 def _table_lines(rows: list[str]) -> int:
-    """About as many lines as the table *rows* takes in the PDF. If one of them
-    is longer than pandoc's 72 columns, the dashes of the second row say how
-    wide each column is, and what doesn't fit into it wraps."""
-    cells = [re.split(r"(?<!\\)\|", row.strip()[1:-1]) for row in rows]
-    dashes = [cell.count("-") for cell in cells[1]]
-    share = [LINE * count // sum(dashes) for count in dashes]
-    widths = share if max(map(len, rows)) > 72 else [LINE] * len(dashes)
-
-    def lines(row: list[str]) -> int:
-        return max(-(-len(cell.strip()) // width) for cell, width in zip(row, widths, strict=True))
-
-    return 2 + sum(map(lines, cells))
+    """About as many lines of code as the table *rows* takes in the PDF, with
+    what wraps in the columns that `pages.column_widths` gives it."""
+    cells = [[cell.strip() for cell in re.split(r"(?<!\\)\|", row.strip()[1:-1])] for row in rows]
+    del cells[1]  # the dashes
+    widths = pages.column_widths(cells)
+    if widths is None:
+        lines = len(cells)
+    else:
+        lines = sum(max(math.ceil(pages.width(cell) / width) for cell, width in zip(row, widths, strict=True)) for row in cells)
+    return math.ceil(TABLE_LINE * lines) + 1
 
 
 def room_for_blocks(md: str) -> str:
@@ -260,72 +290,72 @@ def _unnumbered(md: str) -> str:
     leaves the last numbered chapter in the page's head there, so say which."""
     return re.sub(
         r"^## (.+?)\s*$",
-        lambda m: (
-            f"## {m.group(1)} {{-}}\n\n"
-            + _latex(f"\\markright{{\\MakeUppercase{{{m.group(1)}}}}}").rstrip()
-        ),
+        lambda m: f"## {m[1]} {{-}}\n\n" + _latex(f"\\markboth{{{m[1]}}}{{{m[1]}}}").rstrip(),
         md,
         flags=re.MULTILINE,
     )
 
 
-def assemble(include_figure: Path | None, *, for_epub: bool = False) -> str:
-    """The whole book as one Markdown text.
+def assemble(
+    include_figure: Path | None,
+    *,
+    for_epub: bool = False,
+    paper: bool = False,
+    entries: Sequence[book_index.Entry] = (),
+) -> str:
+    """The whole book as one Markdown text, with the marks for the *entries* of the index.
 
     LaTeX numbers the chapters itself. An EPUB's readers and pandoc would begin
     again at 1 in every part, while the text says "chapter 8", so *for_epub*
-    writes the numbers into the headings.
+    writes the numbers into the headings. An EPUB has no pages either, so its
+    index is a part of this text. *paper* is for the edition without links.
     """
-    anchors = {
-        name: _slug(_chapter_title((GUIDEBOOK / name).read_text(encoding="utf-8")))
-        for name in [*chapters(), *APPENDICES]
-    }
+    places = book_index.places_by_chapter(entries)
+    anchors = {name: _slug(_chapter_title(_read(name))) for name in [*chapters(), *APPENDICES]}
     # What stands in the book without a number of its own.
     anchors[FRONT] = "about-this-book"
     anchors["README.md"] = "about-this-book"
     for name in OPENINGS.values():
-        opening = (GUIDEBOOK / name).read_text(encoding="utf-8")
-        anchors[name] = _slug(
-            _chapter_title(opening.replace("## ", "# ").split("\n", 1)[1])
-        )
+        opening = _read(name)
+        anchors[name] = _slug(_chapter_title(opening.replace("## ", "# ").split("\n", 1)[1]))
 
     def chapter(name: str, number: str) -> str:
-        md = _shift_headings((GUIDEBOOK / name).read_text(encoding="utf-8"))
+        md = _shift_headings(_read(name, places))
         md = _pin_chapter_anchor(md, anchors[name])
         if for_epub:
             md = re.sub(r"^## ", f"## {number}. ", md, count=1, flags=re.MULTILINE)
         return _rewrite_links(md, anchors).strip() + "\n\n"
 
-    front = front_matter()
-    title_block = (
-        "---\n"
-        f'title: "{TITLE}"\n'
-        f'subtitle: "{SUBTITLE}"\n'
-        'author: "Kenan Stipek"\n'
-        "lang: en-US\n"
-        "---\n\n"
-    )
-    out = [title_block]
-    if for_epub:  # the PDF has both before its contents: `_latex_front`
-        out.append(f"## The version {{- .unlisted}}\n\n{_edition()}\n\n")
+    front = front_matter(places)
+
+    def front_piece(name: str) -> str:
+        return _rewrite_links(_unnumbered(_shift_headings(front[name])), anchors) + "\n\n"
+
+    out = [f'---\ntitle: "{TITLE}"\nsubtitle: "{SUBTITLE}"\nauthor: "{AUTHOR}"\nlang: en-US\n---\n\n']
+    if for_epub:  # the PDF has both on pages of their own: `_latex_front`
+        out.append(f"## The version {{- .unlisted}}\n\n{_rights()}\n\n")
         out.append(f"## Dedication {{- .unlisted}}\n\n{front['dedication']}\n\n")
-    for piece in ("acknowledgements", "preface"):
-        md = _unnumbered(_shift_headings(front[piece]))
-        out.append(_rewrite_links(md, anchors) + "\n\n")
-    if include_figure is not None:
+    out.append(front_piece("acknowledgements"))
+    if not for_epub:
+        out.append(_latex("\\cleardoublepage\n{\\blacklinks\\tableofcontents}"))
+    out.append(front_piece("preface"))
+    if paper:
+        out.append(f"{WHERE_THE_FILES_ARE}\n\n")
+    if include_figure is not None and for_epub:
         out.append(f"![Circuitry — the shape of the language]({include_figure})\n\n")
+    elif include_figure is not None:
+        out.append(_latex(f"\\sidewayspage{{{include_figure}}}"))
+    if not for_epub:
+        out.append(_latex("\\mainmatter"))
 
     numbers = iter(range(1, 100))
     out += [chapter(name, str(next(numbers))) for name in START]
     for roman, (part, names) in zip(ROMAN, PARTS, strict=True):
         out.append(f"# Part {roman}. {part}\n\n" if for_epub else f"# {part}\n\n")
         if part in OPENINGS:
-            opening = (GUIDEBOOK / OPENINGS[part]).read_text(encoding="utf-8")
-            title, _, body = opening.partition("\n")
+            title, _, body = _read(OPENINGS[part], places).partition("\n")
             if title != f"# Part {roman}. {part}":
-                raise ValueError(
-                    f"{OPENINGS[part]} does not open Part {roman}: {title}"
-                )
+                raise ValueError(f"{OPENINGS[part]} does not open Part {roman}: {title}")
             out.append(_rewrite_links(_unnumbered(body), anchors).strip() + "\n\n")
         out += [chapter(name, str(next(numbers))) for name in names]
     # Appendices: LaTeX letters them (A, B, …). Written out for it, because
@@ -335,65 +365,66 @@ def assemble(include_figure: Path | None, *, for_epub: bool = False) -> str:
     else:
         out.append(
             _latex(
-                "\\clearpage\\phantomsection\n"
+                "\\cleardoublepage\\phantomsection\n"
                 "\\addcontentsline{toc}{part}{Appendices}\\part*{Appendices}\n"
                 "\\appendix"
             )
         )
     out += [chapter(name, "ABCDEFG"[i]) for i, name in enumerate(APPENDICES)]
+    if for_epub and entries:
+        out.append(f"## Index {{-}}\n\n{INDEX_HINT}\n\n::: index\n\n")
+        out.append(book_index.to_markdown(entries, _chapter_labels()) + "\n:::\n")
     return "".join(out)
 
 
-def _edition() -> str:
-    return (
-        f"This book describes Circuitry {version()}. The newest edition is at "
-        "<https://kenankstipek.github.io/circuitry/>."
+#: What a chapter is called in the index of the EPUB, which has no pages to name.
+def _chapter_labels() -> dict[str, str]:
+    labels = {Path(FRONT).stem: "front"}
+    numbers = iter(range(1, 100))
+    labels |= {Path(name).stem: str(next(numbers)) for name in START}
+    for roman, (part, names) in zip(ROMAN, PARTS, strict=True):
+        if part in OPENINGS:
+            labels[Path(OPENINGS[part]).stem] = f"Part {roman}"
+        labels |= {Path(name).stem: str(next(numbers)) for name in names}
+    return labels | {Path(name).stem: "ABCDEFG"[i] for i, name in enumerate(APPENDICES)}
+
+
+INDEX_HINT = "The numbers are those of the chapters, and lead to the place in them."
+WHERE_THE_FILES_ARE = (
+    "**Files and addresses.** This edition is on paper, so what a link would lead to stands in brackets: "
+    "a page of this book, a file, or an address on the web. The files are in Circuitry's repository, "
+    "<https://github.com/KenanKStipek/circuitry>. Those whose names begin with `examples/` are in its "
+    "folder `docs/guidebook`."
+)
+
+
+def _rights() -> str:
+    """What the page behind the title says, in the paragraphs of Markdown and of LaTeX alike."""
+    today = datetime.now(timezone.utc)
+    license_ = (
+        "The text and the examples are under the MIT license, like the rest of Circuitry's repository. "
+        "You may use, copy and change them, as long as the notice of the license stays with them."
     )
+    edition = (
+        f"First edition, {today:%B %Y}. This book describes Circuitry {version()}. "
+        f"The newest edition is at <{HOME_PAGE}>."
+    )
+    return f"© {today.year} {AUTHOR}\n\n{license_}\n\n{edition}"
 
 
 def _latex_front() -> str:
-    """What stands between the title page and the contents of the PDF: the
-    version on the second page, and the dedication on the third."""
+    """The first pages of the PDF, up to the dedication: half title, title, rights."""
     dedication = front_matter()["dedication"].strip("*")
+    rights = re.sub(r"<(https?://[^>]+)>", r"\\url{\1}", _rights())
+    isbn = f"ISBN {ISBN}" if ISBN else "\\strut"
     return (
-        "\\thispagestyle{empty}\\vspace*{\\fill}\n"
-        f"\\noindent This book describes Circuitry {version()}. \\\\"
-        "The newest edition is at \\url{https://kenankstipek.github.io/circuitry/}.\n"
-        "\\clearpage\\thispagestyle{empty}\\vspace*{0.25\\textheight}\n"
-        f"\\begin{{center}}\\itshape {dedication}\\end{{center}}\n"
-        "\\clearpage\n"
+        f"\\halftitle{{{TITLE}}}\n"
+        f"\\titlepageof{{The\\\\Circuitry\\\\Guidebook}}{{{SUBTITLE}}}{{{AUTHOR}}}\n"
+        f"\\rightspage{{{rights}\n\n{isbn}\n\n"
+        "Set in Charter, Nunito Sans and DejaVu Sans Mono, with Pandoc and XeTeX.}\n"
+        f"\\dedicationpage{{{dedication}}}\n"
     )
 
-
-LATEX_HEADER = r"""
-\usepackage{fvextra}
-% Code blocks use rigid spaces, so an overlong line wraps instead of squeezing
-% its spaces and breaking column alignment (inline code keeps normal spacing).
-\newfontfamily\codefont{DejaVu Sans Mono}[WordSpace={1,0,0},Scale=MatchLowercase]
-\DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,breakanywhere,commandchars=\\\{\},fontsize=\small,formatcom=\codefont}
-% Plain code blocks (the grammar shapes) get the same wrapping, so a long line
-% breaks instead of running off the page.
-\RecustomVerbatimEnvironment{verbatim}{Verbatim}{breaklines,breakanywhere,fontsize=\small,formatcom=\codefont}
-\usepackage{etoolbox}
-\usepackage{microtype}
-\setlength{\emergencystretch}{3em}
-% Room for the numbers of chapters and sections from 10 on in the contents.
-\makeatletter
-\patchcmd{\l@chapter}{1.5em}{2em}{}{}
-\renewcommand*\l@section{\@dottedtocline{1}{2em}{3.6em}}
-% A new page, unless that many lines of code still fit on this one.
-\newcommand{\roomfor}[1]{\par\penalty-100\begingroup
-  \dimen@=#1\baselineskip \dimen@ii=\pagegoal \advance\dimen@ii-\pagetotal
-  \ifdim\dimen@>\dimen@ii \ifdim\dimen@ii>\z@ \vfil\fi \break\fi\endgroup}
-\makeatother
-% The serif and the oblique mono lack a few symbols the guidebook leans on;
-% borrow them from DejaVu Sans, which has the full Dingbats/Misc Symbols blocks.
-\usepackage{newunicodechar}
-\newfontfamily\symbolfont{DejaVu Sans}
-\newunicodechar{✗}{{\symbolfont ✗}}
-\newunicodechar{⚠}{{\symbolfont ⚠}}
-\newunicodechar{⊕}{{\symbolfont ⊕}}
-"""
 
 EPUB_CSS = """
 body { font-family: Georgia, serif; line-height: 1.5; }
@@ -403,6 +434,9 @@ blockquote { color: #555; border-left: 3px solid #ccc; padding-left: 1em; margin
 table { border-collapse: collapse; font-size: 0.9em; }
 th, td { border: 1px solid #ccc; padding: 0.3em 0.5em; vertical-align: top; }
 h1 { page-break-before: always; }
+.index { column-width: 16em; }
+.index ul { list-style: none; padding-left: 1.2em; margin: 0; }
+.index li p { margin: 0; }
 """
 
 
@@ -463,100 +497,128 @@ def _rasterise(svg: Path, png: Path) -> bool:
     return png.exists()
 
 
-def build(out_dir: Path, *, pdf: bool, epub: bool) -> None:
-    if shutil.which("pandoc") is None:
-        sys.exit("pandoc is required: https://pandoc.org/installing.html")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
-        figure_png: Path | None = work / "shape-of-the-language.png"
-        if not (
-            FIGURE.exists()
-            and figure_png is not None
-            and _rasterise(FIGURE, figure_png)
-        ):
-            figure_png = None
-            print(
-                "figure: skipped (no rsvg-convert or Chromium found)", file=sys.stderr
-            )
-        book = work / "book.md"
+def _run(command: list[str], *, cwd: Path | None = None, stdin: str | None = None) -> str:
+    done = subprocess.run(command, cwd=cwd, input=stdin, capture_output=True, text=True, check=False)
+    if done.returncode:
+        sys.exit(f"{command[0]} failed:\n{(done.stdout + done.stderr)[-4000:]}")
+    return done.stdout
 
-        common = [
-            "pandoc",
-            str(book),
-            "--from",
-            # Heading ids by GitHub's rule, which the chapters' links go by.
-            "markdown+smart+gfm_auto_identifiers",
-            "--toc",
-            "--toc-depth=2",
-            "--top-level-division=part",
-            "--resource-path",
-            str(work),
-        ]
-        if epub:
-            book.write_text(assemble(figure_png, for_epub=True), encoding="utf-8")
-            css = work / "epub.css"
-            css.write_text(EPUB_CSS, encoding="utf-8")
-            target = out_dir / "circuitry-guidebook.epub"
-            cmd = [
-                *common,
-                "--to",
-                "epub3",
-                "--epub-chapter-level=2",
-                "--css",
-                str(css),
-                "-o",
-                str(target),
-            ]
-            cmd += ["--epub-cover-image", str(COVER)]
-            subprocess.run(cmd, check=True)
-            print(f"wrote {target}")
-        if pdf:
-            if shutil.which("xelatex") is None:
-                sys.exit("xelatex is required for the PDF (TeX Live with fontspec)")
-            text = room_for_blocks(assemble(figure_png))
-            book.write_text(text, encoding="utf-8")
-            front = work / "front.tex"
-            front.write_text(_latex_front(), encoding="utf-8")
-            header = work / "header.tex"
-            header.write_text(LATEX_HEADER, encoding="utf-8")
-            target = out_dir / "circuitry-guidebook.pdf"
-            cmd = [
-                *common,
-                "--to",
-                "pdf",
-                "--pdf-engine=xelatex",
-                "--number-sections",
-                "-H",
-                str(header),
-                "-B",
-                str(front),
-                "-V",
-                "documentclass=book",
-                "-V",
-                "classoption=oneside",
-                "-V",
-                "geometry:margin=1in",
-                "-V",
-                "mainfont=DejaVu Serif",
-                "-V",
-                "sansfont=DejaVu Sans",
-                "-V",
-                "monofont=DejaVu Sans Mono",
-                "-V",
-                "fontsize=10pt",
-                "-V",
-                "colorlinks=true",
-                "-V",
-                "linkcolor=NavyBlue",
-                "-V",
-                "urlcolor=NavyBlue",
-                "--highlight-style=tango",
-                "-o",
-                str(target),
-            ]
-            subprocess.run(cmd, check=True)
-            print(f"wrote {target}")
+
+def _read_by_pandoc(md: str, work: Path) -> pages.Node:
+    # Heading ids by GitHub's rule, which the chapters' links go by.
+    command = ["pandoc", "--from", "markdown+smart+gfm_auto_identifiers", "--to", "json"]
+    return json.loads(_run(command, cwd=work, stdin=md))
+
+
+def _build_epub(target: Path, work: Path, entries: Sequence[book_index.Entry]) -> None:
+    figure: Path | None = work / "shape-of-the-language.png"
+    if figure is not None and not _rasterise(FIGURE, figure):
+        figure = None
+        print("figure: skipped (no rsvg-convert or Chromium found)", file=sys.stderr)
+    document = _read_by_pandoc(assemble(figure, for_epub=True, entries=entries), work)
+    document = pages.with_marks(document, lambda number: {"t": "Span", "c": [[f"ix{number}", [], []], []]})
+    css = work / "epub.css"
+    css.write_text(EPUB_CSS, encoding="utf-8")
+    options = ["--toc", "--toc-depth=2", "--top-level-division=part", "--epub-chapter-level=2"]
+    options += [f"--css={css}", f"--epub-cover-image={COVER}"]
+    options.append(f"--highlight-style={PARTS_OF_THIS / 'screen.theme'}")
+    _run(["pandoc", "--from", "json", "--to", "epub3", *options, "-o", str(target)], cwd=work, stdin=json.dumps(document))
+
+
+def _build_pdf(target: Path, work: Path, entries: Sequence[book_index.Entry], *, paper: bool) -> None:
+    """Writes the PDF for the screen, or with *paper* the one for print."""
+
+    def picture(source: Path) -> str:
+        """The picture *source* as a file that XeTeX takes, in gray for *paper*."""
+        if source.suffix != ".svg" and not paper:
+            return str(source)
+        made = work / (source.stem + (".pdf" if source.suffix == ".svg" else source.suffix))
+        if source.suffix != ".svg":
+            pictures.photo_to_gray(source, made)
+        else:
+            pictures.to_pdf(source, made)
+            if paper:
+                pictures.to_gray(made)
+        return made.name
+
+    figure = work / FIGURE.name
+    figure.write_text(pictures.for_paper(FIGURE.read_text(encoding="utf-8")), encoding="utf-8")
+    text = room_for_blocks(assemble(Path(picture(figure)), paper=paper, entries=entries))
+    hidden: list[str] = []
+    document = pages.for_pages(
+        _read_by_pandoc(text, work),
+        hidden,
+        pictures=lambda name: picture(Path(name)),
+        repository=REPO_URL,
+        paper=paper,
+    )
+    (work / "first.tex").write_text(_latex_front(), encoding="utf-8")
+    options = [f"--template={PARTS_OF_THIS / 'book.tex'}", "--top-level-division=part"]
+    options.append(f"--highlight-style={PARTS_OF_THIS / ('print.theme' if paper else 'screen.theme')}")
+    options += [f"--variable=fonts:{ASSETS / 'fonts'}", f"--variable=loop:{picture(ASSETS / 'part-loop.svg')}"]
+    options += [f"--variable=signs:{sign}" for sign in SIGNS]
+    if paper:
+        options.append("--variable=paper")
+    latex = _run(["pandoc", "--from", "json", "--to", "latex", *options], cwd=work, stdin=json.dumps(document))
+    (work / "book.tex").write_text(pages.show_hidden(latex, hidden), encoding="utf-8")
+    _typeset(work, entries)
+    shutil.copyfile(work / "book.pdf", target)
+
+
+def _typeset(work: Path, entries: Sequence[book_index.Entry]) -> None:
+    """Runs XeTeX on `book.tex` until the numbers of the pages stay, and writes the index in between."""
+    before = ""
+    for _ in range(6):
+        _run(["xelatex", "-interaction=nonstopmode", "-halt-on-error", "book.tex"], cwd=work)
+        aux = (work / "book.aux").read_text(encoding="utf-8")
+        if aux == before:
+            break
+        before = aux
+        found = {int(number): page for number, page in re.findall(r"\\ixat\{(\d+)\}\{(\w+)\}", aux)}
+        written = book_index.to_latex(entries, found, pages.latex_text, pages.latex_code)
+        index = f"\\begin{{theguideindex}}\n{written}\\end{{theguideindex}}\n"
+        (work / "book-index.tex").write_text(index, encoding="utf-8")
+    else:
+        sys.exit("the numbers of the pages don't settle")
+    log = (work / "book.log").read_text(encoding="utf-8", errors="replace")
+    wide = [line for line in log.splitlines() if (m := OVERFULL.match(line)) and float(m[1]) > 1]
+    missing = sorted({line for line in log.splitlines() if line.startswith("Missing character")})
+    if wide or missing:
+        print("\n".join(["these don't fit, or aren't in the face:", *wide, *missing]), file=sys.stderr)
+
+
+OVERFULL = re.compile(r"Overfull \\hbox \(([\d.]+)pt too wide\)")
+
+
+def build(out_dir: Path, *, pdf: bool, epub: bool, paper: bool = False) -> None:
+    for program, needed in (("pandoc", True), ("xelatex", pdf or paper), ("rsvg-convert", pdf or paper)):
+        if needed and shutil.which(program) is None:
+            sys.exit(f"{program} is required: docs/guidebook/build.md says for what")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    entries = book_index.load(INDEX)
+    wrong = book_index.problems(entries, {path.stem: path.read_text(encoding="utf-8") for path in GUIDEBOOK.glob("*.md")})
+    if wrong:
+        sys.exit("\n".join([f"{INDEX.name}:", *wrong]))
+    for wanted, name in ((epub, "circuitry-guidebook.epub"), (pdf, "circuitry-guidebook.pdf"), (paper, PRINT_NAME)):
+        if not wanted:
+            continue
+        # XeTeX's files stay for a look when this is set.
+        kept = os.environ.get("GUIDEBOOK_WORK")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(kept or tmp)
+            work.mkdir(parents=True, exist_ok=True)
+            if name.endswith(".epub"):
+                _build_epub(out_dir / name, work, entries)
+            else:
+                _build_pdf(out_dir / name, work, entries, paper=name == PRINT_NAME)
+        print(f"wrote {out_dir / name}")
+    if paper:
+        from guidebook.press import main as check
+
+        check([str(out_dir / PRINT_NAME)])
+
+
+PRINT_NAME = "circuitry-guidebook-print.pdf"
 
 
 def main() -> None:
@@ -571,9 +633,12 @@ def main() -> None:
     )
     parser.add_argument("--pdf", action="store_true", help="build only the PDF")
     parser.add_argument("--epub", action="store_true", help="build only the EPUB")
+    parser.add_argument(
+        "--print", action="store_true", dest="paper", help=f"build only {PRINT_NAME}, and check it"
+    )
     args = parser.parse_args()
-    both = not (args.pdf or args.epub)
-    build(args.out, pdf=args.pdf or both, epub=args.epub or both)
+    both = not (args.pdf or args.epub or args.paper)
+    build(args.out, pdf=args.pdf or both, epub=args.epub or both, paper=args.paper)
 
 
 if __name__ == "__main__":

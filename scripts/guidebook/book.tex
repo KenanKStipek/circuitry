@@ -1,0 +1,209 @@
+% The guidebook's page, a template of pandoc's: 7 x 10 inches, for the screen and,
+% with the variable `paper`, for a printer who works in black. `scripts/build-guidebook.py`
+% fills it in.
+\documentclass[10pt,twoside,openright]{book}
+\usepackage[$if(paper)$gray$endif$]{xcolor}
+\usepackage[paperwidth=7in,paperheight=10in,inner=0.875in,outer=0.65in,top=0.8in,bottom=0.8in,
+  headheight=10pt,headsep=14pt,footskip=0pt]{geometry}
+\usepackage{etoolbox,graphicx,multicol}
+\usepackage{longtable,booktabs,array,calc}
+\usepackage{fvextra,framed}
+
+% --- Faces ---------------------------------------------------------------
+\usepackage{fontspec}
+\setmainfont{XCharter}[Extension=.otf,UprightFont=*-Roman,ItalicFont=*-Italic,
+  BoldFont=*-Bold,BoldItalicFont=*-BoldItalic]
+% Inline code is as high as the letters around it. Its hyphen isn't one to break at:
+% \codebreak says where a line may end, without a sign that isn't in the name.
+\setmonofont{DejaVu Sans Mono}[Scale=MatchLowercase,HyphenChar=None]
+% Blocks of code use rigid spaces, so that columns stay columns.
+\newfontfamily\codefont{DejaVu Sans Mono}[WordSpace={1,0,0},HyphenChar=None]
+\newfontfamily\headfont{NunitoSans}[Path=$fonts$/,Extension=.ttf,UprightFont=*-SemiBold,BoldFont=*-Bold]
+\newfontfamily\plainheadfont{NunitoSans}[Path=$fonts$/,Extension=.ttf,UprightFont=*-Regular,BoldFont=*-SemiBold]
+\newfontfamily\lightheadfont{NunitoSans}[Path=$fonts$/,Extension=.ttf,UprightFont=*-Light]
+\newfontfamily\symbolfont{DejaVu Sans}[Scale=MatchLowercase]
+\usepackage{newunicodechar}
+% A sign that a face lacks comes from DejaVu Sans, and in code from its upright letters.
+\newcommand{\signfont}{\symbolfont}
+\newcommand{\sign}[1]{\newunicodechar{#1}{{\signfont #1}}}
+$for(signs)$
+\sign{$signs$}
+$endfor$
+\newcommand{\code}[1]{{\ttfamily\def\signfont{\ttfamily\upshape}#1}}
+\newcommand{\codebreak}{\penalty200\relax}
+
+\makeatletter
+\renewcommand\normalsize{\@setfontsize\normalsize{10}{13}%
+  \abovedisplayskip 8pt plus 2pt \belowdisplayskip\abovedisplayskip \let\@listi\@listI}
+\renewcommand\small{\@setfontsize\small{9}{11.6}}
+\renewcommand\footnotesize{\@setfontsize\footnotesize{8.3}{10.4}}
+\newcommand{\codesize}{\fontsize{8.2}{10.6}\selectfont}
+\normalsize
+
+% --- Paragraphs ----------------------------------------------------------
+\usepackage{microtype}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6.5pt plus 1.5pt minus 0.5pt}
+\setlength{\emergencystretch}{3em}
+\setlength{\topsep}{0pt}
+\raggedbottom
+\widowpenalty=10000 \clubpenalty=10000 \displaywidowpenalty=10000 \@clubpenalty=10000
+\brokenpenalty=4000 \hbadness=10000 \vbadness=10000
+\providecommand{\tightlist}{\setlength{\itemsep}{2pt plus 1pt}\setlength{\parskip}{0pt}}
+\def\@listI{\leftmargin\leftmargini \parsep 0pt \topsep 0pt \itemsep 4pt plus 1pt}
+\let\@listi\@listI
+\setlength{\leftmargini}{16pt}
+\renewcommand{\labelitemi}{\raisebox{0.15ex}{\small\textbullet}}
+
+% --- Code ----------------------------------------------------------------
+\definecolor{rule}{gray}{0.62}
+\newcommand{\TagTok}[1]{$if(paper)$\textbf{#1}$else$\textcolor[rgb]{0.55,0.31,0.05}{\textbf{#1}}$endif$}
+$if(highlighting-macros)$
+$highlighting-macros$
+$endif$
+\renewenvironment{Shaded}{\par}{\par}
+\newcommand{\nokeys}{\let\FunctionTok\NormalTok}
+\DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\{\},
+  formatcom=\codefont\codesize\def\signfont{\codefont\upshape},frame=leftline,framerule=0.6pt,framesep=8pt,rulecolor=\color{rule}}
+\fvset{listparameters={\setlength{\topsep}{2.5pt}\setlength{\partopsep}{0pt}}}
+% A new page, unless that many lines of code still fit on this one.
+\newcommand{\roomfor}[1]{\par\penalty-100\begingroup
+  \dimen@=#1\dimexpr10.6pt\relax \dimen@ii=\pagegoal \advance\dimen@ii-\pagetotal
+  \ifdim\dimen@>\dimen@ii \ifdim\dimen@ii>\z@ \vfil\fi \break\fi\endgroup}
+
+% --- Tables --------------------------------------------------------------
+\setlength{\tabcolsep}{5pt}
+\setlength{\heavyrulewidth}{0.7pt}\setlength{\lightrulewidth}{0.5pt}\setlength{\arrayrulewidth}{0.5pt}
+\setlength{\aboverulesep}{2.5pt}\setlength{\belowrulesep}{2.5pt}
+\setlength{\LTpre}{9pt}\setlength{\LTpost}{9pt}
+\setlength{\LTleft}{0pt}
+\renewcommand{\arraystretch}{1.12}
+\newcommand{\real}[1]{#1}
+\newcounter{none}
+\AtBeginEnvironment{longtable}{\small\setmonofontsize}
+\newcommand{\setmonofontsize}{\renewcommand{\code}[1]{{\codefont\fontsize{8}{11.6}\selectfont ##1}}}
+
+\renewcommand{\footnoterule}{\kern-3pt\hrule width 0.4\columnwidth height 0.5pt\kern2.5pt}
+
+% --- Figures -------------------------------------------------------------
+\usepackage{caption}
+\captionsetup{labelformat=empty,font={small,it},justification=raggedright,singlelinecheck=false,skip=7pt}
+\newsavebox\pandoc@box
+\newcommand*\pandocbounded[1]{\sbox\pandoc@box{#1}%
+  \ifdim\wd\pandoc@box>\linewidth \resizebox{\linewidth}{!}{\usebox\pandoc@box}\else\usebox\pandoc@box\fi}
+\def\fps@figure{!htb}
+\setlength{\intextsep}{12pt plus 3pt minus 2pt}\setlength{\textfloatsep}{16pt plus 4pt minus 3pt}
+\renewcommand{\topfraction}{0.8}\renewcommand{\bottomfraction}{0.6}\renewcommand{\textfraction}{0.15}
+
+% --- Heads ---------------------------------------------------------------
+\usepackage{titlesec,titletoc}
+\definecolor{quiet}{gray}{0.45}
+\newcommand{\bighead}{\headfont\bfseries\fontsize{24}{28}\selectfont\raggedright}
+\titleformat{\chapter}[display]{}
+  {\lightheadfont\fontsize{66}{60}\selectfont\color{quiet}\thechapter}{16pt}{\bighead}
+\titleformat{name=\chapter,numberless}[block]{\bighead}{}{0pt}{}
+\titlespacing*{\chapter}{0pt}{34pt}{34pt}
+\titlespacing*{name=\chapter,numberless}{0pt}{34pt}{26pt}
+\titleformat{\section}{\headfont\bfseries\fontsize{13.5}{16}\selectfont\raggedright}{\thesection}{0.7em}{}
+\titlespacing*{\section}{0pt}{17pt plus 4pt minus 2pt}{4pt}
+\titleformat{\subsection}{\headfont\fontsize{11}{13.5}\selectfont\raggedright}{}{0pt}{}
+\titlespacing*{\subsection}{0pt}{12pt plus 3pt minus 1pt}{2pt}
+\setcounter{secnumdepth}{1}
+
+% A part has a page of its own, with the loop of Circuitry's mark on it.
+\newcommand{\partpage}[2]{\vspace*{1.35in}%
+  {\includegraphics[width=1.9in]{$loop$}\par}\vspace{0.55in}%
+  {\lightheadfont\fontsize{17}{21}\selectfont\color{quiet}#1\par}\vspace{4pt}%
+  {\headfont\bfseries\fontsize{30}{35}\selectfont\raggedright#2\par}\clearpage}
+\renewcommand\part{\cleardoublepage\thispagestyle{empty}\secdef\@part\@spart}
+\def\@part[#1]#2{\refstepcounter{part}\addcontentsline{toc}{part}{\thepart\hspace{0.8em}#1}%
+  \markboth{}{}\partpage{Part \thepart}{#2}}
+\def\@spart#1{\markboth{}{}\partpage{\strut}{#1}}
+
+% --- The first pages -----------------------------------------------------
+\newcommand{\halftitle}[1]{\thispagestyle{empty}\vspace*{1.35in}%
+  {\headfont\fontsize{17}{21}\selectfont#1\par}\cleardoublepage}
+\newcommand{\titlepageof}[3]{\thispagestyle{empty}\vspace*{0.75in}%
+  {\headfont\bfseries\fontsize{44}{47}\selectfont\raggedright#1\par}\vspace{20pt}%
+  {\plainheadfont\fontsize{14}{19}\selectfont\color{quiet}#2\par}\vfill
+  {\includegraphics[width=1.9in]{$loop$}\par}\vspace{0.7in}%
+  {\headfont\fontsize{14}{17}\selectfont#3\par}\clearpage}
+\newcommand{\rightspage}[1]{\thispagestyle{empty}\vspace*{\fill}%
+  {\small\raggedright\setlength{\parskip}{7pt}#1\par}\clearpage}
+\newcommand{\dedicationpage}[1]{\thispagestyle{empty}\vspace*{0.25\textheight}%
+  \begin{center}\itshape\large #1\end{center}\cleardoublepage}
+% A wide picture on a page of its own, turned a quarter.
+\newcommand{\sidewayspage}[1]{\clearpage\thispagestyle{empty}%
+  \vbox to\textheight{\vfil\hbox to\textwidth{\hfil\rotatebox{90}{\includegraphics[width=0.98\textheight]{#1}}\hfil}\vfil}\clearpage}
+
+% --- Running heads -------------------------------------------------------
+\newcommand{\headtext}{\plainheadfont\fontsize{8}{10}\selectfont\color{quiet}}
+\newcommand{\headpage}{{\headfont\fontsize{8.5}{10}\selectfont\color{black}\thepage}}
+\def\ps@book{\let\@oddfoot\@empty\let\@evenfoot\@empty
+  \def\@evenhead{\headpage\hspace{1.6em}{\headtext\leftmark}\hfil}%
+  \def\@oddhead{\hfil{\headtext\rightmark}\hspace{1.6em}\headpage}%
+  \def\chaptermark##1{\markboth{\if@mainmatter\ifnum\c@chapter>0 \thechapter\hspace{0.9em}\fi\fi##1}{##1}}%
+  \def\sectionmark##1{\markright{##1}}}
+\let\ps@plain\ps@empty
+\pagestyle{book}
+\def\cleardoublepage{\clearpage\ifodd\c@page\else\thispagestyle{empty}\null\newpage\fi}
+
+% --- Contents ------------------------------------------------------------
+\setcounter{tocdepth}{1}
+\contentsmargin{0pt}
+\renewcommand{\tableofcontents}{\chapter*{Contents}\markboth{Contents}{Contents}%
+  {\setlength{\parskip}{0pt}\@starttoc{toc}}}
+\newcommand{\tocdots}{\hspace{0.5em}\titlerule*[0.62em]{\color{rule}.}}
+\newcommand{\tocpage}{\makebox[1.8em][r]{\thecontentspage}}
+\titlecontents{part}[0pt]{\addvspace{17pt}\headfont\bfseries\fontsize{12}{15}\selectfont}{}{}
+  {\hfill\thecontentspage}[\nopagebreak]
+\titlecontents{chapter}[1.9em]{\addvspace{8pt}\headfont\fontsize{10}{13}\selectfont}
+  {\contentslabel{1.9em}}{\hspace*{-1.9em}}{\hfill\tocpage}[\nopagebreak]
+\titlecontents{section}[4.5em]{\fontsize{9.2}{12}\selectfont}
+  {\contentslabel{2.6em}}{}{\tocdots\tocpage}
+
+% --- The index -----------------------------------------------------------
+% A mark says on which page it is; the script writes the index from that.
+\newcommand{\ixat}[2]{}
+\newcommand{\ix}[1]{\leavevmode$if(paper)$$else$\raisebox{9pt}[0pt][0pt]{\hypertarget{ix#1}{}}$endif$%
+  \protected@write\@auxout{}{\string\ixat{#1}{\thepage}}}
+\newcommand{\ixpage}[2]{\hyperlink{ix#1}{#2}}
+\newcommand{\ixmain}[2]{\hyperlink{ix#1}{\textbf{#2}}}
+\newcommand{\ixletter}[1]{\par\addvspace{9pt plus 4pt}{\headfont\bfseries\fontsize{11}{13}\selectfont#1\par}%
+  \nobreak\vspace{2pt}}
+\newcommand{\ixitem}[2]{{\leftskip=#1\advance\leftskip12pt\parindent=-12pt\parskip=0pt\rightskip=0pt plus 4em
+  \hyphenpenalty=2000\noindent\hspace*{-12pt}#2\par}}
+\newcommand{\ixentry}[1]{\ixitem{0pt}{#1}}
+\newcommand{\ixsub}[1]{\nopagebreak[2]\ixitem{12pt}{#1}}
+\newenvironment{theguideindex}{\setlength{\columnsep}{20pt}\begin{multicols}{2}\fontsize{8.6}{11}\selectfont
+  \renewcommand{\code}[1]{{\codefont\fontsize{7.6}{11}\selectfont ##1}}}{\end{multicols}}
+
+% --- Links ---------------------------------------------------------------
+$if(paper)$
+\providecommand{\texorpdfstring}[2]{#1}
+\providecommand{\phantomsection}{}
+\providecommand{\hyperlink}[2]{#2}
+\providecommand{\hypertarget}[2]{#2}
+\AtBeginDocument{\special{pdf:docinfo << /Title ($title$) /Author ($author$) >>}}
+$else$
+\definecolor{link}{rgb}{0.11,0.29,0.48}
+\usepackage[unicode,colorlinks,allcolors=link,pdftitle={$title$},pdfauthor={$author$},
+  pdfpagelayout=TwoPageRight,bookmarksnumbered]{hyperref}
+\usepackage{bookmark}
+% The contents and the index are links to every page there is: they stay black.
+\newcommand{\blacklinks}{\hypersetup{allcolors=black}}
+$endif$
+\providecommand{\blacklinks}{}
+\providecommand{\url}[1]{#1}
+\makeatother
+
+\begin{document}
+\frontmatter
+\input{first.tex}
+$body$
+
+\cleardoublepage\phantomsection
+\chapter*{Index}\addcontentsline{toc}{chapter}{Index}\markboth{Index}{Index}
+{\blacklinks\InputIfFileExists{book-index.tex}{}{}}
+\clearpage\ifodd\value{page}\else\thispagestyle{empty}\null\newpage\fi
+\end{document}
