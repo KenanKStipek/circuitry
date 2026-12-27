@@ -64,6 +64,7 @@ states this, in the table footer and in the `notice` field of `--json`.
 | `reflector_generated` | A reflector plans its effects at runtime, from the output of its `plan_from_step` prompt. Nothing exists to score before the run reaches it. Reported at `<reflector>.<generated_key>`. |
 | `use` | A `use` effect resolves and compiles the orchestration it references only when it executes, so its children are not in the frozen tree. |
 | `tool` | A tool effect calls a plugin, not a model. There is no prompt. |
+| `yield`, `report` | They render a template without calling a model. There is no prompt. |
 | a disabled effect | `--profile` disabled it, so it will not execute at all. |
 
 These appear as rows with `scoreable: false` and a `reason` — never silently

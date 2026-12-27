@@ -6,7 +6,7 @@
 
 **Circuitry** (`cof`, the **C**ybernetic **O**rchestration **F**ramework) is a YAML-first runtime for LLM pipelines that watch their own output and adapt. Loops decide whether to go again from what the model just produced, conditionals branch on it, and reflectors plan from it: a control loop around model calls, not a chain of fixed prompts. The design follows the cybernetics of [Gordon Pask](https://en.wikipedia.org/wiki/Gordon_Pask), effects in conversation with each other through a shared state.
 
-> "Control mechanisms that lay their own plans." — Gordon Pask, *An Approach to Cybernetics* (1961)
+> "…control mechanisms that lay their own plans." — Gordon Pask, *An Approach to Cybernetics* (1961), p. 11
 
 The model can decide what happens next: which branch to take, whether to try again, what to plan next. But every run starts from the same place, can only go where you drew the paths, and records each decision at the same spot in the [shadow state](#shadow-state). Circuitry puts the nondeterministic parts of an agent inside a deterministic frame.
 
@@ -110,9 +110,9 @@ The model sees the real test output, and the loop's condition reads the latest t
 
 ![Circuitry — the shape of the language](docs/assets/shape-of-the-language.svg)
 
-Seven effects, in three kinds:
+Nine effects, in three kinds:
 
-- **Leaves act:** `prompt` (one model call), `tool` (one plugin call: files, HTTP, ffmpeg, shell, MCP, …) and `use` (a child orchestration).
+- **Leaves act:** `prompt` (one model call), `tool` (one plugin call: files, HTTP, ffmpeg, shell, MCP, …), `use` (a child orchestration), `yield` (text from a template, with no model call) and `report` (a message to whoever watches the run).
 - **Structure composes:** `dynamic` runs effects in sequence (`chain`) or in parallel (`tree`).
 - **Cybernetic effects steer:** `if`, `loop` and `reflector` read the shadow state and decide what runs next: a branch, another pass, a new plan.
 

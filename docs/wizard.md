@@ -123,7 +123,7 @@ Two design notes worth keeping in mind if you edit the file:
   parse failure. `{{{x}}}` inserts the raw string.
 
 `WIZARD_PRIME_V1` (in `circuitry/core/primes.py`) is the DSL cheat-sheet the
-drafting prompts carry: the seven primitives, the naming rules, the state-path
+drafting prompts carry: the nine primitives, the naming rules, the state-path
 grammar, the interface block. The wizard YAML embeds it verbatim so the file
 stands alone; `tests/orchestrations/test_wizard_agent.py` guards the two copies
 against drift and spot-checks the prime against `orchestration.schema.json`.
