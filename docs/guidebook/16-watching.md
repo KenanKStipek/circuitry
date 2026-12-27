@@ -196,6 +196,16 @@ Then the run belongs to `osi`: `q` asks whether to stop it, and Ctrl-C stops it 
 
 After three finished runs of the same document, it also knows how long each step usually takes, and says when the run will be over. The [page about osi](../../oscilloscope/README.md) describes everything on the screens.
 
+## Circuitry Studio
+
+If you'd rather have a window than a terminal, there is Circuitry Studio, an app for macOS, Windows and Linux. It is a preview, too. You write a document in it, run it, and watch the run. Its screen Flow draws the document as it is: a loop goes back to its beginning, and a branch that wasn't taken is there, but pale.
+
+What a terminal has no room for is the reason. Click on a decision, and you see what was asked, what the model had read each time, what it said, and what would have happened if it had said something else. The figure shows it for a loop that writes a patch and has it reviewed. After each pass, a model is asked whether the review wants a change.
+
+![The pane Decision in Circuitry Studio. The question was asked after each of three passes. Twice the answer was yes, with the review that led to it, and the third time no. Below it says what a yes would have led to: a fourth pass of at most five.](../assets/guidebook/studio-why.png)
+
+The Studio also lists the runs that `osi` finds, and you can look at them in the same way. Its packages come with the releases after 0.3.0. [Its page](../studio.md) says how to install it, and what your system will ask you before the first start.
+
 ## What a run has cost
 
 The last line that `cof run` prints has the sums, and they are in the state:

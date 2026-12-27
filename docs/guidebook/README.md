@@ -37,7 +37,7 @@ The book is also a [PDF](circuitry-guidebook.pdf) and an [EPUB](circuitry-guideb
 ## Part IV. Running it
 
 15. [Running](15-running.md): runs from a script, the terminal UI, and documents that a model writes.
-16. [Watching a run](16-watching.md): messages from the document, `osi`, what it cost, and a record of all runs.
+16. [Watching a run](16-watching.md): messages from the document, `osi` and the Studio, what it cost, and a record of all runs.
 17. [Resuming a run](17-resuming.md): go on where a run stopped, and keep every run.
 18. [Testing](18-testing.md): runs without a model, steps that check themselves, and how to find out whether a prompt is good.
 19. [Embedding](19-embedding.md): run documents from your own program, from a chat with Claude, or without Python.
