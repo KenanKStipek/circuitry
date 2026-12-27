@@ -20,6 +20,11 @@ on:
       - master
     paths: *paths
 
+# A push ends the run for the commit before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
