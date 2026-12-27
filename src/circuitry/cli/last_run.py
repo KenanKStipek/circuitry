@@ -188,7 +188,8 @@ class LastRun:
         so this checks for the marker anywhere past the first ``=``, not
         just an exact ``=***REDACTED***`` suffix.
         """
-        return any(REDACTED in pair.partition("=")[2] for pair in self.env_pairs)
+        given = [*self.env_pairs, *(self.args.get("set") or ())]
+        return any(REDACTED in pair.partition("=")[2] for pair in given)
 
     @property
     def blocked_reason(self) -> str:
@@ -199,6 +200,8 @@ class LastRun:
             return "The stashed run names no orchestration."
         if self.has_redacted_secrets:
             return REDACTED_REFUSAL
+        if any(self.args.get(key) for key in ("from", "set", "until")):
+            return "This run began or ended at a step. `cof run --last` repeats it."
         return ""
 
     def initial_state(self) -> dict[str, Any]:

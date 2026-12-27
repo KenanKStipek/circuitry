@@ -39,7 +39,7 @@ from .reflector import ReflectorDefinition
 from .resume import effect_completed_ok, saved_unnamed_record
 from .use import UseDefinition
 
-__all__ = ["Child", "ChildLoader", "RewindError", "Rewound", "reused_totals", "rewind", "until_error"]
+__all__ = ["Child", "ChildLoader", "RewindError", "Rewound", "rewind", "until_error"]
 
 _REDACTED = "***REDACTED***"
 _PASS = re.compile(r"iter_(0|[1-9][0-9]*)\Z")
@@ -75,6 +75,8 @@ class Rewound:
     state: dict[str, Any]
     cursor: list[dict[str, Any]]
     reused: dict[str, Any]
+    #: The paths of the steps, not of the groups around them, that are reused.
+    steps: list[str]
     notes: list[str]
 
 
@@ -147,10 +149,12 @@ def rewind(
                     f"--set {path}: The run starts at {from_path}, and this step "
                     "comes after it or is it. Set a step before it."
                 )
+    reused, reused_steps = _what_is_reused(root.name, prime, decisions)
     return Rewound(
         state=rewound,
         cursor=cursor,
-        reused=reused_totals(prime, decisions),
+        reused=reused,
+        steps=reused_steps,
         notes=notes,
     )
 
@@ -773,10 +777,11 @@ def _milliseconds(meta: Mapping[str, Any]) -> int:
         return 0
 
 
-def reused_totals(
-    prime: Mapping[str, Any], decisions: Iterable[Mapping[str, Any]] = ()
-) -> dict[str, Any]:
-    """What is reused, with the fields of ``runtime.last_run.totals``.
+def _what_is_reused(
+    root_name: str, prime: Mapping[str, Any], decisions: Iterable[Mapping[str, Any]]
+) -> tuple[dict[str, Any], list[str]]:
+    """What is reused, with the fields of ``runtime.last_run.totals``, and the
+    paths of the steps.
 
     Every node that finished counts, as it does in a run's own totals. The time
     is that of the steps themselves, not of the groups around them. *decisions*
@@ -787,8 +792,9 @@ def reused_totals(
     effects = 0
     ms = 0
     fields: dict[str, Any] = {}
+    steps: list[str] = []
 
-    def visit(node: Mapping[str, Any]) -> bool:
+    def visit(node: Mapping[str, Any], path: str) -> bool:
         """True if *node* is or holds an effect that finished."""
         nonlocal effects, ms, fields
         meta = node.get("meta")
@@ -800,27 +806,29 @@ def reused_totals(
                 value is node[k] for k in node if k != "last"
             ):
                 continue
-            inner = visit(value) or inner
+            inner = visit(value, f"{path}.{key}") or inner
         if not (isinstance(meta, Mapping) and meta.get("completed_at")):
             return inner
         effects += 1
         fields = _merge_totals_fields(fields, _effect_totals_fields(dict(meta)))
         if not inner:
             ms += _milliseconds(meta)
+            steps.append(path)
         return True
 
     for key, node in prime.items():
         if key not in ("meta", "value") and isinstance(node, Mapping):
-            visit(node)
+            visit(node, f"{root_name}.{key}")
     for spent in decisions:
         fields = _merge_totals_fields(fields, _effect_totals_fields(dict(spent)))
-    return {
+    totals = {
         "effects": effects,
         "ms": ms,
         "tokens_sent": fields.pop("tokens_sent", 0),
         "tokens_received": fields.pop("tokens_received", 0),
         **fields,
     }
+    return totals, steps
 
 
 def until_error(

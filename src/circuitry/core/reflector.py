@@ -264,8 +264,8 @@ class ReflectorRuntime:
                 timeout_seconds=self.timeout_seconds,
                 verbose=self.verbose,
                 progress_display=self.progress_display,
-            resume=levels,
-        ).execute(store=reflector_store)
+                resume=levels,
+            ).execute(store=reflector_store)
         except Exception as e:
             rec["error"] = f"inner_failed: {e}"
             plans.append(rec)
@@ -383,8 +383,8 @@ class ReflectorRuntime:
                 timeout_seconds=self.timeout_seconds,
                 verbose=self.verbose,
                 progress_display=self.progress_display,
-            resume=resume,
-        ).execute(store=gen_store, ctx=_store_root(store))
+                resume=resume,
+            ).execute(store=gen_store, ctx=_store_root(store))
 
         except Exception as e:
             rec["error"] = f"generated_exec_failed: {e}"

@@ -96,6 +96,19 @@ def last_effect_value(
     return last and last[1:]
 
 
+def stopped_step_value(state: dict[str, Any]) -> tuple[str, Any] | None:
+    """The path and the value of the step that ``--until`` ended the run after;
+    None for any other run, for a group of steps, and for a step without a value."""
+    stopped_after = state.get("runtime", {}).get("last_run", {}).get("stopped_after")
+    if not stopped_after:
+        return None
+    node = _resolve_dot_path(state, stopped_after)
+    meta = node.get("meta") if isinstance(node, dict) else None
+    if not isinstance(meta, dict) or _is_container(meta) or node.get("value") is None:
+        return None
+    return f"{stopped_after}.value", node["value"]
+
+
 def _as_text(value: Any) -> str:
     """*value* as a person reads it: text as it is, a list or an object as YAML."""
     if isinstance(value, (dict, list, tuple)):
@@ -134,7 +147,10 @@ def _first_lines(text: str, *, width: int) -> tuple[str, int]:
 
 def print_run_result(console: Console, result: RunResult, *, resumed: bool = False) -> None:
     """Show what the run *result* is of came to; nothing when it has no value."""
-    if result.declared_outputs:
+    stopped = stopped_step_value(result.state)
+    if stopped is not None:
+        found = [stopped]
+    elif result.declared_outputs:
         found = [
             (name, _resolve_dot_path(result.state, path))
             for name, path in result.declared_outputs.items()

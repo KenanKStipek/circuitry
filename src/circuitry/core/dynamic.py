@@ -1297,7 +1297,7 @@ class DynamicRuntime:
             and check_use_input_change
             and region.asks_nodes
             and effect_completed_ok(existing_node)
-            ):
+        ):
             from .use import use_rerun_for_changed_inputs
 
             use_inputs_changed = use_rerun_for_changed_inputs(

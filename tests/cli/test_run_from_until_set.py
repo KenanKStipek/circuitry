@@ -1,0 +1,167 @@
+"""``cof run --from``, ``--set`` and ``--until``, as they are typed (#1106)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytest.importorskip("typer")
+from typer.testing import CliRunner
+
+from circuitry.cli.app import app
+
+runner = CliRunner()
+
+DOCUMENT = """
+effects:
+  - {type: tool, name: a, provider: uuid}
+  - {type: tool, name: b, provider: uuid}
+  - {type: tool, name: c, provider: json, params: {mode: stringify, input: {b: "{{b.value}}"}}}
+"""
+
+
+@pytest.fixture
+def document(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("circuitry.cli.last_run.LAST_RUN_PATH", tmp_path / "home" / "last-run.json")
+    monkeypatch.setattr("circuitry.cli.app._LAST_RUN_PATH", tmp_path / "home" / "last-run.json")
+    path = tmp_path / "doc.yml"
+    path.write_text(DOCUMENT, encoding="utf-8")
+    cof("run", "doc.yml", "--out", "run.json")
+    return path
+
+
+def cof(*args: str, code: int = 0) -> str:
+    result = runner.invoke(app, list(args), env={"COLUMNS": "400"})
+    assert result.exit_code == code, result.output
+    return result.output
+
+
+def read(name: str) -> Any:
+    return json.loads(Path(name).read_text(encoding="utf-8"))
+
+
+def values(state: Any) -> dict[str, Any]:
+    return {k: v["value"] for k, v in state["prime"].items() if k not in ("value", "meta")}
+
+
+def test_from_reuses_what_comes_before_the_step_and_leaves_the_file(document: Path) -> None:
+    before = Path("run.json").read_bytes()
+    cof("run", "doc.yml", "--state", "run.json", "--from", "prime.b", "--out", "new.json")
+    first, new = read("run.json"), read("new.json")
+    assert Path("run.json").read_bytes() == before
+    assert values(new)["a"] == values(first)["a"]
+    assert values(new)["b"] != values(first)["b"]
+    last_run = new["runtime"]["last_run"]
+    assert last_run["run_id"] != first["runtime"]["last_run"]["run_id"]
+    assert last_run["from"] == {
+        "run_id": first["runtime"]["last_run"]["run_id"],
+        "step": "prime.b",
+        "edited": [],
+    }
+    assert last_run["reused"]["effects"] == 1
+    ran = first["runtime"]["last_run"]["totals"]["effects_run"]
+    assert last_run["totals"]["effects_run"] == ran - 1
+
+
+def test_without_out_the_earlier_file_is_not_where_the_state_goes(document: Path) -> None:
+    before = Path("run.json").read_bytes()
+    cof("run", "doc.yml", "--state", "run.json", "--from", "prime.b")
+    cof("run", "doc.yml", "--resume", "last", "--from", "prime.b", code=1)
+    cof("run", "doc.yml", "--state", "run.json", "--resume", "x", "--from", "prime.b")
+    assert Path("run.json").read_bytes() == before
+
+
+def test_set_takes_a_value_or_a_file_and_goes_on_after_the_step(document: Path) -> None:
+    Path("reply.txt").write_text("from a file\n", encoding="utf-8")
+    for given, value in (("12", "12"), ("@reply.txt", "from a file"), ("a=b", "a=b")):
+        cof("run", "doc.yml", "--state", "run.json", "--set", f"prime.b.value={given}", "--out", "new.json")
+        new = read("new.json")
+        assert values(new)["b"] == value
+        assert json.loads(values(new)["c"]) == {"b": value}
+        assert new["prime"]["b"]["meta"]["edited"] is True
+        assert new["runtime"]["last_run"]["from"]["edited"] == ["prime.b"]
+
+
+@pytest.mark.parametrize(
+    ("pair", "sentence"),
+    [
+        ("prime.b=1", "expected PATH.value=VALUE"),
+        ("prime.b.value", "expected PATH.value=VALUE"),
+        (".value=1", "expected PATH.value=VALUE"),
+        ("prime.b.value=@gone.txt", "Could not read gone.txt"),
+        ("prime.nope.value=1", "There is no step 'nope' in prime."),
+    ],
+)
+def test_a_set_that_cannot_be_is_an_error(document: Path, pair: str, sentence: str) -> None:
+    assert sentence in cof("run", "doc.yml", "--state", "run.json", "--set", pair, "--json", code=1)
+
+
+def test_until_ends_the_run_as_a_success_and_resume_goes_on(document: Path) -> None:
+    said = cof("run", "doc.yml", "--until", "prime.b", "--out", "part.json", "--quiet", "--print")
+    assert "stopped_after" in said
+    part = read("part.json")
+    assert part["runtime"]["last_run"]["stopped_after"] == "prime.b"
+    assert "c" not in part["prime"]
+    cof("run", "doc.yml", "--state", "part.json", "--resume", "x", "--out", "whole.json")
+    whole = read("whole.json")
+    assert values(whole)["b"] == values(part)["b"]
+    assert "stopped_after" not in whole["runtime"]["last_run"]
+
+
+def test_tail_prints_the_value_of_the_step_that_the_run_stops_after(document: Path) -> None:
+    said = cof(
+        "run", "doc.yml", "--state", "run.json", "--from", "prime.a", "--until", "prime.a",
+        "--out", "one.json", "--tail",
+    )
+    assert said.strip() == values(read("one.json"))["a"]
+
+
+def test_from_needs_an_earlier_run(document: Path) -> None:
+    assert "start from an earlier run" in cof("run", "doc.yml", "--from", "prime.b", code=1)
+
+
+def test_a_document_that_changed_is_refused_without_force(document: Path) -> None:
+    document.write_text(DOCUMENT + "  - {type: tool, name: d, provider: uuid}\n", encoding="utf-8")
+    again = ("run", "doc.yml", "--state", "run.json", "--from", "prime.b", "--out", "new.json")
+    assert "changed since the run being resumed" in cof(*again, code=1)
+    cof(*again, "--force")
+    assert "d" in read("new.json")["prime"]
+
+
+def test_a_dry_run_saves_nothing(document: Path) -> None:
+    stash = Path("home/last-run.json").read_bytes()
+    cof("run", "doc.yml", "--state", "run.json", "--from", "prime.b", "--dry-run")
+    assert Path("home/last-run.json").read_bytes() == stash
+
+
+def test_beside_last_it_starts_from_what_that_one_saved(document: Path) -> None:
+    before = Path("run.json").read_bytes()
+    said = cof("run", "--last", "--from", "prime.b")
+    assert "isn't saved" in said
+    assert Path("run.json").read_bytes() == before
+    # Now that one is the last run, and it saved nothing.
+    assert "did not use --out" in cof("run", "--last", "--from", "prime.b", code=1)
+    cof("run", "--last", "--out", "new.json")
+    first, new = read("run.json"), read("new.json")
+    assert values(new)["a"] == values(first)["a"]
+    assert new["runtime"]["last_run"]["from"]["step"] == "prime.b"
+    # From there on, until a step.
+    cof("run", "--last", "--from", "prime.c", "--until", "prime.c", "--out", "third.json")
+    third = read("third.json")
+    assert values(third) == values(new)
+    assert third["runtime"]["last_run"]["from"]["run_id"] == new["runtime"]["last_run"]["run_id"]
+
+
+def test_last_repeats_a_set_from_another_folder(
+    document: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    Path("reply.txt").write_text("text", encoding="utf-8")
+    cof("run", "doc.yml", "--state", "run.json", "--set", "prime.b.value=@reply.txt")
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    cof("run", "--last", "--out", "new.json")
+    assert values(read("new.json"))["b"] == "text"

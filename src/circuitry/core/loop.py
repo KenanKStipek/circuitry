@@ -1820,7 +1820,7 @@ Answer (yes/no):"""
         iter_label: str | None = None,
         resume: Resume = False,
         loop_meta: dict[str, Any] | None = None,
-        ) -> tuple[dict[str, Any], dict[str, Any], bool]:
+    ) -> tuple[dict[str, Any], dict[str, Any], bool]:
         """Execute all effects in the loop body for one iteration.
 
         Returns the iteration's effect record and the nodes it wrote, the

@@ -341,6 +341,8 @@ class RunResult:
     # The names of the document's effects that clean up (`finally:`), for a
     # run that ended well: their values aren't what the run was for.
     cleanup_effects: frozenset[str] = frozenset()
+    # `--from`/`--set`: the paths of the steps of the earlier run that this one reused.
+    reused_steps: list[str] = field(default_factory=list)
 
 
 def _declared_outputs(orch: dict[str, Any]) -> dict[str, str]:
@@ -1588,6 +1590,7 @@ def run(req: RunRequest) -> RunResult:
             out_path=resolved_out,
             declared_outputs=_declared_outputs(orch),
             cleanup_effects=_cleanup_effects(orch),
+            reused_steps=rewound.steps if rewound is not None else [],
         )
         return result
 
